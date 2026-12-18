@@ -1,11 +1,13 @@
 //! One Deployment's run, from the runner that claimed it, against the Config Store that
-//! holds its status. The runner (`run_deployment_expecting` and `Run`, ployz's
+//! holds its status. The runner (`run_deployment_in` and `Run`, ployz-client's
 //! sdk/store_runner.rs) dials the Servers under `connecting`, then
 //! plans or builds and prepares, executes, deletes the Volumes the Deploy removes and
-//! fills ingress, each piece of work under `renewing` (`ployz::sdk::store_runner::Run::execute`). While it awaits that work, `connecting` and `renewing` call `standing()`
-//! every `CANCEL_POLL`, 2 s (`ployz::sdk::store_runner::Run::executing`), and the work can end before
-//! the next call (`ployz::sdk::store_runner::Run::record_warnings`). `execute` also calls it once after executing and
-//! once before `fill_ingress`. `standing()` is `record(RunEvidence::Alive)` read
+//! fills ingress, each piece of work under `renewing` (`ployz_client::sdk::store_runner::Run::execute`). While it awaits that work, `connecting` and `renewing` call `standing()`
+//! every `CANCEL_POLL`, 2 s (`ployz_client::sdk::store_runner::Run::renewing`), and the work can end before
+//! the next call (`ployz_client::sdk::store_runner::Run::connecting`). `execute` also calls it once after executing and
+//! once before `fill_ingress`. A Cancel on the read after executing aborts the Deploy, and
+//! a Deploy whose cancel token is set deletes no Volume (`Run::execute`'s
+//! `!running.cancel.is_cancelled()`). `standing()` is `record(RunEvidence::Alive)` read
 //! through `read_of` (store_runner.rs) and `ployz_decide::standing::Latch`, and every site
 //! matches the one `Standing` it returns. Meanwhile a user cancels the Deployment (ployz-store
 //! deployment/lifecycle.rs `cancel`), a newer Deployment of the Environment is claimed and
@@ -37,7 +39,7 @@
 //! Deployment as Interrupted in the same transaction, and its projection shows the
 //! deletions of an Interrupted outcome, where the code reads them NotAttempted for any
 //! outcome but a Success (deployment/outcomes.rs `removed_volume`), and an Interrupted outcome projects
-//! to Failed (ployz-core `ployz_core::config::runtime_outcome::project_runtime_outcome`). The code does not have it.
+//! to Failed (ployz-model `ployz_model::config::runtime_outcome::project_runtime_outcome`). The code does not have it.
 //!
 //! Each store call is one step, since `record`, `claim`, `cancel` and `cancel_in_flight`
 //! each take one transaction (deployment/record.rs `record`, deployment/claim.rs `claim`,
@@ -48,9 +50,17 @@
 //! leaves either.
 //!
 //! Out of scope: a takeover or `cancel_in_flight` between a read and the record merged
-//! with it, build's records, warnings, the lease lapsing, a second claim by the same
-//! runner, Cloud's `abandonDeployment`, a dial that fails, a store call other than
-//! `standing()`'s failing, and an abort that comes too late to stop its work.
+//! with it, build's records, warnings, the lease lapsing (the store's, and the runner's
+//! own `RunLease` deadline, which `until_lease` latches as Lost), a second claim by the
+//! same runner, Cloud's `abandonDeployment`, a dial that fails, a store call other than
+//! `standing()`'s failing, an abort of the prepare or of `fill_ingress` that comes too
+//! late to stop it, the traffic switch (`commit_switch`, `RunEvidence::Finishing` and the
+//! `live_at` it records), waiting out the old copies' retirement (`retired`,
+//! `finish_retirement`, `RunEvidence::Finished`), the image prune after a stopped
+//! `record(Prepared)`, the registry rule check before executing (`registry_rule_behind`),
+//! `fail_on_stopped_replicas` (it only turns a Success into a Failed, which `Exec` already
+//! offers), and `record(Prepared)`'s NotExecuted when another Deploy placed a Volume first
+//! (deployment/record.rs `record`'s `Prepared` arm).
 
 use std::fmt::Write as _;
 
@@ -66,7 +76,7 @@ enum Status {
     Running,
     Cancelling,
     /// In the model, `claim`'s takeover (deployment/claim.rs), or the run's own
-    /// `Abandoned` after a preview (deployment/record.rs `record`).
+    /// `RuntimeFailed` from a claimed run (deployment/record.rs `record`).
     Unknown,
     /// Applied, Failed or Cancelled: `end` (deployment/record.rs), or `cancel_in_flight`
     /// (deployment/lifecycle.rs).
@@ -138,7 +148,7 @@ enum Work {
     FillIngress,
 }
 
-/// Where the runner is in `run_deployment_expecting` and `execute` (store_runner.rs).
+/// Where the runner is in `run_deployment_in` and `execute` (store_runner.rs).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Phase {
     /// `connecting(dial(..))`.
@@ -147,9 +157,12 @@ enum Phase {
     Preparing { aborted: bool },
     /// `executing` under `renewing`.
     Executing { aborted: bool },
-    /// Executing ended; the read after executing is next.
-    Checking(Exec),
-    /// `remove_volumes` under `renewing` with the no-op abort `|| ()`.
+    /// Executing ended; the read after executing is next. `cancelled` is
+    /// `running.cancel.is_cancelled()`: `renewing` aborted executing, or the read after
+    /// executing said Cancel and called `running.abort()`.
+    Checking { exec: Exec, cancelled: bool },
+    /// `remove_volumes` under `renewing`, whose abort `running.abort()` the deletion does
+    /// not watch.
     Removing,
     /// The gate before `fill_ingress`: it fills on Keep or Unread.
     Gating(Exec),
@@ -170,7 +183,7 @@ impl Phase {
             Self::Removing => Some((Work::RemoveVolumes, false)),
             Self::Filling { stopped, .. } => Some((Work::FillIngress, stopped)),
             Self::Connecting
-            | Self::Checking(_)
+            | Self::Checking { .. }
             | Self::Gating(_)
             | Self::Recording(_)
             | Self::Returned => None,
@@ -182,7 +195,7 @@ impl Phase {
             Self::Preparing { aborted } | Self::Executing { aborted } => *aborted = true,
             Self::Filling { stopped, .. } => *stopped = true,
             Self::Connecting
-            | Self::Checking(_)
+            | Self::Checking { .. }
             | Self::Removing
             | Self::Gating(_)
             | Self::Recording(_)
@@ -280,12 +293,14 @@ enum Branch {
     PreparedCancelling,
     /// `record(Prepared)` was kept and executing starts.
     Executes,
-    /// The session ended mid-execution and the run records `Abandoned`.
-    Abandons,
+    /// Executing returned `Err` and the run records `RuntimeFailed`.
+    RuntimeFails,
     /// The read after executing said Lost and the run records Interrupted.
     CheckFindsLost,
     /// The read after executing let the run go on.
     CheckGoesOn,
+    /// The read after executing said Cancel: the run aborts the Deploy and deletes nothing.
+    CheckCancels,
     /// A `renewing` tick during `remove_volumes` latched Lost or Ended.
     Latches,
     /// The gate let `fill_ingress` start.
@@ -364,7 +379,7 @@ struct State {
 
 /// A guard taken out, to show the check catches what it prevents. The first six are
 /// guards the code had before `Standing`, the next six the ones `Standing` added, and the
-/// last two parts of the store fix.
+/// last the cancel token's guard on deleting.
 #[derive(Clone, Copy, Debug, Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -400,6 +415,9 @@ struct Broken {
     check_ignores_ended: bool,
     /// The gate before `fill_ingress` (store_runner.rs `execute`) fills when it says Ended.
     gate_ignores_ended: bool,
+    /// The read after executing goes on to delete on Cancel without aborting, and
+    /// deleting ignores `running.cancel`, as `execute` did before fb3666c754.
+    deletes_after_cancel: bool,
 }
 
 /// A part of the store fix taken out, to show the check catches what it prevents.
@@ -484,11 +502,11 @@ const COVERAGE: &[Coverage] = &[
         reached: |_, state| took(state.took, Branch::PreparedCancelling),
     },
     Coverage {
-        name: "the session ends mid-execution and Abandoned leaves the run Unknown",
+        name: "executing fails and RuntimeFailed leaves the run Unknown",
         on: everywhere,
-        omit: Some(Omit::Branch(Branch::Abandons)),
+        omit: Some(Omit::Branch(Branch::RuntimeFails)),
         reached: |_, state| {
-            took(state.took, Branch::Abandons) && state.store.status == Status::Unknown
+            took(state.took, Branch::RuntimeFails) && state.store.status == Status::Unknown
         },
     },
     Coverage {
@@ -505,6 +523,26 @@ const COVERAGE: &[Coverage] = &[
         omit: Some(Omit::Actions(&[Action::Check(Call::Fails)])),
         reached: |_, state| {
             took(state.took, Branch::CheckGoesOn) && state.last_read == Some(Read::Unavailable)
+        },
+    },
+    Coverage {
+        name: "the read after executing reads a cancel and deletes no Volume of a Success",
+        on: everywhere,
+        omit: Some(Omit::Branch(Branch::CheckCancels)),
+        reached: |_, state| {
+            took(state.took, Branch::CheckCancels)
+                && state.phase == Phase::Gating(Exec::Success)
+                && !state.removed
+        },
+    },
+    Coverage {
+        name: "executing returns a Success after its abort, and no Volume is deleted",
+        on: everywhere,
+        omit: Some(Omit::Actions(&[Action::Executed(Exec::Success)])),
+        reached: |_, state| {
+            took(state.took, Branch::CheckGoesOn)
+                && state.phase == Phase::Gating(Exec::Success)
+                && state.last_read != Some(Read::Cancelling)
         },
     },
     Coverage {
@@ -702,7 +740,7 @@ impl RunnerStanding {
         if state.told_over {
             state.after_over.get_or_insert(work);
         }
-        if work != Work::RemoveVolumes && state.last_read == Some(Read::Cancelling) {
+        if state.last_read == Some(Read::Cancelling) {
             state.after_cancel.get_or_insert(work);
         }
     }
@@ -800,14 +838,14 @@ impl RunnerStanding {
         (answer, false)
     }
 
-    /// `record(RunEvidence::Abandoned)` (deployment/record.rs, the `Abandoned` arm): a no-op on an Unknown
-    /// Deployment or one with an outcome, `running` otherwise, then
-    /// Unknown after a preview. The model sends it only from executing, after
-    /// the preview, so the arm's `NotExecuted` for a run with no preview (the `Abandoned` arm of `ployz_store::deployment::record::record`) is out
-    /// of scope.
-    fn abandoned(state: &mut State) {
+    /// `Run::runtime_failed` (store_runner.rs) sends `record(RunEvidence::RuntimeFailed)`
+    /// through `retry_store`. The `RuntimeFailed` arm (deployment/record.rs `record`) is a
+    /// no-op on an Unknown Deployment, and otherwise `Standing::runtime_failed`
+    /// (deployment/mod.rs) sets a claimed one Unknown and leaves an ended one as it
+    /// was. Its `live_at` branch is out of scope.
+    fn runtime_failed(state: &mut State) {
         let store = &mut state.store;
-        if store.outcome.is_none() && store.status != Status::Unknown && running(*store).is_ok() {
+        if running(*store).is_ok() {
             store.status = Status::Unknown;
         }
     }
@@ -824,7 +862,7 @@ impl RunnerStanding {
             Action::Takeover => state.store.status = Status::Unknown,
             Action::Cancel => state.store.status = Status::Cancelling,
             // `connecting` (store_runner.rs) returns `Ok(None)` on Cancel, Lost
-            // or Ended, and the run records NotExecuted (`run_deployment_expecting`), which the store refuses
+            // or Ended, and the run records NotExecuted (`run_deployment_in`), which the store refuses
             // from a run it no longer holds.
             Action::Poll(call) => match self.read(state, call, true).0 {
                 Said::Cancel if !broken.connecting_ignores_cancel => {
@@ -869,19 +907,30 @@ impl RunnerStanding {
                 state.phase = Phase::Executing { aborted: false };
                 state.took = Some(Branch::Executes);
             }
-            Action::Executed(exec) => state.phase = Phase::Checking(exec),
+            Action::Executed(exec) => {
+                if let Phase::Executing { aborted } = state.phase {
+                    state.phase = Phase::Checking {
+                        exec,
+                        cancelled: aborted,
+                    };
+                }
+            }
             Action::SessionEnds => {
-                Self::abandoned(state);
+                Self::runtime_failed(state);
                 state.phase = Phase::Returned;
-                state.took = Some(Branch::Abandons);
+                state.took = Some(Branch::RuntimeFails);
             }
             // The read after executing (store_runner.rs `execute`): Lost records Interrupted,
-            // Ended records the outcome, which the store refuses, without deleting.
+            // Ended records the outcome, which the store refuses, without deleting. Cancel
+            // calls `running.abort()`, and a cancelled Deploy deletes nothing.
             Action::Check(call) => {
-                let Phase::Checking(exec) = state.phase else {
+                let Phase::Checking { exec, cancelled } = state.phase else {
                     return;
                 };
-                match self.read(state, call, !broken.check_ignores_lost).0 {
+                let said = self.read(state, call, !broken.check_ignores_lost).0;
+                let aborts = said == Said::Cancel && !broken.deletes_after_cancel;
+                let cancelled = (cancelled || aborts) && !broken.deletes_after_cancel;
+                match said {
                     Said::Lost => {
                         self.executed(state, true);
                         state.phase = Phase::Returned;
@@ -894,13 +943,17 @@ impl RunnerStanding {
                     }
                     Said::Keep | Said::Cancel | Said::Ended | Said::Unread => {
                         state.phase = match exec {
-                            Exec::Success => {
+                            Exec::Success if !cancelled => {
                                 Self::start(state, Work::RemoveVolumes);
                                 Phase::Removing
                             }
-                            Exec::Failed => Phase::Gating(Exec::Failed),
+                            Exec::Success | Exec::Failed => Phase::Gating(exec),
                         };
-                        state.took = Some(Branch::CheckGoesOn);
+                        state.took = Some(if aborts {
+                            Branch::CheckCancels
+                        } else {
+                            Branch::CheckGoesOn
+                        });
                     }
                 }
             }
@@ -1010,15 +1063,13 @@ impl Model for RunnerStanding {
                 actions.push(Action::Prepare);
                 reads(actions, Action::Tick);
             }
-            Phase::Executing { aborted } => {
-                if !aborted {
-                    actions.push(Action::Executed(Exec::Success));
-                }
+            Phase::Executing { .. } => {
+                actions.push(Action::Executed(Exec::Success));
                 actions.push(Action::Executed(Exec::Failed));
                 actions.push(Action::SessionEnds);
                 reads(actions, Action::Tick);
             }
-            Phase::Checking(_) => reads(actions, Action::Check),
+            Phase::Checking { .. } => reads(actions, Action::Check),
             Phase::Removing => {
                 actions.push(Action::Removed);
                 reads(actions, Action::Tick);
@@ -1090,7 +1141,7 @@ const TAKEOVER_KEEPS_OUTCOME: &str =
 /// (`ployz_store::teardown::forget_cluster`).
 const DELETIONS_KEPT: &str = "once the run returned, the Deployment's nodes show the Volumes it deleted as Removed, unless cancel_in_flight ended the Deployment";
 const NO_WORK_AFTER_END: &str = "once a read said the run is over, the runner starts no work, and keeps on none but deleting Volumes";
-const HEEDS_CANCEL: &str = "while its last read said Cancelling, the runner starts or keeps on no work but deleting Volumes";
+const HEEDS_CANCEL: &str = "while its last read said Cancelling, the runner starts no work, and keeps on none but deleting Volumes";
 const TAKEN_OVER_INTERRUPTED: &str =
     "the store keeps no outcome but Interrupted on a Deployment that went Unknown";
 
@@ -1175,7 +1226,7 @@ fn reads_as(model: &RunnerStanding, before: &State, action: Action, after: &Stat
             format!("Runner: connecting's poll reads standing() = {read}; {then} (store_runner.rs connecting)")
         }
         Action::Connected => {
-            "Runner: the dial completes; the run plans, or builds and prepares, under renewing (store_runner.rs run_deployment_expecting, execute)".to_owned()
+            "Runner: the dial completes; the run plans, or builds and prepares, under renewing (store_runner.rs run_deployment_in, execute)".to_owned()
         }
         Action::Tick(_) => {
             let work = before.phase.renewing().map_or("?", |(work, _)| match work {
@@ -1187,13 +1238,15 @@ fn reads_as(model: &RunnerStanding, before: &State, action: Action, after: &Stat
             let then = match after.took {
                 Some(Branch::Aborts) => "calls abort".to_owned(),
                 Some(Branch::Latches) => format!(
-                    "the abort is || (), deleting goes on; the latch keeps {:?}",
+                    "deleting does not watch running.abort() and goes on; the latch keeps {:?}",
                     after.standing
                 ),
                 _ if before.phase.renewing().is_some_and(|(_, stopped)| stopped) => {
                     "its abort already ran".to_owned()
                 }
-                _ if before.phase == Phase::Removing => "the abort is || (): deleting goes on".to_owned(),
+                _ if before.phase == Phase::Removing => {
+                    "deleting does not watch running.abort(): deleting goes on".to_owned()
+                }
                 _ if broken.renewing_never_aborts => {
                     "never aborts (under Broken): the work goes on".to_owned()
                 }
@@ -1221,10 +1274,15 @@ fn reads_as(model: &RunnerStanding, before: &State, action: Action, after: &Stat
             _ => "Runner: record(Prepared) keeps the preview, its summary reads Running; executing starts under renewing (store_runner.rs execute)".to_owned(),
         },
         Action::Executed(exec) => format!(
-            "Runner: executing returns Ok with a {exec:?} outcome (store_runner.rs execute)"
+            "Runner: executing returns Ok with a {exec:?} outcome{} (store_runner.rs execute)",
+            if before.phase == (Phase::Executing { aborted: true }) {
+                ", though renewing aborted it"
+            } else {
+                ""
+            }
         ),
         Action::SessionEnds => format!(
-            "Runner: executing returns Err, the session ended; the run records Abandoned, {} (store_runner.rs execute, deployment/record.rs record)",
+            "Runner: executing returns Err; runtime_failed records RuntimeFailed, {} (store_runner.rs execute, runtime_failed, deployment/record.rs record)",
             if after.store.status == Status::Unknown && before.store.status != Status::Unknown {
                 "which leaves the Deployment Unknown"
             } else {
@@ -1241,9 +1299,18 @@ fn reads_as(model: &RunnerStanding, before: &State, action: Action, after: &Stat
                     "Unknown read as keep (under Broken)".to_owned()
                 }
                 _ if after.standing == Standing::Ended => "Ended read as keep (under Broken)".to_owned(),
+                Some(Branch::CheckCancels) => {
+                    "Cancel: running.abort(), and the cancelled Deploy deletes no Volume".to_owned()
+                }
                 _ => {
                     let next = if after.phase == Phase::Removing {
-                        "remove_volumes starts under renewing with the no-op abort || ()"
+                        if after.last_read == Some(Read::Cancelling) {
+                            "remove_volumes starts under renewing (under Broken: the cancel ignored)"
+                        } else {
+                            "remove_volumes starts under renewing, which deletion does not stop"
+                        }
+                    } else if matches!(before.phase, Phase::Checking { exec: Exec::Success, cancelled: true }) {
+                        "running.cancel is set, so no Volume is deleted"
                     } else {
                         "the outcome is not a Success, so no Volume is deleted"
                     };
@@ -1707,6 +1774,23 @@ mod tests {
             HEEDS_CANCEL,
         );
         assert_eq!(last(&path).after_cancel, Some(Work::FillIngress));
+    }
+
+    /// Without the cancel token guarding deletion, a run whose read after executing said
+    /// Cancelling deletes the Volumes its Success removes.
+    #[test]
+    fn deleting_needs_the_cancel_token() {
+        let path = breaks(
+            as_is_without(Broken {
+                deletes_after_cancel: true,
+                ..Broken::default()
+            }),
+            HEEDS_CANCEL,
+        );
+        let broken = last(&path);
+        assert_eq!(broken.last, Some(Action::Check(Call::Answers)));
+        assert_eq!(broken.last_read, Some(Read::Cancelling));
+        assert_eq!(broken.after_cancel, Some(Work::RemoveVolumes));
     }
 
     /// Without `running` on a non-Interrupted `Executed` for an Unknown Deployment, the

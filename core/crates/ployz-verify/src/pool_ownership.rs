@@ -5,14 +5,14 @@
 //! ownership with `remember_device_pool`, an atomic write of the CONFIRMED marker
 //! (`DevicePoolFiles::confirm` in machine_pool.rs). `install_at` holds the installation gate's exclusive guard throughout
 //! (`install_at` and `install_locked` in installer/mod.rs). The plugin's `VolumeStorage::create`
-//! (`ployzd::volume_plugin::pool::VolumeStorage::create`) takes the Pool mutation lock and runs `one_usable`; when it
-//! finds nothing, it takes that gate's shared guard (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`),
-//! runs `one_usable` again, then `ployzd::volume_plugin::pool::PoolStorage::recover` and, when both find nothing, `create`
-//! (`ployzd::installer::storage::build_zfs_module`), which builds the root-backed `ployz` Pool on a backing file
-//! and drops the guard once the Pool exists (`ployzd::volume_plugin::pool::PoolStorage::create`). Copy's `first_pool`
-//! takes the same path (`ployzd::volume_plugin::copy::VolumeStorage::admit` and `first_pool` in the same file). Meanwhile the disk can go
+//! (`ployzd_volplugin::volume_plugin::pool::VolumeStorage::create`) takes the Pool mutation lock and runs `one_usable`; when it
+//! finds nothing, it takes that gate's shared guard (`ployzd_volplugin::volume_plugin::storage::VolumeStorage::creation_gate`),
+//! runs `one_usable` again, then `ployzd_volplugin::volume_plugin::pool::PoolStorage::recover` and, when both find nothing, `create`, which builds the root-backed `ployz` Pool on a backing file
+//! and drops the guard once the Pool exists (`ployzd_volplugin::volume_plugin::pool::PoolStorage::create`). Copy's `first_pool`
+//! takes the same path (`ployzd_volplugin::volume_plugin::mirror::VolumeStorage::admit` and `first_pool` in the same file). Meanwhile the disk can go
 //! missing and return, ZFS imports at boot the Pools its cache file lists, and
-//! `local_storage` (ployzd host_facts.rs) reports what `zpool list` shows.
+//! `local_storage` (`ployzd_core::host_facts::local_storage_at`) reports what `zpool list` shows,
+//! and None with no Pool listed once the Machine has held one.
 //!
 //! How ZFS imports at boot comes from a reboot run on Ubuntu 24.04.4 with ZFS 2.2.2 (the
 //! verify-pool-ownership skill's ZFS at boot). Neither `zpool create` sets a cachefile, so
@@ -31,7 +31,7 @@
 //! `prepare_storage` again (`install_locked`'s `PrepareHost` arm in installer/mod.rs); docs/user/servers/add-a-server.md
 //! names that command. The model starts from either host.
 //!
-//! Docker's List (`ployzd::volume_plugin::removal::VolumeStorage::list`) and Inspect take the Pool
+//! Docker's List (`ployzd_volplugin::volume_plugin::removal::VolumeStorage::list`) and Inspect take the Pool
 //! mutation lock but not the installation gate, and run `admit`: `one_usable`, which
 //! writes CONFIRMED for an imported `ployz-device`, then `recover`. The
 //! model has them as two steps, offered whenever a release is installed, including while
@@ -39,18 +39,18 @@
 //! when `one_usable` found nothing. The installer is another process (`ployzd install`),
 //! so it can step between any two of a List's reads, not only at an await. In
 //! `one_usable`, a `Record` between `zpool list` and the marker read or write
-//! (`ployzd::installer::storage::device_pool_matches`) leaves the CONFIRMED marker the List would have written. In `recover`, the
+//! (`ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`) leaves the CONFIRMED marker the List would have written. In `recover`, the
 //! `zpool import` scan never lists `ployz-device` while the installer runs, since
-//! the disk is blank or `zpool create` imported it, and the backing-file reads (`ployzd::installer::storage::partition_of`)
+//! the disk is blank or `zpool create` imported it, and the backing-file reads (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`)
 //! see no file, which the installer never writes. So an installer step between the scan
-//! and the marker read (`ployzd::installer::storage::install_route`) changes only that read: the List refuses with the device
+//! and the marker read (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`) changes only that read: the List refuses with the device
 //! imported, as a `ListRecover` placed after `Record` does
 //! (`a_list_across_the_install_refuses_beside_the_imported_device`), or, with no `Record`
 //! yet, returns `Ok(None)`, as one placed before it does. The import branch
 //! needs a labelled disk not imported, which the bounds never pair with a running
 //! installer. On an enrolled Machine the daemon's Docker volume rescan
-//! calls List every 30 s (`ployzd::docker::observe::RESCAN_INTERVAL`, attached by
-//! `ContainerRuntime::replicating`). The model has no clock, so it cannot force
+//! calls List every 30 s (`ployzd_core::docker::observe::RESCAN_INTERVAL`, attached by
+//! `ContainerRuntime::observing`). The model has no clock, so it cannot force
 //! that rescan to run, and a rerun of the failed install, which also records the Pool, is out of its bounds. So on a real host the finding needs
 //! the disk missing before any of them runs: an operator's `ployzd install` before
 //! `ployz server add`, or a host that crashes right after `zpool create` and boots without
@@ -58,15 +58,15 @@
 //!
 //! The finding: the installer can stop between `zpool create` and `remember_device_pool`,
 //! by a crash, or by `existing_device_pool`'s backing check refusing with `ployz-device`
-//! imported (`ployzd::installer::storage::existing_device_pool`). The disk then carries a
+//! imported (`ployzd_core::installer::storage::existing_device_pool`). The disk then carries a
 //! `ployz-device` label and the host has no marker. Once the disk is missing, `recover`
 //! finds no importable device Pool and no marker and returns `Ok(None)`,
-//! `create` passes its marker-only refusal (`ployzd::volume_plugin::pool::PoolStorage::create`), and the plugin builds a root-backed
+//! `create` passes its marker-only refusal (`ployzd_volplugin::volume_plugin::pool::PoolStorage::create`), and the plugin builds a root-backed
 //! `ployz` beside the labelled disk. That `zpool create` rewrites the cache file
 //! from the imported Pools alone, so no boot imports `ployz-device` again, and `admit`
-//! returns `ployz` from `one_usable` without reaching `recover` (`ployzd::volume_plugin::pool::PoolStorage::admit`). And
-//! `local_storage` reads Ready while a recorded device Pool's disk is missing
-//! (`local_storage`'s no-Pool arm).
+//! returns `ployz` from `one_usable` without reaching `recover` (`ployzd_volplugin::volume_plugin::pool::PoolStorage::admit`). And
+//! `local_storage` reads Ready while that unrecorded device Pool's disk is missing
+//! (`local_storage`'s no-Pool arm). For a recorded one it reads None, since e2420abca2.
 //!
 //! The fix variant keeps the marker's bytes. Before `zpool create`, the installer writes an
 //! intent, a sibling file naming the device. `recover` refuses while an intent's disk is
@@ -128,15 +128,15 @@ struct Host {
 enum Installer {
     /// `install_at` has not run.
     Start,
-    /// The checks passed; `zpool create` (`ployzd::installer::storage::create_device_pool`) is next, or in the fix the intent.
+    /// The checks passed; `zpool create` (`ployzd_core::installer::storage::create_device_pool`) is next, or in the fix the intent.
     Assessed,
     /// The fix: the intent is written; `zpool create` is next.
     Intended,
     /// Under Broken: `remember_device_pool` ran before `zpool create`.
     RecordedEarly,
-    /// `zpool create ployz-device` ran; `existing_device_pool` (`ployzd::installer::storage::create_device_pool`) is next.
+    /// `zpool create ployz-device` ran; `existing_device_pool` (`ployzd_core::installer::storage::existing_device_pool`) is next.
     Created,
-    /// `existing_device_pool` confirmed the Pool; `remember_device_pool` (`ployzd::installer::storage::create_device_pool`) is next.
+    /// `existing_device_pool` confirmed the Pool; `remember_device_pool` (`ployzd_core::installer::storage::remember_device_pool`) is next.
     Verified,
     /// `install_at` returned, after `prepare_storage` recorded or refused, or at once
     /// when the gate was busy, and dropped its guard.
@@ -158,21 +158,24 @@ impl Installer {
 enum Plugin {
     /// No request holds the installation gate's shared guard or the Pool mutation lock.
     Idle,
-    /// The request holds the Pool mutation lock (`ployzd::volume_plugin::pool::VolumeStorage::create`; `lock_mutation`) and not the
-    /// installation gate; `pool_or_gate`'s `one_usable` is next (`ployzd::volume_plugin::storage::VolumeStorage::pool_or_gate`).
+    /// The request holds the Pool mutation lock (`ployzd_volplugin::volume_plugin::pool::VolumeStorage::create`; `lock_mutation`) and not the
+    /// installation gate; `pool_or_gate`'s `one_usable` is next (`ployzd_volplugin::volume_plugin::storage::VolumeStorage::pool_or_gate`).
     Probing,
     /// That `one_usable` found nothing imported; `creation_gate`'s `try_mutation` is next
-    /// (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`).
+    /// (`ployzd_volplugin::volume_plugin::storage::VolumeStorage::creation_gate`).
     Gating,
     /// The request holds the installation gate's shared guard too; `one_usable` is next.
     Admitting,
-    /// `one_usable` found nothing imported; `ployzd::volume_plugin::pool::PoolStorage::recover` is next.
+    /// `one_usable` found nothing imported; `ployzd_volplugin::volume_plugin::pool::PoolStorage::recover` is next.
     Recovering,
-    /// `recover` returned `Ok(None)`; `ployzd::volume_plugin::pool::PoolStorage::create` is next.
+    /// `recover` returned `Ok(None)`; `ployzd_volplugin::volume_plugin::pool::PoolStorage::create` is next.
     Creating,
     /// A List's or Inspect's `one_usable` found nothing imported; its `recover` is next,
-    /// under the Pool mutation lock and without the installation gate (`ployzd::volume_plugin::pool::PoolStorage::admit`,
-    /// `ployzd::volume_plugin::removal::VolumeStorage::list`, `ployzd::installer::storage::prepare_storage`).
+    /// under the Pool mutation lock and without the installation gate
+    /// (`ployzd_volplugin::volume_plugin::removal::VolumeStorage::list` and `inspect`, through
+    /// `ployzd_volplugin::volume_plugin::pool::PoolStorage::observe`). `observe` skips that
+    /// `recover` for 600 s after one found nothing on a Machine that has held no Pool, which
+    /// changes nothing, as a List the model never takes.
     Listing,
 }
 
@@ -187,16 +190,18 @@ impl Plugin {
 /// What `local_storage` (ployzd host_facts.rs) answered.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Observed {
-    /// `MachineStorageObservation::Ready`: `zpool list` lists no Pool (`ployzd::installer::storage::create_device_pool`).
+    /// `MachineStorageObservation::Ready`: `zpool list` lists no Pool, and the Machine has
+    /// held none (`ployzd_core::host_facts::local_storage_at`).
     Ready,
-    /// `MachineStorageObservation::Pool`: one usable Pool (`ployzd::installer::storage::create_device_pool`).
+    /// `MachineStorageObservation::Pool`: one usable Pool (`ployzd_core::host_facts::local_storage_at`).
     Pool,
-    /// `None`: `machine_pool::one_usable` refused two usable Pools (`ployzd::installer::storage::create_device_pool`,
-    /// `ployzd::machine_pool::one_usable`). Not reached on the code as it is
+    /// `None`: `machine_pool::one_usable` refused two usable Pools (`ployzd_core::host_facts::local_storage_at`,
+    /// `ployzd_volplugin::machine_pool::one_usable`). Not reached on the code as it is
     /// (`current_code_keeps_the_root_pool_once_the_disk_returns`); `installer_ignores_root`
     /// reaches it.
     Ambiguous,
-    /// The fix: `None` where `recover` would refuse for device ownership.
+    /// `None` with no Pool listed: the Machine has held a Pool (the marker), or, under the
+    /// fix, an intent stands.
     Unresolved,
 }
 
@@ -204,45 +209,45 @@ enum Observed {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Branch {
     /// `creation_gate`'s `try_mutation` refused: "a Ployz installation or upgrade is
-    /// active" (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`, `ployzd::mutation::MutationGate::try_mutation`).
+    /// active" (`ployzd_volplugin::volume_plugin::storage::VolumeStorage::creation_gate`, `ployzd_volplugin::mutation::MutationGate::try_mutation`).
     InstallationActive,
     /// `install_at`'s `try_installation` refused at once while a Volume create holds the
-    /// shared guard (`ployzd::mutation::MutationGate::try_installation`, `install_at` in installer/mod.rs). The installer
+    /// shared guard (`ployzd_volplugin::mutation::MutationGate::try_installation`, `install_at` in installer/mod.rs). The installer
     /// prints "another Ployz installation is active" (`Error::Busy`, from `map_admission_error` in installer/mod.rs).
     InstallerBusy,
     /// `prepare_storage` refuses beside a root-backed Pool: the backing check
-    /// (`ployzd::installer::storage::prepare_storage`), or `existing_device_pool` finding `ployz`.
+    /// (`ployzd_core::installer::storage::prepare_storage`), or `existing_device_pool` finding `ployz`.
     InstallerRefusesRoot,
-    /// `create_device_pool`'s `existing_device_pool` refused (`ployzd::installer::storage::create_device_pool`):
-    /// `machine_pool::one_usable` found two usable Pools (`ployzd::machine_pool::one_usable`). Reached
+    /// `create_device_pool`'s `existing_device_pool` refused (`ployzd_core::installer::storage::create_device_pool`):
+    /// `machine_pool::one_usable` found two usable Pools (`ployzd_volplugin::machine_pool::one_usable`). Reached
     /// on neither the code as it is nor the fix; `installer_ignores_root` reaches it.
     VerifyRefuses,
     /// `create_device_pool`'s `remember_device_pool` wrote CONFIRMED
-    /// (`ployzd::installer::storage::create_device_pool`).
+    /// (`ployzd_core::installer::storage::create_device_pool`).
     Records,
     /// `PoolStorage::one_usable`'s `machine_pool::one_usable` refused two usable Pools
-    /// (`ployzd::volume_plugin::pool::PoolStorage::one_usable`, `ployzd::machine_pool::one_usable`). Reached on neither the code
+    /// (`ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`, `ployzd_volplugin::machine_pool::one_usable`). Reached on neither the code
     /// as it is nor the fix; `installer_ignores_root` reaches it.
     Ambiguous,
     /// `PoolStorage::one_usable` refused the backing file beside device ownership
-    /// (`ployzd::volume_plugin::pool::PoolStorage::one_usable`). Reached on neither the code as it is nor the fix;
+    /// (`ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`). Reached on neither the code as it is nor the fix;
     /// the two marker flags together reach it.
     Conflict,
     /// `PoolStorage::one_usable` returned `ployz-device` and wrote CONFIRMED
-    /// (`ployzd::volume_plugin::pool::PoolStorage::one_usable`).
+    /// (`ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`).
     Confirms,
     /// `PoolStorage::one_usable` returned `ployz-device` without writing CONFIRMED: it
-    /// was there (`ployzd::volume_plugin::pool::PoolStorage::one_usable`), or under Broken.
+    /// was there (`ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`), or under Broken.
     UsesDevice,
-    /// `PoolStorage::one_usable` returned `ployz` (`ployzd::volume_plugin::pool::PoolStorage::one_usable`).
+    /// `PoolStorage::one_usable` returned `ployz` (`ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`).
     UsesRoot,
-    /// `recover` imported the one importable `ployz-device` (`ployzd::volume_plugin::pool::PoolStorage::recover`).
+    /// `recover` imported the one importable `ployz-device` (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`).
     RecoverImports,
     /// `recover` refused: no importable device Pool and the marker exists
-    /// (`ployzd::volume_plugin::pool::PoolStorage::recover`).
+    /// (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`).
     RefusesOwned,
     /// The fix: `recover` refused, the intent's disk missing or labelled. A present labelled
-    /// disk is imported first (`ployzd::volume_plugin::pool::PoolStorage::recover`) unless the `zpool import`
+    /// disk is imported first (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`) unless the `zpool import`
     /// scan does not list it. Within the bounds that happens when a List's `one_usable`
     /// ran before the installer's `zpool create` and its `recover` after: the Pool is
     /// imported, so the scan does not list it. A label the scan skips for another reason
@@ -250,28 +255,28 @@ enum Branch {
     RefusesIntent,
     /// The fix: `recover` removed an intent whose disk is present with no label, for a
     /// caller that holds the installation gate's shared guard, a Volume create or copy
-    /// (`creation_gate`, `ployzd::volume_plugin::pool::VolumeStorage::create`, `ployzd::volume_plugin::copy::VolumeStorage::admit`). No installer runs
-    /// while that guard is held (`ployzd::mutation::MutationGate::try_installation`).
+    /// (`creation_gate`, `ployzd_volplugin::volume_plugin::pool::VolumeStorage::create`, `ployzd_volplugin::volume_plugin::mirror::VolumeStorage::admit`). No installer runs
+    /// while that guard is held (`ployzd_volplugin::mutation::MutationGate::try_installation`).
     ClearsStale,
     /// The fix: `recover` found an intent whose disk is present with no label, for List or
-    /// Inspect, which hold no installation guard (`ployzd::volume_plugin::removal::VolumeStorage::list`, `ployzd::volume_plugin::removal::VolumeStorage::inspect`).
+    /// Inspect, which hold no installation guard (`ployzd_volplugin::volume_plugin::removal::VolumeStorage::list`, `ployzd_volplugin::volume_plugin::removal::VolumeStorage::inspect`).
     /// An installer may still be before its `zpool create`, so `recover` leaves the intent
-    /// and returns `Ok(None)`. The product change: `ployzd::volume_plugin::pool::PoolStorage::recover`
-    /// takes whether its caller holds the shared guard; `ployzd::volume_plugin::pool::PoolStorage::admit` passes it
-    /// through, and copy's `first_pool`, which calls `recover` directly (`ployzd::volume_plugin::copy::VolumeStorage::first_pool`),
+    /// and returns `Ok(None)`. The product change: `ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`
+    /// takes whether its caller holds the shared guard; `ployzd_volplugin::volume_plugin::pool::PoolStorage::admit` passes it
+    /// through, and copy's `first_pool`, which calls `recover` directly (`ployzd_volplugin::volume_plugin::mirror::VolumeStorage::first_pool`),
     /// passes yes.
     KeepsIntent,
-    /// `recover` returned `Ok(None)` (`ployzd::volume_plugin::pool::PoolStorage::recover`).
+    /// `recover` returned `Ok(None)` (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`).
     RecoverNone,
-    /// `PoolStorage::create` refused on the marker (`ployzd::volume_plugin::pool::PoolStorage::create`). Reached
+    /// `PoolStorage::create` refused on the marker (`ployzd_volplugin::volume_plugin::pool::PoolStorage::create`). Reached
     /// on neither the code as it is nor the fix, since `recover` read the same marker
     /// under the same gate and lock; `recover_ignores_marker` and
     /// `gate_admits_during_install` each reach it.
     CreateRefusesOwned,
     /// `PoolStorage::create` built `ployz`, and its `one_usable` returned it
-    /// (`ployzd::volume_plugin::pool::PoolStorage::create`).
+    /// (`ployzd_volplugin::volume_plugin::pool::PoolStorage::create`).
     CreatesRoot,
-    /// The fix: `local_storage` read None for device ownership.
+    /// `local_storage` read None for device ownership.
     ObservesUnresolved,
 }
 
@@ -288,50 +293,50 @@ enum Action {
     AutoImport,
     /// The installer stops between two steps. It crashes, or, after `zpool create`,
     /// `existing_device_pool`'s backing check refuses with `ployz-device` still imported
-    /// (`ployzd::installer::storage::existing_device_pool`). The process dies or `install_at` returns,
-    /// and the guard goes with it (`ployzd::mutation::InstallationGuard`).
+    /// (`ployzd_core::installer::storage::existing_device_pool`). The process dies or `install_at` returns,
+    /// and the guard goes with it (`ployzd_volplugin::mutation::InstallationGuard`).
     InstallerStops,
     /// `install_at` tries the installation gate's exclusive guard once
-    /// (`install_at` in installer/mod.rs, `ployzd::mutation::MutationGate::try_installation`), then `prepare_storage`'s checks
+    /// (`install_at` in installer/mod.rs, `ployzd_volplugin::mutation::MutationGate::try_installation`), then `prepare_storage`'s checks
     /// run, from resolving the device (the `fs::canonicalize` call in `prepare_storage`) to `empty_device`.
     Assess,
     /// The fix: the installer writes the intent atomically.
     WriteIntent,
-    /// `create_device_pool`'s `zpool create ployz-device <device>` (`ployzd::installer::storage::create_device_pool`).
+    /// `create_device_pool`'s `zpool create ployz-device <device>` (`ployzd_core::installer::storage::create_device_pool`).
     ZpoolCreate,
-    /// `create_device_pool`'s `existing_device_pool` (`ployzd::installer::storage::create_device_pool`).
+    /// `create_device_pool`'s `existing_device_pool` (`ployzd_core::installer::storage::existing_device_pool`).
     Verify,
-    /// `remember_device_pool` (installer/storage.rs, `ployzd::installer::storage::create_device_pool`). `install_locked` then
+    /// `remember_device_pool` (installer/storage.rs, `ployzd_core::installer::storage::remember_device_pool`). `install_locked` then
     /// installs the binaries and units and enables the plugin's socket
     /// (`install_binaries`, `install_units` and `activate_units` in installer/mod.rs, `activate_units` in installer/host.rs), which this step includes.
     Record,
     /// Docker asks the plugin to create a Provisioned Volume (`VolumeStorage::create`,
-    /// `ployzd::volume_plugin::pool::VolumeStorage::create`), or a copy asks for the first Pool (copy.rs `first_pool`).
+    /// `ployzd_volplugin::volume_plugin::pool::VolumeStorage::create`), or a copy asks for the first Pool (copy.rs `first_pool`).
     /// The request takes the plugin's mutation (`admit_mutation`,
-    /// `ployzd::volume_plugin::copy::VolumeStorage::admit`), then the Pool mutation lock (`ployzd::volume_plugin::copy::VolumeStorage::first_pool`), and not the installation gate.
+    /// `ployzd_volplugin::volume_plugin::mirror::VolumeStorage::admit`), then the Pool mutation lock (`ployzd_volplugin::volume_plugin::mirror::VolumeStorage::first_pool`), and not the installation gate.
     Request,
     /// `pool_or_gate`'s `one_usable` without the installation gate, as a List's
-    /// (`ployzd::volume_plugin::storage::VolumeStorage::pool_or_gate`). A Pool it returns is used and no Pool is created.
+    /// (`ployzd_volplugin::volume_plugin::storage::VolumeStorage::pool_or_gate`). A Pool it returns is used and no Pool is created.
     Probe,
     /// `creation_gate`'s `try_mutation` for the installation gate's shared guard, once
-    /// (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`). The request then runs `one_usable`, `recover` and `create` under it.
+    /// (`ployzd_volplugin::volume_plugin::storage::VolumeStorage::creation_gate`). The request then runs `one_usable`, `recover` and `create` under it.
     Gate,
-    /// `ployzd::volume_plugin::pool::PoolStorage::one_usable`.
+    /// `ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`.
     OneUsable,
-    /// `PoolStorage::recover(UnlabeledBacking::Remove)` (`ployzd::volume_plugin::pool::PoolStorage::recover`).
+    /// `PoolStorage::recover(UnlabeledBacking::Remove)` (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`).
     Recover,
     /// `PoolStorage::create`: the marker check, the backing file, `fallocate`,
-    /// `zpool create ployz`, and its `one_usable` (`ployzd::volume_plugin::pool::PoolStorage::create`).
+    /// `zpool create ployz`, and its `one_usable` (`ployzd_volplugin::volume_plugin::pool::PoolStorage::create`).
     CreateRoot,
     /// `local_storage` runs `zpool list` (ployzd host_facts.rs), in an installed
     /// ployzd.
     Observe,
-    /// Docker lists Volumes (`VolumeStorage::list`, `ployzd::volume_plugin::removal::VolumeStorage::list`) or
-    /// inspects one (`ployzd::volume_plugin::removal::VolumeStorage::inspect`). Each takes the Pool mutation lock but not the
-    /// installation gate, then runs `ployzd::volume_plugin::pool::PoolStorage::admit`. This step is its
+    /// Docker lists Volumes (`VolumeStorage::list`, `ployzd_volplugin::volume_plugin::removal::VolumeStorage::list`) or
+    /// inspects one (`ployzd_volplugin::volume_plugin::removal::VolumeStorage::inspect`). Each takes the Pool mutation lock but not the
+    /// installation gate, then runs `ployzd_volplugin::volume_plugin::pool::PoolStorage::admit`. This step is its
     /// `one_usable`; when that finds nothing, `ListRecover` follows. Neither creates a Pool.
     List,
-    /// A List's or Inspect's `recover` (`ployzd::volume_plugin::pool::PoolStorage::admit`, `ployzd::volume_plugin::pool::PoolStorage::recover`). The installer can step
+    /// A List's or Inspect's `recover` (`ployzd_volplugin::volume_plugin::pool::PoolStorage::admit`, `ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`). The installer can step
     /// between it and the List's `one_usable`, since neither holds the other out.
     ListRecover,
 }
@@ -342,7 +347,7 @@ struct State {
     /// The disk went missing once; it goes missing at most once.
     went_missing: bool,
     /// ZFS's cache file lists `ployz-device`. Neither `zpool create` sets a cachefile, so
-    /// both Pools use the default one (`ployzd::installer::storage::create_device_pool`, `ployzd::volume_plugin::pool::PoolStorage::create`), and a
+    /// both Pools use the default one (`ployzd_core::installer::storage::create_device_pool`, `ployzd_volplugin::volume_plugin::pool::PoolStorage::create`), and a
     /// Pool change rewrites it from the imported Pools (OpenZFS module/zfs/spa_config.c
     /// `spa_write_cachefile`).
     cache_lists_device: bool,
@@ -366,22 +371,25 @@ struct State {
 struct Broken {
     /// The installation gate admits a Volume create while `install_at` runs, and lets
     /// `install_at` start while a Volume create holds the shared guard (`install_at` in installer/mod.rs,
-    /// `ployzd::volume_plugin::storage::VolumeStorage::creation_gate`).
+    /// `ployzd_volplugin::volume_plugin::storage::VolumeStorage::creation_gate`).
     gate_admits_during_install: bool,
-    /// `ployzd::volume_plugin::pool::PoolStorage::recover` ignores the marker.
+    /// `ployzd_volplugin::volume_plugin::pool::PoolStorage::recover` ignores the marker.
     recover_ignores_marker: bool,
-    /// `ployzd::volume_plugin::pool::PoolStorage::create` ignores the marker.
+    /// `ployzd_volplugin::volume_plugin::pool::PoolStorage::create` ignores the marker.
     create_ignores_marker: bool,
     /// `remember_device_pool` runs before `zpool create`, as 0d1e04b143 had it before
-    /// cc647240a5 moved it after `existing_device_pool` (`ployzd::installer::storage::create_device_pool`). It
+    /// cc647240a5 moved it after `existing_device_pool` (`ployzd_core::installer::storage::create_device_pool`). It
     /// takes the fix's intent's place.
     records_before_create: bool,
-    /// `ployzd::volume_plugin::pool::PoolStorage::one_usable` returns an imported `ployz-device`
+    /// `ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable` returns an imported `ployz-device`
     /// without writing CONFIRMED.
     one_usable_never_confirms: bool,
     /// `prepare_storage` goes on beside a root-backed Pool: no backing check
-    /// (`ployzd::installer::storage::prepare_storage`) and no `ployz` refusal in `existing_device_pool`.
+    /// (`ployzd_core::installer::storage::prepare_storage`) and no `ployz` refusal in `existing_device_pool`.
     installer_ignores_root: bool,
+    /// `local_storage` reads Ready with no Pool listed whatever the Machine has held, as
+    /// before e2420abca2 (`ployzd_core::host_facts::local_storage_at`, its `has_held_a_pool` check).
+    observation_ignores_marker: bool,
 }
 
 /// A part of the fix taken out, to show the check catches what it prevents.
@@ -399,11 +407,8 @@ struct Fix {
     /// with no label.
     intent_never_clears: bool,
     /// The fix's `recover` clears a stale intent for List and Inspect too, which hold no
-    /// installation guard (`ployzd::volume_plugin::removal::VolumeStorage::list`, `ployzd::volume_plugin::removal::VolumeStorage::inspect`).
+    /// installation guard (`ployzd_volplugin::volume_plugin::removal::VolumeStorage::list`, `ployzd_volplugin::volume_plugin::removal::VolumeStorage::inspect`).
     ungated_clears_intent: bool,
-    /// The fix's `local_storage` ignores the marker, which every Machine the code as it is
-    /// recorded has without an intent.
-    observation_ignores_marker: bool,
     /// The fix's `local_storage` ignores the intent.
     observation_ignores_intent: bool,
 }
@@ -544,7 +549,7 @@ const COVERAGE: &[Coverage] = &[
     },
     Coverage {
         name: "local_storage reads None while the owned disk is missing",
-        on: |model| model.fix.is_proposed(),
+        on: everywhere,
         omit: None,
         reached: |_, state| {
             took(state.took, Branch::ObservesUnresolved)
@@ -596,7 +601,7 @@ impl PoolOwnership {
 
     /// The installation gate refuses `install_at` while a Volume create holds the shared
     /// guard, and a Volume create while `install_at` holds the exclusive one, each at once
-    /// (`ployzd::mutation::MutationGate::try_mutation`).
+    /// (`ployzd_volplugin::mutation::MutationGate::try_mutation`).
     fn gated(&self) -> bool {
         !self.broken.gate_admits_during_install
     }
@@ -706,9 +711,15 @@ impl PoolOwnership {
         }
     }
 
-    /// `ployzd::volume_plugin::pool::PoolStorage::one_usable`: `machine_pool::one_usable`
-    /// over `zpool list`, the backing-and-device conflict, then CONFIRMED for an imported
-    /// `ployz-device`.
+    /// `ployzd_volplugin::volume_plugin::pool::PoolStorage::one_usable`: `machine_pool::writable`
+    /// over the records and one `zpool list` with no scan (`PoolStorage::inventory`), then
+    /// CONFIRMED for an imported `ployz-device`. `machine_pool::choose` reads the records as
+    /// the backing file (`root`, which only the plugin creates and keeps imported) and the
+    /// marker. Both records, or both Pools imported, leave it unproven, which refuses
+    /// (`Ambiguous`, `Conflict`). The marker alone takes the one imported `ployz-device`, and
+    /// reads none imported as `Missing`, so `recover` runs. With no record, the sole usable
+    /// Pool is its own. Both Pools carry the line comment that `choose` requires, since
+    /// `create_device_pool` and `PoolStorage::create` set it.
     fn one_usable(&self, state: &mut State) {
         let host = &mut state.host;
         let branch = match (state.disk.imported, host.root) {
@@ -732,7 +743,9 @@ impl PoolOwnership {
         state.took = branch;
     }
 
-    /// `ployzd::volume_plugin::pool::PoolStorage::recover` with no backing file: only
+    /// `ployzd_volplugin::volume_plugin::pool::PoolStorage::recover` with no backing file, so
+    /// its marker-and-backing refusal never applies, and a scanned `ployz-device` always
+    /// carries the line comment its import requires (`scanned_on_this_line`): only
     /// this plugin creates the root-backed Pool, under its lock, so `one_usable` would have
     /// returned it. With one disk the `zpool import` scan lists at most one `ployz-device`.
     /// The fix's intent check comes after the marker's. `gated` says the caller holds the
@@ -775,20 +788,24 @@ impl PoolOwnership {
         );
     }
 
-    /// `local_storage` (ployzd host_facts.rs) over `zpool list`. With no Pool
-    /// listed, the fix reads None where `recover` would refuse: no importable
-    /// `ployz-device`, and the marker, or an intent that is not stale.
+    /// `local_storage` (`ployzd_core::host_facts::local_storage_at`) over `zpool list`. With
+    /// no Pool listed it reads None once the Machine has held a Pool
+    /// (`DevicePoolFiles::has_held_a_pool`: the marker, the backing file or the Volume mount
+    /// root), which in the model is the marker. The fix also reads None for an intent that
+    /// is not stale, where no `ployz-device` is importable.
     fn observe(&self, state: &mut State) {
         let observed = match (state.disk.imported, state.host.root) {
             (true, true) => Observed::Ambiguous,
             (true, false) | (false, true) => Observed::Pool,
             (false, false) => {
                 let importable = state.disk.present && state.disk.label;
-                let marker = state.host.marker && !self.proposal().observation_ignores_marker;
-                let intent = state.host.intent
+                let held = state.host.marker && !self.broken.observation_ignores_marker;
+                let intent = self.fix.is_proposed()
+                    && !importable
+                    && state.host.intent
                     && !self.intent_is_stale(state.disk)
                     && !self.proposal().observation_ignores_intent;
-                if self.fix.is_proposed() && !importable && (marker || intent) {
+                if held || intent {
                     state.took = Some(Branch::ObservesUnresolved);
                     Observed::Unresolved
                 } else {
@@ -806,7 +823,7 @@ impl Model for PoolOwnership {
 
     /// A fresh host, and a host where an earlier `ployzd install` left a release and ZFS
     /// but no Pool, such as one run with `--storage zfs` and no device
-    /// (`ployzd::installer::storage::prepare_storage`). The fix adds a Machine the code as it is recorded:
+    /// (`ployzd_core::installer::storage::prepare_storage`). The fix adds a Machine the code as it is recorded:
     /// `ployz-device` imported and CONFIRMED, with no intent.
     fn init_states(&self) -> Vec<State> {
         let fresh = State {
@@ -1059,10 +1076,10 @@ fn reads_as(model: &PoolOwnership, before: &State, action: Action, after: &State
             "Installer: remember_device_pool writes CONFIRMED before zpool create (under Broken, 0d1e04b143's order)".to_owned()
         }
         Action::Record if before.host.release => {
-            "Installer: remember_device_pool writes CONFIRMED atomically (installer/storage.rs `ployzd::installer::storage::create_device_pool`)".to_owned()
+            "Installer: remember_device_pool writes CONFIRMED atomically (installer/storage.rs `ployzd_core::installer::storage::remember_device_pool`)".to_owned()
         }
         Action::Record => {
-            "Installer: remember_device_pool writes CONFIRMED atomically, then install_locked installs the release and enables the volume plugin's socket (installer/storage.rs `ployzd::installer::storage::create_device_pool`; installer/mod.rs install_locked)".to_owned()
+            "Installer: remember_device_pool writes CONFIRMED atomically, then install_locked installs the release and enables the volume plugin's socket (installer/storage.rs `ployzd_core::installer::storage::remember_device_pool`; installer/mod.rs install_locked)".to_owned()
         }
         Action::Request => {
             "Plugin: a Volume create takes the plugin's mutation and the Pool mutation lock, not the installation gate (pool.rs VolumeStorage::create, volume_plugin/storage.rs admit_mutation, pool.rs lock_mutation)".to_owned()
@@ -1118,21 +1135,21 @@ fn reads_as(model: &PoolOwnership, before: &State, action: Action, after: &State
                     "no importable ployz-device, no marker, and the intent's disk is present with no label, but the caller holds no installation guard, so an installer may still be before zpool create: leaves the intent and returns Ok(None) (the fix)"
                 }
                 _ if before.host.marker => {
-                    "the marker refusal is skipped (under Broken): returns Ok(None) (`ployzd::installer::storage::install_route`)"
+                    "the marker refusal is skipped (under Broken): returns Ok(None) (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`)"
                 }
                 _ if before.host.intent => {
-                    "the intent is ignored (under Broken): returns Ok(None) (`ployzd::installer::storage::install_route`)"
+                    "the intent is ignored (under Broken): returns Ok(None) (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`)"
                 }
-                _ => "no backing file, no importable ployz-device, no marker: returns Ok(None) (`ployzd::installer::storage::install_route`)",
+                _ => "no backing file, no importable ployz-device, no marker: returns Ok(None) (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`)",
             };
             format!("Plugin: recover; {then} (pool.rs recover)")
         }
         Action::CreateRoot => match after.took {
             Some(Branch::CreateRefusesOwned) => {
-                "Plugin: create finds the marker and refuses (pool.rs create `ployzd::installer::storage::build_zfs_module`)".to_owned()
+                "Plugin: create finds the marker and refuses (pool.rs create `ployzd_core::installer::storage::build_zfs_module`)".to_owned()
             }
             _ => format!(
-                "Plugin: create {} (`ployzd::installer::storage::build_zfs_module`), creates the backing file, runs zpool create ployz on it{}, and its one_usable returns ployz (pool.rs create `ployzd::volume_plugin::pool::PoolStorage::create`); the Volume is created on it (pool.rs VolumeStorage::create `ployzd::installer::storage::create_device_pool`)",
+                "Plugin: create {}, creates the backing file, runs zpool create ployz on it{}, and its one_usable returns ployz (pool.rs create `ployzd_volplugin::volume_plugin::pool::PoolStorage::create`); the Volume is created on it (pool.rs VolumeStorage::create `ployzd_volplugin::volume_plugin::pool::VolumeStorage::create`)",
                 if before.host.marker {
                     "skips the marker refusal (under Broken)"
                 } else {
@@ -1146,10 +1163,10 @@ fn reads_as(model: &PoolOwnership, before: &State, action: Action, after: &State
             ),
         },
         Action::List if after.plugin == Plugin::Listing => {
-            "Plugin: Docker lists or inspects Volumes, under the Pool mutation lock and without the installation gate (volume_plugin/removal.rs list `ployzd::installer::storage::create_device_pool`, inspect `ployzd::installer::storage::prepare_storage`); admit's one_usable reads zpool list; nothing is imported, so recover is next (pool.rs one_usable)".to_owned()
+            "Plugin: Docker lists or inspects Volumes, under the Pool mutation lock and without the installation gate (volume_plugin/removal.rs list `ployzd_volplugin::volume_plugin::removal::VolumeStorage::list`, inspect `ployzd_volplugin::volume_plugin::removal::VolumeStorage::inspect`); observe's one_usable reads zpool list; nothing is imported, so recover is next (pool.rs one_usable)".to_owned()
         }
         Action::List => format!(
-            "Plugin: Docker lists or inspects Volumes, under the Pool mutation lock and without the installation gate (volume_plugin/removal.rs list `ployzd::installer::storage::create_device_pool`, inspect `ployzd::installer::storage::prepare_storage`); admit: {}; no Pool is created",
+            "Plugin: Docker lists or inspects Volumes, under the Pool mutation lock and without the installation gate (volume_plugin/removal.rs list `ployzd_volplugin::volume_plugin::removal::VolumeStorage::list`, inspect `ployzd_volplugin::volume_plugin::removal::VolumeStorage::inspect`); observe: {}; no Pool is created",
             reads_as(model, before, Action::OneUsable, after).trim_start_matches("Plugin: ")
         ),
         Action::ListRecover if after.took == Some(Branch::ClearsStale) => {
@@ -1161,9 +1178,11 @@ fn reads_as(model: &PoolOwnership, before: &State, action: Action, after: &State
         ),
         Action::Observe => {
             let what = match after.observed {
-                Some(Observed::Ready) => "no Pool listed: Ready, which ployz server show and Cloud print \"Managed volumes available\"",
+                Some(Observed::Ready) if after.host.marker => "no Pool listed: Ready though the marker says this Machine has held one (under Broken)",
+                Some(Observed::Ready) => "no Pool listed and none held: Ready, which ployz server show and Cloud print \"Managed volumes available\"",
                 Some(Observed::Pool) => "one usable Pool: Pool",
-                Some(Observed::Unresolved) => "no Pool listed, and recover would refuse for device ownership: None (the fix)",
+                Some(Observed::Unresolved) if after.host.marker => "no Pool listed, and the marker says this Machine has held one: None",
+                Some(Observed::Unresolved) => "no Pool listed, and an intent stands: None (the fix)",
                 _ => "two usable Pools: one_usable refuses, so None",
             };
             format!("Machine: local_storage reads zpool list; {what} (host_facts.rs local_storage)")
@@ -1304,7 +1323,7 @@ mod tests {
     /// A List straddles the install. Its `one_usable` finds nothing imported; the installer
     /// then creates, checks and records `ployz-device`; the List's `recover` finds no
     /// importable Pool, since `zpool import` lists only Pools not imported, and refuses on
-    /// the marker (`ployzd::volume_plugin::pool::PoolStorage::recover`) while `ployz-device` is imported.
+    /// the marker (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`) while `ployz-device` is imported.
     #[test]
     fn a_list_across_the_install_refuses_beside_the_imported_device() {
         let path = replay(
@@ -1397,16 +1416,52 @@ mod tests {
         );
     }
 
-    /// The second finding. The installer recorded the device Pool, and the host then boots
-    /// without the disk. `local_storage` reads Ready, though `recover` refuses a
-    /// root-backed Pool.
+    /// The second finding, closed by e2420abca2. The installer recorded the device Pool, and
+    /// the host then boots without the disk. Without `local_storage`'s `has_held_a_pool`
+    /// check, it reads Ready, though `recover` refuses a root-backed Pool. The code as it is
+    /// reads None there, and still reads Ready only for a device Pool no one recorded.
     #[test]
-    fn current_code_reads_ready_while_the_recorded_device_is_missing() {
-        let path = breaks_where(as_is(), READY_ONLY_WITH_THE_DISK, |path| {
-            took_action(path, Action::Record)
-        });
+    fn local_storage_needs_to_read_the_marker() {
+        let recorded = |path: &Path| took_action(path, Action::Record);
+        assert!(first_break(as_is(), READY_ONLY_WITH_THE_DISK, recorded, false).is_none());
+        let path = breaks_where(
+            as_is_without(Broken {
+                observation_ignores_marker: true,
+                ..Broken::default()
+            }),
+            READY_ONLY_WITH_THE_DISK,
+            recorded,
+        );
         let broken = last(&path);
         assert!(broken.host.marker && !broken.disk.present);
+        assert_eq!(broken.observed, Some(Observed::Ready));
+        let path = breaks(
+            PoolOwnership {
+                broken: Broken {
+                    observation_ignores_marker: true,
+                    ..Broken::default()
+                },
+                ..proposed()
+            },
+            READY_ONLY_WITH_THE_DISK,
+        );
+        let broken = last(&path);
+        assert!(broken.host.marker && !broken.host.intent);
+        assert_eq!(
+            first(&path).installer,
+            Installer::Done,
+            "recorded before the fix"
+        );
+    }
+
+    /// What is left of the second finding: the installer stopped between `zpool create`
+    /// and `remember_device_pool`, so no marker records the labelled disk, and once the
+    /// host boots without it `local_storage` reads Ready.
+    #[test]
+    fn current_code_reads_ready_while_an_unrecorded_device_is_missing() {
+        let path = breaks(as_is(), READY_ONLY_WITH_THE_DISK);
+        let broken = last(&path);
+        assert!(!broken.host.marker && broken.disk.label && !broken.disk.present);
         assert_eq!(broken.observed, Some(Observed::Ready));
     }
 
@@ -1472,7 +1527,7 @@ mod tests {
 
     /// Without the installation gate, a Volume create builds `ployz` after the installer's
     /// checks, and the installer's `zpool create` then labels the disk beside it, with no
-    /// disk missing. The model does not run `create`'s cleanup (`ployzd::volume_plugin::pool::PoolStorage::create`), so the
+    /// disk missing. The model does not run `create`'s cleanup (`ployzd_volplugin::volume_plugin::pool::PoolStorage::create`), so the
     /// test keeps to paths where `ployz` was built before the label, which no cleanup
     /// undoes.
     #[test]
@@ -1541,7 +1596,7 @@ mod tests {
     /// With `remember_device_pool` before `zpool create`, an installer that stops between
     /// them leaves a marker for a disk with no label. The story ends on List's `recover`
     /// refusing on that marker; a Volume create there takes the same refusal
-    /// (`ployzd::volume_plugin::pool::PoolStorage::recover`). A List while that installer still runs refuses too,
+    /// (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`). A List while that installer still runs refuses too,
     /// so the test keeps to paths where the installer stopped.
     #[test]
     fn ownership_is_recorded_only_after_zpool_create() {
@@ -1629,7 +1684,7 @@ mod tests {
     /// Without clearing a stale intent, an installer that stops before `zpool create`
     /// leaves an intent on a disk that never got a label. The story ends on List's
     /// `recover` refusing on that intent; a Volume create there takes the same refusal,
-    /// which the fix adds beside the marker's (`ployzd::volume_plugin::pool::PoolStorage::recover`). A List while
+    /// which the fix adds beside the marker's (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`). A List while
     /// that installer still runs refuses too, so the test keeps to paths where the
     /// installer stopped.
     #[test]
@@ -1669,26 +1724,6 @@ mod tests {
         assert!(!cleared.host.intent);
         let broken = last(&path);
         assert!(broken.host.root && broken.disk.label && !broken.host.marker);
-    }
-
-    /// Without `local_storage` reading the marker, a Machine the code as it is recorded,
-    /// with a marker and no intent, reads Ready once its disk is missing.
-    #[test]
-    fn the_fix_needs_local_storage_to_read_the_marker() {
-        let path = breaks(
-            proposed_without(Fix {
-                observation_ignores_marker: true,
-                ..Fix::default()
-            }),
-            READY_ONLY_WITH_THE_DISK,
-        );
-        let broken = last(&path);
-        assert!(broken.host.marker && !broken.host.intent);
-        assert_eq!(
-            first(&path).installer,
-            Installer::Done,
-            "recorded before the fix"
-        );
     }
 
     /// Without `local_storage` reading the intent, an unrecorded device Pool reads Ready
