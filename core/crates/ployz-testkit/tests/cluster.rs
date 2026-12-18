@@ -379,6 +379,16 @@ async fn updates_removes_and_inspects_machine_network_state() {
     cluster
         .seed_container_row(0, &other_container, &first.id)
         .unwrap();
+    let forgotten_key = second.public_key.to_string();
+    let survivor_has_peer = || {
+        cluster.wireguard_dump(0).map(|device| {
+            device
+                .peers
+                .iter()
+                .any(|peer| peer.public_key == forgotten_key)
+        })
+    };
+    assert!(survivor_has_peer().unwrap());
     cluster.forget(0, second.id).await.unwrap();
     assert!(
         !cluster
@@ -399,13 +409,23 @@ async fn updates_removes_and_inspects_machine_network_state() {
         cluster.inspect(1).await.unwrap().phase,
         ployz_core::LocalMachinePhase::Participating
     );
-    // A forgotten Server can't bring its row back (63ef89f967): its own view drops it too.
-    wait_for(&cluster, 1, Duration::from_secs(75), |machines| {
-        machines
-            .iter()
-            .all(|machine| machine.machine.id != second.id)
-    })
-    .await;
+    poll_until(
+        Duration::from_secs(75),
+        "survivor removes the forgotten Machine from its roster and WireGuard",
+        async || {
+            let machines = cluster.machines(0).await.ok()?;
+            (machines
+                .iter()
+                .any(|machine| machine.machine.id == first.id)
+                && machines
+                    .iter()
+                    .all(|machine| machine.machine.id != second.id)
+                && !survivor_has_peer().ok()?)
+            .then_some(())
+        },
+    )
+    .await
+    .unwrap();
 }
 
 async fn assert_partitioned_field_collisions_survive_convergence(
