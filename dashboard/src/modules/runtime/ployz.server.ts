@@ -398,6 +398,12 @@ export function rpcErrorMessage(error: PloyzSdkError) {
   return Option.isSome(rpc) ? rpc.value.message : undefined;
 }
 
+/** What the Engine said when it refused. */
+export function refusalWords(error: PloyzSdkError) {
+  const message = (rpcErrorMessage(error) ?? error.message).trim();
+  return message.length > 0 ? message : "Your servers didn't answer.";
+}
+
 /** A failure as one sentence; a Server the call reached is named from `servers` when its daemon lacks the step. */
 export function sdkFailureMessage(error: PloyzSdkError, servers: readonly { readonly id: string; readonly name: string }[] = []) {
   if (error instanceof ServerLacks) {

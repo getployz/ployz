@@ -1,29 +1,17 @@
 import "@tanstack/react-start/server-only";
-import type { Act, Answer, Ask, CatalogQuery, ConfigCommand, ConfigWritten, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
+import type { Answer, Ask, CatalogQuery, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
 import { Cause, Effect, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
-import { agentResume, agentStart, CATALOG, finish, GATED, COMPILED_TOOLS, untilWrite } from "#/modules/agent/agent-tools";
+import { agentStart, CATALOG, finish } from "#/modules/agent/agent-tools";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import { type PagePlace, placeForCall } from "#/modules/agent/page-context";
-import { approvalAsks, writeDecided } from "#/modules/config-store/store-asks";
-import { hasApprover, needsPerson } from "#/modules/operations/gate.server";
-import { approvalUrl, proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
-import { AppConfig } from "#/server/config.server";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
-import { callStore } from "#/modules/config-store/config-store.server";
 import { catalogRefusal, readTemplateIndex, readTemplateSpec, type TemplateCatalogError } from "#/modules/template-catalog/template-catalog.server";
-import { agentSecretRefusal } from "#/modules/agent/agent-secrets";
-import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
-import { refused, type StoreRefusal } from "#/lib/refusal";
+import type { StoreResult } from "#/modules/config-store/store.contract";
+import { refused } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
-import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
-import { askDestructive, askOnVolumeLoss, type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
-import { stagingAgent } from "#/modules/deploy-asks/staging-agent";
-import { changeDecision } from "#/modules/policy/asks.server";
-import { createProposal, presentProposal, proposalStatus, stageStep, waitingProposals } from "#/modules/proposals/proposals.server";
-import type { ProposalStatus } from "#/modules/proposals/proposal";
-import { answerForSupport } from "#/modules/support-access/support-view";
+import type { AgentCaller } from "#/modules/identity/actor";
 import { asRecord, asString, projectJsonValue } from "#/lib/json";
 import { type CallError, type CallOrigin, errorTypeOf, recordAgentCall, reporterOf, type WhatHappened } from "#/modules/agent/agent-calls.server";
 
@@ -38,12 +26,9 @@ export type AgentCall = {
   readonly origin: CallOrigin;
   /** The surface ended the call itself, before it could run, with this error: it is recorded as the failed call it is, and does not run. */
   readonly ended?: CallError;
-  readonly waitsOn?: string;
 };
 
-export type HeldProposal = { readonly proposal_id: string; readonly url: string; readonly status: ProposalStatus };
-
-export type AgentResult = { readonly outcome: ToolOutcome; readonly held?: HeldProposal };
+export type AgentResult = { readonly outcome: ToolOutcome };
 
 export type AgentTool = {
   readonly name: string;
@@ -65,59 +50,6 @@ export type AgentTool = {
 
 const keyed = (schema: JsonObject) => Schema.is(Schema.Struct({ properties: Schema.Struct({ request_key: Schema.Unknown }) }))(schema);
 
-const NAME = { type: "string", pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" };
-const PROPOSAL_ID = { type: "string", pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" };
-const PROPOSAL = {
-  ...PROPOSAL_ID,
-  description: "Stage this call as the next step of a proposal instead of running it: nothing runs until a human approves the whole proposal.",
-};
-
-/** The Service tools a proposal may hold a step of: the ones a Server checks against the approval a person signed. */
-export const PROPOSAL_TOOLS = new Set(["service_action"]);
-const WITH_PROPOSAL = new Set(PROPOSAL_TOOLS);
-const STAGE_SEVERAL = "For several steps under one approval, stage them in a proposal.";
-
-/** Tools that build a proposal: several Service restarts, stops and starts a human approves together, in order. */
-const PROPOSAL_STEPS: ReadonlyArray<AgentTool> = [
-  {
-    name: "proposal_create",
-    title: "Open a proposal",
-    description: "Open an empty proposal in an Environment: a plan of several Service restarts, stops and starts that a human approves together. Stage each step by calling its Service tool with proposal set to the ID this returns, in the order to run, then hand it over with `proposal_present`. If a step fails, the ones after it never run.",
-    inputSchema: { type: "object", additionalProperties: false, properties: { project: { ...NAME, description: "The Environment's Project, by name, e.g. `shop`." }, environment: { ...NAME, description: "The Environment to open it in, by name, e.g. `staging`." } } },
-    gated: false,
-    readOnly: false,
-    destructive: false,
-    idempotent: false,
-    openWorld: false,
-    keyed: false,
-  },
-  {
-    name: "proposal_present",
-    title: "Present a proposal for approval",
-    description: "Hand a proposal to the people who can approve it. It needs at least one step, and nothing more can be staged into it afterwards. Follow it with `approvals`.",
-    inputSchema: { type: "object", additionalProperties: false, properties: { proposal: { ...PROPOSAL_ID, description: "The proposal's ID, from the call that opened it." } }, required: ["proposal"] },
-    gated: false,
-    readOnly: false,
-    destructive: false,
-    // A repeat is refused: the proposal was already presented.
-    idempotent: true,
-    openWorld: false,
-    keyed: false,
-  },
-  {
-    name: "approvals",
-    title: "Show approvals",
-    description: "Without proposal, list what waits on a human's approval in the Organization. With one, show where it stands: waiting, denied with their reason, or how far each step got, with the number of the Deployment it started. Only a human approves.",
-    inputSchema: { type: "object", additionalProperties: false, properties: { proposal: { ...PROPOSAL_ID, description: "The proposal's ID, from the call that opened it." } }, required: [] },
-    gated: false,
-    readOnly: true,
-    destructive: false,
-    idempotent: true,
-    openWorld: false,
-    keyed: false,
-  },
-];
-
 /** What every tool asks of its caller, so each call says what it is for. The same text is on `ployz mcp`'s tools. */
 export const INTENT_DESCRIPTION = "Why are you calling this tool? Describe the goal in general terms, and refer to people by role (\"a customer\") rather than by name. Leave out personal and identifying information.";
 export const INTENT_REFUSAL = "Say why you are calling this tool. Send `intent`, a short sentence on the goal this call serves.";
@@ -134,111 +66,25 @@ export const AGENT_TOOLS: ReadonlyArray<AgentTool> = [
   ...CATALOG.tools.map((tool) => {
     // SAFETY: the catalog writes each input schema as a JSON Schema object.
     const schema = tool.input_schema as JsonObject;
-    const properties = asRecord(schema["properties"]) ?? {};
-    const inputSchema = WITH_PROPOSAL.has(tool.name) ? { ...schema, properties: { ...properties, proposal: PROPOSAL } } : schema;
-    const description = WITH_PROPOSAL.has(tool.name) ? `${tool.description} ${STAGE_SEVERAL}` : tool.description;
     return {
       name: tool.name,
       title: tool.title,
-      description,
-      inputSchema,
+      description: tool.description,
+      inputSchema: schema,
       gated: tool.gate !== "never",
       readOnly: tool.read_only,
       destructive: tool.destructive,
-      // Sent again with a proposal, a Service tool stages a second step.
-      idempotent: tool.idempotent && !WITH_PROPOSAL.has(tool.name),
+      idempotent: tool.idempotent,
       openWorld: tool.open_world,
       keyed: keyed(schema),
     };
   }),
-  ...PROPOSAL_STEPS,
 ].map(withIntent);
 
 const KNOWN_TOOLS = new Set(AGENT_TOOLS.map((tool) => tool.name));
 
-export const stagesInto = (input: JsonValue): string | null => asString(asRecord(input)?.["proposal"]);
-
-/** A Store answer as `caller` may read it: support sees it under the Organization's rules. */
-const shownTo = <C extends StoreCall>(caller: AgentCaller, call: C, result: StoreResult<StoreAnswer<C>>) =>
-  caller.support === null ? result : answerForSupport(call, result, caller.support);
-
-type Gated = { linked: DeployLinked } | { result: StoreResult<ConfigWritten>; nothingDestroyed: boolean };
-
-/**
- * A gated Store write as `caller`: refused if it carries a secret, a Deploy linked for a person to approve, else sent to
- * the Store. A write the Store asks a person about is refused with where one does it: no agent says yes.
- */
-export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCaller, asked: ConfigCommand) {
-  // No person approves a secret through an agent.
-  const secret = agentSecretRefusal(asked);
-  if (secret !== null) return { result: { ok: false, refusal: secret }, nothingDestroyed: false } satisfies Gated;
-  const approver = yield* hasApprover(caller.organization.id);
-  const decision = yield* changeDecision(caller.organization.id, caller, asked, { approver });
-  // A Deploy a person must approve becomes one proposal with one link.
-  if (asked.command === "admit" && asked.admit === "deploy") {
-    const link = yield* linkDeploy(caller, asked);
-    if (link !== null) return "refused" in link ? { result: { ok: false, refusal: link.refused }, nothingDestroyed: false } satisfies Gated : { linked: link.linked } satisfies Gated;
-  }
-  const required = approver && (decision === null || decision.effect === "ask");
-  const call = { operation: "write", command: asked } as const;
-  const gate = { asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller), agent: stagingAgent(caller) };
-  const { result: stored, confirmed } = yield* writeDecided(decision, (approval) => callStore(caller.organization.id, caller.userId, call, { ...gate, approval }), required);
-  if (!stored.ok && stored.refusal.code === "approval_required") {
-    if (asked.command === "admit" && asked.admit === "deploy") {
-      const waits = yield* askDestructive(caller, asked);
-      if (waits !== null) return "refused" in waits ? { result: { ok: false, refusal: waits.refused }, nothingDestroyed: false } satisfies Gated : { linked: waits.linked } satisfies Gated;
-    }
-    const proposed = yield* proposeStoreWrite(caller, asked, stored.refusal);
-    const linked = proposed === null ? null : linkedOf(proposed);
-    return linked === null ? { result: { ok: false, refusal: needsPerson(asked) }, nothingDestroyed: false } satisfies Gated : { linked } satisfies Gated;
-  }
-  if (!stored.ok && asked.command === "admit" && asked.admit === "deploy") {
-    const waits = yield* askOnVolumeLoss(caller, asked, stored.refusal);
-    if (waits !== null) return "refused" in waits ? { result: { ok: false, refusal: waits.refused }, nothingDestroyed: false } satisfies Gated : { linked: waits.linked } satisfies Gated;
-  }
-  const result = shownTo(caller, call, stored);
-  return { result, nothingDestroyed: result.ok && required && !confirmed } satisfies Gated;
-});
-
-const LinkedAct = Schema.Struct({ proposal_id: Schema.String, url: Schema.String });
-
-/** The proposal a refusal names, as a Deploy's link answers it; null for any other refusal. */
-const linkedOf = (refusal: Pick<StoreRefusal, "code" | "message"> & { readonly details?: JsonValue }): DeployLinked | null => {
-  if (refusal.code !== "conflict" || !Schema.is(LinkedAct)(refusal.details)) return null;
-  const { proposal_id, url } = refusal.details;
-  return { proposal_id, status: "presented", url, message: refusal.message };
-};
-
-type Linked = Omit<DeployLinked, "status"> & { readonly status: ProposalStatus };
-
-/** A linked proposal as the model hears it: where it waits, and to follow it rather than call again. */
-const linkedAnswer = (linked: Linked, again = "call it"): AgentResult => ({
-  outcome: { ok: true, value: { ...linked, next: `Don't ${again} again. Call approvals with proposal ${linked.proposal_id} to follow it.` } },
-  held: { proposal_id: linked.proposal_id, url: linked.url, status: linked.status },
-});
-
-/** A Cloud act as `caller`. One a person must approve answers the link to its proposal, as a Deploy does. */
-const runGatedAct = Effect.fn("Agent.runGatedAct")(function* (caller: AgentCaller, act: Act) {
-  const result = yield* callCloud(caller, { act });
-  const linked = result.ok ? null : linkedOf(result.refusal);
-  return linked === null ? { result } : { linked };
-});
-
-const heard = (result: ToolResult): AgentResult => {
-  const linked = result.ok ? null : linkedOf(result.refusal);
-  return linked === null ? done(result) : linkedAnswer(linked);
-};
-
-/** A catalog tool whose input takes a Project: it acts in an Environment, defaulting to the place when a call names none. */
-const ScopedTool = Schema.Struct({ name: Schema.String, input_schema: Schema.Struct({ properties: Schema.Struct({ project: Schema.Struct({}) }) }) });
-const SCOPED = new Set(COMPILED_TOOLS.filter(Schema.is(ScopedTool)).map((tool) => tool.name));
-const namesProject = Schema.is(Schema.Struct({ project: Schema.String }));
-
-const placeOf = (caller: AgentCaller, page: PagePlace, tool: string, input: JsonValue): { place: Place } | { refusal: ToolOutcome } => {
-  const call = placeForCall(page, { scoped: SCOPED.has(tool), namesProject: namesProject(input) });
-  if (!call.ok) return { refusal: refused(call.code, call.message) };
-  return { place: { project: call.project, environment: call.environment, store: { at: "cloud", organization: caller.organization.id } } };
-};
+const placeOf = (caller: AgentCaller, page: PagePlace): Place =>
+  ({ ...placeForCall(page), store: { at: "cloud", organization: caller.organization.id } });
 
 const answered = (result: StoreResult<unknown>): Answer =>
   result.ok ? { value: projectJsonValue(result.value) ?? null } : { error: result.refusal };
@@ -249,15 +95,6 @@ const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
   const { code, message, details, ...told } = called.refusal;
   const said = Object.fromEntries(Object.entries(told).filter(([, value]) => value !== undefined));
   return { error: { code, message, details: { ...asRecord(details), ...said } } } satisfies Answer;
-});
-
-const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effect.gen(function* () {
-  const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
-  if (secret !== null) return answered({ ok: false, refusal: secret });
-  const result = yield* callStore(caller.organization.id, caller.userId, call, {
-    approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller), agent: stagingAgent(caller),
-  });
-  return answered(shownTo(caller, call, result));
 });
 
 /** The template catalog's answer to an agent's read, as the CLI's MCP host reads it. */
@@ -271,46 +108,20 @@ const catalogAnswer = (query: CatalogQuery): Effect.Effect<StoreResult<unknown>>
   );
 };
 
+/** What a Store read or write answers: Cloud keeps no Store, so the agent reaches Projects through ployz. */
+const NO_STORE: Answer = { error: refused("unavailable", "Cloud doesn't hold Projects anymore. Use ployz against your Servers.").refusal };
+
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
-  if (ask.at === "store") return yield* storeAnswer(caller, { operation: "read", query: ask.ask });
+  if (ask.at === "store") return NO_STORE;
   if (ask.at === "command") return yield* ran(caller, ask.ask);
   if (ask.at === "catalog") return answered(yield* catalogAnswer(ask.ask));
   return answered(yield* callCloud(caller, { ask: ask.ask }));
 });
 
 const agentWrite = (caller: AgentCaller) => (write: Write) => Effect.gen(function* () {
-  if (write.at === "store") return yield* storeAnswer(caller, { operation: "write", command: write.write });
+  if (write.at === "store") return NO_STORE;
   if (write.at === "command") return yield* ran(caller, write.write);
   return answered(yield* callCloud(caller, { act: write.write }));
-});
-
-const PROPOSAL_NAMES = new Set(PROPOSAL_STEPS.map((tool) => tool.name));
-
-const runProposalTool = Effect.fn("Agent.runProposalTool")(function* (caller: AgentCaller, call: AgentCall, proposal: string | null) {
-  if (call.tool === "proposal_create") {
-    const at = placeForCall(call.page, { scoped: true, namesProject: namesProject(call.input) });
-    if (!at.ok) return refused(at.code, at.message);
-    const input = asRecord(call.input) ?? {};
-    const project = asString(input["project"]) ?? at.project;
-    const environment = asString(input["environment"]) ?? at.environment;
-    return yield* createProposal(caller, { project, environment });
-  }
-  if (call.tool === "approvals") return proposal === null ? { ok: true as const, value: yield* waitingProposals(caller) } : yield* proposalStatus(caller, proposal);
-  if (proposal === null) return refused("invalid_argument", `This input does not fit: proposal is a proposal's id, a string.`);
-  return yield* presentProposal(caller, proposal);
-});
-
-/** Runs a Service tool as far as the Cloud act it would send, then stages that act into `proposal` instead of sending it. */
-const stageCall = Effect.fn("Agent.stageCall")(function* (caller: AgentCaller, call: AgentCall, proposal: string) {
-  const { proposal: _proposal, ...input } = asRecord(call.input) ?? {};
-  const at = placeOf(caller, call.page, call.tool, input);
-  if ("refusal" in at) return at.refusal;
-  const { step } = yield* untilWrite(agentStart(call.tool, input, at.place, call.key), agentRead(caller));
-  // The tool's own answer, such as a Service it can't find, before it would act.
-  if (step.step === "done") return step.result;
-  if (step.write.at !== "act" || step.write.write.action.action !== "service") return refused("invalid_argument", `${call.tool} found nothing to stage.`);
-  const { environment, service, verb, only } = step.write.write.action;
-  return yield* stageStep(caller, proposal, { environment, service, verb, only });
 });
 
 /** The reason an agent gave for a call, and the input without it; null when it gave none, or only blanks. */
@@ -369,50 +180,7 @@ export const runAgentCall = Effect.fn("Agent.runCall")(function* (caller: AgentC
   return result;
 });
 
-/**
- * Runs one agent tool call as `caller`. An ungated tool runs to its own answer. A Deploy, stop or restart a person must
- * approve answers the link to its proposal; any other write a person must say yes to is refused with where one does
- * it. A gated save and a Cloud act let the compiled tool finish; any other gated Store write's answer is the call's outcome.
- */
+/** Runs one agent tool call as `caller` to its own answer. */
 const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call: AgentCall) {
-  const { app } = yield* AppConfig;
-  const waited = call.waitsOn === undefined ? null : yield* proposalStatus(caller, call.waitsOn);
-  if (waited !== null) {
-    if (!waited.ok) return done(waited);
-    const { id, status } = waited.value;
-    const url = approvalUrl(app.url, caller.organization.slug, id);
-    const message = status === "presented" ? `Waiting for approval at ${url}. Nothing ran yet.` : status === "approved" ? `Approved at ${url}. Follow proposal ${id}.` : `Not approved at ${url}. Nothing ran.`;
-    return linkedAnswer({ proposal_id: id, status, url, message });
-  }
-  const proposal = stagesInto(call.input);
-  if (PROPOSAL_NAMES.has(call.tool)) {
-    const outcome = yield* runProposalTool(caller, call, proposal);
-    return call.tool === "proposal_present" && outcome.ok && proposal !== null
-      ? { outcome, held: { proposal_id: proposal, url: approvalUrl(app.url, caller.organization.slug, proposal), status: "presented" as const } }
-      : done(outcome);
-  }
-  if (proposal !== null) {
-    if (!PROPOSAL_TOOLS.has(call.tool)) return done(refused("invalid_argument", `Only service_action can be staged into a proposal. Call ${call.tool} without proposal.`));
-    return done(yield* stageCall(caller, call, proposal));
-  }
-  const at = placeOf(caller, call.page, call.tool, call.input);
-  if ("refusal" in at) return done(at.refusal);
-  const read = agentRead(caller);
-  const started = agentStart(call.tool, call.input, at.place, call.key);
-  if (!GATED.has(call.tool)) return heard(yield* finish(started, read, agentWrite(caller)));
-  const paused = yield* untilWrite(started, read);
-  const { step, state } = paused;
-  if (step.step !== "write" || step.write.at === "command" || (step.write.at === "store" && step.write.write.command === "cancel_removal")) return heard(yield* finish(paused, read, agentWrite(caller)));
-  const { write } = step;
-  if (write.at === "store") {
-    const gated: Gated = yield* runGated(caller, write.write);
-    const deploys = write.write.command === "admit" && write.write.admit === "deploy";
-    if ("linked" in gated) return linkedAnswer(gated.linked, deploys ? "deploy" : "call it");
-    // A save and a refusal finish in the tool, so they answer as native MCP does. A Deployment's answer stays the Store's: the Run card draws it.
-    const outcome = write.write.command === "publish" || !gated.result.ok ? yield* finish(agentResume(state, [answered(gated.result)]), read, agentWrite(caller)) : gated.result;
-    return done(outcome.ok && gated.nothingDestroyed ? { ...outcome, nothing_destroyed: true } : outcome);
-  }
-  const acted = yield* runGatedAct(caller, write.write);
-  if (acted.linked !== undefined) return linkedAnswer(acted.linked);
-  return done(yield* finish(agentResume(state, [answered(acted.result)]), read, agentWrite(caller)));
+  return done(yield* finish(agentStart(call.tool, call.input, placeOf(caller, call.page), call.key), agentRead(caller), agentWrite(caller)));
 });

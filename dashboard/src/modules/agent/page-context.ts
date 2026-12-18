@@ -82,56 +82,26 @@ export function withPageContext(message: ModelMessage, block: string): ModelMess
 
 export type Listing = { project: string; environments: ReadonlyArray<{ id: string; name: string }> };
 
-/**
- * Where the page puts the agent. The dashboard keeps a page's old names after a rename, and a new Project can take an
- * old name, so the page's Environment id decides and its names are only where to look first.
- */
+/** Where the page puts the agent, by the names it shows. */
 export type PagePlace =
   /** No page, or one outside any Environment: a tool takes the Organization's defaults. */
   | { readonly at: "organization" }
-  /** The page's Environment, by its current names. */
-  | { readonly at: "here"; readonly project: string; readonly environment: string }
-  /** No Environment has the page's id any more; the names are what the page showed. */
-  | { readonly at: "gone"; readonly project: string | null; readonly environment: string | null }
-  /** The Store did not answer where the page's Environment is. */
-  | { readonly at: "unread" };
+  /** The page's Environment, by the names the page shows. */
+  | { readonly at: "here"; readonly project: string; readonly environment: string };
 
 const ORGANIZATION: PagePlace = { at: "organization" };
 
-/** Where `block` puts the agent, by current names. */
-export const placeOfPage = <E, R>(
-  block: string | undefined,
-  projects: Effect.Effect<ReadonlyArray<string>, E, R>,
-  environmentsOf: (project: string) => Effect.Effect<Listing, E, R>,
-): Effect.Effect<PagePlace, never, R> => Effect.gen(function* () {
+/** Where `block` puts the agent. */
+export function placeOfPage(block: string | undefined): PagePlace {
   const at = block === undefined ? new Map<string, string>() : readPageContext(block);
   const project = at.get("project");
   const environment = at.get("environment");
-  const id = at.get("environment_id");
-  if (id === undefined) {
-    return project === undefined || environment === undefined ? ORGANIZATION : { at: "here", project, environment } as const;
-  }
-  const listed = yield* projects;
-  const order = [...listed.filter((name) => name === project), ...listed.filter((name) => name !== project)];
-  for (const name of order) {
-    const listing = yield* environmentsOf(name);
-    const found = listing.environments.find((candidate) => candidate.id === id);
-    if (found !== undefined) return { at: "here", project: listing.project, environment: found.name } as const;
-  }
-  return { at: "gone", project: project ?? null, environment: environment ?? null } as const;
-}).pipe(Effect.catch(() => Effect.succeed({ at: "unread" } as const)));
+  return project === undefined || environment === undefined ? ORGANIZATION : { at: "here", project, environment };
+}
 
 /** The Project and Environment a tool call runs in, or why it may not run. */
-export type CallPlace =
-  | { readonly ok: true; readonly project: string | null; readonly environment: string | null }
-  | { readonly ok: false; readonly code: "not_found" | "unavailable"; readonly message: string };
+export type CallPlace = { readonly project: string | null; readonly environment: string | null };
 
-export function placeForCall(page: PagePlace, call: { readonly scoped: boolean; readonly namesProject: boolean }): CallPlace {
-  if (page.at === "here") return { ok: true, project: page.project, environment: page.environment };
-  if (page.at === "organization" || !call.scoped || call.namesProject) return { ok: true, project: null, environment: null };
-  if (page.at === "unread") {
-    return { ok: false, code: "unavailable", message: "Ployz could not read which environment this page shows. Try again, or name the project and environment to act in." };
-  }
-  const shown = page.project === null || page.environment === null ? "" : ` ${page.project}/${page.environment}`;
-  return { ok: false, code: "not_found", message: `The environment${shown} this page showed no longer exists. Name the project and environment to act in.` };
+export function placeForCall(page: PagePlace): CallPlace {
+  return page.at === "here" ? { project: page.project, environment: page.environment } : { project: null, environment: null };
 }

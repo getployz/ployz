@@ -1,5 +1,3 @@
-import { storeChangeSources } from "#/modules/config-store/store.change-sources";
-
 /**
  * Every organization-owned table: the column naming its Organization (`organization_id` unless given)
  * and the key columns its change trigger logs (joined with ':'). The spec logs every organization-owned
@@ -15,28 +13,16 @@ export const changeSources = {
   enrollment_allocation: { key: ["cluster_key"] },
   invitation: { key: ["id"] },
   machine_enrollment_token: { key: ["id"] },
-  machine_remove_attempt: { key: ["id"] },
   member: { key: ["id"] },
   organization_billing_state: { key: ["organization_id"] },
   organization_machine: { key: ["machine_id"] },
-  server_upgrade_attempt: { key: ["id"] },
-  server_drain_attempt: { key: ["id"] },
-  server_web_traffic_attempt: { key: ["id"] },
   organization_cloudflare_ingress: { key: ["organization_id"] },
-  ingress_doors_attempt: { key: ["id"] },
-  service_act: { key: ["id"] },
-  service_move: { key: ["id"] },
-  namespace_cleanup: { key: ["id"] },
-  organization_server_upgrades: { key: ["organization_id"] },
-  organization_cluster_name: { key: ["organization_id"] },
   organization_support_access: { key: ["organization_id"] },
-  organization_asks: { key: ["organization_id"] },
   organization_setup: { key: ["organization_id"] },
   organization_github_installation: { key: ["installation_id"] },
   uptime_check: { key: ["id"] },
   // Logs the check id, so a change names the one check whose open incident it touched.
   uptime_incident: { key: ["check_id"] },
-  ...storeChangeSources,
 } satisfies Record<string, { organizationColumn?: string; key: readonly string[] }>;
 
 export type ChangeSource = keyof typeof changeSources;

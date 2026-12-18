@@ -4,7 +4,7 @@ import type { Caller } from "#/modules/identity/actor";
 import type { resolveCaller } from "#/modules/identity/caller.server";
 import { decide, denied } from "#/modules/policy/decide";
 import { approvalOf, type Gate, gateOperation } from "#/modules/operations/gate.server";
-import { type Admission, REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/keyed.server";
+import { type Admission, REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/request-key";
 import type { OperationCall } from "#/modules/operations/operations.server";
 import { decodeJsonBody } from "#/server/api-route";
 import { cliRefusalResponse, NotFound, Validation } from "#/server/public-error";

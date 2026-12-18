@@ -3,14 +3,12 @@ import type { JsonValue } from "@ployz/sdk";
 import { Effect, Schedule, Schema, SchemaIssue } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, asString } from "#/lib/json";
-import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
-import { gateOperation, operationDigest } from "#/modules/operations/gate.server";
-import { proposeCall } from "#/modules/proposals/proposal-link.server";
+import type { OperationAsked } from "#/modules/operations/asked";
+import { gateOperation } from "#/modules/operations/gate.server";
 import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
 import { type Caller, personSignedIn } from "#/modules/identity/actor";
-import { decide, denied, kindOf, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
-import type { Permission } from "#/modules/organization/permissions";
+import { decide, denied, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 import { NotFound } from "#/server/public-error";
 import type { Database } from "#/server/database.server";
 
@@ -40,7 +38,6 @@ type Gate<F extends Fields, E, R> =
   | {
     readonly gate: "ask";
     readonly asked: (caller: Caller, input: InputOf<F>) => Effectful<OperationAsked, E, R>;
-    readonly agentsPropose?: true;
   };
 
 type Kind<F extends Fields, E, R> =
@@ -84,7 +81,6 @@ export type Command<N extends string = string, O extends Schema.Top = Schema.Top
   readonly name: N;
   readonly kind: "read" | "write";
   readonly gate: "never" | "ask";
-  readonly approverMustHold: Permission | null;
   readonly removes: boolean;
   readonly idempotent: boolean;
   readonly positional: readonly string[];
@@ -164,22 +160,10 @@ export function defineCommand<const N extends string, F extends Fields, O extend
       const place = { lands: reads ? "reads" as const : "organization" as const };
       const decision = decide(caller, def.requires, place);
       const lacking = denied(decision);
-      const personOnly = gate !== "never" && gate.agentsPropose === true && decision.rule.id === "person:only" && kindOf(caller) === "agent"
-        && denied(decide({ role: caller.role, support: caller.support }, def.requires, place)) === null;
-      if (lacking !== null && !personOnly) return refused("forbidden", lacking);
+      if (lacking !== null) return refused("forbidden", lacking);
       if (gate !== "never" && !reads) {
         const asked = yield* gate.asked(caller, decoded.success);
-        const propose = () => proposeCall(caller, null, {
-          verb: "call",
-          call: { command: def.name, input: fields },
-          title: operationTitle(asked.verb, asked.name),
-          effects: asked.effects,
-          digest: operationDigest(asked),
-        }).pipe(Effect.map((refusal) => ({ ok: false, refusal }) as const));
-        if (personOnly) return yield* propose();
         const gated = yield* gateOperation(caller, call.approved, { ployz: `ployz ${def.path.join(" ")}`, ...asked });
-        // An agent's call that needs a person waits in a proposal holding it, in no Environment, as every published write lands.
-        if (!gated.ok && gated.asksPerson !== undefined) return yield* propose();
         if (!gated.ok) return gated;
       }
       started = true;
@@ -192,6 +176,5 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     ) as Effect.Effect<Called<O["Type"]>, Exclude<E, Refusable>, R | Database>;
   };
   const { run: _run, ...shown } = def;
-  const approverMustHold = gate !== "never" && gate.agentsPropose === true ? def.requires : null;
-  return { ...shown, kind, gate: gate === "never" ? "never" : "ask", approverMustHold, removes: def.kind === "write" && def.removes, idempotent: def.kind === "read" || def.idempotent, invoke };
+  return { ...shown, kind, gate: gate === "never" ? "never" : "ask", removes: def.kind === "write" && def.removes, idempotent: def.kind === "read" || def.idempotent, invoke };
 }

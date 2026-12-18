@@ -16,7 +16,5 @@ export const readOrganizationChanges = Effect.fn("OrgChanges.read")(function* (i
   const [live] = yield* drizzle.select({ id: organization.id }).from(organization).where(eq(organization.id, input.organizationId))
     .pipe(Effect.mapError((cause) => new OrganizationChangeLogFailure({ cause })));
   if (live === undefined) return null;
-  const parsed = window.maxXid !== undefined ? Number(window.maxXid) : undefined;
-  const batchCursor = parsed !== undefined && Number.isSafeInteger(parsed) ? parsed : undefined;
-  return { cursor: window.cursor, batchCursor, collections: collectionsOf(window.sourceTables) };
+  return { cursor: window.cursor, collections: collectionsOf(window.sourceTables) };
 });

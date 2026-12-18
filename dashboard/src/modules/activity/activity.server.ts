@@ -7,7 +7,7 @@ import { refused } from "#/lib/refusal";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
-import { refusedFor } from "#/modules/operations/operations.server";
+import { refusedFor } from "#/modules/operations/gate.server";
 import { landsIn } from "#/modules/policy/decide";
 import { settleAsks } from "#/modules/deploy-asks/deploy-asks.server";
 import { Database } from "#/server/database.server";

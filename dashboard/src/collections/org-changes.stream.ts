@@ -7,14 +7,9 @@ import { changeNameSchema, type ChangeName } from "./read.contract";
 import { orgChanges, orgCollections } from "./registry";
 import type { CollectionScope } from "./scope";
 import { useCollectionScope } from "./use-collection-scope";
-import { refetchStoreViews } from "#/modules/config-store/store-view.queries";
 import { liveStream } from "#/lib/live.stream";
-import { storeViewNames, type StoreViewName } from "#/modules/config-store/store.change-sources";
 
-const orgChangesEventSchema = Schema.Struct({
-  collections: Schema.Array(changeNameSchema),
-  cursor: Schema.optional(Schema.Number),
-});
+const orgChangesEventSchema = Schema.Struct({ collections: Schema.Array(changeNameSchema) });
 const decodeOrgChangesEvent = Schema.decodeUnknownOption(Schema.fromJsonString(orgChangesEventSchema));
 const decodeOrganizationEvent = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ id: Schema.String })));
 
@@ -23,7 +18,7 @@ function buildOrgChangesUrl(organizationSlug: string) {
   return `${link.to}?${new URLSearchParams(link.search).toString()}`;
 }
 
-/** What each change stream name other than a Store family does: an Org Store collection refetches since its cursor, then its declaration invalidates what else it makes stale. */
+/** What each change stream name does: an Org Store collection refetches since its cursor, then its declaration invalidates what else it makes stale. */
 const invalidations = new Map<ChangeName, Invalidate>([
   ...orgCollections.map((collection): [ChangeName, Invalidate] => [collection.name, (organizationSlug, scope) => {
     void orgStoreTables[collection.name](organizationSlug, scope).utils.refetch();
@@ -32,14 +27,8 @@ const invalidations = new Map<ChangeName, Invalidate>([
   ...orgChanges.map((change): [ChangeName, Invalidate] => [change.name, change.invalidate]),
 ]);
 
-const storeViews: ReadonlySet<ChangeName> = new Set(storeViewNames);
-const isStoreView = (name: ChangeName): name is StoreViewName => storeViews.has(name);
-
-export function applyOrganizationChanges(names: readonly ChangeName[], organizationSlug: string, scope: CollectionScope, cursor?: number) {
-  // One refetch for every Store family named together, so a view two of them back reads once.
-  const views = names.filter(isStoreView);
-  if (views.length > 0) refetchStoreViews(organizationSlug, scope, views, cursor);
-  for (const name of names) if (!isStoreView(name)) invalidations.get(name)?.(organizationSlug, scope);
+export function applyOrganizationChanges(names: readonly ChangeName[], organizationSlug: string, scope: CollectionScope) {
+  for (const name of names) invalidations.get(name)?.(organizationSlug, scope);
 }
 
 /**
@@ -80,7 +69,7 @@ export function watchOrganizationChanges(
       },
       changes: (event) => {
         const changes = decodeOrgChangesEvent(event.data);
-        if (Option.isSome(changes)) applyOrganizationChanges(changes.value.collections, organizationSlug, scope, changes.value.cursor);
+        if (Option.isSome(changes)) applyOrganizationChanges(changes.value.collections, organizationSlug, scope);
       },
     },
     silenceMs: 45_000,

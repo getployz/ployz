@@ -6,10 +6,8 @@ import { readCollectionServerFn } from "#/collections/read.functions";
 import { cachedByCollectionScope, collectionKey, type CollectionScope } from "#/collections/scope";
 import { canvasGroups, canvasPositions } from "#/modules/canvas/canvas.collection";
 import { clusterDomain } from "#/modules/cluster-domain/cluster-domain.collection";
-import { clusterName } from "#/modules/cluster-name/cluster-name.collection";
 import { organizationEnrollment } from "#/modules/machines/enrollment.collection";
 import { organizationSetupCollection } from "#/modules/organization-setup/organization-setup.collection";
-import { serverUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.collection";
 import { supportAccess } from "#/modules/support-access/support-access.collection";
 
 /** Every Org Store collection is fed by the Organization change log: a refetch reads only rows changed `since` its cursor. */
@@ -30,8 +28,6 @@ export const getCanvasPositionsCollection = changeCollection(canvasPositions);
 export const getCanvasGroupsCollection = changeCollection(canvasGroups);
 export const getOrganizationEnrollmentCollection = changeCollection(organizationEnrollment);
 export const getClusterDomainCollection = changeCollection(clusterDomain);
-export const getClusterNameCollection = changeCollection(clusterName);
-export const getServerUpgradeSettingsCollection = changeCollection(serverUpgradeSettings);
 export const getSupportAccessCollection = changeCollection(supportAccess);
 export const getOrganizationSetupCollection = changeCollection(organizationSetupCollection);
 
@@ -44,8 +40,6 @@ export const orgStoreTables = {
   [canvasGroups.name]: getCanvasGroupsCollection,
   [organizationEnrollment.name]: getOrganizationEnrollmentCollection,
   [clusterDomain.name]: getClusterDomainCollection,
-  [clusterName.name]: getClusterNameCollection,
-  [serverUpgradeSettings.name]: getServerUpgradeSettingsCollection,
   [supportAccess.name]: getSupportAccessCollection,
   [organizationSetupCollection.name]: getOrganizationSetupCollection,
 } satisfies Record<CollectionName, (organizationSlug: string, scope: CollectionScope) => object>;

@@ -22,7 +22,7 @@ import type { JsonObject } from "#/db/tables";
 import { jwks, oauthClient, oauthConsent, oauthConsentSession, oauthRefreshToken } from "#/modules/identity/oauth-tables";
 import { session, verification } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
-import { REQUEST_KEY_HEADER } from "#/modules/operations/keyed.server";
+import { REQUEST_KEY_HEADER } from "#/modules/operations/request-key";
 import { removeMembership } from "#/modules/organization/membership.server";
 import { CLI_USER_AGENT_PREFIX, revokeCredential } from "#/modules/identity/organization-token.server";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";

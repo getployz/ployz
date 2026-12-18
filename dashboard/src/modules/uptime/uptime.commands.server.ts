@@ -5,7 +5,7 @@ import { refused } from "#/lib/refusal";
 import { defineCommand, WITHIN_CLI_REQUEST } from "#/modules/commands/define";
 import { readStore } from "#/modules/config-store/config-store.server";
 import type { Caller } from "#/modules/identity/actor";
-import { refusedFor } from "#/modules/operations/operations.server";
+import { refusedFor } from "#/modules/operations/gate.server";
 import { landsIn } from "#/modules/policy/decide";
 import { causeText, chartWindow, checkSteps, observationText, openIncident, uptimePercent } from "./uptime";
 import { DEFAULT_RANGE, isRangeEdge, resolveRange, type TimeRange } from "#/lib/time-range";

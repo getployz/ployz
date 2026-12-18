@@ -4,7 +4,7 @@ import { refusal, refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
 import { readStore } from "#/modules/config-store/config-store.server";
 import type { Caller } from "#/modules/identity/actor";
-import { refusedFor } from "#/modules/operations/operations.server";
+import { refusedFor } from "#/modules/operations/gate.server";
 import { landsIn } from "#/modules/policy/decide";
 import type { Conflict, Forbidden, Validation } from "#/server/public-error";
 import type { RequestSample, RouteRow } from "./requests/routes";

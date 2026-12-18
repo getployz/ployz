@@ -5,7 +5,7 @@ import { refusal, refused, type StoreRefusal, StoreRefused } from "#/lib/refusal
 import { rustMachineIdSchema } from "#/lib/schema";
 import { defineCommand } from "#/modules/commands/define";
 import type { Caller } from "#/modules/identity/actor";
-import { refusalWords } from "#/modules/machines/server-web-traffic.server";
+import { refusalWords } from "#/modules/runtime/ployz.server";
 import { kindOf, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 import { type PloyzSdkError, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { readClusterSealingToSeal } from "#/modules/sealing/cluster-sealing.server";
@@ -87,55 +87,6 @@ export const serverTrashRestore = defineCommand({
   run: (caller, input) => answered(caller, restoreTrashIn(caller.organization.id, input.machine, input.approval, serversRefused, serversConflict)),
 });
 
-const RestoreIntoInput = Schema.Struct({
-  machine: rustMachineIdSchema.annotate({ description: "The Server's ID, from server_trash_ls" }),
-  project: Schema.NonEmptyString.annotate({ description: "The target Project's name" }),
-  environment: Schema.NonEmptyString.annotate({ description: "The target Environment's name" }),
-  bound: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: "The Volume size limit in bytes" }),
-  approval: Schema.String.check(Schema.isMaxLength(64_000)).annotate({ description: "The signed TrashIntoApproval, as JSON" }),
-});
-
-const RestoredIntoOutput = Schema.Struct({
-  restored: Schema.Struct({
-    id: Schema.String,
-    into: Schema.String,
-    origin: Schema.String,
-  }),
-});
-
-export const serverTrashRestoreInto = defineCommand({
-  name: "server_trash_restore_into",
-  requires: "servers:operate",
-  path: ["volume", "trash", "restore-into"],
-  about: "Restore a Server's Trash entry into a new Volume in a live Environment",
-  title: "Restore Trash into an Environment",
-  examples: ["ployz volume trash restore ID --server web-1 --into data-restored --project app --env production"],
-  kind: "write",
-  removes: false,
-  idempotent: true,
-  gate: "never",
-  agents: false,
-  openWorld: false,
-  positional: [],
-  input: RestoreIntoInput,
-  output: RestoredIntoOutput,
-  render: "record",
-  run: (caller, input) =>
-    answered(
-      caller,
-      restoreTrashIntoIn(
-        caller.organization.id,
-        {
-          environment: { project: input.project, environment: input.environment },
-          machine: input.machine,
-          bound: input.bound,
-          approval: input.approval,
-        },
-        serversRefused,
-        storeRefused,
-      ).pipe(Effect.map((restored) => ({ restored }))),
-    ),
-});
 
 export const serverTrashEmpty = defineCommand({
   name: "server_trash_empty",

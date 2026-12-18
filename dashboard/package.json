@@ -18,7 +18,7 @@
     "intents:sync": "node scripts/sync-intent-descriptions.mjs",
     "db:check": "node --env-file-if-exists=.env node_modules/drizzle-kit/bin.js check",
     "db:generate": "node --env-file-if-exists=.env node_modules/drizzle-kit/bin.js generate",
-    "db:migrate": "node --env-file-if-exists=.env scripts/check-schema.ts --before-migrate && node --env-file-if-exists=.env node_modules/drizzle-kit/bin.js migrate && node --env-file-if-exists=.env .output/worker/index.mjs --open-store",
+    "db:migrate": "node --env-file-if-exists=.env scripts/check-schema.ts --before-migrate && node --env-file-if-exists=.env node_modules/drizzle-kit/bin.js migrate",
     "db:reset": "node --env-file-if-exists=.env scripts/db-reset.mjs && npm run db:migrate",
     "observe:migrate": "node --env-file-if-exists=.env scripts/observe-migrate.ts",
     "posthog:backfill": "node --env-file-if-exists=.env scripts/posthog-backfill.mjs",
