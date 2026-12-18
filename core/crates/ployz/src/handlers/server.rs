@@ -940,7 +940,7 @@ pub(super) fn list_command(command: Command) -> Command {
 
 pub(super) fn remove_command(command: Command) -> Command {
     base(command, "Remove a Server")
-                .long_about("Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. It lists the Volumes only that Server holds and asks yes or no; --yes answers it. Without a terminal or --yes it fails with exit 4, naming what goes. When Cloud manages the Server, Cloud removes it even with --context or --connect.")
+                .long_about("Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. It lists the Volumes only that Server holds and asks yes or no; --yes answers it. Without a terminal or --yes it fails with exit 4, naming what goes. Another Server takes it out, so run it from an approved device or over SSH on a Server. Removing the last Server Ployz Cloud manages isn't available.")
                 .arg(positional("server", true).help("Server name or ID"))
                 .arg(crate::cli::yes("Remove without asking"))
 }

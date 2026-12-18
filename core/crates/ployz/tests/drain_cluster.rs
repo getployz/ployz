@@ -362,7 +362,7 @@ async fn drain_leaves_what_it_cannot_move() {
     }
     let before = running(&mut client, &ids, 5).await;
 
-    // Signed out: nothing here could start on web-1, so the drain goes ahead.
+    // Nothing here could start on web-1, so the drain goes ahead.
     let (code, report) = cli.status(&["--json", "server", "drain", web2.name.as_str()]);
     assert_eq!(
         code,

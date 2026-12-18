@@ -5,8 +5,8 @@ use crate::drain::DrainClientExt as _;
 use std::collections::BTreeMap;
 
 use clap::ArgMatches;
-use ployz_core::{Hint, MachineName, MachineTarget, QualifiedService, RpcError, RpcErrorCode};
-use serde_json::{Value, json};
+use ployz_core::{Hint, MachineName, MachineTarget, QualifiedService, RpcError};
+use serde_json::Value;
 
 use super::target;
 use crate::deploy::Approvals;
@@ -27,14 +27,19 @@ pub(in crate::handlers) fn drain(
     let target = MachineTarget::parse(selector)?;
     let scope = DrainScope::EveryNamespace;
     let context = matches.get_one::<String>("context").map(String::as_str);
+    let device = super::holds_device_key(matches)?;
     crate::handlers::runtime()?.block_on(async {
-        let mut client = route::connect(matches, context).await?;
-        let unsigned = crate::drain::needing_versions(&mut client, &target, &scope)
-            .await
-            .map_err(|error| refusal(matches, error))?;
-        if !unsigned.is_empty() {
-            return Err(unsigned_moves(selector, &unsigned));
+        let mut client = route::connect_full(matches, context).await?;
+        if !signs_moves(&client, device) {
+            let unsigned = crate::drain::needing_versions(&mut client, &target, &scope)
+                .await
+                .map_err(|error| refusal(matches, error))?;
+            if !unsigned.is_empty() {
+                return Err(unsigned_moves(selector, &unsigned));
+            }
         }
+        // As the SDK's drain does: each Server takes a moved copy as this Device's, so
+        // the drain carries no signed versions.
         let approvals = Approvals::default();
         let cancellation = crate::cancellation::on_ctrl_c();
         let report = client
@@ -123,20 +128,28 @@ fn incomplete(report: &DrainReport) -> Error {
     Error::partial()
 }
 
-/// The refusal for a drain whose moves need signed versions, before it turns anything
-/// off: each of `services` would move to a Server that may refuse it unsigned, and only the
-/// Config Store kept those signatures.
+/// Whether this caller can sign the copies a drain moves. Only a Device signs a user
+/// Service's new copy, so a Management connection dialled as this CLI's Device can, as the
+/// SDK's drain does. SSH and the local socket create only system Services, and any other
+/// Management connection, a CI, agent or Cloud-minted key's, is an Operator. Plain TCP
+/// says nothing about its caller, so its Server decides.
+fn signs_moves(client: &crate::connect::Client, device: bool) -> bool {
+    use crate::context::Transport;
+    match client.connection().transport() {
+        Transport::Management(_) => device,
+        Transport::Tcp(_) => true,
+        Transport::Ssh { .. } | Transport::Unix(_) => false,
+    }
+}
+
+/// The refusal, before anything is turned off, for a drain whose `services` would move to
+/// a Server that refuses them unsigned, from a caller that can't sign them.
 fn unsigned_moves(server: &str, services: &[QualifiedService]) -> Error {
     let named: Vec<String> = services.iter().map(ToString::to_string).collect();
-    Error::detailed(
-        RpcErrorCode::Unsupported,
-        format!(
-            "Nothing drained from {server}: moving {} needs the signatures the Config Store kept. \
-             That isn't available yet; a later release keeps them on the Servers.",
-            named.join(", "),
-        ),
-        json!({ "server": server, "services": named }),
-    )
+    crate::handlers::unavailable::feature(&format!(
+        "Moving {} off {server} other than as an approved Device",
+        named.join(", ")
+    ))
 }
 
 /// A Drain's error as the CLI reports it. One that left services off names the command

@@ -20,8 +20,8 @@ pub(crate) fn command(command: Command) -> Command {
     )
     .long_about(
         "Forget a Server: take it out of the Cluster and revoke its keys, as ployz server \
-         rm does. It lists the Volumes only that Server holds and asks yes or no. When Cloud \
-         manages the Server, Cloud forgets it even with --context or --connect.\n\n\
+         rm does. It lists the Volumes only that Server holds and asks yes or no. Another \
+         Server takes it out, so run it from an approved device or over SSH on a Server.\n\n\
          Without a Server, forget every Server of the Organization when they were \
          deleted. Cloud tries each Server first, waiting up to ten seconds for it, and \
          refuses while any answers. Projects, settings and Deployment history stay; \
