@@ -137,8 +137,8 @@ semantics stated honestly beat strong semantics enforced badly.
 read, and any API claiming a complete Cluster view. Two allowed shapes: a
 request names the copy it expects on one Machine and carries the run number
 that Machine's own floor checks; and a Deploy lease one Machine grants for one
-Environment on itself, which every mutating request of that Deploy carries and
-only that Machine checks.
+Environment on itself, which every mutating request of that Deploy and its
+copy-listing reads carry and only that Machine checks.
 
 **Test.** Does the answer say whose observation it is and when?
 
@@ -226,8 +226,10 @@ current grant. A driver whose lease lapsed reports that Machine partial.
 Drivers on the two sides of a split may each finish their own side; that is
 accepted. A Managed Volume's first copy starts only under leases on every
 Server that could host it, so a Deploy that can't reach one of them refuses the
-Volume. A lease TTL frees a silent holder on the Machine's own clock; safety
-rests on the grant check. A late step from a dead run can at worst leave a
+Volume; that one refusal on the smaller side of a split is the price of never having
+two first copies. A lease TTL frees a silent holder on the Machine's own clock;
+safety rests on the grant check. A holder that keeps renewing keeps the lease
+until an operator signs a break. A late step from a dead run can at worst leave a
 Volume with no Writer, never two. A copy restored elsewhere while its old
 Machine was away may take writes until an operator demotes the older epoch;
 that window is accepted, not prevented. A Machine starts no second running Service
@@ -242,7 +244,7 @@ briefly run two on one Volume (#4467); that is accepted too.
 
 **Why.** In an eventually consistent Cluster, a Machine knows only itself for
 certain. A single writer inside the Cluster needs the consensus bet 2 refuses.
-One outside it is free: Cloud has Postgres, the CLI has a disk.
+Taking turns on each Machine needs none.
 
 **Red flags.**
 
@@ -250,8 +252,9 @@ One outside it is free: Cloud has Postgres, the CLI has a disk.
   narrow what it does, never authorize an effect.
 - A lease that must reach Machines the run does not touch.
 - A barrier across Machines.
-- A clock-based safety wait. A driver bounding its own patience is fine, and
-  so is a drain it asks a Machine to wait before stopping its own Container.
+- A clock-based safety wait. A driver bounding its own patience is fine, so is
+  a drain it asks a Machine to wait before stopping its own Container, and so
+  is a lease TTL that only frees a holder.
 - A resource identity meaningful without its Machine.
 - Machinery to repair operator collisions after the fact, or a single writer
   inside the Cluster. The per-Machine Deploy lease is the one prevention, and
@@ -266,9 +269,9 @@ were unreachable?
 tail live logs without it. Servers hold what they run and its signed history.
 Cloud keeps optional observe history Machines send it, a patch inbox, Remote
 MCP over a ReadOnly key, and one thin stateless driver. That driver runs only
-plans a user signed and pushes a Server built under a rule a user signed, over
-the same Machine RPC seam as SSH and under the same Deploy leases as any
-operator. Its rows are bookkeeping, never runtime truth. A verb lives in
+plans a user signed, and Server-built pushes and registry tags that a rule a
+user signed covers. It uses the same Machine RPC seam as SSH and the same
+Deploy leases as any operator. Its rows are bookkeeping, never runtime truth. A verb lives in
 `ployz` if a cloudless Cluster needs it; otherwise Cloud publishes it as data.
 
 **Why.** The Cluster must stay operable without Cloud. Without an operator, a
@@ -285,7 +288,8 @@ widens a change no user signed, a patch from the inbox applied without a
 user's signature, a Cloud-held key above ReadOnly for Remote MCP.
 
 **Test.** If Cloud vanished mid-operation, is every Machine still correct, and
-can every client still deploy?
+can every client still deploy? Could someone who took over Cloud get a Sealed
+value or Volume data out, or add a Server, Device or trusted key?
 
 ## 8. Evidence over claims
 
