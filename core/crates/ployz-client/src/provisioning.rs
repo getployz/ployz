@@ -21,7 +21,7 @@ mod preflight;
 mod setup_tests;
 
 use bootstrap::{Bootstrap, Release};
-pub use preflight::DockerConsent;
+pub use preflight::{DockerConsent, Refusal, ShownBlocker};
 
 /// Where the installer puts `ployzd` on a Machine.
 const INSTALLED_DAEMON: &str = "/usr/local/bin/ployzd";
@@ -171,12 +171,8 @@ pub enum ProvisionError {
     #[error("zfs storage preparation requires the installer; remove --no-install")]
     ZfsWithoutInstaller,
     /// What stops Ployz on the Server, found before anything was installed on it or changed.
-    /// `fix` is the command line again with `--replace-docker`, when that clears them all.
-    #[error("{}", Self::blocked_text(.blockers))]
-    Blocked {
-        blockers: Vec<ployz_core::probe_document::Blocker>,
-        fix: Option<String>,
-    },
+    #[error("{0}")]
+    Blocked(Box<preflight::Refusal>),
     #[error("Could not check this Server before installing.")]
     Probe(#[source] ployz_host::Error),
     #[error("Could not check the Server before installing: {0}")]
@@ -186,27 +182,14 @@ pub enum ProvisionError {
 }
 
 impl ProvisionError {
-    /// The refusal of a host with `blockers`: the only one, or every one numbered.
+    /// The refusal this failure reports.
     #[must_use]
-    pub fn blocked_text(blockers: &[ployz_core::probe_document::Blocker]) -> String {
-        match blockers {
-            [_] => ployz_host::listing(blockers),
-            many => format!(
-                "Ployz can't install on this Server until {} problems are fixed:\n{}",
-                many.len(),
-                ployz_host::listing(many)
-            ),
-        }
-    }
-
-    /// The blockers this failure reports, and whether `--replace-docker` clears them all.
-    #[must_use]
-    pub fn blockers(&self) -> Option<(&[ployz_core::probe_document::Blocker], bool)> {
-        if let Self::Blocked { blockers, fix } = self {
-            return Some((blockers, fix.is_some()));
+    pub fn refusal(&self) -> Option<&preflight::Refusal> {
+        if let Self::Blocked(refusal) = self {
+            return Some(refusal);
         }
         if let Self::CleanupAfter { primary, .. } = self {
-            return primary.blockers();
+            return primary.refusal();
         }
         None
     }
@@ -220,9 +203,11 @@ impl Coded for ProvisionError {
             | ProvisionError::RemoteTransport(_)
             | ProvisionError::Connection(_)
             | ProvisionError::ZfsWithoutInstaller => RpcErrorCode::InvalidArgument,
-            ProvisionError::HostKeyUnknown { .. }
-            | ProvisionError::Blocked { fix: Some(_), .. } => RpcErrorCode::ConfirmationRequired,
-            ProvisionError::Blocked { fix: None, .. } => RpcErrorCode::Unsupported,
+            ProvisionError::HostKeyUnknown { .. } => RpcErrorCode::ConfirmationRequired,
+            ProvisionError::Blocked(refusal) if refusal.fix.is_some() => {
+                RpcErrorCode::ConfirmationRequired
+            }
+            ProvisionError::Blocked(_) => RpcErrorCode::Unsupported,
             ProvisionError::NotRoot
             | ProvisionError::SudoRequired { .. }
             | ProvisionError::HostKeyChanged { .. } => RpcErrorCode::Unauthenticated,
@@ -259,10 +244,12 @@ impl Coded for ProvisionError {
     }
 
     fn evidence(&self) -> Option<Value> {
-        if let Self::Blocked { blockers, fix } = self {
+        if let Self::Blocked(refusal) = self {
             return Some(serde_json::json!({
-                "blockers": blockers,
-                "fix": fix.as_ref().map(|_| "replace_docker"),
+                "headline": refusal.headline,
+                "blockers": refusal.blockers,
+                "fix": refusal.fix.as_ref().map(|_| "replace_docker"),
+                "fixNote": refusal.fix_note,
             }));
         }
         let Self::CleanupAfter { cleanup, .. } = self else {
@@ -280,9 +267,8 @@ impl Coded for ProvisionError {
         if let Self::HostKeyUnknown { accept, .. } = self {
             return vec![Hint::Next(accept.clone())];
         }
-        if let Self::Blocked {
-            fix: Some(rerun), ..
-        } = self
+        if let Self::Blocked(refusal) = self
+            && let Some(rerun) = &refusal.fix
         {
             return vec![Hint::Next(rerun.clone())];
         }

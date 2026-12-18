@@ -5,12 +5,13 @@
 //! `DO_NOT_TRACK` turns it off. Its profile never carries hostnames, IPs, the Server name,
 //! labels, Machine ids or secrets. On failure, `error` is the message the user saw; Cloud
 //! removes IP addresses from it, but hostnames may remain. A failure that stopped on what the
-//! host is lists every `blockers` it found, and `fix` names the flag that clears them all.
+//! host is carries a short `headline` and every `blockers` it found with a one-line `summary`;
+//! `fix` names the flag that clears them all, and `fixNote` what it changes.
 
 use ployz_core::error_chain;
 use std::{path::Path, time::Instant};
 
-use ployz_core::probe_document::Blocker;
+use crate::provisioning::ShownBlocker;
 use ployz_core::{CloudEnrollToken, MachineToken, StorageChoice};
 use serde::Serialize;
 
@@ -92,9 +93,13 @@ enum Outcome {
         failed_step_seconds: f64,
         error: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        blockers: Option<Vec<Blocker>>,
+        headline: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        blockers: Option<Vec<ShownBlocker>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         fix: Option<Fix>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fix_note: Option<String>,
     },
 }
 
@@ -105,15 +110,19 @@ enum Fix {
 }
 
 fn failed(step: Step, seconds: f64, error: &(dyn std::error::Error + 'static)) -> Outcome {
-    let blocked = std::iter::successors(Some(error), |link| link.source())
+    let refusal = std::iter::successors(Some(error), |link| link.source())
         .find_map(|link| link.downcast_ref::<crate::provisioning::ProvisionError>())
-        .and_then(crate::provisioning::ProvisionError::blockers);
+        .and_then(crate::provisioning::ProvisionError::refusal);
     Outcome::Failed {
         failed_step: step,
         failed_step_seconds: seconds,
         error: error_chain::row(error),
-        blockers: blocked.map(|(blockers, _)| blockers.to_vec()),
-        fix: blocked.and_then(|(_, fixable)| fixable.then_some(Fix::ReplaceDocker)),
+        headline: refusal.map(|refusal| refusal.headline.clone()),
+        blockers: refusal.map(|refusal| refusal.blockers.clone()),
+        fix: refusal
+            .and_then(|refusal| refusal.fix.as_ref())
+            .map(|_| Fix::ReplaceDocker),
+        fix_note: refusal.and_then(|refusal| refusal.fix_note.clone()),
     }
 }
 
@@ -329,34 +338,52 @@ mod tests {
     #[test]
     fn a_blocked_failure_reports_every_blocker_and_its_fix() {
         use crate::failure::Failure;
-        use crate::provisioning::ProvisionError;
-        use ployz_core::probe_document::BlockerCode;
+        use crate::provisioning::{ProvisionError, Refusal};
+        use ployz_core::probe_document::{Blocker, BlockerCode};
 
         let blockers = vec![
-            Blocker::new(BlockerCode::DockerTooOld, "old"),
-            Blocker::new(BlockerCode::BuildxTooOld, "buildx"),
+            ShownBlocker {
+                blocker: Blocker::new(BlockerCode::DockerTooOld, "old"),
+                summary: "Docker 26.1 (needs 29.2+)".into(),
+            },
+            ShownBlocker {
+                blocker: Blocker::new(BlockerCode::BuildxTooOld, "buildx"),
+                summary: "Buildx 0.13 (needs 0.18+)".into(),
+            },
         ];
-        let fixable = Failure::from(ProvisionError::Blocked {
-            blockers: blockers.clone(),
-            fix: Some("ployz server add --replace-docker".into()),
-        });
+        let refusal = |fix: bool| {
+            Box::new(Refusal {
+                headline: "Docker on this server is too old".into(),
+                blockers: blockers.clone(),
+                fix: fix.then(|| "ployz server add --replace-docker".into()),
+                fix_note: fix.then(|| "Replaces Debian's Docker packages with Docker's own".into()),
+            })
+        };
+        let fixable = Failure::from(ProvisionError::Blocked(refusal(true)));
         let body = serde_json::to_value(failed(Step::Install, 1.5, &fixable)).unwrap();
         assert_eq!(body.get("outcome"), Some(&serde_json::json!("failed")));
         assert_eq!(body.get("failedStep"), Some(&serde_json::json!("install")));
         assert_eq!(
+            body.get("headline"),
+            Some(&serde_json::json!("Docker on this server is too old"))
+        );
+        assert_eq!(
             body.get("blockers"),
             Some(&serde_json::json!([
-                {"code": "docker_too_old", "message": "old"},
-                {"code": "buildx_too_old", "message": "buildx"},
+                {"code": "docker_too_old", "message": "old", "summary": "Docker 26.1 (needs 29.2+)"},
+                {"code": "buildx_too_old", "message": "buildx", "summary": "Buildx 0.13 (needs 0.18+)"},
             ]))
         );
         assert_eq!(body.get("fix"), Some(&serde_json::json!("replace_docker")));
+        assert_eq!(
+            body.get("fixNote"),
+            Some(&serde_json::json!(
+                "Replaces Debian's Docker packages with Docker's own"
+            ))
+        );
 
         let unfixable = Failure::from(ProvisionError::CleanupAfter {
-            primary: Box::new(ProvisionError::Blocked {
-                blockers,
-                fix: None,
-            }),
+            primary: Box::new(ProvisionError::Blocked(refusal(false))),
             causes: None,
             cleanup: Box::new(ProvisionError::NotRoot),
             remove: "rm".into(),
@@ -368,12 +395,17 @@ mod tests {
                 .map(Vec::len),
             Some(2)
         );
-        assert!(body.get("fix").is_none(), "{body}");
+        assert!(
+            body.get("fix").is_none() && body.get("fixNote").is_none(),
+            "{body}"
+        );
 
         let other = Failure::from(ProvisionError::NotRoot);
         let body = serde_json::to_value(failed(Step::Install, 1.5, &other)).unwrap();
         assert!(
-            body.get("blockers").is_none() && body.get("fix").is_none(),
+            body.get("blockers").is_none()
+                && body.get("fix").is_none()
+                && body.get("headline").is_none(),
             "{body}"
         );
     }

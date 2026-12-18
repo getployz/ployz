@@ -574,12 +574,12 @@ async fn the_hosts_probe_refuses_before_installing_and_the_flag_reaches_the_inst
         )
         .await
         .unwrap_err();
-    let ProvisionError::Blocked { blockers, fix } = &error else {
+    let ProvisionError::Blocked(refusal) = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(blockers.len(), 3);
+    assert_eq!(refusal.blockers.len(), 3);
     assert_eq!(
-        fix.as_deref(),
+        refusal.fix.as_deref(),
         Some("ployz server add root@host --replace-docker")
     );
     let said = fs::read_to_string(&log).unwrap();

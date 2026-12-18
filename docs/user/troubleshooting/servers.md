@@ -107,17 +107,23 @@ only**; see [Start without ZFS](../servers/add-a-server.md#start-without-zfs) fo
 ## The install stops while checking Docker
 
 The server already has a Docker that Ployz can't use. Setup checks before it installs or
-changes anything, and lists every problem it found:
+changes anything, and lists every problem it found, with the full detail below:
 
 ```text
-error: Ployz can't install on this Server until 3 problems are fixed:
+error: Docker on this server is too old
+  Docker 26.1 (needs 29.2+)
+  Buildx 0.13 (needs 0.18+)
+  containerd image store off
+Fix: sudo ployz server add --code ... --replace-docker
+  Replaces Debian's Docker packages with Docker's own
+
 1. Docker 26.1.5+dfsg1 from Debian's docker.io package is too old: ...
 2. Docker Buildx 0.13.1+ds1 from the docker-buildx package is too old: ...
 3. Docker isn't using the containerd image store, ...
 next: sudo ployz server add --code ... --replace-docker
 ```
 
-When Docker came from a package manager, run the `next:` line: `--replace-docker` fixes every
+When Docker came from a package manager, run the `Fix:` line: `--replace-docker` fixes every
 problem listed in one run. In a terminal, Ployz asks first instead. It names the packages it
 removes, any other package that needs them and would go too (such as `podman`), and how many
 running containers restart. Images and containers made before the
