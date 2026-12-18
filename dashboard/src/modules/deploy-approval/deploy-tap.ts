@@ -13,7 +13,6 @@ import { environmentKey } from "#/modules/config-store/environment-ref";
 import { type Approval, approve, type SessionOwner, type Signer } from "#/modules/passkeys/browser-session";
 import type { IdentityCard, OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
 import { draftSource, type OwnerOf, priorFor, type VersionsAsked, withdrawalsOf } from "./source-step";
 
@@ -89,6 +88,9 @@ export function reviewed(prepared: Prepared, planned: DeployPlan): Prepared {
     },
   };
 }
+
+/** What the Store reads after a version as the loss its review was bound to. */
+const LOSS_MARK = "#loss-";
 
 /** How long a bundle stays open after the browser drafts it. */
 const WINDOW_MS = 10 * 60_000;

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { InngestTestEngine } from "@inngest/test";
 import { Inngest } from "inngest";
 import { describe, expect, it } from "vitest";
@@ -23,9 +22,7 @@ async function stepsOf(remove: boolean, status: "applied" | "failed" | "unknown"
     ["placement-0", { kind: "stopped" }],
     ["place-volumes", []],
     ["run-deployment", ran],
-    ["finish-volumes", null],
     ["sweep", { deployments: [], closing: [] }],
-    ["delete-orphan-mirrors", []],
   ]);
   const ids = ["record-run", ...results.keys(), "mail-failure", "sync-uptime", "forget-run", "github-starts-recorded"];
   await new InngestTestEngine({
@@ -36,25 +33,12 @@ async function stepsOf(remove: boolean, status: "applied" | "failed" | "unknown"
   return order;
 }
 
-describe("an applied Deployment's orphan mirror scan", () => {
-  it("runs after a removal's sweep, once the removed Environment no longer holds its Volumes' names", async () => {
-    const order = await stepsOf(true);
-    expect(order.slice(-2)).toEqual(["sweep", "delete-orphan-mirrors"]);
-  });
-
-  it("comes without a sweep for a Deployment that removes nothing", async () => {
-    const order = await stepsOf(false);
-    expect(order).not.toContain("sweep");
-    expect(order.at(-1)).toBe("delete-orphan-mirrors");
-  });
-});
-
 describe("a Deployment's failure email", () => {
   it("is sent once it ended failed or unknown, after the run is wrapped up", async () => {
     for (const status of ["failed", "unknown"] as const) {
       const order = await stepsOf(false, status);
       expect(order.slice(order.indexOf("run-deployment")))
-        .toEqual(["run-deployment", "finish-volumes", "sync-uptime", "forget-run", "mail-failure"]);
+        .toEqual(["run-deployment", "sync-uptime", "forget-run", "mail-failure"]);
     }
   });
 
@@ -63,7 +47,6 @@ describe("a Deployment's failure email", () => {
   });
 });
 
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 describe("a Deployment whose Servers Cloud checks first", () => {
   const ran = async (servers: ServersLacking | string[]) => {
@@ -99,15 +82,6 @@ describe("a Deployment whose Servers Cloud checks first", () => {
   });
 });
 
-describe("a Deploy's storage steps", () => {
-  it("never sleep or wait on a run the Deploy did not start", () => {
-    const deployment = read("./store-deployment.inngest.ts");
-    expect(deployment).not.toContain("placement-wait");
-    expect(deployment).not.toContain("step.sleep");
-    expect(read("../volume-placement/volume-placement.deploy.server.ts")).not.toContain("listActiveVolumeRuns");
-  });
-});
-
 describe("a Deployment with several Git Services", () => {
   const target = (service: string) => ({ build: `dep.${service}`, service, repository: "acme/web", repositoryId: 42, installationId: 7, hasNext: false });
   const builds = [target("web"), target("api"), target("docs")];
@@ -121,9 +95,7 @@ describe("a Deployment with several Git Services", () => {
       ["placement-0", { kind: "stopped" }],
       ["place-volumes", []],
       ["run-deployment", { ran: { id: "dep", status: "applied", remove: false } }],
-      ["finish-volumes", null],
-      ["delete-orphan-mirrors", []],
-      ...memo,
+          ...memo,
     ]);
     const ran: string[] = [];
     await new InngestTestEngine({

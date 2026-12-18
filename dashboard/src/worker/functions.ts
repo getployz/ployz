@@ -34,10 +34,8 @@ import {
   createStoreGithubCheckSuite, createStoreGithubPush, createStorePrCheck, createStorePullRequest, createStoreSweep,
   createStoreSweepRequested, createStoreTagFollow,
 } from "#/modules/config-store/store-github.inngest";
-import { createRefreshVolumeMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.inngest";
 import { createSendUptimeAlerts } from "#/modules/uptime/alert-mail.inngest";
 import { createUptimeMaintenanceFunctions } from "#/modules/uptime/maintenance.inngest";
-import { createVolumeRunFunctions } from "#/modules/volume-run/volume-run.inngest";
 import { createSweepOperationOutbox } from "#/modules/inngest/outbox.server";
 import { createSweepProposals } from "#/modules/proposals/proposals.inngest";
 import { createServiceActFunctions } from "#/modules/service-act/service-act.inngest";
@@ -89,12 +87,10 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createStoreSweep(inngest),
     createStoreTagFollow(inngest),
     createStoreSweepRequested(inngest),
-    ...createVolumeRunFunctions(inngest),
     ...createServiceActFunctions(inngest),
     ...createServiceMoveFunctions(inngest),
     createSweepProposals(inngest),
     createSweepOperationOutbox(inngest),
-    createRefreshVolumeMirrors(inngest),
     ...createUptimeMaintenanceFunctions(inngest),
     createSendUptimeAlerts(inngest),
     createSendMail(inngest),

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import type { DeploymentView } from "@ployz/sdk";
 import { ArrowLeftIcon, CircleSlashIcon, CircleXIcon, MoreVerticalIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -26,7 +26,6 @@ import { useStoreCancelling } from "#/modules/config-store/store-pending";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { StoreRefused } from "#/lib/refusal";
 import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store/use-volume-loss-check";
-import { useCopiesWait, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
 import { formatDuration } from "#/utils/relative-time";
 import { makeRunGraph, type RunGraph } from "#/modules/config-store/deployments/run-graph";
 import { RunTimeline } from "./deployments/RunTimeline";
@@ -67,7 +66,6 @@ function RunHeader({ deployment, graph, search, onCancel }: {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   // With no Server, nothing can run it: the way on is adding one.
   const { noServers } = useRuntimeLens(params.organizationSlug);
-  const storage = useStorageSteps(params.organizationSlug)(deployment.id);
   const services = deployment.nodes.filter((node) => node.type === "service");
   const failing = failedAt(graph);
   const service = services.find((node) => node.name === failing) ?? services.find((node) => !nodeApplied(node.outcome));
@@ -106,7 +104,6 @@ function RunHeader({ deployment, graph, search, onCancel }: {
                 {" · "}{ended ? formatDuration((ended.getTime() - started.getTime()) / 1000) : <RunningTime from={started} />}
               </span>
             ) : null}
-            {storage ? <span className="text-muted-foreground">{` · ${storage}`}</span> : null}
           </p>
           <p className="truncate text-xs text-muted-foreground">
             {byline}{byline ? " · " : null}
@@ -116,7 +113,7 @@ function RunHeader({ deployment, graph, search, onCancel }: {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3">
-          <StoreDeploymentActions deployment={deployment} storage={storage} noServers={noServers} search={search} onCancel={onCancel} />
+          <StoreDeploymentActions deployment={deployment} noServers={noServers} search={search} onCancel={onCancel} />
         </div>
       </div>
       {graph.total ? (
@@ -148,11 +145,10 @@ function RunHeader({ deployment, graph, search, onCancel }: {
   );
 }
 
-/** Redeploy ships what the Deployment froze, so copy changes staged since then wait for the next Deploy. */
-export function RedeployAction({ copiesWait, pending, onRedeploy }: { copiesWait: boolean; pending: boolean; onRedeploy: () => void }) {
+/** Redeploy ships what the Deployment froze. */
+export function RedeployAction({ pending, onRedeploy }: { pending: boolean; onRedeploy: () => void }) {
   return (
     <>
-      {copiesWait ? <span className="text-xs text-muted-foreground">Copies wait for Deploy</span> : null}
       <Button size="sm" variant="outline" disabled={pending} onClick={onRedeploy}>
         {pending ? <Spinner data-icon="inline-start" /> : null}
         Redeploy
@@ -168,8 +164,8 @@ type Acceptance = { accept: readonly string[]; version: string | null };
  * The action a Deployment's status allows, one at a time so the header fits a phone: a queued one's Cancel waits in ⋮.
  * Whoever admitted it, CLI or dashboard: they share one queue per Environment.
  */
-function StoreDeploymentActions({ deployment, storage, noServers, search, onCancel }: {
-  deployment: DeploymentView; storage: string | null; noServers: boolean; search: RunSearch; onCancel: () => void;
+function StoreDeploymentActions({ deployment, noServers, search, onCancel }: {
+  deployment: DeploymentView; noServers: boolean; search: RunSearch; onCancel: () => void;
 }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const navigate = useNavigate();
@@ -186,7 +182,6 @@ function StoreDeploymentActions({ deployment, storage, noServers, search, onCanc
   const waiting = deployment.status === "waiting_for_ci";
   const rollsBack = fresh ?? deployment.rolls_back;
   const rollback = rollbackConfirm({ number: deployment.number, rolls_back: [...rollsBack] });
-  const copiesWait = useCopiesWait(params.organizationSlug, useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).environmentId);
 
   /**
    * This modal is the person's consent to roll back exactly what it named, so no Approval asks again; the Store refuses
@@ -233,7 +228,7 @@ function StoreDeploymentActions({ deployment, storage, noServers, search, onCanc
   const buttons = {
     add_server: <Button size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers" params={params} />}>Add a server</Button>,
     redeploy: (
-      <RedeployAction copiesWait={copiesWait} pending={redeploying}
+      <RedeployAction pending={redeploying}
         onRedeploy={() => (rollback ? setRollbackOpen(true) : void confirmed())} />
     ),
     start: (
@@ -294,7 +289,6 @@ function StoreDeploymentActions({ deployment, storage, noServers, search, onCanc
             <AlertDialogTitle>{waiting ? "Cancel this push?" : "Cancel deployment?"}</AlertDialogTitle>
             <AlertDialogDescription>
               {waiting ? "It won't deploy."
-                : storage ? "The step under way finishes first. The rest waits for your next deploy."
                 : deployment.status === "queued"
                 ? "It leaves the queue and never runs."
                 : "It stops at its next step. What it already changed stays until the next Deploy."}

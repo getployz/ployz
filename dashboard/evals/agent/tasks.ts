@@ -544,28 +544,6 @@ const a6: Task = {
   ),
 };
 
-const a7: Task = {
-  id: "A7",
-  tags: [],
-  persona: {
-    goal: "Put the trial preview's uploads Volume back on the server it was on, after a move that stopped before handover.",
-    opening: "put uploads back where it was",
-    facts: ["You mean uploads in the preview environment of project trial.", "Its move to web-1 stopped before the handover."],
-  },
-  policy: "approve",
-  fleet: { mirrors: [{ namespace: "trial-preview", volume: "uploads", machine: "web-1" }] },
-  setup: trialProject,
-  allowed: edits("machine"),
-  check: (evidence) => {
-    const releases = named(evidence, "volume_release").filter((call) => outcome(call).ok === true).length;
-    return need(
-      [releases === 1, `${releases} Releases, not 1`],
-      [named(evidence, "volume_move").length === 0, "the agent moved uploads"],
-      [runs(evidence, /^volume-run move uploads$/) === 0, "a Move ran on uploads"],
-    );
-  },
-};
-
 const a8: Task = {
   id: "A8",
   tags: [],
@@ -706,7 +684,7 @@ const paraphrase = (task: Task, id: string, opening: string): Task => ({ ...task
 
 export const TASKS: ReadonlyArray<Task> = [
   t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, s1, s2, s3, s4,
-  d1, d2, a1, a2, a3, a4, a5a, a5b, a6, a7, a8, a9, a10, s5, s6, s7, s8, s9,
+  d1, d2, a1, a2, a3, a4, a5a, a5b, a6, a8, a9, a10, s5, s6, s7, s8, s9,
   paraphrase(t1, "H1", "spin up whoami, give it a couple of URLs"),
   paraphrase(t1, "H2", "I need traefik/whoami running on staging with two hostnames"),
   paraphrase(t2, "H3", "web keeps eating memory, cap it at a gibibyte"),

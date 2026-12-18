@@ -1,6 +1,5 @@
 import { BoxIcon, CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleStopIcon, CircleXIcon, GlobeIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { plural } from "#/lib/plural";
 import { RelativeTime } from "#/components/relative-time";
 import { SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -11,7 +10,6 @@ import { drainBusy, drainButtonLabel, type DrainRow, type DrainTone, type DrainV
 import { useServerPolicy } from "#/modules/machines/server-policy.hooks";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
-import { useStagedOffServer } from "#/modules/volume-placement/volume-placement.hooks";
 import { PolicyStalled } from "./policy-stalled";
 
 /** Whether this Server takes Services, and Drain. Off alone is a cordon: nothing new lands here, nothing moves. */
@@ -30,7 +28,6 @@ export function ServerServicesSection({ machine, organizationSlug, lastToRunServ
 }) {
   const policy = useServerPolicy(machine, organizationSlug, "services setting");
   const busy = drainBusy(view);
-  const staged = useStagedOffServer(organizationSlug, machine.id);
   return (
     <ServerServicesRows
       acceptsServices={policy.acceptsServices}
@@ -41,7 +38,6 @@ export function ServerServicesSection({ machine, organizationSlug, lastToRunServ
       left={left}
       onDrain={onDrain}
       unavailable={busy ? null : unavailable}
-      staged={staged}
       gate={gate}
       stalledWarning={policy.stalled ? <PolicyStalled machine={machine} onRetry={policy.retry} /> : null}
     />
@@ -50,10 +46,9 @@ export function ServerServicesSection({ machine, organizationSlug, lastToRunServ
 
 /**
  * The Services section as it renders: the switch, the Drain row, and the latest Drain's result. While a Drain is under
- * way it lists what it still has to move, each Service leaving the list as it leaves this Server. Volumes move with the
- * next Deploy, so the row counts those staged to leave.
+ * way it lists what it still has to move, each Service leaving the list as it leaves this Server.
  */
-export function ServerServicesRows({ acceptsServices, lastToRunServices, onAcceptsServices, applying = false, view, left, onDrain, unavailable, staged, gate, stalledWarning }: {
+export function ServerServicesRows({ acceptsServices, lastToRunServices, onAcceptsServices, applying = false, view, left, onDrain, unavailable, gate, stalledWarning }: {
   acceptsServices: boolean;
   lastToRunServices: boolean;
   onAcceptsServices: (acceptsServices: boolean) => void;
@@ -62,8 +57,6 @@ export function ServerServicesRows({ acceptsServices, lastToRunServices, onAccep
   left: readonly DrainRow[];
   onDrain: () => void;
   unavailable: string | null;
-  /** Volume primaries here staged to move off. */
-  staged: number;
   gate: RoleGate;
   stalledWarning?: ReactNode;
 }) {
@@ -92,7 +85,6 @@ export function ServerServicesRows({ acceptsServices, lastToRunServices, onAccep
         {view.kind === "finished" && view.stoppedEarly !== null ? (
           <p className="text-sm text-warning">It stopped early: {view.stoppedEarly}.</p>
         ) : null}
-        {staged > 0 ? <p className="text-sm text-muted-foreground">Next deploy moves {plural(staged, "volume")}</p> : null}
       </SettingsRow>
       {busy ? <DrainRows rows={left} label="Left to move" /> : view.kind === "finished" ? <DrainRows rows={view.rows} label="Drain result" /> : null}
     </SettingsSection>

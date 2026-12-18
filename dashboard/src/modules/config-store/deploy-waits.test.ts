@@ -9,11 +9,11 @@ const web = { name: "web", replicas: 2 };
 
 it("names a Service whose Volume is on a Server outside the region it is kept in, in the Deploy's words", () => {
   const moved = deployWaits({ services: [web, postgres], home: "syd", volumes, copies: [copy("m1")], servers });
-  expect(moved).toEqual([{ service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume move pg-data --to <a server in syd>, or run it in fsn", refused: false }]);
+  expect(moved).toEqual([{ service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in fsn", refused: false }]);
   const pinned = deployWaits({ services: [{ ...postgres, replicas: { syd: 1 } }], home: "fsn", volumes, copies: [copy("m1")], servers });
-  expect(pinned).toEqual([{ service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume move pg-data --to <a server in syd>, or run it in fsn", refused: false }]);
+  expect(pinned).toEqual([{ service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in fsn", refused: false }]);
   const unlabelled = deployWaits({ services: [postgres], home: "syd", volumes, copies: [copy("m1")], servers: [{ id: "m1", name: "machine-1", region: null }, { id: "m2", name: "machine-2", region: "syd" }] });
-  expect(unlabelled).toEqual([{ service: "postgres", why: "its Volume pg-data is in default. Move it with ployz volume move pg-data --to <a server in syd>, or run it in default", refused: false }]);
+  expect(unlabelled).toEqual([{ service: "postgres", why: "its Volume pg-data is in default. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in default", refused: false }]);
 });
 
 it("names a Service the Deploy refuses, in the Engine's words, when a Service kept elsewhere shares its Volume", () => {
@@ -83,7 +83,7 @@ it("holds a Service mounting a made Volume to the Volume's region, wherever its 
 
 it("names a Service whose Volume has only a mirror in its region, as the Deploy looks for the copy it writes to", () => {
   const waits = deployWaits({ services: [postgres], home: "syd", volumes, copies: [copy("m1"), copy("m2", "slot")], servers });
-  expect(waits).toEqual([{ service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume move pg-data --to <a server in syd>, or run it in fsn", refused: false }]);
+  expect(waits).toEqual([{ service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in fsn", refused: false }]);
 });
 
 it("names no Service whose Volume is written in its region", () => {
@@ -104,7 +104,7 @@ it("names a Service whose Volume is on a Server its row doesn't match, though an
   const boat = { ...postgres, replicas: [{ pool: "boat", count: 1 }] };
   expect(deployWaits({ services: [boat], home: "fsn", volumes, copies: [copy("m1")], servers: pooled })).toEqual([{
     service: "postgres",
-    why: "its Volume pg-data is on machine-1, which its row of replicas doesn't match. Move it with ployz volume move pg-data --to <a server the row matches>, or set the row to match machine-1",
+    why: "its Volume pg-data is on machine-1, which its row of replicas doesn't match. Move it with ployz volume mirror pg-data --to <a server the row matches> --wait, then ployz service move postgres --to that server, or set the row to match machine-1",
     refused: false,
   }]);
   expect(deployWaits({ services: [boat], home: "fsn", volumes, copies: [copy("m3")], servers: pooled })).toEqual([]);
@@ -124,7 +124,7 @@ it("names a Volume outside a Service's row before a sharer kept elsewhere, as th
   const waits = deployWaits({ services: [row, { name: "reader", replicas: { syd: 1 } }], home: "fsn", volumes: shared, copies: [copy("m2")], servers });
   expect(waits.find(({ service }) => service === "postgres")).toEqual({
     service: "postgres",
-    why: "its Volume pg-data is on machine-2, which its row of replicas doesn't match. Move it with ployz volume move pg-data --to <a server the row matches>, or set the row to match machine-2",
+    why: "its Volume pg-data is on machine-2, which its row of replicas doesn't match. Move it with ployz volume mirror pg-data --to <a server the row matches> --wait, then ployz service move postgres --to that server, or set the row to match machine-2",
     refused: false,
   });
 });

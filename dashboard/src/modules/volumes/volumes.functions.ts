@@ -1,14 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
-import { Schema } from "effect";
-import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
+import { Effect, Schema } from "effect";
+import { resizeVolumeAs } from "#/modules/operations/operations.server";
+import { Conflict } from "#/server/public-error";
+import { authenticated, callerMiddleware, runActor, strictValidator } from "#/server/tanstack";
 import {
-  addMirror, readEnvironmentPlaces, readSnapshots, removeMirror, retireOldCopy, runRestore, takeSnapshot,
+  addMirror, readEnvironmentPlaces, readSnapshots, removeMirror, runRestore, takeSnapshot,
 } from "./volumes.server";
-import { EnvironmentInput, RunRestoreInput, SignedJson } from "./volume-inputs";
-
-const ServerName = Schema.NonEmptyString.check(Schema.isMaxLength(63));
-const VolumeInput = Schema.Struct({ ...EnvironmentInput.fields, volumeId: Schema.NonEmptyString });
-const OnServer = Schema.Struct({ ...VolumeInput.fields, server: ServerName });
+import { AddMirrorInput, EnvironmentInput, OnServer, ResizeVolumeInput, RunRestoreInput, SignedJson } from "./volume-inputs";
 
 export const readEnvironmentPlacesServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
@@ -22,7 +20,7 @@ export const readSnapshotsServerFn = createServerFn({ method: "GET" })
 
 export const addMirrorServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
-  .validator(strictValidator(Schema.Struct({ ...VolumeInput.fields, to: ServerName })))
+  .validator(strictValidator(AddMirrorInput))
   .handler(({ context, data }) => runActor(context, addMirror(context.actor, data)));
 
 export const removeMirrorServerFn = createServerFn({ method: "POST" })
@@ -40,7 +38,10 @@ export const runRestoreServerFn = createServerFn({ method: "POST" })
   .validator(strictValidator(RunRestoreInput))
   .handler(({ context, data }) => runActor(context, runRestore(context.actor, data)));
 
-export const retireOldCopyServerFn = createServerFn({ method: "POST" })
-  .middleware(authenticated)
-  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, approval: SignedJson })))
-  .handler(({ context, data }) => runActor(context, retireOldCopy(context.actor, data)));
+export const resizeVolumeServerFn = createServerFn({ method: "POST" })
+  .middleware([callerMiddleware(ResizeVolumeInput)])
+  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
+    const resized = yield* resizeVolumeAs(context.caller, data);
+    if (!resized.ok) return yield* new Conflict({ message: resized.refusal.message, userFacing: true });
+    return resized.held;
+  })));

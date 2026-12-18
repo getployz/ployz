@@ -109,7 +109,7 @@ describe("decide on a change", () => {
     expect(decide(caller("member", "agent"), "save", { ...at, destroys: false }).effect).toBe("allow");
     expect(decide(caller("member", "agent"), "deploy", { ...at, destroys: true, asks: { ...at.asks, destructive_deploys: "allow" } }).effect).toBe("allow");
     expect(decide(caller("member", "agent"), "service.stop", { ...at, destroys: false }).effect).toBe("allow");
-    expect(decide(caller("member", "agent"), "volume.restore", { ...at, destroys: true })).toMatchObject({ effect: "ask", who: "person" });
+    expect(decide(caller("member", "agent"), "volume.rollback", { ...at, destroys: true })).toMatchObject({ effect: "ask", who: "person" });
   });
 
   it("never asks before a person's own change, whatever it destroys, nor a CI key's that destroys nothing", () => {

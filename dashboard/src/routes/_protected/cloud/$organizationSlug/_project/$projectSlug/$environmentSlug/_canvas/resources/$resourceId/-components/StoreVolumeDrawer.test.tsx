@@ -16,16 +16,11 @@ import { useStoreWriter } from "#/modules/config-store/store-write";
 import { StoreRenameLock } from "../../../../-components/StoreRenameLock";
 import { InspectorPresentation } from "../../../../-components/CanvasInspectorHeader";
 import * as changes from "../../../../-components/canvas/useStoreChangeActions";
-import * as copies from "./StoreVolumeCopies";
 import { StoreVolumeDrawer } from "./StoreVolumeDrawer";
 import { volumeSearchSchema } from "./volume-pages";
 import * as backupsFns from "#/modules/backups/backups.functions";
 import * as volumesFns from "#/modules/volumes/volumes.functions";
-import * as runs from "#/modules/volume-run/volume-run.functions";
 import * as members from "#/modules/organization/members.queries";
-import type { CopyHolder } from "#/modules/volume-placement/resize-check";
-import type { VolumeRunView } from "#/modules/volume-run/volume-run";
-import { run } from "#/modules/volume-run/volume-run.test-fixture";
 
 const environment = { project: "shop", environment: "production" };
 const env = { id: "env", ...environment, name: "production", revision: 1 };
@@ -33,12 +28,9 @@ const env = { id: "env", ...environment, name: "production", revision: 1 };
 beforeEach(() => { vi.spyOn(members, "useMemberGate").mockReturnValue({ allowed: true, reason: undefined }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-type HoldersData = ReturnType<typeof copies.useVolumeStorageHolders>;
-
-async function openDrawer(url: string, volume: Partial<VolumeListing>, copy: MachineId | null = null, { realMounts = false, data = {}, opens = true }: { realMounts?: boolean; data?: Partial<HoldersData>; opens?: boolean } = {}) {
+async function openDrawer(url: string, volume: Partial<VolumeListing>, { realMounts = false, opens = true }: { realMounts?: boolean; opens?: boolean } = {}) {
   vi.stubGlobal("scrollTo", () => {});
   vi.spyOn(changes, "useStoreChangeActions").mockReturnValue(asTestDouble<ReturnType<typeof changes.useStoreChangeActions>>()({ dialog: null }));
-  vi.spyOn(copies, "useVolumeStorageHolders").mockReturnValue({ holders: null, running: null, ...data });
   if (!realMounts) vi.spyOn(mounts, "StoreVolumeMounts").mockImplementation(() => <></>);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const scope = { queryClient, sessionId: "s", userId: "u" };
@@ -79,7 +71,7 @@ async function openDrawer(url: string, volume: Partial<VolumeListing>, copy: Mac
     getParentRoute: () => canvas, path: "resources/$resourceId", validateSearch: Schema.toStandardSchemaV1(volumeSearchSchema),
     component: () => (
       <InspectorPresentation value={{ takeover: false, toggleFullscreen() {} }}>
-        <StoreVolumeDrawer params={{ organizationSlug: "acme", projectSlug: "shop", environmentSlug: "production", resourceId: "vol" }} copy={copy} />
+        <StoreVolumeDrawer params={{ organizationSlug: "acme", projectSlug: "shop", environmentSlug: "production", resourceId: "vol" }} />
       </InspectorPresentation>
     ),
   });
@@ -90,11 +82,6 @@ async function openDrawer(url: string, volume: Partial<VolumeListing>, copy: Mac
   if (opens) await screen.findByRole("tab", { name: "Mirrors" });
   return queryClient;
 }
-
-it("opens a mirror on the Mirrors tab, even from a URL that had Settings open", async () => {
-  await openDrawer("/cloud/acme/shop/production/resources/vol~web-2?tab=settings", {}, "web-2" as MachineId);
-  expect(screen.getByRole("tab", { name: "Mirrors" }).getAttribute("aria-selected")).toBe("true");
-});
 
 it("locks the drawer and shows the new name while its rename is pending, so no edit names the volume by its old name", async () => {
   await openDrawer("/cloud/acme/shop/production/resources/vol?tab=settings", {});
@@ -114,7 +101,7 @@ it("locks the drawer and shows the new name while its rename is pending, so no e
 
 it("locks a Volume's mounts while a Service they name is renaming, so Unmount never names it by its old name", async () => {
   const queryClient = await openDrawer("/cloud/acme/shop/production/resources/vol?tab=settings",
-    { mounts: [asTestDouble<VolumeListing["mounts"][number]>()({ service: "web", path: "/data", change: null })] }, null, { realMounts: true });
+    { mounts: [asTestDouble<VolumeListing["mounts"][number]>()({ service: "web", path: "/data", change: null })] }, { realMounts: true });
   let answer!: (result: StoreResult<ConfigWritten>) => void;
   vi.spyOn(functions, "writeStoreServerFn").mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
@@ -142,11 +129,6 @@ it.each([
 });
 
 const GB = 1_000_000_000;
-const SIZE = ["ployz.volume.size.set.v1"];
-const holders = (fsn2: readonly string[] = SIZE): CopyHolder[] => [
-  { id: "1".repeat(32) as MachineId, name: "fsn-1", role: "primary", capabilities: SIZE },
-  { id: "2".repeat(32) as MachineId, name: "fsn-2", role: "mirror", capabilities: fsn2 },
-];
 const deployed = (maximumBytes = 10 * GB): Partial<VolumeListing> =>
   ({ deployed: true, storage_locked: true, storage: { kind: "provisioned", maximumBytes }, recorded_storage: 10 * GB });
 const SETTINGS = "/cloud/acme/shop/production/resources/vol?tab=settings";
@@ -156,61 +138,50 @@ const enter = (value: string) => {
   fireEvent.keyDown(limit(), { key: "Enter" });
 };
 
-it("grows a deployed volume, then shows the run until it ends", async () => {
-  await openDrawer(SETTINGS, deployed(), null, { data: { holders: holders() } });
+it("grows a deployed volume once, holding the field until the Server answers", async () => {
+  await openDrawer(SETTINGS, deployed());
   expect((limit() as HTMLInputElement).value).toBe("10");
-  screen.getByText("Grows live on every server that holds a copy. Can't shrink yet.");
-  const resize = vi.spyOn(runs, "resizeVolumeServerFn").mockResolvedValue({ id: "run-1" });
-  const growing: VolumeRunView = { ...run("resize", { maximum_bytes: 20 * GB }, "running"), id: "run-1", message: "Growing data to 20 GB on fsn-2" };
-  const read = vi.spyOn(runs, "getVolumeRunServerFn").mockResolvedValue(growing);
+  let answer!: (held: { bound_bytes: number }) => void;
+  const resize = vi.spyOn(volumesFns, "resizeVolumeServerFn").mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
   enter("20");
   await waitFor(() => expect(resize).toHaveBeenCalledTimes(1));
   expect(resize.mock.calls[0]?.[0]?.data).toMatchObject({ organizationSlug: "acme", volumeId: "vol", environment, maximumBytes: 20 * GB });
-  await screen.findByText("Growing data to 20 GB on fsn-2");
+  await screen.findByText("Growing to 20 GB…");
   expect(limit().hasAttribute("disabled")).toBe(true);
-  read.mockResolvedValue({ ...growing, state: "failed", message: "fsn-2 has no room to grow data to 20 GB" });
-  await screen.findByText("fsn-2 has no room to grow data to 20 GB", {}, { timeout: 5_000 });
-  expect(limit().hasAttribute("disabled")).toBe(false);
+  await act(async () => { answer({ bound_bytes: 20 * GB }); });
+  await waitFor(() => expect(limit().hasAttribute("disabled")).toBe(false));
 });
 
-it.each([
-  ["a smaller size, as the Store would", holders(), "5", "data is deployed at 10 GB; this panel can't shrink it. Use ployz volume set data --size 5."],
-  ["a size a holder's Ployz can't set", holders(["ployz.volume.copy.set.v1"]), "20", "Growing needs a newer Ployz on fsn-2."],
-])("refuses %s in the field, before any resize is asked", async (_, held, typed, message) => {
-  await openDrawer(SETTINGS, deployed(), null, { data: { holders: held } });
-  const resize = vi.spyOn(runs, "resizeVolumeServerFn");
-  enter(typed);
-  await screen.findByText(message);
+it("refuses a smaller size in the field, before any resize is asked", async () => {
+  await openDrawer(SETTINGS, deployed());
+  const resize = vi.spyOn(volumesFns, "resizeVolumeServerFn");
+  enter("5");
+  await screen.findByText("data is deployed at 10 GB; this panel can't shrink it. Use ployz volume set data --size 5.");
   expect(resize).not.toHaveBeenCalled();
 });
 
-it("shows a resize the Servers refuse at admission in the field", async () => {
-  await openDrawer(SETTINGS, deployed(), null, { data: { holders: holders() } });
-  vi.spyOn(runs, "resizeVolumeServerFn").mockRejectedValue(new Error("data has a move in progress"));
+it("shows a resize the Server refuses in the field", async () => {
+  await openDrawer(SETTINGS, deployed());
+  vi.spyOn(volumesFns, "resizeVolumeServerFn").mockRejectedValue(new Error("fsn-1 has no room to grow data to 20 GB"));
   enter("20");
-  await screen.findByText("data has a move in progress");
+  await screen.findByText("fsn-1 has no room to grow data to 20 GB");
+  expect(limit().hasAttribute("disabled")).toBe(false);
 });
 
 it("stages the held size back over a restored smaller revision, with no resize", async () => {
-  await openDrawer(SETTINGS, deployed(4 * GB), null, { data: { holders: holders() } });
+  await openDrawer(SETTINGS, deployed(4 * GB));
   screen.getByText("A restored revision asks for 4 GB; the servers keep 10 GB. Enter 10 to keep it.");
   expect((limit() as HTMLInputElement).value).toBe("4");
   const write = vi.spyOn(functions, "writeStoreServerFn").mockResolvedValue({ ok: true, value: { written: "batch", results: [] } });
-  const resize = vi.spyOn(runs, "resizeVolumeServerFn");
+  const resize = vi.spyOn(volumesFns, "resizeVolumeServerFn");
   enter("10");
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   expect(JSON.stringify(write.mock.calls[0]?.[0])).toContain('"maximumBytes":10000000000');
   expect(resize).not.toHaveBeenCalled();
 });
 
-it("waits for another run on the volume before it grows", async () => {
-  await openDrawer(SETTINGS, deployed(), null, { data: { holders: holders(), running: run("move", { to: "fsn-2" }, "running") } });
-  screen.getByText("Moving to fsn-2. Grow it once that finishes.");
-  expect(limit().hasAttribute("disabled")).toBe(true);
-});
-
 it("keeps a managed volume fixed when its first deploy left no copy", async () => {
-  await openDrawer(SETTINGS, { ...deployed(), deployed: false }, null, { data: { holders: [] } });
+  await openDrawer(SETTINGS, { ...deployed(), deployed: false });
   screen.getByText("Fixed after the first deploy.");
   expect(screen.queryByRole("textbox", { name: "Storage limit" })).toBeNull();
 });
@@ -221,7 +192,7 @@ it("keeps a deployed Docker volume fixed", async () => {
   expect(screen.queryByRole("textbox", { name: "Storage limit" })).toBeNull();
 });
 
-it("does not fire holders, snapshots, or backups RPCs on the Mirrors tab", async () => {
+it("does not fire snapshots or backups RPCs on the Mirrors tab", async () => {
   const readSnapshots = vi.spyOn(volumesFns, "readSnapshotsServerFn").mockResolvedValue({ kind: "read", snapshots: [] });
   const readBackups = vi.spyOn(backupsFns, "readVolumeBackupsServerFn").mockResolvedValue({ state: "no_bucket" });
   const readPlaces = vi.spyOn(volumesFns, "readEnvironmentPlacesServerFn").mockResolvedValue({
@@ -234,7 +205,6 @@ it("does not fire holders, snapshots, or backups RPCs on the Mirrors tab", async
   });
   await openDrawer("/cloud/acme/shop/production/resources/vol", deployed());
   await waitFor(() => expect(readPlaces).toHaveBeenCalledTimes(1));
-  expect(copies.useVolumeStorageHolders).not.toHaveBeenCalled();
   expect(readSnapshots).not.toHaveBeenCalled();
   expect(readBackups).not.toHaveBeenCalled();
 });

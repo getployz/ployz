@@ -10,7 +10,6 @@ import type {
   WrapRecoveryCopyResponse,
   AccessChanged,
   MachineId,
-  Retired,
   KeyTrustAnswer,
   SessionEndAnswer,
   SessionSigned,
@@ -64,7 +63,7 @@ import type {
   VolumeSwitchRequest,
   WatchOptions,
 } from "@ployz/sdk";
-import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames, setVolumeCopyRefusal } from "@ployz/sdk";
+import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames } from "@ployz/sdk";
 import { Context, Data, Effect, Fiber, Layer, Option, Redacted, Schema, type Scope } from "effect";
 import type { JsonValue } from "#/db/tables";
 import { describeFailureCause } from "#/lib/error-message";
@@ -78,7 +77,7 @@ import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-e
 /** The release this SDK speaks; it needs no Machine. */
 export { ployzVersion };
 
-export { machineUpgradeAttemptId, observePreviewHomes, observeSigners, SealedNames, setVolumeCopyRefusal };
+export { machineUpgradeAttemptId, observePreviewHomes, observeSigners, SealedNames };
 
 /** The error an SDK call rejects with when a Machine or the Store refuses it. */
 export { RpcError } from "@ployz/sdk";
@@ -166,7 +165,6 @@ export interface PloyzSession {
   readonly volumePlaces: (volumes: readonly PlacesQuery[]) => Effect.Effect<Places[], PloyzSdkError>;
   readonly addMirror: (volume: PlacesQuery, to: MachineTarget) => Effect.Effect<MirrorAdded, PloyzSdkError>;
   readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
-  readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
@@ -476,7 +474,6 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     volumePlaces: (volumes) => sdkPromise("volume places", () => client.volumePlaces(volumes)),
     addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
     removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
-    retire: (step) => sdkPromise("retire", () => client.retire(step)),
     trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
     removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
     endSession: (end) => sdkPromise("end session", () => client.endSession(end)),

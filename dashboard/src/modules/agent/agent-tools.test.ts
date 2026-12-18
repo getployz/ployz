@@ -25,7 +25,7 @@ describe("agent tools", () => {
 
   it("marks destructive the tools that delete something when they run, and never a read", () => {
     const destructive = new Set(AGENT_TOOLS.filter((tool) => tool.destructive).map((tool) => tool.name));
-    for (const name of ["deploy", "project_remove", "server_remove", "volume_release"]) expect(destructive).toContain(name);
+    for (const name of ["deploy", "project_remove", "server_remove"]) expect(destructive).toContain(name);
     expect(destructive).not.toContain("publish");
     expect(AGENT_TOOLS.filter((tool) => tool.readOnly && tool.destructive)).toEqual([]);
   });

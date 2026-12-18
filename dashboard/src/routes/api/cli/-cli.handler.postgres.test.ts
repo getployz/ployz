@@ -38,7 +38,6 @@ import { CloudStoreLive } from "#/modules/config-store/store-sdk.server";
 import { syncOrganizationSlug } from "#/modules/organization/organization-state.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { organizationPairing } from "#/modules/runtime/tables";
-import { volumeRun } from "#/modules/volume-run/tables";
 import { deviceRequest } from "#/modules/devices/tables";
 import { userDevice } from "#/modules/key-removal/tables";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
@@ -438,12 +437,14 @@ it.live(
       const layer = yield* cliLayer();
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
-        const sync = (as: As) => cli("POST", "volumes/vol-1/sync", as, { environment: { project: "shop", environment: "production" } });
-        // Either way, the sync goes on to the Servers, which this test has none of.
+        const resize = (as: As) => cli("POST", "volumes/vol-1/resize", as, { environment: { project: "shop", environment: "production" }, maximum_bytes: 20_000_000_000 });
+        const answers = [];
         for (const as of [{ ...alice, approval: "00000000-0000-4000-8000-0000000000a1" }, alice]) {
-          const answered = yield* sync(as);
-          assert.deepStrictEqual([answered.status, answered.json.error?.code], [500, "unanswered"], answered.text);
+          const answered = yield* resize(as);
+          answers.push([answered.status, answered.json.error?.code, answered.json.error?.message]);
         }
+        assert.notStrictEqual(answers[0]?.[0], 400);
+        assert.deepStrictEqual(answers[0], answers[1]);
       }).pipe(Effect.provide(layer));
     }),
 );
@@ -572,69 +573,6 @@ it.live(
         assert.deepStrictEqual(removed.json.removed, { id: device.id, kind: "device" });
         assert.lengthOf(yield* database.drizzle.select().from(session).where(eq(session.id, device.id)), 0);
         assert.strictEqual((yield* cli("GET", "tokens", alice)).status, 401);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-it.live(
-  "a volume run the caller cannot see answers as a not_found refusal, not a bare 404",
-  () =>
-    Effect.gen(function* () {
-      const layer = yield* cliLayer();
-      yield* Effect.gen(function* () {
-        const database = yield* Database;
-        const alice = yield* signUp("alice");
-        const bob = yield* signUp("bob");
-        const [run] = yield* database.drizzle.insert(volumeRun).values({
-          organizationId: bob.organization.id,
-          environmentId: "env-1",
-          volumeId: "vol-1",
-          volumeName: "data",
-          dockerVolume: "ns_vol-1",
-          kind: "sync",
-          args: { full: false },
-        }).returning();
-        const id = run?.id ?? assert.fail("no run row");
-        assert.deepInclude((yield* cli("GET", `volume-runs/${id}`, bob)).json.run, { id, state: "requested" });
-        for (const path of [`volume-runs/${id}`, "volume-runs/00000000-0000-4000-8000-000000000000", "volume-runs/not-a-run"]) {
-          const missing = yield* cli("GET", path, alice);
-          assert.strictEqual(missing.status, 404, path);
-          assert.strictEqual(missing.json.error?.code, "not_found", path);
-        }
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-/** The bodies `ployz volume mirror|sync|mirror rm|move|release|restore` send, pinned the same in the CLI's `each_kind_posts_only_its_own_fields`. */
-const cliVolumeRunBodies: ReadonlyArray<CliBody> = [
-  { environment: { project: "shop", environment: "production" }, kind: "mirror", to: "web-2" },
-  { environment: { project: "shop", environment: "production" }, kind: "sync", full: true },
-  { environment: { project: "shop", environment: "production" }, kind: "delete_mirror", slot: "web-2", confirm: "data" },
-  { environment: { project: "shop", environment: "production" }, kind: "delete_old_copy", slot: "web-2" },
-  { environment: { project: "shop", environment: "production" }, kind: "move", to: "web-2" },
-  { environment: { project: "shop", environment: "production" }, kind: "release" },
-  { environment: { project: "shop", environment: "production" }, kind: "restore", from: "web-2" },
-];
-
-it.live(
-  "Cloud decodes every volume run body the CLI sends, and refuses an Environment named by id",
-  () =>
-    Effect.gen(function* () {
-      const layer = yield* cliLayer();
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        for (const body of cliVolumeRunBodies) {
-          const reply = yield* cli("POST", "volumes/vol-1/runs", alice, body);
-          assert.notStrictEqual(reply.status, 422, JSON.stringify(body));
-        }
-        const byId = yield* cli("POST", "volumes/vol-1/runs", alice, { environment: "env-1", kind: "sync", full: true });
-        assert.strictEqual(byId.status, 422);
-        const plain = yield* cli("POST", "volumes/vol-1/runs", alice, { environment: { project: "shop", environment: "production" }, kind: "sync", full: false });
-        assert.strictEqual(plain.status, 422);
-        const sync = yield* cli("POST", "volumes/vol-1/sync", alice, { environment: { project: "shop", environment: "production" } });
-        assert.notStrictEqual(sync.status, 422);
       }).pipe(Effect.provide(layer));
     }),
   60_000,
@@ -2403,24 +2341,6 @@ it.live(
         }
         assert.deepStrictEqual(refusedWith(yield* cli("DELETE", "github/acme", { bearer: scoped.secret })), [403, "This token can deploy only to the Environment it was made for."]);
         assert.lengthOf(yield* drizzle.select().from(organizationGithubInstallation), 1);
-
-        const production = { project: "shop", environment: "production" };
-        assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/sync", { bearer: reader }, { environment: production })),
-          [403, "This token's grant doesn't include services:control."]);
-        assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/sync", { bearer: deployer.secret }, { environment: production })),
-          [403, "This token can deploy only to the Environment it was made for."]);
-        const deletes = ({ kind }: CliBody) => kind === "delete_mirror" || kind === "delete_old_copy";
-        for (const body of cliVolumeRunBodies.filter(deletes)) {
-          assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/runs", { bearer: reader }, body)),
-            [403, "This token's grant doesn't include volumes:delete-copy."], JSON.stringify(body));
-        }
-        for (const body of cliVolumeRunBodies.filter((body) => !deletes(body))) {
-          assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/runs", { bearer: reader }, body)),
-            [403, "This token's grant doesn't include services:control."], JSON.stringify(body));
-          assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/runs", { bearer: deployer.secret }, body)),
-            [403, "This token can deploy only to the Environment it was made for."], JSON.stringify(body));
-        }
-        assert.lengthOf(yield* drizzle.select().from(volumeRun), 0);
 
         assert.deepStrictEqual(refusedWith(yield* cli("POST", "server-access", { bearer: reader })),
           [403, "This token's grant doesn't include servers:shell."]);

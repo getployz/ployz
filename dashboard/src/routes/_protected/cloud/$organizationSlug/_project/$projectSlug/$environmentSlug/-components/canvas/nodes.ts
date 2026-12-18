@@ -6,7 +6,6 @@ import type { CanvasGroup } from "#/modules/canvas/canvas-groups";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition } from "#/modules/canvas/canvas-positions";
 import { SERVICE_NODE_WIDTH, SERVICE_NODE_HEIGHT, SERVICE_NODE_SIZE, VOLUME_TRAY_HEIGHT } from "./constants";
 import { placeNewNodes } from "../../-utils/node-placement";
-import { parseMirrorResourceId } from "#/modules/volume-placement/volume-placement";
 import {
   CANVAS_LEAF_NODE_Z_INDEX,
   computeGroupBounds,
@@ -463,15 +462,14 @@ export function arrivingNodes(arriving: readonly Arriving[], answered: readonly 
 }
 
 /**
- * Resolves a selected resource ID (Service, mounted/unmounted Volume or Config, or Volume mirror)
+ * Resolves a selected resource ID (Service, mounted/unmounted Volume or Config)
  * against the full Store to the canvas member node that displays it, even when hidden inside a collapsed group.
  */
 export function storeNodeForSelection(
   store: CanvasStore,
   id: string,
 ): { resourceType: CanvasResourceType; resourceId: string } | null {
-  const mirror = parseMirrorResourceId(id);
-  const targetId = mirror !== null ? mirror.volumeId : id;
+  const targetId = id;
   for (const item of store.services) {
     if (
       item.service.id === targetId
@@ -492,9 +490,6 @@ export function storeNodeForSelection(
 
 /** The node that shows `id` on the canvas: the node itself, else the first Service with it as a tray; null when none does. */
 export function canvasNodeOf(nodes: readonly CanvasResourceNode[], id: string): string | null {
-  // A mirror hangs inside the node that shows its Volume.
-  const mirror = parseMirrorResourceId(id);
-  if (mirror !== null) return canvasNodeOf(nodes, mirror.volumeId);
   const shown = nodes.find((node) => node.id === id)
     ?? nodes.find((node) => node.type === "storeService"
       && (node.data.trays.some((tray) => tray.volume.id === id) || node.data.configTrays.some((tray) => tray.config.id === id)));

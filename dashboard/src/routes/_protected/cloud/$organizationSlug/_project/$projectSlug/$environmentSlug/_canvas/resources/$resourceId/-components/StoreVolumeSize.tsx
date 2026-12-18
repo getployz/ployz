@@ -7,45 +7,41 @@ import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { gigabytes, volumeStorage } from "#/modules/config-store/store-volumes";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
-import { type Bytes, gb } from "#/modules/volume-run/resize";
-import { checkResize, type CopyHolder, type ResizeVerdict } from "#/modules/volume-placement/resize-check";
-import { ACTIVE_VOLUME_RUN_STATES, type VolumeRunView } from "#/modules/volume-run/volume-run";
-import { runWords } from "#/modules/volume-run/run-words";
-import { resizeVolumeServerFn } from "#/modules/volume-run/volume-run.functions";
-import { useWatchVolumeRun, volumeRunKeys } from "#/modules/volume-run/volume-run.queries";
+import { resizeVolumeServerFn } from "#/modules/volumes/volumes.functions";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 
-type Grow = Extract<ResizeVerdict, { kind: "grow" }>;
+const gb = (bytes: number) => `${gigabytes(bytes)} GB`;
 
-const active = (run: VolumeRunView) => ACTIVE_VOLUME_RUN_STATES.some((state) => state === run.state);
+type Verdict =
+  | { readonly kind: "settled" }
+  /** The size the Servers hold, over a restored revision that asks for less: staged back, not resized. */
+  | { readonly kind: "restage" }
+  | { readonly kind: "refused"; readonly message: string }
+  | { readonly kind: "grow"; readonly to: number };
 
-export function StoreVolumeSize({ organizationSlug, environment, volume, recorded, holders, running }: {
+function verdictOf(volume: string, recorded: number, working: number, requested: number): Verdict {
+  if (requested < recorded) return { kind: "refused", message: `${volume} is deployed at ${gb(recorded)}; this panel can't shrink it. Use ployz volume set ${volume} --size ${gigabytes(requested)}.` };
+  if (requested === recorded) return working === recorded ? { kind: "settled" } : { kind: "restage" };
+  return { kind: "grow", to: requested };
+}
+
+/** A deployed Managed Volume's size: a grow is set on the Server that writes it, then recorded. */
+export function StoreVolumeSize({ organizationSlug, environment, volume, recorded }: {
   organizationSlug: string;
   environment: EnvironmentRef;
   volume: VolumeListing;
-  recorded: Bytes;
-  holders: readonly CopyHolder[] | null;
-  running: VolumeRunView | null;
+  recorded: number;
 }) {
   const writer = useStoreWriter(organizationSlug);
   const queryClient = useQueryClient();
   const working = volume.storage.kind === "provisioned" ? volume.storage.maximumBytes : recorded;
-  const [growingTo, setGrowingTo] = useState<Bytes | null>(null);
+  const [growingTo, setGrowingTo] = useState<number | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const { watch, watching, runs } = useWatchVolumeRun(organizationSlug, (run) => {
-    setGrowingTo(null);
-    if (run?.state === "done") void invalidateViews(queryClient, organizationSlug, new Set([environmentKey(environment)]));
-    else setFailure(run?.message ?? `Could not grow ${volume.name}.`);
-  });
   const restoredSmaller = working < recorded;
-  const resizing = runs.find(active) ?? (running?.kind === "resize" ? running : null);
-  const other = running !== null && running.kind !== "resize" ? running : null;
-  const growing = resizing !== null || (watching && growingTo !== null);
 
   const verdict = (raw: string) => {
     const typed = volumeStorage(true, raw);
-    if (typed?.kind !== "provisioned") return null;
-    return checkResize({ volume: volume.name, recorded, working, requested: typed.maximumBytes, holders });
+    return typed?.kind === "provisioned" ? verdictOf(volume.name, recorded, working, typed.maximumBytes) : null;
   };
 
   function commit(raw: string): Write {
@@ -55,39 +51,38 @@ export function StoreVolumeSize({ organizationSlug, environment, volume, recorde
       return writer.commit({ command: "set_volume_storage", environment, volume: volume.name, storage: { kind: "provisioned", maximumBytes: recorded } });
     }
     if (next?.kind !== "grow") return Promise.resolve();
-    return grow(next);
+    return grow(next.to);
   }
 
-  async function grow(asked: Grow) {
-    const admitted = await resizeVolumeServerFn({ data: {
-      organizationSlug, volumeId: volume.id, environment, maximumBytes: asked.to, requestId: crypto.randomUUID(),
-    } });
-    setGrowingTo(asked.to);
-    watch(admitted.id);
-    void queryClient.invalidateQueries({ queryKey: volumeRunKeys.all });
+  async function grow(to: number) {
+    setGrowingTo(to);
+    try {
+      await resizeVolumeServerFn({ data: { organizationSlug, volumeId: volume.id, environment, maximumBytes: to } });
+      await invalidateViews(queryClient, organizationSlug, new Set([environmentKey(environment)]));
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : `Could not grow ${volume.name}.`);
+    } finally {
+      setGrowingTo(null);
+    }
   }
 
-  const hint = growing
-    ? resizing?.message ?? `${resizing ? runWords(resizing) : `Growing to ${gb(growingTo ?? recorded)}`}…`
-    : other !== null
-    ? `${runWords(other)}. Grow it once that finishes.`
+  const hint = growingTo !== null
+    ? `Growing to ${gb(growingTo)}…`
     : restoredSmaller
     ? `A restored revision asks for ${gb(working)}; the servers keep ${gb(recorded)}. Enter ${gigabytes(recorded)} to keep it.`
-    : "Grows live on every server that holds a copy. Can't shrink yet.";
+    : "Grows live on the server that writes it. Can't shrink here.";
 
   return (
-    <>
-      <SettingsRow label="Storage limit" hint={hint} commit="confirm" control={(
-        <ServiceSettingInput ariaLabel="Storage limit" inputMode="decimal" suffix="GB" disabled={growing || other !== null}
-          value={gigabytes(Math.min(working, recorded))} isChanged={restoredSmaller}
-          validate={(raw) => {
-            const next = verdict(raw);
-            return next === null ? "Enter at least 0.001 GB." : next.kind === "refused" ? next.message : null;
-          }}
-          onCommit={commit} />
-      )}>
-        {failure ? <FieldError>{failure}</FieldError> : null}
-      </SettingsRow>
-    </>
+    <SettingsRow label="Storage limit" hint={hint} commit="confirm" control={(
+      <ServiceSettingInput ariaLabel="Storage limit" inputMode="decimal" suffix="GB" disabled={growingTo !== null}
+        value={gigabytes(Math.min(working, recorded))} isChanged={restoredSmaller}
+        validate={(raw) => {
+          const next = verdict(raw);
+          return next === null ? "Enter at least 0.001 GB." : next.kind === "refused" ? next.message : null;
+        }}
+        onCommit={commit} />
+    )}>
+      {failure ? <FieldError>{failure}</FieldError> : null}
+    </SettingsRow>
   );
 }
