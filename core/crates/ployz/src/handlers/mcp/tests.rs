@@ -272,6 +272,7 @@ fn on_cloud(fake: &Fake, place: Place) -> Server {
     agent_login(&config, &fake.url, "ployz_acme", "acme");
     Server {
         keys: |_, _, tool| format!("call-{tool}"),
+        templates: fixture_templates,
         ..Server::new(
             Account {
                 config,
@@ -281,6 +282,11 @@ fn on_cloud(fake: &Fake, place: Place) -> Server {
             fixed(place),
         )
     }
+}
+
+/// The template catalog fixture the transcripts were recorded against, never the online one.
+fn fixture_templates() -> Result<crate::template_catalog::Catalog, RpcError> {
+    crate::template_catalog::Catalog::at(&ployz_store::testing::catalog::url())
 }
 
 fn org() -> OrganizationId {
@@ -339,6 +345,7 @@ fn web_shop() -> ConfigStore {
 fn on_local(place: Place) -> Server {
     Server {
         keys: |_, _, tool| format!("call-{tool}"),
+        templates: fixture_templates,
         ..Server::new(
             Account::default(),
             Some(Local {
@@ -629,7 +636,10 @@ async fn a_local_backend_cannot_answer_a_cloud_ask() {
     let who = who();
     let backend = Backend::Local(&store, &who);
     let servers = serde_json::from_value(json!({ "query": "servers", "only": null })).unwrap();
-    let answered = backend.ask(&Ask::Cloud(servers)).await.unwrap_err();
+    let answered = backend
+        .ask(&Ask::Cloud(servers), fixture_templates)
+        .await
+        .unwrap_err();
     assert_eq!(answered.code.as_str(), "internal");
     assert_eq!(
         answered.message,
