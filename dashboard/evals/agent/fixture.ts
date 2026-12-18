@@ -16,6 +16,7 @@ import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import type { Caller } from "#/modules/identity/actor";
 import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
+import { sealedSecret } from "#/test/sealed-secret";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { type FleetScenario, startFleet } from "./fleet";
 import type { Sources } from "./snapshot";
@@ -60,7 +61,7 @@ const environmentCommands = (environment: EnvironmentName): ConfigCommand[] => {
     { command: "edit", environment: at, expect: null, changes: [
       { op: "set", path: "web.env.API_URL", value: `https://api.${environment}.acme.test` },
       { op: "set", path: "web.env.LOG_LEVEL", value: "info" },
-      { op: "set", path: "web.env.SESSION_KEY", value: { secret: `session-${environment}` } },
+      { op: "set", path: "web.env.SESSION_KEY", value: sealedSecret({ environment: ENVIRONMENT_IDS[environment], service: id(environment, 10) }, "SESSION_KEY") },
     ] },
     { command: "create_volume", id: id(environment, 20), environment: at, name: "pgdata", storage: { kind: "docker" },
       mounts: [{ service: "db", path: "/var/lib/postgresql/data" }] },
