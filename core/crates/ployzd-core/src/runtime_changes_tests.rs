@@ -295,6 +295,7 @@ async fn runtime_invitations_and_service_paths_follow_their_own_replies() {
         peers,
         publish,
         Duration::from_secs(5),
+        Duration::from_secs(1),
         |_| async { responding.load(Ordering::Relaxed) },
         async |gateways| {
             assert_eq!(gateways, [(peer.id, peer.subnet.gateway().0)]);
@@ -308,8 +309,13 @@ async fn runtime_invitations_and_service_paths_follow_their_own_replies() {
         for (answered, reachable) in [(true, true), (true, false), (false, true)] {
             services.store(reachable, Ordering::Relaxed);
             responding.store(answered, Ordering::Relaxed);
-            heard.changed().await.unwrap();
-            assert_eq!(heard.borrow().service_paths.get(&peer.id), Some(&reachable));
+            heard
+                .wait_for(|heard| {
+                    heard.service_paths.get(&peer.id) == Some(&reachable)
+                        && heard.answered.contains(&peer.id) == answered
+                })
+                .await
+                .unwrap();
             sample.ops = machine_rows(&record, Some(&profiles), &heard.borrow_and_update());
             sample.changes(&mut rows).unwrap();
             let row = machine_row(&rows, &peer.id);
