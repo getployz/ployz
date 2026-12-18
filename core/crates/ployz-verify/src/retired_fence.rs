@@ -40,9 +40,7 @@ pub(crate) struct RetiredFence {
     pub(crate) broken: Broken,
     pub(crate) remove_times_out: bool,
     pub(crate) flush_keeps_chain: bool,
-    /// `iptables -F PLOYZ-RETIRED`: the chain empties and the hook stays, so only the
-    /// keeper's cached listing tells the re-apply to write. The cache is tracked only here:
-    /// without this flush every re-apply it skips would write what the kernel already holds.
+    /// `iptables -F PLOYZ-RETIRED`, with the keeper's cached listing.
     pub(crate) flush_chain_only: bool,
     pub(crate) creates_at_once: usize,
 }
@@ -207,7 +205,6 @@ pub(crate) struct State {
     pub(crate) snapshot: Option<BTreeSet<Ipv4Addr>>,
     pub(crate) owed_reset: BTreeSet<u8>,
     pub(crate) routed: Option<BTreeSet<usize>>,
-    /// The proxy holds no fresh scan of the owner, so `Reach::pass` reads its rows stale.
     pub(crate) stale: bool,
     pub(crate) dialed: Option<Dial>,
     pub(crate) routed_deleted: bool,
@@ -358,8 +355,7 @@ impl State {
         }
     }
 
-    /// `install`'s PLOYZ-RETIRED document and its hook. It writes only when a hook is
-    /// displaced or the owned chains no longer list as `written`, and then caches them.
+    /// `install`'s PLOYZ-RETIRED document and its hook.
     fn install(&mut self, fenced: BTreeSet<Ipv4Addr>, model: &RetiredFence) {
         self.flushed = false;
         if self.hooked && self.written.is_some() && self.written == self.chain {
@@ -388,9 +384,7 @@ impl State {
         self.last_handed = None;
     }
 
-    /// The proxy's pass in `Serving::apply` (`core/crates/ployzd-core/src/serving.rs`),
-    /// carrying the route its last pass kept and reading the owner's scan stale while it
-    /// is: the real `Reach::pass`.
+    /// The proxy's pass in `Serving::apply` (`core/crates/ployzd-core/src/serving.rs`).
     fn pass(&self, model: &RetiredFence) -> Option<BTreeSet<usize>> {
         let containers: Vec<ServiceContainer> = self
             .containers
@@ -1211,7 +1205,7 @@ mod tests {
         };
         let checker = check(model);
         println!(
-            "hand-out outside endpoint_creates: {} states",
+            "hand-out outside handed: {} states",
             checker.unique_state_count()
         );
         for property in SAFETY {

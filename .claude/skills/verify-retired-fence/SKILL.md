@@ -1,6 +1,6 @@
 ---
 name: verify-retired-fence
-description: Model-check the reset fence on removed Containers' bridge addresses (Gone's arm at drain floor before stop, Held stop never arming and its restore, Retired's arm before Docker remove, disarm after failed remove, hand_out before create, rebuild from kernel PLOYZ-RETIRED at daemon start, keeper's diff-only re-apply after external flush, reboot) and proxy carried route dropping deleted rows, via core/crates/ployz-verify/src/retired_fence.rs (ployz_decide::retired_fence, ployz_core::reach::Reach). Use when a change touches core/crates/ployz-decide/src/retired_fence.rs, core/crates/ployzd-core/src/network/linux/bridge/retired.rs, stop_checked, Leaving or StopThenRemove in core/crates/ployzd-core/src/machine/local_machine/container.rs, Lifecycle::retire, create_container or join_bridge in core/crates/ployzd-core/src/docker/lifecycle.rs, install, Installed::reapply, owned_writer, write_retired or rebuild_retired in core/crates/ployzd-core/src/network/firewall.rs, carried_in_view or proxy_routes in core/crates/ployz-core/src/service/serving.rs, Reach::pass in core/crates/ployz-core/src/service/reach.rs, or Serving::apply in core/crates/ployzd-core/src/serving.rs.
+description: Model-check the reset fence on removed Containers' bridge addresses (Gone's arm at drain floor before stop, Held stop never arming and its restore, Retired's arm before Docker remove, disarm after failed remove, hand_out before create, rebuild from kernel PLOYZ-RETIRED at daemon start, keeper's diff-only re-apply after external flush, reboot) and proxy carried route dropping deleted rows, via core/crates/ployz-verify/src/retired_fence.rs (ployz_decide::retired_fence, ployz_core::reach::Reach). Use when a change touches core/crates/ployz-decide/src/retired_fence.rs, core/crates/ployzd-core/src/network/linux/bridge/retired.rs, stop_checked, Leaving or StopThenRemove in core/crates/ployzd-core/src/machine/local_machine/container.rs, Lifecycle::retire, create_container or join_bridge in core/crates/ployzd-core/src/docker/lifecycle.rs, install, Installed::reapply, owned_writer, write_retired or rebuild_retired in core/crates/ployzd-core/src/network/firewall.rs, carried_in_view or proxy_routes in core/crates/ployz-core/src/service/serving.rs, Reach::pass in ployz-core service/reach.rs, or Serving::apply in ployzd-core serving.rs.
 covers:
   - core/crates/ployz-core/src/service/reach.rs
   - core/crates/ployz-core/src/service/serving.rs
@@ -59,7 +59,7 @@ Use a private target dir and delete it afterwards. One test thread keeps each st
 | `arm_at_remove_only` | the arm at the drain's floor, before the stop (stage 2 armed only in `retire`) | `STALE_DIAL_RESET`: a dial between the stop and the remove times out |
 | `carry_keeps_deleted` | `carried_in_view` inside `Reach::pass` | `DELETED_NEVER_ROUTED`: `proxy_routes` keeps a route whose copy is out of view while another copy is Pending |
 | `owned_write_keeps_cache` | `owned_writer` clearing `Writer::written` (with `flush_chain_only`) | `STALE_DIAL_RESET`: an arm after the last re-apply, then `iptables -F PLOYZ-RETIRED`, and the re-apply finds the chain as it cached it and writes nothing |
-| `hand_out_unlocked` | `hand_out` under `endpoint_creates` | Nothing, even with two creates in flight (`creates_at_once: 2`). `take` notes the address in `Handed` until Docker answers, so no other create takes it, and nothing arms an address that no Container holds. The test asserts that every property holds |
+| `hand_out_unlocked` | `hand_out` under `handed` | Nothing, even with two creates in flight (`creates_at_once: 2`). `take` notes the address in `Handed` until Docker answers, so no other create takes it, and nothing arms an address that no Container holds. The test asserts that every property holds |
 
 - `a_flush_that_keeps_the_chain_is_refilled`: with `flush_keeps_chain`, every property holds.
 - `a_flush_of_the_chain_alone_is_refilled`: with `flush_chain_only`, every property holds.
@@ -80,7 +80,7 @@ When a change alters the fence:
 
 ## Bounds and blind spots
 
-The bounds are two addresses, three Containers in all (one In at the start, each with one recorded rotation), one retire and one create in flight (two creates under `creates_at_once`), one daemon restart, one reboot, one external flush and one incomplete row. The whole module takes about 140 s of wall time under the nightly `models` command with `--test-threads 4` on codex-vm; `arms_held_stop`, `arm_at_remove_only`, `a_flush_of_the_chain_alone_is_refilled` and the open finding each take 70 to 85 s.
+The bounds are two addresses, three Containers in all (one In at the start, each with one recorded rotation), one retire and one create in flight (two creates under `creates_at_once`), one daemon restart, one reboot, one external flush and one stale scan. The whole module takes about 140 s of wall time under the nightly `models` command with `--test-threads 4` on codex-vm; `arms_held_stop`, `arm_at_remove_only`, `a_flush_of_the_chain_alone_is_refilled` and the open finding each take 70 to 85 s.
 
 These are out of scope:
 

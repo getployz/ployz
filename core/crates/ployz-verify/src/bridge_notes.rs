@@ -1444,7 +1444,6 @@ impl BridgeNotes {
                     }
                     Started::Deferred => Some(Why::Deferred),
                 };
-                // With one member nothing waits behind it, so the flag stays unset.
                 state.pass.routed_stayed |=
                     self.members == 2 && unpaid.is_some() && self.routed(member);
                 let tries = *state.retries.get(member);
@@ -3605,9 +3604,6 @@ mod tests {
         assert!(holds_at(model, STARTS_ONLY_ON_BRIDGE, &after));
     }
 
-    /// `Stopped::start` with both members written down: M0 is In, M1 out of rotation. M0
-    /// stays detached, so M1 waits unstarted and stays written down; with M0 on the bridge,
-    /// M1 starts too.
     #[test]
     fn an_out_of_rotation_member_waits_behind_an_in_copy_that_stayed_stopped() {
         let model = BridgeNotes {
