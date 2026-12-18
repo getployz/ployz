@@ -95,22 +95,7 @@ ployz config put app-settings app.conf --from ./app.conf --mode 0440 --uid 1000 
 Without `--from`, or with `--from -`, `ployz config put` reads the file from stdin. The CLI
 reads at most 32 MiB of it, so a wrong path such as a disk image or `/dev/zero` fails at once.
 
-## From the CLI
-
-Commands that change a config stage the change, like the dashboard, so run `ployz deploy` to apply it:
-
-```sh
-ployz config add app-settings --mount web:/etc/app
-ployz config put app-settings app.conf --from ./app.conf
-ployz config mount worker app-settings /etc/app
-ployz config unmount worker app-settings
-ployz config rm-file app-settings app.conf
-ployz config rename app-settings settings
-ployz config rm settings
-```
-
-`--mount` takes `SERVICE:/DIR` and repeats. `ployz config ls` lists configs and what the next
-deploy does to them, and `ployz config inspect app-settings` shows its files' text and its mounts.
+Every `ployz config` command is in the [CLI reference](../reference/cli/config.md).
 
 ## Good to know
 

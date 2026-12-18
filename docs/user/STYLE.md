@@ -110,7 +110,8 @@ plainly, and keep it short:
 ployz exec web -- df -h /app/uploads
 ```
 
-Everything else about the CLI lives on the one [CLI](cli/overview.md) page.
+Everything else about the CLI lives on the one [CLI](cli/overview.md) page, and every command and
+flag on the [CLI reference](reference/cli/ployz.md), which `ployz --help` generates.
 
 ## Troubleshooting
 
@@ -136,6 +137,8 @@ error text is the one exception; tell the product team when it uses these words.
   shot to orient the reader (where am I?) and a focused shot of the panel or dialog for a
   specific step. No large empty canvas, nothing blurry. Redact tokens, secrets, IPs and emails
   first. Where one belongs but doesn't exist yet, leave `<!-- screenshot: what it shows -->`.
+  List each image in `images/manifest.json` with the dashboard files it shows (`covers`); the
+  nightly run reports an image whose files changed since it was taken.
 - **Example names:** one app throughout. Project `my-app`, environments `production` and
   `staging`, services `web` and `postgres` (and `worker` when you need a third). The quick
   start uses the example repo `render-examples/express-hello-world`, so its service is

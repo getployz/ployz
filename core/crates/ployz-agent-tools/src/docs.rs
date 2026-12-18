@@ -16,6 +16,8 @@ use crate::refusal::Refusal;
 
 include!(concat!(env!("OUT_DIR"), "/docs_pages.rs"));
 
+const UNSEARCHED: &str = "reference/";
+
 /// How many sections a search returns.
 pub const RESULTS: usize = 5;
 
@@ -70,7 +72,12 @@ pub fn lookup(query: &str) -> Lookup {
     let suffix = format!("/{named}");
     let mut matches = PAGES
         .iter()
-        .filter(|(path, _)| *path == named || path.ends_with(&suffix));
+        .filter(|(path, _)| *path == named || path.ends_with(&suffix))
+        .collect::<Vec<_>>();
+    if matches.len() > 1 {
+        matches.retain(|(path, _)| !path.starts_with(UNSEARCHED));
+    }
+    let mut matches = matches.into_iter();
     match (matches.next(), matches.next()) {
         (Some(&(path, source)), None) => Lookup::Page(page(path, source)),
         _ => Lookup::Missing {
@@ -121,6 +128,7 @@ fn index() -> &'static index::Index {
         index::Index::new(
             PAGES
                 .iter()
+                .filter(|(path, _)| !path.starts_with(UNSEARCHED))
                 .flat_map(|&(path, source)| split::split(path, source))
                 .collect(),
         )
@@ -311,6 +319,10 @@ mod tests {
             panic!("a unique file name reads its page");
         };
         assert_eq!(short.path, "services/domains.md");
+        let Lookup::Page(guide) = lookup("logs.md") else {
+            panic!("a guide's file name reads the guide, not its CLI reference");
+        };
+        assert_eq!(guide.path, "observe/logs.md");
         assert!(matches!(lookup("nope.md"), Lookup::Missing { path, .. } if path == "nope.md"));
     }
 
