@@ -8,10 +8,7 @@ use ployz_core::{DescribeContractRequest, MachineId, MachineRpcClient, Managemen
 use tokio::{sync::watch, time::Instant};
 use tonic::transport::{Channel, Endpoint};
 
-/// How often each peer's daemon is asked.
 pub(crate) const PROBE_INTERVAL: Duration = Duration::from_secs(5);
-/// How often each peer's service path is echoed. A round of unanswered echoes ends within
-/// a second, so a cut path is named within two.
 pub(crate) const PATH_INTERVAL: Duration = Duration::from_secs(1);
 /// How long one probe waits for an answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -108,10 +105,6 @@ impl Misses {
     }
 }
 
-/// Probe the peers `peers` names, publishing what the probes heard on `heard`: their
-/// daemons every `interval`, and their service paths every `path_interval` in a loop of
-/// its own, so a cut path leaves DNS and ingress without waiting for a daemon round.
-/// Runs until dropped.
 pub(crate) async fn probe_peers<P, F>(
     peers: watch::Receiver<Vec<Peer>>,
     heard: watch::Sender<Heard>,
@@ -193,8 +186,6 @@ fn ticker(interval: Duration) -> tokio::time::Interval {
     ticks
 }
 
-/// Waits for the next tick, or for a new peer list, which is probed at once so a stream's
-/// first answer needn't wait a tick.
 async fn next_round(
     ticks: &mut tokio::time::Interval,
     peers: &mut watch::Receiver<Vec<Peer>>,

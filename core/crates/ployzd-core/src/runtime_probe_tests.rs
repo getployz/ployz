@@ -196,8 +196,6 @@ async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds()
     );
 }
 
-/// A cut service path leaves DNS and ingress within two seconds, and a healed one returns
-/// as fast, while every daemon probe waits out its whole timeout.
 #[tokio::test(start_paused = true)]
 async fn a_cut_service_path_is_named_within_two_seconds_and_a_heal_as_fast() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -221,7 +219,6 @@ async fn a_cut_service_path_is_named_within_two_seconds_and_a_heal_as_fast() {
         },
         async |_| {
             if cut.load(Ordering::Relaxed) {
-                // Every attempt goes unanswered.
                 tokio::time::sleep(Duration::from_millis(750)).await;
                 vec![(peer.id, false)]
             } else {
@@ -233,7 +230,6 @@ async fn a_cut_service_path_is_named_within_two_seconds_and_a_heal_as_fast() {
         let path =
             |want: bool| move |heard: &Heard| heard.service_paths.get(&peer.id) == Some(&want);
         heard.wait_for(path(true)).await.unwrap();
-        // Mid daemon round, so only the path loop can notice in time.
         tokio::time::sleep(Duration::from_millis(1500)).await;
         cut.store(true, Ordering::Relaxed);
         let cut_at = Instant::now();
