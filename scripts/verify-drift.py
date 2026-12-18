@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""List verify-* skills whose covered code changed since their sync commit, or that have no sync commit."""
 import re
 import subprocess
 import sys

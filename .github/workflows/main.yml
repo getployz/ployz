@@ -228,7 +228,7 @@ jobs:
             python3 scripts/ci.py close-issue "$TITLE"
           else
             test -s "$RUNNER_TEMP/drift.md"
-            python3 scripts/ci.py report-issue "$TITLE" < "$RUNNER_TEMP/drift.md"
+            python3 scripts/ci.py report-issue --replace "$TITLE" < "$RUNNER_TEMP/drift.md"
           fi
 
   nightly-issue:

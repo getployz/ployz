@@ -235,17 +235,20 @@ class CiTest(unittest.TestCase):
             calls = []
 
             def gh(args):
-                calls.append(args[1:4] if args[2] in {"comment", "close"} else args[1:3])
+                calls.append(args[1:4] if args[2] in {"comment", "close", "edit"} else args[1:3])
                 return json.dumps(open_issues) if args[1:3] == ["issue", "list"] else ""
             return gh, calls
 
         other = {"number": 4, "title": f"Not the {ci['NIGHTLY_ISSUE']}"}
         mine = {"number": 7, "title": ci["NIGHTLY_ISSUE"]}
         report = lambda gh: ci["report_issue"](ci["NIGHTLY_ISSUE"], "red", gh)
+        replace = lambda gh: ci["report_issue"](ci["NIGHTLY_ISSUE"], "red", gh, replace=True)
         close = lambda gh: ci["close_issue"](ci["NIGHTLY_ISSUE"], gh)
         for open_issues, action, last in [
             ([other], report, ["issue", "create"]),
             ([other, mine], report, ["issue", "comment", "7"]),
+            ([other, mine], replace, ["issue", "edit", "7"]),
+            ([other], replace, ["issue", "create"]),
             ([other, mine], close, ["issue", "close", "7"]),
             ([other], close, ["issue", "list"]),
         ]:
