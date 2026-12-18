@@ -236,6 +236,6 @@ it.live("takes a run's start while its token is pending, and refuses it once the
     yield* issueToken();
     expect((yield* handleMachineSetupReport(post("/report", { outcome: "started" }))).status).toBe(204);
     const { drizzle } = yield* Database;
-    yield* drizzle.update(machineEnrollmentToken).set({ joinedMachineId: claimant, claimedMachineId: claimant, claimedPublicKey: identity.publicKey, claimedAt: new Date() });
+    yield* drizzle.update(machineEnrollmentToken).set({ joinedMachineId: claimant, claimedMachineId: claimant, claimedPublicKey: enrollmentPublicKeys({ public_key: identity.publicKey, waypost_key: identity.waypostKey }), claimedAt: new Date() });
     expect((yield* handleMachineSetupReport(post("/report", { outcome: "started" }))).status).toBe(404);
   })));
