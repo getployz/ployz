@@ -198,6 +198,37 @@ def check_result(needs):
             raise ValueError(f"{job}: {result} ({'required' if job in selected else 'unselected'})")
 
 
+NIGHTLY_ISSUE = "Nightly Main run is failing"
+
+
+def open_issue_number(title, gh):
+    found = json.loads(gh(["gh", "issue", "list", "--state", "open", "--search", f'in:title "{title}"',
+                           "--json", "number,title"]))
+    return next((str(issue["number"]) for issue in found if issue["title"] == title), None)
+
+
+def report_issue(title, body, gh=subprocess.check_output):
+    number = open_issue_number(title, gh)
+    if number:
+        gh(["gh", "issue", "comment", number, "--body", body])
+    else:
+        gh(["gh", "issue", "create", "--title", title, "--body", body])
+
+
+def close_issue(title, gh=subprocess.check_output):
+    number = open_issue_number(title, gh)
+    if number:
+        gh(["gh", "issue", "close", number, "--comment", "Passing again."])
+
+
+def failed_jobs(needs):
+    return sorted(job for job, data in needs.items() if data["result"] not in {"success", "skipped"})
+
+
+def nightly_body(needs, failed, run_url):
+    return f"[Nightly run]({run_url}) failed: " + ", ".join(f"{job} ({needs[job]['result']})" for job in failed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -206,6 +237,7 @@ def main():
         command.add_argument("base", nargs="?", default="")
         command.add_argument("head", nargs="?", default="HEAD")
     commands.add_parser("ready")
+    commands.add_parser("nightly")
     args = parser.parse_args()
     if args.command == "after-merge":
         # A push whose before is unknown (a new branch, or a force push) gets every after-merge check.
@@ -235,6 +267,16 @@ def main():
                 file.write("| Check | Selection |\n|---|---|\n")
                 for job in sorted(JOBS):
                     file.write(f"| {job} | {'Run' if job in selected else 'Skipped: inputs unchanged'} |\n")
+    elif args.command == "nightly":
+        needs = json.loads(os.environ["CI_NEEDS"])
+        failed = failed_jobs(needs)
+        if failed:
+            body = nightly_body(needs, failed, os.environ["RUN_URL"])
+            report_issue(NIGHTLY_ISSUE, body)
+            print(body)
+        else:
+            close_issue(NIGHTLY_ISSUE)
+            print("Nightly run passed.")
     else:
         needs = json.loads(os.environ["CI_NEEDS"])
         if os.environ.get("GITHUB_STEP_SUMMARY"):
