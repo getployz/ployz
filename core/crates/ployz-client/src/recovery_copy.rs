@@ -136,7 +136,7 @@ async fn make(
             WrapRecoveryCopyRequest {
                 declaration: Signed::sign(&declaration, &signer)?,
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await?;
     cloud::account::call::<serde::de::IgnoredAny>(
@@ -208,7 +208,7 @@ pub async fn recover(
                 statement: Signed::sign(&statement, &signer)?,
                 sealed,
             },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         )
         .await?;
     Ok(Some(recovered.public_key))

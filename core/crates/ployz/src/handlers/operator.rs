@@ -1,5 +1,5 @@
 use std::{
-    io::{IsTerminal, Write},
+    io::Write,
     net::{IpAddr, Ipv4Addr, SocketAddr},
 };
 
@@ -366,7 +366,7 @@ pub fn exec(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, E
             leaf.get_flag("detach"),
             leaf.get_flag("no-tty"),
             crate::ui::stdout_is_terminal(),
-            std::io::stdin().is_terminal(),
+            crate::ui::stdin_is_terminal(),
         )?,
     );
     with_full_client(root, |client| {
@@ -1721,11 +1721,11 @@ async fn send_terminal_size(
 // ponytail: checked once at exec start; a later Ctrl-Z/bg still stops a
 // foreground-started reader, which is ordinary job control.
 fn stdin_is_readable() -> bool {
-    let stdin = std::io::stdin();
-    if !stdin.is_terminal() {
+    if !crate::ui::stdin_is_terminal() {
         return true;
     }
-    rustix::termios::tcgetpgrp(&stdin).is_ok_and(|owner| owner == rustix::process::getpgrp())
+    rustix::termios::tcgetpgrp(std::io::stdin())
+        .is_ok_and(|owner| owner == rustix::process::getpgrp())
 }
 
 #[must_use]

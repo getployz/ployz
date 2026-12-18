@@ -625,8 +625,13 @@ fn sign_asking(
         }
         _ if decided.is_some() && !signs_picks => {
             let chosen = decided.as_ref().is_some_and(|decided| decided.chosen);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "wording: an agent is told to check with its user before --yes"
+            )]
+            let agent = crate::ui::agent_issued();
             headless(
-                (chosen, crate::ui::unattended()),
+                (chosen, agent),
                 (&approved, rule, pushes.as_deref()),
                 store.again().switch("yes"),
             )?;

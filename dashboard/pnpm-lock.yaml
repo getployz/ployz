@@ -257,6 +257,9 @@ importers:
       tar:
         specifier: 8.1.5
         version: 8.1.5
+      tldts:
+        specifier: ^7.5.4
+        version: 7.5.4
     devDependencies:
       '@effect/vitest':
         specifier: 4.0.0-rc.112
@@ -7588,15 +7591,8 @@ packages:
     resolution: {integrity: sha512-n1cw8k1k0x4pgA2+9XrOkFydTerNcJ1zWCO5Nn9scWHTD+5tp8dghT2x1uduQePZTZgd3Tupf+x9BxJjeJi77Q==}
     engines: {node: '>=14.0.0'}
 
-  tldts-core@7.0.27:
-    resolution: {integrity: sha512-YQ7uPjgWUibIK6DW5lrKujGwUKhLevU4hcGbP5O6TcIUb+oTjJYJVWPS4nZsIHrEEEG6myk/oqAJUEQmpZrHsg==}
-
   tldts-core@7.5.4:
     resolution: {integrity: sha512-9+4zWtKEDZ3V3FoZ1B97rv+5z5oqp7yeXGVze3CxgQ+CJro9do9DCPD00wxstYZDXDMXsurkBerFfiB6GYtPbA==}
-
-  tldts@7.0.27:
-    resolution: {integrity: sha512-I4FZcVFcqCRuT0ph6dCDpPuO4Xgzvh+spkcTr1gK7peIvxWauoloVO0vuy1FQnijT63ss6AsHB6+OIM4aXHbPg==}
-    hasBin: true
 
   tldts@7.5.4:
     resolution: {integrity: sha512-Rn2ABgjHZrA+jzqom5zhxA0hLohzYrIgfCPyhpTUxqsUrcsBYuab49LseR9waB9Jr8/MxdodvMHA91oRiGLO3Q==}
@@ -16143,19 +16139,11 @@ snapshots:
 
   tinyspy@3.0.2: {}
 
-  tldts-core@7.0.27: {}
-
-  tldts-core@7.5.4:
-    optional: true
-
-  tldts@7.0.27:
-    dependencies:
-      tldts-core: 7.0.27
+  tldts-core@7.5.4: {}
 
   tldts@7.5.4:
     dependencies:
       tldts-core: 7.5.4
-    optional: true
 
   to-regex-range@5.0.1:
     dependencies:
@@ -16166,7 +16154,7 @@ snapshots:
 
   tough-cookie@6.0.1:
     dependencies:
-      tldts: 7.0.27
+      tldts: 7.5.4
 
   tough-cookie@6.1.0:
     dependencies:

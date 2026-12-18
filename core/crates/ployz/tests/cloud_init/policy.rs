@@ -47,7 +47,7 @@ async fn cloud_resume_refuses_policy_mismatch_without_editing_the_machine() {
                     wireguard_mtu: None,
                     pinned: Default::default(),
                 },
-                Call::keyed(),
+                Call::converging(),
             )
             .await
             .unwrap();

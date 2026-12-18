@@ -284,7 +284,7 @@ async fn set_bucket(
     Ok(client
         .call::<op::SetBackupBucket>(
             SetBackupBucketRequest { approval, key_copy },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         )
         .await?)
 }
@@ -435,7 +435,12 @@ pub(super) fn stdin_lines<const N: usize>(
                 error,
             )
         })?
-        .ok_or_else(|| Error::usage(format!("stdin holds more than {STDIN_LIMIT} bytes")))?;
+        .ok_or_else(|| {
+            Error::usage(format!(
+                "stdin holds more than {}",
+                ployz_core::Bytes(STDIN_LIMIT as u64).exact()
+            ))
+        })?;
     let text = String::from_utf8(bytes)
         .map_err(|_| Error::usage(format!("What {flag} read from stdin isn't UTF-8")))?;
     let lines = text

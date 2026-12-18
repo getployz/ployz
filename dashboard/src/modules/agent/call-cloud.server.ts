@@ -399,7 +399,7 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
         action.server.name,
       );
     case "upgrade_behind": {
-      const started = yield* upgradeBehind(caller, undefined);
+      const started = yield* upgradeBehind(caller, undefined, call);
       if (!started.ok) return { ok: false, refusal: started.refusal } as const;
       const { channel, servers } = started.value;
       const now = unixSeconds(Date.now());

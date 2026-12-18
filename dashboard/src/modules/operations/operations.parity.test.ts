@@ -129,9 +129,40 @@ function drift(): string[] {
   return problems;
 }
 
+const ROUTE = /^\s*"((?:GET|POST|PUT|PATCH|DELETE) [^"]+)":/gm;
+const cliHandlers = new Map([...cliRoutes.matchAll(ROUTE)].map((found, index, all) =>
+  [found[1] ?? "", cliRoutes.slice(found.index, all[index + 1]?.index ?? cliRoutes.length)] as const));
+
+function unkeyed(): string[] {
+  const problems: string[] = [];
+  const scopes = new Set<unknown>(REQUEST_SCOPES);
+  const keyed = new Set(Object.entries(OPERATIONS).flatMap(([name, { idempotency }]) => (scopes.has(idempotency) ? [name] : [])));
+  for (const [operation, definition] of Object.entries(OPERATION_PARITY)) {
+    if (!keyed.has(operation)) continue;
+    const { agent, cli, ui } = definition.surfaces;
+    const reasons: Readonly<Record<string, string>> = "route" in cli ? cli.unkeyed ?? {} : {};
+    const named = [...cliHandlers].filter(([, handler]) => handler.includes(`OPERATIONS["${operation}"]`)).map(([route]) => route);
+    for (const route of new Set([...("route" in cli ? [cli.route] : []), ...named])) {
+      if (cliHandlers.get(route)?.includes("keyedCall(") !== true && reasons[route] === undefined) {
+        problems.push(`${operation} cli: ${route} reads no request key; read it with keyedCall or say why it is unkeyed`);
+      }
+    }
+    if ("tool" in agent && !CONFIG_STORE_TOOLS.has(agent.tool) && !fieldsOf("agent", agent).fields.includes("request_key")) {
+      problems.push(`${operation} agent: tool ${agent.tool} carries no request_key`);
+    }
+    if ("fn" in ui && !("unkeyed" in ui) && !fieldsOf("ui", ui).fields.includes("requestId")) {
+      problems.push(`${operation} ui: ${ui.fn}'s input carries no requestId; mint one per action or say why it is unkeyed`);
+    }
+  }
+  return problems;
+}
+
 describe("operation parity", () => {
   it("carries every option of every operation on each surface, or says why not, and leaves no surface field unclaimed", () => {
     expect(drift()).toEqual([]);
   });
 
+  it("carries a request key the caller mints once on every surface of an operation held under a request scope", () => {
+    expect(unkeyed()).toEqual([]);
+  });
 });

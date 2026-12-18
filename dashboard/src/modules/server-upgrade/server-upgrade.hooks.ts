@@ -23,7 +23,7 @@ export function useRequestUpgrade(
   const [pending, setPending] = useState(false);
   const upgrade = () => {
     setPending(true);
-    requestServerUpgradeServerFn({ data: { organizationSlug, machineId: server?.id ?? null } })
+    requestServerUpgradeServerFn({ data: { organizationSlug, machineId: server?.id ?? null, requestId: crypto.randomUUID() } })
       .then(async (answer) => {
         if (!answer.ok) toast.error(answer.refusal.message);
         await refreshServerUpgrades(queryClient);

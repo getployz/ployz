@@ -11,7 +11,7 @@ afterEach(() => {
   document.body.style.removeProperty("overflow");
 });
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 const service = (name: string): DeletionItem => ({ kind: "service", name });
 const volume = (name: string, gb?: number): DeletionItem => ({ kind: "volume", name, bytes: gb === undefined ? undefined : gb * GB });
 const environment = (name: string): DeletionItem => ({ kind: "environment", name });
@@ -31,7 +31,7 @@ async function listed(items: DeletionItem[]) {
 
 describe("the deletion list", () => {
   it("names up to four things, data first, with their sizes", async () => {
-    const rows = await listed([service("web"), volume("pg-data", 12.4), environment("fix-api"), volume("cache", 300 / 1024)]);
+    const rows = await listed([service("web"), volume("pg-data", 12.4), environment("fix-api"), volume("cache", 0.3)]);
     expect(rows.map((row) => row.replace(/\s*[\d.]+ [KMG]?B$/, ""))).toEqual(["pg-data", "cache", "web", "fix-api"]);
     expect(rows[0]).toContain("12.4 GB");
     expect(rows[1]).toContain("300 MB");

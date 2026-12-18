@@ -318,7 +318,7 @@ async fn growth_reserve_refusal_reports_the_shortfall_before_mutation() {
     let message = error(&response);
     assert_eq!(
         message,
-        "Not enough disk space: about 1.00 GiB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
+        "Not enough disk space: about 1.1 GB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
     );
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
@@ -911,7 +911,7 @@ async fn first_create_refuses_before_mutation_when_root_reserve_would_be_broken(
 
     assert_eq!(
         error(&response),
-        "Not enough disk space: about 640.00 MiB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
+        "Not enough disk space: about 671.1 MB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     assert!(!log.contains("fallocate"));

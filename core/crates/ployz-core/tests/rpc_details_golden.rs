@@ -254,6 +254,8 @@ fn a_size_refusal_is_the_whole_details_body() {
     let capacity = StorageCapacityError::PoolCannotGrow {
         required_bytes: 9,
         capacity_bytes: 4,
+        committed_bytes: 5,
+        requested_bytes: 2,
     };
     let unknown = StorageCapacityError::StorageCapacityUnknown {
         message: "no zpool".into(),
@@ -314,7 +316,7 @@ fn a_size_refusal_is_the_whole_details_body() {
             json!({
                 "reason": "no_capacity",
                 "bound_bytes": 5,
-                "capacity": { "code": "pool_cannot_grow", "required_bytes": 9, "capacity_bytes": 4 },
+                "capacity": { "code": "pool_cannot_grow", "required_bytes": 9, "capacity_bytes": 4, "committed_bytes": 5, "requested_bytes": 2 },
             }),
         ),
     ] {
@@ -408,12 +410,14 @@ fn a_storage_capacity_refusal_adds_its_shortfall_to_the_body() {
     let pool = StorageCapacityError::PoolCannotGrow {
         required_bytes: 9,
         capacity_bytes: 4,
+        committed_bytes: 5,
+        requested_bytes: 2,
     }
     .into_rpc_error();
     assert_eq!(pool.code, RpcErrorCode::Conflict);
     assert_eq!(
         pool.details,
-        json!({ "code": "pool_cannot_grow", "required_bytes": 9, "capacity_bytes": 4 })
+        json!({ "code": "pool_cannot_grow", "required_bytes": 9, "capacity_bytes": 4, "committed_bytes": 5, "requested_bytes": 2 })
     );
 
     let unknown = StorageCapacityError::StorageCapacityUnknown {

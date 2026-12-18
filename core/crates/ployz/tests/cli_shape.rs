@@ -2135,7 +2135,7 @@ fn ingress_use_needs_a_known_door_and_a_token_on_stdin_when_asked() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(2), "{stdout}");
-    assert!(stdout.contains("over 8192 bytes"), "{stdout}");
+    assert!(stdout.contains("over 8 KiB"), "{stdout}");
 }
 
 fn ingress_use_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
@@ -2229,7 +2229,7 @@ fn private_access_on_reads_its_key_from_stdin_and_off_takes_none() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(2), "{stdout}");
-    assert!(stdout.contains("over 4096 bytes"), "{stdout}");
+    assert!(stdout.contains("over 4 KiB"), "{stdout}");
     assert!(!stdout.contains(&"x".repeat(32)), "{stdout}");
 
     for args in [

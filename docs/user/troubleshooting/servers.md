@@ -1089,6 +1089,35 @@ A managed volume needs its whole storage limit free on the server, on top of the
 disk, between 1 GiB and 20 GiB, that Ployz keeps for the system. Free disk space, give the server a bigger disk, or lower the
 volume's storage limit before you deploy it. See [Volumes](../services/volumes.md).
 
+## A server's storage pool is full
+
+```
+Server web-1: The storage pool has room for 34.5 GB more of volume size limits, and this asks for 62 GB. Of its 429 GB, other volumes' limits take 272 GB and snapshots and other data take 91.8 GB.
+```
+
+The server keeps managed volumes in a storage pool on a disk of its own, added with
+`--storage zfs:/dev/…`, and Ployz never grows that pool itself. Every volume counts at its full
+size limit, however little it holds, so a pool `ployz server show` reports as mostly free can
+still be full. Snapshots count at what they hold, and Ployz keeps a tenth of the limits spare.
+
+Make room in either of two ways:
+
+- **Lower size limits**, of the new volumes or of volumes already on the server that hold far
+  less than their limit. `ployz volume ls` shows each volume's limit and use:
+
+  ```sh
+  ployz volume set data --size 50
+  ```
+
+- **Grow the pool.** Make its disk bigger at your provider, then on the server run
+  `sudo zpool online -e ployz-device /dev/disk/by-id/…` with the disk the pool uses
+  (`sudo zpool status ployz-device` names it). Or add a second disk with
+  `sudo zpool add ployz-device /dev/disk/by-id/…`. Ployz reads the new size on the next deploy.
+
+A server without a disk of its own keeps its pool in a file on the main disk, and Ployz grows
+that one by itself. When the message says space is in the server's Trash, empty it with
+`sudo ployz volume trash empty` on that server.
+
 ## Related
 
 - [Add a server](../servers/add-a-server.md)

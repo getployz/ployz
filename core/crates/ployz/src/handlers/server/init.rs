@@ -114,7 +114,7 @@ pub(in crate::handlers) fn init(
                 let copy = target
                     .call::<op::ReadBucketKeyCopy>(
                         ReadBucketKeyCopyRequest { bucket },
-                        Call::keyed().waiting(Wait::standard()),
+                        Call::read().waiting(Wait::standard()),
                     )
                     .await?;
                 machine::enroll_for_recovery(
@@ -219,7 +219,7 @@ fn founding_name(root: &ArgMatches) -> Result<Option<ClusterName>, Error> {
     if crate::ui::json() {
         return Err(unnamed_founding(root));
     }
-    if !crate::ui::can_prompt() {
+    if crate::ui::unasked().is_some() {
         return Ok(None);
     }
     crate::ui::input(

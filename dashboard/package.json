@@ -113,7 +113,8 @@
     "remend": "1.4.0",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.5.0",
-    "tar": "8.1.5"
+    "tar": "8.1.5",
+    "tldts": "^7.5.4"
   },
   "devDependencies": {
     "@effect/vitest": "4.0.0-rc.112",

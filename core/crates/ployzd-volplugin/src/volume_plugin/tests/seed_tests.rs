@@ -631,7 +631,7 @@ async fn a_seed_keeps_a_stale_slot_the_pool_cannot_replace_beside_the_trash() {
         refused
             .pointer("/Err/message")
             .and_then(Value::as_str)
-            .is_some_and(|message| message.contains("Machine Pool needs")),
+            .is_some_and(|message| message.contains("The storage pool holds")),
         "{refused}"
     );
     assert!(test.0.join("seed-slot").exists() && test.0.join("seed-fs").exists());

@@ -7,7 +7,8 @@ import { MetricChart, useMetricCursor, type MetricSeries } from "#/components/me
 import { Card } from "#/components/ui/card";
 import { Skeleton } from "#/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { bytesText, onGrid, rateText } from "#/modules/metrics/metric-chart-data";
+import { onGrid, rateText } from "#/modules/metrics/metric-chart-data";
+import { bytesText } from "#/lib/size";
 import { serverMetrics, type DiskSample, type ServerMetrics } from "#/modules/metrics/metrics-model";
 import { serverMetricsQueryOptions } from "#/modules/metrics/metrics.queries";
 import { chartWindow } from "#/modules/uptime/uptime";

@@ -161,7 +161,10 @@ async fn a_dropped_stop_reply_is_retried_and_both_attempts_are_in_the_ledger() {
     let before = fleet.ledger().unwrap().len();
 
     client
-        .call::<op::EnsureContainer>(stop("app-production-web-1"), Call::keyed().to(&to("web-1")))
+        .call::<op::EnsureContainer>(
+            stop("app-production-web-1"),
+            Call::converging().to(&to("web-1")),
+        )
         .await
         .unwrap();
 
@@ -203,7 +206,10 @@ async fn a_disconnect_after_a_web_2_stop_leaves_web_2_offline() {
     let before = fleet.ledger().unwrap().len();
 
     let error = client
-        .call::<op::EnsureContainer>(stop("app-production-web-2"), Call::keyed().to(&to("web-2")))
+        .call::<op::EnsureContainer>(
+            stop("app-production-web-2"),
+            Call::converging().to(&to("web-2")),
+        )
         .await
         .unwrap_err();
 
@@ -312,7 +318,7 @@ async fn an_unmodeled_command_is_recorded_and_answers_unimplemented() {
                     anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
                 },
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap_err();
@@ -386,7 +392,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                     rule: None,
                     versions: Vec::new(),
                 },
-                Call::keyed().toward(on_web_1.as_ref()),
+                Call::converging().toward(on_web_1.as_ref()),
             )
             .await
             .unwrap()
@@ -581,7 +587,10 @@ async fn runtime_changes_send_the_snapshot_then_only_the_rows_a_change_touched()
 
     client(&fleet, "web-1")
         .await
-        .call::<op::EnsureContainer>(stop("app-production-web-1"), Call::keyed().to(&to("web-1")))
+        .call::<op::EnsureContainer>(
+            stop("app-production-web-1"),
+            Call::converging().to(&to("web-1")),
+        )
         .await
         .unwrap();
     let RuntimeChange::Rows { ops, .. } = next().await else {
@@ -651,11 +660,11 @@ async fn set_ingress_doors_runs_the_holder_and_caddy_once() {
     let target = to("web-1");
 
     let first = client
-        .call::<op::SetIngressDoors>(request(), Call::keyed().to(&target))
+        .call::<op::SetIngressDoors>(request(), Call::converging().to(&target))
         .await
         .unwrap();
     let again = client
-        .call::<op::SetIngressDoors>(request(), Call::keyed().to(&target))
+        .call::<op::SetIngressDoors>(request(), Call::converging().to(&target))
         .await
         .unwrap();
 
@@ -739,7 +748,7 @@ async fn a_machine_target_that_does_not_parse_or_route_is_refused_before_any_cal
     let named = client
         .call::<op::EnsureContainer>(
             stop("app-production-web-2"),
-            Call::keyed().to(&MachineTarget::parse("web-2").unwrap()),
+            Call::converging().to(&MachineTarget::parse("web-2").unwrap()),
         )
         .await
         .unwrap_err();

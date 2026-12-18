@@ -186,7 +186,7 @@ fn recover_from_bucket(
                 code,
                 from: CopyFrom::Bucket { bucket },
             },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         ))
         .map_err(|refused| match refusal(&refused) {
             Some(RecoveryRefusal::NoBackup) => Error::conflict(
@@ -302,7 +302,7 @@ fn rotate_for(
                     backup: wrapped.backup.clone(),
                     generation: rotated.generation,
                 },
-                Call::keyed().waiting(Wait::standard()),
+                Call::converging().waiting(Wait::standard()),
             )
             .await;
         if let Err(error) = kept {
@@ -405,7 +405,8 @@ fn read_code(matches: &ArgMatches, stdin: impl Read) -> Result<RecoveryCode, Err
             })?
             .ok_or_else(|| {
                 Error::usage(format!(
-                    "stdin holds more than {CODE_LIMIT} bytes; a recovery code is 26 letters and digits"
+                    "stdin holds more than {}; a recovery code is 26 letters and digits",
+                    ployz_core::Bytes(CODE_LIMIT as u64).exact()
                 ))
             })?;
         String::from_utf8(bytes)
@@ -452,7 +453,7 @@ async fn recover_with(
                 code: code.clone(),
                 from,
             },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         )
         .await?;
     Ok(recovered.public_key)
@@ -1347,7 +1348,7 @@ mod tests {
             RpcErrorCode::InvalidArgument,
             "{error}"
         );
-        assert!(error.to_string().contains("more than 256 bytes"), "{error}");
+        assert!(error.to_string().contains("more than 256 B"), "{error}");
         assert!(daemon.recoveries.lock().unwrap().is_empty());
     }
 

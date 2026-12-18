@@ -33,7 +33,7 @@ async fn wrap(client: &mut Client, code: &RecoveryCode) -> Result<SealingKeyWrap
     Ok(client
         .call::<op::WrapSealingKey>(
             WrapSealingKeyRequest { code: code.clone() },
-            Call::keyed().waiting(Wait::standard()),
+            Call::read().waiting(Wait::standard()),
         )
         .await?)
 }

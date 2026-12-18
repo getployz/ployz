@@ -13,7 +13,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     fmt::Display,
-    io::{self, IsTerminal, Write},
+    io::{self, Write},
 };
 
 use ployz_core::{
@@ -100,12 +100,6 @@ pub(super) fn reset_stream() {
 #[must_use]
 pub fn json() -> bool {
     super::mode() == Mode::Json
-}
-
-/// Whether a person is at both ends, so a browser may open for them.
-#[must_use]
-pub fn interactive() -> bool {
-    !json() && io::stdin().is_terminal() && super::stdout_is_terminal()
 }
 
 /// Whether results are laid out for a person: stdout is a terminal.

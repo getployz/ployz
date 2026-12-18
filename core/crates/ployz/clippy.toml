@@ -28,4 +28,10 @@ disallowed-methods = [
     { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
     { path = "reqwest::Client::default", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
     { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
+    { path = "std::io::IsTerminal::is_terminal", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked(); whether a stream is a terminal is ployz_ui::stdin_is_terminal, stdout_is_terminal or stderr_is_terminal" },
+    { path = "console::Term::is_term", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+    { path = "console::user_attended", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+    { path = "console::user_attended_stderr", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+    { path = "ployz_ui::agent_issued", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked(), which counts CI, --json and a missing terminal too; agent_issued only says an agent issues the run: name why that matters here" },
+    { path = "ployz_ui::mode", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked(); mode decides rendering only: name what it renders" },
 ]

@@ -343,7 +343,7 @@ impl Tool for DeployInput {
     const TITLE: &'static str = "Deploy an Environment";
     const DESCRIPTION: &'static str = "Deploy an Environment: save everything staged and queue a Deployment of every Service, or only the ones named. Returns once the Deployment is queued, so check progress with `deployment_show`. Deploying every Service removes running Services that are not in the Environment, unless no_prune. With skip_deploy it only saves; with retry it redeploys an ended Deployment. Where approval is asked, every deploy waits for it; a save alone waits only if deploying it would destroy something.";
     const GATE: Gate = Gate::Store;
-    // Without a request_key, each call queues a new Deployment.
+    // Two calls with different request_keys queue two Deployments.
     const EFFECT: Effect = Effect::Remove { idempotent: false };
     // The Deployment it queues builds on GitHub Actions and pulls images from
     // public registries.

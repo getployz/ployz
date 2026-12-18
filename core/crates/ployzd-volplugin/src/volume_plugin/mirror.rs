@@ -139,7 +139,8 @@ fn busy(error: &RpcError) -> bool {
 
 fn no_room(bound: u64, name: &VolumeName, error: &PluginError) -> RpcError {
     SwitchError::NoCapacity.rpc_error(format!(
-        "this Machine has no room for a {bound} byte copy of {name}{}",
+        "this Machine has no room for a {} copy of {name}{}",
+        ployz_core::Bytes(bound),
         error.trash_note()
     ))
 }

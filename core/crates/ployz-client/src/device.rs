@@ -124,7 +124,10 @@ pub async fn sign_waiting_join(
     };
     let admitting = admitting_machine(&approval)?;
     client
-        .call::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
+        .call::<op::ApproveJoin>(
+            ployz_core::ApproveJoinRequest { approval },
+            Call::converging(),
+        )
         .await?;
     Ok(Some(admitting))
 }

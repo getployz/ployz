@@ -61,7 +61,7 @@ fn confirm(
     if said(matches) {
         return Ok(());
     }
-    if ui::can_prompt() || !ui::json() {
+    if ui::unasked().is_none() || !ui::json() {
         for line in lines {
             ui::note(line);
         }

@@ -823,7 +823,7 @@ command that answers it and says what stopped the question, a deploy waiting on 
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
 `CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=0` turns that off. Any other run without a
-terminal never prompts either. On Linux, nor does one at a terminal whose input has already ended,
+terminal, or with `CI` set, never prompts or waits for a person either: it prints links and exits as above. On Linux, nor does one at a terminal whose input has already ended,
 such as under `script` with nothing piped in: it refuses as it does with no terminal, and names the flag to pass.
 
 A `ployz deploy` that nobody can be asked in does what Ployz Cloud's

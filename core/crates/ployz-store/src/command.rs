@@ -170,12 +170,26 @@ in_environment!(
     RemoveVolume,
 );
 
+macro_rules! resend_declared {
+    (keyed [$($id:expr),*] if $($same:ident)::+) => {};
+    (converges) => {};
+    (guarded by $guard:ident) => {};
+    (once $why:literal) => {};
+    ($($other:tt)*) => {
+        compile_error!(concat!(
+            "a `commands!` row declares how a resend is told from a new command after \
+             `needs PERMISSION`: `keyed [IDS] if SAME`, `converges`, `guarded by FIELD` or \
+             `once \"why\"`, not `",
+            stringify!($($other)*),
+            "`"
+        ));
+    };
+}
+
 /// Register every command. A row reads:
-/// `/// doc` `Variant(Payload) -> WrittenVariant(Answer) [as *] [keyed [IDS] if SAME]
-/// needs PERMISSION agent CLAIM => CALL;`
-/// where `keyed` lists the caller-minted IDs a create replays by (an optional one when
-/// the caller may send none), `SAME` (see [`crate::replay`]) refuses a replay its first
-/// answer no longer fits, `PERMISSION` is the [`Permission`] the caller must hold,
+/// `/// doc` `Variant(Payload) -> WrittenVariant(Answer) [as *] needs PERMISSION RESEND
+/// agent CLAIM => CALL;`
+/// where `PERMISSION` is the [`Permission`] the caller must hold,
 /// checked before the row replays or runs, `CLAIM` is `[tool, ...]`, the agent tools
 /// that send it by the names a model calls them, or `none "why"`, and `CALL` runs it
 /// with the names bound in the table's header.
@@ -185,8 +199,8 @@ macro_rules! commands {
         $(
             $(#[doc = $doc:literal])*
             $variant:ident($payload:ty) -> $written:ident($answer:ty) $(as $unbox:tt)?
-            $(keyed [$($id:expr),*] if $($same:ident)::+)?
             needs $needs:ident
+            $resend:ident $([$($id:expr),*] if $($same:ident)::+)? $(by $guard:ident)? $($why:literal)?
             agent $claim:tt $($reason:literal)? => $call:expr;
         )*
     ) => {
@@ -272,11 +286,14 @@ macro_rules! commands {
         }
 
         $(
+            resend_declared!($resend $([$($id),*] if $($same)::+)? $(by $guard)? $($why)?);
+
             impl Tell for $payload {
                 type Written = $answer;
 
                 fn apply(&self, at: &mut Call<'_>) -> Result<$answer, RpcError> {
                     at.trusted.admit(Permission::$needs)?;
+                    $(let _ = &self.$guard;)?
                     let run = |at: &mut Call<'_>| -> Result<$answer, RpcError> {
                         let $c = self;
                         let $tx: &mut dyn Tx = &mut *at.tx;
@@ -318,11 +335,11 @@ macro_rules! commands {
     ($($row:tt)*) => {
         compile_error!(
             "a `commands!` row reads `Variant(Payload) -> Written(Answer) [as *] \
-             [keyed [IDS] if SAME] needs PERMISSION agent CLAIM => CALL;`: a keyed row \
-             states its replay rule with `if SAME`, a fn from `crate::replay`, every row \
-             names the `Permission` the caller must hold, `needs ChangesStage`, and the \
-             agent tools that send it, `agent [tool, ...]`, or why none does, \
-             `agent none \"why\"`"
+             needs PERMISSION RESEND agent CLAIM => CALL;`: every row names the \
+             `Permission` the caller must hold, `needs ChangesStage`, how a resend is told \
+             from a new command, `keyed [IDS] if SAME` with a fn from `crate::replay`, \
+             `converges`, `guarded by FIELD` or `once \"why\"`, and the agent tools that \
+             send it, `agent [tool, ...]`, or why none does, `agent none \"why\"`"
         );
     };
 }
@@ -331,232 +348,262 @@ commands! {
     |tx, who, trusted, c|
     /// Create a Project with its Default Environment.
     CreateProject(CreateProject) -> Project(ProjectCreated)
-        keyed [c.id.as_str(), c.default_environment.as_str()] if crate::replay::any
         needs ProjectCreate
+        keyed [c.id.as_str(), c.default_environment.as_str()] if crate::replay::any
         agent [project_create]
         => crate::project::create_project(tx, who, c, trusted);
     /// Rename a Project; its Namespaces stay.
     RenameProject(RenameProject) -> ProjectRenamed(ProjectSummary)
         needs ProjectEdit
+        guarded by project
         agent [project_rename]
         => crate::project::rename_project(tx, who, c);
     /// Create an Environment: a Copy of another, or Empty.
     CreateEnvironment(CreateEnvironment) -> Environment(EnvironmentCreated)
-        keyed [c.id.as_str()] if crate::replay::project
         needs EnvironmentCreate
+        keyed [c.id.as_str()] if crate::replay::project
         agent [environment_create]
         => crate::project::create_environment(tx, who, c, trusted);
     /// Create an image Service, or an empty one.
     CreateService(CreateService) -> Service(ServiceStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ChangesStage
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent [service_add]
         => crate::service::create_service(tx, who, c, trusted);
     /// Create a Service that builds a GitHub repository.
     CreateGitService(crate::CreateGitService) -> Service(ServiceStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ChangesStage
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent [service_add]
         => crate::git::create_git_service(tx, who, c, trusted);
     /// Rename a Service, keeping its Private DNS name.
     RenameService(RenameService) -> ServiceRenamed(ServiceStaged)
         needs ChangesStage
+        guarded by service
         agent [service_rename]
         => crate::service::rename_service(tx, who, c, trusted);
     /// Remove a Service from Working State; a Deploy removes it.
     RemoveService(RemoveService) -> ServiceRemoved(ServiceStaged)
         needs ChangesStage
+        converges
         agent [service_remove]
         => crate::service::remove_service(tx, who, c, trusted);
     /// Create a Volume, optionally mounted into Services.
     CreateVolume(CreateVolume) -> Volume(VolumeStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ChangesStage
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent [volume_add]
         => crate::volume::create_volume(tx, who, c, trusted);
     /// Stage a stateful Service's move to another Server with its data: a new Volume the
     /// next Deploy fills from the Mirror there, mounted where the old one was.
     StageMove(StageMove) -> Volume(VolumeStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ChangesStage
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent [volume_move]
         => crate::volume::stage_move(tx, who, c, trusted);
     /// Stage a restore of a Volume's point into a new Volume on the Server that holds it,
     /// mounted where the old one was unless kept as new.
     RestoreVolume(RestoreVolume) -> Restored(RestoreStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ChangesStage
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent none "A restore is staged from the CLI or the dashboard."
         => crate::volume::stage_restore(tx, who, c, trusted);
     /// Stage a restore of a backup in the Cluster's bucket into a new Volume, Not in use.
     RestoreBackup(RestoreBackup) -> Restored(RestoreStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ServersOperate
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent none "A restore is staged from the CLI or the dashboard."
         => crate::volume::stage_backup_restore(tx, who, c, trusted);
     /// Record a staged restore's Restore step once it landed, so a Deploy can mount it.
     RecordRestore(RecordRestore) -> Volume(VolumeStaged)
         needs ChangesStage
+        converges
         agent none "A restore is recorded by the client that sent its step."
         => crate::volume::record_restore(tx, who, c, trusted);
     /// Stage a restore of a Server's Trash entry into a new Volume, Not in use.
     RestoreTrash(RestoreTrash) -> Restored(RestoreStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ServersOperate
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent none "A restore is staged from the CLI or the dashboard."
         => crate::volume::stage_trash_restore(tx, who, c, trusted);
     /// Record a staged Trash restore once its Server made the new Volume, so a Deploy
     /// can mount it there.
     RecordTrashRestore(RecordTrashRestore) -> Volume(VolumeStaged)
         needs ServersOperate
+        converges
         agent none "A restore is recorded by the client that sent its approval."
         => crate::volume::record_trash_restore(tx, who, c);
     /// Change a draft Volume's storage; a deployed Managed Volume resizes through
     /// `ployz volume set --size` instead.
     SetVolumeStorage(SetVolumeStorage) -> Volume(VolumeStaged)
         needs ChangesStage
+        converges
         agent [volume_update]
         => crate::volume::set_storage(tx, who, c, trusted);
     /// Allow or refuse more than one writer of a Volume; applies at once.
     SetVolumeSharedWrites(SetVolumeSharedWrites) -> Volume(VolumeStaged)
         needs ChangesStage
+        converges
         agent [volume_update]
         => crate::volume::set_shared_writes(tx, who, c, trusted);
     /// Remove a Volume from Working State; a Deploy deletes its data.
     RemoveVolume(RemoveVolume) -> VolumeRemoved(VolumeStaged)
         needs ChangesStage
+        converges
         agent [volume_remove]
         => crate::volume::remove_volume(tx, who, c, trusted);
     /// Rename a Volume; mounts follow it.
     RenameVolume(RenameVolume) -> VolumeRenamed(VolumeStaged)
         needs ChangesStage
+        guarded by volume
         agent [volume_update]
         => crate::volume::rename_volume(tx, who, c, trusted);
     /// Create a Config, optionally mounted into Services.
     CreateConfig(CreateConfig) -> Config(ConfigStaged)
-        keyed [c.id.as_str()] if crate::replay::same_environment
         needs ChangesStage
+        keyed [c.id.as_str()] if crate::replay::same_environment
         agent [config_write]
         => crate::config_item::create_config(tx, who, c, trusted);
     /// Put a file into a Config, replacing one of that name.
     PutConfigFile(PutConfigFile) -> Config(ConfigStaged)
         needs ChangesStage
+        converges
         agent [config_write]
         => crate::config_item::put_file(tx, who, c, trusted);
     /// Remove a file from a Config.
     RemoveConfigFile(RemoveConfigFile) -> Config(ConfigStaged)
         needs ChangesStage
+        converges
         agent [config_remove]
         => crate::config_item::remove_file(tx, who, c, trusted);
     /// Rename a Config; mounts follow it.
     RenameConfig(RenameConfig) -> ConfigRenamed(ConfigStaged)
         needs ChangesStage
+        guarded by config
         agent [config_rename]
         => crate::config_item::rename_config(tx, who, c, trusted);
     /// Delete a Config from Working State, unmounting it everywhere.
     DeleteConfig(DeleteConfig) -> ConfigRemoved(ConfigStaged)
         needs ChangesStage
+        converges
         agent [config_remove]
         => crate::config_item::delete_config(tx, who, c, trusted);
     /// Mount a Config into a Service at a directory.
     AttachConfig(AttachConfig) -> Config(ConfigStaged)
         needs ChangesStage
+        converges
         agent [config_write]
         => crate::config_item::attach_config(tx, who, c, trusted);
     /// Unmount a Config from a Service.
     DetachConfig(DetachConfig) -> Config(ConfigStaged)
         needs ChangesStage
+        converges
         agent none "service_update unmounts a Config with an edit."
         => crate::config_item::detach_config(tx, who, c, trusted);
     /// Set and unset Settings in one Environment.
     Edit(Edit) -> Edited(Edited)
         needs ChangesStage
+        converges
         agent [service_update, environment_setup]
         => crate::settings::edit::edit(tx, who, c, trusted);
     /// Save Working State as the next Saved revision.
     Publish(Publish) -> Published(Published)
-        keyed [c.id.as_deref()] if crate::replay::same_environment
         needs ChangesStage
+        keyed [c.id.as_deref()] if crate::replay::same_environment
         agent [deploy]
         => crate::review::publish::publish(tx, who, c, trusted);
     /// Stage a guarded Restore or Undo of an immutable Saved revision.
     StageHistory(StageHistory) -> HistoryStaged(HistoryStaged)
         needs ChangesStage
+        guarded by version
         agent [history]
         => crate::review::history::stage(tx, who, c, trusted);
     /// Return Working State, or part of it, to what is deployed.
     Discard(Discard) -> Discarded(Discarded)
         needs ChangesStage
+        converges
         agent [discard]
         => crate::review::publish::discard(tx, who, c, trusted);
     /// Freeze Saved State into a queued Deployment, publishing Working State first,
     /// or queue again what an ended Deployment froze.
     Admit(Admit) -> Deployment(crate::DeploymentSummary)
-        keyed [c.id().as_str()] if crate::replay::admit
         needs ChangesDeploy
+        keyed [c.id().as_str()] if crate::replay::admit
         agent [deploy, environment_remove]
         => crate::deployment::admit::admit(tx, who, c, trusted);
     /// Hand a queued Deployment to a runner now.
     Start(Start) -> Deployment(crate::DeploymentSummary)
         needs ChangesDeploy
+        guarded by deployment
         agent [deployment_start]
         => crate::deployment::start(tx, who, &c.deployment, trusted);
     /// Cancel a queued or running Deployment.
     Cancel(Cancel) -> Deployment(crate::DeploymentSummary)
         needs ChangesDeploy
+        converges
         agent [deployment_cancel]
         => crate::removal::cancel(tx, who, &c.deployment, trusted);
     /// Give a Service a generated or custom public domain.
     AddDomain(crate::AddDomain) -> DomainAdded(crate::DomainAdded)
         needs ChangesStage
+        converges
         agent [domain_set]
         => crate::domain::add_domain(tx, who, c, trusted);
     /// Change the prefix of a Service's generated domain.
     SetGeneratedDomain(crate::SetGeneratedDomain) -> Domain(crate::DomainStaged)
         needs ChangesStage
+        converges
         agent [domain_set]
         => crate::domain::set_generated_domain(tx, who, c, trusted);
     /// Take a public domain off its Service.
     RemoveDomain(crate::RemoveDomain) -> Domain(crate::DomainStaged)
         needs ChangesStage
+        converges
         agent [domain_remove]
         => crate::domain::remove_domain(tx, who, c, trusted);
     /// Bring the ticked rows of a Compare from one Environment of a Project into
     /// another: staged there, never removing or deploying.
     Sync(crate::SyncChanges) -> Synced(crate::Synced)
         needs ChangesStage
+        converges
         agent [environment_create]
         => crate::branch::sync(tx, who, c, trusted);
     /// Record a project file's spec as what the Environment last applied.
     RecordApplied(crate::RecordApplied) -> Applied(crate::AppliedRecorded)
         needs ChangesStage
+        guarded by serial
         agent none "Only a project file apply records what it applied."
         => crate::applied::record(tx, who, c, trusted);
     /// Set the Organization's Build Order, at once.
     SetBuildOrder(crate::SetBuildOrder) -> BuildOrder(crate::BuildOrderView)
         needs OrgSettings
+        converges
         agent none "No tool sets the build order."
         => crate::builders::set_build_order(tx, who, c);
     /// Give a region a name. Nothing that places reads it, so nothing restarts.
     NameRegion(crate::NameRegion) -> RegionNamed(crate::Region)
         needs ServersOperate
+        converges
         agent [region_rename]
         => crate::region::name(tx, who, c);
     /// Make an Environment its Project's Default Environment.
     SetDefaultEnvironment(crate::SetDefaultEnvironment)
         -> DefaultEnvironment(crate::EnvironmentsView)
         needs ProjectEdit
+        converges
         agent [project_rename]
         => crate::teardown::set_default(tx, who, c);
     /// Change whether an agent's deploys into an Environment, and its deploys that
     /// destroy something, ask a person first.
     SetEnvironmentAsks(crate::SetEnvironmentAsks) -> EnvironmentAsks(crate::EnvironmentAsksView)
         needs EnvironmentsApprovals
+        converges
         agent none "Only a person changes what asks first."
         => crate::teardown::set_asks(tx, who, c);
     /// Remove an Environment or a Project: off the Servers, then out of the Store.
     Remove(crate::Remove) -> Removal(crate::Removal)
         needs EnvironmentDelete
+        converges
         agent [environment_remove, project_remove]
         => {
             if c.environment.is_none() {
@@ -567,36 +614,43 @@ commands! {
     /// Stop removing an Environment or a Project, or restore one from Trash.
     CancelRemoval(crate::CancelRemoval) -> RemovalCancelled(crate::RemovalCancelled)
         needs ChangesDeploy
+        converges
         agent [environment_remove, project_remove]
         => crate::removal::cancel_removal(tx, who, c);
     /// Delete an Environment or a Project in Trash for good, without waiting.
     DeleteNow(crate::DeleteNow) -> Removal(crate::Removal)
         needs TrashDelete
+        converges
         agent none "Only a person deletes from Trash for good."
         => crate::removal::delete_now(tx, who, c, trusted);
     /// Change a Project's PR plan for one repository.
     SetPrPlan(crate::SetPrPlan) -> PrPlans(crate::PrPlansView)
         needs ProjectEdit
+        converges
         agent none "Only a person signs the preview rule, or ends it and closes every preview."
         => crate::pull_request::set_plan(tx, who, c, trusted);
     /// Keep the automatic deploy rule a Device signed for an Environment.
     ApproveRule(crate::ApproveRule) -> Rule(crate::RuleView) as *
         needs ChangesDeploy
+        converges
         agent none "A person's Device signs a rule that deploys every push of a branch."
         => crate::auto_rule::end(tx, who, c);
     /// Deploy a member's pull request as a preview now.
     DeployPreview(crate::DeployPullRequestPreview) -> Automated(crate::Automated)
         needs ChangesDeploy
+        once "an open preview deploys its approved head again"
         agent [preview]
         => crate::pull_request::deploy_preview(tx, who, c, trusted);
     /// Close one live preview, freeing its place under the cap.
     ClosePreview(crate::ClosePreview) -> Automated(crate::Automated)
         needs ChangesDeploy
+        converges
         agent none "Only a person closes a preview: it deletes its data."
         => crate::pull_request::close_preview(tx, who, c);
     /// Writes of one Environment applied together, all or none.
     Batch(Batch) -> Batch(Batched)
         needs ChangesStage
+        converges
         agent [service_add, volume_add, config_write, config_rename, config_remove, discard, template_install]
         => {
             crate::scope::lock(tx, who, &c.environment)?.expect(c.expect)?;

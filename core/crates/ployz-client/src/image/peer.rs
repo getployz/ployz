@@ -30,7 +30,7 @@ impl PeerSource {
         let opened = client
             .call::<op::EnsureImageIngest>(
                 EnsureImageIngestRequest {},
-                Call::keyed()
+                Call::converging()
                     .to(&MachineTarget::from(&machine))
                     .budget(crate::cluster::LIVE_MUTATION_REPLY_TIMEOUT),
             )
@@ -60,7 +60,7 @@ impl PeerSource {
                     platform: platform.to_owned(),
                     id: None,
                 },
-                Call::keyed().to(&MachineTarget::from(dest)),
+                Call::converging().to(&MachineTarget::from(dest)),
             )
             .await
             .map(drop)
@@ -92,7 +92,7 @@ impl PeerSource {
                 platform: platform.to_owned(),
                 id: Some(id),
             },
-            Call::keyed().to(&target),
+            Call::converging().to(&target),
         );
         let heard = asking.call::<op::AwaitPeerPullSent>(
             AwaitPeerPullSentRequest { pull: id },

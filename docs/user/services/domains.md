@@ -254,8 +254,6 @@ down between the two deploys.
 - **No wildcards.** Ployz doesn't support domains like `*.example.com`. Add each hostname.
 - **No variable holds your public address.** If your app needs it, add one, like
   `APP_URL=https://app.example.com`.
-- **Domains like `app.example.co.uk`.** **Show DNS records** assumes your domain ends in one
-  part, like `.com`. Here, use `app` as the name.
 - **Behind Cloudflare?** Set **SSL/TLS** to **Full (strict)**. See
   [My domain is behind Cloudflare](../troubleshooting/app-not-reachable.md#my-domain-is-behind-cloudflare). Your apps
   see the visitor's address, not Cloudflare's.

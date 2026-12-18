@@ -114,7 +114,7 @@ async fn new_founding_claim_with_reset_resets_then_initializes() {
                 wireguard_mtu: None,
                 pinned: Default::default(),
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();
@@ -212,7 +212,7 @@ async fn resumed_founder_converges_before_pairing_and_final_completion() {
                 wireguard_mtu: None,
                 pinned: Default::default(),
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();

@@ -7,16 +7,14 @@ import type { Actor, Caller } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { InngestClient } from "#/modules/inngest/client";
-import { enqueueMachineRemove } from "#/modules/machines/machine-removal.server";
 import { loadNamespaceDataLoss, removeNamespace } from "#/modules/machines/namespace-cleanup.server";
 import { requestServerDrain } from "#/modules/machines/server-drain.server";
 import { planKeyedServerPolicyChange, requestServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { requestServerWebTraffic } from "#/modules/machines/server-web-traffic.server";
 import { mintMachineEnrollment } from "#/modules/machines/enrollment.server";
 import { SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
-import { forgetServerFromDashboard } from "#/modules/operations/operations.server";
+import { forgetServerFromDashboard, removeServerFromDashboard, requestServerUpgrade } from "#/modules/operations/operations.server";
 import { provideServerAccess } from "#/modules/machines/server-access.server";
-import { requestServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
 import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
@@ -44,7 +42,6 @@ const offlineCluster = asTestDouble<OrganizationRuntimeService>()(withRows({
 }));
 
 type Gated = (actor: Actor) => Effect.Effect<unknown, unknown, never>;
-const at = { organizationSlug: SLUG, machineId: MACHINE } as never;
 const caller = (userId: string): Caller => ({
   userId, role: userId === ids.admin ? "admin" : "member", organization: { id: LAB, slug: SLUG },
   credential: { kind: "session", id: "s" }, support: null, via: "dashboard",
@@ -52,7 +49,7 @@ const caller = (userId: string): Caller => ({
 
 /** Each call, what an admin gets from it in a Lab with no Servers, Cluster or volumes, and the events it sends. */
 const gates: ReadonlyArray<readonly [string, Gated, string | RegExp, ReadonlyArray<string>]> = [
-  ["requestServerUpgrade", (actor) => requestServerUpgrade(actor, at).pipe(
+  ["requestServerUpgrade", (actor) => requestServerUpgrade(caller(actor.userId), { machineId: MACHINE as never, requestId: "upgrade-1" }).pipe(
     Effect.provideService(OrganizationRuntime, offlineCluster)) as never, /^\{"ok":false,"refusal":\{"code":"unavailable",/, []],
   ["requestServerWebTraffic", (actor) =>
     requestServerWebTraffic(actor, { organizationSlug: SLUG, machineId: MACHINE, requestId: MISSING, want: "off" } as never) as never, /^\{"change":\{"attemptId":"00000000-0000-4000-8000-0000000000ff","want":"off","state":"pending","requestedAt":"[^"]+"\}\}$/, ["server/web-traffic.requested"]],
@@ -63,7 +60,7 @@ const gates: ReadonlyArray<readonly [string, Gated, string | RegExp, ReadonlyArr
     requestServerDrain(caller(actor.userId), { organizationSlug: SLUG, machineId: MACHINE, requestId: MISSING } as never) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["loadNamespaceDataLoss", (actor) => loadNamespaceDataLoss(actor, { organizationSlug: SLUG, namespace: "stray" }) as never, "Error: Service not found: ployz/CloudStore", []],
   ["removeNamespace", (actor) => removeNamespace(actor, { organizationSlug: SLUG, namespace: "stray", confirmDataLoss: [] }) as never, "Error: Service not found: ployz/CloudStore", []],
-  ["enqueueMachineRemove", (actor) => enqueueMachineRemove(actor, at) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
+  ["removeServerFromDashboard", (actor) => removeServerFromDashboard(caller(actor.userId), MACHINE as never, [], "remove", undefined) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["forgetServerFromDashboard", (actor) => forgetServerFromDashboard(caller(actor.userId), MACHINE as never, "forget", undefined) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["mintMachineEnrollment", (actor) => mintMachineEnrollment(actor, { organizationSlug: SLUG }).pipe(
     Effect.provideService(OrganizationRuntime, offlineCluster)) as never, /^\{"token":"pmet_[\w-]+","expiresAt":"[^"]+","ingressClosed":false\}$/, []],

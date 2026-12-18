@@ -52,7 +52,7 @@ mod retry;
 pub mod routes;
 pub mod session;
 pub use call::setup_outcome;
-pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replay, Wait, Waiting};
+pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, replay};
 pub use container_health::HealthWaitError;
 pub use fan_out::{fan_out, fan_out_entry_last};
 pub use routes::Routes;
@@ -1726,7 +1726,7 @@ async fn depart(
     let mut departed = match client
         .call::<op::Leave>(
             LeaveRequest {},
-            Call::keyed().to(&MachineTarget::from(&machine)),
+            Call::converging().to(&MachineTarget::from(&machine)),
         )
         .await
     {
@@ -1763,7 +1763,7 @@ pub async fn forget(
                 machine_id,
                 approval,
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .map_err(RpcError::from)?
@@ -2050,7 +2050,7 @@ impl Client {
         let response = client
             .call::<op::SetManagementClient>(
                 ployz_core::SetManagementClientRequest::Set { label },
-                Call::keyed(),
+                Call::converging(),
             )
             .await?;
         response.capability.ok_or_else(|| {

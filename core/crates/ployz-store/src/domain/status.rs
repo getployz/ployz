@@ -380,13 +380,7 @@ fn points_here(lookup: &DnsLookup, evidence: &DomainEvidence) -> Option<bool> {
 /// the zone the wildcard supplies it unless a record of the name's own stands in its way,
 /// and none helps a name the free certificate can't cover.
 fn dns_records(hostname: &Hostname, evidence: &DomainEvidence) -> Vec<DnsRecord> {
-    // ponytail: the registrable domain is taken as the last two labels; a public-suffix
-    // list makes example.co.uk right.
-    let labels = hostname.as_str().split('.').collect::<Vec<_>>();
-    let name = match labels.len().checked_sub(2) {
-        Some(sub @ 1..) => labels.get(..sub).unwrap_or_default().join("."),
-        _ => "@".to_owned(),
-    };
+    let name = record_name(hostname);
     if let Some(tunnel) = &evidence.tunnel {
         return match tunnel_path(hostname, evidence) {
             TunnelPath::OwnRecord | TunnelPath::Wildcard => vec![DnsRecord {
@@ -419,6 +413,14 @@ fn dns_records(hostname: &Hostname, evidence: &DomainEvidence) -> Vec<DnsRecord>
             value: address.clone(),
         })
         .collect()
+}
+
+fn record_name(hostname: &Hostname) -> String {
+    let hostname = hostname.as_str();
+    psl::domain_str(hostname)
+        .and_then(|zone| hostname.strip_suffix(zone)?.strip_suffix('.'))
+        .unwrap_or("@")
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -575,6 +577,23 @@ mod tests {
             Some("DNS points here now; the certificate is retried at 2026-09-29T12:00:00Z")
         );
         assert_eq!(action, None);
+    }
+
+    #[test]
+    fn records_are_named_in_the_registrable_domains_zone() {
+        let evidence = evidence(None);
+        for (hostname, kind, name) in [
+            ("example.com", DnsRecordKind::A, "@"),
+            ("app.example.com", DnsRecordKind::Cname, "app"),
+            ("example.co.uk", DnsRecordKind::A, "@"),
+            ("app.example.co.uk", DnsRecordKind::Cname, "app"),
+            ("api.eu.example.co.uk", DnsRecordKind::Cname, "api.eu"),
+        ] {
+            let first = records(&custom(hostname), &evidence)
+                .first()
+                .map(|record| (record.kind, record.name.clone()));
+            assert_eq!(first, Some((kind, name.to_owned())), "{hostname}");
+        }
     }
 
     #[test]

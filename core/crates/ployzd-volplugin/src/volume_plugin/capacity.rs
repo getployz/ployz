@@ -221,6 +221,7 @@ impl VolumeStorage {
             Some(pool) => {
                 let commitment = super::storage::Commitment {
                     bytes: commitment,
+                    requested: budget.additional_commitment_bytes,
                     unmanaged_used_bytes,
                     trash_bytes,
                 };
