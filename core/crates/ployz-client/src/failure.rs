@@ -537,6 +537,15 @@ impl From<ui::UiError> for Failure {
     }
 }
 
+impl From<crate::provisioning::ProvisionError> for Failure {
+    fn from(error: crate::provisioning::ProvisionError) -> Self {
+        if let crate::provisioning::ProvisionError::Prompt(prompt) = error {
+            return Self::from(prompt);
+        }
+        Self::command(error)
+    }
+}
+
 impl From<ui::PromptError> for Failure {
     fn from(error: ui::PromptError) -> Self {
         match error {

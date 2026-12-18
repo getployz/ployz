@@ -18,7 +18,7 @@ use ployz_core::{
 use crate::cli::{Rerun, leaf_matches, string_values};
 use crate::connect::Client;
 use crate::failure::Failure as Error;
-use crate::provisioning::{HostKeys, RemoteTarget};
+use crate::provisioning::{DockerConsent, HostKeys, RemoteTarget};
 
 /// The flag that names the Sealing Key a new Cluster founds in place of.
 pub(crate) const ABANDON_SEALING_KEY: &str = "abandon-sealing-key";
@@ -294,6 +294,10 @@ impl EnrollPlan {
     pub(crate) fn reach(&self) -> &Reach {
         &self.reach
     }
+
+    pub(crate) fn docker_consent(&self) -> DockerConsent {
+        docker_consent(&self.reach.0)
+    }
 }
 
 impl Reach {
@@ -351,6 +355,17 @@ pub(crate) fn remote_target(root: &ArgMatches) -> RemoteTarget {
             accept: Rerun::again(root).switch("accept-new-host-key").line(),
         },
     )
+}
+
+pub(crate) fn docker_consent(root: &ArgMatches) -> DockerConsent {
+    let matches = leaf_matches(root);
+    DockerConsent {
+        given: matches.try_get_one::<bool>("replace-docker").ok().flatten() == Some(&true),
+        rerun: Rerun::again(root)
+            .switch("replace-docker")
+            .sudo_as_invoked()
+            .line(),
+    }
 }
 
 /// The `--cluster-name` value given, as a Cluster Name.

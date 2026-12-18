@@ -30,6 +30,7 @@ ployz-build.workspace = true
 ployz-connect = { workspace = true, features = ["ui"] }
 ployz-core.workspace = true
 ployz-decide.workspace = true
+ployz-host.workspace = true
 ployz-store.workspace = true
 ployz-ui.workspace = true
 regex = "1.13.1"

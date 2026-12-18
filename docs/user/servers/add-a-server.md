@@ -22,7 +22,9 @@ your other servers on a private network.
   server so visitors can reach your apps. A server with only IPv6 runs Ployz, but some of your
   images and builds may need more; see [IPv6-only servers](#ipv6-only-servers).
 
-You don't need Docker: Ployz installs it if it's missing.
+You don't need Docker: Ployz installs it if it's missing. Debian 13's own `docker.io` is too old
+for Ployz. Leave it off, or add `--replace-docker` and Ployz swaps it for Docker's own packages;
+see [Already running Docker?](#good-to-know).
 
 ## Add one server that joins right away
 
@@ -272,7 +274,13 @@ Under the line, **Works for one server, for 24 hours** says what the code adds, 
 below it follow the server as it goes: **Server connected**, **Installing Ployz**, **Starting your
 cluster** (or **Joining your cluster**), then **Online**.
 
-Each time the card opens it makes a new code. A code you didn't copy and no server used stops
+If a run fails, its step shows what went wrong and **Run the command again on the server.** When
+the server's Docker is too old and Ployz can replace it, **Copy command to replace Docker** copies
+the same line with `--replace-docker` added. `ployz server add --wait`, `ployz server ls` and the
+agent's `server_show` show the same failure.
+
+Each time the card opens it shows the line a server is still running, or one you copied that can
+still add a server. Otherwise it makes a new code. A code you didn't copy and no server used stops
 working then, so an old card left open can't add a server. A code you copied keeps working until
 it expires or adds its servers.
 
@@ -514,9 +522,19 @@ all. Give it a domain instead.
 
 - **Operating system updates stay with you.** Ployz doesn't install them.
 - **Already running Docker?** Ployz keeps it and its settings, if it's Docker 29.2 or newer
-  with buildx 0.18 or newer and the containerd image store turned on. Otherwise setup stops
-  before changing anything; see
+  with buildx 0.18 or newer and the containerd image store turned on. Otherwise setup checks
+  first, before it installs or changes anything, and lists every problem at once; see
   [The install stops while checking Docker](../troubleshooting/servers.md#the-install-stops-while-checking-docker).
+  When Docker came from your distribution's or Docker's packages, `--replace-docker` fixes all
+  of them in one run: it removes the old packages and installs Docker's own, or for a smaller
+  problem only swaps Buildx or turns on the image store. It says first how many containers
+  restart and what gets hidden, and asks in a terminal. Running containers stop when Docker
+  restarts. Images and containers made before the image store was on stay on disk but are
+  hidden while it's on. Volumes stay. Add it to any form of `ployz server add`, or to the end of
+  the line Ployz Cloud gives you. A Docker from a snap, or one no package manager installed,
+  isn't replaced.
+  When you removed your distribution's Docker yourself, Ployz removes what it left behind, such
+  as Debian's `docker-cli` and `docker-buildx`, before installing Docker.
   Ployz turns on Docker's live-restore, adding `"live-restore": true` to
   `/etc/docker/daemon.json` beside your other settings and reloading Docker, so containers keep
   running when Docker restarts or crashes. The reload doesn't stop running containers.

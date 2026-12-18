@@ -1778,6 +1778,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "output of a command run on the Server over SSH",
     ),
     (
+        "ProvisionError::RemoteProbe.0",
+        "output of a command run on the Server over SSH",
+    ),
+    (
         "ProvisionError::SudoRequired.user",
         "output of a command run on the Server over SSH",
     ),

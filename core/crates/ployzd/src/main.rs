@@ -124,8 +124,12 @@ struct InstallArgs {
     /// Add this existing operator to the Ployz service group during host preparation.
     #[arg(long, value_name = "USER")]
     group_user: Option<String>,
+    /// Replace a Docker Ployz can't use with Docker's own packages, and turn on its containerd
+    /// image store. Docker restarts.
+    #[arg(long)]
+    replace_docker: bool,
     /// Print what this host is and what blocks Ployz on it, without changing anything.
-    #[arg(long, requires = "json", conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version"])]
+    #[arg(long, requires = "json", conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version", "replace_docker"])]
     probe: bool,
     /// Print the probe as JSON.
     #[arg(long, requires = "probe")]
@@ -172,6 +176,7 @@ impl InstallArgs {
             InstallMode::PrepareHost {
                 storage: self.storage,
                 group_user: self.group_user,
+                replace_docker: self.replace_docker,
             }
         };
         Ok(InstallAction::Install(InstallRequest {
@@ -186,6 +191,8 @@ impl InstallArgs {
             "--storage"
         } else if self.group_user.is_some() {
             "--group-user"
+        } else if self.replace_docker {
+            "--replace-docker"
         } else {
             return Ok(());
         };
@@ -697,6 +704,7 @@ mod tests {
             software_only,
             install_only,
             group_user: group_user.map(str::to_owned),
+            replace_docker: false,
             probe: false,
             json: false,
             prepare: false,
@@ -756,7 +764,8 @@ mod tests {
             host.mode,
             InstallMode::PrepareHost {
                 storage: StoragePreparation::Zfs { device: None },
-                group_user: Some(_)
+                group_user: Some(_),
+                replace_docker: false,
             }
         ));
     }
@@ -777,11 +786,13 @@ mod tests {
                 "--group-user",
                 "me",
             ],
+            &["ployzd", "install", "--storage", "zfs", "--replace-docker"],
         ] {
             assert!(Args::try_parse_from(argv).is_ok(), "{argv:?}");
         }
         for argv in [
             &["ployzd", "install", "--probe"][..],
+            &["ployzd", "install", "--probe", "--json", "--replace-docker"],
             &["ployzd", "install", "--probe", "--json", "--prepare"],
             &["ployzd", "install", "--skip-zfs"],
             &["ployzd", "install", "--discard-zfs-build", "--prepare"],

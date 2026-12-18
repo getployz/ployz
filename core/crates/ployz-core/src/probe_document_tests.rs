@@ -172,6 +172,13 @@ fn a_document_reads_back_what_was_written() {
                 containerd_store: Some(false),
                 live_restore: None,
                 error: Some("docker buildx version failed".into()),
+                origin: Some(DockerOrigin::Package {
+                    system: PackageSystem::Deb,
+                    distro: vec!["docker.io".into(), "docker-buildx".into()],
+                    takes: Some(vec!["podman".into()]),
+                }),
+                running_containers: Some(2),
+                images: Some(9),
             },
             zpool_present: Some(true),
             unread: vec!["why".into()],
@@ -183,6 +190,16 @@ fn a_document_reads_back_what_was_written() {
                 targets: vec![ZfsTarget::MainDisk, ZfsTarget::Disk { by_id: "x".into() }],
                 prepare_minutes: 20,
             },
+            docker_fix: Some(vec![
+                DockerStep::Replace {
+                    remove: vec!["docker.io".into()],
+                    takes: vec!["podman".into()],
+                },
+                DockerStep::SwapBuildx {
+                    remove: vec!["docker-buildx".into()],
+                },
+                DockerStep::TurnOnImageStore,
+            ]),
         },
     };
     let printed = document.to_json().unwrap();

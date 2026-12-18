@@ -18,11 +18,13 @@ use crate::{
 };
 use ployz_core::{
     ContractDescription, DescribeContractRequest, MachineRpcClient, MachineVersion,
-    NETWORK_CONFLICT_EXIT_STATUS, op, probe_document::DockerFacts,
+    NETWORK_CONFLICT_EXIT_STATUS, op,
+    probe_document::{DockerFacts, DockerStep, PackageSystem},
 };
+use ployz_host::{docker_blockers, docker_fix, docker_refusal, read_docker};
 
-use super::assess::{docker_blocker, read_docker};
 use super::os_release;
+use super::packages::PackageManager;
 use super::release::{fetch, installed_release};
 use super::{
     Error, InstallPaths, PLOYZ_USER, command_exists, failure, refuse, run_apt, run_host, systemctl,
@@ -31,13 +33,6 @@ use super::{
 // Guards a wedged child, not latency: its fsyncs can take seconds each on a busy disk.
 pub(super) const INSTALL_UNITS_TIMEOUT: Duration = Duration::from_secs(60);
 const USAGE_ERROR: i32 = 2;
-
-const DOCKER_DAEMON_CONFIG: &str = r#"{
-  "features": { "containerd-snapshotter": true },
-  "live-restore": true,
-  "log-driver": "json-file",
-  "log-opts": { "max-size": "10m", "max-file": "3" }
-}"#;
 
 /// Docker's RHEL 9 repository, for Amazon Linux: get.docker.com refuses it and its own Docker
 /// is too old. `$releasever` is pinned because Amazon Linux's is 2023.
@@ -389,12 +384,108 @@ pub(super) fn write_file_atomically(
     atomic_write(path, content.as_bytes(), 0o644).map_err(|source| Error::Io { stage, source })
 }
 
-pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
-    // A retained Docker passed `verify_docker` before the install changed anything.
-    if command_exists("dockerd") {
+pub(super) async fn install_docker(paths: &InstallPaths, replace: bool) -> Result<(), Error> {
+    if ployz_host::dockerd().is_some() {
         return enable_live_restore(paths);
     }
     let started = std::time::Instant::now();
+    remove_leftovers(replace)?;
+    install_docker_packages(paths).await?;
+    configure_and_restart(paths)?;
+    super::finished("Installed Docker", started);
+    Ok(())
+}
+
+/// Removes what a distribution's Docker left installed after its engine was removed, such as
+/// Debian 13's docker-cli and docker-buildx: Docker's packages hold the same files, so its
+/// installer fails on them. Other packages that need them go too only when `replace` agrees.
+fn remove_leftovers(replace: bool) -> Result<(), Error> {
+    let (system, distro) = if command_exists("dpkg-query") {
+        (PackageSystem::Deb, &ployz_host::DISTRO_DOCKER_DEB[..])
+    } else if command_exists("rpm") {
+        (PackageSystem::Rpm, &ployz_host::DISTRO_DOCKER_RPM[..])
+    } else {
+        return Ok(());
+    };
+    let leftovers = ployz_host::installed(system, distro);
+    if leftovers.is_empty() {
+        return Ok(());
+    }
+    let takes = ployz_host::removal_takes(system, &leftovers);
+    println!("{}", leftover_note(&leftovers, takes.as_deref(), replace)?);
+    remove_packages(&[leftovers, takes.unwrap_or_default()].concat())
+}
+
+fn leftover_note(
+    leftovers: &[String],
+    takes: Option<&[String]>,
+    replace: bool,
+) -> Result<String, Error> {
+    let listed = leftovers.join(", ");
+    let Some(takes) = takes else {
+        return Err(refuse(
+            STAGE,
+            format!(
+                "Docker's packages can't install beside {listed}, and Ployz couldn't tell what else removing them would remove. Remove them yourself and run this again."
+            ),
+        ));
+    };
+    let from_docker = leftovers
+        .iter()
+        .any(|package| package.starts_with("docker") || package.starts_with("moby"));
+    let and_takes = if takes.is_empty() {
+        String::new()
+    } else {
+        format!(", and {}", which_need(takes))
+    };
+    match (from_docker, takes.is_empty(), replace) {
+        (true, true, _) => Ok(format!("Removing {listed}, left from an earlier Docker")),
+        (true, false, true) => Ok(format!(
+            "Removing {listed}, left from an earlier Docker{and_takes}"
+        )),
+        (false, _, true) => Ok(format!("Removing {listed}{and_takes}")),
+        (true, false, false) => Err(refuse(
+            STAGE,
+            format!(
+                "Docker's packages can't install beside {listed}, left from an earlier Docker. Removing them would also remove {}. Run this again with --replace-docker to remove them all.",
+                which_need(takes)
+            ),
+        )),
+        (false, _, false) => Err(refuse(
+            STAGE,
+            format!(
+                "Docker's packages can't install beside {listed}, which something other than Docker may be using. Run this again with --replace-docker to remove {}{and_takes}.",
+                if leftovers.len() == 1 { "it" } else { "them" }
+            ),
+        )),
+    }
+}
+
+fn which_need(takes: &[String]) -> String {
+    let need = if takes.len() == 1 { "needs" } else { "need" };
+    format!("{}, which {need} them", takes.join(", "))
+}
+
+fn package_manager() -> PackageManager {
+    if command_exists("apt-get") {
+        PackageManager::Apt
+    } else {
+        PackageManager::Dnf
+    }
+}
+
+fn remove_packages(packages: &[String]) -> Result<(), Error> {
+    if packages.is_empty() {
+        return Ok(());
+    }
+    super::run_command(
+        "remove Docker packages",
+        &mut package_manager().remove(packages),
+    )?;
+    Ok(())
+}
+
+async fn install_docker_packages(paths: &InstallPaths) -> Result<(), Error> {
     if os_release::read(&paths.os_release)?.is_amazon_linux() {
         write_file_atomically(
             &paths.yum_repos_dir.join("ployz-docker-ce.repo"),
@@ -414,24 +505,14 @@ pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
             ],
         )?;
         systemctl("enable Docker", ["enable", "docker"])?;
+        Ok(())
     } else {
-        run_docker_script().await?;
+        run_docker_script().await
     }
-    let parent = paths.docker_config.parent().ok_or_else(|| {
-        Error::Verification(format!(
-            "Docker config path {} has no parent",
-            paths.docker_config.display()
-        ))
-    })?;
-    fs::create_dir_all(parent).map_err(|source| Error::Io {
-        stage: "create Docker configuration directory",
-        source,
-    })?;
-    write_file_atomically(
-        &paths.docker_config,
-        DOCKER_DAEMON_CONFIG,
-        "write Docker configuration",
-    )?;
+}
+
+fn configure_and_restart(paths: &InstallPaths) -> Result<(), Error> {
+    write_docker_config(&paths.docker_config)?;
     // A Docker removed just before (`apt-get remove docker.io`) leaves docker.socket
     // running. The new package changes its unit under it, which strands it without a
     // listening socket, so docker.service fails to start until rate-limited.
@@ -443,40 +524,120 @@ pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
         "restart Docker",
         ["restart", "docker.socket", "docker.service"],
     )?;
-    verify_docker()?;
-    super::finished("Installed Docker", started);
+    verify_docker(paths)
+}
+
+pub(super) fn check_docker(
+    paths: &InstallPaths,
+    replace: bool,
+) -> Result<Option<Vec<DockerStep>>, Error> {
+    let (docker, unread) = read_docker();
+    if let Some(error) = unread {
+        return Err(error.into());
+    }
+    let blockers = docker_blockers(&docker, &os_release::read(&paths.os_release)?);
+    if blockers.is_empty() {
+        return Ok(None);
+    }
+    match docker_fix(&docker, &blockers) {
+        Some(steps) if replace => Ok(Some(steps)),
+        fix => Err(refuse(STAGE, docker_refusal(&blockers, fix.is_some()))),
+    }
+}
+
+pub(super) async fn fix_docker(paths: &InstallPaths, steps: &[DockerStep]) -> Result<(), Error> {
+    let started = std::time::Instant::now();
+    install_prerequisites()?;
+    let mut restart = false;
+    for step in steps {
+        match step {
+            DockerStep::Replace { remove, takes } => {
+                match (remove.is_empty(), takes.is_empty()) {
+                    (true, _) => {}
+                    (false, true) => println!("Removing {}", remove.join(", ")),
+                    (false, false) => {
+                        println!("Removing {}, and {}", remove.join(", "), which_need(takes));
+                    }
+                }
+                remove_packages(&[remove.as_slice(), takes.as_slice()].concat())?;
+                install_docker_packages(paths).await?;
+                restart = true;
+            }
+            DockerStep::SwapBuildx { remove } => {
+                remove_packages(remove)?;
+                let manager = package_manager();
+                if manager == PackageManager::Apt {
+                    super::run_apt(
+                        "refresh packages for Docker Buildx",
+                        ["update", "-qq"],
+                        None,
+                    )?;
+                }
+                super::run_command(
+                    "install Docker Buildx",
+                    &mut manager.install(["docker-buildx-plugin"]),
+                )?;
+            }
+            DockerStep::TurnOnImageStore => restart = true,
+        }
+    }
+    if restart {
+        configure_and_restart(paths)?;
+    } else {
+        verify_docker(paths)?;
+    }
+    super::finished("Replaced Docker", started);
     Ok(())
 }
 
-/// Turns on live-restore in a retained Docker, keeping the rest of its daemon.json. Without
-/// it, a dockerd that crashes stops every container, and Docker counts that as a stop by hand,
-/// so an `unless-stopped` Service stays down when dockerd comes back. A reload applies it and
-/// keeps running containers up.
-fn enable_live_restore(paths: &InstallPaths) -> Result<(), Error> {
-    if !live_restore_off()? {
-        return Ok(());
+fn write_docker_config(path: &Path) -> Result<(), Error> {
+    let mut config = read_docker_config(path)?;
+    let features = config
+        .entry("features")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if let serde_json::Value::Object(features) = features {
+        features.insert(
+            "containerd-snapshotter".into(),
+            serde_json::Value::Bool(true),
+        );
+    } else {
+        *features = serde_json::json!({ "containerd-snapshotter": true });
     }
-    let path = &paths.docker_config;
-    let mut config = match fs::read_to_string(path) {
-        Ok(text) if text.trim().is_empty() => serde_json::Map::new(),
+    config.insert("live-restore".into(), serde_json::Value::Bool(true));
+    if !config.contains_key("log-driver") {
+        config.insert("log-driver".into(), "json-file".into());
+        config.insert(
+            "log-opts".into(),
+            serde_json::json!({ "max-size": "10m", "max-file": "3" }),
+        );
+    }
+    write_docker_config_map(path, config)
+}
+
+fn read_docker_config(path: &Path) -> Result<serde_json::Map<String, serde_json::Value>, Error> {
+    match fs::read_to_string(path) {
+        Ok(text) if text.trim().is_empty() => Ok(serde_json::Map::new()),
         Ok(text) => serde_json::from_str(&text).map_err(|error| {
             refuse(
                 STAGE,
                 format!(
-                    "Docker's live-restore is off, and Ployz can't turn it on because {} isn't a JSON object ({error}). Fix the file, or add \"live-restore\": true to it and run sudo systemctl reload docker, then run this again.",
+                    "Ployz can't change Docker's settings because {} isn't a JSON object ({error}). Fix the file and run this again.",
                     path.display()
                 ),
             )
-        })?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-        Err(source) => {
-            return Err(Error::Io {
-                stage: "read Docker configuration",
-                source,
-            });
-        }
-    };
-    config.insert("live-restore".into(), serde_json::Value::Bool(true));
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+        Err(source) => Err(Error::Io {
+            stage: "read Docker configuration",
+            source,
+        }),
+    }
+}
+
+fn write_docker_config_map(
+    path: &Path,
+    config: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), Error> {
     let parent = path.parent().ok_or_else(|| {
         Error::Verification(format!(
             "Docker config path {} has no parent",
@@ -491,7 +652,17 @@ fn enable_live_restore(paths: &InstallPaths) -> Result<(), Error> {
         path,
         &format!("{:#}\n", serde_json::Value::Object(config)),
         "write Docker configuration",
-    )?;
+    )
+}
+
+fn enable_live_restore(paths: &InstallPaths) -> Result<(), Error> {
+    if !live_restore_off()? {
+        return Ok(());
+    }
+    let path = &paths.docker_config;
+    let mut config = read_docker_config(path)?;
+    config.insert("live-restore".into(), serde_json::Value::Bool(true));
+    write_docker_config_map(path, config)?;
     systemctl("reload Docker", ["reload", "docker.service"])?;
     if live_restore_off()? {
         return Err(refuse(
@@ -509,7 +680,7 @@ fn enable_live_restore(paths: &InstallPaths) -> Result<(), Error> {
 fn live_restore_off() -> Result<bool, Error> {
     let (docker, unread) = read_docker();
     if let Some(error) = unread {
-        return Err(error);
+        return Err(error.into());
     }
     Ok(matches!(
         docker,
@@ -522,16 +693,16 @@ fn live_restore_off() -> Result<bool, Error> {
 
 const STAGE: &str = "checking Docker";
 
-/// Refuses a Docker Ployz can't use: too old an Engine API or buildx, or no containerd image
-/// store. A Machine without Docker passes.
-pub(super) fn verify_docker() -> Result<(), Error> {
+pub(super) fn verify_docker(paths: &InstallPaths) -> Result<(), Error> {
     let (docker, unread) = read_docker();
     if let Some(error) = unread {
-        return Err(error);
+        return Err(error.into());
     }
-    match docker_blocker(&docker) {
-        Some(blocker) => Err(refuse(STAGE, blocker.message)),
-        None => Ok(()),
+    let blockers = docker_blockers(&docker, &os_release::read(&paths.os_release)?);
+    if blockers.is_empty() {
+        Ok(())
+    } else {
+        Err(refuse(STAGE, docker_refusal(&blockers, false)))
     }
 }
 
@@ -705,6 +876,55 @@ fn require_running_version(observed: &str, target: &MachineVersion) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leftovers_take_other_packages_only_when_agreed() {
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let leftovers = names(&["docker-cli", "runc"]);
+        assert_eq!(
+            leftover_note(&leftovers, Some(&[]), false).unwrap(),
+            "Removing docker-cli, runc, left from an earlier Docker"
+        );
+        assert_eq!(
+            leftover_note(&leftovers, Some(&names(&["podman"])), true).unwrap(),
+            "Removing docker-cli, runc, left from an earlier Docker, and podman, which needs them"
+        );
+        let refusals = [
+            (
+                leftovers.clone(),
+                Some(names(&["podman", "buildah"])),
+                "would also remove podman, buildah, which need them",
+            ),
+            (
+                leftovers.clone(),
+                None,
+                "couldn't tell what else removing them would remove",
+            ),
+            (
+                names(&["containerd", "runc"]),
+                Some(Vec::new()),
+                "something other than Docker may be using",
+            ),
+        ];
+        for (leftovers, takes, says) in refusals {
+            let refused = leftover_note(&leftovers, takes.as_deref(), false);
+            assert!(
+                matches!(&refused, Err(Error::Refused { stage, message })
+                    if stage == STAGE && message.contains(says)),
+                "{refused:?}"
+            );
+        }
+        assert!(leftover_note(&leftovers, None, true).is_err());
+        assert_eq!(
+            leftover_note(&names(&["containerd"]), Some(&[]), true).unwrap(),
+            "Removing containerd"
+        );
+    }
 
     #[test]
     fn machine_api_socket_unit_listens_where_the_daemon_serves() {
@@ -907,7 +1127,7 @@ RestrictNamespaces=true
             driver_status: "[[Backing Filesystem extfs]]",
             live_restore: true,
             refusal: Some(
-                "Docker 25.0.16 is too old: Ployz needs Docker 29.2 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.",
+                "Docker has 3 problems Ployz can't work with:\n1. Docker 25.0.16 is too old: Ployz needs Docker 29.2 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.\n2. Docker Buildx v0.12.1 is too old: Ployz needs Buildx 0.18 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.\n3. Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers. Turn it on in /etc/docker/daemon.json (\"features\": {\"containerd-snapshotter\": true}) and restart Docker.",
             ),
         },
         DockerCase {
@@ -918,7 +1138,7 @@ RestrictNamespaces=true
             driver_status: "[[Backing Filesystem extfs]]",
             live_restore: true,
             refusal: Some(
-                "Docker 20.10.24+dfsg1 is too old: Ployz needs Docker 29.2 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.",
+                "Docker has 2 problems Ployz can't work with:\n1. Docker 20.10.24+dfsg1 is too old: Ployz needs Docker 29.2 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.\n2. Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers. Turn it on in /etc/docker/daemon.json (\"features\": {\"containerd-snapshotter\": true}) and restart Docker.",
             ),
         },
         DockerCase {
@@ -960,7 +1180,7 @@ RestrictNamespaces=true
             driver_status: "[[Backing Filesystem extfs]]",
             live_restore: true,
             refusal: Some(
-                r#"Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers. Enable it in /etc/docker/daemon.json ("features": {"containerd-snapshotter": true}) and restart Docker, or uninstall Docker and run this again."#,
+                r#"Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers. Turn it on in /etc/docker/daemon.json ("features": {"containerd-snapshotter": true}) and restart Docker."#,
             ),
         },
         DockerCase {
@@ -989,12 +1209,12 @@ RestrictNamespaces=true
                 std::path::PathBuf::from(env::var_os("PLOYZ_INSTALLER_CONTRACT_ROOT").unwrap());
             let case = DOCKER_CASES.iter().find(|case| case.name == name).unwrap();
             let result = if case.retained {
-                match verify_docker() {
-                    Ok(()) => install_docker(&InstallPaths::at(&root)).await,
-                    refused => refused,
+                match check_docker(&InstallPaths::at(&root), false) {
+                    Ok(_) => install_docker(&InstallPaths::at(&root), false).await,
+                    Err(refused) => Err(refused),
                 }
             } else {
-                install_docker(&InstallPaths::at(&root)).await
+                install_docker(&InstallPaths::at(&root), false).await
             };
             match case.refusal {
                 None => result.unwrap(),
@@ -1028,7 +1248,7 @@ RestrictNamespaces=true
             write_script(
                 &commands.join("docker"),
                 &format!(
-                    "case \"$1\" in\nversion) [ \"$2 $3\" = '--format {{{{.Server.Version}}}} {{{{.Server.APIVersion}}}}' ] || exit 2; [ -n '{0}' ] || exit 1; echo '{0}' ;;\nbuildx) [ -n '{1}' ] || {{ echo \"docker: 'buildx' is not a docker command.\" >&2; exit 1; }}; echo 'github.com/docker/buildx {1} 0000000' ;;\ninfo) [ \"$2 $3\" = '-f {{{{.LiveRestoreEnabled}}}} {{{{.DriverStatus}}}}' ] || exit 2; live='{3}'; /bin/grep -q '\"live-restore\": true' \"$PLOYZ_INSTALLER_CONTRACT_ROOT/docker/daemon.json\" 2>/dev/null && live=true; echo \"$live {2}\" ;;\nesac",
+                    "case \"$1\" in\nversion) [ \"$2 $3\" = '--format {{{{.Server.Version}}}} {{{{.Server.APIVersion}}}}' ] || exit 2; [ -n '{0}' ] || exit 1; echo '{0}' ;;\nbuildx) [ -n '{1}' ] || {{ echo \"docker: 'buildx' is not a docker command.\" >&2; exit 1; }}; echo 'github.com/docker/buildx {1} 0000000' ;;\ninfo) [ \"$2 $3\" = '-f {{{{.LiveRestoreEnabled}}}} {{{{.ContainersRunning}}}} {{{{.Images}}}} {{{{.DriverStatus}}}}' ] || exit 2; live='{3}'; /bin/grep -q '\"live-restore\": true' \"$PLOYZ_INSTALLER_CONTRACT_ROOT/docker/daemon.json\" 2>/dev/null && live=true; echo \"$live 0 0 {2}\" ;;\nesac",
                     case.server, case.buildx, case.driver_status, case.live_restore
                 ),
             );

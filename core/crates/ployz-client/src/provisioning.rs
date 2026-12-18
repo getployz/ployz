@@ -16,10 +16,12 @@ use crate::coded::Coded;
 use crate::context::{Connection, ConnectionError, SshDestination, Transport};
 
 mod bootstrap;
+mod preflight;
 #[cfg(test)]
 mod setup_tests;
 
 use bootstrap::{Bootstrap, Release};
+pub use preflight::{DockerConsent, Refusal, ShownBlocker};
 
 /// Where the installer puts `ployzd` on a Machine.
 pub(crate) const INSTALLED_DAEMON: &str = "/usr/local/bin/ployzd";
@@ -174,6 +176,29 @@ pub enum ProvisionError {
     /// ZFS was selected while installation was explicitly disabled.
     #[error("zfs storage preparation requires the installer; remove --no-install")]
     ZfsWithoutInstaller,
+    /// What stops Ployz on the Server, found before anything was installed on it or changed.
+    #[error("{0}")]
+    Blocked(Box<preflight::Refusal>),
+    #[error("Could not check this Server before installing.")]
+    Probe(#[source] ployz_host::Error),
+    #[error("Could not check the Server before installing: {0}")]
+    RemoteProbe(String),
+    #[error(transparent)]
+    Prompt(#[from] crate::ui::PromptError),
+}
+
+impl ProvisionError {
+    /// The refusal this failure reports.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&preflight::Refusal> {
+        if let Self::Blocked(refusal) = self {
+            return Some(refusal);
+        }
+        if let Self::CleanupAfter { primary, .. } = self {
+            return primary.refusal();
+        }
+        None
+    }
 }
 
 impl Coded for ProvisionError {
@@ -186,6 +211,10 @@ impl Coded for ProvisionError {
             | ProvisionError::Connection(_)
             | ProvisionError::ZfsWithoutInstaller => RpcErrorCode::InvalidArgument,
             ProvisionError::HostKeyUnknown { .. } => RpcErrorCode::ConfirmationRequired,
+            ProvisionError::Blocked(refusal) if refusal.fix.is_some() => {
+                RpcErrorCode::ConfirmationRequired
+            }
+            ProvisionError::Blocked(_) => RpcErrorCode::Unsupported,
             ProvisionError::NotRoot
             | ProvisionError::SudoRequired { .. }
             | ProvisionError::HostKeyChanged { .. } => RpcErrorCode::Unauthenticated,
@@ -215,11 +244,22 @@ impl Coded for ProvisionError {
             | ProvisionError::InstallRefused { .. }
             | ProvisionError::FirstKeyFailed { .. }
             | ProvisionError::Cleanup(_)
-            | ProvisionError::CleanupFailed { .. } => RpcErrorCode::Internal,
+            | ProvisionError::CleanupFailed { .. }
+            | ProvisionError::Probe(_)
+            | ProvisionError::RemoteProbe(_)
+            | ProvisionError::Prompt(_) => RpcErrorCode::Internal,
         }
     }
 
     fn evidence(&self) -> Option<Value> {
+        if let Self::Blocked(refusal) = self {
+            return Some(serde_json::json!({
+                "headline": refusal.headline,
+                "blockers": refusal.blockers,
+                "fix": refusal.fix.as_ref().map(|_| "replace_docker"),
+                "fixNote": refusal.fix_note,
+            }));
+        }
         let Self::CleanupAfter { cleanup, .. } = self else {
             return None;
         };
@@ -234,6 +274,11 @@ impl Coded for ProvisionError {
         }
         if let Self::HostKeyUnknown { accept, .. } = self {
             return vec![Hint::Next(accept.clone())];
+        }
+        if let Self::Blocked(refusal) = self
+            && let Some(rerun) = &refusal.fix
+        {
+            return vec![Hint::Next(rerun.clone())];
         }
         if let Self::HostKeyChanged { entry, .. } = self {
             return vec![Hint::Next(format!("ssh-keygen -R {}", shell::quote(entry)))];
@@ -267,6 +312,7 @@ enum Preparation<'user> {
     Host {
         storage: &'user StoragePreparation,
         group_user: Option<&'user str>,
+        replace_docker: bool,
     },
     SoftwareOnly,
 }
@@ -283,10 +329,14 @@ fn install_arguments(version: &str, preparation: Preparation<'_>) -> Vec<OsStrin
         Preparation::Host {
             storage,
             group_user,
+            replace_docker,
         } => {
             arguments.extend(["--storage".into(), storage.to_string().into()]);
             if let Some(user) = group_user {
                 arguments.extend(["--group-user".into(), user.into()]);
+            }
+            if replace_docker {
+                arguments.push("--replace-docker".into());
             }
         }
         Preparation::SoftwareOnly => arguments.push("--software-only".into()),
@@ -316,12 +366,18 @@ impl RemoteHost {
         self.user != "root"
     }
 
-    fn install_arguments(&self, version: &str, storage: &StoragePreparation) -> Vec<OsString> {
+    fn install_arguments(
+        &self,
+        version: &str,
+        storage: &StoragePreparation,
+        replace_docker: bool,
+    ) -> Vec<OsString> {
         install_arguments(
             version,
             Preparation::Host {
                 storage,
                 group_user: self.via_sudo().then_some(self.user.as_str()),
+                replace_docker,
             },
         )
     }
@@ -606,6 +662,63 @@ impl Remote {
         }
     }
 
+    async fn settle(
+        &self,
+        daemon: &str,
+        host: &RemoteHost,
+        storage: &StoragePreparation,
+        docker: &DockerConsent,
+    ) -> Result<bool, ProvisionError> {
+        let document = self.probe(daemon, host.via_sudo()).await?;
+        preflight::settle(&document, storage, docker)
+    }
+
+    async fn probe(
+        &self,
+        daemon: &str,
+        via_sudo: bool,
+    ) -> Result<ployz_core::probe_document::ProbeDocument, ProvisionError> {
+        let arguments = [
+            OsString::from("install"),
+            OsString::from("--probe"),
+            OsString::from("--json"),
+        ];
+        let mut command = self.ssh();
+        command
+            .arg(remote_command(daemon, &arguments, via_sudo, &[]))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = tokio::process::Command::from(command)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|error| ProvisionError::RemoteProbe(error.to_string()))?;
+        if !output.status.success() {
+            let said = self.without_user(
+                &(String::from_utf8_lossy(&output.stdout).into_owned()
+                    + &String::from_utf8_lossy(&output.stderr)),
+            );
+            return Err(ProvisionError::RemoteProbe(
+                said.lines()
+                    .map(str::trim)
+                    .rfind(|line| !line.is_empty() && !line.starts_with("Shared connection"))
+                    .map_or_else(
+                        || format!("it exited with {}", output.status),
+                        str::to_owned,
+                    ),
+            ));
+        }
+        // Under `ssh -tt` the host's stderr shares the terminal with the document.
+        let said = String::from_utf8_lossy(&output.stdout);
+        let document = said
+            .find('{')
+            .zip(said.rfind('}'))
+            .and_then(|(start, end)| said.get(start..=end))
+            .unwrap_or_default();
+        serde_json::from_str(document)
+            .map_err(|error| ProvisionError::RemoteProbe(error.to_string()))
+    }
+
     async fn close_control_master(&self) {
         let Some(control_path) = self.control_path.as_deref() else {
             return;
@@ -742,15 +855,19 @@ impl Remote {
         host: &RemoteHost,
         version: &str,
         storage: &StoragePreparation,
+        docker: &DockerConsent,
     ) -> Result<(), ProvisionError> {
-        let result = self
-            .install(
+        let result = async {
+            let replace_docker = self.settle(INSTALLED_DAEMON, host, storage, docker).await?;
+            self.install(
                 INSTALLED_DAEMON,
-                &host.install_arguments(version, storage),
+                &host.install_arguments(version, storage, replace_docker),
                 host.via_sudo(),
                 None,
             )
-            .await;
+            .await
+        }
+        .await;
         // Host preparation may add the SSH user to the ployz group. A multiplexed
         // session authenticated before installation retains its old group list.
         self.close_control_master().await;
@@ -765,10 +882,10 @@ impl Remote {
         release: &Release,
         version: &str,
         storage: &StoragePreparation,
+        docker: &DockerConsent,
     ) -> Result<(), ProvisionError> {
         let remote_directory = format!("/tmp/ployz-bootstrap-{}", Uuid::new_v4());
         let remote_daemon = format!("{remote_directory}/ployzd");
-        let arguments = host.install_arguments(version, storage);
         let release_dir = staged(version).then_some(remote_directory.as_str());
         let primary = async {
             self.make_stage(release, &remote_directory).await?;
@@ -790,6 +907,8 @@ impl Remote {
                 }
             }
             self.verify(&remote_daemon).await?;
+            let replace_docker = self.settle(&remote_daemon, host, storage, docker).await?;
+            let arguments = host.install_arguments(version, storage, replace_docker);
             self.install(&remote_daemon, &arguments, host.via_sudo(), release_dir)
                 .await
         }
@@ -929,16 +1048,19 @@ pub async fn provision_target(
     target: &RemoteTarget,
     version: &str,
     storage: &StoragePreparation,
+    docker: &DockerConsent,
 ) -> Result<(), ProvisionError> {
     ployz_core::MachineRelease::parse_for_install(version)?;
     let remote = Remote::from_target(target)?;
     let host = remote.preflight().await?;
     if remote.installed_is_current().await? {
-        return remote.install_installed(&host, version, storage).await;
+        return remote
+            .install_installed(&host, version, storage, docker)
+            .await;
     }
     let release = Release::verify(&host.architecture).await?;
     remote
-        .install_release(&host, &release, version, storage)
+        .install_release(&host, &release, version, storage, docker)
         .await
 }
 
@@ -983,14 +1105,25 @@ pub async fn arm_first_key(
 pub async fn provision_local(
     version: &str,
     storage: &StoragePreparation,
+    docker: &DockerConsent,
 ) -> Result<(), ProvisionError> {
     ployz_core::MachineRelease::parse_for_install(version)?;
+    if !process_is_root() {
+        return Err(ProvisionError::NotRoot);
+    }
+    if env::consts::OS != "linux" {
+        return Err(ProvisionError::UnsupportedOs);
+    }
+    let document =
+        ployz_host::probe(&ployz_host::HostPaths::system()).map_err(ProvisionError::Probe)?;
+    let replace_docker = preflight::settle(&document, storage, docker)?;
     let group_user = env::var("SUDO_USER").ok().filter(|user| !user.is_empty());
     provision_local_with(
         version,
         Preparation::Host {
             storage,
             group_user: group_user.as_deref(),
+            replace_docker,
         },
     )
     .await
@@ -1055,7 +1188,7 @@ async fn run_installer(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(ProvisionError::Install)?;
-    let mut last = None;
+    let mut held_reason: Option<String> = None;
     if let Some(stderr) = child.stderr.take() {
         let mut reader = tokio::io::BufReader::new(stderr);
         let mut bytes = Vec::new();
@@ -1066,25 +1199,30 @@ async fn run_installer(
             != 0
         {
             let line = String::from_utf8_lossy(&bytes);
-            crate::ui::note_inline(&line);
-            if !line.trim().is_empty() {
-                last = Some(line.trim_end().to_owned());
+            if line.trim().is_empty() {
+                crate::ui::note_inline(&line);
+            } else if let Some(held) = held_reason.replace(line.trim_end().to_owned()) {
+                crate::ui::note_inline(format!("{held}\n"));
             }
             bytes.clear();
         }
     }
-    match (installer_status(child.wait().await), last) {
+    match (installer_status(child.wait().await), held_reason) {
         (Err(ProvisionError::InstallFailed { .. }), Some(reason)) => {
             Err(ProvisionError::InstallRefused { reason })
         }
-        (result, _) => result,
+        (result, held) => {
+            if let Some(held) = held {
+                crate::ui::note_inline(format!("{held}\n"));
+            }
+            result
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_remote_install_carries_the_release_mirror_overrides() {
@@ -1121,8 +1259,7 @@ mod tests {
     async fn installer_drains_non_utf8_stderr_and_keeps_the_last_nonempty_reason() {
         let dir = tempfile::tempdir().unwrap();
         let daemon = dir.path().join("installer");
-        std::fs::write(&daemon, b"#!/bin/sh\nprintf '\\377\\n' >&2\nhead -c 131072 /dev/zero >&2\nprintf '\\nStorage refused by this host\\n\\n' >&2\nexit 7\n").unwrap();
-        std::fs::set_permissions(&daemon, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::setup_tests::write_executable(&daemon, b"#!/bin/sh\nprintf '\\377\\n' >&2\nhead -c 131072 /dev/zero >&2\nprintf '\\nStorage refused by this host\\n\\n' >&2\nexit 7\n");
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             run_installer(&daemon, "1.2.3", Preparation::SoftwareOnly),
@@ -1178,12 +1315,10 @@ mod tests {
     async fn a_failed_login_never_repeats_an_ssh_user_that_may_be_a_session_token() {
         let dir = tempfile::tempdir().unwrap();
         let ssh = dir.path().join("ssh");
-        std::fs::write(
+        super::setup_tests::write_executable(
             &ssh,
             "#!/bin/sh\necho 'SENTINEL-4601@203.0.113.7: Permission denied (publickey).' >&2\nexit 255\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let target = RemoteTarget::new(
             Some("SENTINEL-4601@203.0.113.7".to_owned()),
             Some(String::new()),
@@ -1274,6 +1409,7 @@ mod tests {
                 Preparation::Host {
                     storage: &StoragePreparation::Zfs { device: None },
                     group_user: Some("deploy"),
+                    replace_docker: true,
                 },
             ),
             [
@@ -1284,6 +1420,7 @@ mod tests {
                 "zfs",
                 "--group-user",
                 "deploy",
+                "--replace-docker",
             ]
             .map(OsString::from)
             .to_vec()
@@ -1356,7 +1493,15 @@ mod tests {
             return;
         }
         assert!(matches!(
-            provision_local(env!("CARGO_PKG_VERSION"), &StoragePreparation::None).await,
+            provision_local(
+                env!("CARGO_PKG_VERSION"),
+                &StoragePreparation::None,
+                &DockerConsent {
+                    given: false,
+                    rerun: String::new(),
+                },
+            )
+            .await,
             Err(ProvisionError::NotRoot)
         ));
     }
