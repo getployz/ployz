@@ -731,33 +731,102 @@ fn a_legacy_admission_still_reads_but_cannot_create_a_container() {
     );
 }
 
-#[tokio::test]
-async fn a_queued_version_cannot_earn_an_admission_after_its_device_is_removed() {
-    let fixture = fixture().await;
-    let spec = opening_shared(&fixture);
-    let version = version(&fixture, &spec, &fixture.signer, Timestamp::now(), false);
+/// A version of `spec` as the one step of a bundle the trusted passkey answered, as the
+/// dashboard sends it.
+fn passkey_version(fixture: &Fixture, spec: &Value) -> Signed<ServiceVersion> {
+    use ployz_core::authority::{
+        OwnPrompt, ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind,
+    };
+    let operation = ployz_core::OperationId::random();
+    let now = Timestamp::now();
+    let body = ServiceVersion {
+        cluster: fixture.cluster,
+        namespace: app(),
+        service: ServiceName::parse("api").unwrap(),
+        digest: PayloadDigest::of(&requested(spec), &app()).unwrap(),
+        signed_at: now,
+        signer: SignerKey::Passkey(OwnPrompt::Passkey),
+        proposal: Some(ProposalRef {
+            operation,
+            index: 0,
+        }),
+        forget_older: false,
+        parent: None,
+        from: None,
+    };
+    let bundle = Signed::unsigned(&ProposalApproval {
+        cluster: fixture.cluster,
+        environment: app(),
+        operation,
+        steps: vec![ProposalStep {
+            index: 0,
+            kind: StepKind::Version,
+            digest: StepDigest::of(&ployz_core::canonical::to_canonical(&body).unwrap()),
+        }],
+        issued_at: now,
+        expires_at: now.plus(10 * 60 * 1000),
+        signer: SignerKey::Passkey(OwnPrompt::Passkey),
+    })
+    .unwrap();
+    let assertion = super::super::rule_grant::tests::answer(&bundle.challenge());
+    Signed::proposed(&body, bundle.answered(assertion)).unwrap()
+}
+
+/// A version admission queued behind the approval log refuses once the key that signed it is
+/// removed before it commits.
+async fn queued_admission_refused_after_removal(
+    fixture: &Fixture,
+    (spec, version): (&Value, Signed<ServiceVersion>),
+    removed: ployz_core::authority::KeyRef,
+) {
     let operator = fixture.machine.clone().at_operator_scope();
-    let wanted = want(&spec);
+    let wanted = want(spec);
     let pause = super::super::consumption::tests::hold(&fixture.machine.approvals);
     let request = operator.admit_spec(&wanted, None, std::slice::from_ref(&version), Admit::Record);
     tokio::pin!(request);
     assert!(futures_util::poll!(&mut request).is_pending());
-    let key = fixture.signer.public().into();
     fixture
         .machine
         .owner
         .mutate(move |store| {
             store
-                .remove_key(
-                    &crate::machine::KeyChangeHeld::for_test(),
-                    ployz_core::authority::KeyRef::Signing { key },
-                )
+                .remove_key(&crate::machine::KeyChangeHeld::for_test(), removed)
                 .unwrap()
         })
         .await
         .unwrap();
     drop(pause);
     assert!(request.await.is_err());
+}
+
+#[tokio::test]
+async fn a_queued_version_cannot_earn_an_admission_after_its_device_is_removed() {
+    let fixture = fixture().await;
+    let spec = opening_shared(&fixture);
+    let version = version(&fixture, &spec, &fixture.signer, Timestamp::now(), false);
+    let key = fixture.signer.public().into();
+    queued_admission_refused_after_removal(
+        &fixture,
+        (&spec, version),
+        ployz_core::authority::KeyRef::Signing { key },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_queued_version_cannot_earn_an_admission_after_its_passkey_is_removed() {
+    let fixture = fixture().await;
+    let spec = opening_shared(&fixture);
+    let version = passkey_version(&fixture, &spec);
+    let key = super::super::rule_grant::tests::passkey()
+        .passkey
+        .public_key;
+    queued_admission_refused_after_removal(
+        &fixture,
+        (&spec, version),
+        ployz_core::authority::KeyRef::Passkey { key },
+    )
+    .await;
 }
 
 fn restore_birth(name: &str, on: ployz_core::MachineId) -> ployz_core::VolumeBirth {

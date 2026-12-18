@@ -489,3 +489,19 @@ async fn each_service_that_runs_one_build_takes_its_own_hook_place() {
         .unwrap();
     }
 }
+
+#[tokio::test]
+async fn the_approval_clock_never_runs_back_across_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let later = Timestamp::from_millis(2_000_000).unwrap();
+    let earlier = Timestamp::from_millis(1_000_000).unwrap();
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    assert_eq!(log.observed_now(move || later).await.unwrap(), later);
+    drop(log);
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    assert_eq!(
+        log.observed_now(move || earlier).await.unwrap(),
+        later,
+        "a wall clock set back after a restart still reads the kept floor"
+    );
+}
