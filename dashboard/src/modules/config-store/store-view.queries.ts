@@ -1,3 +1,4 @@
+/** @data-source remote: no Config Store view; every read answers unavailable until Servers serve Projects to the dashboard */
 import { queryOptions } from "@tanstack/react-query";
 import type {
   AppliedQuery, BuildLogQuery, CanvasQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, HistoryAction, DeploymentQuery,

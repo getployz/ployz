@@ -6,8 +6,6 @@ import { applyOrganizationChanges, watchOrganizationChanges } from "#/collection
 import * as readFunctions from "#/collections/read.functions";
 import { getDbClient } from "#/collections/scope";
 import { organizationKeys } from "#/modules/organization/organization-state.queries";
-import { environmentKey } from "#/modules/config-store/environment-ref";
-import { environmentSettingsQuery, putAnswers, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { orgStoreSeed, orgStoreTableNames, subscribeOrgStoreTables } from "#/test/org-store-tables";
 
 class FakeEventSource extends EventTarget {
@@ -31,10 +29,6 @@ it("reloads a tab holding a removed Organization's caches once the stream names 
   const scope = { queryClient, sessionId: "session", userId: "user" };
   for (const get of Object.values(orgStoreTables)) vi.spyOn(get("acme", scope).utils, "refetch").mockResolvedValue([]);
   queryClient.setQueryData(["collections", "session", "user", "acme", "organization_support_access"], orgStoreSeed([{ id: ORG_A, allowed: true }]));
-  // Store views never go stale by time: only the stream rereads them.
-  const view = storeViewOptions("acme", scope, environmentSettingsQuery({ project: "web", environment: "production" }));
-  expect(view.staleTime).toBe(Infinity);
-  queryClient.setQueryData<unknown>(view.queryKey, { ok: true, value: { view: "environment" } });
   const replaced = vi.fn();
   const stop = watchOrganizationChanges("acme", ORG_A, scope, replaced);
   try {
@@ -90,36 +84,6 @@ it("skips the first open and rereads every change-log collection on reconnect", 
   }
 });
 
-it("suppresses SSE echoes for Store views already answered up to that cursor, and refetches newer or reconnect events", async () => {
-  vi.stubGlobal("EventSource", FakeEventSource);
-  const queryClient = new QueryClient();
-  const scope = { queryClient, sessionId: "session", userId: "user" };
-  for (const get of Object.values(orgStoreTables)) vi.spyOn(get("acme", scope).utils, "refetch").mockResolvedValue([]);
-  const query = environmentSettingsQuery({ project: "web", environment: "production" });
-  const view = storeViewOptions("acme", scope, query);
-  const answer = { ok: true as const, value: { view: "environment" as const, environment: { id: "env", project: "web", name: "production", revision: 2 }, settings: [] } };
-  queryClient.setQueryData<unknown>(view.queryKey, answer);
-  await putAnswers(queryClient, "acme", new Set([environmentKey({ project: "web", environment: "production" })]), [{ query, result: answer }], 42);
-  const stop = watchOrganizationChanges("acme", ORG_A, scope);
-  try {
-    FakeEventSource.latest?.dispatchEvent(new Event("open"));
-    // Echo of this tab's own write (cursor <= 42): skipped.
-    FakeEventSource.latest?.dispatchEvent(new MessageEvent("changes", { data: JSON.stringify({ collections: ["store_environment"], cursor: 42 }) }));
-    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(false);
-    // Newer change from another actor (cursor > 42): refetched.
-    FakeEventSource.latest?.dispatchEvent(new MessageEvent("changes", { data: JSON.stringify({ collections: ["store_environment"], cursor: 43 }) }));
-    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(true);
-    // Clear invalidation, then verify reconnect (no cursor) still invalidates.
-    queryClient.setQueryData<unknown>(view.queryKey, answer);
-    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(false);
-    FakeEventSource.latest?.dispatchEvent(new Event("open"));
-    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(true);
-  } finally {
-    stop();
-    await getDbClient(queryClient).cleanup();
-    queryClient.clear();
-  }
-});
 
 it("starts a fresh stream after a silent stretch, not while pings arrive", async () => {
   vi.stubGlobal("EventSource", FakeEventSource);

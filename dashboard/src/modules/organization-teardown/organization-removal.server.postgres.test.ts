@@ -7,7 +7,6 @@ import { readCollection } from "#/collections/read.server";
 import { handleOrgChangesRequest } from "#/routes/api/org/-changes.handler";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { startFakeHostedDns } from "#/modules/cluster-domain/hosted-dns.test-fixture";
-import { CloudStore, openCloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { session, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
@@ -23,14 +22,11 @@ import { seedAnonymousStoreOrganization, sendsNowhere } from "#/test/store-cloud
 
 const LAB = "00000000-0000-4000-8000-00000000c001";
 const SANDBOX = "00000000-0000-4000-8000-00000000c002";
-const STORE_OPENED = "the Store was opened";
 
 let harness: PostgresTestHarness;
 const ids = { owner: "", admin: "", member: "", support: "", agent: "" };
 
-// An owner gets past the gate and opens the Store, which this double turns into a defect; a refusal opens nothing.
 const removeAs = (who: keyof typeof ids, slug = "lab") => harness.runEffect(Effect.exit(removeOrganizationAsMember({ userId: ids[who] }, slug).pipe(
-  Effect.provideService(CloudStore, { open: Effect.die(STORE_OPENED) }),
   Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
   Effect.provideService(Ployz, asTestDouble<PloyzService>()({})),
   Effect.provideService(SupportStaff, supportStaffOf([ids.support])),
@@ -77,24 +73,13 @@ describe("removeOrganizationAsMember", () => {
       credential: { kind: "token" as const, id: "00000000-0000-4000-8000-00000000c002", grant: READ_GRANT, made: "cli" as const },
     };
     expect(await harness.runEffect(Effect.exit(removeOrganization(caller, LAB).pipe(
-      Effect.provideService(CloudStore, { open: Effect.die(STORE_OPENED) }),
-      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
+          Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
       Effect.provideService(Ployz, asTestDouble<PloyzService>()({})),
       Effect.provideService(InngestClient, sendsNowhere()),
     )))).toEqual(Exit.succeed({
       ok: false,
       refusal: { code: "forbidden", message: "This token's grant doesn't include org:delete. No changes made.", details: { permission: "org:delete" } },
     }));
-  });
-
-  it("lets an owner through to the removal", async () => {
-    const exit = await removeAs("owner");
-    expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain(STORE_OPENED);
-  });
-
-  it("lets an anonymous owner through to the removal of its sandbox", async () => {
-    const exit = await removeAs("agent", `anon-${SANDBOX.slice(-8)}`);
-    expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain(STORE_OPENED);
   });
 
   it("shows an anonymous owner nothing of someone else's Organization", async () => {
@@ -111,9 +96,7 @@ describe("removeOrganization", () => {
   const NAMED = "00000000-0000-4000-8000-00000000c006";
 
   const removeOwned = (ownerId: string, organizationId: string, slug: string) => harness.runEffect(Effect.gen(function* () {
-    const store = yield* openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret");
     return yield* removeOrganization({ userId: ownerId, organization: { id: organizationId, slug }, role: "owner" }, organizationId).pipe(
-      Effect.provideService(CloudStore, { open: Effect.succeed(store) }),
       Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
       Effect.provideService(Ployz, asTestDouble<PloyzService>()({})),
       Effect.provideService(InngestClient, sendsNowhere()),
@@ -184,9 +167,7 @@ describe("removeOrganization", () => {
     ]).returning({ id: user.id })).map((row) => row.id) as [string, string];
     await harness.db.insert(organization).values({ id: KILN, name: "Kiln", slug: "kiln" });
     await harness.db.insert(member).values({ userId: ivy, organizationId: KILN, role: "owner" });
-    const store = await harness.runEffect(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
     const result = await harness.runEffect(removeOrganization({ userId: ivy, organization: { id: KILN, slug: "kiln" }, role: "owner" }, KILN).pipe(
-      Effect.provideService(CloudStore, { open: Effect.succeed(store) }),
       Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
       Effect.provideService(Ployz, asTestDouble<PloyzService>()({})),
       Effect.provideService(InngestClient, sendsNowhere()),
@@ -217,9 +198,7 @@ describe("removeOrganization", () => {
     const cached = await readSupport();
     expect(cached).toMatchObject({ full: true, rows: [{ id: OVEN, allowed: true }] });
 
-    const store = await harness.runEffect(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
     const result = await harness.runEffect(removeOrganization({ userId: hal, organization: { id: OVEN, slug: "oven" }, role: "owner" }, OVEN).pipe(
-      Effect.provideService(CloudStore, { open: Effect.succeed(store) }),
       Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
       Effect.provideService(Ployz, asTestDouble<PloyzService>()({})),
       Effect.provideService(InngestClient, sendsNowhere()),
@@ -249,9 +228,7 @@ describe("removeOrganization", () => {
       return "ended";
     })();
 
-    const store = await harness.runEffect(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
     const result = await harness.runEffect(removeOrganization({ userId: jo, organization: { id: KETTLE, slug: "kettle" }, role: "owner" }, KETTLE).pipe(
-      Effect.provideService(CloudStore, { open: Effect.succeed(store) }),
       Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
       Effect.provideService(Ployz, asTestDouble<PloyzService>()({})),
       Effect.provideService(InngestClient, sendsNowhere()),
@@ -263,43 +240,4 @@ describe("removeOrganization", () => {
     expect(await ended).toBe("ended");
   });
 
-  it("refuses while it read a Project, even one removed before the Store is asked, and asks no one", async () => {
-    const FORGE = "00000000-0000-4000-8000-00000000c010";
-    const [gil] = (await harness.db.insert(user).values({ email: "gil@example.test", name: "Gil" }).returning({ id: user.id }))
-      .map((row) => row.id) as [string];
-    await harness.db.insert(organization).values({ id: FORGE, name: "Forge", slug: "forge" });
-    await harness.db.insert(member).values({ userId: gil, organizationId: FORGE, role: "owner" });
-    const asked: string[] = [];
-    const result = await harness.runEffect(Effect.gen(function* () {
-      const store = yield* openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret");
-      yield* Effect.promise(() => store.write(FORGE, {
-        command: "create_project", id: "00000000-0000-4000-8000-00000000c011", name: "shop", default_environment: "00000000-0000-4000-8000-00000000c012",
-      }));
-      // The Store's own refusal, which the removal answers with in its place.
-      const storeRefusal = yield* storeTry(() => store.removeOrganization(FORGE)).pipe(Effect.flip, Effect.map((error) => error.refusal));
-      // A separately approved `project rm` lands right after the removal reads the Projects.
-      const read = store.read.bind(store);
-      store.read = async (...args) => {
-        const projects = await read(...args);
-        await store.write(FORGE, { command: "remove", project: "shop", environment: null, version: null, accept_volume_loss: {}, every_copy: {} });
-        return projects;
-      };
-      const removed = yield* removeOrganization({ userId: gil, organization: { id: FORGE, slug: "forge" }, role: "owner" }, FORGE, {
-        gate: (operation) => Effect.sync(() => {
-          asked.push(operation.verb);
-          return { ok: true as const, approvalId: null };
-        }),
-      }).pipe(
-        Effect.provideService(CloudStore, { open: Effect.succeed(store) }),
-        Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({})),
-        Effect.provideService(Ployz, asTestDouble<PloyzService>()({})),
-        Effect.provideService(InngestClient, sendsNowhere()),
-      );
-      return { removed, storeRefusal };
-    }));
-    expect(result.removed).toEqual({ ok: false, refusal: result.storeRefusal });
-    expect(result.storeRefusal).toMatchObject({ code: "conflict", details: { next: { tool: "remove", input: { project: "shop" } } } });
-    expect(asked).toEqual([]);
-    expect(await harness.db.select().from(organization).where(eq(organization.id, FORGE))).toHaveLength(1);
-  });
 });

@@ -3,22 +3,15 @@ import { asc, sql } from "drizzle-orm";
 import { Deferred, Effect, Fiber } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import type { MailMessage } from "#/modules/mail/mail.events";
-import { resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
 import { claimCrashMail, pruneCrashEvents } from "#/modules/observe-ingest/crash-mail.server";
-import { notification } from "#/modules/notifications/tables";
 import { crashEvent } from "#/modules/observe-ingest/tables";
 import { Database } from "#/server/database.server";
 import { machineId } from "#/test/ids";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f301";
-const PROJECT = "00000000-0000-4000-8000-00000000f302";
-const ENVIRONMENT = "00000000-0000-4000-8000-00000000f303";
 const MACHINE = machineId("0");
-const SERVICE = "00000000-0000-4000-8000-00000000f304";
-const DEPLOYMENT = "00000000-0000-4000-8000-00000000f305";
 const WEB = "c".repeat(32);
 const NAMES = new Map([[MACHINE, "web-1"]]);
 
@@ -29,22 +22,7 @@ const setup = Effect.fn(function* () {
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
   yield* provide(seedStoreOrganization(ORGANIZATION, { name: "Acme", slug: "acme" }));
   yield* provide(enrollStoreServer(ORGANIZATION));
-  const store = yield* provide(cloudStore);
-  yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: PROJECT, name: "shop", default_environment: ENVIRONMENT }));
-  yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_service", id: SERVICE, environment: { project: null, environment: null }, name: "web", image: "nginx:1" }));
-  yield* Effect.promise(() => store.write(ORGANIZATION, {
-    command: "admit", admit: "deploy", id: DEPLOYMENT, environment: { project: null, environment: null }, services: [], version: null, accept_volume_loss: [],
-  }));
-  const namespace = yield* provide(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    yield* drizzle.execute(sql`
-      insert into config_namespace (organization_id, namespace, environment_id) values (${ORGANIZATION}, 'shop-prod', ${ENVIRONMENT})
-      on conflict do nothing`);
-    const [row] = yield* drizzle.execute<{ namespace: string }>(sql`
-      select namespace from config_namespace where environment_id = ${ENVIRONMENT}`, "objects");
-    if (row === undefined) throw new Error("no namespace");
-    return row.namespace;
-  }).pipe(Effect.orDie));
+  const namespace = "shop-prod";
 
   let count = 0;
   const crash = (at: string, last: { exitCode: number | null; oom: boolean } = { exitCode: 1, oom: false }) =>
@@ -103,38 +81,9 @@ it.live("five crashes queue one mail that counts them, naming the service, its S
   const [mail] = sent;
   expect(mail?.id).toMatch(/^mail-crash:[0-9a-f-]{36}:/);
   expect(mail?.data.to).toBe("ada@example.test");
-  expect(mail?.data.subject).toBe("web crashed 5 times in shop / production");
+  expect(mail?.data.subject).toBe("web crashed 5 times");
   expect(mail?.data.text).toContain("The last replica to crash was on web-1 and ran out of memory.");
   expect(mail?.data.text).toContain("Oct 15, 03:05 UTC");
-  expect(mail?.data.text).toContain(`https://cloud.example.com/cloud/acme/shop/production/services/${SERVICE}?tab=monitoring`);
-}));
-
-it.live("a crash row opens the Cloud Service, and a clean deploy of it clears the row", () => Effect.gen(function* () {
-  const { provide, crash, claim } = yield* setup();
-  const rows = () => provide(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    return yield* drizzle.select({ dedupeKey: notification.dedupeKey, status: notification.status, target: notification.target }).from(notification);
-  }).pipe(Effect.orDie));
-  yield* crash("2026-10-15T03:01:00Z");
-  yield* claim("2026-10-15T03:02:00Z");
-
-  expect(yield* rows()).toEqual([{
-    dedupeKey: `crash:${SERVICE}`,
-    status: "active",
-    target: { kind: "service", organizationSlug: "acme", project: "shop", environment: "production", serviceId: SERVICE, tab: "logs" },
-  }]);
-
-  yield* provide(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    yield* drizzle.execute(sql`
-      update config_deployment
-      set status = 'applied', started = admitted, ended = admitted,
-          run = jsonb_set(run::jsonb, array['nodes', ${SERVICE}], '"deployed"'::jsonb)::text
-      where id = ${DEPLOYMENT}`);
-  }).pipe(Effect.orDie));
-  yield* provide(resolveCleanDeployNotifications(ORGANIZATION, ENVIRONMENT, DEPLOYMENT));
-
-  expect((yield* rows()).map((row) => row.status)).toEqual(["resolved"]);
 }));
 
 it.live("an exit code wider than 32 bits still mails", () => Effect.gen(function* () {
@@ -156,7 +105,7 @@ it.live("a crash within the hour after a mail waits for the hour to pass, then m
   expect(yield* unmailed()).toEqual(["crash-2"]);
 
   expect(yield* claim("2026-10-15T04:02:00Z")).toEqual({ kind: "mailed", count: 1 });
-  expect(mails().map((mail) => mail.data.subject)).toEqual(["web crashed in shop / production", "web crashed in shop / production"]);
+  expect(mails().map((mail) => mail.data.subject)).toEqual(["web crashed", "web crashed"]);
   expect(yield* claim("2026-10-15T04:03:00Z")).toEqual({ kind: "none" });
 }));
 

@@ -5,8 +5,6 @@ import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { tolerateForeignDom } from "#/lib/foreign-dom";
 import { asTestDouble } from "#/lib/test-double";
-import type { ClusterNameControl } from "#/modules/cluster-name/cluster-name.hooks";
-import * as doorsFunctions from "#/modules/ingress/doors.functions";
 import type { MachineId } from "@ployz/sdk";
 import type { InstallCodeServer } from "#/modules/machines/add-server/install-code";
 import * as installCodeFunctions from "#/modules/machines/add-server/install-code.functions";
@@ -14,12 +12,10 @@ import type { PendingJoin } from "#/modules/machines/add-server/join-refusal";
 import * as passkeyJoinFunctions from "#/modules/machines/add-server/passkey-join.functions";
 import * as memberFunctions from "#/modules/organization/members.functions";
 import { membersKey } from "#/modules/organization/members.queries";
-import { forgetCloudflare, holdCloudflare, readHeldCloudflare } from "#/modules/ingress/cloudflare-setup";
 import type { TrafficPlan } from "#/modules/organization-setup/organization-setup";
 import type { TrafficPlanControl } from "#/modules/organization-setup/organization-setup.hooks";
 import { FirstRunCard } from "./first-run-card";
 
-const rename = vi.fn();
 /** The Organization's saved traffic plan, which the install line founds with, and the order it was saved and minted in. */
 const saved = { plan: null as TrafficPlan | null, order: [] as string[] };
 const traffic = {
@@ -29,21 +25,12 @@ const traffic = {
     saved.order.push("plan");
     return Promise.resolve();
   },
-  /** As the real one does once Cloud checked the token: the plan saved, the token held in this tab. */
-  chooseTunnel: async ({ token, zone }) => {
-    const checked = await doorsFunctions.checkCloudflareServerFn({ data: { organizationSlug: "ada", token, zone } });
-    holdCloudflare("ada", { kind: "waiting", token, zone: checked.zone });
-    saved.plan = { kind: "tunnel", zone: checked.zone };
-    saved.order.push("plan");
-  },
 } satisfies TrafficPlanControl;
-const cluster = { name: asTestDouble<ClusterNameControl>()({ view: { state: "current", name: "ada" }, rename }), traffic };
+const cluster = { traffic };
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  rename.mockReset();
-  forgetCloudflare("ada");
   saved.plan = null;
   saved.order = [];
 });
@@ -92,14 +79,6 @@ it("makes no code when your role can't be read", async () => {
   render(<QueryClientProvider client={client}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
   await waitFor(() => expect(client.getQueryState(membersKey("ada"))?.status).toBe("error"));
   expect(create).not.toHaveBeenCalled();
-});
-
-it("makes no code for a tunnel plan whose token this tab no longer has", () => {
-  saved.plan = { kind: "tunnel", zone: "zenploy.dev" };
-  const create = minted();
-  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  expect(create).not.toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toContain("Paste your Cloudflare token again");
 });
 
 it("makes a new code for as many servers as Options asks", async () => {
@@ -240,26 +219,3 @@ it("shows the line on a page the browser translated", async () => {
   expect(await screen.findByText(LINE, { exact: false })).toBeTruthy();
 });
 
-it("founds closed once Cloudflare checks out in its dialog, with the token held for the first server and the edited name saved", async () => {
-  vi.spyOn(doorsFunctions, "listCloudflareZonesServerFn").mockResolvedValue({ zones: ["zenploy.dev"] });
-  const check = vi.spyOn(doorsFunctions, "checkCloudflareServerFn").mockResolvedValue({ zone: "zenploy.dev" });
-  const create = minted();
-  progress();
-  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Options" }));
-  fireEvent.change(screen.getByLabelText("Cluster name"), { target: { value: "acme" } });
-  fireEvent.blur(screen.getByLabelText("Cluster name"));
-  fireEvent.click(screen.getByRole("button", { name: /Cloudflare Tunnel/u }));
-  fireEvent.change(await screen.findByLabelText("Cloudflare API token"), { target: { value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } });
-  fireEvent.click(screen.getByRole("button", { name: "Find zones" }));
-  await screen.findByLabelText("Zone");
-  fireEvent.click(screen.getByRole("button", { name: "Use Cloudflare Tunnel" }));
-  await waitFor(() => expect(saved.plan).toEqual({ kind: "tunnel", zone: "zenploy.dev" }));
-  expect(check).toHaveBeenCalledWith({ data: { organizationSlug: "ada", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zone: "zenploy.dev" } });
-  expect(readHeldCloudflare("ada")).toEqual({ kind: "waiting", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zone: "zenploy.dev" });
-  await screen.findByText(/Keep this tab open until your server joins/u);
-  expect(screen.getByText(`${LINE} --ingress-closed`, { exact: false })).toBeTruthy();
-  expect(create).toHaveBeenCalledTimes(2);
-  expect(saved.order).toEqual(["mint", "plan", "mint"]);
-  expect(rename).toHaveBeenCalledWith("acme");
-});

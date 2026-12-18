@@ -1,3 +1,4 @@
+/** @data-source remote: no Volume places; every read answers unread until Servers serve them to the dashboard */
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { EnvironmentRef, Places } from "@ployz/sdk";
 

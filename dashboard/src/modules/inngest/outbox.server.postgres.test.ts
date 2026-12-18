@@ -2,14 +2,14 @@ import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { InngestClient } from "#/modules/inngest/client";
-import { machineRemoveRequested } from "#/modules/machines/machines.events";
+import { notificationOpened } from "#/modules/notifications/notifications.events";
 import { enqueueEvent, sendEventAtMostOnce, sweepOutbox } from "#/modules/inngest/outbox.server";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
 const inngest = new Inngest({ id: "outbox-test" });
 const send = vi.spyOn(inngest, "send");
-const event = (attemptId: string) => machineRemoveRequested.create({ attemptId });
+const event = (notificationId: string) => notificationOpened.create({ notificationId });
 
 describe("operation outbox", () => {
   let harness: PostgresTestHarness;
@@ -42,7 +42,7 @@ describe("operation outbox", () => {
     send.mockRejectedValueOnce(new Error("inngest down")).mockRejectedValueOnce(new Error("inngest down"));
     await enqueue("a");
     await enqueue("b");
-    expect(await unsent()).toEqual(["machine-remove-a", "machine-remove-b"]);
+    expect(await unsent()).toEqual(["notification-opened-a", "notification-opened-b"]);
 
     expect(await run(sweepOutbox())).toBe(0);
     await harness.pool.query(`update operation_outbox set created_at = created_at - interval '1 minute'`);

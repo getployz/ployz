@@ -80,8 +80,6 @@ export function withPageContext(message: ModelMessage, block: string): ModelMess
   return { ...message, content: [{ type: "text", content: block }, ...own] };
 }
 
-export type Listing = { project: string; environments: ReadonlyArray<{ id: string; name: string }> };
-
 /** Where the page puts the agent, by the names it shows. */
 export type PagePlace =
   /** No page, or one outside any Environment: a tool takes the Organization's defaults. */

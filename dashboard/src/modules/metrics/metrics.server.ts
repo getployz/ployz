@@ -43,21 +43,23 @@ const readService = Effect.fn("Metrics.readService")(function* (organizationId: 
   }));
 });
 
+function emptyRead<T>(window: MetricWindow, at: number, history: T): MetricRead<T> {
+  return { type: "history", window, at, history };
+}
+
 /** A Service's metrics, by its Store ID: none, since Cloud no longer knows which runtime a Store Service is. */
 export const readServiceMetrics = Effect.fn("Metrics.readServiceMetrics")(function* (actor: Actor, input: ReadServiceMetricsInput) {
   yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
   const window = resolveRange(input, at);
-  const read: MetricRead<ServiceHistory> = { type: "history", window, at, history: { stepMs: stepFor(window), points: [], servers: [] } };
-  return read;
+  return emptyRead<ServiceHistory>(window, at, { stepMs: stepFor(window), points: [], servers: [] });
 });
 
 /** An Environment's crashes by Service: none, since Cloud no longer knows an Environment's Services. */
 export const readEnvironmentCrashes = Effect.fn("Metrics.readEnvironmentCrashes")(function* (actor: Actor, input: ReadEnvironmentCrashesInput) {
   yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
-  const read: MetricRead<EnvironmentCrashes> = { type: "history", window: resolveRange(input, at), at, history: {} };
-  return read;
+  return emptyRead<EnvironmentCrashes>(resolveRange(input, at), at, {});
 });
 
 export const readRuntimeServiceMetrics = Effect.fn("Metrics.readRuntimeService")(function* (actor: Actor, input: ReadRuntimeServiceMetricsInput) {

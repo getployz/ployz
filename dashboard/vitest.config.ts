@@ -53,17 +53,6 @@ export default defineConfig({
       {
         test: {
           ...sharedTestConfig,
-          name: "eval",
-          // The agent eval, run only by hand (`pnpm eval`): never in `pnpm test` or CI. Live trials need `pnpm eval:live`.
-          include: ["evals/**/*.eval.ts", "evals/**/*.test.ts"],
-          globalSetup: ["./src/test/postgres.global-setup.ts"],
-          maxWorkers: 4,
-          testTimeout: 60_000,
-        },
-      },
-      {
-        test: {
-          ...sharedTestConfig,
           name: "static-analysis",
           include: ["src/**/*.static.test.ts"],
           maxWorkers: 1,

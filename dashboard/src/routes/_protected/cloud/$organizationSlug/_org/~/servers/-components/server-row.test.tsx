@@ -7,8 +7,7 @@ import type { NamedRegion } from "@ployz/sdk";
 import { serverStatus } from "#/modules/machines/server-status";
 import type { Server } from "#/modules/machines/use-servers";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
-import type { ServerUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
-import { ServerRow, serverRowState } from "./server-row";
+import { ServerRow } from "./server-row";
 
 beforeEach(() => {
   // Narrow list: the meter cell is hidden and never reads, so these rows show only what the Runtime says.
@@ -36,8 +35,8 @@ function server(input: { membership?: RuntimeMachineRecord["membership"]; servic
   return { machine, name: machine.name, status: serverStatus(machine), services };
 }
 
-async function row(shown: Server, upgrade: ServerUpgradeLine = null, regions: readonly NamedRegion[] = []) {
-  const root = createRootRoute({ component: () => <ServerRow organizationSlug="acme" server={shown} regions={regions} upgrade={upgrade} stale={false} /> });
+async function row(shown: Server, regions: readonly NamedRegion[] = []) {
+  const root = createRootRoute({ component: () => <ServerRow organizationSlug="acme" server={shown} regions={regions} stale={false} /> });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
   const queryClient = new QueryClient();
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
@@ -46,13 +45,13 @@ async function row(shown: Server, upgrade: ServerUpgradeLine = null, regions: re
 
 it("shows a Server's region by its name, in any case, its label where no region has it, and nothing without one", async () => {
   const regions = [{ key: "default", name: "Falkenstein" }, { key: "syd", name: "Sydney" }];
-  expect((await row(server({ services: ["api"], region: "default" }), null, regions)).textContent).toBe("fsn-1apiFalkensteinOnline");
+  expect((await row(server({ services: ["api"], region: "default" }), regions)).textContent).toBe("fsn-1apiFalkensteinOnline");
   cleanup();
-  expect((await row(server({ services: ["api"], region: "SYD" }), null, regions)).textContent).toBe("fsn-1apiSydneyOnline");
+  expect((await row(server({ services: ["api"], region: "SYD" }), regions)).textContent).toBe("fsn-1apiSydneyOnline");
   cleanup();
-  expect((await row(server({ services: ["api"], region: "eu_west" }), null, regions)).textContent).toBe("fsn-1apieu_westOnline");
+  expect((await row(server({ services: ["api"], region: "eu_west" }), regions)).textContent).toBe("fsn-1apieu_westOnline");
   cleanup();
-  expect((await row(server({ services: ["api"] }), null, regions)).textContent).toBe("fsn-1apiOnline");
+  expect((await row(server({ services: ["api"] }), regions)).textContent).toBe("fsn-1apiOnline");
 });
 
 it("says a Server without Services has none, not that it is idle, and that a Docker-only Server takes no volumes", async () => {
@@ -67,10 +66,6 @@ it("says a Server without Services has none, not that it is idle, and that a Doc
 
 it("names the state that needs someone", async () => {
   expect((await row(server({ membership: "down", services: ["api"] }))).textContent).toBe("fsn-1apiOffline");
-  cleanup();
-  expect((await row(server({ services: ["api"] }), { kind: "upgrading", target: "0.3.0" })).textContent).toBe("fsn-1apiUpgrading");
-  cleanup();
-  expect((await row(server({ services: ["api"] }), { kind: "behind", release: "0.3.0", canUpgrade: true })).textContent).toBe("fsn-1apiOnline");
 });
 
 it("says a Server needs access only where it lacks its Cluster's Sealing Key", async () => {
@@ -84,18 +79,4 @@ it("says a Server needs access only where it lacks its Cluster's Sealing Key", a
 it("keeps a Server quiet on its row while its Cluster's Sealing Key awaits a recovery code", async () => {
   const awaiting = server({ services: ["api"], sealing: { kind: "awaits_recovery", public_key: `${"A".repeat(43)}=` } });
   expect((await row(awaiting)).textContent).toBe("fsn-1apiOnline");
-});
-
-it("lets a running upgrade explain the Server, and offline outrank a failed one", () => {
-  const failed: ServerUpgradeLine = { kind: "failed", target: "0.3.0", outcome: "failed", nothingChanged: true, details: null, canRetry: true };
-  expect(serverRowState("offline", { kind: "upgrading", target: "0.3.0" })).toBe("upgrading");
-  expect(serverRowState("offline", failed)).toBe("offline");
-  expect(serverRowState("unknown", null)).toBe("unknown");
-  expect(serverRowState("online", failed)).toBe("upgrade-failed");
-  expect(serverRowState("building", null)).toBe("building");
-  expect(serverRowState("online", { kind: "when-back", release: "0.3.0" })).toBe("online");
-  expect(serverRowState("online", { kind: "queued", target: "0.3.0" })).toBe("queued");
-  expect(serverRowState("offline", { kind: "queued", target: "0.3.0" })).toBe("queued");
-  expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "busy", canRetry: true })).toBe("upgrade-skipped");
-  expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "stopped", canRetry: true })).toBe("online");
 });

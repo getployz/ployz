@@ -8,7 +8,6 @@ import type { JsonValue, MachineId, ServiceListing, ServiceSettingChange } from 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import { needsProduction, type NeedsProduction } from "#/modules/billing/billing";
-import { storeDeploymentsOptions } from "#/modules/config-store/store-view.queries";
 import * as servers from "#/modules/machines/use-servers";
 import type { Gap, MetricRead, ServiceHistory, ServiceOnServer, ServicePoint } from "#/modules/metrics/metrics";
 import { rangeLabel } from "#/lib/time-range";
@@ -68,8 +67,6 @@ async function open({ shown = uptime(), change, checker = true, read = metrics()
   } as never);
   queryClient.setQueryData(["uptime", "env", "api", range.from, range.to], shown, { updatedAt: receivedAt });
   queryClient.setQueryData(["metrics", "env", "api", range.from, range.to], read, { updatedAt: receivedAt });
-  queryClient.setQueryData(storeDeploymentsOptions("acme", scope, store).queryKey,
-    { pages: [{ view: "deployments", deployments: [], next_cursor: null }], pageParams: [null] } as never);
   const set = vi.fn((_: JsonValue | null) => Promise.resolve());
 
   const root = createRootRoute({ component: Outlet, loader: () => ({ timeZone: "UTC" }) });

@@ -26,15 +26,6 @@ export async function prefetchRemoteWithStoreViews(context: RouteDataContext, _o
   if (environmentManager.isServer()) await ready;
 }
 
-export async function requireStoreEnvironmentWith(
-  context: RouteDataContext,
-  input: { organizationSlug: string; projectSlug: string; environmentSlug: string },
-  _queries: AwaitableQuery[],
-  ..._reads: Array<Pick<FetchQueryOptions, "queryKey">>
-) {
-  return requireStoreEnvironment(context, input);
-}
-
 export async function prefetchStoreResource(
   context: RouteDataContext,
   _organizationSlug: string,

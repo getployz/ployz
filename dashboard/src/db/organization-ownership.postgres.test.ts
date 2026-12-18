@@ -1,9 +1,4 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { sourcesOf } from "#/collections/change-sources";
-import { collectionNames } from "#/collections/read.contract";
-import { Effect } from "effect";
-import { openCloudStore } from "#/modules/config-store/store-sdk.server";
-import { storeTablesOf, storeViewNames } from "#/modules/config-store/store.change-sources";
 import { changeSources } from "#/collections/change-log/change-log.sources";
 import {
   type PostgresTestHarness,
@@ -105,7 +100,6 @@ let harness: PostgresTestHarness;
 beforeAll(async () => {
   harness = await startPostgresTestHarness();
   // The Config Store's tables live in Cloud's database once Cloud opens the Store.
-  await Effect.runPromise(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
 }, 60_000);
 
 afterAll(async () => {
@@ -160,19 +154,3 @@ it("logs every change to an organization-owned table under its Organization and 
     .toEqual(expected.sort());
 });
 
-it("keys every source feeding a collection by its key table's key", async () => {
-  const foreignKeys = await harness.pool.query<{ source: string; columns: string[]; target: string; target_columns: string[] }>(`
-    select c.conrelid::regclass::text as source, c.confrelid::regclass::text as target,
-      array(select a.attname::text from unnest(c.conkey) with ordinality k(n, i)
-        join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i) as columns,
-      array(select a.attname::text from unnest(c.confkey) with ordinality k(n, i)
-        join pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as target_columns
-    from pg_constraint c where c.contype = 'f'
-  `);
-  const references = new Set(foreignKeys.rows.map((row) => `${row.source}(${row.columns.join(", ")}) -> ${row.target}(${row.target_columns.join(", ")})`));
-  // A change to any source names the collection rows it affects only if it logs their key.
-  const required = [...collectionNames.map(sourcesOf), ...storeViewNames.map(storeTablesOf)].flatMap(([keyTable, ...others]) => keyTable === undefined ? [] :
-    others.map((source) => `${source}(${changeSources[source].key.join(", ")}) -> ${keyTable}(${changeSources[keyTable].key.join(", ")})`));
-  expect(required.length).toBeGreaterThan(0);
-  expect(required.filter((reference) => !references.has(reference))).toEqual([]);
-});

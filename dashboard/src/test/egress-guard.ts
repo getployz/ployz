@@ -6,17 +6,15 @@ loopback.addSubnet("127.0.0.0", 8, "ipv4");
 loopback.addAddress("::1", "ipv6");
 
 const HOSTED_DNS = "dns.ployz.app";
-/** The model APIs a live agent trial calls. Only `pnpm eval:live`, which sets PLOYZ_EVAL_LIVE=1, may reach them. */
-const LIVE_EVAL_HOSTS = new Set(["api.anthropic.com", "api.openai.com"]);
 
 const normalizeHost = (host: string) => host.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
 
-/** Whether a test may connect to `host`: loopback always, the live eval's model APIs only when opted in. */
-export function allowsHost(host: string, env: NodeJS.ProcessEnv = process.env) {
+/** Whether a test may connect to `host`: loopback only. */
+export function allowsHost(host: string) {
   const name = normalizeHost(host);
   const family = isIP(name);
   if (family !== 0) return !name.includes("%") && loopback.check(name, family === 4 ? "ipv4" : "ipv6");
-  return name === "localhost" || name.endsWith(".localhost") || (env["PLOYZ_EVAL_LIVE"] === "1" && LIVE_EVAL_HOSTS.has(name));
+  return name === "localhost" || name.endsWith(".localhost");
 }
 
 const OptionalString = Schema.optional(Schema.NullishOr(Schema.String));

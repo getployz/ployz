@@ -2,7 +2,6 @@ import type { RuntimeView, Sealing } from "@ployz/sdk";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { openCloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { requestSealingKeyEnsure } from "#/modules/sealing/sealing-ensure.server";
@@ -64,7 +63,6 @@ describe("requestSealingKeyEnsure", () => {
 
   beforeAll(async () => {
     harness = await startPostgresTestHarness();
-    await Effect.runPromise(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
   }, 60_000);
 
   afterAll(async () => {

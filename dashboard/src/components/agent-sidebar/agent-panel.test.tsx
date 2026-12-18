@@ -11,7 +11,6 @@ import { approvalInterrupt } from "#/modules/agent/agent";
 import { FAILURES } from "#/modules/agent/provider-error";
 import type { ThreadSummary } from "#/modules/agent/persistence.server";
 import { agentThreadsOptions } from "./threads.queries";
-import { proposalOptions, type ProposalView } from "#/modules/proposals/proposals.queries";
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
@@ -357,27 +356,3 @@ it("asks history again when the member stops a reply", async () => {
   await waitFor(() => expect(client.getQueryState(threads)?.isInvalidated).toBe(true));
 });
 
-it("shows the proposal a call waits on in the turn that made it, and no card for the steps staged into it", () => {
-  const stop = { verb: "stop" as const, service: "web", only: null, namespace: "shop-prod", runtime: "web" };
-  const proposal: ProposalView = {
-    id: "p1", status: "presented", project: "shop", environment: "production", environment_id: "e1", steps: [stop],
-    progress: [{ index: 1, verb: "stop", service: "web", state: "not_run", reason: null }], halt: null, reason: null,
-    requested_by: "u1", withdrawn: false, asker: "Ada", connection: null, created_at: "2026-11-08T12:00:00.000Z", decided_at: null,
-  };
-  const message = asTestDouble<UIMessage>()({
-    id: "m1",
-    role: "assistant",
-    parts: [
-      { type: "tool-call", id: "c1", name: "proposal_create", arguments: "{}", state: "complete", output: { ok: true, value: { proposal_id: "p1", environment: "shop/production", message: "Open." } } },
-      { type: "tool-call", id: "c2", name: "service_action", arguments: "{}", state: "complete", output: { ok: true, value: { proposal_id: "p1", step: 1, message: "Staged." } } },
-      { type: "tool-call", id: "c3", name: "proposal_present", arguments: "{}", state: "complete", output: { ok: true, value: { proposal_id: "p1", steps: 1, message: "Presented." } } },
-      { type: "tool-call", id: "c4", name: "service_rm", arguments: "{}", state: "complete", output: { ok: true, value: { proposal_id: "p2", status: "presented", url: "https://x/approve/p2", message: "Waiting.", next: "Follow it." } } },
-    ],
-  });
-  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  client.setQueryData(proposalOptions("acme", "p1").queryKey, proposal);
-  const other: ProposalView = { ...proposal, id: "p2", environment: "staging" };
-  client.setQueryData(proposalOptions("acme", "p2").queryKey, other);
-  render(<QueryClientProvider client={client}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
-  expect(screen.getAllByLabelText(/need approval$/).map((card) => card.getAttribute("aria-label"))).toEqual(["1 step in shop/production need approval", "1 step in shop/staging need approval"]);
-});

@@ -5,7 +5,6 @@ import type { AccessChanged, ContainerObservation, MachineId, ServiceId } from "
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
-import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { TAILSCALE } from "#/modules/private-access/private-access";
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
@@ -70,13 +69,11 @@ const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({
   open: () => Effect.succeed<ScopedRuntimeClientSession>(session),
 }));
 
-const store = asTestDouble<CloudStore["Service"]>()({});
 
-const run = <A, E>(effect: Effect.Effect<A, E, Database | InngestClient | OrganizationRuntime | CloudStore>) =>
+const run = <A, E>(effect: Effect.Effect<A, E, Database | InngestClient | OrganizationRuntime>) =>
   harness.runEffect(effect.pipe(
     Effect.provideService(InngestClient, inngest),
     Effect.provideService(OrganizationRuntime, runtime),
-    Effect.provideService(CloudStore, store),
   ));
 
 const agent: Caller = {

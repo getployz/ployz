@@ -3,17 +3,13 @@ import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { expect } from "vitest";
 import { readActivity } from "#/modules/activity/activity.server";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import type { Caller } from "#/modules/identity/actor";
-import { deployAsks } from "#/modules/deploy-asks/tables";
 import { crashEvent, healthEvent } from "#/modules/observe-ingest/tables";
 import { Database } from "#/server/database.server";
 import { machineId } from "#/test/ids";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000a141";
-const PROJECT = "00000000-0000-4000-8000-00000000a142";
-const PRODUCTION = "00000000-0000-4000-8000-00000000a143";
 const STAGING = "00000000-0000-4000-8000-00000000a144";
 const MACHINE = machineId("0");
 const owner: Caller = { userId: "user-1", organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "s" }, role: "owner", support: null, via: "cli" };
@@ -24,16 +20,8 @@ const setup = Effect.fn(function* () {
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
   yield* provide(seedStoreOrganization(ORGANIZATION, { name: "Acme", slug: "shop" }));
   yield* provide(enrollStoreServer(ORGANIZATION));
-  const store = yield* provide(cloudStore);
-  yield* Effect.promise(async () => {
-    await store.write(ORGANIZATION, { command: "create_project", id: PROJECT, name: "shop", default_environment: PRODUCTION });
-    await store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" });
-  });
   yield* provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
-    yield* drizzle.execute(sql`
-      insert into config_namespace (organization_id, namespace, environment_id)
-      values (${ORGANIZATION}, 'shop-prod', ${PRODUCTION}), (${ORGANIZATION}, 'shop-staging', ${STAGING})`);
     yield* drizzle.execute(sql`update organization_machine set machine_name = 'web-1', created_at = '2026-11-01T00:00:00Z' where organization_id = ${ORGANIZATION}`);
     const row = { organizationId: ORGANIZATION, machineId: MACHINE, serviceId: "c".repeat(32), replica: "1", containerId: "b".repeat(64), deploymentId: null };
     // Three crashes in the same millisecond, so a page boundary falls between rows with one time.
@@ -47,26 +35,23 @@ const setup = Effect.fn(function* () {
   return provide;
 });
 
-// Catches a token held to one Environment hearing of another's crashes or of Servers, and a page that skips or repeats
-// rows that share a time.
-it.live("holds a token to its Environment's rows, and pages through rows with one time", () =>
+// Catches a token held to an Environment hearing of any crash or Server, and a page that skips or repeats rows that share
+// a time.
+it.live("tells a token held to an Environment nothing, and pages through rows with one time", () =>
   Effect.gen(function* () {
     const provide = yield* setup();
     const all = yield* provide(readActivity(owner, QUERY));
     expect(all.ok && all.value.events.map(({ kind, text, server, environment, service }) => [kind, text, server, environment, service])).toEqual([
-      ["health", "Healthcheck failing", "web-1", "shop/staging", "api"],
-      ["crash", expect.any(String), "web-1", expect.any(String), "web"],
-      ["crash", expect.any(String), "web-1", expect.any(String), "web"],
-      ["crash", expect.any(String), "web-1", expect.any(String), "web"],
+      ["health", "Healthcheck failing", "web-1", null, "api"],
+      ["crash", expect.any(String), "web-1", null, "web"],
+      ["crash", expect.any(String), "web-1", null, "web"],
+      ["crash", expect.any(String), "web-1", null, "web"],
       ["server", "Server joined", "web-1", null, null],
     ]);
 
     const token: Caller = { ...owner, credential: { kind: "token", id: "t", grant: { permissions: null, environment: STAGING }, made: "cli" } };
     const held = yield* provide(readActivity(token, QUERY));
-    expect(held.ok && held.value.events.map(({ text, environment }) => [text, environment])).toEqual([
-      ["Healthcheck failing", "shop/staging"],
-      ["Exited with code 137", "shop/staging"],
-    ]);
+    expect(held.ok && held.value.events).toEqual([]);
     const elsewhere = yield* provide(readActivity(token, { ...QUERY, namespace: "shop-prod" }));
     expect(elsewhere.ok).toBe(false);
 
@@ -80,25 +65,4 @@ it.live("holds a token to its Environment's rows, and pages through rows with on
       if (before === null) break;
     }
     expect(seen).toEqual(all.ok ? all.value.events.map(({ text, environment }) => `${text} ${environment}`) : []);
-  }));
-
-it.live("an agent's changes waiting for a person and a person's discard of them are in Activity, by who did each", () =>
-  Effect.gen(function* () {
-    const provide = yield* setup();
-    const asked = { organizationId: ORGANIZATION, environmentId: PRODUCTION, askedByUserId: null, credentialKind: "oauth" as const, credentialId: "grant", reason: "remote" as const };
-    yield* provide(Effect.flatMap(Database, ({ drizzle }) => drizzle.insert(deployAsks).values([
-      {
-        ...asked, id: "00000000-0000-4000-8000-00000000a152", client: "Cursor", via: "local_mcp", keys: [{ key: "a", at: 1 }, { key: "b", at: 1 }],
-        createdAt: new Date("2026-11-03T09:00:00Z"), settled: "discarded", settledAt: new Date("2026-11-03T11:00:00Z"), settledBy: "Ada",
-      },
-    ])).pipe(Effect.orDie));
-    const read = yield* provide(readActivity(owner, QUERY));
-    expect(read.ok && read.value.events.slice(0, 3).map(({ kind, text, actor, staged_by, environment }) => [kind, text, actor, staged_by, environment])).toEqual([
-      ["deployment", "2 changes discarded", "Ada", "Cursor", "shop/production"],
-      ["deployment", "2 changes staged", "Cursor · Local MCP", null, "shop/production"],
-      ["health", "Healthcheck failing", null, null, "shop/staging"],
-    ]);
-    const token: Caller = { ...owner, credential: { kind: "token", id: "t", grant: { permissions: null, environment: STAGING }, made: "cli" } };
-    const held = yield* provide(readActivity(token, QUERY));
-    expect(held.ok && held.value.events.map(({ text }) => text)).toEqual(["Healthcheck failing", "Exited with code 137"]);
   }));

@@ -10,7 +10,6 @@ import type { InboxNotificationItem, NotificationSettings } from "#/modules/noti
 import { highestSeverity } from "#/modules/notifications/notification-types";
 import * as notificationFns from "#/modules/notifications/notifications.functions";
 import { inboxNotificationsOptions, notificationSettingsQueryOptions } from "#/modules/notifications/notifications.queries";
-import { pendingProposalsOptions, proposalOptions, type ProposalView } from "#/modules/proposals/proposals.queries";
 import { InboxButton } from "./inbox-button";
 
 const unanswered = () => new Promise<never>(() => {});
@@ -21,13 +20,6 @@ beforeEach(() => {
   vi.spyOn(notificationFns, "manualResolveNotificationServerFn").mockImplementation(unanswered);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-
-const proposal: ProposalView = {
-  id: "p1", status: "presented", project: "shop", environment: "production", environment_id: "e1",
-  steps: [{ verb: "stop", service: "web", only: null, namespace: "shop-prod", runtime: "web" }],
-  progress: [{ index: 1, verb: "stop", service: "web", state: "not_run", reason: null }], halt: null, reason: null,
-  requested_by: "u1", withdrawn: false, asker: "Ada", connection: null, created_at: "2026-11-08T12:00:00.000Z", decided_at: null,
-};
 
 const join = (name: string, rest: Pick<PendingJoin, "expected" | "credentialId" | "cliApproving">) =>
   asTestDouble<PendingJoin>()({ join: { machine: { id: name, name } }, code: `code-${name}`, ...rest });
@@ -68,12 +60,10 @@ const settings: NotificationSettings = {
   },
 };
 
-function show({ proposals = [], joins = [], liveUntil = new Date(Date.now() + 60_000), feed = feedOf([]), all, at = "/a" }: {
-  proposals?: ProposalView[]; joins?: PendingJoin[]; liveUntil?: Date | null; feed?: Feed; all?: Feed; at?: string;
+function show({ joins = [], liveUntil = new Date(Date.now() + 60_000), feed = feedOf([]), all, at = "/a" }: {
+  joins?: PendingJoin[]; liveUntil?: Date | null; feed?: Feed; all?: Feed; at?: string;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  client.setQueryData(pendingProposalsOptions("acme").queryKey, proposals);
-  for (const each of proposals) client.setQueryData(proposalOptions("acme", each.id).queryKey, each);
   client.setQueryData(claimsLiveQueryOptions("acme").queryKey, liveUntil);
   client.setQueryData(pendingJoinsQueryOptions("acme", liveUntil).queryKey, joins);
   client.setQueryData(inboxNotificationsOptions("organization", "acme").queryKey, feed);
@@ -93,17 +83,16 @@ const openNotifications = async (name: string) => {
   return sheet;
 };
 
-it("counts the proposals and the joins this person can approve, and lists them under Needs you", async () => {
-  show({ proposals: [proposal], joins: [
+it("counts the joins this person can approve, and lists them under Needs you", async () => {
+  show({ joins: [
     join("s1", { expected: null, credentialId: null, cliApproving: true }),
     join("s2", { expected: { kind: "device", code: "dev1" }, credentialId: null, cliApproving: false }),
     join("s3", { expected: null, credentialId: null, cliApproving: false }),
     join("s4", { expected: { kind: "passkey", code: "pk1" }, credentialId: "cred", cliApproving: false }),
   ] });
-  fireEvent.click(await screen.findByRole("button", { name: "Inbox, 3 waiting on you" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Inbox, 2 waiting on you" }));
   const sheet = screen.getByRole("dialog", { name: "Inbox" });
-  expect(await within(sheet).findByLabelText("1 step in shop/production need approval")).toBeTruthy();
-  const joins = within(sheet).getByRole("region", { name: "Servers waiting to join" });
+  const joins = await within(sheet).findByRole("region", { name: "Servers waiting to join" });
   expect(within(joins).getAllByRole("listitem").map((row) => row.querySelector(".font-medium")?.textContent)).toEqual(["s3", "s4"]);
 });
 
@@ -119,7 +108,7 @@ it("drops joins it last read once no claim lives", async () => {
 });
 
 it("closes when a link inside leaves the page it opened on", async () => {
-  const router = show({ proposals: [proposal] });
+  const router = show({ joins: [join("s3", { expected: null, credentialId: null, cliApproving: false })] });
   fireEvent.click(await screen.findByRole("button", { name: "Inbox, 1 waiting on you" }));
   expect(screen.getByRole("dialog", { name: "Inbox" })).toBeTruthy();
   await act(async () => { router.history.push("/b"); await router.load(); });
@@ -127,19 +116,10 @@ it("closes when a link inside leaves the page it opened on", async () => {
   expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
 });
 
-it("opens on Needs you from an agent's approval link, and stays shut once closed", async () => {
-  const router = show({ proposals: [proposal], at: "/a?inbox=needs-you" });
-  const sheet = await screen.findByRole("dialog", { name: "Inbox" });
-  expect(await within(sheet).findByLabelText("1 step in shop/production need approval")).toBeTruthy();
-  fireEvent.keyDown(sheet, { key: "Escape" });
-  await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
-  await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull());
-});
-
 it("adds unread notifications to the count, red when one is a failure and amber otherwise", async () => {
-  show({ proposals: [proposal], feed: feedOf([note("n1", { severity: "destructive" }), note("n2")]) });
-  const trigger = await screen.findByRole("button", { name: "Inbox, 1 waiting on you, 2 unread notifications" });
-  expect(within(trigger).getByText("3").className).toContain("text-destructive");
+  show({ feed: feedOf([note("n1", { severity: "destructive" }), note("n2")]) });
+  const trigger = await screen.findByRole("button", { name: "Inbox, 2 unread notifications" });
+  expect(within(trigger).getByText("2").className).toContain("text-destructive");
   cleanup();
 
   show({ feed: feedOf([note("n1"), note("n2", { severity: "info" }), note("n3", { severity: "destructive", isRead: true })]) });
