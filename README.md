@@ -5,17 +5,17 @@
 <h1 align="center">Ployz</h1>
 
 <p align="center">
-  <strong>The whole PaaS on servers you rent. Built to scale across providers and run by coding agents.</strong>
+  <strong>The agent-first platform for servers you rent.</strong>
   <br>
-  A Rust orchestrator over WireGuard. Not a Docker Compose or Swarm wrapper.
+  A Rust orchestrator over WireGuard built to scale across providers. Not a Docker Compose or Swarm wrapper.
 </p>
 
 <p align="center">
-  <sub>Apache-2.0 · Free on unlimited servers · 0 MB panel on your VPS · Leave anytime</sub>
+  <sub>Apache-2.0 · Free on unlimited servers · Hosted or self-hosted dashboard · Leave anytime</sub>
 </p>
 
 <p align="center">
-  <a href="https://ployz.dev">Website</a> · <a href="#how-ployz-compares">Compare</a> · <a href="#feature-catalog">Features</a> · <a href="#run-it-with-your-coding-agent">Agents</a> · <a href="#declare-your-stack-in-ployzts">ployz.ts</a> · <a href="#quick-start">Quick start</a> · <a href="docs/user/README.md">Docs</a>
+  <a href="https://ployz.dev">Website</a> · <a href="#run-it-with-your-coding-agent">Agents</a> · <a href="#how-ployz-compares">Compare</a> · <a href="#feature-catalog">Features</a> · <a href="#declare-your-stack-in-ployzts">ployz.ts</a> · <a href="#quick-start">Quick start</a> · <a href="docs/user/README.md">Docs</a>
 </p>
 
 <p align="center">
@@ -26,18 +26,38 @@
   </picture>
 </p>
 
-Ployz turns any Linux servers you rent (Hetzner, OVHcloud, Netcup, DigitalOcean, bare metal, or a machine under your desk behind NAT) into one encrypted WireGuard mesh. Push from GitHub with Railpack or a Dockerfile, deploy heavy multi-service stacks like 25-service Sentry or 12-service Supabase from 76 built-in templates, grow and move databases across servers, and hand day-to-day ops to your coding agent behind passkey guardrails.
+Ployz turns any Linux servers you rent (Hetzner, OVHcloud, Netcup, DigitalOcean, bare metal, or a machine under your desk behind NAT) into one encrypted WireGuard mesh your coding agent can run. Hand deploys, databases, live volume resizes, and cross-server moves to your agent behind passkey guardrails, push from GitHub with Railpack or a Dockerfile, and launch multi-service stacks like 25-service Sentry or 12-service Supabase from built-in templates.
+
+## Run it with your coding agent
+
+Paste this into your coding agent.
+
+```text
+Set me up for Ployz: https://ployz.dev/agents.md
+```
+
+It installs the CLI, signs you in, and registers `ployz mcp`. Every CLI command prints structured `--json`, so your agent runs the same operations you do: deploys, databases, logs, metrics, live volume resizes, server joins, and rollbacks. By default, agent deploys and destructive actions wait on the canvas for your passkey.
+
+No terminal? Add `https://ployz.dev/mcp` as a remote MCP server (`dev.ployz/ployz` in the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dev.ployz/ployz) and on [Glama](https://glama.ai/mcp/connectors/dev.ployz/ployz)).
+
+```text
+> ClickHouse hit its 20 GB cap on hetzner-fsn1. Grow it to 40 GB and move it to digitalocean-fra1.
+$ ployz volume set clickhouse-data --size 40 --wait
+$ ployz volume mirror clickhouse-data --to digitalocean-fra1 --wait
+$ ployz service move clickhouse --to digitalocean-fra1
+$ ployz deploy
+```
 
 ## How Ployz compares
 
 | | **Ployz** | **Managed PaaS** (Railway, Render) | **Coolify / Dokploy** |
 |---|---|---|---|
+| **Coding agents & IaC** | Built-in agent sidebar, local + remote MCP, `--json` CLI, passkey guardrails by default, TypeScript `ployz.ts` | Partial CLI/API, PaaS lock-in | API tokens without per-deploy passkey approval |
 | **Monthly cost** | Your VPS (~$7 to $15/mo). Ployz is free on unlimited servers | $50 to $250+/mo metered per vCPU, RAM, and database | Bigger VPS for a 2 GB panel, or paid cloud |
 | **Multi-server scaling** | Custom Rust orchestrator (`ployzd`) over WireGuard. Up to 50 replicas, Caddy HTTPS on every public box, zero rented LB | Metered per replica and region | Coolify: no traffic spreading or Compose multi-server. Dokploy: Docker Swarm + external registry |
-| **Heavy stacks & volumes** | 76 native templates (25-service Sentry, 12-service Supabase). Capped volumes grow live and move across servers | Metered volumes, vendor lock-in | Uncapped host Docker volumes; one runaway disk can take the server down |
-| **Panel on your VPS** | **0 MB** (free hosted Ployz Cloud or self-host the Apache-2.0 dashboard) | Managed | ~2 GB RAM and 30 GB disk living on your server |
+| **Heavy stacks & volumes** | Native templates (25-service Sentry, 12-service Supabase). Capped volumes grow live and move across servers | Metered volumes, vendor lock-in | Uncapped host Docker volumes; one runaway disk can take the server down |
+| **Dashboard** | Free hosted Ployz Cloud, or self-host the Apache-2.0 dashboard | Managed | ~2 GB RAM and 30 GB disk living on your server |
 | **Security model** | Client-signed deploys, no standing root SSH, terminal-sealed secrets. Even a hacked dashboard can't push new code | Vendor-controlled | Panel holds SSH access to every managed server |
-| **Coding agents & IaC** | Built-in agent sidebar, local + remote MCP, passkey guardrails by default, TypeScript `ployz.ts` | Partial CLI/API, PaaS lock-in | API tokens without per-deploy passkey approval |
 | **Included stack** | Git push, PR previews, staging sync, 30d logs & metrics, encrypted S3 backups, login-gated domains | Add-ons or separate tools for logs, metrics, backups | Deploy panel; bring your own mesh, monitoring, and LB |
 
 One platform replaces your metered PaaS, external load balancer, VPN mesh, database markup, log host, metrics tool, backup scripts, and internal auth proxy. Read the full [Ployz vs. Coolify comparison](https://ployz.dev/vs/coolify).
@@ -59,10 +79,10 @@ One platform replaces your metered PaaS, external load balancer, VPN mesh, datab
 - **Built-in Ployz login gate.** Put internal apps like Grafana or admin paths (`/ghost/*`) behind your organization's Ployz sign-in with zero extra auth proxy, while leaving paths like `/webhook/*` public.
 - **Private DNS and request tracing.** Services reach each other across servers at `NAME.internal`, and `/.well-known/ployz/trace` reports which server and replica answered any request.
 
-### Databases, capped volumes, and 76 native templates
+### Databases, capped volumes, and native templates
 
 - **One-click databases.** PostgreSQL, MySQL, Redis, and MongoDB with sealed generated passwords, cross-service variable references (`${{ postgres.DATABASE_URL }}`), and local `ployz service port-forward`.
-- **76 built-in templates.** Install single-container tools or full multi-service stacks from the [template catalog](https://ployz.dev/templates) with `ployz template install`, including **Sentry (25 services)**, **Supabase (12)**, **Dify (12)**, **Plane (11)**, **Firecrawl (7)**, **LibreChat (7)**, **Langfuse (6)**, **Penpot (6)**, **n8n**, **ClickHouse**, **Immich**, **Directus**, **authentik**, **Grafana**, **Ghost**, and **Umami**, plus local `TemplateSpec` JSON files.
+- **Built-in templates.** Install single-container tools or full multi-service stacks from the [template catalog](https://ployz.dev/templates) with `ployz template install`, including **Sentry (25 services)**, **Supabase (12)**, **Dify (12)**, **Plane (11)**, **Firecrawl (7)**, **LibreChat (7)**, **Langfuse (6)**, **Penpot (6)**, **n8n**, **ClickHouse**, **Immich**, **Directus**, **authentik**, **Grafana**, **Ghost**, and **Umami**, plus local `TemplateSpec` JSON files.
 - **Capped volumes that grow live.** Hard storage limits on every managed volume plus a 10% OS disk reserve stop a runaway container like ClickHouse from filling `/` and taking down the whole server. Grow volumes live without restarting the service, and recover deleted volumes from 7-day trash.
 - **Mirror, move, and restore across servers.** Mirror volumes to a second server, move stateful services across WireGuard with seconds of cutover keeping the same `.internal` address, and restore a mirror into the live volume if a server is lost.
 - **Encrypted S3/R2 backups and read-only configs.** Scheduled hourly, daily, weekly, and monthly volume backups (kept up to 90 days) encrypted on your servers before uploading to your own S3-compatible bucket, plus mounted shared config files.
@@ -93,26 +113,6 @@ One platform replaces your metered PaaS, external load balancer, VPN mesh, datab
 - **Unlimited team seats, CI keys, and self-hosting.** Owner, Admin, and Member roles, scoped `PLOYZ_KEY` CI deploy keys, Apache-2.0 source for the engine and dashboard, and apps that keep running on your servers if Ployz Cloud goes down or you leave.
 
 Full guides live in [docs/user/](docs/user/README.md).
-
-## Run it with your coding agent
-
-Paste this into your coding agent.
-
-```text
-Set me up for Ployz: https://ployz.dev/agents.md
-```
-
-It installs the CLI, signs you in, and registers `ployz mcp`. From then on your agent runs the same commands you do: deploys, databases, logs, metrics, live volume resizes, server joins, and rollbacks. By default, agent deploys and destructive actions wait on the canvas for your passkey.
-
-No terminal? Add `https://ployz.dev/mcp` as a remote MCP server (`dev.ployz/ployz` in the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dev.ployz/ployz) and on [Glama](https://glama.ai/mcp/connectors/dev.ployz/ployz)).
-
-```text
-> ClickHouse hit its 20 GB cap on hetzner-fsn1. Grow it to 40 GB and move it to digitalocean-fra1.
-$ ployz volume set clickhouse-data --size 40 --wait
-$ ployz volume mirror clickhouse-data --to digitalocean-fra1 --wait
-$ ployz service move clickhouse --to digitalocean-fra1
-$ ployz deploy
-```
 
 ## Declare your stack in `ployz.ts`
 
@@ -168,7 +168,7 @@ You need any Linux server with systemd you can reach as root over SSH ([requirem
    ployz server add root@your-server
    ```
 
-4. Ship a GitHub repo (and redeploy on every push), or install any of the 76 templates.
+4. Ship a GitHub repo (and redeploy on every push), or install a built-in template.
    ```sh
    ployz github connect
    ployz project new acme
