@@ -6,12 +6,14 @@ covers:
   - core/crates/ployzd-core/src/certificates/issuer.rs
   - core/crates/ployzd-core/src/certificates/issuer/attempts.rs
   - core/crates/ployzd-core/src/certificates/issuer/order.rs
-sync:
+  - core/crates/ployzd-core/src/certificates/service.rs
+  - core/crates/ployzd-core/src/certificates/service/tasks.rs
+sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
 ---
 
 # Verify ACME issuance
 
-The model drives two holders of one hostname through the issuer's own decisions in `ployz_decide::issuance`. It does not restate them. Each pass calls `begin` on the attempt record and writes it before the order contacts the authority, as `Issuer::attempt` does. Before the authority validates and before adoption, the order calls `still_owed`, as `order` and `validate` in `issuer/order.rs` do. It withdraws exactly its own challenge, and `Attempts::settle` records the outcome.
+The model drives two holders of one hostname through the issuer's own decisions in `ployz_decide::issuance`. It does not restate them. Each pass calls `begin` on the attempt record and writes it before the order contacts the authority, as `Issuer::attempt` does. Before the authority validates and before adoption, the order calls `still_owed`, as `order` and `validate` in `issuer/order.rs` do. It withdraws exactly its own challenge: `Run`'s `Hooks` in `certificates/service/tasks.rs` send the withdrawal, and `Event::Challenge` in `service.rs` removes a challenge only for its own target. `Attempts::settle` records the outcome.
 
 Properties are stated from facts the model keeps itself, never from the record. These facts are when a holder started wanting the hostname, every start and failure it made, and which challenges it published.
 
