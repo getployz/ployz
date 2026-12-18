@@ -350,7 +350,7 @@ pub(crate) fn remote_target(root: &ArgMatches) -> RemoteTarget {
         matches.get_one::<String>("ssh-key").cloned(),
         crate::cli::ssh_timeout(matches),
         HostKeys {
-            prompts: !flag("yes") && crate::ui::can_prompt(),
+            prompts: !flag("yes") && crate::ui::unasked().is_none(),
             accept_new: flag("accept-new-host-key"),
             accept: Rerun::again(root).switch("accept-new-host-key").line(),
         },

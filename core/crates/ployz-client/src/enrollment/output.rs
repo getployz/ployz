@@ -138,6 +138,10 @@ pub struct ApprovalWait {
 
 impl ApprovalWait {
     #[must_use]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "rendering: a spinner draws only in an interactive mode"
+    )]
     pub fn start() -> Self {
         use crate::ui::{self, Mode};
         match ui::mode() {

@@ -338,7 +338,7 @@ fn confirm_removal(root: &ArgMatches, lines: &[String], question: &str) -> Resul
         .switch("yes")
         .switch("confirm-destructive");
     let details = json!({ "asked": question, "does": lines });
-    if yes && !ui::can_prompt() {
+    if yes && ui::unasked().is_some() {
         return Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             "Removing needs --confirm-destructive as well as --yes. Nothing staged.",
@@ -346,7 +346,7 @@ fn confirm_removal(root: &ArgMatches, lines: &[String], question: &str) -> Resul
         )
         .hint(retry));
     }
-    if ui::can_prompt() || !ui::json() {
+    if ui::unasked().is_none() || !ui::json() {
         for line in lines {
             ui::note(line);
         }

@@ -10,7 +10,7 @@
 use crate::ui;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use std::collections::BTreeSet;
-use std::io::{IsTerminal as _, Read};
+use std::io::Read;
 
 use ployz_core::config::ReviewLifecycleKind;
 use ployz_core::{Hint, MachineId, MachineObservation, MachineTarget, RpcError, RpcErrorCode};
@@ -371,7 +371,7 @@ pub(super) fn set(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         let setting = SettingPath::parse(&path)?;
         let username = secret_username(&path, &setting, matches.get_one::<String>("username"))?;
         let stdin = std::io::stdin();
-        let stdin_is_terminal = stdin.is_terminal();
+        let stdin_is_terminal = crate::ui::stdin_is_terminal();
         let secret = read_secret(&path, stdin, stdin_is_terminal)?;
         let value = match username {
             Some(username) => serde_json::json!({ "username": username, "secret": secret }),

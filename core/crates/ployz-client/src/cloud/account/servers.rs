@@ -270,9 +270,9 @@ enum RemovalRun {
 /// doesn't answer before it goes ahead.
 const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-/// How long they wait when nobody is there to watch (a coding agent): long
+/// How long they wait when nobody is there to watch: long
 /// enough for a Server that answers, then the removal goes on in Cloud without them.
-const UNATTENDED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const UNASKED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub type DeviceApproval = ployz_core::authority::Signed<ployz_core::authority::RemovalApproval>;
 
@@ -333,7 +333,7 @@ pub async fn start_forget(
 /// # Errors
 ///
 /// Returns Cloud's refusal (`unavailable` when the removal failed), `unavailable` when it
-/// hasn't settled within [`REMOVAL_WAIT`] ([`UNATTENDED_REMOVAL_WAIT`] with nobody
+/// hasn't settled within [`REMOVAL_WAIT`] ([`UNASKED_REMOVAL_WAIT`] with nobody
 /// watching), or a Cloud failure.
 pub async fn follow_removal(
     credential: &Credential,
@@ -341,8 +341,8 @@ pub async fn follow_removal(
     verb: &str,
     id: &str,
 ) -> Result<CloudRemoval, StoreCallError> {
-    let wait = if crate::ui::unattended() {
-        UNATTENDED_REMOVAL_WAIT
+    let wait = if crate::ui::unasked().is_some() {
+        UNASKED_REMOVAL_WAIT
     } else {
         REMOVAL_WAIT
     };

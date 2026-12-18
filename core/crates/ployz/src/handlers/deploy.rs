@@ -546,10 +546,14 @@ pub(super) fn upload_and_ship(
             signed => (signed.map_err(|error| staged.unstage(store, error))?, None),
         },
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "authority: Cloud decides an agent's removals, so only a person's need --yes"
+    )]
+    let agent = ui::agent_issued();
     if listing.is_none()
         && services.is_empty()
-        && let Err(error) =
-            approve::removals_need_yes(matches, store, &environment, ui::unattended())
+        && let Err(error) = approve::removals_need_yes(matches, store, &environment, agent)
     {
         return Err(staged.unstage(store, error));
     }
@@ -653,7 +657,7 @@ fn approval(matches: &ArgMatches) -> linked::Approval {
     linked::Approval::of(
         crate::cli::approves_by_link(matches),
         crate::cli::stops_at_link(matches),
-        ui::mode() == ui::Mode::Interactive && !detaches(matches),
+        ui::unasked().is_none() && !detaches(matches),
     )
 }
 
