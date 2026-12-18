@@ -28,13 +28,15 @@
   },
   "config-editor.png": {
     "covers": [
-      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/ConfigFileEditor.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreConfigDrawer.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/ConfigCreatorDialog.tsx"
     ]
   },
   "config-mounts.png": {
     "covers": [
-      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/"
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreMounts.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/MountEditor.tsx"
     ]
   },
   "config-review.png": {
@@ -118,7 +120,10 @@
     "covers": [
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/$serverId.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-settings.tsx",
-      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-builds-section.tsx"
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-builds-section.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-services-section.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-upgrade-section.tsx"
     ]
   },
   "server-resources.png": {
@@ -145,7 +150,8 @@
     "covers": [
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/service-settings-sections.ts",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreCommandFields.tsx",
-      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx"
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx",
+      "core/crates/ployz-store/src/git.rs"
     ]
   },
   "service-settings-deploy.png": {
@@ -153,7 +159,8 @@
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/service-settings-sections.ts",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreCommandFields.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/HealthcheckField.tsx",
-      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx"
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx",
+      "core/crates/ployz-store/src/git.rs"
     ]
   },
   "service-settings-networking.png": {
@@ -192,7 +199,8 @@
   "variable-reference.png": {
     "covers": [
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceVariablesTab.tsx",
-      "dashboard/src/modules/variables/"
+      "dashboard/src/modules/variables/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/variables/"
     ]
   },
   "volume-panel.png": {

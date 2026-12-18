@@ -86,7 +86,7 @@ class VerifyDriftTest(unittest.TestCase):
                 "docs/user/images/unlisted.png: no entry in manifest.json",
                 "docs/user/images/manifest.json: deleted.png is not an image there",
                 "docs/user/images/manifest.json: bare.png has no covers",
-                "gone.png: covers dashboard/gone.tsx, which is not in the repository",
+                "docs/user/images/gone.png: covers dashboard/gone.tsx, which is not in the repository",
             ])
 
 

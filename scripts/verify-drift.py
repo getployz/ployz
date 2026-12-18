@@ -61,7 +61,8 @@ def drift(root):
 
 def screenshots(root):
     manifest = json.loads((root / IMAGES / "manifest.json").read_text())
-    images = {Path(path).name for path in git(root, "ls-files", "--", f"{IMAGES}/*.png").stdout.split()}
+    listed = git(root, "ls-files", "-z", "--", f":(glob){IMAGES}/*.png").stdout.split("\0")
+    images = {Path(path).name for path in listed if path}
     problems = [f"{IMAGES}/{image}: no entry in manifest.json" for image in sorted(images - set(manifest))]
     problems += [f"{IMAGES}/manifest.json: {image} is not an image there" for image in sorted(set(manifest) - images)]
     stale = []
@@ -70,7 +71,7 @@ def screenshots(root):
         if not covers:
             problems.append(f"{IMAGES}/manifest.json: {image} has no covers")
             continue
-        problems += missing(root, image, covers)
+        problems += missing(root, f"{IMAGES}/{image}", covers)
         taken = git(root, "log", "-1", "--format=%H", "--", f"{IMAGES}/{image}").stdout.strip()
         commits = git(root, "rev-list", "--count", f"{taken}..HEAD", "--", *covers).stdout.strip()
         if commits != "0":
@@ -78,7 +79,7 @@ def screenshots(root):
     return problems, sorted(stale, key=lambda row: (-row[0], row[1]))
 
 
-def report(problems, stale, unsynced, stale_images=()):
+def report(problems, stale, unsynced, stale_images):
     lines = [f"- {problem}" for problem in problems]
     if stale:
         lines += ["", "| Skill | Sync | Commits since on covered code |", "|---|---|---|"]
