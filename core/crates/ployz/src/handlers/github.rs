@@ -215,11 +215,12 @@ pub(super) fn connect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         }
         let pending =
             json!({ "status": "pending", "url": before.connect_url, "connection": before });
+        let next = Next::new(&pending, Some("ployz github connect --wait".to_owned()));
         return out
-            .json_only(&Next::new(
-                &pending,
-                Some("ployz github connect --wait".to_owned()),
-            ))
+            .reply(&next, || {
+                crate::ui::note(format_args!("Connect GitHub: {}", before.connect_url));
+                next.say();
+            })
             .map_err(Into::into);
     };
     crate::ui::note("done.");
