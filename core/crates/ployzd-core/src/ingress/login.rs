@@ -196,7 +196,9 @@ fn names_user_another_way(headers: &HeaderMap, login: &IngressLogin) -> bool {
 
 fn from_this_site(headers: &HeaderMap, host: &IngressHost) -> bool {
     let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    if text(METHOD_HEADER).is_some_and(|method| matches!(method, "GET" | "HEAD" | "OPTIONS")) {
+    if text(METHOD_HEADER).is_some_and(|method| matches!(method, "GET" | "HEAD" | "OPTIONS"))
+        && !headers.contains_key(header::UPGRADE)
+    {
         return true;
     }
     match (text("sec-fetch-site"), text(header::ORIGIN.as_str())) {

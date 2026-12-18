@@ -479,6 +479,15 @@ async fn a_change_reaches_a_signed_in_app_only_from_its_own_pages() {
         ("POST", "/api", None, Some("http://grafana.acme.com"), false),
         ("POST", "/api", None, Some("null"), false),
         ("get", "/api", Some("same-site"), None, false),
+        (
+            "GET",
+            "/ws",
+            Some("same-site"),
+            Some("https://other.acme.com"),
+            false,
+        ),
+        ("GET", "/ws", None, Some("https://other.acme.com"), false),
+        ("GET", "/ws", Some("same-origin"), Some(mine.as_str()), true),
     ] {
         let mut request = check(target, &all)
             .header(METHOD_HEADER, method)
@@ -489,6 +498,9 @@ async fn a_change_reaches_a_signed_in_app_only_from_its_own_pages() {
         }
         if let Some(origin) = origin {
             request = request.header(header::ORIGIN, origin);
+        }
+        if target == "/ws" {
+            request = request.header(header::UPGRADE, "websocket");
         }
         let response = send(&gate, request.body(Body::empty()).unwrap()).await;
         let case = format!("{method} {target} {fetched_from:?} {origin:?}");
