@@ -1737,6 +1737,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
     ),
     ("PreparationError::Delivery.0", "text Ployz composes"),
     (
+        "ProvisionError::BootstrapDownload.hosts",
+        "the release download hosts, from PLOYZ_GITHUB_URL and PLOYZ_FALLBACK_URL or Ployz's own",
+    ),
+    (
         "ProvisionError::BootstrapVerification.0",
         "output of a command run on the Server over SSH",
     ),
