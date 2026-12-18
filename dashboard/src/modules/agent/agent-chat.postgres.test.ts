@@ -251,7 +251,7 @@ const olderCard = (persistence: Effect.Success<ReturnType<typeof agentPersistenc
   for await (const _chunk of stream) { /* drained */ }
 });
 
-// Catches a card from before the upgrade running its call once a person cancels or approves it, now that no approval stands behind it.
+// No approval stands behind an older release's card, so neither answer may run its call.
 it.live.each(["cancelled", "resolved"] as const)("an older approval card, %s, ends its call without running it", (status) =>
   Effect.gen(function* () {
     const { persistence, resume } = yield* sidebar();

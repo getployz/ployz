@@ -196,8 +196,7 @@ pub(super) async fn revoke_ci_tokens(leaf: &ArgMatches, code: DeviceCode) -> Opt
     }
 }
 
-/// `ployz key add pk1_…` trusts a key from an install command on this Server. A CI key
-/// for an Environment named its places through the Config Store.
+/// `ployz key add pk1_…` trusts a key from an install command on this Server.
 pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     person_makes_keys()?;
     let leaf = leaf_matches(root);

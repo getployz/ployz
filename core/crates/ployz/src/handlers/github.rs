@@ -224,7 +224,7 @@ struct Connection {
 struct Listed<'a> {
     #[serde(flatten)]
     connection: &'a Connection,
-    /// Cloud no longer checks the repositories' workflows: always null.
+    /// Always null, a key `--json` readers still expect: Cloud doesn't check workflows.
     workflows: (),
 }
 

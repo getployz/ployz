@@ -1,5 +1,5 @@
-//! The answer of every command, and every part of one, that ran through the Config
-//! Store or a part of Ployz Cloud this release removes.
+//! The refusal for every command, or part of one, that ran through the Config Store or a
+//! removed part of Ployz Cloud.
 
 use clap::ArgMatches;
 use ployz_core::RpcError;
@@ -12,7 +12,7 @@ pub(super) fn feature(what: &str) -> Error {
     unavailable(
         what,
         format!(
-            "{what} isn't available yet. It ran through the Config Store, which this release removes, and a later release brings it back."
+            "{what} isn't available yet. It ran through the Config Store, which Ployz no longer has; a later release brings it back."
         ),
     )
 }
@@ -22,7 +22,7 @@ pub(super) fn through_cloud(what: &str) -> Error {
     unavailable(
         what,
         format!(
-            "{what} isn't available in this release. Ployz Cloud ran it, and this release removes that part of Cloud."
+            "{what} isn't available. Ployz Cloud ran it, and Cloud no longer does."
         ),
     )
 }

@@ -43,8 +43,8 @@
 //!   one call (`writeCall`, with `asks: "every_deploy"`), and Cloud's Config API
 //!   (`handleConfigRequest`) sent Cloud's own yes on `writeDecided`'s second call (`Store`
 //!   commands). The Store weighed the yes inside that write, under the Environment's lock,
-//!   so the editor's write landed before or after it and never inside (`Write`). This
-//!   release removes both; their arms stay until the Servers' own gate replaces them.
+//!   so the editor's write landed before or after it and never inside (`Write`). Neither
+//!   exists any more; their arms stay until the Servers' own gate replaces them.
 //! - A Machine checks the caller's management access, `require_management_access`
 //!   (`ployzd-core/src/machine/local_machine.rs`), in `admit_installation`
 //!   (`ployzd-core/src/machine/local_machine/turns.rs`). `finish_mutation`,

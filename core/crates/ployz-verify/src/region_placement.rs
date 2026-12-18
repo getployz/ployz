@@ -18,7 +18,7 @@
 //!   Deployment's end (a Refusal fails it), and the live Deployment, which skips one that
 //!   applied nothing.
 //!
-//! This release removes the Config Store; those two copies stand for what replaces it.
+//! With the Config Store gone, those two copies stand for what replaces it.
 //!
 //! Out of scope: execution failures, health checks and rollbacks; Bridge endpoint capacity
 //! and host ports (unbounded and none); Global Services; dependencies; a Server that

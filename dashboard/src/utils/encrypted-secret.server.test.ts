@@ -3,8 +3,7 @@ import { decryptSecretValue } from "#/utils/encrypted-secret.server";
 
 const encryptionSecret = "test-encryption-secret";
 
-// Sealed by the Rust Config Store, which a later release removed, with the same secret:
-// what it sealed still opens here.
+// Sealed by the Rust Config Store with the same secret: what it sealed must still open here.
 describe("Config Store sealing vectors", () => {
   const vectors = [
     {
