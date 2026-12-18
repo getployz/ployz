@@ -44,6 +44,18 @@ You'll see `Unsupported platform`, `Ployz requires systemd`, `unsupported Machin
 
 Use an amd64 (x86_64) or arm64 (aarch64) server running a Linux distribution with systemd.
 
+## The server couldn't reach GitHub
+
+You'll see `Couldn't reach GitHub. Run the command again (it resumes)`, or the same with
+`GitHub or ployz.sh`. The install line from the dashboard says
+`Couldn't reach GitHub or ployz.sh. Run the command again`. Ployz retries each download and
+switches to ployz.sh when GitHub is slow or unreachable, so the download didn't get through from
+the server.
+
+Run the same command again. `ployz` picks up the download where it stopped (the install line
+starts over), and a server that already has this release skips it. If it keeps failing, check the
+server's outbound access with `curl -I https://ployz.sh`.
+
 ## The install stops while preparing ZFS
 
 The server can't set up managed volumes as it is. Find your message below for the fix. Either way,

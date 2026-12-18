@@ -20,7 +20,7 @@ mod preflight;
 #[cfg(test)]
 mod setup_tests;
 
-use bootstrap::{Bootstrap, Release};
+use bootstrap::{Bootstrap, Installer, Release};
 pub use preflight::{DockerConsent, Refusal, ShownBlocker};
 
 /// Where the installer puts `ployzd` on a Machine.
@@ -121,11 +121,11 @@ pub enum ProvisionError {
     #[error("bootstrap verification")]
     BootstrapSignature(#[source] ployz_core::ReleaseSignatureError),
     /// A published bootstrap release could not be downloaded.
-    #[error("Could not {stage}.")]
+    #[error("{headline}")]
     BootstrapDownload {
-        stage: &'static str,
+        headline: &'static str,
         #[source]
-        source: reqwest::Error,
+        source: ployz_core::MirrorsUnreachable,
     },
     /// The bootstrap or its local release files could not be copied to the Machine.
     #[error("Could not transfer the bootstrap release to the Machine.")]
@@ -139,7 +139,7 @@ pub enum ProvisionError {
     /// The shared Machine installer exited unsuccessfully.
     #[error("Ployz installer exited with {status}")]
     InstallFailed { status: std::process::ExitStatus },
-    /// The local installer exited unsuccessfully, and this was the last line it wrote.
+    /// The local installer exited unsuccessfully, and this was the last message it wrote, with its indented causes below.
     #[error("{reason}")]
     InstallRefused { reason: String },
     /// The Server's First Key could not be armed with this computer's key.
@@ -985,7 +985,7 @@ fn fetch_command(release: &Release, directory: &str) -> String {
         "cd {directory} || exit 1; \
          command -v curl >/dev/null || {{ echo \"curl isn't installed\"; exit 1; }}; \
          for url in {urls}; do \
-         curl -fsSL --connect-timeout 10 --speed-time 30 --speed-limit 1 -o {archive} \"$url\" && break; \
+         curl -fsSL --retry 3 --connect-timeout 10 --speed-time 30 --speed-limit 1 -o {archive} \"$url\" && break; \
          rm -f {archive}; done; \
          [ -f {archive} ] || {{ echo \"it couldn't download {name}\"; exit 1; }}; \
          echo {sum} | sha256sum -c --status || {{ echo \"{name} didn't match the signed checksum\"; exit 1; }}; \
@@ -1053,7 +1053,7 @@ pub async fn provision_target(
             .install_installed(&host, version, storage, docker)
             .await;
     }
-    let release = Release::verify(&host.architecture).await?;
+    let release = Release::verify_for_remote(&host.architecture).await?;
     remote
         .install_release(&host, &release, version, storage, docker)
         .await
@@ -1143,8 +1143,10 @@ async fn provision_local_with(
     if env::consts::OS != "linux" {
         return Err(ProvisionError::UnsupportedOs);
     }
-    let bootstrap = Release::verify(env::consts::ARCH).await?.download().await?;
-    install_local(&bootstrap, version, preparation).await
+    match Installer::for_this_host(Path::new(INSTALLED_DAEMON)).await? {
+        Installer::Installed(daemon) => run_installer(&daemon, None, version, preparation).await,
+        Installer::Downloaded(bootstrap) => install_local(&bootstrap, version, preparation).await,
+    }
 }
 
 async fn install_local(
@@ -1153,12 +1155,13 @@ async fn install_local(
     preparation: Preparation<'_>,
 ) -> Result<(), ProvisionError> {
     bootstrap.verify_local_version().await?;
-    run_installer(bootstrap.daemon(), version, preparation).await
+    let staged = staged(version).then(|| bootstrap.daemon().with_file_name(""));
+    run_installer(bootstrap.daemon(), staged.as_deref(), version, preparation).await
 }
 
-/// Run `daemon`'s installer, on the release staged beside it when that is the one asked for.
 async fn run_installer(
     daemon: &Path,
+    release_dir: Option<&Path>,
     version: &str,
     preparation: Preparation<'_>,
 ) -> Result<(), ProvisionError> {
@@ -1170,8 +1173,8 @@ async fn run_installer(
     )]
     let progress = crate::ui::child_stderr();
     let mut command = tokio::process::Command::new(daemon);
-    if staged(version) {
-        command.env(ployz_core::RELEASE_DIR_ENV, daemon.with_file_name(""));
+    if let Some(directory) = release_dir {
+        command.env(ployz_core::RELEASE_DIR_ENV, directory);
     }
     let mut child = command
         .args(install_arguments(version, preparation))
@@ -1179,7 +1182,7 @@ async fn run_installer(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(ProvisionError::Install)?;
-    let mut held_reason: Option<String> = None;
+    let mut held: Vec<String> = Vec::new();
     if let Some(stderr) = child.stderr.take() {
         let mut reader = tokio::io::BufReader::new(stderr);
         let mut bytes = Vec::new();
@@ -1190,21 +1193,34 @@ async fn run_installer(
             != 0
         {
             let line = String::from_utf8_lossy(&bytes);
-            if line.trim().is_empty() {
+            let text = line.trim_end();
+            if text.trim().is_empty() {
                 crate::ui::note_inline(&line);
-            } else if let Some(held) = held_reason.replace(line.trim_end().to_owned()) {
-                crate::ui::note_inline(format!("{held}\n"));
+            } else if line.starts_with(char::is_whitespace) && !held.is_empty() {
+                held.push(text.to_owned());
+            } else if line.starts_with(char::is_whitespace) {
+                crate::ui::note_inline(&line);
+            } else {
+                let earlier = std::mem::replace(&mut held, vec![text.to_owned()]);
+                if !earlier.is_empty() {
+                    crate::ui::note_inline(format!("{}\n", earlier.join("\n")));
+                }
             }
             bytes.clear();
         }
     }
-    match (installer_status(child.wait().await), held_reason) {
-        (Err(ProvisionError::InstallFailed { .. }), Some(reason)) => {
+    match installer_status(child.wait().await) {
+        Err(ProvisionError::InstallFailed { .. }) if !held.is_empty() => {
+            let reason = held
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join("\n");
             Err(ProvisionError::InstallRefused { reason })
         }
-        (result, held) => {
-            if let Some(held) = held {
-                crate::ui::note_inline(format!("{held}\n"));
+        result => {
+            if !held.is_empty() {
+                crate::ui::note_inline(format!("{}\n", held.join("\n")));
             }
             result
         }
@@ -1253,12 +1269,27 @@ mod tests {
         super::setup_tests::write_executable(&daemon, b"#!/bin/sh\nprintf '\\377\\n' >&2\nhead -c 131072 /dev/zero >&2\nprintf '\\nStorage refused by this host\\n\\n' >&2\nexit 7\n");
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            run_installer(&daemon, "1.2.3", Preparation::SoftwareOnly),
+            run_installer(&daemon, None, "1.2.3", Preparation::SoftwareOnly),
         )
         .await
         .unwrap();
         assert!(
             matches!(result, Err(ProvisionError::InstallRefused { reason }) if reason == "Storage refused by this host")
+        );
+    }
+
+    #[tokio::test]
+    async fn installer_reason_keeps_the_headline_first_with_its_causes_below() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = dir.path().join("installer");
+        super::setup_tests::write_executable(&daemon, b"#!/bin/sh\necho 'Downloading ployzd' >&2\necho \"Couldn't reach GitHub. Run the command again (it resumes)\" >&2\necho '  cause: download v1.2.3/ployzd from github.com, 4 attempts' >&2\necho '  cause: operation timed out' >&2\nexit 1\n");
+        let result = run_installer(&daemon, None, "1.2.3", Preparation::SoftwareOnly).await;
+        let Err(ProvisionError::InstallRefused { reason }) = result else {
+            panic!("expected a refusal, got {result:?}");
+        };
+        assert_eq!(
+            reason,
+            "Couldn't reach GitHub. Run the command again (it resumes)\ncause: download v1.2.3/ployzd from github.com, 4 attempts\ncause: operation timed out"
         );
     }
 

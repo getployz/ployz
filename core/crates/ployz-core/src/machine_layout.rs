@@ -15,6 +15,7 @@ const FAULT_FILE_NAME: &str = "fault";
 const MACHINE_POOL_FILE_NAME: &str = "ployz-machine-pool";
 const DEVICE_POOL_MARKER_NAME: &str = "ployz-machine-pool.device";
 const CHECKIN_DIR_NAME: &str = "ployz-checkin";
+const RELEASE_CACHE_DIR_NAME: &str = "ployz-releases";
 const FLEET_TOKEN_NAME: &str = "fleet-token";
 const PREPARE_STATE_NAME: &str = "state.json";
 const PREPARE_LOCK_NAME: &str = "lock";
@@ -115,6 +116,13 @@ impl MachineLayout {
     #[must_use]
     pub fn checkin_dir(&self) -> PathBuf {
         self.beside_data_dir(CHECKIN_DIR_NAME)
+    }
+
+    /// Where verified release downloads are kept, so a rerun or a resumed download reuses them.
+    /// Uninstall removes it.
+    #[must_use]
+    pub fn release_cache_dir(&self) -> PathBuf {
+        self.beside_data_dir(RELEASE_CACHE_DIR_NAME)
     }
 
     /// The Fleet Token a waiting host checked in with, which uninstall still removes.

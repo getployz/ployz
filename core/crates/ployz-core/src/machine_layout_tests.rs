@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn production_layout_keeps_the_paths_installed_machines_use() {
     let layout = MachineLayout::production();
-    let table: [(&str, PathBuf, &str); 13] = [
+    let table: [(&str, PathBuf, &str); 14] = [
         ("run directory", layout.run_dir().into(), "/run/ployz"),
         ("data directory", layout.data_dir().into(), "/var/lib/ployz"),
         ("socket", layout.socket(), "/run/ployz/ployz.sock"),
@@ -25,6 +25,11 @@ fn production_layout_keeps_the_paths_installed_machines_use() {
             "check-in directory",
             layout.checkin_dir(),
             "/var/lib/ployz-checkin",
+        ),
+        (
+            "release cache",
+            layout.release_cache_dir(),
+            "/var/lib/ployz-releases",
         ),
         (
             "Fleet Token",

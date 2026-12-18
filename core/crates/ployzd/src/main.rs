@@ -215,7 +215,10 @@ fn main() -> ExitCode {
     let code = match runtime.block_on(run(args)) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("{error}", error = ployz_core::error_chain::inline(&error),);
+            eprintln!("{error}");
+            for cause in ployz_core::error_chain::causes(&error) {
+                eprintln!("  cause: {cause}");
+            }
             daemon_error_exit_code(&error)
         }
     };

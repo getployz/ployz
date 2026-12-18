@@ -6,6 +6,7 @@ use std::{
     io,
     os::unix::fs::PermissionsExt,
     path::Path,
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -18,10 +19,10 @@ use tokio::{process::Command, time::timeout};
 
 use super::{Error, InstallPaths, daemon_archive, run_command};
 use ployz_core::{
-    MachineRelease, MachineUpgradeStage, MachineVersion, RELEASE_SIGNATURE_ASSET,
-    from_release_mirrors,
+    MachineRelease, MachineUpgradeStage, MachineVersion, RELEASE_SIGNATURE_ASSET, ReleaseCache,
+    ReleaseDownloadError, ReleaseDownloads,
     private_fs::{Durability, create_private_file},
-    release_channel_url, release_mirrors, verify_release_checksums,
+    release_channel_url, verify_release_checksums,
 };
 
 fn release_line() -> String {
@@ -69,19 +70,6 @@ impl ReleaseSource {
         })
     }
 
-    async fn release_file(
-        &self,
-        target: &MachineVersion,
-        file: &str,
-        stage: &'static str,
-    ) -> Result<Vec<u8>, Error> {
-        self.release_file_if_present(target, file, stage)
-            .await?
-            .ok_or_else(|| {
-                Error::ReleaseSelection(format!("{stage}: release {target} has no {file}"))
-            })
-    }
-
     async fn release_file_if_present(
         &self,
         target: &MachineVersion,
@@ -90,14 +78,11 @@ impl ReleaseSource {
     ) -> Result<Option<Vec<u8>>, Error> {
         match self {
             Self::Published => {
-                let client = download_client()?;
-                let mirrors = release_mirrors();
-                let mirrors = mirrors.each_ref().map(String::as_str);
-                from_release_mirrors(mirrors, &format!("v{target}/{file}"), |url| {
-                    get_if_present(&client, url)
-                })
-                .await
-                .map_err(|error| download_error(stage, &error))
+                let downloads = shared_downloads()?;
+                downloads
+                    .get(&format!("v{target}/{file}"))
+                    .await
+                    .map_err(|error| mirror_error(stage, error))
             }
             Self::Local(directory) => match fs::read(directory.join(file)) {
                 Ok(bytes) => Ok(Some(bytes)),
@@ -107,6 +92,37 @@ impl ReleaseSource {
                     source,
                 }),
             },
+        }
+    }
+
+    async fn archive(
+        &self,
+        target: &MachineVersion,
+        file: &str,
+        sha256: &str,
+        stage: &'static str,
+    ) -> Result<Vec<u8>, Error> {
+        let path = match self {
+            Self::Published => {
+                let downloads = shared_downloads()?;
+                let path = ReleaseCache::on_host().archive(target, sha256, file);
+                downloads
+                    .archive(&format!("v{target}/{file}"), &path, sha256)
+                    .await
+                    .map_err(|error| mirror_error(stage, error))?;
+                path
+            }
+            Self::Local(directory) => directory.join(file),
+        };
+        match fs::read(&path) {
+            Ok(bytes) => Ok(bytes),
+            Err(source) if source.kind() == io::ErrorKind::NotFound => Err(
+                Error::ReleaseSelection(format!("{stage}: release {target} has no {file}")),
+            ),
+            Err(source) => Err(Error::Io {
+                stage: "read release archive",
+                source,
+            }),
         }
     }
 
@@ -208,6 +224,35 @@ fn download_client() -> Result<reqwest::Client, Error> {
         .map_err(|error| download_error("build download client", &error))
 }
 
+fn shared_downloads() -> Result<&'static ReleaseDownloads, Error> {
+    static DOWNLOADS: OnceLock<ReleaseDownloads> = OnceLock::new();
+    if let Some(downloads) = DOWNLOADS.get() {
+        return Ok(downloads);
+    }
+    let downloads = ReleaseDownloads::published("ployzd-installer", |line| println!("{line}"))
+        .map_err(|error| download_error("build download client", &error))?;
+    Ok(DOWNLOADS.get_or_init(|| downloads))
+}
+
+fn mirror_error(stage: &str, error: ReleaseDownloadError) -> Error {
+    match error {
+        ReleaseDownloadError::Unreachable(unreachable) => Error::Download {
+            headline: unreachable.headline(),
+            source: Box::new(unreachable),
+        },
+        ReleaseDownloadError::NotFound { .. } => Error::ReleaseSelection(format!(
+            "{stage}: {}",
+            ployz_core::error_chain::inline(&error)
+        )),
+        ReleaseDownloadError::Io { .. } | ReleaseDownloadError::Mismatch { .. } => {
+            Error::Verification(format!(
+                "{stage}: {}",
+                ployz_core::error_chain::inline(&error)
+            ))
+        }
+    }
+}
+
 async fn get_if_present(
     client: &reqwest::Client,
     url: String,
@@ -249,7 +294,7 @@ pub(super) async fn install_binaries(
     let archive_path = stage.path().join(archive);
     let checksum = release_checksum(source, target, archive).await?;
     let archive_bytes = source
-        .release_file(target, archive, "download daemon archive")
+        .archive(target, archive, &checksum, "download daemon archive")
         .await?;
     progress(MachineUpgradeStage::Verifying)?;
     verify_checksum(&archive_bytes, archive, &checksum)?;
@@ -295,6 +340,15 @@ async fn release_checksum(
     target: &MachineVersion,
     archive: &str,
 ) -> Result<String, Error> {
+    let cache = ReleaseCache::on_host();
+    if *source == ReleaseSource::Published
+        && let Some(kept) = cache.signed_checksums(target)
+    {
+        match verified_checksum(source, target, archive, &kept.checksums, kept.signature) {
+            Ok(checksum) => return Ok(checksum),
+            Err(_) => cache.forget(target),
+        }
+    }
     // Every published release has checksums.txt, so without one there is no release.
     let checksums = source
         .release_file_if_present(target, "checksums.txt", "download release checksums")
@@ -308,11 +362,30 @@ async fn release_checksum(
         )
         .await?
         .ok_or_else(|| Error::Unsigned(target.clone()))?;
+    let checksum = verified_checksum(source, target, archive, &checksums, signature.clone())?;
+    if *source == ReleaseSource::Published {
+        cache
+            .keep_signed_checksums(target, &checksums, &signature)
+            .map_err(|source| Error::Io {
+                stage: "keep release checksums",
+                source,
+            })?;
+    }
+    Ok(checksum)
+}
+
+fn verified_checksum(
+    source: &ReleaseSource,
+    target: &MachineVersion,
+    archive: &str,
+    checksums: &[u8],
+    signature: Vec<u8>,
+) -> Result<String, Error> {
     let signature = String::from_utf8(signature)
         .map_err(|_| Error::Verification(format!("{RELEASE_SIGNATURE_ASSET} is not UTF-8")))?;
-    verify_release_checksums(&source.public_keys(), &checksums, &signature, target)
+    verify_release_checksums(&source.public_keys(), checksums, &signature, target)
         .map_err(Error::Signature)?;
-    checksum_for(&checksums, archive)
+    checksum_for(checksums, archive)
         .ok_or_else(|| Error::Verification(format!("checksums.txt has no hash for {archive}")))
 }
 
@@ -561,7 +634,7 @@ async fn replace_older_cli(bin_dir: &Path) -> Result<(), Error> {
     let source = ReleaseSource::Published;
     let checksum = release_checksum(&source, &target, archive).await?;
     let bytes = source
-        .release_file(&target, archive, "download CLI archive")
+        .archive(&target, archive, &checksum, "download CLI archive")
         .await?;
     verify_checksum(&bytes, archive, &checksum)?;
     let stage = staging_directory(bin_dir)?;
