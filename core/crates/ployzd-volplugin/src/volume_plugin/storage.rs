@@ -69,7 +69,6 @@ pub(super) fn committed_bytes(dataset: &Dataset, pool: &str) -> u64 {
 /// Pool bytes no managed dataset accounts for. The one place admission adds bounds up.
 pub(super) struct Commitment {
     pub(super) bytes: u64,
-    /// The part of `bytes` this request adds.
     pub(super) requested: u64,
     pub(super) unmanaged_used_bytes: u64,
     /// The part of the unmanaged bytes the Trash's entries hold: admission never grows a

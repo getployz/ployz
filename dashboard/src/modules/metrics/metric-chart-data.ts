@@ -1,7 +1,7 @@
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { stepAt, steps, type TimeWindow } from "#/lib/time-range";
 import type { Sample } from "./metrics-model";
-import { bytesIn, bytesText } from "#/lib/size";
+import { bytesInUnitOf, bytesText } from "#/lib/size";
 
 export function onGrid(samples: readonly Sample[], window: TimeWindow): (number | null)[] {
   const buckets = new Map<number, { sum: number; count: number }>();
@@ -20,7 +20,7 @@ export function onGrid(samples: readonly Sample[], window: TimeWindow): (number 
 export const rateText = (bytesPerSecond: number) => `${bytesText(bytesPerSecond)}/s`;
 
 export const rateIn = (top: number) => {
-  const bytes = bytesIn(top);
+  const bytes = bytesInUnitOf(top);
   return (bytesPerSecond: number) => `${bytes(bytesPerSecond)}/s`;
 };
 

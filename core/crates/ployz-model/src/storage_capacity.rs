@@ -330,8 +330,7 @@ fn shortfall(growth: u64, available: u64, reserve: u64) -> Bytes {
     Bytes(growth.saturating_add(reserve).saturating_sub(available))
 }
 
-/// Where the docs say how to make room in a Pool that can't grow on its own.
-pub const POOL_FULL_DOCS: &str =
+const POOL_FULL_DOCS: &str =
     "https://ployz.dev/docs/troubleshooting/servers#a-servers-storage-pool-is-full";
 
 fn pool_full(required: u64, capacity: u64, committed: u64, requested: u64) -> String {
@@ -358,7 +357,6 @@ fn pool_full(required: u64, capacity: u64, committed: u64, requested: u64) -> St
     )
 }
 
-/// The most size limits `free` Pool bytes hold beside their headroom.
 fn most_committable(free: u64) -> u64 {
     let (mut fits, mut over) = (0u64, free.saturating_add(1));
     while over - fits > 1 {

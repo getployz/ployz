@@ -1,7 +1,3 @@
-//! Byte counts as people read them. Every size a person sees goes through [`Bytes`]: decimal
-//! units, as volume size limits are written, so a disk sold as 400 GB reads as about that.
-//! `--json` and RPC details keep the exact number.
-
 use std::fmt;
 
 const DECIMAL: [(u64, &str); 4] = [
@@ -63,7 +59,6 @@ fn tenths(bytes: u128, unit: u64) -> u128 {
     (bytes * 10 + unit / 2) / unit
 }
 
-/// [`Bytes::exact`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Exact(u64);
 

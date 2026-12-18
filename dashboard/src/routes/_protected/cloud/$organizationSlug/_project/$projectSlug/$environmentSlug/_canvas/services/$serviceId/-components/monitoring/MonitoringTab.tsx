@@ -21,7 +21,7 @@ import { useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { volumeStorageText } from "#/modules/config-store/store-volumes";
 import { useServerList } from "#/modules/machines/use-servers";
 import { cpuIn, cpuText, onGrid, rateIn, rateText } from "#/modules/metrics/metric-chart-data";
-import { bytesIn, bytesText } from "#/lib/size";
+import { bytesInUnitOf, bytesText } from "#/lib/size";
 import { serviceMetrics, type Marker, type ServiceMetrics, type ServiceSeries } from "#/modules/metrics/metrics-model";
 import { serviceMetricsQueryOptions } from "#/modules/metrics/metrics.queries";
 import { causeText, chartWindow, checkState, checkSteps, formatMs, formatSpan, historyBars, incidentRange, incidentSpan, observationText, openIncident, regionLabel, uptimePercent, wrongPathIncident, type CheckState, type HistoryBar } from "#/modules/uptime/uptime";
@@ -290,7 +290,7 @@ type ChartLine = { readonly key: SeriesKey; readonly label: string; readonly col
 
 const RESOURCE_CHARTS = [
   { id: "cpu", title: "CPU", format: cpuText, axisFormat: cpuIn, lines: [{ key: "cpu", label: "CPU", color: "var(--chart-1)" }] },
-  { id: "memory", title: "Memory", format: bytesText, axisFormat: bytesIn, lines: [{ key: "memory", label: "Memory", color: "var(--chart-4)" }] },
+  { id: "memory", title: "Memory", format: bytesText, axisFormat: bytesInUnitOf, lines: [{ key: "memory", label: "Memory", color: "var(--chart-4)" }] },
   { id: "network", title: "Network", format: rateText, axisFormat: rateIn, lines: [{ key: "netIn", label: "In", color: "var(--chart-2)" }, { key: "netOut", label: "Out", color: "var(--chart-1)" }] },
   { id: "disk", title: "Disk", format: rateText, axisFormat: rateIn, lines: [{ key: "diskRead", label: "Read", color: "var(--chart-3)" }, { key: "diskWrite", label: "Write", color: "var(--chart-5)" }] },
 ] as const satisfies readonly { id: string; title: string; format: (value: number) => string; axisFormat?: (top: number) => (value: number) => string; lines: readonly ChartLine[] }[];

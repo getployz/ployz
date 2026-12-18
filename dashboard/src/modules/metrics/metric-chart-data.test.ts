@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cpuIn, cpuText, onGrid, rateIn, rateText } from "./metric-chart-data";
-import { bytesIn, bytesText } from "#/lib/size";
+import { bytesInUnitOf, bytesText } from "#/lib/size";
 
 const MINUTE = 60_000;
 
@@ -31,7 +31,7 @@ describe("formatters", () => {
   });
 
   it("says every tick on an axis in the unit of its top", () => {
-    expect([0, 500e6, 1e9].map(bytesIn(1.15e9))).toEqual(["0 GB", "0.5 GB", "1 GB"]);
+    expect([0, 500e6, 1e9].map(bytesInUnitOf(1.15e9))).toEqual(["0 GB", "0.5 GB", "1 GB"]);
     expect([0, 512e3, 2e6].map(rateIn(2.3e6))).toEqual(["0 MB/s", "0.5 MB/s", "2 MB/s"]);
   });
 
