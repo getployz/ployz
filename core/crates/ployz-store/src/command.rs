@@ -173,8 +173,6 @@ in_environment!(
     RemoveVolume,
 );
 
-/// A `commands!` row's resend declaration: `keyed [IDS] if SAME`, `converges`,
-/// `guarded by FIELD` or `once "why"`, and nothing else.
 macro_rules! resend_declared {
     (keyed [$($id:expr),*] if $($same:ident)::+) => {};
     (converges) => {};
@@ -194,14 +192,7 @@ macro_rules! resend_declared {
 /// Register every command. A row reads:
 /// `/// doc` `Variant(Payload) -> WrittenVariant(Answer) [as *] needs PERMISSION RESEND
 /// agent CLAIM => CALL;`
-/// where `RESEND` is how the Store tells a resend from a new command, one of
-/// `keyed [IDS] if SAME`, `converges`, `guarded by FIELD` or `once "why"`. `keyed` lists
-/// the caller-minted IDs a create replays by (an optional one when the caller may send
-/// none), and `SAME` (see [`crate::replay`]) refuses a replay its first answer no longer
-/// fits. `converges` sets a wanted state a resend sets again. `guarded by FIELD` names the
-/// payload field, an expected revision, version, status or name, the Store checks before
-/// it changes anything, so a resend after the first is refused. `once` says why a resend
-/// may do the work twice. `PERMISSION` is the [`Permission`] the caller must hold,
+/// where `PERMISSION` is the [`Permission`] the caller must hold,
 /// checked before the row replays or runs, `CLAIM` is `[tool, ...]`, the agent tools
 /// that send it by the names a model calls them, or `none "why"`, and `CALL` runs it
 /// with the names bound in the table's header.

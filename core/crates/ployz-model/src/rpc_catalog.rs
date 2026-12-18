@@ -55,7 +55,7 @@
 /// idents (the request enum, the tonic build, the fixtures) ends its row pattern with
 /// `$(, $($more:tt)*)?` and so ignores the columns it does not read; the one consumer
 /// that reads the new column names it. `crate::rpc::ROUTES` is the table of every
-/// name a consumer reads as data (path, command, capability, advertisement, scope),
+/// name a consumer reads as data (path, command, capability, advertisement, scope, resend),
 /// so a reader that needs no type reads that and never matches a row.
 ///
 /// Removing a row removes the RPC with no shim: the daemon stops advertising its

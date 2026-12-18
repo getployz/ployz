@@ -5,9 +5,7 @@
 //! mutations and converging mutations go out again after a failure a resend can fix; a call
 //! made once never does. The engine never mints a key. Each RPC's catalog row declares how
 //! its Machine tells a resend from a new request ([`ployz_core::Resend`]), and a call whose
-//! constructor that declaration doesn't admit ([`Replays`]) does not compile: `read` sends
-//! only a `Read` route, `keyed` only a `Keyed` one, `converging` only a `WantedState` one,
-//! and `once` any route.
+//! constructor that declaration doesn't admit ([`Replays`]) does not compile.
 
 use std::{marker::PhantomData, time::Duration};
 
@@ -97,8 +95,6 @@ impl Deadline {
     const SETUP_READ: Duration = Duration::from_secs(5);
 }
 
-/// The constructors of a call: [`Call::read`], [`Call::keyed`], [`Call::converging`] and
-/// [`Call::once`].
 #[derive(Clone, Copy, Debug)]
 pub struct Call;
 
@@ -130,7 +126,7 @@ impl Call {
         Repeat::new()
     }
 
-    /// A mutation no key protects, sent once.
+    /// A mutation nothing protects, sent once.
     #[must_use]
     pub const fn once() -> Once<'static> {
         Once::new()

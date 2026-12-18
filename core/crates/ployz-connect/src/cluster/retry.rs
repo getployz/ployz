@@ -47,8 +47,6 @@ impl Record {
     }
 }
 
-/// A Machine that answers each call with `answer` by how many times it has been asked, and
-/// whose identity check for a redial always succeeds.
 async fn daemon<F, Fut, A>(answer: F) -> (Client, Record, Server)
 where
     F: Fn(usize) -> Fut + Clone + Send + Sync + 'static,
