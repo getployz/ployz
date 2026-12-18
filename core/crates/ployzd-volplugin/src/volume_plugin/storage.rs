@@ -613,12 +613,9 @@ impl Held<'_> {
         }
     }
 
-    /// Whether a Volume Run has the Volume mid-switch on this Machine. A root switches
-    /// while [`Dataset::switching`], the split [`ployz_decide::volume_root::RootCopy::parse`] takes
-    /// too, so every root it parses as read-only switches. A slot switches only while a
-    /// receive runs into it: its pull mark stays until a later pull settles, and its copy's
-    /// cut mark until a pull or a promote clears it, so a mark alone says nothing about a
-    /// step in progress.
+    /// Whether the Volume is mid-switch on this Machine. A root switches while
+    /// [`Dataset::switching`]; a slot switches only while a receive runs into it, because
+    /// its pull mark stays until a later pull settles.
     pub(super) fn switching(&self) -> bool {
         match self {
             Self::Root(root) => root.switching(),

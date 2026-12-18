@@ -35,7 +35,6 @@ const DRAINING = "A drain is running on this server. Wait for it to finish.";
 const undoesDrain = (organizationId: string, machineId: MachineId, change: ServerPolicyChange) =>
   change.acceptsServices === true ? drainActiveOn(organizationId, machineId) : Effect.succeed(false);
 
-/** Why the change can't apply now: it would undo a Drain. */
 const changeRefusal = Effect.fn("ServerPolicy.changeRefusal")(function* (
   organizationId: string, machineId: MachineId, change: ServerPolicyChange,
 ) {

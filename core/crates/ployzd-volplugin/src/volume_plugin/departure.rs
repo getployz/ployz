@@ -1,6 +1,3 @@
-//! Minimal departure for D3: snapshot each writer root and fence it with an atomic rename
-//! into `<pool>/ployz-fenced/<name>`, and optionally destroy mirror slots.
-
 use std::collections::BTreeSet;
 
 use axum::{Json, extract::State};

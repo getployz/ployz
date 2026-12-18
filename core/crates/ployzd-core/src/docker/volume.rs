@@ -95,14 +95,6 @@ impl Volumes {
         machine_id: &MachineId,
         source: &VolumeSource,
     ) -> Result<(), Error> {
-        self.ensure_source(machine_id, source).await
-    }
-
-    async fn ensure_source(
-        &self,
-        machine_id: &MachineId,
-        source: &VolumeSource,
-    ) -> Result<(), Error> {
         let Some(name) = source.docker_volume_name() else {
             return Ok(());
         };
@@ -561,10 +553,6 @@ impl Volumes {
     /// Returns when Docker rejects the deletion, including when containers
     /// still mount the volume.
     pub async fn remove_volume(&self, name: &DockerVolumeName, force: bool) -> Result<(), Error> {
-        self.remove(name, force).await
-    }
-
-    async fn remove(&self, name: &DockerVolumeName, force: bool) -> Result<(), Error> {
         match self
             .docker
             .client

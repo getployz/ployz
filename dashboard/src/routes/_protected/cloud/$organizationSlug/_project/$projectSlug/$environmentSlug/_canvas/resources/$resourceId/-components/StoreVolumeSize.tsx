@@ -25,7 +25,6 @@ function verdictOf(volume: string, recorded: number, working: number, requested:
   return { kind: "grow", to: requested };
 }
 
-/** A deployed Managed Volume's size: a grow is set on the Server that writes it, then recorded. */
 export function StoreVolumeSize({ organizationSlug, environment, volume, recorded }: {
   organizationSlug: string;
   environment: EnvironmentRef;

@@ -1,6 +1,3 @@
-//! Mirrors, atomic ZFS-rename fencing (`<pool>/ployz/<vol>` -> `<pool>/ployz-fenced/<vol>`),
-//! and atomic ZFS-rename landing (`<pool>/ployz-mirror/<old>/fs` -> `<pool>/ployz/<new>`).
-
 use std::collections::BTreeMap;
 
 use axum::{Json, extract::State};
@@ -712,9 +709,6 @@ impl VolumeStorage {
             .map_err(|error| RpcError::internal(format!("GET {url} answered {body:?}: {error}")))
     }
 
-    /// D3 Land: verify slot origin & point, stamp `ployz:origin = new_origin`, and run
-    /// ONE atomic `zfs rename <pool>/ployz-mirror/<old>/fs <pool>/ployz/<new>`
-    /// (inheriting `mountpoint` and `readonly=off` from `<pool>/ployz`).
     async fn mirror_land(
         &self,
         landing: &ployz_core::mirror::Landing,
@@ -814,8 +808,6 @@ impl VolumeStorage {
             .await?;
         self.ensure_root(&scope.datasets, &layout.root_parent())
             .await?;
-        // Single atomic ZFS rename: inherits mountpoint=/var/lib/ployz-volumes/<into>
-        // and readonly=off from `<pool>/ployz`.
         self.zfs(&["rename", &fs, &root]).await?;
         crate::faults::kill_inside(crate::faults::Point::Verb("Mirror.Landed"));
         self.destroy(&parent, Holds::Nothing).await?;

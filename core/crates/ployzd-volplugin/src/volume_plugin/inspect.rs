@@ -336,7 +336,6 @@ impl VolumeStorage {
         datasets.iter().find(|dataset| dataset.name == fs)
     }
 
-    /// The fenced root `<pool>/ployz-fenced/<name>` a Move left behind.
     pub(super) fn fenced<'datasets>(
         datasets: &'datasets [Dataset],
         pool: &MachinePool,

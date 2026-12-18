@@ -56,8 +56,6 @@ fn name_of(shared: &Shared<'_>, id: MachineId) -> String {
     shared.report.machine_name(&id)
 }
 
-/// Step 1: Catch up mirror pulls while the old copy still serves, until the move's estimate
-/// fits its downtime budget.
 pub(super) async fn catch_up<C: MachineOperations>(
     client: &C,
     progress: &Progress,
@@ -286,7 +284,6 @@ pub(super) async fn replace<C: MachineOperations>(
         return Err(refuse(format!("{service} has no copy left to move from")));
     };
 
-    // A pull while the old copy still serves, so the final pull after the stop is short.
     if let CaughtUp::Mirror { slot, .. } = caught_up
         && let Err(error) = pull(client, hand_over, (to, slot), cancellation).await
     {
@@ -408,9 +405,6 @@ enum Carry {
     AfterFence(ExecutionError),
 }
 
-/// Fence A for B, pull the final point from A's fenced copy, land it on B, then ready B's
-/// Volumes. Every step answers a resend the same, so a retried Deploy goes on from where
-/// an earlier one stopped.
 async fn carry<C: MachineOperations>(
     client: &C,
     (operation, hand_over): (&ReplacementOperation, &HandOver),

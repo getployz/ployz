@@ -1,5 +1,5 @@
-//! The switch lock: one per Machine, held by `Volume.Seed` and `SetVolumeSize` through
-//! each switch, and waited out by every create or start of a Provisioned Volume's holder.
+//! The switch lock: one per Machine, held by `Volume.Seed`, `SetVolumeSize`, `Fence`, and
+//! `Land` through each switch, and waited out by every create or start of a Provisioned Volume's holder.
 //! A create reads each Volume's origin, and no promote or seed may land between that read
 //! and Docker.
 //!
@@ -58,10 +58,9 @@ impl Clone for InSwitch {
     }
 }
 
-/// Proof that a write holds the switch, the exclusive admission turn and the floor lock,
-/// which only [`LocalMachine::finish_key_change`] makes. Every store write that stops
-/// trusting a key or narrows one takes it, so none lands while a switch step or a floor
-/// raise a removed key asked for still runs.
+/// Proof that a write holds the switch and the exclusive admission turn, which only
+/// [`LocalMachine::finish_key_change`] makes. Every store write that stops trusting a key
+/// or narrows one takes it, so none lands while a switch step a removed key asked for still runs.
 ///
 /// Outside this module it exists only behind a borrow that ends before the locks drop:
 /// the key change's work gets `&KeyChangeHeld` and returns a `'static` value, and a record
@@ -119,9 +118,9 @@ impl LocalMachine {
     }
 
     /// Change the keys this Machine trusts alone, as [`Self::finish_mutation`] runs work,
-    /// holding the switch from before the turn, and the floor lock after it, until the
-    /// change is written. A switch step or a floor raise under way ends first, so a removal
-    /// returns only once no step its caller asked for still runs. Once the change is
+    /// holding the switch from before the turn until the change is written. A switch step
+    /// under way ends first, so a removal returns only once no step its caller asked for
+    /// still runs. Once the change is
     /// written, the work a key it left short of Full scope started ends, and the change
     /// returns only once that work has stopped: an exec, a tunnel or a Build closes, and a
     /// Build Grant serves nothing more. Work that doesn't confirm it stopped within

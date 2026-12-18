@@ -1270,7 +1270,7 @@ impl Session {
                         &client,
                         &rows,
                         &volume.name,
-                        (&volume.docker_volume, volume.moved_from.as_ref()),
+                        &volume.docker_volume,
                     )
                     .await,
                 );

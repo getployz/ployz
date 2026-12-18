@@ -528,7 +528,7 @@ pub async fn places(
     client: &crate::connect::Client,
     rows: &ployz_core::RuntimeView,
     volume: &ployz_store::VolumeName,
-    (docker, moved_from): (&DockerVolumeName, Option<&DockerVolumeName>),
+    docker: &DockerVolumeName,
 ) -> Places {
     let seen = copies(client, rows, docker, false).await;
     let mut places = Places {
@@ -585,7 +585,6 @@ pub async fn places(
         ));
     }
     sort(&mut places, volume, &seen, listed.as_deref(), &left);
-    let _ = moved_from;
     places.say_when_ready();
     places
 }

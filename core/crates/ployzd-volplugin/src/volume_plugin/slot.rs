@@ -68,7 +68,6 @@ impl VolumeStorage {
         self.create_root(root).await
     }
 
-    /// `<pool>/ployz-fenced`, the read-only unmountable parent of every fenced root.
     pub(super) async fn ensure_fenced_parent(
         &self,
         datasets: &[Dataset],

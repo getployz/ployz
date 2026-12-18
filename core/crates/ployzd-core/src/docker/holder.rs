@@ -69,7 +69,7 @@ pub(crate) async fn start_inspected(
     ) else {
         return Ok(());
     };
-    let policy = super::create::docker_restart(service.kind, spec, &service.identity.namespace);
+    let policy = super::create::docker_restart(service.kind, spec);
     if me
         .restart_policy()
         .is_some_and(|held| Some(held) != policy.name)

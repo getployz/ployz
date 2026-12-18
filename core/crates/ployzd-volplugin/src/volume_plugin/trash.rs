@@ -787,7 +787,7 @@ impl VolumeStorage {
                 entry.id
             )));
         }
-        let epoch = self.restore_epoch(entry).await?;
+        let epoch = entry.pinned().unwrap_or(1);
         let hours = self.sweep_hours(&layout.trash_parent()).await?;
         let pin = Pin {
             id: entry.id,
@@ -807,10 +807,6 @@ impl VolumeStorage {
             state: TrashRestore::Pinned { epoch },
             replaced: None,
         })
-    }
-
-    async fn restore_epoch(&self, entry: &Entry<'_>) -> std::result::Result<u32, RpcError> {
-        Ok(entry.pinned().unwrap_or(1))
     }
 
     async fn deleted_roots<'datasets>(
@@ -881,7 +877,7 @@ impl VolumeStorage {
             self.set_verified(&entry.dataset.name, "refquota", &requested.to_string())
                 .await?;
         }
-        let epoch = self.restore_epoch(&entry).await.map_err(refused)?;
+        let epoch = entry.pinned().unwrap_or(1);
         let entry = Entry {
             pin: Some(Pin {
                 id: entry.id,
@@ -907,11 +903,11 @@ impl VolumeStorage {
         let name = &entry.name;
         let path = &entry.dataset.name;
         let layout = DatasetLayout::of(pool);
-        let Some(epoch) = entry.pinned() else {
+        if entry.pinned().is_none() {
             return Err(RpcError::conflict(format!(
                 "Trash entry {id} isn't being restored any more."
             )));
-        };
+        }
         if Self::dataset(datasets, pool, name)?.is_some() {
             return Err(RpcError::conflict(format!(
                 "Volume {name} already has a copy on this Server; delete it, then run this again."
@@ -940,7 +936,6 @@ impl VolumeStorage {
         let root = layout.root(name);
         self.zfs(&["rename", path, &root]).await?;
         crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Promoted"));
-        let _ = epoch;
         self.finish_restore(&layout, &root, id).await
     }
 
@@ -991,7 +986,6 @@ impl VolumeStorage {
         id: TrashId,
     ) -> std::result::Result<TrashRestored, RpcError> {
         self.finish_promote(root).await?;
-        let _marks = self.marks(root);
         let Place::Root(name) = layout.place(root) else {
             return Err(PluginError::from(format!("{root} is not a Volume root")).into());
         };

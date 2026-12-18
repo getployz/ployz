@@ -43,8 +43,8 @@ pub struct LocalMachine {
     settled: container::SettledCreations,
     approvals: Arc<ConsumptionLog>,
     pacing: private_access::Pacing,
-    /// The lock `Volume.Seed` and `SetVolumeSize` hold through each switch, and every
-    /// create or start of a Provisioned Volume's holder waits out.
+    /// The lock `Volume.Seed`, `SetVolumeSize`, `Fence`, and `Land` hold through each switch,
+    /// and every create or start of a Provisioned Volume's holder waits out.
     switch: Arc<tokio::sync::Mutex<()>>,
     /// This handle runs inside a switch whose guard its caller holds, so it takes no
     /// switch lock of its own. A clone never carries it.

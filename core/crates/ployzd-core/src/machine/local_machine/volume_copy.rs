@@ -1,6 +1,3 @@
-//! Volume.Seed, SeedCopy, SetVolumeSize, and Trash routes, under the switch lock.
-//! SetVolumeCopy and its transition table/generation floors are deleted in D3.
-
 use ployz_core::{
     DockerVolumeName, SeedCopyRequest, SeedVolumeRequest, SetVolumeSizeReply, SetVolumeSizeRequest,
     VolumeCopyView,
@@ -43,11 +40,6 @@ impl LocalMachine {
         }
     }
 
-    /// Volume.Seed, under the switch lock.
-    ///
-    /// # Errors
-    ///
-    /// Returns the plugin's error or an access refusal.
     pub async fn seed_volume(&self, request: &SeedVolumeRequest) -> Result<VolumeCopyView, Error> {
         self.admit_preview_arrival(&request.into).await?;
         let switch = self.lock_switch().await?;
@@ -164,11 +156,6 @@ impl LocalMachine {
             .await
     }
 
-    /// SetVolumeSize, under the switch lock.
-    ///
-    /// # Errors
-    ///
-    /// Returns the plugin's error.
     pub async fn set_volume_size(
         &self,
         request: &SetVolumeSizeRequest,

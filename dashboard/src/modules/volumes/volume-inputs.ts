@@ -15,7 +15,6 @@ export const VolumeInput = Schema.Struct({ ...EnvironmentInput.fields, volumeId:
 export const OnServer = Schema.Struct({ ...VolumeInput.fields, server: ServerName });
 export const AddMirrorInput = Schema.Struct({ ...VolumeInput.fields, to: ServerName });
 
-/** The drawer's confirmed size: set on the Server that writes the Volume, then recorded in the Store. */
 export const ResizeVolumeInput = Schema.Struct({ ...VolumeInput.fields, maximumBytes: MaximumBytes });
 
 export const RunRestoreInput = Schema.Struct({

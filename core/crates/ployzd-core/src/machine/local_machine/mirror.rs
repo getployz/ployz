@@ -104,11 +104,6 @@ impl LocalMachine {
         Ok(())
     }
 
-    /// Mirror operations plus D3's single-op ZFS-rename `Fence` and `Land`.
-    ///
-    /// # Errors
-    ///
-    /// Returns refusal or storage/docker errors.
     pub async fn mirror_volume(
         &self,
         request: MirrorVolumeRequest,
@@ -231,9 +226,6 @@ impl LocalMachine {
         }
     }
 
-    /// Fences `name` for the Move to `to`, once no running Container mounts it: the plugin
-    /// stamps `ployz:fenced-for` and renames `<pool>/ployz/<name>` into
-    /// `<pool>/ployz-fenced/<name>` in one ZFS op.
     async fn fence_volume(&self, name: DockerVolumeName, to: MachineId) -> Result<(), Error> {
         let switch = self.lock_switch().await?;
         if let Some(container) = switch
@@ -255,10 +247,6 @@ impl LocalMachine {
             .await
     }
 
-    /// D3 Land on destination B: locally verify signed `EnsureContainerRequest`
-    /// (`admit_spec` + `new_birth.continues(&slot_origin)` against the Mirror dataset's
-    /// `ployz:origin`), then stamp `ployz:origin = origin` and run ONE atomic ZFS rename
-    /// `<pool>/ployz-mirror/<source>/fs` -> `<pool>/ployz/<into>`.
     async fn land_mirror(
         &self,
         source: DockerVolumeName,
@@ -307,8 +295,6 @@ impl LocalMachine {
             )));
         }
 
-        // Check whether `into` is already landed (idempotent retry) or read `slot_origin`
-        // from the Mirror dataset's `ployz:origin` and verify `new_birth.continues(&slot_origin)`.
         let into_view: VolumeCopyView = switch
             .plugin
             .call(
@@ -379,7 +365,6 @@ impl LocalMachine {
             .await
     }
 
-    /// Take a manual or pre-deploy snapshot of `request.name`.
     pub async fn snapshot_volume(
         &self,
         request: ployz_core::mirror::SnapshotVolumeRequest,

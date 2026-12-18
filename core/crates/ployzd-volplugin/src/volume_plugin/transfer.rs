@@ -270,14 +270,6 @@ impl Receives {
         }
     }
 
-    pub(super) fn seed_failure(
-        &self,
-        name: &VolumeName,
-        target: Option<&SnapshotName>,
-    ) -> Result<Option<String>, Busy> {
-        self.take_failure(name, target)
-    }
-
     /// Drops `name`'s receive once it has finished. One whose task or dropped child is
     /// alive stays, so the departure still waits for it and its ending is not lost.
     pub(super) fn forget(&self, name: &VolumeName) {

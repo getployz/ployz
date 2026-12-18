@@ -1,9 +1,3 @@
-//! The minimal `ployz:*` ZFS user properties a Volume's datasets carry in D3.
-//!
-//! No writer-fence state machine marks live here: fencing is an atomic `zfs rename`
-//! between `<pool>/ployz/` (`readonly=off`) and `<pool>/ployz-fenced/` (`readonly=on`,
-//! `mountpoint=none`).
-
 use std::fmt;
 
 use ployz_core::SnapshotName;
@@ -31,7 +25,6 @@ pub(super) enum Mark {
     BackupRestore,
     /// On a landed or restored root until Docker's Create registers it with matching origin.
     Restored,
-    /// Trash metadata marks.
     TrashName,
     TrashPlace,
     TrashWas,
@@ -45,7 +38,6 @@ pub(super) enum Mark {
     /// On a root about to be fenced, and so on its fenced copy: the one Server a Move
     /// fenced it for. A fence for any other Server is refused.
     FencedFor,
-    /// Mirror metadata marks.
     MirrorRequest,
     MirrorHome,
     MirrorLag,

@@ -50,10 +50,6 @@ pub const BACKUP_SINCE_ROUTE: &str = "Ployz.Backup.Since";
 pub const BACKUP_KEEP_ROUTE: &str = "Ployz.Backup.Keep";
 pub const BACKUP_RECEIVE_ROUTE: &str = "Ployz.Backup.Receive";
 pub const BACKUP_RECEIVE_HEADER: &str = "x-ployz-backup-receive";
-
-/// Atomically fence `<pool>/ployz/<name>` for one destination Server by stamping
-/// `ployz:fenced-for` and renaming it to `<pool>/ployz-fenced/<name>` (`readonly=on`,
-/// `mountpoint=none`).
 pub const VOLUME_FENCE_ROUTE: &str = "Ployz.Volume.Fence";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

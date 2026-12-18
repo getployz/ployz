@@ -53,7 +53,6 @@ pub(in crate::handlers) fn remove_command(command: Command) -> Command {
         .arg(crate::cli::yes("Delete without asking"))
 }
 
-/// `ployz volume mirror VOLUME --to SERVER`.
 pub(in crate::handlers) fn add_verb(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -63,7 +62,6 @@ pub(in crate::handlers) fn add_verb(
     add(root, out, &to)
 }
 
-/// `ployz volume mirror rm VOLUME-SERVER`.
 pub(in crate::handlers) fn remove_verb(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -312,7 +310,7 @@ pub(in crate::handlers) fn list(
     let places = crate::handlers::runtime()?.block_on(async {
         let client = crate::handlers::route::connect(matches, context(matches)).await?;
         let rows = client.runtime_rows().await?;
-        Ok::<_, Error>(places(&client, &rows, &volume, (&docker, None)).await)
+        Ok::<_, Error>(places(&client, &rows, &volume, &docker).await)
     })?;
     let mut table = Table::new(
         ["MIRROR", "SERVER", "STATE", "SIZE"],
@@ -429,7 +427,7 @@ pub(in crate::handlers) fn placed(
             .map_err(|error| error.to_string())?;
         let mut all = Vec::new();
         for (volume, docker) in volumes {
-            all.push(places(&client, &rows, volume, (docker, None)).await);
+            all.push(places(&client, &rows, volume, docker).await);
         }
         Ok(all)
     })

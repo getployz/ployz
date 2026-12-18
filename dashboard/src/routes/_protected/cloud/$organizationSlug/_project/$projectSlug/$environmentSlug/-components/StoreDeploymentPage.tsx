@@ -145,7 +145,6 @@ function RunHeader({ deployment, graph, search, onCancel }: {
   );
 }
 
-/** Redeploy ships what the Deployment froze. */
 export function RedeployAction({ pending, onRedeploy }: { pending: boolean; onRedeploy: () => void }) {
   return (
     <>

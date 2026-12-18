@@ -66,7 +66,7 @@ enum SeedProgress {
     Landed,
     /// No root, and the registry's receive of `into` is alive, or a child it dropped is,
     /// whatever its target and whether or not a slot of `into` exists:
-    /// [`super::transfer::Receives::seed_failure`] answers [`Busy`] before it compares
+    /// [`super::transfer::Receives::take_failure`] answers [`Busy`] before it compares
     /// targets.
     Copying,
     /// No root, and the registry's receive of `into` ended failed, with no child it dropped
@@ -501,7 +501,7 @@ impl VolumeStorage {
     }
 
     /// The one read of [`SeedProgress`], under the mutation `_held`, for a Seed of the seed
-    /// run `run`. Its only registry read is [`super::transfer::Receives::seed_failure`],
+    /// run `run`. Its only registry read is [`super::transfer::Receives::take_failure`],
     /// which answers and records `run`, or for a later run than the failure was answered
     /// to clears, in one step: a receive task ends outside the mutation, so two reads could
     /// each see a different side of that end. Under `copy`, a root of `into` the seed goes
@@ -572,7 +572,7 @@ impl VolumeStorage {
         } else {
             None
         };
-        match self.receives.seed_failure(into, pulling.as_ref()) {
+        match self.receives.take_failure(into, pulling.as_ref()) {
             Err(Busy) if bound => return Ok(SeedProgress::Copying),
             Ok(Some(failure)) if bound => return Ok(SeedProgress::Failed(failure)),
             Err(Busy) | Ok(Some(_)) => return Ok(SeedProgress::Taken),

@@ -33,13 +33,10 @@ const connected = Effect.fn("Volumes.session")(function* (organizationId: string
 });
 
 const withSession = <A, R>(organizationId: string, work: (session: PloyzSession) => Effect.Effect<A, PloyzSdkError, R>) =>
-  Effect.gen(function* () {
-    const session = yield* connected(organizationId);
-    if (session === null) return yield* refuse(SERVERS_UNANSWERED_MESSAGE);
-    return yield* work(session).pipe(Effect.mapError((error) => refuse(refusalWords(error))));
-  }).pipe(Effect.scoped);
+  withSessionOrFail(organizationId, (session) =>
+    work(session).pipe(Effect.mapError((error) => refuse(refusalWords(error)))),
+  );
 
-/** `withSession`, for work that already turned its own failures into refusals. */
 const withSessionOrFail = <A, R>(organizationId: string, work: (session: PloyzSession) => Effect.Effect<A, Validation, R>) =>
   Effect.gen(function* () {
     const session = yield* connected(organizationId);

@@ -360,7 +360,6 @@ fn resize(
     .map_err(Into::into)
 }
 
-/// One `SetVolumeSize` to the Server that writes the Volume `view` names.
 fn set_size(
     root: &ArgMatches,
     store: &store::Store<'_>,

@@ -1018,11 +1018,10 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const lastDeployedAt = deployments === undefined ? undefined
     : Math.max(-Infinity, ...[deployments.latest, ...deployments.in_flight].flatMap((deployment) => deployment ? [deployment.admitted_at] : []));
   const discardNode = (group: ChangeGroup) => actions.discard(group.discardPath, group.discardTarget);
-  const stagedCount = draftCount;
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
-  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, stagedCount > 0 || undeployedSave !== null);
+  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, draftCount > 0 || undeployedSave !== null);
   const deploy = actions.deploy;
   if (onboarding) {
     const deployable = changes(groups) > 0 || undeployedSave !== null;
@@ -1050,7 +1049,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
       <BottomBar
         groups={groups}
         totalChanges={changes(groups)}
-        stagedChanges={stagedCount}
+        stagedChanges={draftCount}
         waits={waits}
         undeployedSave={undeployedSave}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}

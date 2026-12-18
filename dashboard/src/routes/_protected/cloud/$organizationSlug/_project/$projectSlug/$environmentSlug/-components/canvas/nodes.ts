@@ -469,21 +469,20 @@ export function storeNodeForSelection(
   store: CanvasStore,
   id: string,
 ): { resourceType: CanvasResourceType; resourceId: string } | null {
-  const targetId = id;
   for (const item of store.services) {
     if (
-      item.service.id === targetId
-      || item.trays.some((tray) => tray.volume.id === targetId)
-      || item.configTrays.some((tray) => tray.config.id === targetId)
+      item.service.id === id
+      || item.trays.some((tray) => tray.volume.id === id)
+      || item.configTrays.some((tray) => tray.config.id === id)
     ) {
       return { resourceType: "service", resourceId: item.service.id };
     }
   }
-  if (store.unmountedVolumes.some((volume) => volume.id === targetId)) {
-    return { resourceType: "volume", resourceId: targetId };
+  if (store.unmountedVolumes.some((volume) => volume.id === id)) {
+    return { resourceType: "volume", resourceId: id };
   }
-  if (store.unmountedConfigs.some((config) => config.id === targetId)) {
-    return { resourceType: "config", resourceId: targetId };
+  if (store.unmountedConfigs.some((config) => config.id === id)) {
+    return { resourceType: "config", resourceId: id };
   }
   return null;
 }

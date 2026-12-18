@@ -142,9 +142,7 @@ enum Phase {
     reason = "each switch is one independent way around the fence"
 )]
 struct Unsafe {
-    /// The Move lands without fencing A, as a Move before the fence did.
     lands_without_fence: bool,
-    /// A's fence answers any Move, as D3's fence did before it named a destination.
     fence_names_no_destination: bool,
     /// An operator `zfs rename`s B's Mirror into a root and starts it while A is off and
     /// still its root.
@@ -290,7 +288,6 @@ enum Action {
     Write(Server),
     /// The Mirror loop pulls into `server`'s Mirror from A.
     MirrorPull(Server),
-    /// The Move stops A's Container.
     StopA(Move),
     /// `Fence { to }` reaches A: refused, answered from the fence already made, or stamped.
     Fence(Move),
@@ -304,17 +301,12 @@ enum Action {
     Abandon(Move),
     /// The final pull from A's fenced copy into the destination's Mirror.
     FinalPull(Move),
-    /// The Move lands its Mirror on the destination.
     Land(Move),
-    /// The Move starts the destination's Container.
     StartDestination(Move),
-    /// The Deploy's process dies.
     Die(Move),
-    /// The operator runs the Deploy again.
     Retry(Move),
     /// Another deploy starts A's Container, as a restart does.
     OtherStartsA,
-    /// Another deploy stops A's Container.
     OtherStopsA,
     PowerCut(Server),
     Boot(Server),
