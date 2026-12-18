@@ -1042,7 +1042,7 @@ pub enum SharedHome {
 
 fn volume_outside_region(volume: &str, region: &Region, at: &Region) -> String {
     format!(
-        "its Volume {volume} is in {at}. Move it with ployz volume move {volume} --to <a server in {region}>, or run it in {at}"
+        "its Volume {volume} is in {at}. Move it with ployz volume mirror {volume} --to <a server in {region}>, then ployz service move to that server, or run it in {at}"
     )
 }
 
@@ -1280,7 +1280,7 @@ pub enum PlanError {
         replicas: Option<std::num::NonZeroU32>,
     },
     #[error(
-        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Move it with ployz volume move {volume} --to <a server the row matches>, or set the row to match {machine}"
+        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Move it with ployz volume mirror {volume} --to <a server the row matches>, then ployz service move to that server, or set the row to match {machine}"
     )]
     VolumeOutsideRows {
         volume: String,

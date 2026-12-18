@@ -2,20 +2,17 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use ployz_core::{
-    BirthNonce, DeviceKey, DockerVolumeName, Hint, MachineId, MachineName, MirrorVolumeRequest,
-    Namespace, RpcErrorCode, SealingPublicKey, SlotId, Snapshot, SnapshotGuid, VolumeCopy,
-    authority::{
-        MirrorEnd, MirrorStopFacts, Signer, SkippedHolder, Timestamp, TrustedKeys, mirror_stop,
-    },
-    baton::{ServiceBirth, VolumeMirror},
+    DeviceKey, DockerVolumeName, Hint, MachineId, MachineName, MirrorVolumeRequest, Namespace,
+    RpcErrorCode, SealingPublicKey, SlotId, Snapshot, SnapshotGuid, VolumeCopy,
+    authority::{MirrorEnd, MirrorStopFacts, Signer, Timestamp, TrustedKeys, mirror_stop},
+    mirror::VolumeMirror,
 };
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario};
 
 use super::super::restore::Seen;
-use super::{Kind, Places, add_on, hands_to, pull_now, remove_signed, sort, state_at};
+use super::{Kind, MirrorName, Places, add_on, pull_now, remove_signed, sort, state_at};
 use crate::connect::{SystemConnector, connect_selected_with};
 use crate::context::{Connection, ConnectionSource, SelectedConnections};
-use crate::failover::FailoverChoice;
 use crate::ui::Tone;
 
 fn pulled_at(created_unix_seconds: i64, failure: Option<&str>) -> VolumeMirror {
@@ -53,38 +50,6 @@ fn a_mirror_whose_newest_point_is_older_than_three_pulls_reads_lagging() {
 }
 
 #[test]
-fn a_root_this_server_handed_on_names_the_server_it_went_to() {
-    use ployz_core::{
-        DeploymentLogId, VolumeOrigin,
-        baton::{MachineIds, Mount, Number, Passed, Record},
-    };
-    let me = MachineId::parse("a".repeat(32)).unwrap();
-    let to = MachineId::parse("b".repeat(32)).unwrap();
-    let mine = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
-    let theirs = VolumeOrigin::parse(&"d".repeat(64)).unwrap();
-    let passed = |successor| {
-        Record::<MachineIds>::Passed(Passed {
-            never_started: false,
-            number: Number(3),
-            branch: None,
-            run: DeploymentLogId::parse("r3").unwrap(),
-            successor,
-            volumes: vec![Mount {
-                volume: theirs,
-                point: Some(SnapshotGuid::new(9)),
-            }],
-            skipped: Vec::new(),
-            gave: vec![mine],
-            service: None,
-            signed: true,
-        })
-    };
-    assert_eq!(hands_to(&passed(Some(to)), mine, me), Some(to));
-    assert_eq!(hands_to(&passed(Some(to)), theirs, me), None);
-    assert_eq!(hands_to(&passed(None), mine, me), None);
-}
-
-#[test]
 fn a_slot_is_listed_as_a_mirror_only_when_a_move_could_land_on_it() {
     let volume = ployz_store::VolumeName::parse("data").unwrap();
     let mirror = pulled_at(1_800_000_000, None);
@@ -97,10 +62,8 @@ fn a_slot_is_listed_as_a_mirror_only_when_a_move_could_land_on_it() {
             newest: None,
             resume_token: None,
             pull: None,
-            role: None,
             pull_state: None,
             origin: None,
-            written_here: false,
         })),
         read: None,
         pinned: None,
@@ -145,159 +108,6 @@ fn a_slot_is_listed_as_a_mirror_only_when_a_move_could_land_on_it() {
             .collect();
         assert_eq!(placed, mirrors, "{listed:?}");
         assert_eq!(kept, not_in_use, "{listed:?}");
-    }
-}
-
-#[test]
-fn a_mirror_reads_live_only_while_failover_would_take_over_from_it() {
-    let volume = ployz_store::VolumeName::parse("data").unwrap();
-    let now = Utc::now().timestamp();
-    let mirror = pulled_at(now - 2 * 60, None);
-    let held = Seen {
-        id: mirror.to,
-        name: "web-2".to_owned(),
-        copy: Ok(Some(VolumeCopy::Slot {
-            slot: mirror.slot,
-            readonly: true,
-            newest: mirror.newest.clone(),
-            resume_token: None,
-            pull: None,
-            role: None,
-            pull_state: None,
-            origin: None,
-            written_here: false,
-        })),
-        read: None,
-        pinned: None,
-    };
-    let offer = |slot: SlotId, blocked: Option<&str>| FailoverChoice {
-        server: mirror.to,
-        server_name: "web-2".to_owned(),
-        volume: DockerVolumeName::parse("app_data").unwrap(),
-        slot,
-        point: SnapshotGuid::new(1),
-        taken_at: Timestamp::from_millis(1).unwrap(),
-        birth: ServiceBirth {
-            namespace: Namespace::parse("app").unwrap(),
-            made_at: Timestamp::from_millis(1).unwrap(),
-            nonce: BirthNonce::from_bytes([4; 16]),
-        },
-        skipped: SkippedHolder {
-            machine: MachineId::parse("a".repeat(32)).unwrap(),
-            number: 7,
-        },
-        before: Vec::new(),
-        blocked: blocked.map(str::to_owned),
-    };
-    let tracked = [mirror.clone()];
-    for (offered, shown) in [
-        (
-            vec![offer(mirror.slot, None)],
-            ("Live · 2 min old", Kind::Live),
-        ),
-        (vec![], ("Not ready to take over", Kind::NotReady)),
-        (
-            vec![offer(SlotId::new(8), None)],
-            ("Not ready to take over", Kind::NotReady),
-        ),
-        (
-            vec![offer(mirror.slot, Some("an earlier start went past web-2"))],
-            ("Not ready to take over", Kind::NotReady),
-        ),
-    ] {
-        for listed in [Some(&tracked[..]), None] {
-            let mut places = Places {
-                server: Some("web-1".to_owned()),
-                machine: None,
-                in_use: None,
-                usage: None,
-                warning: None,
-                mirrors: Vec::new(),
-                not_in_use: Vec::new(),
-                silent: Vec::new(),
-                handed_to: None,
-            };
-            sort(
-                &mut places,
-                &volume,
-                std::slice::from_ref(&held),
-                listed,
-                &[],
-            );
-            places.demote_unoffered(&offered);
-            let placed: Vec<(&str, Kind)> = places
-                .mirrors
-                .iter()
-                .map(|placed| (placed.state.as_str(), placed.kind))
-                .collect();
-            assert_eq!(placed, [shown], "{offered:?} {listed:?}");
-            assert_eq!(places.protection().0, shown.0, "{offered:?} {listed:?}");
-        }
-    }
-}
-
-#[test]
-fn the_pull_hint_parses_for_a_volume_named_like_a_mirror_subcommand() {
-    let mirror = pulled_at(Utc::now().timestamp() - 2 * 60, None);
-    let held = Seen {
-        id: mirror.to,
-        name: "web-2".to_owned(),
-        copy: Ok(None),
-        read: None,
-        pinned: None,
-    };
-    let root = crate::cli::command()
-        .try_get_matches_from([
-            "ployz", "volume", "mirror", "ls", "data", "--env", "staging",
-        ])
-        .unwrap();
-    for name in ["data", "ls", "rm"] {
-        let volume = ployz_store::VolumeName::parse(name).unwrap();
-        let mut places = Places {
-            server: Some("web-1".to_owned()),
-            machine: None,
-            in_use: Some("postgres".to_owned()),
-            usage: None,
-            warning: None,
-            mirrors: Vec::new(),
-            not_in_use: Vec::new(),
-            silent: Vec::new(),
-            handed_to: None,
-        };
-        sort(
-            &mut places,
-            &volume,
-            std::slice::from_ref(&held),
-            Some(std::slice::from_ref(&mirror)),
-            &[],
-        );
-        places.demote_unoffered(&[]);
-        let hints = pull_now(&places, &root, &volume);
-        let [Hint::Next(line)] = hints.as_slice() else {
-            panic!("{name}: one hint");
-        };
-        let parsed = crate::cli::command()
-            .try_get_matches_from(shell_words::split(line).unwrap())
-            .unwrap_or_else(|error| panic!("{line}: {error}"));
-        let (_, volumes) = parsed.subcommand().unwrap();
-        let (sub, leaf) = volumes.subcommand().unwrap();
-        assert_eq!(sub, "mirror", "{line}");
-        assert!(leaf.subcommand().is_none(), "{line}");
-        assert_eq!(
-            leaf.get_one::<String>("volume").map(String::as_str),
-            Some(name),
-            "{line}"
-        );
-        assert_eq!(
-            leaf.get_one::<String>("to").map(String::as_str),
-            Some("web-2"),
-            "{line}"
-        );
-        assert_eq!(
-            leaf.get_one::<String>("env").map(String::as_str),
-            Some("staging"),
-            "{line}"
-        );
     }
 }
 
@@ -499,4 +309,52 @@ async fn a_mirror_rm_with_no_writer_left_stops_the_copy_only_with_the_volume_typ
     .unwrap();
     assert_eq!(released, None);
     assert_eq!(asked(), ["web-2"]);
+}
+
+#[test]
+fn a_mirror_name_splits_at_the_one_volume_it_starts_with() {
+    let names = |names: &[&str]| -> Vec<ployz_store::VolumeName> {
+        names
+            .iter()
+            .map(|name| ployz_store::VolumeName::parse(*name).unwrap())
+            .collect()
+    };
+    let mirror = MirrorName::resolve(&names(&["data", "logs"]), "data-web-2").unwrap();
+    assert_eq!(
+        (mirror.volume.as_str(), mirror.slot.as_str()),
+        ("data", "web-2")
+    );
+    assert_eq!(mirror.to_string(), "data-web-2");
+    let mirror = MirrorName::resolve(&names(&["my-data", "logs"]), "my-data-fsn-2").unwrap();
+    assert_eq!(
+        (mirror.volume.as_str(), mirror.slot.as_str()),
+        ("my-data", "fsn-2")
+    );
+    assert_eq!(mirror.to_string(), "my-data-fsn-2");
+
+    let error = MirrorName::resolve(&names(&["data", "data-web"]), "data-web-2").unwrap_err();
+    assert_eq!(error.report().code, RpcErrorCode::Ambiguous);
+    assert_eq!(
+        error.report().message,
+        "Mirror data-web-2 could belong to more than one Volume here; name it as VOLUME --on SERVER."
+    );
+    let error = MirrorName::resolve(&names(&["logs"]), "data-web-2").unwrap_err();
+    assert_eq!(error.report().code, RpcErrorCode::NotFound);
+    assert_eq!(
+        error.report().message,
+        "No Volume here has Mirror data-web-2; a Mirror is named VOLUME-SERVER, like data-web-2."
+    );
+    assert_eq!(error.hints(), [Hint::valid(["logs"])]);
+    let error = MirrorName::resolve(&names(&["data"]), "data").unwrap_err();
+    assert_eq!(error.report().code, RpcErrorCode::NotFound);
+
+    let mirror =
+        MirrorName::named(&names(&["data", "data-3"]), "data-3", Some("machine-1")).unwrap();
+    assert_eq!(
+        (mirror.volume.as_str(), mirror.slot.as_str()),
+        ("data-3", "machine-1")
+    );
+    let error =
+        MirrorName::named(&names(&["data", "data-3"]), "data-4", Some("machine-1")).unwrap_err();
+    assert_eq!(error.report().code, RpcErrorCode::NotFound);
 }

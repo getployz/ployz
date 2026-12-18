@@ -11,7 +11,7 @@ use ployz_core::{
 use serde_json::json;
 
 use super::snapshot::{context, located};
-use crate::cli::{Rerun, positional};
+use crate::cli::{Rerun, positional, switch, value};
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
 use crate::ui::{Cell, Table};
@@ -23,6 +23,127 @@ pub(crate) use crate::volume::mirror::{add_on, sort, state_at};
 
 const WAIT_POLL: Duration = Duration::from_secs(5);
 const WAIT_PATIENCE: Duration = Duration::from_secs(24 * 3600);
+
+pub(in crate::handlers) fn add_command(command: Command) -> Command {
+    store::scoped(command
+            .about("Copy a Volume read-only onto another Server; `mirror ls` lists them, `mirror rm` deletes one")
+            .args_conflicts_with_subcommands(true)
+            .subcommand_negates_reqs(true),
+    )
+    .arg(positional("volume", true).help("Volume name"))
+    .arg(
+        value("to", None)
+            .value_name("SERVER")
+            .required(true)
+            .help("The Server that gets the Mirror; it shows as VOLUME-SERVER"),
+    )
+    .arg(switch("wait", None).help("Wait until the Mirror holds its first copy"))
+}
+
+pub(in crate::handlers) fn remove_command(command: Command) -> Command {
+    store::scoped(command.about("Delete a Volume's Mirror"))
+        .arg(positional("mirror", true).value_name("VOLUME-SERVER").help(
+            "The Mirror, named by its Volume and Server, like data-web-2; or the Volume, with --on",
+        ))
+        .arg(
+            value("on", None)
+                .value_name("SERVER")
+                .help("The Server that holds the Mirror"),
+        )
+        .arg(crate::cli::yes("Delete without asking"))
+}
+
+/// `ployz volume mirror VOLUME --to SERVER`.
+pub(in crate::handlers) fn add_verb(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let to = MachineName::parse(crate::handlers::required(leaf_matches(root), "to")?)
+        .map_err(|_| Error::usage("Expected a Server name, as `ployz server ls` shows it"))?;
+    add(root, out, &to)
+}
+
+/// `ployz volume mirror rm VOLUME-SERVER`.
+pub(in crate::handlers) fn remove_verb(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let mirror = crate::handlers::required(matches, "mirror")?;
+    let listed = store::store(root)?.read(&ployz_store::VolumesQuery {
+        environment: store::environment(matches)?,
+    })?;
+    let names: Vec<ployz_store::VolumeName> = listed
+        .volumes
+        .iter()
+        .map(|listing| listing.volume.name.clone())
+        .collect();
+    let MirrorName { volume, slot } = MirrorName::named(
+        &names,
+        &mirror,
+        matches.get_one::<String>("on").map(String::as_str),
+    )?;
+    remove(root, out, &volume, &slot)
+}
+
+/// A Mirror as `volume mirror rm` names it: its Volume and the Server that holds it, `VOLUME-SERVER`.
+#[derive(Debug, PartialEq)]
+pub(crate) struct MirrorName {
+    pub(crate) volume: ployz_store::VolumeName,
+    pub(crate) slot: MachineName,
+}
+
+impl MirrorName {
+    pub(crate) fn named(
+        volumes: &[ployz_store::VolumeName],
+        mirror: &str,
+        on: Option<&str>,
+    ) -> Result<Self, Error> {
+        let Some(server) = on else {
+            return Self::resolve(volumes, mirror);
+        };
+        let volume = volumes
+            .iter()
+            .find(|volume| volume.as_str() == mirror)
+            .ok_or_else(|| {
+                Error::not_found(format!("No Volume {mirror} is here."))
+                    .hint(Hint::valid(volumes.iter().map(ToString::to_string)))
+            })?;
+        let slot = MachineName::parse(server)
+            .map_err(|_| Error::usage(format!("{server} isn't a Server name.")))?;
+        Ok(Self {
+            volume: volume.clone(),
+            slot,
+        })
+    }
+
+    /// Split `text` at the one Volume of `volumes` it starts with.
+    pub(crate) fn resolve(volumes: &[ployz_store::VolumeName], text: &str) -> Result<Self, Error> {
+        let mut found = volumes.iter().filter_map(|volume| {
+            let server = text.strip_prefix(volume.as_str())?.strip_prefix('-')?;
+            Some(Self {
+                volume: volume.clone(),
+                slot: MachineName::parse(server).ok()?,
+            })
+        });
+        match (found.next(), found.next()) {
+            (Some(only), None) => Ok(only),
+            (Some(_), Some(_)) => Err(Error::ambiguous(format!(
+                "Mirror {text} could belong to more than one Volume here; name it as VOLUME --on SERVER."
+            ))),
+            (None, _) => Err(Error::not_found(format!(
+                "No Volume here has Mirror {text}; a Mirror is named VOLUME-SERVER, like data-web-2."
+            ))
+            .hint(Hint::valid(volumes.iter().map(ToString::to_string)))),
+        }
+    }
+}
+
+impl std::fmt::Display for MirrorName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{}", self.volume, self.slot)
+    }
+}
 
 pub(in crate::handlers) fn list_command(command: Command) -> Command {
     store::scoped(command.about("List a Volume's Mirrors and how far behind each is"))

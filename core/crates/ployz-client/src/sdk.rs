@@ -199,7 +199,7 @@ pub struct ObservedCopy {
     pub role: ployz_core::CopyRole,
 }
 
-/// The gRPC path of `body` when it is one of the Volume switch verbs a Volume run sends.
+/// The gRPC path of `body` when it is one of the Volume switch verbs.
 ///
 /// # Errors
 /// Returns `invalid_argument` for every other command.
@@ -1472,8 +1472,7 @@ impl Session {
     ///
     /// Returns `invalid_argument` when `request` is not one of the Volume switch
     /// commands or `machine` is not a Machine Target, and the Machine's [`RpcError`]
-    /// otherwise, its `details` a `SwitchError` when the fence refused or a
-    /// `SetVolumeCopyRefused` when SetVolumeCopy refused. A failure no Machine sent is
+    /// otherwise, its `details` a `SwitchError` when the fence refused. A failure no Machine sent is
     /// `unanswered`: the Machine may have taken the request. One whose entry Machine
     /// could not dial `machine` is not, since `machine` never got it.
     pub async fn volume_switch(&self, machine: &str, request: Value) -> Result<Value, CallError> {

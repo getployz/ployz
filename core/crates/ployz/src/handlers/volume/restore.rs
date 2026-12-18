@@ -1,9 +1,6 @@
 //! Volume helpers shared by `volume snapshot` and `volume mirror`.
-//! D3 deletes `SetVolumeCopy`; standalone manual failover/restore uses explicit operator
-//! `zfs rename` recovery or `--backup` restore.
 
-use clap::ArgMatches;
-use ployz_core::{DockerVolumeName, MachineName, Namespace};
+use ployz_core::{DockerVolumeName, Namespace};
 use ployz_store::{EnvironmentSummary, NamespacesQuery, VolumeId, VolumeName};
 
 use super::super::Error;
@@ -37,19 +34,4 @@ pub(super) fn docker_volume(
         })?;
     let docker = ployz_store::docker_volume(&namespace, volume_id.as_str())?;
     Ok((namespace, docker))
-}
-
-/// `ployz volume restore VOLUME --from SERVER` on D3 (no `SetVolumeCopy`).
-pub(super) fn standalone(
-    _root: &ArgMatches,
-    _out: crate::ui::Answer,
-    _store: &store::Store<'_>,
-    volume: &VolumeName,
-    _volume_id: &VolumeId,
-    _environment: &EnvironmentSummary,
-    from: &MachineName,
-) -> Result<crate::ui::Done, Error> {
-    Err(Error::usage(format!(
-        "D3 has no SetVolumeCopy restore; to recover {volume} on {from}, ensure no other Server writes it and rename its ZFS dataset into <pool>/ployz/ manually, or restore from a backup with --backup."
-    )))
 }
