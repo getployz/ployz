@@ -1,7 +1,6 @@
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-import { ChevronsUpDownIcon, GitPullRequestIcon, LayersIcon, LayoutGridIcon, ListIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
-import type { PreviewRow } from "@ployz/sdk";
+import { ChevronsUpDownIcon, LayersIcon, LayoutGridIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import {
   getDashboardDestination,
   getDashboardSectionLabel,
@@ -16,9 +15,6 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "#/compone
 import { Command, CommandGroup, CommandItem, CommandList, CommandSeparator } from "#/components/ui/command";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "#/components/ui/sheet";
-import { PREVIEW_ROUTE_TO } from "#/lib/environment-routes";
-import { prPlansQuery } from "#/modules/config-store/store-pull-requests";
-import { previewsQuery } from "#/modules/previews/previews.contract";
 import { environmentsQuery, projectsQuery, useCachedStoreRead } from "#/modules/config-store/store-view.queries";
 import { sortProjects } from "#/modules/config-store/project-order";
 import { storeEnvironmentNotes } from "#/modules/config-store/store-workspace";
@@ -59,8 +55,6 @@ export function Crumbs({ items, flush }: { items: ReactNode[]; flush?: boolean }
     </Breadcrumb>
   );
 }
-
-const PREVIEWS_INDEX_ROUTE_TO = "/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews";
 
 const phonesHidden = "hidden min-wf-nav:inline-flex";
 
@@ -150,28 +144,8 @@ function ProjectCrumb({ scope }: { scope: EnvironmentScope }) {
   );
 }
 
-/** The open pull requests of the repository Pull requests opens on, with their previews; none while unread or without one. */
-function usePullRequests(scope: EnvironmentScope) {
-  const plans = useCachedStoreRead(scope.organizationSlug, prPlansQuery(scope.projectSlug)).result;
-  const all = plans?.ok ? plans.value.plans : [];
-  const plan = all.find((candidate) => candidate.start_from === scope.environmentSlug) ?? all[0];
-  const previews = useCachedStoreRead(scope.organizationSlug,
-    plan ? previewsQuery({ project: scope.projectSlug, repository: plan.repository, number: null }) : null).result;
-  return {
-    repositoryId: plan ? String(plan.repository_id) : null,
-    rows: previews?.ok ? previews.value.pull_requests.filter((row) => row.open) : [],
-  };
-}
-
-const PREVIEW_STATE = {
-  live: { dot: "bg-success", text: "Live" },
-  deploying: { dot: "bg-info", text: "Deploying" },
-  not_deployed: { dot: "bg-muted-foreground", text: "Not deployed" },
-  closed: { dot: "bg-muted-foreground", text: "Closed" },
-} satisfies Record<PreviewRow["preview"]["state"], { dot: string; text: string }>;
-
 /**
- * Where the switcher goes: the Project's Environments, then its open pull requests, whose previews are copies of one.
+ * Where the switcher goes: the Project's Environments.
  * `projects` adds the Projects first, for the phone sheet that stands in for both crumbs.
  */
 function SwitcherCommand({ scope, projects, onPick, onCreate }: {
@@ -182,18 +156,11 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
 }) {
   const { data: environments, isPending, retry } = useStoreEnvironments(scope);
   const projectList = useCachedStoreRead(scope.organizationSlug, projects ? projectsQuery() : null).result;
-  const pullRequests = usePullRequests(scope);
   const navigate = useNavigate();
   const router = useRouter();
   const section = useDashboardSection();
   const go = (to: () => Promise<void>) => { onPick(); void to(); };
-  const params = { organizationSlug: scope.organizationSlug, projectSlug: scope.projectSlug, environmentSlug: scope.environmentSlug };
-  const preload = (
-    destination:
-      | DashboardDestination
-      | { to: typeof PREVIEW_ROUTE_TO; params: typeof params & { repositoryId: string; number: string } }
-      | { to: typeof PREVIEWS_INDEX_ROUTE_TO; params: typeof params },
-  ) => {
+  const preload = (destination: DashboardDestination) => {
     void router.preloadRoute(destination).catch(() => {});
   };
   return (
@@ -236,33 +203,6 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
               <PlusIcon />New environment
             </CommandItem>
           </CommandGroup>
-          {pullRequests.repositoryId === null ? null : <>
-            <CommandSeparator />
-            <CommandGroup heading="Pull requests">
-              {pullRequests.rows.map((row) => {
-                const state = PREVIEW_STATE[row.preview.state];
-                const destination = { to: PREVIEW_ROUTE_TO, params: { ...params, repositoryId: pullRequests.repositoryId ?? "", number: String(row.number) } } as const;
-                return (
-                  <CommandItem key={row.number} value={`pull-request:${row.number}`} aria-label={`#${row.number} ${row.title}, ${state.text}`}
-                    onPointerEnter={() => preload(destination)}
-                    onFocus={() => preload(destination)}
-                    onSelect={() => go(() => navigate(destination))}>
-                    <GitPullRequestIcon />
-                    <span className="flex-1 truncate"><span className="text-muted-foreground">#{row.number}</span> {row.title}</span>
-                    <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                      <span aria-hidden="true" className={cn("size-2 rounded-full", state.dot)} />{state.text}
-                    </span>
-                  </CommandItem>
-                );
-              })}
-              <CommandItem value="all-pull-requests"
-                onPointerEnter={() => preload({ to: PREVIEWS_INDEX_ROUTE_TO, params })}
-                onFocus={() => preload({ to: PREVIEWS_INDEX_ROUTE_TO, params })}
-                onSelect={() => go(() => navigate({ to: PREVIEWS_INDEX_ROUTE_TO, params }))}>
-                <ListIcon />All pull requests
-              </CommandItem>
-            </CommandGroup>
-          </>}
           {projects ? <>
             <CommandSeparator />
             <CommandGroup>

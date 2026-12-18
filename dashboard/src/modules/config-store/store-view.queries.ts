@@ -27,6 +27,11 @@ export function requireView<T>(result: StoreResult<T>): T {
   return result.value;
 }
 
+/** A fresh read of one Store view as a step of a user command: refused like every view. */
+export async function fetchStoreView<Q extends ConfigQuery>(organizationSlug: string, scope: CollectionScope, query: Q): Promise<StoreViewOf<Q>> {
+  return requireView(await scope.queryClient.fetchQuery(storeViewOptions(organizationSlug, scope, query)));
+}
+
 export function useStoreViews<const Qs extends readonly ConfigQuery[]>(_organizationSlug: string, queries: Qs):
   { [K in keyof Qs]: StoreResult<StoreViewOf<Qs[K]>> } {
   return queries.map(() => OFFLINE) as { [K in keyof Qs]: StoreResult<StoreViewOf<Qs[K]>> };
@@ -44,6 +49,12 @@ export type CachedStoreRead<T> = { result: StoreResult<T> | undefined; failed: b
 
 export function useCachedStoreRead<Q extends ConfigQuery>(organizationSlug: string, query: Q | null): CachedStoreRead<StoreViewOf<Q>> & { refetch: () => void } {
   return { result: useCachedStoreView(organizationSlug, query), failed: false, refetch: () => {} };
+}
+
+/** An Environment's Deployments, a page at a time: none. */
+export function useStoreDeployments(_organizationSlug: string, _environment: EnvironmentRef) {
+  const pages: StoreViewOf<{ query: "deployments"; environment: EnvironmentRef; limit: null; cursor: null }>[] = [];
+  return { data: { pages }, hasNextPage: false, isFetchingNextPage: false, fetchNextPage: async () => {} };
 }
 
 /** Unified canvas snapshot: compact Settings, Services, Diff, Volumes, Configs, Namespace and Rule in one Store read. */

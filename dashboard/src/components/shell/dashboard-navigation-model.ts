@@ -1,22 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { linkOptions, type RegisteredRouter } from "@tanstack/react-router";
 import { ENVIRONMENT_DEPLOYMENTS_ROUTE_TO, ENVIRONMENT_INDEX_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
-import {
-  ActivityIcon,
-  Building2Icon,
-  ChartLineIcon,
-  CircleUserRoundIcon,
-  CreditCardIcon,
-  GitPullRequestIcon,
-  HistoryIcon,
-  LayoutGridIcon,
-  PlugIcon,
-  ServerIcon,
-  ShieldCheckIcon,
-  SlidersHorizontalIcon,
-  TerminalIcon,
-  WorkflowIcon,
-} from "lucide-react";
+import { ActivityIcon, Building2Icon, ChartLineIcon, CircleUserRoundIcon, CreditCardIcon, HistoryIcon, LayoutGridIcon, PlugIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
 
 type RegisteredPath =
   RegisteredRouter["routeTree"]["types"]["fileRouteTypes"]["to"];
@@ -34,7 +19,6 @@ export const ORGANIZATION_SETTINGS_SECTIONS = [
   { id: "general", label: "General" },
   { id: "members", label: "Members" },
   { id: "tokens", label: "Tokens" },
-  { id: "permissions", label: "Permissions" },
   { id: "github", label: "GitHub" },
   { id: "backups", label: "Backups" },
   { id: "trash", label: "Trash" },
@@ -48,7 +32,7 @@ const SERVERS_PAGES = [
     id: "public-networking",
     label: "Public networking",
     path: "/cloud/$organizationSlug/~/servers/public-networking",
-    routes: ["/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/", "/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/switch"],
+    routes: ["/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/"],
   },
   {
     id: "private-networking",
@@ -59,21 +43,15 @@ const SERVERS_PAGES = [
   { id: "builds", label: "Builds", path: "/cloud/$organizationSlug/~/servers/builds", routes: ["/_protected/cloud/$organizationSlug/_org/~/servers/builds"] },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; path: RegisteredPath; routes: readonly RegisteredRouteId[] }>;
 
-/** Architecture is the Environment's canvas. Pull requests opens from the Environment switcher, so the rail leaves it out. */
-const environmentPlaceOrder = ["architecture", "previews", "deployments", "logs", "analytics", "settings"] as const;
-const environmentRailOrder = environmentPlaceOrder.filter((place) => place !== "previews");
+/** Architecture is the Environment's canvas. */
+const environmentPlaceOrder = ["architecture", "deployments", "logs", "analytics"] as const;
+const environmentRailOrder = environmentPlaceOrder;
 type EnvironmentPlace = (typeof environmentPlaceOrder)[number];
 const environmentPlaces = {
   architecture: {
     label: "Architecture",
     icon: WorkflowIcon,
     path: ENVIRONMENT_INDEX_ROUTE_TO,
-  },
-  // A repository's pull requests and their previews: the one that starts from this Environment, else the first.
-  previews: {
-    label: "Pull requests",
-    icon: GitPullRequestIcon,
-    path: "/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews",
   },
   deployments: {
     label: "Deployments",
@@ -89,11 +67,6 @@ const environmentPlaces = {
     label: "Analytics",
     icon: ChartLineIcon,
     path: "/cloud/$organizationSlug/$projectSlug/$environmentSlug/analytics",
-  },
-  settings: {
-    label: "Settings",
-    icon: SlidersHorizontalIcon,
-    path: "/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings",
   },
 } satisfies Record<EnvironmentPlace, Destination>;
 

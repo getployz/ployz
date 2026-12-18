@@ -48,14 +48,16 @@ export const readServiceMetrics = Effect.fn("Metrics.readServiceMetrics")(functi
   yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
   const window = resolveRange(input, at);
-  return { type: "history", window, at, history: { stepMs: stepFor(window), points: [], servers: [] } } satisfies MetricRead<ServiceHistory>;
+  const read: MetricRead<ServiceHistory> = { type: "history", window, at, history: { stepMs: stepFor(window), points: [], servers: [] } };
+  return read;
 });
 
 /** An Environment's crashes by Service: none, since Cloud no longer knows an Environment's Services. */
 export const readEnvironmentCrashes = Effect.fn("Metrics.readEnvironmentCrashes")(function* (actor: Actor, input: ReadEnvironmentCrashesInput) {
   yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
-  return { type: "history", window: resolveRange(input, at), at, history: {} } satisfies MetricRead<EnvironmentCrashes>;
+  const read: MetricRead<EnvironmentCrashes> = { type: "history", window: resolveRange(input, at), at, history: {} };
+  return read;
 });
 
 export const readRuntimeServiceMetrics = Effect.fn("Metrics.readRuntimeService")(function* (actor: Actor, input: ReadRuntimeServiceMetricsInput) {

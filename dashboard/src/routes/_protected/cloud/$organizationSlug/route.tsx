@@ -9,7 +9,6 @@ import { DashboardShell } from "#/components/shell/dashboard-shell";
 import type { DashboardScope } from "#/components/shell/dashboard-navigation-model";
 import { rememberSelectedOrganization, useOrganizationName } from "#/modules/organization/organization-state.queries";
 import { RuntimeProvider } from "#/providers/runtime-provider";
-import { useRunHeldCloudflareOnFounding } from "#/modules/ingress/cloudflare-setup";
 import { setPostHogOrganization } from "#/modules/analytics/posthog";
 
 /**
@@ -39,7 +38,6 @@ function RouteComponent() {
   const { organizationId, access } = Route.useLoaderData();
   const organizationName = useOrganizationName(params.organizationSlug);
   useOrganizationChanges(params.organizationSlug, organizationId);
-  useRunHeldCloudflareOnFounding(params.organizationSlug);
   useEffect(() => {
     // A support visit isn't the customer's usage.
     if (access === "member") setPostHogOrganization(organizationId, { name: organizationName, slug: params.organizationSlug });

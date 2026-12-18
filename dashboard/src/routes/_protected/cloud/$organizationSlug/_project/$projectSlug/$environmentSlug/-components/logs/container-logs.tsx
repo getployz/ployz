@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { ObserveOffState } from "#/components/observe/ObserveOffState";
 import { LatestButton, LOG_TIME_COLUMN, LogEmpty, LogHeader, LogSkeleton, useLogScroll } from "./log-scroll";
 import { cn } from "#/lib/utils";
 import { logTimestamp, useTimeZone } from "#/utils/time-zone";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Button } from "#/components/ui/button";
-import { Spinner } from "#/components/ui/spinner";
 import { Input } from "#/components/ui/input";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from "#/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
@@ -16,11 +15,8 @@ import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { compareLogRows, type ContainerLogRow } from "#/modules/runtime/container-log.collection";
 import { useRuntimeLens, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
 import { logHistoryServicesQueryOptions, logHistoryStatusQueryOptions, logOffStates } from "#/modules/runtime/log-history.queries";
-import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 
 import { getContainerLogStream, type ContainerLogSelection } from "#/modules/runtime/container-log.stream";
-import { admitDeploy } from "#/modules/config-store/admit-deploy";
-import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 import { selfHostGuideUrl } from "#/lib/docs";
 export type { ContainerLogSelection } from "#/modules/runtime/container-log.stream";
 
@@ -170,7 +166,7 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
     {status && !status.history ? <ObserveOffState title="Log history isn’t set up" action={<a href={LOG_HISTORY_DOCS} target="_blank" rel="noreferrer" className={linkClass}>Set up log history</a>}>
       Live output still works. Add ClickHouse to keep logs and search them.
     </ObserveOffState> : null}
-    {off.onLocal ? <ObserveOffState title="This service isn’t sending logs yet" action={<Redeploy selection={selection} />}>
+    {off.onLocal ? <ObserveOffState title="This service isn’t sending logs yet">
       It started before logs were kept. Redeploy it to start sending them.
     </ObserveOffState> : null}
     {off.silent.map(server => <ObserveOffState key={server.machineId} title={`${serverNames.get(server.machineId) ?? "A server"} ${server.silentMs === null ? "hasn’t sent logs yet" : `hasn’t sent logs for ${Math.floor(server.silentMs / 60_000)} minutes`}`}
@@ -196,26 +192,4 @@ function LogFilter({ label, value, onChange, options }: { label: string; value: 
     <SelectTrigger aria-label={label}><SelectValue>{options.find(([key]) => key === value)?.[1] ?? label}</SelectValue></SelectTrigger>
     <SelectContent><SelectGroup><SelectItem value="">{label}</SelectItem>{options.filter(([key]) => key).map(([key, name]) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectGroup></SelectContent>
   </Select>;
-}
-
-function Redeploy({ selection }: { selection: ContainerLogSelection }) {
-  const tap = useDeployTap(selection.organizationSlug);
-  const navigate = useNavigate();
-  const [starting, setStarting] = useState(false);
-  const { projectSlug, environmentSlug } = selection;
-  if (!projectSlug || !environmentSlug) return null;
-  async function start() {
-    if (!projectSlug || !environmentSlug) return;
-    const id = crypto.randomUUID();
-    setStarting(true);
-    const started = await tap.admit(admitDeploy({ project: projectSlug, environment: environmentSlug }, id))
-      .then(() => true, () => false);
-    setStarting(false);
-    if (started) void navigate(deploymentDestination({ organizationSlug: selection.organizationSlug, projectSlug, environmentSlug }, id));
-  }
-  return <>
-    <Button variant="outline" size="sm" disabled={starting} onClick={() => void start()}>
-      {tap.preparing ? <><Spinner data-icon="inline-start" />Preparing…</> : "Redeploy"}
-    </Button>
-  </>;
 }

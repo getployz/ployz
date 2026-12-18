@@ -20,7 +20,7 @@ import {
 import { ProblemAlert, SecurityHint } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { markUntrusted, type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
-import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
+import { keptAnswer } from "#/lib/kept-answer";
 import { type BrowserOn, KeyNotApproved, sealAndApprove } from "#/modules/private-access/approved-key";
 import { setPrivateAccessServerFn } from "#/modules/private-access/private-access.functions";
 import { landAnswer, lastAnswerOptions, type PrivateAccessAnswer, privateAccessQueryOptions } from "#/modules/private-access/private-access.queries";

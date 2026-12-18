@@ -20,14 +20,12 @@ import { Route as McpRouteImport } from './routes/mcp'
 import { Route as DotwellKnownMcpRegistryAuthRouteImport } from './routes/[.]well-known/mcp-registry-auth'
 import { Route as ProtectedCloudRouteRouteImport } from './routes/_protected/cloud/route'
 import { Route as ProtectedDashboardRouteImport } from './routes/_protected/dashboard'
-import { Route as ProtectedLoginGateRouteImport } from './routes/_protected/login-gate'
 import { Route as ProtectedNewRouteImport } from './routes/_protected/new'
 import { Route as PublicAuthRouteImport } from './routes/_public/auth'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as AuthGithubRouteImport } from './routes/auth/github'
 import { Route as ClaimSecretRouteImport } from './routes/claim/$secret'
-import { Route as DevApprovalDialogRouteImport } from './routes/dev.approval-dialog'
 import { Route as DevSettingsRowsRouteImport } from './routes/dev.settings-rows'
 import { Route as InviteTokenRouteImport } from './routes/invite/$token'
 import { Route as DotwellKnownOauthAuthorizationServerIndexRouteImport } from './routes/[.]well-known/oauth-authorization-server/index'
@@ -38,13 +36,11 @@ import { Route as ProtectedCloudOrganizationSlugRouteRouteImport } from './route
 import { Route as ProtectedCloudPasskeyRouteImport } from './routes/_protected/cloud/passkey'
 import { Route as ApiAgentSignupRouteImport } from './routes/api/agent/signup'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
-import { Route as ApiBuildsCheckInRouteImport } from './routes/api/builds/check-in'
 import { Route as ApiCheckinIndexRouteImport } from './routes/api/checkin/index'
 import { Route as ApiCliSplatRouteImport } from './routes/api/cli/$'
 import { Route as ApiCliKeyRemovalsRouteImport } from './routes/api/cli/key-removals'
 import { Route as ApiCliManifestRouteImport } from './routes/api/cli/manifest'
 import { Route as ApiCliPasskeysRouteImport } from './routes/api/cli/passkeys'
-import { Route as ApiConfigSplatRouteImport } from './routes/api/config/$'
 import { Route as ApiEnrollIndexRouteImport } from './routes/api/enroll/index'
 import { Route as ApiEnrollCallbackRouteImport } from './routes/api/enroll/callback'
 import { Route as ApiEnrollCodeRouteImport } from './routes/api/enroll/code'
@@ -53,22 +49,15 @@ import { Route as ApiEnrollReportRouteImport } from './routes/api/enroll/report'
 import { Route as ApiGithubCallbackRouteImport } from './routes/api/github/callback'
 import { Route as ApiGithubConnectRouteImport } from './routes/api/github/connect'
 import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
-import { Route as ApiLogsReadRouteImport } from './routes/api/logs/read'
 import { Route as ApiMailUnsubscribeRouteImport } from './routes/api/mail/unsubscribe'
 import { Route as ApiOrgChangesRouteImport } from './routes/api/org/changes'
 import { Route as ApiRuntimeEventsRouteImport } from './routes/api/runtime/events'
-import { Route as ApiRuntimeLogHistoryServicesRouteImport } from './routes/api/runtime/log-history-services'
-import { Route as ApiRuntimeLogHistoryStatusRouteImport } from './routes/api/runtime/log-history-status'
-import { Route as ApiRuntimeLogsRouteImport } from './routes/api/runtime/logs'
 import { Route as DotwellKnownOauthAuthorizationServerApiAuthRouteImport } from './routes/[.]well-known/oauth-authorization-server/api/auth'
 import { Route as ProtectedCloudOrganizationSlugIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/index'
 import { Route as ProtectedCloudOrganizationSlugOrgRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/route'
 import { Route as ProtectedCloudOrganizationSlugProjectRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/route'
 import { Route as ProtectedCloudAccountIndexRouteImport } from './routes/_protected/cloud/account/index'
 import { Route as ApiAgentOrganizationSlugChatRouteImport } from './routes/api/agent/$organizationSlug/chat'
-import { Route as ApiBuildsBuildCheckInRouteImport } from './routes/api/builds/$build/check-in'
-import { Route as ApiBuildsBuildGrantRouteImport } from './routes/api/builds/$build/grant'
-import { Route as ApiBuildsBuildStepsRouteImport } from './routes/api/builds/$build/steps'
 import { Route as ApiCliAgentActRouteImport } from './routes/api/cli/agent/act'
 import { Route as ApiCliAgentAskRouteImport } from './routes/api/cli/agent/ask'
 import { Route as ApiCliAgentCallsRouteImport } from './routes/api/cli/agent/calls'
@@ -82,7 +71,6 @@ import { Route as ApiMachinesMachineAnalyticsSaltsRouteImport } from './routes/a
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/route'
 import { Route as ProtectedCloudOrganizationSlugProjectNewRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/new'
 import { Route as ProtectedCloudOrganizationSlugProjectWelcomeRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/welcome'
-import { Route as ProtectedCloudOrganizationSlugApproveProposalIdRouteImport } from './routes/_protected/cloud/$organizationSlug/approve.$proposalId'
 import { Route as ApiMachinesOtlpV1LogsRouteImport } from './routes/api/machines/otlp/v1/logs'
 import { Route as ApiMachinesOtlpV1MetricsRouteImport } from './routes/api/machines/otlp/v1/metrics'
 import { Route as ApiMachinesOtlpV1TracesRouteImport } from './routes/api/machines/otlp/v1/traces'
@@ -104,23 +92,13 @@ import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlu
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/route'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/route'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/index'
-import { Route as ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/switch'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/index'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/index'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/index'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/index'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/previews'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/previews/$repositoryId/$number'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/index'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/$number'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/close'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/settings'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -176,11 +154,6 @@ const ProtectedDashboardRoute = ProtectedDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => ProtectedRouteRoute,
 } as any)
-const ProtectedLoginGateRoute = ProtectedLoginGateRouteImport.update({
-  id: '/login-gate',
-  path: '/login-gate',
-  getParentRoute: () => ProtectedRouteRoute,
-} as any)
 const ProtectedNewRoute = ProtectedNewRouteImport.update({
   id: '/new',
   path: '/new',
@@ -209,11 +182,6 @@ const AuthGithubRoute = AuthGithubRouteImport.update({
 const ClaimSecretRoute = ClaimSecretRouteImport.update({
   id: '/claim/$secret',
   path: '/claim/$secret',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DevApprovalDialogRoute = DevApprovalDialogRouteImport.update({
-  id: '/dev/approval-dialog',
-  path: '/dev/approval-dialog',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DevSettingsRowsRoute = DevSettingsRowsRouteImport.update({
@@ -270,11 +238,6 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiBuildsCheckInRoute = ApiBuildsCheckInRouteImport.update({
-  id: '/api/builds/check-in',
-  path: '/api/builds/check-in',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiCheckinIndexRoute = ApiCheckinIndexRouteImport.update({
   id: '/api/checkin/',
   path: '/api/checkin/',
@@ -298,11 +261,6 @@ const ApiCliManifestRoute = ApiCliManifestRouteImport.update({
 const ApiCliPasskeysRoute = ApiCliPasskeysRouteImport.update({
   id: '/api/cli/passkeys',
   path: '/api/cli/passkeys',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiConfigSplatRoute = ApiConfigSplatRouteImport.update({
-  id: '/api/config/$',
-  path: '/api/config/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiEnrollIndexRoute = ApiEnrollIndexRouteImport.update({
@@ -345,11 +303,6 @@ const ApiGithubWebhookRoute = ApiGithubWebhookRouteImport.update({
   path: '/api/github/webhook',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiLogsReadRoute = ApiLogsReadRouteImport.update({
-  id: '/api/logs/read',
-  path: '/api/logs/read',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiMailUnsubscribeRoute = ApiMailUnsubscribeRouteImport.update({
   id: '/api/mail/unsubscribe',
   path: '/api/mail/unsubscribe',
@@ -363,23 +316,6 @@ const ApiOrgChangesRoute = ApiOrgChangesRouteImport.update({
 const ApiRuntimeEventsRoute = ApiRuntimeEventsRouteImport.update({
   id: '/api/runtime/events',
   path: '/api/runtime/events',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiRuntimeLogHistoryServicesRoute =
-  ApiRuntimeLogHistoryServicesRouteImport.update({
-    id: '/api/runtime/log-history-services',
-    path: '/api/runtime/log-history-services',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiRuntimeLogHistoryStatusRoute =
-  ApiRuntimeLogHistoryStatusRouteImport.update({
-    id: '/api/runtime/log-history-status',
-    path: '/api/runtime/log-history-status',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiRuntimeLogsRoute = ApiRuntimeLogsRouteImport.update({
-  id: '/api/runtime/logs',
-  path: '/api/runtime/logs',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DotwellKnownOauthAuthorizationServerApiAuthRoute =
@@ -416,21 +352,6 @@ const ApiAgentOrganizationSlugChatRoute =
     path: '/api/agent/$organizationSlug/chat',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiBuildsBuildCheckInRoute = ApiBuildsBuildCheckInRouteImport.update({
-  id: '/api/builds/$build/check-in',
-  path: '/api/builds/$build/check-in',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiBuildsBuildGrantRoute = ApiBuildsBuildGrantRouteImport.update({
-  id: '/api/builds/$build/grant',
-  path: '/api/builds/$build/grant',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiBuildsBuildStepsRoute = ApiBuildsBuildStepsRouteImport.update({
-  id: '/api/builds/$build/steps',
-  path: '/api/builds/$build/steps',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiCliAgentActRoute = ApiCliAgentActRouteImport.update({
   id: '/api/cli/agent/act',
   path: '/api/cli/agent/act',
@@ -499,12 +420,6 @@ const ProtectedCloudOrganizationSlugProjectWelcomeRoute =
     id: '/welcome',
     path: '/welcome',
     getParentRoute: () => ProtectedCloudOrganizationSlugProjectRouteRoute,
-  } as any)
-const ProtectedCloudOrganizationSlugApproveProposalIdRoute =
-  ProtectedCloudOrganizationSlugApproveProposalIdRouteImport.update({
-    id: '/approve/$proposalId',
-    path: '/approve/$proposalId',
-    getParentRoute: () => ProtectedCloudOrganizationSlugRouteRoute,
   } as any)
 const ApiMachinesOtlpV1LogsRoute = ApiMachinesOtlpV1LogsRouteImport.update({
   id: '/api/machines/otlp/v1/logs',
@@ -650,28 +565,11 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute =
         ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
     } as any,
   )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteImport.update(
-    {
-      id: '/settings',
-      path: '/settings',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
-    } as any,
-  )
 const ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute =
   ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRouteImport.update(
     {
       id: '/~/servers/public-networking/',
       path: '/~/servers/public-networking/',
-      getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute =
-  ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRouteImport.update(
-    {
-      id: '/~/servers/public-networking/switch',
-      path: '/~/servers/public-networking/switch',
       getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
     } as any,
   )
@@ -711,42 +609,6 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeployments
         ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute,
     } as any,
   )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRouteImport.update(
-    {
-      id: '/previews/',
-      path: '/previews/',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRouteImport.update(
-    {
-      id: '/',
-      path: '/',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRouteImport.update(
-    {
-      id: '/previews',
-      path: '/previews',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRouteImport.update(
-    {
-      id: '/previews/$repositoryId/$number',
-      path: '/previews/$repositoryId/$number',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugRouteRoute,
-    } as any,
-  )
 const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute =
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRouteImport.update(
     {
@@ -765,42 +627,6 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServi
         ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRoute,
     } as any,
   )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRouteImport.update(
-    {
-      id: '/previews/$repositoryId/',
-      path: '/previews/$repositoryId/',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRouteImport.update(
-    {
-      id: '/previews/$repositoryId/$number',
-      path: '/previews/$repositoryId/$number',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRouteImport.update(
-    {
-      id: '/previews/$repositoryId/close',
-      path: '/previews/$repositoryId/close',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRouteImport.update(
-    {
-      id: '/previews/$repositoryId/settings',
-      path: '/previews/$repositoryId/settings',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
-    } as any,
-  )
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -812,14 +638,12 @@ export interface FileRoutesByFullPath {
   '/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/dashboard': typeof ProtectedDashboardRoute
-  '/login-gate': typeof ProtectedLoginGateRoute
   '/new': typeof ProtectedNewRoute
   '/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
-  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
@@ -827,12 +651,10 @@ export interface FileRoutesByFullPath {
   '/cloud/passkey': typeof ProtectedCloudPasskeyRoute
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
-  '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/code': typeof ApiEnrollCodeRoute
   '/api/enroll/key': typeof ApiEnrollKeyRoute
@@ -840,13 +662,9 @@ export interface FileRoutesByFullPath {
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/webhook': typeof ApiGithubWebhookRoute
-  '/api/logs/read': typeof ApiLogsReadRoute
   '/api/mail/unsubscribe': typeof ApiMailUnsubscribeRoute
   '/api/org/changes': typeof ApiOrgChangesRoute
   '/api/runtime/events': typeof ApiRuntimeEventsRoute
-  '/api/runtime/log-history-services': typeof ApiRuntimeLogHistoryServicesRoute
-  '/api/runtime/log-history-status': typeof ApiRuntimeLogHistoryStatusRoute
-  '/api/runtime/logs': typeof ApiRuntimeLogsRoute
   '/.well-known/oauth-authorization-server/': typeof DotwellKnownOauthAuthorizationServerIndexRoute
   '/.well-known/oauth-protected-resource/': typeof DotwellKnownOauthProtectedResourceIndexRoute
   '/cloud/': typeof ProtectedCloudIndexRoute
@@ -854,9 +672,6 @@ export interface FileRoutesByFullPath {
   '/api/enroll/': typeof ApiEnrollIndexRoute
   '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/api/agent/$organizationSlug/chat': typeof ApiAgentOrganizationSlugChatRoute
-  '/api/builds/$build/check-in': typeof ApiBuildsBuildCheckInRoute
-  '/api/builds/$build/grant': typeof ApiBuildsBuildGrantRoute
-  '/api/builds/$build/steps': typeof ApiBuildsBuildStepsRoute
   '/api/cli/agent/act': typeof ApiCliAgentActRoute
   '/api/cli/agent/ask': typeof ApiCliAgentAskRoute
   '/api/cli/agent/calls': typeof ApiCliAgentCallsRoute
@@ -872,7 +687,6 @@ export interface FileRoutesByFullPath {
   '/cloud/$organizationSlug/$projectSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteWithChildren
   '/cloud/$organizationSlug/new': typeof ProtectedCloudOrganizationSlugProjectNewRoute
   '/cloud/$organizationSlug/welcome': typeof ProtectedCloudOrganizationSlugProjectWelcomeRoute
-  '/cloud/$organizationSlug/approve/$proposalId': typeof ProtectedCloudOrganizationSlugApproveProposalIdRoute
   '/api/machines/otlp/v1/logs': typeof ApiMachinesOtlpV1LogsRoute
   '/api/machines/otlp/v1/metrics': typeof ApiMachinesOtlpV1MetricsRoute
   '/api/machines/otlp/v1/traces': typeof ApiMachinesOtlpV1TracesRoute
@@ -886,7 +700,6 @@ export interface FileRoutesByFullPath {
   '/cloud/$organizationSlug/~/': typeof ProtectedCloudOrganizationSlugOrgChar126IndexRoute
   '/cloud/$organizationSlug/$projectSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteWithChildren
   '/cloud/$organizationSlug/~/servers/$serverId': typeof ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute
   '/cloud/$organizationSlug/~/servers/builds': typeof ProtectedCloudOrganizationSlugOrgChar126ServersBuildsRoute
   '/cloud/$organizationSlug/~/servers/private-networking': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRoute
@@ -894,22 +707,13 @@ export interface FileRoutesByFullPath {
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
   '/cloud/$organizationSlug/~/servers/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
-  '/cloud/$organizationSlug/~/servers/public-networking/switch': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/previews': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute
-  '/cloud/$organizationSlug/$projectSlug/previews/$repositoryId/$number': typeof ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute
   '/cloud/$organizationSlug/~/servers/public-networking/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/$number': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/close': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/settings': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -920,26 +724,22 @@ export interface FileRoutesByTo {
   '/mcp': typeof McpRoute
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/dashboard': typeof ProtectedDashboardRoute
-  '/login-gate': typeof ProtectedLoginGateRoute
   '/new': typeof ProtectedNewRoute
   '/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
-  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRoute
   '/cloud/passkey': typeof ProtectedCloudPasskeyRoute
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
-  '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/code': typeof ApiEnrollCodeRoute
   '/api/enroll/key': typeof ApiEnrollKeyRoute
@@ -947,13 +747,9 @@ export interface FileRoutesByTo {
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/webhook': typeof ApiGithubWebhookRoute
-  '/api/logs/read': typeof ApiLogsReadRoute
   '/api/mail/unsubscribe': typeof ApiMailUnsubscribeRoute
   '/api/org/changes': typeof ApiOrgChangesRoute
   '/api/runtime/events': typeof ApiRuntimeEventsRoute
-  '/api/runtime/log-history-services': typeof ApiRuntimeLogHistoryServicesRoute
-  '/api/runtime/log-history-status': typeof ApiRuntimeLogHistoryStatusRoute
-  '/api/runtime/logs': typeof ApiRuntimeLogsRoute
   '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerIndexRoute
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceIndexRoute
   '/cloud': typeof ProtectedCloudIndexRoute
@@ -962,9 +758,6 @@ export interface FileRoutesByTo {
   '/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugIndexRoute
   '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/api/agent/$organizationSlug/chat': typeof ApiAgentOrganizationSlugChatRoute
-  '/api/builds/$build/check-in': typeof ApiBuildsBuildCheckInRoute
-  '/api/builds/$build/grant': typeof ApiBuildsBuildGrantRoute
-  '/api/builds/$build/steps': typeof ApiBuildsBuildStepsRoute
   '/api/cli/agent/act': typeof ApiCliAgentActRoute
   '/api/cli/agent/ask': typeof ApiCliAgentAskRoute
   '/api/cli/agent/calls': typeof ApiCliAgentCallsRoute
@@ -978,7 +771,6 @@ export interface FileRoutesByTo {
   '/cloud/account': typeof ProtectedCloudAccountIndexRoute
   '/cloud/$organizationSlug/new': typeof ProtectedCloudOrganizationSlugProjectNewRoute
   '/cloud/$organizationSlug/welcome': typeof ProtectedCloudOrganizationSlugProjectWelcomeRoute
-  '/cloud/$organizationSlug/approve/$proposalId': typeof ProtectedCloudOrganizationSlugApproveProposalIdRoute
   '/api/machines/otlp/v1/logs': typeof ApiMachinesOtlpV1LogsRoute
   '/api/machines/otlp/v1/metrics': typeof ApiMachinesOtlpV1MetricsRoute
   '/api/machines/otlp/v1/traces': typeof ApiMachinesOtlpV1TracesRoute
@@ -998,21 +790,12 @@ export interface FileRoutesByTo {
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
   '/cloud/$organizationSlug/~/servers': typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
-  '/cloud/$organizationSlug/~/servers/public-networking/switch': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/previews': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute
-  '/cloud/$organizationSlug/$projectSlug/previews/$repositoryId/$number': typeof ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute
   '/cloud/$organizationSlug/~/servers/public-networking': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/$number': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/close': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/settings': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -1027,14 +810,12 @@ export interface FileRoutesById {
   '/_protected/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/_protected/dashboard': typeof ProtectedDashboardRoute
-  '/_protected/login-gate': typeof ProtectedLoginGateRoute
   '/_protected/new': typeof ProtectedNewRoute
   '/_public/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
-  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/_protected/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
@@ -1042,12 +823,10 @@ export interface FileRoutesById {
   '/_protected/cloud/passkey': typeof ProtectedCloudPasskeyRoute
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
-  '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/code': typeof ApiEnrollCodeRoute
   '/api/enroll/key': typeof ApiEnrollKeyRoute
@@ -1055,13 +834,9 @@ export interface FileRoutesById {
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/webhook': typeof ApiGithubWebhookRoute
-  '/api/logs/read': typeof ApiLogsReadRoute
   '/api/mail/unsubscribe': typeof ApiMailUnsubscribeRoute
   '/api/org/changes': typeof ApiOrgChangesRoute
   '/api/runtime/events': typeof ApiRuntimeEventsRoute
-  '/api/runtime/log-history-services': typeof ApiRuntimeLogHistoryServicesRoute
-  '/api/runtime/log-history-status': typeof ApiRuntimeLogHistoryStatusRoute
-  '/api/runtime/logs': typeof ApiRuntimeLogsRoute
   '/.well-known/oauth-authorization-server/': typeof DotwellKnownOauthAuthorizationServerIndexRoute
   '/.well-known/oauth-protected-resource/': typeof DotwellKnownOauthProtectedResourceIndexRoute
   '/_protected/cloud/': typeof ProtectedCloudIndexRoute
@@ -1071,9 +846,6 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_project': typeof ProtectedCloudOrganizationSlugProjectRouteRouteWithChildren
   '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/api/agent/$organizationSlug/chat': typeof ApiAgentOrganizationSlugChatRoute
-  '/api/builds/$build/check-in': typeof ApiBuildsBuildCheckInRoute
-  '/api/builds/$build/grant': typeof ApiBuildsBuildGrantRoute
-  '/api/builds/$build/steps': typeof ApiBuildsBuildStepsRoute
   '/api/cli/agent/act': typeof ApiCliAgentActRoute
   '/api/cli/agent/ask': typeof ApiCliAgentAskRoute
   '/api/cli/agent/calls': typeof ApiCliAgentCallsRoute
@@ -1089,7 +861,6 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_project/$projectSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteWithChildren
   '/_protected/cloud/$organizationSlug/_project/new': typeof ProtectedCloudOrganizationSlugProjectNewRoute
   '/_protected/cloud/$organizationSlug/_project/welcome': typeof ProtectedCloudOrganizationSlugProjectWelcomeRoute
-  '/_protected/cloud/$organizationSlug/approve/$proposalId': typeof ProtectedCloudOrganizationSlugApproveProposalIdRoute
   '/api/machines/otlp/v1/logs': typeof ApiMachinesOtlpV1LogsRoute
   '/api/machines/otlp/v1/metrics': typeof ApiMachinesOtlpV1MetricsRoute
   '/api/machines/otlp/v1/traces': typeof ApiMachinesOtlpV1TracesRoute
@@ -1104,7 +875,6 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteWithChildren
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteWithChildren
   '/_protected/cloud/$organizationSlug/_org/~/servers/$serverId': typeof ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/builds': typeof ProtectedCloudOrganizationSlugOrgChar126ServersBuildsRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/private-networking': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRoute
@@ -1112,22 +882,13 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
-  '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/switch': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/previews': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/previews/$repositoryId/$number': typeof ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/$number': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/close': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/settings': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1141,14 +902,12 @@ export interface FileRouteTypes {
     | '/cloud'
     | '/.well-known/mcp-registry-auth'
     | '/dashboard'
-    | '/login-gate'
     | '/new'
     | '/auth'
     | '/api/$'
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
-    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/cloud/$organizationSlug'
@@ -1156,12 +915,10 @@ export interface FileRouteTypes {
     | '/cloud/passkey'
     | '/api/agent/signup'
     | '/api/auth/$'
-    | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
-    | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/code'
     | '/api/enroll/key'
@@ -1169,13 +926,9 @@ export interface FileRouteTypes {
     | '/api/github/callback'
     | '/api/github/connect'
     | '/api/github/webhook'
-    | '/api/logs/read'
     | '/api/mail/unsubscribe'
     | '/api/org/changes'
     | '/api/runtime/events'
-    | '/api/runtime/log-history-services'
-    | '/api/runtime/log-history-status'
-    | '/api/runtime/logs'
     | '/.well-known/oauth-authorization-server/'
     | '/.well-known/oauth-protected-resource/'
     | '/cloud/'
@@ -1183,9 +936,6 @@ export interface FileRouteTypes {
     | '/api/enroll/'
     | '/.well-known/oauth-authorization-server/api/auth'
     | '/api/agent/$organizationSlug/chat'
-    | '/api/builds/$build/check-in'
-    | '/api/builds/$build/grant'
-    | '/api/builds/$build/steps'
     | '/api/cli/agent/act'
     | '/api/cli/agent/ask'
     | '/api/cli/agent/calls'
@@ -1201,7 +951,6 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/$projectSlug'
     | '/cloud/$organizationSlug/new'
     | '/cloud/$organizationSlug/welcome'
-    | '/cloud/$organizationSlug/approve/$proposalId'
     | '/api/machines/otlp/v1/logs'
     | '/api/machines/otlp/v1/metrics'
     | '/api/machines/otlp/v1/traces'
@@ -1215,7 +964,6 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/~/'
     | '/cloud/$organizationSlug/$projectSlug/'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings'
     | '/cloud/$organizationSlug/~/servers/$serverId'
     | '/cloud/$organizationSlug/~/servers/builds'
     | '/cloud/$organizationSlug/~/servers/private-networking'
@@ -1223,22 +971,13 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs'
     | '/cloud/$organizationSlug/~/servers/'
-    | '/cloud/$organizationSlug/~/servers/public-networking/switch'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/previews'
-    | '/cloud/$organizationSlug/$projectSlug/previews/$repositoryId/$number'
     | '/cloud/$organizationSlug/~/servers/public-networking/'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/$number'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/close'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/settings'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1249,26 +988,22 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/.well-known/mcp-registry-auth'
     | '/dashboard'
-    | '/login-gate'
     | '/new'
     | '/auth'
     | '/api/$'
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
-    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/.well-known/oauth-protected-resource/mcp'
     | '/cloud/passkey'
     | '/api/agent/signup'
     | '/api/auth/$'
-    | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
-    | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/code'
     | '/api/enroll/key'
@@ -1276,13 +1011,9 @@ export interface FileRouteTypes {
     | '/api/github/callback'
     | '/api/github/connect'
     | '/api/github/webhook'
-    | '/api/logs/read'
     | '/api/mail/unsubscribe'
     | '/api/org/changes'
     | '/api/runtime/events'
-    | '/api/runtime/log-history-services'
-    | '/api/runtime/log-history-status'
-    | '/api/runtime/logs'
     | '/.well-known/oauth-authorization-server'
     | '/.well-known/oauth-protected-resource'
     | '/cloud'
@@ -1291,9 +1022,6 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug'
     | '/.well-known/oauth-authorization-server/api/auth'
     | '/api/agent/$organizationSlug/chat'
-    | '/api/builds/$build/check-in'
-    | '/api/builds/$build/grant'
-    | '/api/builds/$build/steps'
     | '/api/cli/agent/act'
     | '/api/cli/agent/ask'
     | '/api/cli/agent/calls'
@@ -1307,7 +1035,6 @@ export interface FileRouteTypes {
     | '/cloud/account'
     | '/cloud/$organizationSlug/new'
     | '/cloud/$organizationSlug/welcome'
-    | '/cloud/$organizationSlug/approve/$proposalId'
     | '/api/machines/otlp/v1/logs'
     | '/api/machines/otlp/v1/metrics'
     | '/api/machines/otlp/v1/traces'
@@ -1327,21 +1054,12 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs'
     | '/cloud/$organizationSlug/~/servers'
-    | '/cloud/$organizationSlug/~/servers/public-networking/switch'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/previews'
-    | '/cloud/$organizationSlug/$projectSlug/previews/$repositoryId/$number'
     | '/cloud/$organizationSlug/~/servers/public-networking'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/$number'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/close'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/settings'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId'
   id:
     | '__root__'
     | '/'
@@ -1355,14 +1073,12 @@ export interface FileRouteTypes {
     | '/_protected/cloud'
     | '/.well-known/mcp-registry-auth'
     | '/_protected/dashboard'
-    | '/_protected/login-gate'
     | '/_protected/new'
     | '/_public/auth'
     | '/api/$'
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
-    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/_protected/cloud/$organizationSlug'
@@ -1370,12 +1086,10 @@ export interface FileRouteTypes {
     | '/_protected/cloud/passkey'
     | '/api/agent/signup'
     | '/api/auth/$'
-    | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
-    | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/code'
     | '/api/enroll/key'
@@ -1383,13 +1097,9 @@ export interface FileRouteTypes {
     | '/api/github/callback'
     | '/api/github/connect'
     | '/api/github/webhook'
-    | '/api/logs/read'
     | '/api/mail/unsubscribe'
     | '/api/org/changes'
     | '/api/runtime/events'
-    | '/api/runtime/log-history-services'
-    | '/api/runtime/log-history-status'
-    | '/api/runtime/logs'
     | '/.well-known/oauth-authorization-server/'
     | '/.well-known/oauth-protected-resource/'
     | '/_protected/cloud/'
@@ -1399,9 +1109,6 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_project'
     | '/.well-known/oauth-authorization-server/api/auth'
     | '/api/agent/$organizationSlug/chat'
-    | '/api/builds/$build/check-in'
-    | '/api/builds/$build/grant'
-    | '/api/builds/$build/steps'
     | '/api/cli/agent/act'
     | '/api/cli/agent/ask'
     | '/api/cli/agent/calls'
@@ -1417,7 +1124,6 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug'
     | '/_protected/cloud/$organizationSlug/_project/new'
     | '/_protected/cloud/$organizationSlug/_project/welcome'
-    | '/_protected/cloud/$organizationSlug/approve/$proposalId'
     | '/api/machines/otlp/v1/logs'
     | '/api/machines/otlp/v1/metrics'
     | '/api/machines/otlp/v1/traces'
@@ -1432,7 +1138,6 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/$serverId'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/builds'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/private-networking'
@@ -1440,22 +1145,13 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/'
-    | '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/switch'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/previews'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/previews/$repositoryId/$number'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/$number'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/close'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/settings'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1472,18 +1168,15 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   AuthGithubRoute: typeof AuthGithubRoute
   ClaimSecretRoute: typeof ClaimSecretRoute
-  DevApprovalDialogRoute: typeof DevApprovalDialogRoute
   DevSettingsRowsRoute: typeof DevSettingsRowsRoute
   InviteTokenRoute: typeof InviteTokenRoute
   DotwellKnownOauthProtectedResourceMcpRoute: typeof DotwellKnownOauthProtectedResourceMcpRoute
   ApiAgentSignupRoute: typeof ApiAgentSignupRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
-  ApiBuildsCheckInRoute: typeof ApiBuildsCheckInRoute
   ApiCliSplatRoute: typeof ApiCliSplatRoute
   ApiCliKeyRemovalsRoute: typeof ApiCliKeyRemovalsRoute
   ApiCliManifestRoute: typeof ApiCliManifestRoute
   ApiCliPasskeysRoute: typeof ApiCliPasskeysRoute
-  ApiConfigSplatRoute: typeof ApiConfigSplatRoute
   ApiEnrollCallbackRoute: typeof ApiEnrollCallbackRoute
   ApiEnrollCodeRoute: typeof ApiEnrollCodeRoute
   ApiEnrollKeyRoute: typeof ApiEnrollKeyRoute
@@ -1491,22 +1184,15 @@ export interface RootRouteChildren {
   ApiGithubCallbackRoute: typeof ApiGithubCallbackRoute
   ApiGithubConnectRoute: typeof ApiGithubConnectRoute
   ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
-  ApiLogsReadRoute: typeof ApiLogsReadRoute
   ApiMailUnsubscribeRoute: typeof ApiMailUnsubscribeRoute
   ApiOrgChangesRoute: typeof ApiOrgChangesRoute
   ApiRuntimeEventsRoute: typeof ApiRuntimeEventsRoute
-  ApiRuntimeLogHistoryServicesRoute: typeof ApiRuntimeLogHistoryServicesRoute
-  ApiRuntimeLogHistoryStatusRoute: typeof ApiRuntimeLogHistoryStatusRoute
-  ApiRuntimeLogsRoute: typeof ApiRuntimeLogsRoute
   DotwellKnownOauthAuthorizationServerIndexRoute: typeof DotwellKnownOauthAuthorizationServerIndexRoute
   DotwellKnownOauthProtectedResourceIndexRoute: typeof DotwellKnownOauthProtectedResourceIndexRoute
   ApiCheckinIndexRoute: typeof ApiCheckinIndexRoute
   ApiEnrollIndexRoute: typeof ApiEnrollIndexRoute
   DotwellKnownOauthAuthorizationServerApiAuthRoute: typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   ApiAgentOrganizationSlugChatRoute: typeof ApiAgentOrganizationSlugChatRoute
-  ApiBuildsBuildCheckInRoute: typeof ApiBuildsBuildCheckInRoute
-  ApiBuildsBuildGrantRoute: typeof ApiBuildsBuildGrantRoute
-  ApiBuildsBuildStepsRoute: typeof ApiBuildsBuildStepsRoute
   ApiCliAgentActRoute: typeof ApiCliAgentActRoute
   ApiCliAgentAskRoute: typeof ApiCliAgentAskRoute
   ApiCliAgentCallsRoute: typeof ApiCliAgentCallsRoute
@@ -1601,13 +1287,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedDashboardRouteImport
       parentRoute: typeof ProtectedRouteRoute
     }
-    '/_protected/login-gate': {
-      id: '/_protected/login-gate'
-      path: '/login-gate'
-      fullPath: '/login-gate'
-      preLoaderRoute: typeof ProtectedLoginGateRouteImport
-      parentRoute: typeof ProtectedRouteRoute
-    }
     '/_protected/new': {
       id: '/_protected/new'
       path: '/new'
@@ -1648,13 +1327,6 @@ declare module '@tanstack/react-router' {
       path: '/claim/$secret'
       fullPath: '/claim/$secret'
       preLoaderRoute: typeof ClaimSecretRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/dev/approval-dialog': {
-      id: '/dev/approval-dialog'
-      path: '/dev/approval-dialog'
-      fullPath: '/dev/approval-dialog'
-      preLoaderRoute: typeof DevApprovalDialogRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dev/settings-rows': {
@@ -1727,13 +1399,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/builds/check-in': {
-      id: '/api/builds/check-in'
-      path: '/api/builds/check-in'
-      fullPath: '/api/builds/check-in'
-      preLoaderRoute: typeof ApiBuildsCheckInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/checkin/': {
       id: '/api/checkin/'
       path: '/api/checkin'
@@ -1767,13 +1432,6 @@ declare module '@tanstack/react-router' {
       path: '/api/cli/passkeys'
       fullPath: '/api/cli/passkeys'
       preLoaderRoute: typeof ApiCliPasskeysRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/config/$': {
-      id: '/api/config/$'
-      path: '/api/config/$'
-      fullPath: '/api/config/$'
-      preLoaderRoute: typeof ApiConfigSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/enroll/': {
@@ -1832,13 +1490,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiGithubWebhookRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/logs/read': {
-      id: '/api/logs/read'
-      path: '/api/logs/read'
-      fullPath: '/api/logs/read'
-      preLoaderRoute: typeof ApiLogsReadRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/mail/unsubscribe': {
       id: '/api/mail/unsubscribe'
       path: '/api/mail/unsubscribe'
@@ -1858,27 +1509,6 @@ declare module '@tanstack/react-router' {
       path: '/api/runtime/events'
       fullPath: '/api/runtime/events'
       preLoaderRoute: typeof ApiRuntimeEventsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/runtime/log-history-services': {
-      id: '/api/runtime/log-history-services'
-      path: '/api/runtime/log-history-services'
-      fullPath: '/api/runtime/log-history-services'
-      preLoaderRoute: typeof ApiRuntimeLogHistoryServicesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/runtime/log-history-status': {
-      id: '/api/runtime/log-history-status'
-      path: '/api/runtime/log-history-status'
-      fullPath: '/api/runtime/log-history-status'
-      preLoaderRoute: typeof ApiRuntimeLogHistoryStatusRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/runtime/logs': {
-      id: '/api/runtime/logs'
-      path: '/api/runtime/logs'
-      fullPath: '/api/runtime/logs'
-      preLoaderRoute: typeof ApiRuntimeLogsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.well-known/oauth-authorization-server/api/auth': {
@@ -1921,27 +1551,6 @@ declare module '@tanstack/react-router' {
       path: '/api/agent/$organizationSlug/chat'
       fullPath: '/api/agent/$organizationSlug/chat'
       preLoaderRoute: typeof ApiAgentOrganizationSlugChatRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/builds/$build/check-in': {
-      id: '/api/builds/$build/check-in'
-      path: '/api/builds/$build/check-in'
-      fullPath: '/api/builds/$build/check-in'
-      preLoaderRoute: typeof ApiBuildsBuildCheckInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/builds/$build/grant': {
-      id: '/api/builds/$build/grant'
-      path: '/api/builds/$build/grant'
-      fullPath: '/api/builds/$build/grant'
-      preLoaderRoute: typeof ApiBuildsBuildGrantRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/builds/$build/steps': {
-      id: '/api/builds/$build/steps'
-      path: '/api/builds/$build/steps'
-      fullPath: '/api/builds/$build/steps'
-      preLoaderRoute: typeof ApiBuildsBuildStepsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/cli/agent/act': {
@@ -2034,13 +1643,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/cloud/$organizationSlug/welcome'
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectWelcomeRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugProjectRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/approve/$proposalId': {
-      id: '/_protected/cloud/$organizationSlug/approve/$proposalId'
-      path: '/approve/$proposalId'
-      fullPath: '/cloud/$organizationSlug/approve/$proposalId'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugApproveProposalIdRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugRouteRoute
     }
     '/api/machines/otlp/v1/logs': {
       id: '/api/machines/otlp/v1/logs'
@@ -2189,25 +1791,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
     }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings'
-      path: '/settings'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
-    }
     '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/': {
       id: '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/'
       path: '/~/servers/public-networking'
       fullPath: '/cloud/$organizationSlug/~/servers/public-networking/'
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/switch': {
-      id: '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/switch'
-      path: '/~/servers/public-networking/switch'
-      fullPath: '/cloud/$organizationSlug/~/servers/public-networking/switch'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
     }
     '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/': {
@@ -2238,34 +1826,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute
     }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/'
-      path: '/previews'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/'
-      path: '/'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/previews': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/previews'
-      path: '/previews'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/previews'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/previews/$repositoryId/$number': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/previews/$repositoryId/$number'
-      path: '/previews/$repositoryId/$number'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/previews/$repositoryId/$number'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugRouteRoute
-    }
     '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId': {
       id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId'
       path: '/resources/$resourceId'
@@ -2279,34 +1839,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId'
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/'
-      path: '/previews/$repositoryId'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/$number': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/$number'
-      path: '/previews/$repositoryId/$number'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/$number'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/close': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/close'
-      path: '/previews/$repositoryId/close'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/close'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/settings': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/previews/$repositoryId/settings'
-      path: '/previews/$repositoryId/settings'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/settings'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
     }
   }
 }
@@ -2323,7 +1855,6 @@ interface ProtectedCloudOrganizationSlugOrgRouteRouteChildren {
   ProtectedCloudOrganizationSlugOrgChar126ServersBuildsRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersBuildsRoute
   ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRoute
   ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
-  ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute
   ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute
 }
 
@@ -2351,8 +1882,6 @@ const ProtectedCloudOrganizationSlugOrgRouteRouteChildren: ProtectedCloudOrganiz
       ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRoute,
     ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute:
       ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute,
-    ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute:
-      ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingSwitchRoute,
     ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute:
       ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute,
   }
@@ -2404,36 +1933,12 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeployments
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteChildren,
   )
 
-interface ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteChildren {
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute
-}
-
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteChildren: ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteChildren =
-  {
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsPreviewsRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsIndexRoute,
-  }
-
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteWithChildren =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute._addFileChildren(
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteChildren,
-  )
-
 interface ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteChildren {
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteWithChildren
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteWithChildren
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute
 }
 
 const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteChildren: ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteChildren =
@@ -2442,24 +1947,12 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteC
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteWithChildren,
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute:
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugSettingsRouteRouteWithChildren,
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute:
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute,
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute:
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute,
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute:
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsIndexRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdNumberRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdCloseRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdSettingsRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugPreviewsRepositoryIdIndexRoute,
   }
 
 const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteWithChildren =
@@ -2470,7 +1963,6 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteW
 interface ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteChildren {
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteWithChildren
   ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute
 }
 
 const ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteChildren: ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteChildren =
@@ -2479,8 +1971,6 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteChildren: Protec
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteWithChildren,
     ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute:
       ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugPreviewsRepositoryIdNumberRoute,
   }
 
 const ProtectedCloudOrganizationSlugProjectProjectSlugRouteRouteWithChildren =
@@ -2513,7 +2003,6 @@ interface ProtectedCloudOrganizationSlugRouteRouteChildren {
   ProtectedCloudOrganizationSlugOrgRouteRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRouteWithChildren
   ProtectedCloudOrganizationSlugProjectRouteRoute: typeof ProtectedCloudOrganizationSlugProjectRouteRouteWithChildren
   ProtectedCloudOrganizationSlugIndexRoute: typeof ProtectedCloudOrganizationSlugIndexRoute
-  ProtectedCloudOrganizationSlugApproveProposalIdRoute: typeof ProtectedCloudOrganizationSlugApproveProposalIdRoute
 }
 
 const ProtectedCloudOrganizationSlugRouteRouteChildren: ProtectedCloudOrganizationSlugRouteRouteChildren =
@@ -2524,8 +2013,6 @@ const ProtectedCloudOrganizationSlugRouteRouteChildren: ProtectedCloudOrganizati
       ProtectedCloudOrganizationSlugProjectRouteRouteWithChildren,
     ProtectedCloudOrganizationSlugIndexRoute:
       ProtectedCloudOrganizationSlugIndexRoute,
-    ProtectedCloudOrganizationSlugApproveProposalIdRoute:
-      ProtectedCloudOrganizationSlugApproveProposalIdRoute,
   }
 
 const ProtectedCloudOrganizationSlugRouteRouteWithChildren =
@@ -2554,14 +2041,12 @@ const ProtectedCloudRouteRouteWithChildren =
 interface ProtectedRouteRouteChildren {
   ProtectedCloudRouteRoute: typeof ProtectedCloudRouteRouteWithChildren
   ProtectedDashboardRoute: typeof ProtectedDashboardRoute
-  ProtectedLoginGateRoute: typeof ProtectedLoginGateRoute
   ProtectedNewRoute: typeof ProtectedNewRoute
 }
 
 const ProtectedRouteRouteChildren: ProtectedRouteRouteChildren = {
   ProtectedCloudRouteRoute: ProtectedCloudRouteRouteWithChildren,
   ProtectedDashboardRoute: ProtectedDashboardRoute,
-  ProtectedLoginGateRoute: ProtectedLoginGateRoute,
   ProtectedNewRoute: ProtectedNewRoute,
 }
 
@@ -2595,19 +2080,16 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   AuthGithubRoute: AuthGithubRoute,
   ClaimSecretRoute: ClaimSecretRoute,
-  DevApprovalDialogRoute: DevApprovalDialogRoute,
   DevSettingsRowsRoute: DevSettingsRowsRoute,
   InviteTokenRoute: InviteTokenRoute,
   DotwellKnownOauthProtectedResourceMcpRoute:
     DotwellKnownOauthProtectedResourceMcpRoute,
   ApiAgentSignupRoute: ApiAgentSignupRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
-  ApiBuildsCheckInRoute: ApiBuildsCheckInRoute,
   ApiCliSplatRoute: ApiCliSplatRoute,
   ApiCliKeyRemovalsRoute: ApiCliKeyRemovalsRoute,
   ApiCliManifestRoute: ApiCliManifestRoute,
   ApiCliPasskeysRoute: ApiCliPasskeysRoute,
-  ApiConfigSplatRoute: ApiConfigSplatRoute,
   ApiEnrollCallbackRoute: ApiEnrollCallbackRoute,
   ApiEnrollCodeRoute: ApiEnrollCodeRoute,
   ApiEnrollKeyRoute: ApiEnrollKeyRoute,
@@ -2615,13 +2097,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGithubCallbackRoute: ApiGithubCallbackRoute,
   ApiGithubConnectRoute: ApiGithubConnectRoute,
   ApiGithubWebhookRoute: ApiGithubWebhookRoute,
-  ApiLogsReadRoute: ApiLogsReadRoute,
   ApiMailUnsubscribeRoute: ApiMailUnsubscribeRoute,
   ApiOrgChangesRoute: ApiOrgChangesRoute,
   ApiRuntimeEventsRoute: ApiRuntimeEventsRoute,
-  ApiRuntimeLogHistoryServicesRoute: ApiRuntimeLogHistoryServicesRoute,
-  ApiRuntimeLogHistoryStatusRoute: ApiRuntimeLogHistoryStatusRoute,
-  ApiRuntimeLogsRoute: ApiRuntimeLogsRoute,
   DotwellKnownOauthAuthorizationServerIndexRoute:
     DotwellKnownOauthAuthorizationServerIndexRoute,
   DotwellKnownOauthProtectedResourceIndexRoute:
@@ -2631,9 +2109,6 @@ const rootRouteChildren: RootRouteChildren = {
   DotwellKnownOauthAuthorizationServerApiAuthRoute:
     DotwellKnownOauthAuthorizationServerApiAuthRoute,
   ApiAgentOrganizationSlugChatRoute: ApiAgentOrganizationSlugChatRoute,
-  ApiBuildsBuildCheckInRoute: ApiBuildsBuildCheckInRoute,
-  ApiBuildsBuildGrantRoute: ApiBuildsBuildGrantRoute,
-  ApiBuildsBuildStepsRoute: ApiBuildsBuildStepsRoute,
   ApiCliAgentActRoute: ApiCliAgentActRoute,
   ApiCliAgentAskRoute: ApiCliAgentAskRoute,
   ApiCliAgentCallsRoute: ApiCliAgentCallsRoute,

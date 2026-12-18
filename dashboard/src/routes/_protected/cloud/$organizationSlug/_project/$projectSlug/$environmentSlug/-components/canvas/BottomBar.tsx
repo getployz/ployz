@@ -15,7 +15,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip
 import type { DeploymentSummary } from "@ployz/sdk";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { deploymentLabel, deploymentLight, deploymentStatusLabel, deploysLabel, uploadLabel, type ChangeGroup } from "#/modules/config-store/store-deployments";
-import { RiskyLines } from "#/modules/deploy-approval/change-rows";
 import { listNames, plural } from "#/lib/plural";
 import { cn } from "#/lib/utils";
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
@@ -23,7 +22,7 @@ import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { EnvironmentChangesReview } from "./EnvironmentChangesReview";
 import type { Busy } from "#/modules/config-store/store-pending";
 import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
-import type { DeployChoice, DeployReview } from "./useStoreChangeActions";
+import type { DeployChoice } from "./useStoreChangeActions";
 
 /**
  * Where the bottom bar renders while the agent is closed: the scene, outside the canvas that turns inert under a panel.
@@ -78,11 +77,8 @@ type BottomBarProps = {
   notSet?: number;
   /** A write the Store hasn't answered for yet, in words (Discarding…). */
   busy?: ReadonlySet<Busy>;
-  preparingDeploy?: boolean;
   queued?: boolean;
   admitted?: string | null;
-  signing?: boolean;
-  review?: DeployReview | null;
   discarding?: ReadonlySet<string>;
   suggestedMessage?: string;
   authors?: ReviewProps["authors"];
@@ -117,11 +113,8 @@ export function BottomBar({
   noServers = false,
   notSet = 0,
   busy = new Set(),
-  preparingDeploy = false,
   queued = false,
   admitted = null,
-  signing = false,
-  review = null,
   discarding,
   suggestedMessage = "",
   authors,
@@ -142,7 +135,7 @@ export function BottomBar({
   // One Save at a time: a second sends the same version and comes back stale.
   const saveable = canSave && !busy.has("saving") && !busy.has("deploying");
   // A double click admits one Deploy: Deploy waits until the Store answers.
-  const admitting = busy.has("saving") || busy.has("deploying") || preparingDeploy || signing || review !== null;
+  const admitting = busy.has("saving") || busy.has("deploying");
   // A rollback to what the Servers already run still deploys: it saves, and its Deployment ends up to date.
   const deployable = hasChanges && !noServers;
   const shown = hasChanges ? undefined : active[0];
@@ -244,22 +237,8 @@ export function BottomBar({
   // With only a Save left to deploy, Discard all returns to that Save: nothing would change.
   const nothingToDiscard = subject.kind === "save";
   const counted = countedWords(subject);
-  const reviewing = review !== null && !queued ? review : null;
-  const grown = reviewing === null ? null : (
-    <div className="max-h-[50dvh] overflow-y-auto border-b px-4 pt-3 pb-4 whitespace-normal sm:w-[32rem]">
-      <RiskyLines draft={reviewing.ask?.draft ?? null} names={reviewing.ask?.names ?? new Map()} picks={reviewing.ask?.picks ?? []} extra={reviewing.extra} />
-    </div>
-  );
   const staged = queued ? (
     <Row icon={<CircleDashedIcon className="size-4 text-muted-foreground" />} title="Queued" detail={null}>{null}</Row>
-  ) : reviewing !== null ? (
-    <Row staged title={counted ?? "Changes to save"} detail={null}>
-      <Button variant="outline" disabled={signing} onClick={reviewing.cancel}>Cancel</Button>
-      <Button variant="intent" disabled={signing} autoFocus onClick={reviewing.confirm}>
-        {signing ? <Spinner data-icon="inline-start" /> : null}
-        Confirm
-      </Button>
-    </Row>
   ) : hasChanges ? (
     <Row staged title={busy.has("discarding") ? "Discarding…" : ((counted ?? "Changes to save") + (notSet > 0 ? ` · ${notSet} not set` : ""))}
       shortTitle={counted ?? "To save"} detail={null}>
@@ -272,7 +251,7 @@ export function BottomBar({
           onMouseEnter={onWarmDeploy} onFocus={onWarmDeploy}
           onClick={(event) => { if (!savesOnly && !event.altKey) deploy(); else if (saveable) save(); }} />}>
           {admitting ? <Spinner data-icon="inline-start" /> : null}
-          {busy.has("deploying") ? "Deploying…" : preparingDeploy ? "Preparing…" : busy.has("saving") ? "Saving…" : savesOnly ? "Save only" : active.length > 0 ? "Deploy next" : "Deploy"}
+          {busy.has("deploying") ? "Deploying…" : busy.has("saving") ? "Saving…" : savesOnly ? "Save only" : active.length > 0 ? "Deploy next" : "Deploy"}
         </TooltipTrigger>
         <TooltipContent>⇧+Enter</TooltipContent>
       </Tooltip>}
@@ -299,7 +278,6 @@ export function BottomBar({
   // A failed Deploy hands its unreached changes back: how it ended stays above them until dismissed.
   const bar = staged || outcome ? (
     <div role="group" aria-label="Bottom bar" className="bottom-bar" data-docked={dock ? true : undefined}>
-      {grown}
       {outcome && !queued ? <AttemptState deployment={outcome} progress={null} onDismiss={() => dismiss(outcome)} /> : null}
       {staged}
     </div>

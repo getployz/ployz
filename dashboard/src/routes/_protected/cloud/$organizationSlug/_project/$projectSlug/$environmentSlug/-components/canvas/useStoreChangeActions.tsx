@@ -3,17 +3,11 @@ import type { ConfigCommand, DiscardTarget, EnvironmentRef } from "@ployz/sdk";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { editFailedSince, reviewMoving, useStoreBusy, waitForPendingEdits, writeMark } from "#/modules/config-store/store-pending";
-import { cachedDiffVersion } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { StoreRefused } from "#/lib/refusal";
 import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store/use-volume-loss-check";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
-import type { RiskLine } from "#/modules/deploy-approval/change-rows";
-import { hasRisk } from "#/modules/deploy-approval/change-rows";
-import { type Confirm, useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
-import type { Ask } from "#/modules/deploy-approval/deploy-tap";
-import { useSaveTap } from "#/modules/deploy-approval/save-sheet";
 type Action = "deploy" | "publish";
 /** A Deploy's own words: what it ships (optional; the Store trims it). */
 type Message = string | null;
@@ -22,7 +16,6 @@ export type DeployChoice = { noPrune: boolean; approved?: boolean };
 const PRUNES: DeployChoice = { noPrune: false };
 /** What a Deploy or Save would delete, waiting on the user. */
 type Loss = { action: Action; check: VolumeLossCheck; message: Message; choice: DeployChoice };
-export type DeployReview = { ask: Ask | null; extra: readonly RiskLine[]; confirm: () => void; cancel: () => void };
 /** How a Deploy or Save went: done, failed (the writer toasted why), asking first, or not sent while a field still stages. */
 type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; loss: Loss } | { status: "staging" };
 
@@ -42,20 +35,16 @@ type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; los
  */
 export function useStoreChangeActions(organizationSlug: string, environment: EnvironmentRef,
   /** The version of the review the user sees: every action acts on exactly it, and a newer one is refused. */
-  version: string, onAdmitted: (deploymentId: string) => void,
-  removed: readonly string[] = []) {
+  version: string, onAdmitted: (deploymentId: string) => void) {
   const writer = useStoreWriter(organizationSlug);
-  const tap = useDeployTap(organizationSlug);
-  const saveTap = useSaveTap(organizationSlug);
   const { queryClient } = useCollectionScope();
   const lossOf = useVolumeLossCheck(organizationSlug);
   // What the user types to confirm: where the data goes from.
   const place = environmentKey(environment);
   const [loss, setLoss] = useState<Loss | null>(null);
-  const [review, setReview] = useState<DeployReview | null>(null);
   // Settles the Save waiting on the dialog: true once it saves, false when the dialog closes first.
   const savePending = useRef<((saved: boolean) => void) | null>(null);
-  const admitting = useStoreBusy(organizationSlug, environment).has("deploying") || tap.preparing;
+  const admitting = useStoreBusy(organizationSlug, environment).has("deploying");
   // The mark shows only after a render, so two clicks in one tick need this lock to admit one Deployment.
   const inFlight = useRef(false);
   const latestVersion = useRef(version);
@@ -84,22 +73,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   }, [queryClient, organizationSlug, environment]);
 
   /** Deploys or saves; resolves with how it went, holding what it would delete when the Store asks first. */
-  const extra: RiskLine[] = [
-    ...removed.map((name): RiskLine => ({ key: `removed:${name}`, subject: name, label: "Removed", risk: "loss" })),
-  ];
-  const confirm: Confirm = (ask) => {
-    if (!hasRisk(ask?.draft ?? null, ask?.picks ?? [], extra)) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const cancel = () => {
-        setReview(null);
-        resolve(false);
-      };
-      setReview({ ask, extra, confirm: () => resolve(true), cancel });
-    });
-  };
-
-  async function run(action: Action, { accept, version }: { accept: readonly string[]; version: string }, message: Message = null, choice = PRUNES,
-    asks: Confirm | null = null): Promise<Outcome> {
+  async function run(action: Action, { accept, version }: { accept: readonly string[]; version: string }, message: Message = null, choice = PRUNES): Promise<Outcome> {
     // Read now, not from the last render: the press that got here may have just staged the field it left.
     const { mark, saving, nonEditSaving } = gesture.current;
     // Each press is judged once: a later one with no pointer or key before it (assistive tech) starts from here.
@@ -117,11 +91,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
       if (reviewMoving(queryClient, organizationSlug, environment, mark, { includeEdits: false })) {
         return { status: "staging" };
       }
-      // Preserve explicit confirmation-evidence version when retrying volume-loss acceptance; otherwise
-      // pick up the fresh diff version landed by the awaited edit(s).
-      if (accept.length === 0) {
-        effectiveVersion = cachedDiffVersion(queryClient, organizationSlug, environment) ?? latestVersion.current;
-      }
+      if (accept.length === 0) effectiveVersion = latestVersion.current;
     } else if (saving || reviewMoving(queryClient, organizationSlug, environment, mark)) {
       return { status: "staging" };
     }
@@ -130,8 +100,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
       ? deployCommand(id, { accept, version: effectiveVersion }, message, choice)
       : { command: "publish", environment, version: effectiveVersion, accept_volume_loss: [...accept], message: message?.trim() || null };
     try {
-      if (command.command === "admit" && command.admit === "deploy") await tap.admit(command, ["confirmation_required"], asks);
-      else if (command.command === "publish") await saveTap.save(command, ["confirmation_required"]);
+      await writer.commit(command, ["confirmation_required"]);
       if (action === "deploy") onAdmitted(id);
       return { status: "done" };
     } catch (error) {
@@ -169,41 +138,25 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   function deploy(message: Message, choice = PRUNES) {
     if (inFlight.current) return;
     inFlight.current = true;
-    const asks = choice.approved === true ? null : confirm;
-    const done = () => {
-      inFlight.current = false;
-      setReview(null);
-    };
-    void run("deploy", { accept: [], version }, message, choice, asks).then(ask).finally(done);
+    void run("deploy", { accept: [], version }, message, choice).then(ask).finally(() => { inFlight.current = false; });
   }
 
   function discard(path: string | null, target: DiscardTarget = "head") {
     return writer.commit({ command: "discard", environment, path, version, target });
   }
 
-  function discardPaths(paths: readonly string[]) {
-    return writer.commit({ command: "discard", environment, path: null, paths: [...paths], version });
-  }
-
   return {
     deploy,
     admitting,
-    preparingDeploy: tap.preparing,
-    signing: tap.signing,
-    review,
     save,
     discard,
-    discardPaths,
-    dialog: (<>
-      {saveTap.sheet}
+    dialog: (
       <DeletionDialog
         open={loss !== null}
         onOpenChange={(open) => {
           if (open) return;
           setLoss(null);
           settleSave(false);
-          tap.drop();
-          saveTap.drop();
         }}
         title={loss?.action === "publish" ? "Next deploy deletes data" : loss?.check.losesWrites ? "Data loss" : "Deletes data"}
         place={place}
@@ -222,6 +175,6 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
           },
         }}
       />
-    </>),
+    ),
   };
 }
