@@ -1,11 +1,10 @@
 ---
 title: Troubleshooting volumes
-description: Fix volume moves that stop partway or are refused, busy volumes, volumes holding other data, and moves cut short by a lost server.
+description: Fix volume moves that stop partway or are refused, volumes holding other data, and copies Ployz keeps.
 ---
 
 Fixes for [moving](../services/move-a-volume.md), [mirroring](../services/mirror-a-volume.md) and
 restoring a volume. The examples move the volume `data` from `web-1` to `web-2`.
-`ployz volume runs data` shows what ran on a volume and how it ended.
 
 ## The original server is writing again
 
@@ -38,80 +37,12 @@ uses a separate volume beside the copy left on `web-2`.
 
 ## A move failed partway
 
-`ployz volume runs data` shows the move as failed, with what went wrong. A move can stop when a
-server or Ployz Cloud goes away during it. What happens next depends on how far it got.
-
-- **Before your service stopped on `web-1`**, it keeps running there with all its data. Run the
-  move again when you're ready.
-- **After it stopped, and before `web-2` was told to start it**, Ployz deletes the copy on
-  `web-2`, then starts your service again on `web-1`. If `web-2` stopped answering, your service
-  starts on `web-1` without waiting for it, and the run names the command that deletes the copy
-  `web-2` keeps. This is also what happens when `web-2`
-  refuses your service at its last check before the switch. The run says why; see
-  [A move says the other server can't start the service](#a-move-says-the-other-server-cant-start-the-service).
-- **Once `web-2` was told to start your service**, the volume belongs to `web-2`. Ployz finishes
-  the move there, and `ployz volume runs data` shows the release that finished it. If that release
-  fails too, or `web-2` won't start your service, your next deploy starts it on `web-2` and
-  finishes the move.
-  The release pulls your service's image on `web-2` when it isn't there, so if the move failed
-  because your registry didn't answer, `ployz volume release data` finishes it once the registry
-  is back.
-
-If the release put the volume back on `web-1` and your service didn't start there, the run says
-"web-1 holds data again, but its Service didn't start there". Deploy, and the deploy starts it.
-
-To finish the cleanup now, or to stop a move or a mirror that's still running, release the volume:
-
-```sh
-ployz volume release data
-```
-
-If Ployz Cloud lost the run itself, the cleanup starts on its own within about an hour. With no
-run in progress, a release repairs a move that stopped. If the copies changed since you started
-the release, it deletes nothing, leaves your service stopped, and asks you to release again.
-
-## A volume command says the volume is busy
-
-```
-data is busy with a mirror; ployz volume runs data 8c41d2e0-5a7f-4b19-a3e6-0f2d9b7c1e58 follows it, and ployz volume release data stops it
-```
-
-A volume runs one move, mirror, restore or release at a time. Follow the run with the
-`ployz volume runs` line, or stop it with `ployz volume release data`, then try again. A mirror
-removal can't be stopped and says it "finishes on its own". A release in progress only says how to
-follow it.
-
-## A volume command says the volume is deploying
-
-```
-data is deploying; the Deploy ends its run
-```
-
-A deploy is running in the volume's environment. Run the command again once the deploy ends.
-
-## A move ended when you deployed
-
-```
-a Deploy took this run over
-```
-
-A deploy never waits for a move. If you deploy before `web-2` is told to start your service, the
-deploy takes the move over. Your service deploys on `web-1`, and Ployz asks for the move again
-once the deploy ends. Nothing is lost.
-
-## A deploy says the volume is starting on another server
-
-```
-data is starting on web-2; it finishes there
-```
-
-A move is past the point where `web-2` was told to start your service, so it can only finish
-there. A deploy follows the move and starts your service on `web-2`, but a deploy with a volume
-change staged on `data` fails with this message, and the change waits for your next deploy. A
-release is refused the same way while the move runs. Wait for the move to end, then deploy.
-
-If the deploy fails with "data is finishing its move on web-2; Deploy again", a release is still
-starting `web-2`. Deploy again once the release ends.
+A move runs inside a deploy, so the deploy says how it ended. If the new copy fails before it
+serves, the deploy starts your service on `web-1` again. If `web-2` stopped answering once `web-1`
+handed the service on, follow
+[When a deploy handed it to a server that stopped answering](../services/volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
+If the deploy says the original volume has its writer again, see
+[The original server is writing again](#the-original-server-is-writing-again).
 
 ## A deploy says the volume was placed on another server
 
@@ -137,100 +68,6 @@ If a deploy fails with "Another deploy placed volume data on a different server 
 again.", two deploys chose a server for it at once. Deploy again, and it starts where the first
 one chose.
 
-## A command says the volume finishes on another server
-
-```
-data finishes on web-2; ployz volume release data finishes it now
-```
-
-A move stopped after `web-2` was told to start your service, and isn't finished yet. Until it is,
-a move, a mirror, a full sync, a resize, a restore point's restore and removing the copy on
-`web-2` are refused. Run the
-`ployz volume release data` line to finish it. A plain `ployz volume sync` still works. While
-Ployz Cloud can't read your servers, removing the volume's mirror is refused until it can.
-
-Restoring the volume stays open, unless a release is waiting for a silent server. Once a restore
-takes over, the move no longer needs finishing.
-
-## Release says the move stopped before its first snapshot
-
-```
-data on web-1 stopped before its first snapshot; ployz volume move data --to web-2
-```
-
-The move stopped before it copied anything, so there is nothing to release. Your data is still on
-`web-1`. Run the `ployz volume move` line it prints.
-
-## Release says the volume has unfinished cuts
-
-```
-data has unfinished cuts on web-1 and web-3, so release cannot finish it on web-2; ployz server rm web-1, then ployz server rm web-3, then ployz volume release data
-```
-
-Earlier moves left unfinished copies on other servers, and they block the move from finishing on
-`web-2`. Run the lines it prints in order. They remove each server it names, then release.
-Removing a mirror is refused with the same lines.
-
-When no move is owed a finish, a release with unfinished copies on more than one server says it
-"cannot pick a writer" instead. It keeps the newest copy, and its lines remove each server whose
-copy it can't keep, then release or move again.
-
-## Release says another copy is still a writer
-
-```
-data-web-1 is still a writer copy, so data can't finish on web-2; ployz volume restore data --from web-1 keeps web-1's data
-```
-
-Another server still holds a copy your service may have written to. To keep that server's data,
-run the `ployz volume restore` line it prints, then deploy. Removing a mirror is refused the same
-way.
-
-## A release waits for a server to answer
-
-```
-waiting for web-1 to answer (check 1 of 8)
-```
-
-A release needs every server to answer. It waits up to 15 minutes for a silent one. When Ployz
-Cloud can't read your servers at all, the run shows "waiting for the Servers to answer". While it
-waits, restoring the volume is refused.
-
-If the server stays silent, the release fails and your service stays down:
-
-- "web-1 did not answer for 15m; data still finishes on web-2; ployz volume release data tries
-  again" when the move belongs to `web-2`.
-- "web-3 did not answer; data's copies are unknown" when it doesn't.
-
-Bring the server back and run `ployz volume release data` again. If the server is gone for good,
-[forget it](../servers/manage-servers.md#forget-a-server-that-is-gone) with **Forget server** on
-its page, or from the CLI with `ployz server forget web-1`.
-
-Once you forget `web-1`, the release fails with "data has no stopped Service container", or "data
-changed since this release was planned; release it again" if you started it yourself. Either way,
-make the copy on `web-2` the volume, then deploy your service:
-
-```sh
-ployz volume restore data --from web-2
-```
-
-## A volume has no writer after you removed a server mid-move
-
-```
-data has no writer and no stopped Service on its copies; ployz volume restore data --from web-2
-```
-
-Removing a server never waits for a move. A move or mirror to or from that server is released,
-and your service stays on the old server. If the server you removed was that old server, nothing
-is left to start your service on. If you removed `web-2` after it was told to start your service,
-you see:
-
-```
-data's writer was on web-2 (removed). Restore from web-1's copy: ployz volume restore data --from web-1
-```
-
-Run the `ployz volume restore` line it prints, then deploy. A removed server is owed no finish, so
-moves of the volume are open again.
-
 ## A deploy says a server's storage pool is missing
 
 ```
@@ -255,19 +92,6 @@ start those with `ployz service start`. To check the pool by hand, run
 ! Could not start shop-production/db on web-2: This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk, then start it again
 ```
 
-## A deploy says the volume finishes on a server that did not answer
-
-```
-data finishes on web-2, which did not answer. Bring web-2 back or forget it with ployz server forget web-2. Restore from web-1's copy: ployz volume restore data --from web-1
-```
-
-`web-2` still owes the move its finish, but it is silent. Bring `web-2` back and deploy again. If
-it's gone for good, forget it, then run the `ployz volume restore` line.
-
-If `web-2` answers but holds no copy, the deploy says "data finishes on web-2, which holds no copy
-to start" instead. Remove `web-2` with the `ployz server rm` line it prints, then run the
-`ployz volume restore` line.
-
 ## A deploy says the volume holds another volume's data
 
 ```
@@ -276,13 +100,10 @@ Volume 'data' holds another Volume's data under the same name, not the data this
 
 A server opens a volume's data only for a service whose approval names that volume. An earlier
 volume with the same name, or another volume's copy, left this data on `web-1`, so your service
-doesn't start there and nothing is deleted. Make the copy you want the volume, then deploy:
+doesn't start there and nothing is deleted. Remove the volume that holds the other data, or
+[restore a backup into a new volume](../services/backups.md#restore-a-backup), then deploy.
 
-```sh
-ployz volume restore data --from web-2
-```
-
-A move or restore that would make a copy the volume, and a new volume made under that name, are
+A move that would make a copy the volume, and a new volume made under that name, are
 refused the same way when a service on the server, running or stopped, was approved for other data
 under that name: "Volume data is mounted by a Container approved for other data". Remove that
 service from the server, or restore the data it was approved for. A mirror is never refused this
@@ -307,18 +128,7 @@ A deploy that makes a new volume says "so no new data is made under Volume 'data
 
 A server changes which copy is the volume, or makes a new one, only while Docker can say which
 services use it. Start Docker on that server, or wait for it to come back, then run the command
-again. In Ployz Cloud, a move, release or restore tries again on its own and fails with "Docker
-isn't answering on web-1" only if Docker stays down.
-
-## A move to another server says the volume already has a copy
-
-```
-error: data already has a copy on web-1, data-web-1
-next: ployz volume mirror rm data-web-1 --if-old-copy
-```
-
-A volume holds one other copy, and `ployz volume move` won't delete it for you. Run the `next:`
-line, then move again. If that copy is a mirror, the line has no `--if-old-copy`.
+again.
 
 ## A move says the other server can't start the service
 
@@ -352,7 +162,7 @@ and doesn't pull again, so a registry outage or a tag pushed since can't change 
 message means the image was deleted from `web-2` in between. Deploy the service, and the deploy
 starts it on `web-2` with its image.
 
-A move or a release that would start your service on a server whose Ployz doesn't remember the
+A move that would start your service on a server whose Ployz doesn't remember the
 image this way starts nothing there and asks you to upgrade that server: `Volume move needs a newer
 Ployz on web-2`. A move stops before it copies anything.
 
@@ -374,20 +184,6 @@ data moved to another server after its mirrors were edited. Discard that change,
 
 You edited the volume's mirrors, then moved it before deploying. Discard the change in Ployz
 Cloud, edit the mirrors again and deploy.
-
-## Deleting an old copy says it is no longer an old copy
-
-```
-data-web-1 is no longer an old copy, so nothing was deleted
-```
-
-A mirror run made that copy the volume's mirror before the delete reached its server, so Ployz
-kept it. A deploy that deletes an old copy or removes a mirror is refused the same way when the
-copy changed. To remove the mirror, use **Remove mirror** on it. A server with Ployz 0.3.0-beta.6
-or older deletes the copy anyway.
-
-A Ployz Cloud from before `--if-old-copy` refuses a `ployz volume mirror rm --if-old-copy` line and
-deletes nothing.
 
 ## A move or mirror says the copy may hold writes the writer doesn't have
 
@@ -415,21 +211,6 @@ that snapshot while the mirror's server can't reach it, the confirmation fails, 
 what it received, and it counts the mirror as a copy that may hold such writes. Every later refresh
 then stops with this message. Delete the mirror with `ployz volume mirror rm`, then mirror again.
 
-## A full sync says the copy may hold writes no other server has
-
-```
-error: data-web-1 may hold writes no other Server has, so sync --full keeps it
-next: ployz volume mirror rm data-web-1 --if-old-copy
-```
-
-`ployz volume sync --full` deletes the mirror's copy before it copies the volume again, so it
-won't run on an old copy or on a copy that may hold writes no other server has. Nothing was
-deleted. Run the `next:` line only once you no longer need what that copy holds, then mirror again.
-If the copy is a mirror, the line has no `--if-old-copy`.
-
-A server running Ployz 0.4.0-beta.2 or earlier gets no full sync. See
-[Ployz asks you to upgrade a server first](#ployz-asks-you-to-upgrade-a-server-first).
-
 ## Ployz asks you to upgrade a server first
 
 ```
@@ -450,17 +231,11 @@ snapshot of the writer, stay done.
 That covers:
 
 - `ployz volume mirror rm`, **Delete copy** in Ployz Cloud and a deploy's delete of a copy there.
-- `ployz volume sync --full` onto it.
-- `ployz volume leftovers rm` of a copy there, which says `Its Ployz would delete
-  shop-production_vol-3f2a's copy`.
 - A mirror, a move or a mirror refresh onto a copy there, unless the pull starts from the
   writer's newest snapshot and so only adds to the copy. A refresh says `data-web-1 refused the
   pull:` before the message.
 
-A release keeps the copies on such a server and still starts your service again. The run ends done
-and names each copy, like `kept data-web-1, since web-1's Ployz would delete it even if it holds
-writes no other Server has (upgrade web-1, then ployz volume mirror rm data-web-1 deletes it)`. The
-cleanup after a deleted volume keeps them too.
+The cleanup after a deleted volume keeps them too.
 
 ## A delete queued before an upgrade deletes nothing
 
@@ -483,10 +258,6 @@ it. Anything else that would delete it stops with this message, and the server k
 was. Run `ployz volume mirror rm` on the copy once you no longer need what it holds, then run the
 command again.
 
-A release that meets such a copy keeps it and still starts your service again. The run ends done and
-names the copy, like `kept data-web-1, which may hold writes no other Server has (ployz volume
-mirror rm data-web-1 deletes it)`.
-
 ## A delete says the copy changed since it was confirmed
 
 ```
@@ -508,36 +279,10 @@ deleted. Look at it again before you delete it`. Open **Delete copy** again.
 
 ## Copies left behind by a deleted volume
 
-After a deploy deletes a volume or an environment, Ployz deletes the volume's mirrors on your other
-servers. It keeps each copy that may hold writes no other server has, such as an old copy a move
-left or a copy a server kept when you added it back. It also keeps every copy
-on a server running Ployz 0.4.0-beta.2 or earlier, since that server would delete it whatever it
-holds. When the cleanup deletes some copies, its run names each one it kept, like `kept
-data-web-1, which may hold writes no other Server has (ployz volume leftovers rm
-shop-production_vol-3f2a --on web-1 deletes it)`.
-
-List the copies Ployz kept:
-
-```
-ployz volume leftovers
-```
-
-Each row shows the copy's server, slot, last snapshot, size, and whether it may hold writes no other
-server has. In Ployz Cloud, a server's page lists these copies under **Copies of deleted volumes**,
-and **Copy delete command** copies the command for one. That section also lists unowned volumes on
-the server that are not attached to any project, with **Move to Trash** so you can restore the data
-into a live environment from Trash or delete it. To delete a leftover copy from a terminal, run
-`ployz volume leftovers rm` with the volume and server from the list. The first run shows the copy
-and deletes nothing:
-
-```
-error: shop-production_vol-3f2a on web-1: slot 7, last snapshot dep-1763600000 (2025-11-20 01:33 UTC), up to 10.0 GB; may hold writes no other Server has. Run ployz volume leftovers rm shop-production_vol-3f2a --on web-1 --confirm 7-1234-written to delete it
-```
-
-Run the line it prints once you no longer need what the copy holds. `ployz` shows what the delete
-destroys and asks you to say yes. If the copy changed since you looked, the delete stops again and
-shows it as it is now. An agent can't delete such a copy while a person in the organization could
-say yes. Its refusal names the line for a person to run.
+After a deploy deletes a volume or an environment, Ployz keeps each copy on your other servers
+that may hold writes no other server has, such as an old copy a move left or a copy a server kept
+when you added it back. It also keeps every copy on a server running Ployz 0.4.0-beta.2 or older,
+since that server would delete it whatever it holds.
 
 When a server refuses for a reason your Ployz Cloud doesn't know, the run shows the server's own
 message after `web-1 refused:`. Upgrade Ployz Cloud if the message asks you to.
@@ -551,8 +296,8 @@ web-1 is busy with data
 A self-hosted Ployz Cloud from before servers kept these copies sends every delete the same way and
 can't read why the server refused. It shows this message, or `web-1 is still busy with data`, for
 a delete of any copy that may hold writes no other server has. Every old copy a move left is one.
-That covers `ployz volume mirror rm`, `ployz volume sync --full`, a deploy that deletes an old copy
-or a mirror, the cleanup after a deleted volume and, rarely, `ployz volume release`. The server
+That covers `ployz volume mirror rm`, a deploy that deletes an old copy or a mirror, and the
+cleanup after a deleted volume. The server
 keeps the copy and nothing is deleted. Trying again gives the same message, and the cleanup tries
 again after each deploy and each hour. The server's own message, `Volume … on this Machine may hold writes no other
 Machine has, so it was kept`, never reaches that Ployz Cloud. Upgrade Ployz Cloud, then run the

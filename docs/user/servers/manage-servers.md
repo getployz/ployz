@@ -476,8 +476,8 @@ service that already runs, deleting a service, a volume or an environment, upgra
 Release Channel, and mirroring, syncing, restoring or resizing a volume. Each still asks what it asked before: your yes, or, for an agent, what the
 [approval settings](../account/permissions.md#choose-what-asks-first) say.
 
-`ployz volume move` needs no signature either, unless the volume's service runs in a region and
-the move leaves it. See [Move a volume](../services/move-a-volume.md).
+A volume moves with its service through `ployz service move` and a deploy. See
+[Move a volume](../services/move-a-volume.md).
 
 `ployz server rm` and `ployz server forget <server>` work only from an approved device or over
 SSH on a server. Elsewhere they stop before changing anything and name the server that needs an
@@ -1079,21 +1079,8 @@ When a server's release can't serve a feature, the feature names that server:
   [Logs](../observe/logs.md).
 - **Copies** on a volume names the servers to upgrade before any volume moves or mirrors. See
   [Move a volume](../services/move-a-volume.md).
-- **`ployz volume move`** onto such a server fails. If the server already runs the newest release
-  on your channel, a later release brings the feature, and the message reads:
-
-  ```text
-  Volume move is not in Ployz 0.2.4 on web-2 yet.
-  ```
-  Every volume move, mirror, sync, release, restore and mirror removal, and a Deploy that restores
-  a volume onto a new server, also needs every server that holds or receives the volume to run a
-  Ployz new enough to refuse a request from an older run. The message names what you ran and the
-  server: "Volume move needs a newer Ployz on web-1, which runs 0.3.0. Upgrade it to 0.3.1." when
-  that server's release is behind your channel's. When Ployz can't tell, it says only what is
-  missing: "Mirror removal is not in Ployz 0.3.0 on web-2."
-  A volume move onto a server on 0.3.0-beta.6 is refused before any data moves: that release can
-  take the volume, but can't put the moved service back in web traffic. A move that already reached
-  such a server waits at "Starting" until you upgrade it, then finishes.
+- **A volume resize** on such a server fails and names it: "Volume resize needs a newer Ployz on
+  web-1." Upgrade it, then resize again.
 - **Drain** in Ployz Cloud names the servers to upgrade before it changes anything:
   "Drains need a newer Ployz on web-1".
 - **Deploy** through Ployz Cloud names the server to upgrade before it runs anything:

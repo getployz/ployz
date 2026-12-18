@@ -76,22 +76,19 @@ a copy. If a deploy creates the volume while the change is in progress, Ployz re
 deploy made instead, or, if that deploy is still under way or just ended, stops and asks you to run
 it again in a few minutes. Once the volume deploys, you
 can grow it on Ployz Cloud while its service keeps running. Type a larger **Storage limit** there
-and click **Grow**. The panel shows the resize until it ends. Before you confirm,
-it refuses a smaller limit, and a server whose Ployz is too old to grow it or that isn't reporting
-to Cloud. You can also grow it from the CLI, which goes through
-Ployz Cloud too:
+and press Enter. The field reads "Growing to 20 GB…" until the server answers. Before you confirm,
+it refuses a smaller limit. You can also resize it from the CLI, with or without Ployz Cloud:
 
 ```sh
-# Grow the data volume to 20 GB on every server that holds a copy
-ployz volume set data --size 20 --wait
+# Grow the data volume to 20 GB on the server that writes it
+ployz volume set data --size 20
 ```
 
-Without Ployz Cloud, a deployed volume keeps its limit: `ployz volume set --size` refuses and
-says so.
-
-Ployz grows each mirror first and the copy your service writes to last. If one server holding
-a copy has no room, Ployz refuses the whole resize, names that server, and the volume keeps its
-old limit. `ployz volume runs data` shows how a resize went. The new limit isn't a staged
+Ployz sets the new limit on the server that writes the volume, and prints
+`Volume data now holds 20000000000.` once it holds it. Mirrors keep their own limit. If that
+server has no room, Ployz refuses, names the server, and the volume keeps its old limit. A server
+whose Ployz is too old to resize is refused with "Volume resize needs a newer Ployz on web-1." The
+new limit isn't a staged
 change: `ployz diff` shows nothing, and your next deploy leaves the service's container alone.
 A Docker volume has no limit to grow. A version saved before a resize, grow or shrink, deploys
 at the size the volume holds now.
@@ -99,19 +96,14 @@ at the size the volume holds now.
 To shrink a deployed volume, run the same command with a smaller number:
 
 ```sh
-# Shrink the data volume to 8 GB on every server that holds a copy
-ployz volume set data --size 8 --wait
+# Shrink the data volume to 8 GB on the server that writes it
+ployz volume set data --size 8
 ```
 
-Ployz shrinks the copy your service writes to first, then each mirror. A volume can't shrink
-below what it holds plus some headroom: 10% or 1 GB, whichever is larger. If a server's copy
-holds too much for the new limit, Ployz names the server and the smallest size it accepts,
-rounded up to a whole GB, and stops; a server whose Ployz is too old to shrink is named too. If the
-copy your service writes to refuses, the volume keeps its old limit. If a mirror refuses after that
-copy shrank, the volume has its new limit: free space in it, run `ployz volume sync data` so the
-mirror's copy follows, then run the same `ployz volume set` again. A shrink asked while a deploy
-of the environment is in flight is refused before any copy changes and names that deployment: run
-the same command again when it ends. A shrunk volume has less free space, so it may fill up sooner.
+Ployz Cloud's panel only grows; shrink from the CLI. A volume can't shrink below what it holds
+plus some headroom: 10% or 1 GB, whichever is larger. If the copy holds too much for the new
+limit, Ployz names the server and the smallest size it accepts, and the volume keeps its old
+limit. A shrunk volume has less free space, so it may fill up sooner.
 
 Running `ployz volume set data --size 8` with the size the volume already has asks every server
 to hold that size. That is how to finish a shrink a mirror refused or one that was interrupted:
@@ -423,8 +415,8 @@ the restore until that deploy ends.
 
 ## Move a volume
 
-`ployz volume move data --to web-2` moves a volume and the service that mounts it to another
-server. See [Move a volume](move-a-volume.md).
+Mirror the volume onto the other server, then move the service that mounts it and deploy. See
+[Move a volume](move-a-volume.md).
 
 ## When a volume has no writer
 
@@ -445,32 +437,19 @@ service and every service that depends on it as **Not attempted**, and the deplo
 names where the data is. `ployz deploy` exits 3:
 
 ```
-Volume data has no writer; web-2 holds its only copy. Make it the writer: ployz volume restore data --from web-2
+Volume data has no writer; web-2 holds its only copy
 ```
 
-Run the `ployz volume restore` line it prints to make that copy the writer again, then deploy.
+Bring the writer's server back, or [restore a backup into a new volume](backups.md#restore-a-backup).
 When none of your servers holds a copy, for example because the only one is on a server you
 removed, the deploy still won't start the service on a new, empty volume:
 
 ```
-Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. If the data is gone, run ployz volume rm data --env <environment> to delete the Volume's record, then add it back with ployz volume add data --env <environment> --mount <service>:<path> and deploy
+Volume data was deployed, but no Server in this Cluster holds a copy of it
 ```
 
-Without Ployz Cloud, `ployz volume restore` runs from the CLI, and the reason prints the same
-line. It asks every server what it holds first, and it refuses while one of them doesn't answer,
-since a copy there could become a second writer. It also refuses while another server holds a
-copy, because a restore needs the only one, and while a server holding a copy runs a Ployz too old
-for it. Then it makes the copy the writer and names the
-snapshot it restored from:
-
-```
-$ ployz volume restore data --from web-2
-Restored data on web-2 from 2026-10-22 20:58:27 UTC; writes after that time are lost.
-Deploy to start the Services that use it.
-next: ployz deploy
-```
-
-Run it again and it says `data's writer is already on web-2; nothing to restore.` and exits 0.
+If a server you removed still holds its data, add it back. If the data is gone, remove the volume
+with `ployz volume rm data`, add it again with `ployz volume add` and deploy.
 
 On 0.x, when the surviving copy is a mirror of a service's volume, fail over to it with
 `ployz volume failover` instead, see [When its server goes down](#when-its-server-goes-down). In
@@ -481,12 +460,7 @@ If several servers hold copies, it names them. Keep the newest. In Ployz Cloud, 
 **Copies** shows whether each is a mirror or an old copy. Delete an old copy with the × on its
 row, and a mirror with **Remove mirror**. The error prints
 no `ployz volume mirror rm` line for them, because such a line run later could delete a copy that
-has since become the mirror. A volume that is [mid-move](../troubleshooting/volumes.md#a-move-failed-partway) blocks its service too, and names the
-`ployz volume release` line that stops the move. A move that stopped before its first snapshot
-has nothing to release, so it names the `ployz volume move` line that runs the move again.
-Without Ployz Cloud, the error for several copies says to keep the newest, remove each other
-server from the Cluster with `ployz server rm`, which takes its services off it too, then run
-`ployz volume restore`. Or start over empty with `ployz volume rm data`. A mid-move volume says only that stopping the move needs Ployz Cloud.
+has since become the mirror.
 
 Services that share a volume are blocked together: when any volume one of them mounts can't be
 mounted, all of them are blocked with that reason, and so is every service that depends on one of
@@ -518,9 +492,7 @@ waits there for 7 days, counted only while the server runs, then Ployz deletes i
 Until then it still takes its space. A server that hasn't been upgraded to a Ployz with the trash deletes the data at once.
 
 Ployz keeps any copy on another server that may hold writes no other server has, such as an old
-copy a move left. `ployz volume leftovers` lists those copies, and `ployz volume leftovers rm`
-deletes one after showing it, into that server's trash. See
-[Copies left behind by a deleted volume](../troubleshooting/volumes.md#copies-left-behind-by-a-deleted-volume).
+copy a move left.
 
 1. Open the volume and click **Delete volume** under **Danger**. **Keep volume** undoes it.
 2. Click **Delete data**, or **Deploy**.
