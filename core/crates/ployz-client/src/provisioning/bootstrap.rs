@@ -42,6 +42,7 @@ enum Mirrors {
 
 struct Kept {
     cache: ReleaseCache,
+    _scratch: Option<TempDir>,
 }
 
 const RELEASE: &str = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -53,15 +54,16 @@ fn this_version() -> Result<MachineVersion, ProvisionError> {
 
 impl Release {
     pub(super) async fn verify_for_remote(architecture: &str) -> Result<Self, ProvisionError> {
-        let cache = std::env::var_os("XDG_CACHE_HOME")
-            .filter(|directory| !directory.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-            .unwrap_or_else(std::env::temp_dir)
-            .join("ployz")
-            .join("releases");
+        let scratch = tempfile::Builder::new()
+            .prefix("ployz-release-")
+            .tempdir()
+            .map_err(|source| ProvisionError::BootstrapIo {
+                stage: "create bootstrap directory",
+                source,
+            })?;
         let kept = Kept {
-            cache: ReleaseCache::new(cache),
+            cache: ReleaseCache::new(scratch.path()),
+            _scratch: Some(scratch),
         };
         Self::published(architecture, kept).await
     }
@@ -69,6 +71,7 @@ impl Release {
     pub(super) async fn verify_here() -> Result<Self, ProvisionError> {
         let kept = Kept {
             cache: ReleaseCache::on_host(),
+            _scratch: None,
         };
         Self::published(std::env::consts::ARCH, kept).await
     }
