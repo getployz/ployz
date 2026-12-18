@@ -415,8 +415,6 @@ fn dns_records(hostname: &Hostname, evidence: &DomainEvidence) -> Vec<DnsRecord>
         .collect()
 }
 
-/// The name of `hostname`'s record in the zone of its registrable domain, `@` at the
-/// zone's apex: `app` for both `app.example.com` and `app.example.co.uk`.
 fn record_name(hostname: &Hostname) -> String {
     let hostname = hostname.as_str();
     psl::domain_str(hostname)
