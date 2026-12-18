@@ -39,7 +39,7 @@ ployz server add [OPTIONS] [destination]
 | `--name <name>` | Name the Server; it takes its hostname when omitted. |
 | `--region <KEY>` | Put the Server in region KEY; it starts in default when omitted. |
 | `--no-install` | Skip installing Ployz; the Server runs it already. |
-| `--storage <storage>` | zfs sets up Managed volumes [Cloud default]; zfs:<device> uses an empty disk; none is Docker only. |
+| `--storage <storage>` | zfs sets up Managed volumes [Cloud default]; zfs:&lt;device> uses an empty disk; none is Docker only. |
 | `--public-ip <public-ip>` | The public IP it advertises; auto finds it, none advertises none. Default `auto`. |
 | `-i, --ssh-key <ssh-key>` | SSH private key for DESTINATION. Default `~/.ssh/id_ed25519`. |
 | `--replace-docker` | Replace a Docker Ployz can't use with Docker's own packages; Docker restarts. |
@@ -63,7 +63,7 @@ ployz server add [OPTIONS] [destination]
 | `--show-recovery-code` | Print the recovery code under --json when founding a Cluster. |
 | `--trust-passkey <CODE>` | Trust this passkey of yours on the Cluster this Server founds; repeat for more. Its code is on Security in Ployz Cloud. |
 | `--no-passkeys` | Found the Cluster without trusting your passkeys; approve one later with ployz device approve. |
-| `--bucket <URL>` | Found the Cluster awaiting the Sealing Key backed up in this bucket, as https://<endpoint>/<bucket>; then run ployz recover --bucket. |
+| `--bucket <URL>` | Found the Cluster awaiting the Sealing Key backed up in this bucket, as https://&lt;endpoint>/&lt;bucket>; then run ployz recover --bucket. |
 | `--bucket-region <bucket-region>` | The bucket's region. Default `auto`. |
 | `--credentials-stdin` | Read the bucket's access key ID and secret access key from stdin, one per line. |
 
@@ -218,8 +218,8 @@ ployz server set [OPTIONS] <server>
 | `--name <name>` | Its new name. |
 | `--region <KEY>` | Move the Server to region KEY; '' moves it to default. |
 | `--pool <NAME>` | Put the Server in pool NAME, so only replicas set to that pool run on it; '' takes it out. |
-| `--public-ip <IP|none>` | The public IP it advertises; none advertises none. |
-| `--build-concurrency <N|auto>` | Builds this Server runs at once; auto follows its roles and RAM. |
+| `--public-ip <IP\|none>` | The public IP it advertises; none advertises none. |
+| `--build-concurrency <N\|auto>` | Builds this Server runs at once; auto follows its roles and RAM. |
 | `--wg-endpoint <IP[:PORT]>` | Where peers reach this Server over WireGuard; every other Server the command reaches dials the first one now, even if this Server is unreachable. |
 | `-y, --yes` | Go ahead without asking when it moves Services off the Server or turns off web traffic on the last Server taking it. |
 | `<server>` | Server name or ID. |

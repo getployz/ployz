@@ -28,8 +28,8 @@ ployz domain add [OPTIONS] <service> [host]
 | `--prefix <prefix>` | Generated domain's prefix [default: a free one when the Service has no generated domain]. |
 | `--port <port>` | Container port it reaches [default: the container's PORT]. |
 | `--login <login>` | Ask visitors to sign in with Ployz first; =off lets everyone in again. One of `on`, `off`. |
-| `--login-open <PATH>` | A path anyone reaches without signing in, like /webhook/*; repeat for more. |
-| `--login-only <PATH>` | Ask for the login only on this path, like /admin/*; repeat for more. |
+| `--login-open <PATH>` | A path anyone reaches without signing in, like /webhook/\*; repeat for more. |
+| `--login-only <PATH>` | Ask for the login only on this path, like /admin/\*; repeat for more. |
 | `--login-user-header <HEADER>` | Send who signed in to the app in this header too, like X-WEBAUTH-USER. |
 
 See [services/domains.md](../../services/domains.md).
@@ -97,9 +97,9 @@ ployz domain set [OPTIONS] <service> <prefix>
 | `--domain <domain>` | Which generated domain, by hostname or prefix, when it has several. |
 | `--port <port>` | Container port it reaches [default: the container's PORT]. |
 | `--login <login>` | Ask visitors to sign in with Ployz first; =off lets everyone in again. One of `on`, `off`. |
-| `--login-open <PATH>` | A path anyone reaches without signing in, like /webhook/*; repeat for more. |
-| `--login-only <PATH>` | Ask for the login only on this path, like /admin/*; repeat for more. |
+| `--login-open <PATH>` | A path anyone reaches without signing in, like /webhook/\*; repeat for more. |
+| `--login-only <PATH>` | Ask for the login only on this path, like /admin/\*; repeat for more. |
 | `--login-user-header <HEADER>` | Send who signed in to the app in this header too, like X-WEBAUTH-USER. |
-| `--patch <JSON>` | Set the domain's login from an object shaped like its --json, for example '{"login":{"open":["/webhook/*"]}}'; null removes it. |
+| `--patch <JSON>` | Set the domain's login from an object shaped like its --json, for example '{"login":{"open":["/webhook/\*"]}}'; null removes it. |
 
 See [services/domains.md](../../services/domains.md).

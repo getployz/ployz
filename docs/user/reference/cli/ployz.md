@@ -18,10 +18,14 @@ Every command takes these flags:
 
 | Command | What it does |
 | --- | --- |
+| [`ployz account`](account.md) | Commands: notifications, session, agent |
+| [`ployz analytics`](analytics.md) | Commands: show, on, goal |
 | [`ployz apply`](apply.md) | Stage what ployz.ts changes in an Environment |
+| [`ployz approval`](approval.md) | List, approve, deny and follow requests waiting for a person's approval |
 | [`ployz backup`](backup.md) | Back up Volumes to an S3 bucket |
 | [`ployz build`](build.md) | Build one Git Service and push it to a Server that granted the build |
 | [`ployz cloud`](cloud.md) | Manage Cloud |
+| [`ployz cluster`](cluster.md) | Show the Cluster, and change its name, web traffic or Private Access |
 | [`ployz completion`](completion.md) | Generate shell completion |
 | [`ployz config`](config.md) | Manage Configs: folders of text files Services mount |
 | [`ployz ctx`](ctx.md) | Show where commands act, or manage local contexts |
@@ -38,9 +42,9 @@ Every command takes these flags:
 | [`ployz explain`](explain.md) | Describe one Setting with an example |
 | [`ployz get`](get.md) | Show Settings: every Service, one Service, or one Setting |
 | [`ployz github`](github.md) | Connect GitHub so Services can build your repositories |
+| [`ployz history`](history.md) | Show saved versions to undo or roll back to |
 | [`ployz ingress`](ingress.md) | Show which Doors each Server opens for web traffic |
 | [`ployz init`](init.md) | Write ployz.ts from an Environment as it stands |
-| [`ployz history`](history.md) | Show saved versions to undo or roll back to |
 | [`ployz key`](key.md) | Make and manage the keys CI and agents deploy with, or trust an install command's key |
 | [`ployz link`](link.md) | Link this directory to a Project and Environment |
 | [`ployz login`](login.md) | Sign this device in to Ployz Cloud and approve it on your servers |
@@ -49,8 +53,9 @@ Every command takes these flags:
 | [`ployz mcp`](mcp.md) | Serve the agent tools to a coding agent as MCP tools over stdio |
 | [`ployz metrics`](metrics.md) | Show CPU, memory, network and disk for Services or a Server |
 | [`ployz open`](open.md) | Open a domain behind a Ployz login with no user header, signed in with this computer's device key |
-| [`ployz plan`](plan.md) | Show what ployz.ts changes in an Environment |
+| [`ployz org`](org.md) | List, make or switch Organizations |
 | [`ployz permissions`](permissions.md) | Show what you may do, what asks someone first and what's refused, and the rule behind each |
+| [`ployz plan`](plan.md) | Show what ployz.ts changes in an Environment |
 | [`ployz preview`](preview.md) | List, deploy and close pull request previews |
 | [`ployz private-access`](private-access.md) | Show which Servers run the Private Access router |
 | [`ployz project`](project.md) | Manage Projects |
@@ -59,18 +64,13 @@ Every command takes these flags:
 | [`ployz recovery`](recovery.md) | Back up the Sealing Key with a recovery code |
 | [`ployz region`](region.md) | List and rename regions |
 | [`ployz schema`](schema.md) | Print the settings catalog as JSON Schema, with every command at the root: all of it, one Service, or one Setting |
+| [`ployz server`](server.md) | Manage Servers |
 | [`ployz service`](service.md) | Manage services |
 | [`ployz set`](set.md) | Stage Setting values |
 | [`ployz status`](status.md) | Show who you are, where commands act, and what is staged, deploying or needs attention |
 | [`ployz template`](template.md) | Browse and install application templates |
+| [`ployz trash`](trash.md) | List, restore and delete Projects and Environments in Trash |
 | [`ployz unset`](unset.md) | Return Settings to their defaults |
 | [`ployz update`](update.md) | Stage a Service's update to its newest image or commit |
+| [`ployz uptime`](uptime.md) | Without service: every Service with an uptime check in the Environment under `services`: whether visitors reach it now (up, unreachable, or pending before its first probe), its URL, its uptime percentage over the range, and its open incident with when it opened and what the check got back |
 | [`ployz volume`](volume.md) | Manage Volumes |
-| [`ployz server`](server.md) | Manage Servers |
-| [`ployz cluster`](cluster.md) | Show the Cluster, and change its name, web traffic or Private Access |
-| [`ployz trash`](trash.md) | List, restore and delete Projects and Environments in Trash |
-| [`ployz uptime`](uptime.md) | Without service: every Service with an uptime check in the Environment under `services`: whether visitors reach it now (up, unreachable, or pending before its first probe), its URL, its uptime percentage over the range, and its open incident with when it opened and what the check got back. Use it to find which Services are down. With service: its uptime over the range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms, and its incidents with what each region saw. The response time is `series`: all regions together first, then each region, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 60 values, null where no probe passed. With service and check true: checks its public address right now from every region, waits up to about ten seconds, then answers its status and each region's verdict, HTTP answer and response time under `results`. If answered is false, results are still coming in. Changes no setting |
-| [`ployz approval`](approval.md) | List, approve, deny and follow requests waiting for a person's approval |
-| [`ployz account`](account.md) | Commands: notifications, session, agent |
-| [`ployz analytics`](analytics.md) | Commands: show, on, goal |
-| [`ployz org`](org.md) | List, make or switch Organizations |

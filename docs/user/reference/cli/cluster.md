@@ -43,7 +43,7 @@ ployz cluster show [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--check <true|false>` | true checks the Cluster Domain again first, as the dashboard's Check again does. One of `true`, `false`. |
+| `--check <true\|false>` | true checks the Cluster Domain again first, as the dashboard's Check again does. One of `true`, `false`. |
 
 ```text
 Examples:

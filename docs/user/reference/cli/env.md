@@ -23,8 +23,8 @@ ployz env asks [OPTIONS] [name]
 | --- | --- |
 | `<name>` | The Environment [default: the Project's Default Environment]. |
 | `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--agent-deploys <ask|allow|organization>` | Whether an agent's deploys ask a person first. One of `ask`, `allow`, `organization`. |
-| `--destructive-deploys <ask|allow|organization>` | Whether an agent's deploys that destroy something ask a person first. One of `ask`, `allow`, `organization`. |
+| `--agent-deploys <ask\|allow\|organization>` | Whether an agent's deploys ask a person first. One of `ask`, `allow`, `organization`. |
+| `--destructive-deploys <ask\|allow\|organization>` | Whether an agent's deploys that destroy something ask a person first. One of `ask`, `allow`, `organization`. |
 
 Needs `environments:approvals`. See [environments/environments.md](../../environments/environments.md).
 

@@ -95,6 +95,8 @@ ployz config put app-settings app.conf --from ./app.conf --mode 0440 --uid 1000 
 Without `--from`, or with `--from -`, `ployz config put` reads the file from stdin. The CLI
 reads at most 32 MiB of it, so a wrong path such as a disk image or `/dev/zero` fails at once.
 
+Every `ployz config` command is in the [CLI reference](../reference/cli/config.md).
+
 ## Good to know
 
 - **Small text files.** Each file holds up to 256 KB of UTF-8 text, and one service mounts up to

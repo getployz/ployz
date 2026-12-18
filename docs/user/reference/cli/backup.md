@@ -26,7 +26,7 @@ ployz backup add [OPTIONS] <url>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `<url>` | The bucket, as https://<endpoint>/<bucket>. |
+| `<url>` | The bucket, as https://&lt;endpoint>/&lt;bucket>. |
 | `--bucket-region <bucket-region>` | The bucket's region. Default `auto`. |
 | `--credentials-stdin` | Read the access key ID and the secret access key from stdin, one per line. |
 | `--show-recovery-code` | Print a new recovery code under --json. |
@@ -44,7 +44,7 @@ ployz backup adopt [OPTIONS] <url>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `<url>` | The bucket, as https://<endpoint>/<bucket>. |
+| `<url>` | The bucket, as https://&lt;endpoint>/&lt;bucket>. |
 | `--bucket-region <bucket-region>` | The bucket's region. Default `auto`. |
 | `--credentials-stdin` | Read the access key ID and the secret access key from stdin, one per line. |
 

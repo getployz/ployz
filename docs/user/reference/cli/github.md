@@ -125,7 +125,7 @@ ployz github tree [OPTIONS] <repository> [path]
 | `<repository>` | OWNER/REPO. |
 | `<path>` | Only files under this directory. |
 | `--ref <ref>` | Branch, tag or commit; the default branch if omitted. |
-| `--match <GLOB>` | Only paths matching this glob, like **/Dockerfile or apps/*/package.json. |
+| `--match <GLOB>` | Only paths matching this glob, like \*\*/Dockerfile or apps/\*/package.json. |
 
 See [deploy/github.md](../../deploy/github.md).
 

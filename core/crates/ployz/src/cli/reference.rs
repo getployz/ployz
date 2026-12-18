@@ -31,11 +31,18 @@ fn listed(arg: &Arg, globals: bool) -> bool {
         && !["help", "version"].contains(&arg.get_id().as_str())
 }
 
-fn cell(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('<', "&lt;")
+        .replace('*', "\\*")
         .replace('|', "\\|")
+}
+
+fn cell(text: &str) -> String {
+    escaped(&flat(text))
 }
 
 fn name(arg: &Arg) -> String {
@@ -113,7 +120,13 @@ fn arguments(out: &mut String, command: &Command, globals: bool) {
         if let Some(env) = arg.get_env() {
             write!(what, " Reads `{}`.", env.to_string_lossy()).unwrap();
         }
-        writeln!(out, "| `{}` | {} |", name(arg), what.trim()).unwrap();
+        writeln!(
+            out,
+            "| `{}` | {} |",
+            name(arg).replace('|', "\\|"),
+            what.trim()
+        )
+        .unwrap();
     }
     out.push('\n');
 }
@@ -157,7 +170,7 @@ fn section(out: &mut String, command: &Command, page: &str) {
         out,
         "## {}\n\n{}\n\n```sh\n{usage}\n```\n",
         command.get_bin_name().unwrap(),
-        about.trim()
+        escaped(about.trim())
     )
     .unwrap();
     arguments(out, command, false);
@@ -170,7 +183,7 @@ fn section(out: &mut String, command: &Command, page: &str) {
 fn front(title: &str, description: &str) -> String {
     format!(
         "---\ntitle: {title}\ndescription: {}\n---\n\n",
-        serde_json::to_string(&cell(description)).unwrap()
+        serde_json::to_string(&flat(description)).unwrap()
     )
 }
 
@@ -184,21 +197,24 @@ fn pages() -> BTreeMap<String, String> {
     index.push_str("Every `ployz` command, with its flags. The [CLI guide](../../cli/overview.md) shows how to install, sign in and script it.\n\nEvery command takes these flags:\n\n");
     arguments(&mut index, &root, true);
     index.push_str("| Command | What it does |\n| --- | --- |\n");
-    for command in shown(&root) {
+    let mut commands = shown(&root).collect::<Vec<_>>();
+    commands.sort_by_key(|command| command.get_name());
+    for command in commands {
         let page = format!("reference/cli/{}.md", command.get_name());
         let about = command
             .get_about()
             .map(ToString::to_string)
             .unwrap_or_default();
+        let about = about.split(". ").next().unwrap_or_default();
         writeln!(
             index,
             "| [`ployz {}`]({}.md) | {} |",
             command.get_name(),
             command.get_name(),
-            cell(&about)
+            cell(about)
         )
         .unwrap();
-        let mut out = front(&format!("ployz {}", command.get_name()), &about);
+        let mut out = front(&format!("ployz {}", command.get_name()), about);
         section(&mut out, command, &page);
         pages.insert(
             format!("{}.md", command.get_name()),

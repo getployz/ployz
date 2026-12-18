@@ -33,7 +33,7 @@ ployz template install [OPTIONS] [template]
 | `--name <PREFIX>` | Prefix for staged Service, Volume, and Config names. |
 | `--set <KEY=VALUE>` | Set a non-secret template input; repeatable (refuses secret inputs). |
 | `--secret-file <KEY=PATH>` | Read a secret template input from PATH (- for stdin); repeatable. |
-| `--domain <MEMBER=generated|HOST|none>` | Override a public member's domain; repeatable. |
+| `--domain <MEMBER=generated\|HOST\|none>` | Override a public member's domain; repeatable. |
 
 See [cli/templates.md](../../cli/templates.md).
 

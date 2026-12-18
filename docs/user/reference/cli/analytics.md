@@ -13,7 +13,7 @@ ployz analytics [OPTIONS] [COMMAND]
 
 ## ployz analytics show
 
-Read or change an Environment's web analytics, by mode. Reads: web shows visitors, pageviews and the top pages and referrers; api the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests; errors the 4xx and 5xx counts, failures by route and status, and the newest failing requests; goals each goal's visitors, views and conversion rate. Rates are percentages. Changes: on turns analytics on (owner or admin); goal_add adds a goal counting visitors who reach path, where * matches any run of characters; goal_rm deletes a goal by its name or path
+Read or change an Environment's web analytics, by mode. Reads: web shows visitors, pageviews and the top pages and referrers; api the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests; errors the 4xx and 5xx counts, failures by route and status, and the newest failing requests; goals each goal's visitors, views and conversion rate. Rates are percentages. Changes: on turns analytics on (owner or admin); goal_add adds a goal counting visitors who reach path, where \* matches any run of characters; goal_rm deletes a goal by its name or path
 
 ```sh
 ployz analytics show [OPTIONS] [MODE]
@@ -25,7 +25,7 @@ ployz analytics show [OPTIONS] [MODE]
 | `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Defaults to the Project's Default Environment. |
 | `--goal <GOAL>` | For goal_rm: the goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done. |
 | `--name <NAME>` | What the goal is called, e.g. Signed up. |
-| `--path <PATH>` | The path it counts, e.g. /signup/done or /docs/*. |
+| `--path <PATH>` | The path it counts, e.g. /signup/done or /docs/\*. |
 | `--project <PROJECT>` | The Project, by name, e.g. shop. Leave it out when the Organization has only one Project. |
 | `--range <RANGE>` | For web and goals: today, 7d, 30d, or days in the site's time zone as YYYY-MM-DD..YYYY-MM-DD, both included (default 30d). |
 | `--service <SERVICE>` | For api and errors: only this Service's requests, by name, e.g. web. |
@@ -74,7 +74,7 @@ ployz analytics goal [OPTIONS] [COMMAND]
 
 ## ployz analytics goal add
 
-Add a goal that counts the visitors who reach a path. In the path, * matches any run of characters. Fails if a goal already counts that path
+Add a goal that counts the visitors who reach a path. In the path, \* matches any run of characters. Fails if a goal already counts that path
 
 ```sh
 ployz analytics goal add [OPTIONS] <NAME> <PATH>
@@ -83,7 +83,7 @@ ployz analytics goal add [OPTIONS] <NAME> <PATH>
 | Argument | What it does |
 | --- | --- |
 | `<NAME>` | What the goal is called, e.g. Signed up. |
-| `<PATH>` | The path it counts, e.g. /signup/done or /docs/*. |
+| `<PATH>` | The path it counts, e.g. /signup/done or /docs/\*. |
 | `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Defaults to the Project's Default Environment. |
 | `--project <PROJECT>` | The Project, by name, e.g. shop. Leave it out when the Organization has only one Project. |
 
