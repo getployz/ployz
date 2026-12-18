@@ -667,7 +667,7 @@ commands! {
     /// Writes of one Environment applied together, all or none.
     Batch(Batch) -> Batch(Batched)
         needs ChangesStage
-        guarded by expect
+        converges
         agent [service_add, volume_add, config_write, config_rename, config_remove, discard, template_install]
         => {
             crate::scope::lock(tx, who, &c.environment)?.expect(c.expect)?;

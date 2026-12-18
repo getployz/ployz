@@ -260,7 +260,6 @@ macro_rules! define_request_body {
                 type Response = $unary_response;
 
                 const PATH: &'static str = concat!("/", $package, ".MachineRpc/", stringify!($unary_variant));
-                const RESEND: Resend = Resend::$unary_resend $(($unary_key))?;
                 type ResendKind = resend::$unary_resend;
 
                 fn into_request(request: Self::Request) -> RpcRequest {
@@ -294,7 +293,6 @@ macro_rules! define_request_body {
                 type Response = $progress_response;
 
                 const PATH: &'static str = concat!("/", $package, ".MachineRpc/", stringify!($progress_variant));
-                const RESEND: Resend = Resend::$progress_resend $(($progress_key))?;
                 type ResendKind = resend::$progress_resend;
 
                 fn into_request(request: Self::Request) -> RpcRequest {
@@ -370,10 +368,8 @@ pub trait Rpc {
     /// The fully qualified gRPC path this RPC is dispatched on.
     const PATH: &'static str;
 
-    /// How the Machine tells a resend of this RPC from a new request: its catalog row.
-    const RESEND: Resend;
-
-    /// [`Self::RESEND`] as a [`resend`] type, for a caller's bound to name.
+    /// How the Machine tells a resend of this RPC from a new request, as its catalog row
+    /// declares it: a [`resend`] type, for a caller's bound to name.
     type ResendKind;
 
     fn into_request(request: Self::Request) -> RpcRequest;
