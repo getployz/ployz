@@ -111,7 +111,8 @@ plainly, and keep it short:
 ployz exec web -- df -h /app/uploads
 ```
 
-Everything else about the CLI lives on the one [CLI](cli/overview.md) page.
+Everything else about the CLI lives on the one [CLI](cli/overview.md) page, and every command and
+flag on the [CLI reference](reference/cli/ployz.md), which `ployz --help` generates.
 
 ## Troubleshooting
 
