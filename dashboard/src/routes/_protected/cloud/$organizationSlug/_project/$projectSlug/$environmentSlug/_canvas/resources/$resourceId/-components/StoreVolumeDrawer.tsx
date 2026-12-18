@@ -30,7 +30,8 @@ import { rustMachineIdSchema } from "#/lib/schema";
 import { cn } from "#/lib/utils";
 import type { FailoverChoice, ListedSnapshot, Places, RestoreStaged } from "@ployz/sdk";
 import { restoreVolumeCommand, stageMoveCommand } from "#/modules/volumes/move";
-import { notInUseOn, recoveryService, size, unprotected, usedText } from "#/modules/volumes/places";
+import { notInUseOn, recoveryService, unprotected, usedText } from "#/modules/volumes/places";
+import { bytesText } from "#/lib/size";
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { snapshotsQuery, useRestoreRun, useVolumeActions, useVolumePlaces } from "#/modules/volumes/volumes.queries";
@@ -248,7 +249,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           <TabsContent value="settings" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
               <SettingsSection id="space" title="Space">
-                {where?.usage ? <SettingsRow label="Used" hint={`Snapshots ${size(where.usage.snapshot_bytes)}`} commit="none"
+                {where?.usage ? <SettingsRow label="Used" hint={`Snapshots ${bytesText(where.usage.snapshot_bytes)}`} commit="none"
                   control={<span className={cn("text-sm", where.warning ? "text-warning" : "text-muted-foreground")}>{where.warning ?? usedText(where)}</span>} /> : null}
                 <StoreVolumeStorage key={`${volume.id}:${JSON.stringify(volume.storage)}`} state={state} removing={removing} />
               </SettingsSection>

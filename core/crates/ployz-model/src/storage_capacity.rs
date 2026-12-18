@@ -1,6 +1,6 @@
 //! Shared provisioning arithmetic for observed plans and machine-local admission.
 
-use crate::ValueError;
+use crate::{Bytes, ValueError};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fmt::Display;
@@ -195,7 +195,7 @@ pub struct StorageBudget {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, thiserror::Error)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum StorageCapacityError {
-    #[error("Not enough disk space: about {} more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes.", readable_shortfall(*required_growth_bytes, *available_bytes, *reserve_bytes))]
+    #[error("Not enough disk space: about {} more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes.", shortfall(*required_growth_bytes, *available_bytes, *reserve_bytes))]
     /// The complete request would consume the protected host reserve.
     InsufficientStorage {
         /// Additional physical backing required in bytes.
@@ -205,15 +205,19 @@ pub enum StorageCapacityError {
         /// Host bytes retained for the operating system.
         reserve_bytes: u64,
     },
-    #[error(
-        "The Machine Pool needs {required_bytes} bytes but has {capacity_bytes} bytes and cannot grow automatically. Expand the Pool or reduce requested volume sizes."
-    )]
+    #[error("{}", pool_full(*required_bytes, *capacity_bytes, *committed_bytes, *requested_bytes))]
     /// A fixed Pool cannot hold the complete request.
     PoolCannotGrow {
         /// Total Pool capacity required including overhead and occupancy.
         required_bytes: u64,
         /// Observed usable capacity of the fixed Pool.
         capacity_bytes: u64,
+        /// Every Volume size limit the Pool would hold, the requested ones included.
+        #[serde(default)]
+        committed_bytes: u64,
+        /// The size limits this request adds to the Pool.
+        #[serde(default)]
+        requested_bytes: u64,
     },
     #[error("This Server's storage pool is missing")]
     /// The Machine has held a Pool that isn't imported, so it can't say what it holds.
@@ -322,17 +326,50 @@ fn not_responding(command: &str, stuck_in_kernel: bool) -> String {
     format!("This Server's storage is not responding: `{command}` hung. {fix}")
 }
 
-fn readable_shortfall(growth: u64, available: u64, reserve: u64) -> String {
-    let bytes = (growth as u128 + reserve as u128).saturating_sub(available as u128);
-    for (unit, label) in [(STORAGE_GIB, "GiB"), (1024 * 1024, "MiB"), (1024, "KiB")] {
-        if bytes >= unit as u128 {
-            return format!(
-                "{:.2} {label}",
-                (bytes * 100).div_ceil(unit as u128) as f64 / 100.0
-            );
+fn shortfall(growth: u64, available: u64, reserve: u64) -> Bytes {
+    Bytes(growth.saturating_add(reserve).saturating_sub(available))
+}
+
+/// Where the docs say how to make room in a Pool that can't grow on its own.
+pub const POOL_FULL_DOCS: &str =
+    "https://ployz.dev/docs/troubleshooting/servers#a-servers-storage-pool-is-full";
+
+fn pool_full(required: u64, capacity: u64, committed: u64, requested: u64) -> String {
+    let other = required.saturating_sub(storage_with_headroom(committed).unwrap_or(required));
+    let fix = format!("Lower size limits or grow the pool: {POOL_FULL_DOCS}");
+    if requested == 0 {
+        return format!(
+            "The storage pool holds {} and needs {}: volume size limits take {} and snapshots and other data {}. {fix}",
+            Bytes(capacity),
+            Bytes(required),
+            Bytes(committed),
+            Bytes(other),
+        );
+    }
+    let existing = committed.saturating_sub(requested);
+    let room = most_committable(capacity.saturating_sub(other)).saturating_sub(existing);
+    format!(
+        "The storage pool has room for {} more of volume size limits, and this asks for {}. Of its {}, other volumes' limits take {} and snapshots and other data {}. {fix}",
+        Bytes(room),
+        Bytes(requested),
+        Bytes(capacity),
+        Bytes(existing),
+        Bytes(other),
+    )
+}
+
+/// The most size limits `free` Pool bytes hold beside their headroom.
+fn most_committable(free: u64) -> u64 {
+    let (mut fits, mut over) = (0u64, free.saturating_add(1));
+    while over - fits > 1 {
+        let mid = fits + (over - fits) / 2;
+        if storage_with_headroom(mid).is_ok_and(|needed| needed <= free) {
+            fits = mid;
+        } else {
+            over = mid;
         }
     }
-    format!("{bytes} B")
+    fits
 }
 
 fn unknown(message: &str) -> StorageCapacityError {
@@ -432,10 +469,19 @@ impl StorageCapacity {
             .map(|maximum| maximum.get())
             .try_fold(0u64, u64::checked_add)
             .ok_or_else(|| unknown("requested bounds overflow u64"))?;
+        let admitted = self.admit(commitment).map_err(|mut error| {
+            if let StorageCapacityError::PoolCannotGrow {
+                requested_bytes, ..
+            } = &mut error
+            {
+                *requested_bytes = additional;
+            }
+            error
+        })?;
         Ok(StorageBudget {
             requested_bytes,
             additional_commitment_bytes: additional,
-            ..self.admit(commitment)?
+            ..admitted
         })
     }
 
@@ -533,6 +579,8 @@ impl StorageCapacity {
                     return Err(StorageCapacityError::PoolCannotGrow {
                         required_bytes: minimum,
                         capacity_bytes: pool_size_bytes,
+                        committed_bytes: commitment,
+                        requested_bytes: 0,
                     });
                 }
                 (0, pool_size_bytes.saturating_sub(minimum), 0)
@@ -1070,9 +1118,9 @@ mod tests {
     fn shortage_messages_never_round_a_positive_shortfall_to_zero() {
         for (bytes, expected) in [
             (1, "1 B"),
-            (1024, "1.00 KiB"),
-            (1_100_000, "1.05 MiB"),
-            (43_744_232_448, "40.74 GiB"),
+            (1024, "1 KB"),
+            (1_100_000, "1.1 MB"),
+            (43_744_232_448, "43.7 GB"),
         ] {
             let error = StorageCapacityError::InsufficientStorage {
                 required_growth_bytes: bytes,
@@ -1081,6 +1129,55 @@ mod tests {
             };
             assert!(error.to_string().contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn a_full_fixed_pool_says_what_the_deploy_asks_for_and_what_holds_the_rest() {
+        let capacity = StorageCapacity {
+            backing: StorageBacking::Fixed {
+                pool_size_bytes: 428_959_858_688,
+            },
+            unmanaged_used_bytes: 91_833_714_432,
+            slot_bound_bytes: 0,
+            volumes: BTreeMap::from([(
+                DockerVolumeName::parse("mysql").unwrap(),
+                bound(272_000_000_000),
+            )]),
+            copies: BTreeMap::new(),
+        };
+        let requested = BTreeMap::from([
+            (
+                DockerVolumeName::parse("clickhouse").unwrap(),
+                bound(40_000_000_000),
+            ),
+            (
+                DockerVolumeName::parse("kafka").unwrap(),
+                bound(22_000_000_000),
+            ),
+        ]);
+        let error = capacity.budget(&requested).unwrap_err().into_rpc_error();
+        assert_eq!(
+            error.message,
+            format!(
+                "The storage pool has room for 34.5 GB more of volume size limits, and this asks for 62 GB. Of its 429 GB, other volumes' limits take 272 GB and snapshots and other data 91.8 GB. Lower size limits or grow the pool: {POOL_FULL_DOCS}"
+            )
+        );
+        assert_eq!(
+            error.details.get("required_bytes").unwrap(),
+            459_233_714_432u64
+        );
+        assert_eq!(
+            error.details.get("capacity_bytes").unwrap(),
+            428_959_858_688u64
+        );
+        assert_eq!(
+            error.details.get("requested_bytes").unwrap(),
+            62_000_000_000u64
+        );
+        assert_eq!(
+            most_committable(428_959_858_688 - 91_833_714_432) - 272_000_000_000,
+            capacity.committable_bytes().unwrap()
+        );
     }
 
     #[test]
@@ -1115,7 +1212,7 @@ mod tests {
             error.details.get("shortfall_bytes").unwrap(),
             6_331_855_535u64
         );
-        assert!(error.message.contains("5.90 GiB"));
+        assert!(error.message.contains("6.3 GB"), "{}", error.message);
         capacity.backing = StorageBacking::Fixed {
             pool_size_bytes: 60 * STORAGE_GIB,
         };

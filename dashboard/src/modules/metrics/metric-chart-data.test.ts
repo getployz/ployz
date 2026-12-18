@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { bytesIn, bytesText, cpuIn, cpuText, onGrid, rateIn, rateText } from "./metric-chart-data";
+import { cpuIn, cpuText, onGrid, rateIn, rateText } from "./metric-chart-data";
+import { bytesIn, bytesText } from "#/lib/size";
 
 const MINUTE = 60_000;
 

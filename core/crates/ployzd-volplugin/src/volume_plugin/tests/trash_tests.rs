@@ -327,7 +327,7 @@ async fn a_replace_refuses_a_copy_with_data_of_its_own_unless_asked_for_any() {
 
     let reply = plugin.replace(&entry, "empty").await;
 
-    assert!(refusal(&reply).contains("53 MB of its own"), "{reply}");
+    assert!(refusal(&reply).contains("52.4 MB of its own"), "{reply}");
     assert_eq!(trashed(&test), std::slice::from_ref(&entry));
     assert_eq!(property(&test, ROOT, "test:rows"), None);
 
@@ -765,7 +765,10 @@ async fn a_restore_counts_the_snapshots_the_entry_brings_back() {
 
     let reply = plugin.restore(&entry).await;
 
-    assert!(refusal(&reply).contains("Machine Pool needs"), "{reply}");
+    assert!(
+        refusal(&reply).contains("The storage pool has room for"),
+        "{reply}"
+    );
     assert!(!test.0.join("volume").exists());
     assert_eq!(trashed(&test), [entry]);
 }

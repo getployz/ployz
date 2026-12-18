@@ -1770,7 +1770,7 @@ impl PlanError {
                 source,
             } => {
                 let mut error = source.into_rpc_error();
-                error.message = format!("Machine {machine}: {}", error.message);
+                error.message = format!("Server {machine}: {}", error.message);
                 let details = error
                     .details
                     .as_object_mut()

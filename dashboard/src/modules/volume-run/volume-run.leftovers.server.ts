@@ -15,6 +15,7 @@ import type { Gate } from "#/modules/operations/gate.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { Conflict, Validation } from "#/server/public-error";
+import { bytesText } from "#/lib/size";
 
 /**
  * A copy a deleted Volume left on a Server that the orphan sweep keeps, because its Server may hold writes no other
@@ -68,12 +69,10 @@ export const listLeftovers = Effect.fn("VolumeRun.listLeftovers")(function* (
   return found.flat();
 });
 
-const gb = (bytes: number) => `${Math.round(bytes / 1e8) / 10} GB`;
-
 /** The copy as a person confirms it: where it is, its newest snapshot, its size and whether it may hold unique writes. */
 export function describeLeftover(copy: LeftoverCopy) {
   const when = new Date(copy.newest.created_unix_seconds * 1000).toISOString().slice(0, 16).replace("T", " ");
-  const size = copy.bound_bytes === null ? "" : `, up to ${gb(copy.bound_bytes)}`;
+  const size = copy.bound_bytes === null ? "" : `, up to ${bytesText(copy.bound_bytes)}`;
   const writes = copy.written_here === true ? "may hold writes no other Server has"
     : copy.written_here === false ? "holds writes copied from another Server" : "unknown whether it holds writes no other Server has";
   return `${copy.docker_volume} on ${copy.server}: slot ${copy.slot}, last snapshot ${copy.newest.name} (${when} UTC)${size}; ${writes}`;

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ItemDescription } from "#/components/ui/item";
-import { bytesText, cpuText } from "#/modules/metrics/metric-chart-data";
+import { cpuText } from "#/modules/metrics/metric-chart-data";
+import { bytesText } from "#/lib/size";
 import { serverServiceUsageKey, type ServicePoint } from "#/modules/metrics/metrics";
 import { serverServiceUsageQueryOptions } from "#/modules/metrics/metrics.queries";
 import { freshLast, NOW_RANGE } from "./server-now";

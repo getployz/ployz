@@ -11,6 +11,7 @@ import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { serverLeftovers, useTrashOrphanRoot } from "#/modules/volume-run/volume-run.leftovers.queries";
 import type { OrphanRootVolume } from "#/modules/volume-run/volume-run.leftovers.server";
+import { bytesText } from "#/lib/size";
 
 const WRITES = {
   true: "May hold writes no other server has",
@@ -42,7 +43,7 @@ export function ServerLeftoversSection({ organizationSlug, server }: { organizat
       {slots.map((copy) => {
         const command = `ployz volume leftovers rm ${copy.docker_volume} --on ${server.name} --confirm ${copy.confirm}`;
         const taken = new Date(copy.newest.created_unix_seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-        const size = copy.bound_bytes === null ? null : `up to ${(copy.bound_bytes / 1e9).toFixed(1)} GB`;
+        const size = copy.bound_bytes === null ? null : `up to ${bytesText(copy.bound_bytes)}`;
         return (
           <SettingsRow
             key={`${copy.docker_volume}-${copy.slot}`}
@@ -54,7 +55,7 @@ export function ServerLeftoversSection({ organizationSlug, server }: { organizat
         );
       })}
       {roots.map((root) => {
-        const size = root.bound_bytes === null ? null : `up to ${(root.bound_bytes / 1e9).toFixed(1)} GB`;
+        const size = root.bound_bytes === null ? null : `up to ${bytesText(root.bound_bytes)}`;
         return (
           <SettingsRow
             key={root.docker_volume}

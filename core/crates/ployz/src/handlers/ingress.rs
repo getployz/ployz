@@ -263,7 +263,8 @@ fn read_api_token(stdin: impl Read) -> Result<String, Error> {
         })?
         .ok_or_else(|| {
             Error::usage(format!(
-                "The token on stdin is over {API_TOKEN_READ_LIMIT} bytes. A Cloudflare API token is 40 characters."
+                "The token on stdin is over {}. A Cloudflare API token is 40 characters.",
+                ployz_core::Bytes(API_TOKEN_READ_LIMIT as u64).exact()
             ))
         })?;
     let token = String::from_utf8(bytes)
@@ -356,8 +357,9 @@ fn read_token(stdin: impl Read) -> Result<String, Error> {
         })?
         .ok_or_else(|| {
             Error::usage(format!(
-                "The token on stdin is over {TOKEN_LIMIT} bytes. A Cloudflare tunnel token is a \
-                 few hundred characters."
+                "The token on stdin is over {}. A Cloudflare tunnel token is a \
+                 few hundred characters.",
+                ployz_core::Bytes(TOKEN_LIMIT as u64).exact()
             ))
         })?;
     let token = String::from_utf8(bytes)

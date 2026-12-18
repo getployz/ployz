@@ -405,7 +405,8 @@ fn read_code(matches: &ArgMatches, stdin: impl Read) -> Result<RecoveryCode, Err
             })?
             .ok_or_else(|| {
                 Error::usage(format!(
-                    "stdin holds more than {CODE_LIMIT} bytes; a recovery code is 26 letters and digits"
+                    "stdin holds more than {}; a recovery code is 26 letters and digits",
+                    ployz_core::Bytes(CODE_LIMIT as u64).exact()
                 ))
             })?;
         String::from_utf8(bytes)

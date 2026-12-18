@@ -206,6 +206,7 @@ impl Stale {
         }
         let mut commitment = Commitment::of(pool, datasets, bound)?;
         commitment.bytes = commitment.bytes.saturating_sub(self.bound);
+        commitment.requested = commitment.requested.saturating_sub(self.bound);
         if let Some(fs) = &self.fs
             && storage.newest_guid(fs).await?.is_some()
         {
