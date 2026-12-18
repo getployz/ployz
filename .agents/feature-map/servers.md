@@ -504,6 +504,15 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Compat:** CLI→daemon: `recover` exists in 0.3.19
 - **Docs:** servers/recovery-code.md#when-a-server-shows-needs-recovery
 
+### SRV-77 Keep the Sealing Key in a file, and rotate the code signed out
+- **Surface:** CLI
+- **Reach:** `ployz recovery export PATH --connect ssh://root@HOST`; after wiping the key, `ployz recover --file PATH --connect ssh://root@HOST`; signed out with a backup bucket, `ployz recovery rotate --connect ssh://root@HOST`
+- **Proof:** export writes a mode-0600 file and prints its code once, and refuses an existing PATH; recover with that code opens the same sealed values, a wrong code or a damaged file changes nothing; signed-out rotate moves the bucket's copy, and without a bucket refuses and prints no code
+- **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
+- **Drive:** verify-server `up --machines 1`
+- **Compat:** CLI→daemon: uses WrapSealingKey, RecoverSealingKey and KeepKeyCopy, no new RPC
+- **Docs:** servers/recovery-code.md#keep-a-copy-in-a-file
+
 ### SRV-66 A stopped or powered-off server shows Offline
 - **Surface:** daemon
 - **Reach:** `sudo systemctl stop ployz.socket ployz` on a Server, or `verify-cluster power off`

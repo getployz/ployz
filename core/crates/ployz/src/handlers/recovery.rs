@@ -375,8 +375,6 @@ fn rotate_for(
     )
 }
 
-/// Signed out, the backup bucket's copy is the one to move. Its generation is the current
-/// Unix second, past any count Cloud's rotations reached, so the bucket takes it.
 async fn rotate_in_bucket(client: &mut Client) -> Result<(SealingPublicKey, RecoveryCode), Error> {
     require(client, KEEP_KEY_COPY_CAPABILITY, "ployz recovery rotate").await?;
     let code = RecoveryCode::generate();
@@ -443,8 +441,6 @@ fn export_for(
     })
 }
 
-/// Writes `backup` to a new file only its owner reads; an existing file is never replaced,
-/// since its code may be the only one someone kept.
 fn write_backup(path: &Path, backup: &SealingKeyBackup) -> Result<(), Error> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -848,8 +844,7 @@ mod tests {
         machine_id: MachineId,
         requests: Arc<AtomicUsize>,
         recoveries: Arc<Mutex<Vec<Option<SealingKeyBackup>>>>,
-        /// Whether the Cluster has a backup bucket for `KeepKeyCopy` to write.
-        bucket: Arc<AtomicBool>,
+        has_bucket: Arc<AtomicBool>,
         kept: Arc<Mutex<Vec<KeepKeyCopyRequest>>>,
         _runtime: tokio::runtime::Runtime,
     }
@@ -897,16 +892,15 @@ mod tests {
         let counted = requests.clone();
         let recoveries = Arc::new(Mutex::new(Vec::new()));
         let seen = recoveries.clone();
-        let bucket = Arc::new(AtomicBool::new(false));
-        let has_bucket = bucket.clone();
+        let has_bucket = Arc::new(AtomicBool::new(false));
+        let bucket = has_bucket.clone();
         let kept = Arc::new(Mutex::new(Vec::new()));
         let keeps = kept.clone();
-        // The code the last wrap used: the wrapped backup opens under it, as ployzd's does.
         let wrapped_under = Arc::new(Mutex::new(None::<RecoveryCode>));
         let runtime = unix_daemon_describing(&socket, contract, move |body| {
             counted.fetch_add(1, Ordering::SeqCst);
             let seen = seen.clone();
-            let has_bucket = has_bucket.clone();
+            let has_bucket = bucket.clone();
             let keeps = keeps.clone();
             let wrapped_under = wrapped_under.clone();
             async move {
@@ -963,7 +957,7 @@ mod tests {
             machine_id,
             requests,
             recoveries,
-            bucket,
+            has_bucket,
             kept,
             _runtime: runtime,
         }
@@ -1285,7 +1279,7 @@ mod tests {
     fn signed_out_rotate_moves_the_buckets_copy_without_cloud() {
         let dir = config_dir(None, "");
         let daemon = daemon(dir.path(), key(1), true);
-        daemon.bucket.store(true, Ordering::SeqCst);
+        daemon.has_bucket.store(true, Ordering::SeqCst);
         let root = root(dir.path(), Some(&daemon.socket), ROTATE);
         let before = super::super::backup::now_secs();
 
