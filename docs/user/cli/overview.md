@@ -243,7 +243,7 @@ Some things are not tools. Run these yourself in a terminal:
 Tools that can delete something when they run are marked destructive: `deploy` (a redeploy
 with `retry` too), `deployment_start`, `discard`, `environment_remove`, `project_remove`, the
 server commands that drain, clean or remove a server (forgetting a gone one included), the Volume
-commands that move, mirror, release or restore a copy or remove a mirror, and
+commands that mirror or restore a copy or remove a mirror, and
 `org_member_remove`, which removes a member or revokes an invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
 isn't marked.
 
@@ -260,7 +260,7 @@ you still approve or deny on the page. Changing a member's role and `org_member_
 come back with a link. What only a person does is refused with where a person does it: in Ployz
 Cloud, or the `ployz` command when there is one. No tool can approve a link.
 
-`ployz mcp` stops a call that runs for more than 30 minutes. A deployment or Volume run it
+`ployz mcp` stops a call that runs for more than 30 minutes. A deployment it
 started keeps going in Cloud, and the error names the tool that shows where it stands. A call
 stopped while Cloud had not yet answered its change says the change may have landed, and the
 agent can resend it without running it twice.

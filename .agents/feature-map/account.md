@@ -256,7 +256,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 
 ### ACC-29 Say yes before something is removed
 - **Surface:** CLI
-- **Reach:** signed in with `ployz login`, a Cloud operation that destroys something, such as `ployz volume release data`: in a terminal; again with `--json`; again without a terminal; again with `--yes`; again with a CI key in `PLOYZ_KEY`; then a `ployz deploy` that deletes a Volume, with another deploy landing while the prompt waits
+- **Reach:** signed in with `ployz login`, a Cloud operation that destroys something, such as `ployz server clean --namespace my-app-staging`: in a terminal; again with `--json`; again without a terminal; again with `--yes`; again with a CI key in `PLOYZ_KEY`; then a `ployz deploy` that deletes a Volume, with another deploy landing while the prompt waits
 - **Proof:** the terminal lists what goes and asks `Go ahead with …? [y/N]` (with `--json` too) and anything but y prints `Nothing ran.`; without a terminal it exits 4 with `confirmation_required` and `details.retry` adding `--yes`; `--yes` runs it without asking; the CI token is refused with `This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.`; the deploy asks `Delete the data of …? [y/N]`, and when the plan moved asks again with `What this deletes changed since your yes.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`); verify-approval-binding for the carried digest
