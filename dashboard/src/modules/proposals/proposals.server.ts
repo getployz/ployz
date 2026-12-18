@@ -38,7 +38,7 @@ import {
 } from "#/modules/proposals/proposal";
 import { approvalUrl } from "#/modules/proposals/proposal-link.server";
 import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
-import { deviceAnswers, deviceRefusal, passkeyRefusal, sessionRefusal } from "#/modules/passkeys/passkey-check.server";
+import { deviceAnswers, deviceRefusal, passkeyRefusal } from "#/modules/passkeys/passkey-check.server";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { signingInput, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { operationProposals } from "#/modules/proposals/tables";
@@ -529,8 +529,8 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
 
 export type ProposalDecision =
   | { readonly approve: { readonly removal?: Signed; readonly copy?: Signed } & (
-    | { readonly passkey?: PasskeyAssertion; readonly session?: Signed; readonly seen?: string; readonly device?: never }
-    | { readonly device: DeviceAnswer; readonly passkey?: never; readonly session?: never }) }
+    | { readonly passkey?: PasskeyAssertion; readonly seen?: string; readonly device?: never }
+    | { readonly device: DeviceAnswer; readonly passkey?: never }) }
   | { readonly reject: { readonly reason?: string } };
 
 const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
@@ -557,20 +557,11 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   if (copy !== undefined && (rolls === null || Option.getOrUndefined(BundleOperation(copy.proposal?.body ?? ""))?.operation !== operation)) {
     return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
   }
-  if (approve.device === undefined && approve.passkey === undefined && approve.session === undefined && removal === undefined && copy === undefined && !asksPasskey(row.steps)) {
+  if (approve.device === undefined && approve.passkey === undefined && removal === undefined && copy === undefined && !asksPasskey(row.steps)) {
     return approve.seen === operation ? { ok: true as const, bundle: null } : { ok: false as const, refusal: { message: MOVED_APPROVAL } };
   }
   if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, removal);
   const bundle = removal ?? copy?.proposal;
-  const inSession = bundle === undefined ? approve.session : bundle.session === undefined ? undefined : bundle;
-  if (inSession !== undefined) {
-    const purpose = bundle === undefined ? "proposal" as const : "workflow" as const;
-    if (bundle === undefined && inSession.body !== statement) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
-    const refusal = yield* sessionRefusal(row.organizationId, decider.userId, inSession, purpose, MISMATCHED_APPROVAL);
-    return refusal === null
-      ? { ok: true as const, bundle: { statement, body: inSession.body, purpose, session: inSession, removal, copy } }
-      : { ok: false as const, refusal };
-  }
   const signed = bundle === undefined
     ? { body: statement, purpose: "proposal" as const, assertion: approve.passkey }
     : { body: bundle.body, purpose: "workflow" as const, assertion: bundle.assertions?.[0] };

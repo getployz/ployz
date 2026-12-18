@@ -12,7 +12,7 @@ const staged: VolumeBirth = { namespace: "shop-production", name: "pg-data-2", m
 const reads = (queryClient: QueryClient) => queryClient.getQueryCache().getAll().length;
 
 const sign = {
-  snapshot: (queryClient: QueryClient, birth: VolumeBirth) => approvedRestore(queryClient, "acme", null, {
+  snapshot: (queryClient: QueryClient, birth: VolumeBirth) => approvedRestore(queryClient, "acme", {
     namespace: "shop-production", machine: here, source: "shop-production_vol-1", sourceBirth: null, into: "shop-production_vol-2", birth,
     point: { guid: "1", takenAtSeconds: 1 },
   }),

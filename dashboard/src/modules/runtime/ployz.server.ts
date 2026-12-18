@@ -11,10 +11,6 @@ import type {
   AccessChanged,
   MachineId,
   KeyTrustAnswer,
-  SessionEndAnswer,
-  SessionSigned,
-  VersionsAdmitted,
-  SessionWitnessed,
   MirrorAdded,
   MirrorRemoved,
   Places,
@@ -167,9 +163,6 @@ export interface PloyzSession {
   readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
-  readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
-  readonly admitted: (versions: readonly Signed[]) => Effect.Effect<VersionsAdmitted, PloyzSdkError>;
-  readonly witnessSession: (signed: SessionSigned) => Effect.Effect<SessionWitnessed, PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
   readonly listBucketBackups: (machine: MachineTarget) => Effect.Effect<BucketBackups, PloyzSdkError>;
@@ -476,9 +469,6 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
     trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
     removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
-    endSession: (end) => sdkPromise("end session", () => client.endSession(end)),
-    admitted: (versions) => sdkPromise("read admitted versions", () => client.admitted([...versions])),
-    witnessSession: (signed) => sdkPromise("witness session", () => client.witnessSession(signed)),
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
     listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),

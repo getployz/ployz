@@ -1,6 +1,6 @@
 ---
 title: Security
-description: Your passkeys and devices, which servers trust each one, this browser's 15 minutes after a passkey, members' passkeys waiting for trust, where you're signed in, and your connected agents.
+description: Your passkeys and devices, which servers trust each one, members' passkeys waiting for trust, where you're signed in, and your connected agents.
 ---
 
 Security lists what can sign or act as you. Click your avatar at the bottom of the sidebar and
@@ -76,27 +76,13 @@ full code it prints. See [Approve a device](../servers/devices-and-keys.md#appro
 Removing a passkey or a device from your servers takes `ployz device rm <code>` from a trusted
 device or a server's own terminal. Ployz Cloud can't remove one.
 
-### This browser
+### Your passkey signs each change
 
-After you use your passkey once, that browser signs everything else in the dashboard without
-asking again for 15 minutes: deploys, automatic deploy rules and picked commits, preview approvals,
-removing or forgetting a server, signing in behind a Ployz login, the Trash, and volume restores,
-mirrors and starts. Each server uses its own clock to enforce the 15 minutes.
-
-For an automatic deploy rule to keep working after that, a server must have seen the signed
-rule during those 15 minutes. A service version needs its own receipt from a server that
-accepted that exact version in time. A preview alone earns no receipt for the version.
-Other servers can check a saved receipt while the server that issued it is offline.
-If you remove that server or the receipt is missing, you may need to approve the work again.
-
-Changes to who and what your servers trust always ask for your passkey: adding servers, devices and
-passkeys, removing a device or passkey, Private Access, backups and restores from a backup, and
-recovery.
-
-While it lasts, the list shows **This browser**. Choose **End** to end it early. Signing out ends it
-too. Either way the browser deletes its key in every tab, and the next deploy asks for your passkey.
-A server that doesn't answer the End keeps it until the 15 minutes are up.
-A browser that can't keep a key asks every time.
+Every change you make in the dashboard asks for your passkey: deploys, automatic deploy rules and
+picked commits, preview approvals, removing or forgetting a server, signing in behind a Ployz
+login, the Trash, volume restores, mirrors and starts, and every change to who and what your
+servers trust. Your servers check each signature themselves. Ployz Cloud keeps no key that signs
+for you.
 
 ## Sessions
 

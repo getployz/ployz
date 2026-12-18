@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ownerLookup } from "#/modules/deploy-approval/source-step";
-import { type Approval, approve, type SessionOwner, type Signer } from "#/modules/passkeys/browser-session";
+import { approve } from "#/modules/passkeys/passkey-approval";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { StoreRefused } from "#/lib/refusal";
@@ -37,8 +37,8 @@ async function signing(organizationSlug: string, namespace: string, ruleQuery?: 
 
 type Ready = Awaited<ReturnType<typeof signing>>;
 
-const answer = (owner: SessionOwner | null, ready: Ready, purpose: "rule" | "commit", draft: (signer: Signer) => string): Promise<Approval<Signed>> =>
-  approve({ owner, cluster: ready.cluster, purpose, signers: { witnessed: purpose }, passkeys: ready.passkeys ?? undefined, answer: (signer, sign) => sign(draft(signer)) });
+const answer = (ready: Ready, purpose: "rule" | "commit", draft: () => string): Promise<Signed> =>
+  approve({ purpose, passkeys: ready.passkeys ?? undefined, answer: (sign) => sign(draft()) });
 
 const drafted = <T>(draft: () => T) => {
   try {
@@ -48,7 +48,7 @@ const drafted = <T>(draft: () => T) => {
   }
 };
 
-export type PreviewRuleDraft = { readonly body: string; readonly ready: Ready; readonly draft: (signer: Signer) => string };
+export type PreviewRuleDraft = { readonly body: string; readonly ready: Ready; readonly draft: () => string };
 
 export async function draftPreviewRule(input: {
   readonly organizationSlug: string;
@@ -68,19 +68,19 @@ export async function draftPreviewRule(input: {
     owner_id: owner.ownerId,
     new_rule: hex(crypto.getRandomValues(new Uint8Array(16))),
   };
-  const draft = (signer: Signer) => drafted(() => previewRuleBody({ ...input.view, pins: ready.pins }, { ...terms, issued_at: Date.now(), signer })).body;
-  return { body: draft("passkey"), ready, draft };
+  const draft = () => drafted(() => previewRuleBody({ ...input.view, pins: ready.pins }, { ...terms, issued_at: Date.now(), signer: "passkey" })).body;
+  return { body: draft(), ready, draft };
 }
 
-export const signPreviewRule = (owner: SessionOwner | null, draft: PreviewRuleDraft) => answer(owner, draft.ready, "rule", draft.draft);
+export const signPreviewRule = (draft: PreviewRuleDraft) => answer(draft.ready, "rule", draft.draft);
 
-export async function signPreviewEnd(organizationSlug: string, owner: SessionOwner | null, view: PreviewRuleView) {
+export async function signPreviewEnd(organizationSlug: string, view: PreviewRuleView) {
   const ready = await signing(organizationSlug, view.namespace);
   const { previewRuleEndBody } = await import("@ployz/sdk/authority");
-  return answer(owner, ready, "rule", (signer) => drafted(() => previewRuleEndBody(view, { issued_at: Date.now(), signer })).body);
+  return answer(ready, "rule", () => drafted(() => previewRuleEndBody(view, { issued_at: Date.now(), signer: "passkey" })).body);
 }
 
-export async function signCommitApproval(owner: SessionOwner | null, input: {
+export async function signCommitApproval(input: {
   readonly organizationSlug: string;
   readonly settings: PreviewSettings;
   readonly repositoryId: number;
@@ -91,7 +91,7 @@ export async function signCommitApproval(owner: SessionOwner | null, input: {
   if (rule === null) throw new PreviewSignRefused("Preview settings couldn't be read. Reload and try again.");
   const ready = await signing(input.organizationSlug, input.namespace);
   const { commitApprovalBody } = await import("@ployz/sdk/authority");
-  return answer(owner, ready, "commit", (signer) => drafted(() => commitApprovalBody({
+  return answer(ready, "commit", () => drafted(() => commitApprovalBody({
     cluster: ready.cluster,
     rule: rule.rule,
     generation: input.settings.generation,
@@ -99,6 +99,6 @@ export async function signCommitApproval(owner: SessionOwner | null, input: {
     commit: input.commit,
     namespace: input.namespace,
     issued_at: Date.now(),
-    signer,
+    signer: "passkey",
   })));
 }

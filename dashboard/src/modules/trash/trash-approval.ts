@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { MachineId, TrashAction, VolumeBirth } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
-import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
+import { approve } from "#/modules/passkeys/passkey-approval";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 import { checkRestoreBirth } from "#/modules/volumes/approval";
 
@@ -12,17 +12,17 @@ export class TrashNotApproved extends Error {}
 const UNREAD = "Couldn't read your cluster. Try again.";
 
 export async function approvedTrash(
-  queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, machine: string, action: TrashAction, ids: readonly string[],
-): Promise<Approval<string>> {
+  queryClient: QueryClient, organizationSlug: string, machine: string, action: TrashAction, ids: readonly string[],
+): Promise<string> {
   const fresh = await freshSealing(queryClient, organizationSlug, () => new TrashNotApproved(UNREAD));
   if (fresh.sealing.state !== "ready") throw new TrashNotApproved(UNREAD);
   const cluster = fresh.sealing.publicKey;
   const { trashApprovalBody } = await import("@ployz/sdk/authority");
   const id = Schema.decodeUnknownSync(rustMachineIdSchema)(machine);
   return approve({
-    owner, cluster, purpose: "workflow",
-    answer: async (signer, sign) =>
-      JSON.stringify(await sign(trashApprovalBody({ cluster, machine: id, action, ids: [...ids], issued_at: Date.now(), signer }))),
+    purpose: "workflow",
+    answer: async (sign) =>
+      JSON.stringify(await sign(trashApprovalBody({ cluster, machine: id, action, ids: [...ids], issued_at: Date.now(), signer: "passkey" }))),
   });
 }
 
@@ -34,15 +34,11 @@ export type TrashIntoApprovalTerms = {
   readonly birth: VolumeBirth;
 };
 
-/**
- * Signs a `TrashIntoApproval` with a fresh passkey prompt (`owner: null`, `signers: "passkey"`),
- * never a 15-minute browser session, because `Ask::TrashInto` requires lasting authority.
- */
 export async function approvedTrashInto(
   queryClient: QueryClient,
   organizationSlug: string,
   terms: TrashIntoApprovalTerms,
-): Promise<Approval<string>> {
+): Promise<string> {
   checkRestoreBirth(terms.birth, terms.machine);
   const fresh = await freshSealing(queryClient, organizationSlug, () => new TrashNotApproved(UNREAD));
   if (fresh.sealing.state !== "ready") throw new TrashNotApproved(UNREAD);
@@ -50,11 +46,8 @@ export async function approvedTrashInto(
   const { trashIntoApprovalBody } = await import("@ployz/sdk/authority");
   const machine = Schema.decodeUnknownSync(rustMachineIdSchema)(terms.machine);
   return approve({
-    owner: null,
-    cluster,
     purpose: "workflow",
-    signers: "passkey",
-    answer: async (signer, sign) =>
+    answer: async (sign) =>
       JSON.stringify(await sign(trashIntoApprovalBody({
         cluster,
         machine,
@@ -63,7 +56,7 @@ export async function approvedTrashInto(
         into: terms.into,
         birth: terms.birth,
         issued_at: Date.now(),
-        signer,
+        signer: "passkey",
       }))),
   });
 }

@@ -7,8 +7,6 @@ import { approvedMirrorRemoval } from "./mirror-approval";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
-import type { Approval } from "#/modules/passkeys/browser-session";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import {
   addMirrorServerFn, readEnvironmentPlacesServerFn, readSnapshotsServerFn, removeMirrorServerFn, runRestoreServerFn, takeSnapshotServerFn,
 } from "./volumes.functions";
@@ -31,7 +29,6 @@ export const snapshotsQuery = (organizationSlug: string, environment: Environmen
 
 export function useVolumeActions(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const queryClient = useQueryClient();
-  const owner = useSessionOwner(organizationSlug);
   const settled = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) }),
     queryClient.invalidateQueries({ queryKey: snapshotsKey(organizationSlug, volumeId) }),
@@ -43,7 +40,7 @@ export function useVolumeActions(organizationSlug: string, environment: Environm
       const read = queryClient.getQueryData(placesQuery(organizationSlug, environment).queryKey);
       const home = read?.kind === "read" ? read.places[volumeId]?.machine ?? null : null;
       if (read?.kind !== "read" || read.namespace === null || home === null) throw new Error("Waiting for your servers.");
-      return approvedMirrorRemoval(queryClient, organizationSlug, owner,
+      return approvedMirrorRemoval(queryClient, organizationSlug,
         { namespace: read.namespace, volumeMachine: home, volume: dockerVolumeName(read.namespace, volumeId), mirror });
     },
     removeMirror: useMutation({
@@ -70,15 +67,14 @@ export function useVolumePlaces(organizationSlug: string, environment: Environme
 }
 
 export const restoreKey = (organizationSlug: string) => ["volume-restore", organizationSlug] as const;
-type RestoreRun = { readonly volumeId: string; readonly terms: RestoreTerms; readonly step: Approval<Signed>; readonly expiresAt: number };
+type RestoreRun = { readonly volumeId: string; readonly terms: RestoreTerms; readonly step: Signed; readonly expiresAt: number };
 
 export function useRestoreRun(organizationSlug: string, environment: EnvironmentRef) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: restoreKey(organizationSlug),
     mutationFn: async ({ volumeId, terms, step }: RestoreRun) => {
-      const { copy } = await step.send((signed) =>
-        runRestoreServerFn({ data: { organizationSlug, environment, volumeId, server: terms.machine, guid: terms.point.guid, approval: JSON.stringify(signed) } }));
+      const { copy } = await runRestoreServerFn({ data: { organizationSlug, environment, volumeId, server: terms.machine, guid: terms.point.guid, approval: JSON.stringify(step) } });
       if (copy !== "landed") throw new Error("The copy is still running on its server. Try again to finish it.");
     },
     onSettled: () => Promise.all([

@@ -6,7 +6,6 @@ import type { CollectionScope } from "#/collections/scope";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { warmCloudClock } from "#/modules/passkeys/browser-session";
 import { namesReview, pickedAt } from "./deploy-tap";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import type { DeployPlan } from "./deploy-tap.server";
@@ -34,7 +33,6 @@ export function useDeployPlanAhead(organizationSlug: string, environment: Enviro
   const scope = useCollectionScope();
   return useCallback(() => {
     if (!hasChangesToDeploy) return;
-    warmCloudClock();
     const options = deployPlanQueryOptions(organizationSlug, scope, { environment, services: [] });
     const state = scope.queryClient.getQueryState(options.queryKey);
     const fetching = state?.fetchStatus === "fetching";

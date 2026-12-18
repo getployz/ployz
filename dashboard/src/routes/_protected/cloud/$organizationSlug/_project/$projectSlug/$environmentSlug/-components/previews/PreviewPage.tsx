@@ -20,8 +20,6 @@ import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { answerLost, previewProblem, signCommitApproval } from "#/modules/previews/preview-signing";
-import type { Approval } from "#/modules/passkeys/browser-session";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import {
   addressHref, authorLine, CloseOneList, deployable, isUp, needsApproval, outcomeLine, PreviewsRefused, PreviewStatus, RaiseLimit,
   useClosePreview, useServerName,
@@ -108,8 +106,7 @@ function useDeployHead(view: PreviewsView, row: PreviewRow, settings: PreviewSet
   const [busy, setBusy] = useState<"passkey" | "deploying" | null>(null);
   const [refused, setRefused] = useState<Problem | null>(null);
   const [unanswered, setUnanswered] = useState<string | null>(null);
-  const [approvals] = useState(() => keptAnswer<Approval<Signed>>());
-  const owner = useSessionOwner(params.organizationSlug);
+  const [approvals] = useState(() => keptAnswer<Signed>());
   const deploy = async () => {
     const head = row.head;
     if (head === null) return;
@@ -117,12 +114,11 @@ function useDeployHead(view: PreviewsView, row: PreviewRow, settings: PreviewSet
     setRefused(null);
     try {
       const { namespace } = row;
-      const approval = namespace === undefined ? undefined : await approvals.of(`${head}:${namespace}`, () => signCommitApproval(owner, {
+      const approval = namespace === undefined ? undefined : await approvals.of(`${head}:${namespace}`, () => signCommitApproval({
         organizationSlug: params.organizationSlug, settings, repositoryId: view.repository_id, commit: head, namespace,
       }));
       setBusy("deploying");
-      const send = (signed?: Signed) => writes.deploy({ repository_id: view.repository_id, number: row.number, head, approval: signed });
-      await (approval === undefined ? send() : approval.send(send));
+      await writes.deploy({ repository_id: view.repository_id, number: row.number, head, approval });
       toast.success(`Deploying #${row.number}`);
       approvals.drop();
       setUnanswered(null);

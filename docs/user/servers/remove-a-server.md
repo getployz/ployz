@@ -23,9 +23,7 @@ uninstall Ployz there, and its data stays on its disk.
 <!-- screenshot: the Remove web-2? dialog listing one volume, with the name typed -->
 
 Your passkey approves that one removal, and the server that carries it out checks it. Use a passkey
-your servers trust; if yours isn't, the dialog links to **Security**. For 15 minutes afterwards, the
-dialog doesn't ask again in that browser; see [This browser](../account/security.md#this-browser).
-If the removal fails, **Try again** sends it again without asking for your passkey.
+your servers trust; if yours isn't, the dialog links to **Security**. If the removal fails, **Try again** sends it again without asking for your passkey.
 
 Your next deploy starts the replicas that ran on the server on your other servers, except for
 services whose volume was on it; see

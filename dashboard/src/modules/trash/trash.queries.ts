@@ -101,21 +101,11 @@ export function useTrashRestoreInto(organizationSlug: string) {
       throw error;
     }
 
-    await approval
-      .send((signed) =>
-        restoreTrashIntoServerFn({
-          data: {
-            organizationSlug,
-            environment: input.environment,
-            machine: input.machine,
-            bound: input.bound,
-            approval: signed,
-          },
-        }),
-      )
-      .catch((error) => {
-        throw serverDistrust(error);
-      });
+    await restoreTrashIntoServerFn({
+      data: { organizationSlug, environment: input.environment, machine: input.machine, bound: input.bound, approval },
+    }).catch((error) => {
+      throw serverDistrust(error);
+    });
 
     stagedCache.current = null;
     await Promise.all([
@@ -143,21 +133,9 @@ export function useTrashRestoreRetry(organizationSlug: string, environment: Envi
         into,
         birth,
       });
-      await approval
-        .send((signed) =>
-          restoreTrashIntoServerFn({
-            data: {
-              organizationSlug,
-              environment,
-              machine,
-              bound,
-              approval: signed,
-            },
-          }),
-        )
-        .catch((error) => {
-          throw serverDistrust(error);
-        });
+      await restoreTrashIntoServerFn({ data: { organizationSlug, environment, machine, bound, approval } }).catch((error) => {
+        throw serverDistrust(error);
+      });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: organizationTrashKey(organizationSlug) }),
         queryClient.invalidateQueries({ queryKey: serverTrashKey(organizationSlug, machine) }),

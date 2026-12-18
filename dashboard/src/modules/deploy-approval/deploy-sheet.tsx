@@ -6,9 +6,7 @@ import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
-import { type SessionOwner, warmCloudClock } from "#/modules/passkeys/browser-session";
 import { useProblemToast } from "#/modules/passkeys/passkey-problem";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { PasskeyDeclined, passkeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { useSealing } from "#/modules/sealing/use-sealing";
@@ -37,7 +35,6 @@ export type Confirm = (ask: Ask | null) => Promise<boolean>;
 
 export function useDeployTap(organizationSlug: string) {
   const writer = useStoreWriter(organizationSlug);
-  const owner = useSessionOwner(organizationSlug);
   const scope = useCollectionScope();
   const ownerOf = ownerLookup(scope.queryClient, organizationSlug);
   const [preparing, setPreparing] = useState(false);
@@ -97,11 +94,10 @@ export function useDeployTap(organizationSlug: string) {
     }
   }
 
-  async function sign(ask: Ask, signer: SessionOwner | null) {
-    if (ask.asked !== null) warmCloudClock();
+  async function sign(ask: Ask) {
     setSigning(true);
     try {
-      return await signVersions(ask, signer, "skipped");
+      return await signVersions(ask, "skipped");
     } catch (error) {
       const { problem } = passkeyDeclined(error);
       toastProblem(problem, nothingDeployed(problem.message));
@@ -111,16 +107,12 @@ export function useDeployTap(organizationSlug: string) {
     }
   }
 
-  async function send(ask: Ask, handles: readonly string[], signer: SessionOwner | null): Promise<void> {
-    const approval = await sign(ask, signer);
-    let sent = approval.answer;
+  async function send(ask: Ask, handles: readonly string[]): Promise<void> {
+    const sent = await sign(ask);
     try {
-      await approval.send((answer) => {
-        sent = answer;
-        const write = writer.commit(withAnswer(ask.command, answer), handles);
-        showRefusalInline(write);
-        return write;
-      });
+      const write = writer.commit(withAnswer(ask.command, sent), handles);
+      showRefusalInline(write);
+      await write;
     } catch (error) {
       // The caller asks its own question (a Volume-loss confirm), and its accepted retry reuses this answer.
       if (error instanceof StoreRefused && handles.includes(error.code)) {
@@ -136,7 +128,7 @@ export function useDeployTap(organizationSlug: string) {
     answered: pending,
     commit,
     prepare: (command) => prepare(command, confirm),
-    ask: (ask, handles) => send(ask, handles, owner),
+    ask: (ask, handles) => send(ask, handles),
     stale: async (command) => {
       toast.error("Your changes moved since you looked. Check them, then deploy again.");
       await invalidateViews(scope.queryClient, organizationSlug, new Set([environmentKey(command.environment)]));
@@ -160,7 +152,7 @@ export function useDeployTap(organizationSlug: string) {
       if (prepared.kind === "refused") throw steps.refused(prepared);
       if (prepared.kind === "ask") {
         const { ask } = prepared;
-        pending.current = { plan: ask.plan, place: environmentKey(ask.command.environment), answer: (await sign(ask, owner)).answer, held: ask.held };
+        pending.current = { plan: ask.plan, place: environmentKey(ask.command.environment), answer: await sign(ask), held: ask.held };
       }
       return true;
     } catch {

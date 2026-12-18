@@ -5,9 +5,8 @@ import { StoreRefused } from "#/lib/refusal";
 import { asTestDouble } from "#/lib/test-double";
 import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { keepSessionsIn } from "#/modules/passkeys/browser-session";
-import { memorySessions, passkeyPrompts } from "#/modules/passkeys/browser-session.test-fixture";
-import { admission, type Answer, type Ask, type DeploySteps, deployWith, draftFor, type PlannedPick, prepareDeploy, sendAnswer, signPlanned, signVersions, withAnswer } from "./deploy-tap";
+import { passkeyPrompts } from "#/modules/passkeys/passkey-approval.test-fixture";
+import { admission, type Answer, type Ask, type DeploySteps, deployWith, type PlannedPick, prepareDeploy, sendAnswer, signPlanned, signVersions, withAnswer } from "./deploy-tap";
 import { type DeploySource, type DeployTap, outdated, SIGNS_PICK } from "./deploy-tap.server";
 import { kept, placed, ready, ruleOf, view } from "./rule-view.test-fixture";
 
@@ -95,16 +94,15 @@ describe("the first Server for an exclusive volume", () => {
   });
   const prepare = (plan: PlanView) => prepareDeploy(admitDeploy(here, "first"), async () => ({ kind: "plan", plan, tap }));
 
-  it("binds the selected member to the birth on deploy, session signing and ingress switch", async () => {
+  it("binds the selected member to the birth on deploy and ingress switch", async () => {
     const plan = planned(service("web", [`node.id==${west}`]));
     const prepared = await prepare(plan);
     if (prepared.kind !== "ask" || prepared.ask.draft === null) throw new Error("expected a version to sign");
-    const { draft, asked } = prepared.ask;
+    const { draft } = prepared.ask;
     const birth = { births: { "web-data": { first_on: west } } };
     expect(draft.steps[0]).toMatchObject(birth);
-    expect((await draftFor("session", draft, asked)).steps[0]).toMatchObject(birth);
     passkeyPrompts();
-    expect((await signPlanned(plan, tap, null))[0]).toMatchObject(birth);
+    expect((await signPlanned(plan, tap))[0]).toMatchObject(birth);
   });
 
   it("uses the only member when no Server is pinned", async () => {
@@ -120,7 +118,7 @@ describe("the first Server for an exclusive volume", () => {
       planned(service("web", [`node.id==${west}`]), service("db", [`node.id==${east}`])),
     ]) {
       expect(await prepare(plan)).toMatchObject({ kind: "refused" });
-      await expect(signPlanned(plan, tap, null)).rejects.toThrow(/Server/u);
+      await expect(signPlanned(plan, tap)).rejects.toThrow(/Server/u);
     }
   });
 
@@ -222,7 +220,7 @@ describe("a picked commit", () => {
     expect(prepared.ask.draft?.selected).toMatchObject([{ commit, builder_service: "web", run_services: ["web"] }]);
     passkeyPrompts();
 
-    const sent = withAnswer(prepared.ask.command, (await signVersions(prepared.ask)).answer);
+    const sent = withAnswer(prepared.ask.command, await signVersions(prepared.ask));
 
     expect(sent.at).toEqual({ web: commit });
     expect(sent.selected).toEqual([{
@@ -247,46 +245,5 @@ describe("a picked commit", () => {
     expect(admission({ plan, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(["web"]), rule: { kind: "none" } })).toMatchObject({ kind: "admit" });
     expect(admission({ plan: { unsigned: [], picks: [pick(false)] }, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(), rule: { kind: "none" } }))
       .toMatchObject({ kind: "admit" });
-  });
-});
-
-describe("a deploy in a session", () => {
-  const owner = { user: "ada", organization: "acme" };
-  const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-  const versionsOnly = async () => ({
-    kind: "plan" as const,
-    plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [], sources: ["web"], target: view().target }),
-    tap: ready, commits: view().sources.map((source) => ({ source, commit: COMMIT })),
-  });
-  const withRule = async () => ({
-    kind: "plan" as const, plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [] }), tap: ready,
-    source: { kind: "sign" as const, view: view(), unchecked: false },
-  });
-  const asked = async (read: typeof versionsOnly | typeof withRule, id: string) => {
-    const prepared = await prepareDeploy(admitDeploy(here, id), read, async () => ({ ownerId: 7 }), Date.now() - 60_000);
-    if (prepared.kind !== "ask") throw new Error(`asked: ${prepared.kind}`);
-    return prepared.ask;
-  };
-
-  it("asks the passkey once to start it, then deploys again with no prompt, a deploy carrying the rule included", async () => {
-    const restore = keepSessionsIn(memorySessions());
-    const passkey = passkeyPrompts();
-    try {
-      const { answer: first } = await signVersions(await asked(versionsOnly, "s1"), owner);
-      expect(passkey.purposes()).toEqual(["session"]);
-      expect(first.versions[0]?.statement.proposal?.session).toBeDefined();
-      expect(JSON.parse(first.versions[0]?.statement.body ?? "{}")).toMatchObject({ signer: "session" });
-      const issued = (signed: { body: string } | undefined) => (JSON.parse(signed?.body ?? "{}") as { issued_at: number }).issued_at;
-      const bundle = first.versions[0]?.statement.proposal;
-      expect(issued(bundle)).toBeGreaterThanOrEqual(issued(bundle?.session));
-
-      await signVersions(await asked(versionsOnly, "s2"), owner);
-      const { answer } = await signVersions(await asked(withRule, "s3"), owner);
-      expect(passkey.prompts).toHaveBeenCalledTimes(1);
-      expect(answer.rule?.rule.proposal?.session).toBeDefined();
-      expect(JSON.parse(answer.rule?.rule.proposal?.body ?? "{}")).toMatchObject({ signer: "session" });
-    } finally {
-      restore();
-    }
   });
 });

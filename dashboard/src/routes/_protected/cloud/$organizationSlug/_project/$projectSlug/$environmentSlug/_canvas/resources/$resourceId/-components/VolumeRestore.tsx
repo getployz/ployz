@@ -7,7 +7,6 @@ import { Spinner } from "#/components/ui/spinner";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { volumeProblem } from "#/modules/volumes/approval";
 import { restoreSource } from "#/modules/volumes/places";
 import { BackupRestorePending } from "#/modules/backups/backup-restore-pending";
@@ -23,7 +22,6 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes, 
   gate: RoleGate;
 }) {
   const queryClient = useQueryClient();
-  const owner = useSessionOwner(organizationSlug);
   const progress = useRestoreProgress(organizationSlug, volume.id);
   const run = useRestoreRun(organizationSlug, environment);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -75,7 +73,7 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes, 
       };
       const kept = failed !== null && JSON.stringify(failed.run.terms) === JSON.stringify(terms) && Date.now() < failed.run.expiresAt
         ? { approval: failed.run.step, expiresAt: failed.run.expiresAt } : null;
-      (kept === null ? approvedRestore(queryClient, organizationSlug, owner, terms) : Promise.resolve(kept))
+      (kept === null ? approvedRestore(queryClient, organizationSlug, terms) : Promise.resolve(kept))
         .then(({ approval, expiresAt }) => run.mutate({ volumeId: volume.id, terms, step: approval, expiresAt }))
         .catch((refused: Error) => setProblem(volumeProblem(refused, "Your servers didn't answer.")));
     }}>{failed === null ? "Restore" : "Try again"}</Button></AlertAction> : null}

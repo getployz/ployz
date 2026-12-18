@@ -7,9 +7,9 @@
 import type { ConfigCommand, PostedVersion, RuleView, SavedRule, VersionsDraft } from "@ployz/sdk";
 import type { sourceNeed } from "@ployz/sdk/authority";
 import { StoreRefused } from "#/lib/refusal";
-import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
+import { approve } from "#/modules/passkeys/passkey-approval";
 import type { OnlyPasskey } from "#/modules/passkeys/passkey-statement";
-import { draftFor, namesReview } from "./deploy-tap";
+import { namesReview } from "./deploy-tap";
 import type { SaveTap } from "./deploy-tap.server";
 import { draftSource, type OwnerOf, priorFor, type VersionsAsked, withdrawalsOf, withdrawnFrom } from "./source-step";
 
@@ -104,12 +104,12 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
   };
 }
 
-export function signRule(ask: SaveAsk, owner: SessionOwner | null): Promise<Approval<SavedRule>> {
+export function signRule(ask: SaveAsk): Promise<SavedRule> {
   return approve({
-    owner, cluster: ask.asked.cluster, purpose: "workflow", passkeys: ask.passkeys, signers: { witnessed: "bundle" },
-    answer: async (signer, sign) => {
-      const draft = await draftFor(signer, ask.draft, ask.asked);
-      const source = draft.source ?? ask.draft.source;
+    purpose: "workflow", passkeys: ask.passkeys,
+    answer: async (sign) => {
+      const draft = ask.draft;
+      const source = draft.source;
       const proposal = await sign(draft.bundle);
       const rule: PostedVersion["statement"] = { body: source.body, signatures: [], proposal };
       const withdrawals = withdrawalsOf(draft, proposal);

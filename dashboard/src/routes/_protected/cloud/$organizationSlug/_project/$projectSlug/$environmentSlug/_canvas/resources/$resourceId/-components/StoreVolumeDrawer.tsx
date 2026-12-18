@@ -34,7 +34,6 @@ import { bytesText } from "#/lib/size";
 import { snapshotsQuery, useRestoreRun, useVolumeActions, useVolumePlaces } from "#/modules/volumes/volumes.queries";
 import { useMemberGate } from "#/modules/organization/members.queries";
 import { refusalFor } from "#/modules/organization/permissions";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { approvedRestore, undoRestoreCommand } from "#/modules/volumes/restore";
 import { VolumeRestore } from "./VolumeRestore";
 import { type MoveChoice, VolumeMove } from "./VolumeMove";
@@ -129,7 +128,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const actions = useVolumeActions(organizationSlug, environment, volume.id);
   const restoreRun = useRestoreRun(organizationSlug, environment);
   const queryClient = useQueryClient();
-  const owner = useSessionOwner(organizationSlug);
   const operateGate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
   const removeMirrorGate = useMemberGate(organizationSlug, "volumes:delete-copy", refusalFor("volumes:delete-copy"));
   const backups = useQuery({ ...volumeBackupsQuery(organizationSlug, environment, volume.id), enabled: managed && page === "backups" });
@@ -154,7 +152,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
       namespace: staged.namespace, machine: home, source: staged.source, into: staged.into, birth: staged.birth,
       point: { guid: snapshot.guid, takenAtSeconds: snapshot.created_unix_seconds }, sourceBirth: staged.source_birth ?? null,
     };
-    const approved = await approvedRestore(queryClient, organizationSlug, owner, terms).catch(async (error: Error) => {
+    const approved = await approvedRestore(queryClient, organizationSlug, terms).catch(async (error: Error) => {
       await undoRestore(staged);
       throw error;
     });
