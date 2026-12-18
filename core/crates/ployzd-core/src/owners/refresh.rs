@@ -248,6 +248,7 @@ pub(super) async fn run(
         peers,
         heard_tx,
         runtime_probe::PROBE_INTERVAL,
+        runtime_probe::PATH_INTERVAL,
         |address| dialer.answers(address),
         crate::network::service_paths,
     );

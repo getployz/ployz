@@ -67,8 +67,12 @@ pub(super) const RAISE_EVERY: Duration = Duration::from_secs(10 * 60);
 pub(super) const MIN_MTU: u32 = 1280;
 /// Echoes sent at one size before it counts as lost.
 const ATTEMPTS: usize = 3;
-/// How long one echo waits for its reply.
+/// How long one MTU echo waits for its reply.
 const REPLY_WAIT: Duration = Duration::from_secs(1);
+/// How long one service path echo waits for its reply. A mesh round trip takes
+/// milliseconds, so [`ATTEMPTS`] of these going unanswered is a path that carried nothing
+/// for three quarters of a second.
+const SERVICE_REPLY_WAIT: Duration = Duration::from_millis(250);
 /// The search stops once the carried and lost sizes are this close.
 const SEARCH_STEP: u32 = 8;
 /// An echo small enough to cross any path that carries anything.
@@ -519,6 +523,14 @@ impl Family {
         }
     }
 
+    /// MTU echoes use IPv6 and service path echoes IPv4.
+    fn reply_wait(self) -> Duration {
+        match self {
+            Self::V6 => REPLY_WAIT,
+            Self::V4 => SERVICE_REPLY_WAIT,
+        }
+    }
+
     /// A raw IPv4 socket hands over the IP header too; a raw ICMPv6 one doesn't.
     fn reply_sequence(self, packet: &[u8], identifier: u16) -> Option<u16> {
         match self {
@@ -701,7 +713,7 @@ impl Prober {
         // Before the send: a task descheduled after it would start the clock after the reply.
         let sent = std::time::Instant::now();
         let outcome = match self.send(&request, address).await {
-            Ok(()) => Ok(tokio::time::timeout(REPLY_WAIT, reply)
+            Ok(()) => Ok(tokio::time::timeout(self.family.reply_wait(), reply)
                 .await
                 .ok()
                 .and_then(Result::ok)
