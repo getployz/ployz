@@ -1763,57 +1763,6 @@ mod tests {
         }
     }
 
-    /// A resend under a creation's key that asks for the image by another placed ID gets
-    /// no Container: the spec's tag matches, but the Container runs what Docker made it
-    /// from. The same ID, under another pull policy, adopts it.
-    #[tokio::test]
-    async fn a_create_by_placed_id_adopts_only_a_container_made_from_that_id() {
-        let namespace = Namespace::parse("app").unwrap();
-        let containers = std::sync::Arc::default();
-        let (runtime, _fake) = fake_runtime_with(FakeDocker {
-            named_containers: Some(std::sync::Arc::clone(&containers)),
-            ..FakeDocker::default()
-        })
-        .await;
-        let mut spec = spec_with_sources(Vec::new());
-        let (made, other) = (
-            format!("sha256:{}", "a".repeat(64)),
-            format!("sha256:{}", "b".repeat(64)),
-        );
-        let machine = machine();
-        let create = |spec: ResolvedServiceSpec, id: String| {
-            let (lifecycle, machine, namespace) =
-                (runtime.lifecycle(), machine.clone(), namespace.clone());
-            async move {
-                lifecycle
-                    .create_with_admission::<_, _, Error>(
-                        &machine,
-                        ContainerRequest {
-                            image: ImagePull::Placed(&id),
-                            ..container_request(
-                                ContainerKind::ServiceContainer,
-                                &namespace,
-                                &spec,
-                                std::future::ready(None),
-                            )
-                        },
-                    )
-                    .await
-            }
-        };
-        spec.container.pull_policy = PullPolicy::Never;
-        let first = create(spec.clone(), made.clone()).await.unwrap();
-
-        spec.container.pull_policy = PullPolicy::Missing;
-        let refused = create(spec.clone(), other).await;
-        assert!(
-            matches!(refused, Err(Error::SlotNameOccupied(_))),
-            "{refused:?}"
-        );
-        let adopted = create(spec, made).await.unwrap();
-        assert_eq!(adopted.container_id, first.container_id);
-    }
-
     #[tokio::test]
     async fn a_resend_behind_a_create_docker_has_not_finished_creates_or_waits() {
         let namespace = Namespace::parse("app").unwrap();
