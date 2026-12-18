@@ -22,7 +22,6 @@ import {
   createMailOpenedIncident,
   createSweepExpiredNotifications,
   createSweepServerDiskSpace,
-  createSweepServiceDomainNotifications,
 } from "#/modules/notifications/notifications.inngest";
 import { createCrashMailFunctions } from "#/modules/observe-ingest/crash-mail.inngest";
 import { createWebAnalyticsFunctions } from "#/modules/web-analytics/web-analytics.inngest";
@@ -50,7 +49,6 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createSweepExpiredNotifications(inngest),
     createMailOpenedIncident(inngest),
     createSweepServerDiskSpace(inngest),
-    createSweepServiceDomainNotifications(inngest),
     ...createCrashMailFunctions(inngest),
     createDeliverPushTargets(inngest),
     ...createWebAnalyticsFunctions(inngest),

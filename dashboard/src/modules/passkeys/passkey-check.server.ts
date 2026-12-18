@@ -8,7 +8,6 @@ import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { PasskeyTrust, relyingPartyOf } from "#/modules/passkeys/passkeys.server";
 import { passkey } from "#/modules/passkeys/tables";
 import { AppConfig } from "#/server/config.server";
-import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
 import { Database } from "#/server/database.server";
 
 export { PasskeyTrust } from "#/modules/passkeys/passkeys.server";
@@ -90,15 +89,6 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   if (servers.every(({ passkeys }) => passkeys === null)) return UNREACHED;
   return answered.some((passkey) => passkey.code === row.code) ? null : UNTRUSTED(UNTRUSTED_PASSKEY);
 });
-
-export function deviceAnswers(answer: DeviceAnswer, input: Uint8Array) {
-  try {
-    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(answer.key, "hex").toString("base64url") }, format: "jwk" });
-    return verify(null, input, key, Buffer.from(answer.signature, "hex"));
-  } catch {
-    return false;
-  }
-}
 
 export const UNTRUSTED_DEVICE = "Your servers don't trust this device. Run ployz login and approve it with your passkey.";
 export const UNREACHED_DEVICE = "Couldn't reach your servers to check this device. Try again.";

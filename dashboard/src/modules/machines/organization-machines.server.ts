@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { and, eq, inArray } from "drizzle-orm";
 import { Effect } from "effect";
 import { deleteEnrollmentTokens } from "#/modules/machines/pairing-removal.server";
-import { machineEnrollmentToken, machineRemoveAttempt, serverAccess } from "#/modules/machines/tables";
+import { machineEnrollmentToken, serverAccess } from "#/modules/machines/tables";
 import { Database } from "#/server/database.server";
 
 /**
@@ -18,8 +18,6 @@ export const reassignUserMachines = Effect.fn("Machines.reassignUserMachines")(f
   const { drizzle } = yield* Database;
   yield* drizzle.update(serverAccess).set({ userId: toUserId })
     .where(and(eq(serverAccess.organizationId, organizationId), inArray(serverAccess.userId, fromUserIds)));
-  yield* drizzle.update(machineRemoveAttempt).set({ requestedByUserId: toUserId })
-    .where(inArray(machineRemoveAttempt.requestedByUserId, fromUserIds));
   yield* drizzle.update(machineEnrollmentToken).set({ createdByUserId: toUserId })
     .where(inArray(machineEnrollmentToken.createdByUserId, fromUserIds));
 });

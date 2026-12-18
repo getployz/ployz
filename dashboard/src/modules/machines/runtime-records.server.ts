@@ -8,7 +8,6 @@ import { syncServerOfflineNotifications } from "#/modules/machines/server-offlin
 import { requestSealingKeyEnsure } from "#/modules/sealing/sealing-ensure.server";
 import { recordMachineAddresses } from "#/modules/runtime/connections.server";
 import { makeOrganizationRuntimeLive, type RuntimeRecord } from "#/modules/runtime/organization-runtime.server";
-import { syncVolumeSpaceNotifications } from "#/modules/volumes/volume-space-notifications.server";
 import { Database } from "#/server/database.server";
 import { redactedLoggers } from "#/server/log-redaction";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
@@ -57,24 +56,11 @@ export const runtimeRecords = Effect.gen(function* () {
       Effect.provideService(InngestClient, inngest),
     ),
   };
-  const volumeSpace: RuntimeRecord = {
-    kinds: ["volume"],
-    write: (organizationId, generation, rows) => rows.volumes === undefined
-      ? Effect.succeed("settled" as const)
-      : syncVolumeSpaceNotifications(organizationId, {
-          volumes: rows.volumes,
-          incomplete: rows.incomplete,
-        }, { generation }).pipe(
-          Effect.as("settled" as const),
-          Effect.provideService(Database, database),
-          Effect.provideService(InngestClient, inngest),
-        ),
-  };
   const hook = clusterDomainSyncHook((request) => Effect.runFork(request.pipe(
     Effect.provideService(InngestClient, inngest),
     Effect.provideService(Logger.CurrentLoggers, redactedLoggers),
   )));
-  return { records: [names, sealing, departed, addresses, serverOffline, volumeSpace], hook };
+  return { records: [names, sealing, departed, addresses, serverOffline], hook };
 });
 
 /** The Organization Runtime, recording what Machines keeps of the Machine rows its folds hold. */

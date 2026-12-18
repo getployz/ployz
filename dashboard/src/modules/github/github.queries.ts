@@ -1,8 +1,6 @@
 /** @data-source remote: access fresh on mount because installs change in GitHub; install URL never changes; branches and file search cached briefly; build workflow readiness cached 30s, refetched on focus and polled while a workflow commit is awaited; a branch's recent commits cached 30s, read when the version picker opens; a repository's owner cached a minute, read when the automatic deploys dialog opens */
-import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { awaitsWorkflowCommit, githubBuildRepositoryKey } from "#/modules/github/github-build-workflow";
+import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import {
-  listGithubBuildRepositoriesServerFn,
   getGithubRepoAccessStateServerFn,
   listGithubBranchesServerFn,
   getGithubWebServerFn,
@@ -92,23 +90,3 @@ export function githubRepositoryOwnerQueryOptions(organizationSlug: string, repo
   });
 }
 
-export function githubBuildRepositoriesQueryOptions(organizationSlug: string) {
-  return queryOptions({
-    queryKey: [...githubKeys.all, "build-repositories", organizationSlug] as const,
-    queryFn: () => listGithubBuildRepositoriesServerFn({ data: { organizationSlug } }),
-    // Each read calls GitHub per repository: focus refetches only once stale; an awaited workflow polls instead.
-    staleTime: 30_000,
-  });
-}
-
-/** Repositories the organization builds from, polled every 10s while one in `opened` still needs its workflow. */
-export function useGithubBuildRepositories(organizationSlug: string, opened: ReadonlySet<string> = new Set()) {
-  // Not suspense: a GitHub failure must not take Organization › Builds down with it.
-  return useQuery({
-    ...githubBuildRepositoriesQueryOptions(organizationSlug),
-    refetchInterval: (query) =>
-      query.state.data?.some((repository) => awaitsWorkflowCommit(repository) && opened.has(githubBuildRepositoryKey(repository)))
-        ? 10_000
-        : false,
-  });
-}

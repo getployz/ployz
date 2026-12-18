@@ -1,10 +1,10 @@
 import "@tanstack/react-start/server-only";
 import type { MachineId, RuntimeView } from "@ployz/sdk";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { departedServers } from "#/modules/machines/departed-servers";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
-import { machineRemoveAttempt, organizationMachine } from "#/modules/machines/tables";
+import { organizationMachine } from "#/modules/machines/tables";
 import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
 import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { Database } from "#/server/database.server";
@@ -27,9 +27,7 @@ export const recordDepartedServers = Effect.fn("Machines.recordDeparted")(functi
     .where(and(eq(organizationMachine.organizationId, organizationId), eq(organizationMachine.clusterKey, generation)));
   const now = rows[0]?.now;
   if (now === undefined) return "settled" as const;
-  const removing = yield* drizzle.select({ machineId: machineRemoveAttempt.machineId }).from(machineRemoveAttempt)
-    .where(and(eq(machineRemoveAttempt.organizationId, organizationId), inArray(machineRemoveAttempt.state, ["pending", "running"])));
-  const { departed, held } = departedServers(rows, view, now, new Set(removing.map(({ machineId }) => machineId)));
+  const { departed, held } = departedServers(rows, view, now);
   for (const machineId of departed) {
     const dropped = yield* dropRemovedServer({ organizationId, machineId, generation, removal: "unconfirmed" });
     yield* Effect.logInfo("The Cluster no longer lists this Server; Cloud let go of its row.", { organizationId, machineId, dropped: dropped.kind });

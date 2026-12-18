@@ -22,9 +22,6 @@ export async function executeTearDownAnonymousOrganization(
   if (Option.isNone(requested)) return { organizationId: null, state: null, did: "nothing" as const };
   const { organizationId } = requested.value;
   const result = await step.run("tear-down", () => runEffect(tearDownStep(organizationId, attempt === 0)));
-  if (result.did === "removed_projects") {
-    await step.sendEvent("request-next-step", [anonymousTeardownRequested.create({ organizationId })]);
-  }
   return result;
 }
 

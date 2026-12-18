@@ -1,5 +1,5 @@
 import type { ModelMessage } from "@tanstack/ai";
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 
 const Value = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 

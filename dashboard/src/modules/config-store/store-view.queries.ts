@@ -40,6 +40,12 @@ export function useCachedStoreView<Q extends ConfigQuery>(_organizationSlug: str
   return query === null ? undefined : OFFLINE;
 }
 
+export type CachedStoreRead<T> = { result: StoreResult<T> | undefined; failed: boolean };
+
+export function useCachedStoreRead<Q extends ConfigQuery>(organizationSlug: string, query: Q | null): CachedStoreRead<StoreViewOf<Q>> & { refetch: () => void } {
+  return { result: useCachedStoreView(organizationSlug, query), failed: false, refetch: () => {} };
+}
+
 /** Unified canvas snapshot: compact Settings, Services, Diff, Volumes, Configs, Namespace and Rule in one Store read. */
 export function canvasQuery(environment: EnvironmentRef): { query: "canvas" } & CanvasQuery {
   return { query: "canvas", environment };

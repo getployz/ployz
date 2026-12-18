@@ -1,15 +1,8 @@
 import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
-import { Effect, Option, Schema } from "effect";
-import { environmentPlace } from "#/modules/config-store/store-places.server";
-import { includesMonitoring } from "#/modules/billing/billing.server";
-import { instantEdge } from "#/lib/time-range";
-import { emitNotification, resolveNotification } from "#/modules/notifications/notifications.server";
-import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
-import { AppConfig } from "#/server/config.server";
+import { Effect } from "effect";
+import { resolveNotification } from "#/modules/notifications/notifications.server";
 import { Database } from "#/server/database.server";
-import { failedWith, uptimeAlertMail, type UptimeAlert } from "./alert-mail";
-import { IncidentEvidence } from "./uptime-status";
 
 /** Older than this, an alert tells of an incident too late to act on, so it never sends. */
 const MAX_AGE = "1 hour";
@@ -20,11 +13,6 @@ const CLAIM_BATCH = 100;
 
 type Claimed = { id: string; organizationId: string; incidentId: string; kind: "opened" | "resolved"; createdAt: string };
 
-type IncidentRow = {
-  openedAt: string; closedAt: string | null; openedBy: unknown; checkName: string; checkUrl: string; serviceId: string;
-  environmentId: string; organizationSlug: string; organizationName: string;
-};
-
 const settle = (id: string, state: "sent" | "expired" | "failed" | "pending", now: Date) => Effect.gen(function* () {
   const { drizzle } = yield* Database;
   yield* drizzle.execute(sql`
@@ -34,95 +22,15 @@ const settle = (id: string, state: "sent" | "expired" | "failed" | "pending", no
     where id = ${id} and state = 'sending'`);
 });
 
-const loadAlert = Effect.fn("Uptime.loadAlert")(function* (row: Claimed) {
-  const { drizzle } = yield* Database;
-  const [incident] = yield* drizzle.execute<IncidentRow>(sql`
-    select i.opened_at as "openedAt", i.closed_at as "closedAt", i.opened_by as "openedBy", c.name as "checkName",
-           c.url as "checkUrl", c.service_id as "serviceId", c.environment_id as "environmentId",
-           o.slug as "organizationSlug", o.name as "organizationName"
-    from uptime_incident i
-      join uptime_check c on c.id = i.check_id
-      join organization o on o.id = i.organization_id
-    where i.id = ${row.incidentId}`, "objects");
-  if (incident === undefined) return Option.none<UptimeAlert>();
-  const place = yield* environmentPlace(incident.environmentId);
-  if (place === null) return Option.none<UptimeAlert>();
-  const evidence = Schema.decodeUnknownOption(IncidentEvidence)(incident.openedBy);
-  const base = {
-    organization: { slug: incident.organizationSlug, name: incident.organizationName },
-    project: place.project,
-    environment: place.environment,
-    service: { id: incident.serviceId, name: incident.checkName },
-    checkUrl: incident.checkUrl,
-    incidentId: row.incidentId,
-    observations: Option.match(evidence, { onNone: () => [], onSome: (value) => value.observations }),
-    openedAt: new Date(incident.openedAt),
-  };
-  if (row.kind === "opened") return Option.some<UptimeAlert>({ ...base, kind: "opened" });
-  if (incident.closedAt === null) return Option.none<UptimeAlert>();
-  return Option.some<UptimeAlert>({ ...base, kind: "resolved", closedAt: new Date(incident.closedAt) });
-});
-
-/** Whether the opened alert of `incidentId` went out, so its recovery has something to follow. */
-const openedState = Effect.fn("Uptime.openedState")(function* (incidentId: string) {
-  const { drizzle } = yield* Database;
-  const [opened] = yield* drizzle.execute<{ state: string }>(sql`
-    select state from uptime_alert where incident_id = ${incidentId} and kind = 'opened'`, "objects");
-  return opened?.state ?? null;
-});
-
+/** Cloud no longer knows which Environment a check watches, so it can't name or link an alert: each one ends unsent. */
 const sendOne = Effect.fn("Uptime.sendAlert")(function* (row: Claimed, now: Date) {
-  // The incident stays recorded; an Organization without Production just isn't mailed about it.
-  if (!(yield* includesMonitoring(row.organizationId))) {
-    if (row.kind === "resolved") {
-      yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
-    }
-    return yield* settle(row.id, "expired", now);
-  }
-  if (row.kind === "resolved") {
-    const opened = yield* openedState(row.incidentId);
-    if (opened === "pending" || opened === "sending") return yield* settle(row.id, "pending", now);
-    yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
-    if (opened !== "sent") return yield* settle(row.id, "expired", now);
-  }
-  const alert = yield* loadAlert(row);
-  if (Option.isNone(alert)) return yield* settle(row.id, "failed", now);
-  if (alert.value.kind === "opened") {
-    yield* emitNotification({
-      organizationId: row.organizationId,
-      kind: "uptime",
-      dedupeKey: `uptime:${row.incidentId}`,
-      severity: "destructive",
-      title: `${alert.value.service.name} is down`,
-      body: `${alert.value.project} / ${alert.value.environment} · ${failedWith(alert.value.observations)}`,
-      target: {
-        kind: "service",
-        organizationSlug: alert.value.organization.slug,
-        project: alert.value.project,
-        environment: alert.value.environment,
-        serviceId: alert.value.service.id,
-        tab: "monitoring",
-        from: instantEdge(alert.value.openedAt.getTime() - 3_600_000),
-      },
-      resourceKind: "service",
-      resourceId: alert.value.service.id,
-      countMode: "keep",
-      now,
-    });
-  }
-  const config = yield* AppConfig;
-  yield* queueOrganizationMail({
-    organizationId: row.organizationId,
-    type: "uptime",
-    key: `uptime:${row.incidentId}:${row.kind}`,
-    content: uptimeAlertMail(alert.value, config.app.url.origin, now),
-  });
-  yield* settle(row.id, "sent", now);
+  if (row.kind === "resolved") yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
+  return yield* settle(row.id, "expired", now);
 });
 
 /**
- * `send-uptime-alerts`: expire alerts older than an hour, claim the rest, and queue each one's email to every member who
- * wants uptime email. A claim moves a row to `sending`, so two runs never mail one alert twice.
+ * `send-uptime-alerts`: expire alerts older than an hour, claim the rest, and end each one. A claim moves a row to
+ * `sending`, so two runs never end one alert twice.
  */
 export const sendUptimeAlerts = Effect.fn("Uptime.sendAlerts")(function* (now: Date) {
   const database = yield* Database;

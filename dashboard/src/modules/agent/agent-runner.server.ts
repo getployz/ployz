@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Answer, Ask, CatalogQuery, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
+import type { Answer, Ask, CatalogQuery, JsonValue, Place, CommandRun, Write } from "@ployz/sdk";
 import { Cause, Effect, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { agentStart, CATALOG, finish } from "#/modules/agent/agent-tools";

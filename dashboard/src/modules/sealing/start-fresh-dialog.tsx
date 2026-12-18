@@ -1,5 +1,4 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { KeyRoundIcon } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -13,8 +12,7 @@ import { Button } from "#/components/ui/button";
 import { toErrorMessage } from "#/lib/error-message";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 
-type SealedValue = { readonly project: string; readonly environment: string; readonly service: string; readonly key: string };
-type StartFresh = { readonly values: readonly SealedValue[]; readonly sealingKey: string | null };
+type StartFresh = { readonly sealingKey: string | null };
 
 type Check =
   | { status: "checking" }
@@ -72,7 +70,7 @@ export function StartOverDialog({ organizationSlug, awaited, read, onClose }: {
             </p>
           ) : null}
         </AlertDialogHeader>
-        {matched === null ? null : <StartOverSteps values={matched.values} sealingKey={awaited} />}
+        {matched === null ? null : <StartOverSteps sealingKey={awaited} />}
         <AlertDialogFooter>
           <AlertDialogCancel type="button">Close</AlertDialogCancel>
         </AlertDialogFooter>
@@ -81,20 +79,18 @@ export function StartOverDialog({ organizationSlug, awaited, read, onClose }: {
   );
 }
 
-function StartOverSteps({ values, sealingKey }: { values: readonly SealedValue[]; sealingKey: string }) {
+function StartOverSteps({ sealingKey }: { sealingKey: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-4 text-sm">
       <section className="flex flex-col gap-2">
         <h3 className="font-medium">What you lose</h3>
         <ul className="flex list-disc flex-col gap-1 pl-5 text-muted-foreground">
-          <li>{values.length === 0 ? "Nothing is sealed right now."
-            : "These sealed values won't open on the new installation. Keep this list to set each one again."}</li>
+          <li>Sealed values won't open on the new installation. Set each one again.</li>
           <li>When the new server finishes enrollment with a different key and a new backup, Ployz Cloud removes the old
             key's backup and recovery copies. Your old code opens only the old key.</li>
           <li>Backups already in your backup buckets stay there, and the new installation can't restore them. They still open
             with your old recovery code for anyone who also has the bucket's keys.</li>
         </ul>
-        {values.length === 0 ? null : <SealedValueList values={values} />}
       </section>
       <section className="flex flex-col gap-2">
         <h3 className="font-medium">Start over</h3>
@@ -108,19 +104,5 @@ function StartOverSteps({ values, sealingKey }: { values: readonly SealedValue[]
         </ol>
       </section>
     </div>
-  );
-}
-
-function SealedValueList({ values }: { values: readonly SealedValue[] }) {
-  return (
-    <ul className="flex max-h-72 flex-col gap-2.5 overflow-y-auto rounded-lg border p-3">
-      {values.map(({ project, environment, service, key }) => (
-        <li key={`${project}\0${environment}\0${service}\0${key}`} className="flex items-center gap-3 text-sm">
-          <KeyRoundIcon className="size-4 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{project} / {environment} / {service}</span>
-          <span className="font-mono">{key}</span>
-        </li>
-      ))}
-    </ul>
   );
 }

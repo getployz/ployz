@@ -4,8 +4,6 @@ import type { Caller } from "#/modules/identity/actor";
 import type { resolveCaller } from "#/modules/identity/caller.server";
 import { decide, denied } from "#/modules/policy/decide";
 import { approvalOf, type Gate, gateOperation } from "#/modules/operations/gate.server";
-import { type Admission, REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/request-key";
-import type { OperationCall } from "#/modules/operations/operations.server";
 import { decodeJsonBody } from "#/server/api-route";
 import { cliRefusalResponse, NotFound, Validation } from "#/server/public-error";
 import type { AppServices } from "#/server/runtime.server";
@@ -65,15 +63,3 @@ export const shellPersonOnly = (caller: Caller, message: string) => {
 export const gated = (caller: Caller, request: Request): Gate => (asked) => gateOperation(caller, approvalOf(request), asked);
 
 export const accepted = (id: string) => Response.json({ id }, { status: 202 });
-
-/** Runs `run` with the request key and the yes an operation call carries, or answers the refusal for a malformed key. */
-export const keyedCall = <A, E, R>(request: Request, run: (call: OperationCall) => Effect.Effect<A, E, R>) => {
-  const key = requestKeyOf(request.headers.get(REQUEST_KEY_HEADER));
-  return key.ok ? run({ key: key.key, approved: approvalOf(request) }) : Effect.succeed(cliRefusalResponse(key.refusal));
-};
-
-/** An operation's admission as the CLI reads it: `reply` for the attempt, the refusal, or no such Server when nothing was found. */
-export const admitted = <A>(admission: Admission | null, reply: (id: string) => A) => {
-  if (admission === null) return noSuchServer();
-  return admission.ok ? reply(admission.id) : cliRefusalResponse(admission.refusal);
-};

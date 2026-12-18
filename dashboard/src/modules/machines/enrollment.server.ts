@@ -16,7 +16,7 @@ import { organizationPairing as schemaOrganizationPairing } from "#/modules/runt
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { Ployz, PloyzProviderError, type PloyzSdkError, type PloyzSession, ployzVersion, predatesSealing, RpcError } from "#/modules/runtime/ployz.server";
-import { compareVersions, releaseLine } from "#/modules/server-upgrade/server-upgrade";
+import { compareVersions, releaseLine } from "#/modules/machines/release-line";
 import { ClusterOutOfTime, clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { PostHog } from "#/modules/analytics/posthog.server";
 import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
@@ -37,7 +37,6 @@ import { sendInngestEvent } from "#/modules/inngest/client";
 import { observePushTargetRequested } from "#/modules/observe-ingest/observe.events";
 import { sealingKeyEnsureRequested } from "#/modules/sealing/sealing.events";
 import { requestClusterDomainSync } from "#/modules/cluster-domain/sync-request.server";
-import { configFirstServerJoined } from "#/modules/config-store/config-store.events";
 import { readTrafficPlan } from "#/modules/organization-setup/organization-setup.server";
 import { Database } from "#/server/database.server";
 import { approveWith, ENROLLMENT_REFUSALS, refuse } from "#/modules/machines/enrollment-refusals";
@@ -1160,9 +1159,6 @@ export const completeMachineEnrollment = Effect.fn(
     // completion never sees the founder's IP, and the hourly sync covers a lost event.
     yield* requestClusterDomainSync(token.organizationId);
     yield* recordJoined(input.token, machineId, { founder: true });
-    yield* sendInngestEvent(configFirstServerJoined.create({ organizationId: token.organizationId, machineId })).pipe(
-      Effect.catch((error) => Effect.logWarning("The first Server's join was not announced.", error)),
-    );
     return { machineId, recoveryBackupDigest };
   },
 );

@@ -1,11 +1,10 @@
 import "@tanstack/react-start/server-only";
-import type { AppliedVolume, MachineId } from "@ployz/sdk";
+import type { MachineId } from "@ployz/sdk";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { checkedNow, type EncryptedSecretValue } from "#/db/tables";
 import type { OperationAsked } from "#/modules/operations/asked";
 import type { Gate } from "#/modules/operations/gate.server";
-import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import type { StoreRefusal } from "#/lib/refusal";
 import type { Actor } from "#/modules/identity/actor";
@@ -23,8 +22,7 @@ import { Database } from "#/server/database.server";
  * that never published one). One that answered refuses the whole forget, so no caller sees it.
  */
 type ObservedServer = { id: string; name: string; reach: "didnt_answer" | "no_connection" };
-type ForgetServersCheck = { servers: ObservedServer[]; volumes: AppliedVolume[] };
-type ServersForgotten = ForgetServersCheck & { cancelled: string[] };
+type ForgetServersCheck = { servers: ObservedServer[] };
 
 /** Who forgets: someone who may operate the Organization; only those who may manage it get past the check. */
 type Forgetter = Actor & { readonly organizationId: string };
@@ -137,15 +135,13 @@ const check = Effect.fn("ForgetServers.checkReach")(function* (forgetter: Forget
   const running = yield* runningServers(forgetter.organizationId);
   if (running.length > 0) return { result: stillRunning(running), seen };
   const servers = reached.flatMap((server): ObservedServer[] => server.reach === "answered" ? [] : [{ ...server, reach: server.reach }]);
-  const store = yield* cloudStore;
-  const volumes = yield* storeTry(() => store.appliedVolumes(forgetter.organizationId));
-  const result: StoreResult<ForgetServersCheck> = { ok: true, value: { servers, volumes } };
+  const result: StoreResult<ForgetServersCheck> = { ok: true, value: { servers } };
   return { result, seen };
 });
 
 /**
  * What Forget Servers would let go of, once Cloud tried every Server and none answered: each Server with what Cloud
- * observed of it, and every Volume a Deploy put on them. Refused while any Server answers (naming them) or one is
+ * observed of it. Refused while any Server answers (naming them) or one is
  * still joining, and `forbidden` for a member who isn't an owner or admin.
  */
 export const checkForgetServers = Effect.fn("ForgetServers.check")(function* (forgetter: Forgetter) {
@@ -156,19 +152,17 @@ export const checkForgetServers = Effect.fn("ForgetServers.check")(function* (fo
  * Forgetting Organization `organization`'s Servers as a human approves it, by its slug, which `ployz server forget`
  * confirms: each Server leaves, and each Volume's data on them is lost.
  */
-export const forgetServersAsked = (organization: { id: string; slug: string }, { servers, volumes }: ForgetServersCheck): OperationAsked => {
-  const lost = volumes.map(({ project, environment, volume }) => `${project}/${environment}/${volume}`).sort();
+export const forgetServersAsked = (organization: { id: string; slug: string }, { servers }: ForgetServersCheck): OperationAsked => {
   return {
     subject: `servers:${organization.id}`,
     action: "servers.forget_all",
     verb: "forget",
     name: organization.slug,
-    preview: { servers: servers.map((server) => server.id).sort(), volumes: lost },
+    preview: { servers: servers.map((server) => server.id).sort() },
     // It forgets the Cluster, cancelling its Deployments and enrollment tokens, even with no Server or Volume left to name.
     alwaysAsks: true,
     effects: [
       ...servers.map((server) => ({ kind: "removes_server" as const, name: server.name, node: server.id, path: `servers/${server.id}` })),
-      ...lost.map((name) => ({ kind: "deletes_volume" as const, name, node: name, path: `volumes/${name}` })),
     ],
   };
 };
@@ -193,6 +187,5 @@ export const forgetServers = Effect.fn("ForgetServers.forget")(function* (
   if (forgotten.kind === "changed") {
     return refused({ code: "conflict", message: "Your Servers changed while Cloud tried them. Try again.", details: null });
   }
-  const result: StoreResult<ServersForgotten> = { ok: true, value: { ...checked.value, cancelled: forgotten.cancelled } };
-  return result;
+  return checked;
 });

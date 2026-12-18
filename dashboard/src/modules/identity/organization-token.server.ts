@@ -5,8 +5,6 @@ import { and, asc, eq, gt, like } from "drizzle-orm";
 import { Effect } from "effect";
 import { decide } from "#/modules/policy/decide";
 import { type Caller, ciGrant, FULL_GRANT, grantLabel, type TokenGrant, type TokenKind } from "#/modules/identity/actor";
-import { readStore } from "#/modules/config-store/config-store.server";
-import { placesOf } from "#/modules/config-store/environment-places.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
@@ -134,39 +132,9 @@ export const createOrganizationToken = Effect.fn("OrganizationToken.create")(fun
   return made(minted);
 });
 
-/** The Environment named `name`, in Project `project` when given or the one Project that has it, with its place as PROJECT/ENV. */
-export const environmentNamed = Effect.fn("OrganizationToken.environmentNamed")(function* (organizationId: string, name: string, project?: string) {
-  const { projects } = yield* readStore(organizationId, { query: "projects" });
-  const named = projects.filter((listed) => listed.environments.includes(name) && (project === undefined || listed.name === project));
-  const [found] = named;
-  if (found === undefined) {
-    const where = project === undefined ? "No Project here has an" : `${project} has no`;
-    return yield* new Validation({ message: `${where} Environment named ${name}.`, userFacing: true });
-  }
-  if (named.length > 1) {
-    return yield* new Validation({ message: `Several Projects have an Environment named ${name}; pass \`--project\` to pick one.`, userFacing: true });
-  }
-  const { environments } = yield* readStore(organizationId, { query: "environments", project: found.name });
-  const environment = environments.find((listed) => listed.name === name);
-  if (environment === undefined) {
-    return yield* new Validation({ message: `${found.name} has no Environment named ${name}.`, userFacing: true });
-  }
-  return { id: environment.id, asks: environment.asks, place: `${found.name}/${name}` };
-});
-
-/**
- * A CI key's one Environment, by ID, with its place as PROJECT/ENV. Refused when the Organization has no such Environment.
- */
-export const ciEnvironment = Effect.fn("OrganizationToken.ciEnvironment")(function* (caller: Caller, id: string) {
-  const { projects } = yield* readStore(caller.organization.id, { query: "projects" });
-  for (const project of projects) {
-    const { environments } = yield* readStore(caller.organization.id, { query: "environments", project: project.name });
-    const environment = environments.find((listed) => listed.id === id);
-    if (environment === undefined) continue;
-    return { id, place: `${project.name}/${environment.name}` };
-  }
-  return yield* new Validation({ message: "This Organization has no such Environment. No changes made.", userFacing: true });
-});
+/** A CI key's one Environment: refused, since Cloud no longer knows which Environments the Organization has. */
+export const ciEnvironment = (_caller: Caller, _id: string) =>
+  Effect.fail(new Validation({ message: "Cloud can't scope a key to an Environment now. No changes made.", userFacing: true }));
 
 /** Owners and admins reach every token in the Organization; anyone else only their own. */
 const tokensReachableBy = (caller: Caller) => {
@@ -225,7 +193,6 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
     .leftJoin(member, and(eq(member.organizationId, organizationToken.organizationId), eq(member.userId, organizationToken.userId)))
     .where(tokensReachableBy(caller))
     .orderBy(asc(organizationToken.createdAt), asc(organizationToken.id));
-  const places = yield* placesOf(caller.organization.id, tokens.flatMap((token) => token.environmentId === null ? [] : [token.environmentId]));
   const devices = yield* database.drizzle
     .select({ id: session.id, createdAt: session.createdAt, expiresAt: session.expiresAt })
     .from(session)
@@ -245,7 +212,6 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
         scope: grantLabel(
           { permissions: token.permissions, environment: token.environmentId },
           you ? "you" : printable(token.owner.name || token.owner.email),
-          token.environmentId === null ? undefined : places.get(token.environmentId),
         ),
         owner: { ...token.owner, you },
         created_at: token.createdAt.toISOString(),

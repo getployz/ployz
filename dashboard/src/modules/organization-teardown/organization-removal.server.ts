@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import { releaseClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
 import type { OperationAsked } from "#/modules/operations/asked";
 import type { Gate } from "#/modules/operations/gate.server";
-import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import type { StoreRefusal } from "#/lib/refusal";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -34,9 +33,8 @@ export const organizationRemovalAsked = ({ id, slug }: { id: string; slug: strin
 });
 
 /**
- * `ployz org rm`: remove the Caller's Organization, named by its ID, once it has no Project, whose Environments all left the Servers
- * through the one teardown path. The Store forgets its configuration; then pairing removal clears every device key and
- * Cloud's own key on each Server. A Server that doesn't confirm keeps the Organization, its pairing disabled, until a
+ * `ployz org rm`: remove the Caller's Organization, named by its ID. Pairing removal clears every device key and Cloud's
+ * own key on each Server. A Server that doesn't confirm keeps the Organization, its pairing disabled, until a
  * rerun confirms it; only then do Cloud's rows go. `deleting` wraps the row delete inside that transaction, for a caller
  * with rows of its own to take along or a last check to make under the Organization's lock. `gate` asks a human first
  * once nothing but the Organization stands in the way.
@@ -56,22 +54,10 @@ export const removeOrganization = Effect.fn("Organization.remove")(function* <E 
   }
   const lacking = denied(decide({ ...caller, support: null }, "org:delete"));
   if (lacking !== null) return refused({ code: "forbidden", message: `${lacking} No changes made.`, details: { permission: "org:delete" } });
-  const store = yield* cloudStore;
-  // A Project refuses the removal before anyone is asked to approve, here and not at the Store: one removed meanwhile
-  // would let the Store remove the Organization unapproved.
   if (gate !== undefined) {
-    // A Store read that fails here is a defect, not a refusal: the caller has nothing to retry with.
-    const { projects } = yield* storeTry(() => store.read(id, { query: "projects" })).pipe(Effect.orDie);
-    const [first] = projects;
-    if (first !== undefined) return refused(stillHasProjects(projects.map((project) => project.name), first.name));
     const gated = yield* gate(organizationRemovalAsked(caller.organization));
     if (!gated.ok) return refused(gated.refusal);
   }
-  const refusal = yield* storeTry(() => store.removeOrganization(id)).pipe(
-    Effect.as(null),
-    Effect.catchTag("StoreRefused", (error) => Effect.succeed(error.refusal)),
-  );
-  if (refusal !== null) return refused(refusal);
   const revoked = yield* revokeOrganizationPairing(id);
   const servers = {
     confirmed: revoked.endpoints.filter((endpoint) => endpoint.status === "confirmed").map((endpoint) => endpoint.machineId),
@@ -89,17 +75,6 @@ type Deleting<E> = (drop: Effect.Effect<void, never, Database>) => Effect.Effect
 type OrganizationRemoval = { organization: string; removed: boolean; servers: { confirmed: string[]; unconfirmed: string[] } };
 const removal = (value: OrganizationRemoval): StoreResult<OrganizationRemoval> => ({ ok: true, value });
 const refused = (refusal: StoreRefusal): StoreResult<OrganizationRemoval> => ({ ok: false, refusal });
-/** The Store's own refusal of an Organization with Projects (`remove_organization` in ployz-store's teardown.rs). */
-const stillHasProjects = (names: string[], first: string): StoreRefusal => ({
-  code: "conflict",
-  message: `This Organization still has Projects (${names.join(", ")}). Remove them first`,
-  details: {
-    projects: names,
-    next: { tool: "remove", input: { project: first } },
-    follow_up: { kind: "remove", project: first, environment: null },
-  },
-});
-
 /** The dashboard's Delete organization: the same removal, by an owner of the Organization named by `organizationSlug`. */
 export const removeOrganizationAsMember = Effect.fn("Organization.removeAsMember")(function* (actor: Actor, organizationSlug: string) {
   const access = yield* requireAccess(actor, organizationSlug, "org:delete").pipe(

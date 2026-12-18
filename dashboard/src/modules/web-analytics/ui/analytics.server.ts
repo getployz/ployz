@@ -12,7 +12,6 @@ import * as analytics from "../adapter";
 import type { Query, Site } from "../model";
 import type { RequestSample } from "../requests/routes";
 import { hourBuckets, localDay, localDays } from "../local-time";
-import { namespacesByEnvironment, setSiteAnalytics } from "../salts.server";
 import { analyticsGoal, analyticsSite } from "../tables";
 import {
   analyticsGate,
@@ -52,10 +51,9 @@ const gateFor = Effect.fn("WebAnalyticsView.gate")(function* (organizationId: st
   return analyticsGate(plan, entitled, clickhouse, entitled ? site : undefined);
 });
 
-const siteOf = Effect.fn("WebAnalyticsView.siteOf")(function* (organizationId: string, environmentId: string, timezone: string) {
-  const namespace = (yield* namespacesByEnvironment(organizationId)).get(environmentId);
-  return { organizationId, environmentId, timezone, namespaces: namespace === undefined ? [] : [namespace] } satisfies Site;
-});
+/** The site's Namespaces: none, since Cloud no longer knows which Namespace runs an Environment. */
+const siteOf = (organizationId: string, environmentId: string, timezone: string) =>
+  Effect.succeed({ organizationId, environmentId, timezone, namespaces: [] } satisfies Site);
 
 /** An Environment's analytics for one range: nothing past the plan gate is read unless the gate is open. */
 export const readAnalyticsView = Effect.fn("WebAnalyticsView.read")(function* (actor: Actor, input: ReadAnalyticsViewInput) {
@@ -170,17 +168,15 @@ export const readErrorsView = Effect.fn("WebAnalyticsView.readErrors")(function*
   } as const;
 });
 
-/** Opens the gate's last step: the plan allows analytics, so the Environment starts counting in the browser's zone. */
+/** Opening the gate's last step: refused, since Cloud can't tie a site to an Environment it no longer knows. */
 export const turnOnAnalytics = Effect.fn("WebAnalyticsView.turnOn")(function* (
   actor: Actor,
   input: TurnOnAnalyticsInput,
 ) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "org:settings");
+  yield* requireAccess(actor, input.organizationSlug, "org:settings");
   const plan = yield* analyticsPlan();
   if (plan === "self-host-off") return yield* new Forbidden({ message: "Analytics is off on this Cloud." });
-  const site = yield* siteRow(organization.id, input.environmentId);
-  // A zone chosen once stays: changing it re-rolls every day the site has counted.
-  yield* setSiteAnalytics(organization.id, input.environmentId, { enabled: true, ...(site === undefined && { timezone: input.timezone }) });
+  return yield* new Conflict({ message: "Cloud can't turn analytics on now. Your Environments live on your Servers.", userFacing: true });
 });
 
 const requireSite = Effect.fn("WebAnalyticsView.requireSite")(function* (actor: Actor, organizationSlug: string, environmentId: string) {

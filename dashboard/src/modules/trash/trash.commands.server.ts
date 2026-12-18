@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { TrashEmptied, TrashList, TrashRestores } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
-import { refusal, refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
+import { refusal, refused, StoreRefused } from "#/lib/refusal";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { defineCommand } from "#/modules/commands/define";
 import type { Caller } from "#/modules/identity/actor";
@@ -9,7 +9,7 @@ import { refusalWords } from "#/modules/runtime/ployz.server";
 import { kindOf, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 import { type PloyzSdkError, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { readClusterSealingToSeal } from "#/modules/sealing/cluster-sealing.server";
-import { emptyTrashIn, findServerTrash, restoreTrashIn, restoreTrashIntoIn } from "#/modules/trash/trash.server";
+import { emptyTrashIn, findServerTrash, restoreTrashIn } from "#/modules/trash/trash.server";
 import { Validation } from "#/server/public-error";
 
 const answer = <T>() => Schema.declare<T>((value): value is T => typeof value === "object" && value !== null);
@@ -57,7 +57,6 @@ const Approved = Schema.Struct({
 
 const serversRefused = (error: PloyzSdkError) => new StoreRefused(refusal(rpcErrorCode(error) ?? "unavailable", refusalWords(error)));
 const serversConflict = (message: string) => new StoreRefused(refusal("conflict", message));
-const storeRefused = (error: StoreRefusal) => new StoreRefused(error);
 
 const answered = <A, E, R>(caller: Caller, work: Effect.Effect<A, E | Validation, R>) => {
   if (kindOf(caller) !== "full") return Effect.succeed(refused("forbidden", PERSON_ONLY_REFUSAL));

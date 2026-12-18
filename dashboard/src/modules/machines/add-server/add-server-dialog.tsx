@@ -4,7 +4,6 @@ import { PlusIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import type { ButtonVariants } from "#/components/ui/button-variants";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "#/components/ui/dialog";
-import { useClusterName } from "#/modules/cluster-name/cluster-name.hooks";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { InstallCommand } from "./install-command";
 import { ADD_SERVERS_REFUSED } from "./use-install-line";
@@ -41,5 +40,5 @@ export function AddServerDialog({ organizationSlug, label = "Add server", varian
 }
 
 function FoundingCommand({ organizationSlug }: { organizationSlug: string }) {
-  return <InstallCommand organizationSlug={organizationSlug} cluster={{ name: useClusterName(organizationSlug), traffic: useTrafficPlan(organizationSlug) }} />;
+  return <InstallCommand organizationSlug={organizationSlug} cluster={{ traffic: useTrafficPlan(organizationSlug) }} />;
 }

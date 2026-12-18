@@ -2,9 +2,9 @@ import { Suspense } from "react";
 import { createFileRoute, type ErrorComponentProps } from "@tanstack/react-router";
 import { RouteErrorAlert } from "#/components/route-error-alert";
 import { streamRemote } from "#/collections/route-data";
-import { requireStoreEnvironmentWith, streamStoreViews } from "#/modules/config-store/store.route-data";
+import { requireStoreEnvironmentWith } from "#/modules/config-store/store.route-data";
 import { streamRemoteUptime } from "#/modules/uptime/uptime.route-data";
-import { canvasQuery, domainsQuery } from "#/modules/config-store/store-view.queries";
+import { canvasQuery } from "#/modules/config-store/store-view.queries";
 import { githubWebQueryOptions } from "#/modules/github/github.queries";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { environmentUptimeQueryOptions } from "#/modules/uptime/uptime.queries";
@@ -19,7 +19,6 @@ export const Route = createFileRoute(
 )({
   loader: async ({ params, context }) => {
     const store = { project: params.projectSlug, environment: params.environmentSlug };
-    streamStoreViews(context, params.organizationSlug, domainsQuery(store));
     // Only the Sealed controls read it, and they show as off until it lands.
     streamRemote(context, sealingQueryOptions(params.organizationSlug));
     // Start canvas + deployments + GitHub origin in parallel with requireStoreEnvironment so navigation never waterfalls.

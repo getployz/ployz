@@ -1,12 +1,8 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, inArray, notExists, type SQL, sql } from "drizzle-orm";
-import type { ConfigCommand } from "@ployz/sdk";
 import { Data, Effect } from "effect";
 import { anonymousTeardown } from "#/modules/sandbox/tables";
-import { callStore } from "#/modules/config-store/config-store.server";
 import { StoreRefused } from "#/lib/refusal";
-import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
-import { type RemovalConsent, removeTarget } from "#/modules/config-store/store-workspace";
 import { tokenRuns } from "#/modules/sandbox/claim-required.server";
 import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
@@ -17,7 +13,6 @@ import { analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
-const CONSENT_ROUNDS = 3;
 
 /**
  * What one run finds. `claimed` is an Organization a person owns, alone or alongside the agent; `live` one whose
@@ -28,9 +23,9 @@ export type SandboxState =
   | { state: "gone" }
   | { state: "claimed" }
   | { state: "live" }
-  | { state: "lapsed"; ownerId: string; slug: string; paired: boolean; projects: string[] };
+  | { state: "lapsed"; ownerId: string; slug: string; paired: boolean };
 
-export type TeardownDid = "nothing" | "removed_projects" | "waited_on_servers" | "removed_organization";
+export type TeardownDid = "nothing" | "waited_on_servers" | "removed_organization";
 
 export type TeardownStep = { organizationId: string; state: SandboxState["state"]; did: TeardownDid };
 
@@ -86,20 +81,13 @@ const keptStep = Effect.fn("AnonymousTeardown.keptStep")(function* (organization
   return again.state === "lapsed" ? null : step(organizationId, again.state, "nothing");
 });
 
-/** Where Organization `organizationId` stands, with the Projects its Store still lists when it lapsed. */
-export const readSandboxState = Effect.fn("AnonymousTeardown.readState")(function* (organizationId: string) {
-  const found = yield* readOrganizationState(organizationId);
-  if (found.state !== "lapsed") return found;
-  const store = yield* cloudStore;
-  const listed = yield* storeTry(() => store.read(organizationId, { query: "projects" })).pipe(Effect.orDie);
-  const lapsed: SandboxState = { ...found, projects: listed.projects.map((project) => project.name) };
-  return lapsed;
-});
+/** Where Organization `organizationId` stands. */
+export const readSandboxState = readOrganizationState;
 
 /**
  * One step towards an empty seat, re-deriving the state every time so a retry picks up where a crash left off: a
- * lapsed sandbox loses its Projects, then its Organization with every row that still names it and its agent. Each
- * removal asks the Servers first. When they hold it up, Cloud probes them; once every probe for an hour since the last
+ * lapsed sandbox loses its Organization with every row that still names it and its agent. The removal asks the Servers
+ * first. When they hold it up, Cloud probes them; once every probe for an hour since the last
  * answer reached none, Cloud forgets them and tries again, when `mayForget`. A claim that lands before any removal keeps
  * everything.
  */
@@ -121,16 +109,6 @@ const removeSandbox = Effect.fn("AnonymousTeardown.removeSandbox")(function* (
   organizationId: string,
   found: Extract<SandboxState, { state: "lapsed" }>,
 ) {
-  if (found.projects.length > 0) {
-    for (const project of found.projects) {
-      const kept = yield* keptStep(organizationId);
-      if (kept) return kept;
-      yield* removeProject(organizationId, project);
-    }
-    const store = yield* cloudStore;
-    const left = yield* storeTry(() => store.read(organizationId, { query: "projects" })).pipe(Effect.orDie);
-    return step(organizationId, "lapsed", left.projects.length === 0 ? "removed_projects" : "waited_on_servers");
-  }
   const kept = yield* keptStep(organizationId);
   if (kept) return kept;
   const caller = { userId: found.ownerId, organization: { id: organizationId, slug: found.slug }, role: "owner" as const };
@@ -179,7 +157,7 @@ const waitOnServers = Effect.fn("AnonymousTeardown.waitOnServers")(function* (or
       .where(eq(anonymousTeardown.organizationId, organizationId)).pipe(Effect.orDie);
     if (!forgets) return false;
     yield* Effect.logInfo("anonymous_server_forgotten", {
-      organizationId, servers: probed.value.servers.map((server) => server.id), volumes: probed.value.volumes.length,
+      organizationId, servers: probed.value.servers.map((server) => server.id),
     });
     return true;
   }
@@ -212,24 +190,6 @@ const deletingSandbox = (organizationId: string) => (drop: Effect.Effect<void, n
       notExists(drizzle.select({ one: sql`1` }).from(member).where(eq(member.userId, user.id))),
     ));
   }
-});
-
-const removeProject = Effect.fn("AnonymousTeardown.removeProject")(function* (organizationId: string, project: string) {
-  const run = Effect.runPromiseWith(yield* Effect.context<Effect.Services<ReturnType<typeof callStore>>>());
-  const commit = async (command: ConfigCommand) => {
-    const answer = await run(callStore(organizationId, null, { operation: "write", command }, { approval: "not_required" }));
-    if (answer.ok) return answer.value;
-    throw new StoreRefused(answer.refusal);
-  };
-  let consent: RemovalConsent = { accept: {}, version: null, everyCopy: {} };
-  for (let round = 0; round < CONSENT_ROUNDS; round++) {
-    const answer = yield* Effect.promise(() => removeTarget(commit, { project, environment: null }, consent)).pipe(
-      Effect.catchDefect((defect) => defect instanceof StoreRefused ? Effect.fail(defect) : Effect.die(defect)),
-    );
-    if ("sent" in answer) return answer.sent;
-    consent = answer.ask;
-  }
-  return yield* new StoreRefused({ code: "conflict", message: `Removing ${project} kept asking for consent.`, details: { project } });
 });
 
 /** Organizations an anonymous agent alone owns whose every agent token has lapsed: the sweep's work list. */

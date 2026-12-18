@@ -1,10 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
-import { ForgetServersInput } from "./machine-removal";
 import { checkForgetServers, forgetServers, forgetterFor, runningServers } from "./forget-servers.server";
 
-const input = strictValidator(ForgetServersInput);
+const input = strictValidator(Schema.Struct({ organizationSlug: Schema.String }));
 
 /** Forget Servers' check as its dialog opens: every Server tried; refused (as data) when one answers. */
 export const previewForgetServersServerFn = createServerFn({ method: "POST" })

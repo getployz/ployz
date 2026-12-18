@@ -1,9 +1,8 @@
 import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { placeService } from "#/modules/config-store/store-places.server";
 import { runtimeName } from "#/modules/config-store/store-deployments";
-import { crashMail, type CrashPlace } from "#/modules/observe-ingest/crash-mail";
+import { crashMail } from "#/modules/observe-ingest/crash-mail";
 import {
   emitNotification,
   findActiveNotification,
@@ -57,13 +56,11 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     const last = unmailed.reduce((latest, row) => row.occurredMs >= latest.occurredMs ? row : latest, first);
 
     const context = yield* loadContext(organizationId);
-    const placed = context === null ? null : yield* placeService(organizationId, last.serviceName);
-    const serviceName = placed?.slug ?? runtimeName(last.serviceName);
-    const cloudServiceId = placed?.serviceId ?? serviceId;
+    const serviceName = runtimeName(last.serviceName);
     const serverName = serverNames.get(last.machineId) ?? last.machineId.slice(0, 12);
 
     if (context !== null) {
-      const dedupeKey = `crash:${cloudServiceId}`;
+      const dedupeKey = `crash:${serviceId}`;
       const active = yield* findActiveNotification(organizationId, dedupeKey, now);
       const latestResolvedAt = yield* findLatestNotificationResolution(organizationId, dedupeKey, now);
       const resolvedBeforeMs = latestResolvedAt?.getTime() ?? null;
@@ -92,23 +89,8 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
           const freshServerName = serverNames.get(lastFresh.machineId) ?? lastFresh.machineId.slice(0, 12);
           const ended = crashEnded(lastFresh.exitCode, lastFresh.oom);
           const title = episodeCount === 1 ? `${serviceName} crashed` : `${serviceName} crashed ${episodeCount} times`;
-          const body = placed !== null
-            ? `${placed.project} / ${placed.environment} · Replica on ${freshServerName} ${ended}.`
-            : `Replica on ${freshServerName} ${ended}.`;
-          const target = placed !== null
-            ? {
-                kind: "service" as const,
-                organizationSlug: context.organizationSlug,
-                project: placed.project,
-                environment: placed.environment,
-                serviceId: placed.serviceId,
-                tab: "logs" as const,
-              }
-            : {
-                kind: "server" as const,
-                organizationSlug: context.organizationSlug,
-                machineId: lastFresh.machineId,
-              };
+          const body = `Replica on ${freshServerName} ${ended}.`;
+          const target = { kind: "server" as const, organizationSlug: context.organizationSlug, machineId: lastFresh.machineId };
           yield* emitNotification({
             organizationId,
             kind: "crash",
@@ -118,7 +100,7 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
             body,
             target,
             resourceKind: "service",
-            resourceId: cloudServiceId,
+            resourceId: serviceId,
             count: episodeCount,
             countMode: "replace",
             autoResolveAt: new Date(autoResolveMs),
@@ -137,7 +119,6 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     }
 
     if (context !== null) {
-      const place: CrashPlace | null = placed === null ? null : { project: placed.project, environment: placed.environment, serviceId: placed.serviceId };
       const config = yield* AppConfig;
       yield* queueOrganizationMail({
         organizationId,
@@ -146,7 +127,7 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
         content: crashMail({
           organization: { name: context.organizationName, slug: context.organizationSlug },
           service: serviceName,
-          place,
+          place: null,
           count: unmailed.length,
           last: {
             server: { machineId: last.machineId, name: serverName },

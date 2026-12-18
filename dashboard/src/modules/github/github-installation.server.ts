@@ -10,7 +10,6 @@ import {
   deleteCachedGithubRepositoriesById,
   deleteCachedGithubRepositoriesForInstallation,
   deleteGithubInstallation,
-  listLinkedOrganizationIds,
   lockGithubRepositoryCache,
   suspendGithubInstallation,
   upsertGithubInstallation,
@@ -46,11 +45,9 @@ export const processGithubInstallationEvent = Effect.fn(
     return {
       installationId: payload.installation.id,
       shouldSyncRepositories: true,
-      stopBuildsFor: [],
     };
   }
 
-  const stopBuildsFor = yield* listLinkedOrganizationIds(payload.installation.id);
   if (payload.action === "suspend") {
     yield* (yield* Database).transaction(Effect.gen(function* () {
       yield* lockGithubRepositoryCache(payload.installation.id);
@@ -62,7 +59,6 @@ export const processGithubInstallationEvent = Effect.fn(
   return {
     installationId: payload.installation.id,
     shouldSyncRepositories: false,
-    stopBuildsFor,
   };
 });
 

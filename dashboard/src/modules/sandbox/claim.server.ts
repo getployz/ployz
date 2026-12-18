@@ -2,8 +2,6 @@ import "@tanstack/react-start/server-only";
 import crypto from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { readStore } from "#/modules/config-store/config-store.server";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import type { Actor, SessionActor } from "#/modules/identity/actor";
 import { claimSecretFor, hashClaimSecret, tokenRuns } from "#/modules/sandbox/claim-required.server";
 import { takeClaimSignInOrganization } from "#/modules/sandbox/claim-sign-in.server";
@@ -26,7 +24,6 @@ export type Claim =
     readonly state: "pending";
     readonly organization: { readonly name: string; readonly slug: string };
     readonly servers: number;
-    readonly projects: number;
     /** Whole hours until teardown, counted on the server so the first paint already says it. */
     readonly hoursLeft: number;
   }
@@ -80,12 +77,11 @@ export const readClaim = Effect.fn("Identity.readClaim")(function* (secret: stri
     return (mine ? { state: "claimed", organization: { slug: found.slug } } : { state: "taken" }) satisfies Claim;
   }
   if (!found.live || found.expiresAt === null) return { state: "expired" } satisfies Claim;
-  const [servers, { projects }] = yield* Effect.all([countOrganizationMachines(found.id), readStore(found.id, { query: "projects" })], { concurrency: "unbounded" });
+  const servers = yield* countOrganizationMachines(found.id);
   return {
     state: "pending",
     organization: { name: found.name, slug: found.slug },
     servers,
-    projects: projects.length,
     hoursLeft: Math.ceil((found.expiresAt.getTime() - Date.now()) / HOUR_MS),
   } satisfies Claim;
 });
@@ -98,8 +94,6 @@ export const readClaim = Effect.fn("Identity.readClaim")(function* (secret: stri
  * naming the Organization, so the owner claiming again changes nothing and anyone else hears it was kept.
  */
 export const claimOrganization = Effect.fn("Identity.claimOrganization")(function* (actor: SessionActor, secret: string) {
-  // The Store makes its tables when it opens, and the cleanup reads them.
-  yield* cloudStore;
   const database = yield* Database;
   return yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;

@@ -9,6 +9,7 @@ import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
 import { type Caller, personSignedIn } from "#/modules/identity/actor";
 import { decide, denied, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
+import type { Permission } from "#/modules/organization/permissions";
 import { NotFound } from "#/server/public-error";
 import type { Database } from "#/server/database.server";
 

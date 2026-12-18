@@ -14,7 +14,6 @@ import {
   requestGithubRepoSync,
   searchGithubFiles,
 } from "#/modules/github/github.server";
-import { listGithubBuildRepositories } from "#/modules/config-store/store-github-repositories.server";
 import {
   authenticated,
   runActor,
@@ -76,11 +75,6 @@ export const listGithubRepositoriesServerFn = createServerFn({ method: "GET" })
     setResponseHeader("cache-control", "private, no-store");
     return runActor(context, listGithubRepositories(context.actor, data.organizationSlug));
   });
-
-export const listGithubBuildRepositoriesServerFn = createServerFn({ method: "GET" })
-  .middleware(authenticated)
-  .validator(strictValidator(OrganizationScope))
-  .handler(({ context, data }) => runActor(context, listGithubBuildRepositories(context.actor, data)));
 
 /** The GitHub IDs of a repository this Organization reads and its owner, which an automatic deploy rule names. */
 export const githubRepositoryOwnerServerFn = createServerFn({ method: "GET" })

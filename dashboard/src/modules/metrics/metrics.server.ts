@@ -1,15 +1,13 @@
 import "@tanstack/react-start/server-only";
 import { Clock, Effect } from "effect";
 import type { Actor } from "#/modules/identity/actor";
-import { readStore as readConfigStore } from "#/modules/config-store/config-store.server";
-import { environmentServices, findService } from "#/modules/config-store/store-lookup.server";
 import { observeConfigured } from "#/modules/observe-store/clickhouse.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { AppConfig } from "#/server/config.server";
 import { resolveRange } from "#/lib/time-range";
-import { hostHistory, markerOf, serviceHistory, servicePoints, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
+import { hostHistory, serviceHistory, servicePoints, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
 import { silentSince, stepFor } from "./metrics-series";
-import { readCrashEvents, readEachServiceCrashEvents, readHostReadings, readMachineServiceRows, readOrganizationHostMeterReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
+import { readCrashEvents, readHostReadings, readMachineServiceRows, readOrganizationHostMeterReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
 import { serverServiceUsageKey, type EnvironmentCrashes, type HostHistory, type MetricRead, type MetricWindow, type OrganizationServerMetersRead, type ReadEnvironmentCrashesInput, type ReadOrganizationServerMetersInput, type ReadRuntimeServiceMetricsInput, type ReadServerMetricsInput, type ReadServerServiceUsageInput, type ReadServiceMetricsInput, type ServerServiceUsageRead, type ServiceHistory, type ServicePoint } from "./metrics";
 
 /** Runs `reading` against this Cloud's ClickHouse, or answers that metrics aren't enabled. */
@@ -45,40 +43,19 @@ const readService = Effect.fn("Metrics.readService")(function* (organizationId: 
   }));
 });
 
-/** A Service's metrics summed over every Server it runs on, with each Server's own. */
+/** A Service's metrics, by its Store ID: none, since Cloud no longer knows which runtime a Store Service is. */
 export const readServiceMetrics = Effect.fn("Metrics.readServiceMetrics")(function* (actor: Actor, input: ReadServiceMetricsInput) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "metrics:read");
+  yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
   const window = resolveRange(input, at);
-  const found = yield* findService(organization.id, input.environmentId, input.service);
-  // An undeployed Service has nothing on any Server yet. Its own name is no stand-in, since after a rename it can be another Service's runtime name.
-  if (found === null) return { type: "history", window, at, history: { stepMs: stepFor(window), points: [], servers: [] } } satisfies MetricRead<ServiceHistory>;
-  return yield* readService(organization.id, found.namespace, found.runtime, window, at);
+  return { type: "history", window, at, history: { stepMs: stepFor(window), points: [], servers: [] } } satisfies MetricRead<ServiceHistory>;
 });
 
+/** An Environment's crashes by Service: none, since Cloud no longer knows an Environment's Services. */
 export const readEnvironmentCrashes = Effect.fn("Metrics.readEnvironmentCrashes")(function* (actor: Actor, input: ReadEnvironmentCrashesInput) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "metrics:read");
+  yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
-  const window = resolveRange(input, at);
-  const known = yield* environmentServices(organization.id, input.environmentId);
-  if (known === null) return { type: "history", window, at, history: {} } satisfies MetricRead<EnvironmentCrashes>;
-  const { services } = yield* readConfigStore(organization.id, { query: "services", environment: { project: known.project, environment: known.environment } });
-  const runtimes = services.flatMap((service) => {
-    const runtime = known.services[service.name];
-    return runtime === undefined ? [] : [[service.id, runtime] as const];
-  });
-  const byId = (crashes: readonly CrashEvent[]): MetricRead<EnvironmentCrashes> => ({
-    type: "history", window, at,
-    history: Object.fromEntries(runtimes.map(([id, runtime]) => [id, crashes.filter((event) => event.service === runtime).map(markerOf)])),
-  });
-  if (import.meta.env.DEV && (yield* AppConfig).verify.metrics) {
-    const { verifyServiceData } = yield* Effect.promise(() => import("./metrics.verify-fixture"));
-    const range = { window, stepMs: stepFor(window) };
-    return byId(runtimes.flatMap(([, runtime]) => verifyServiceData(runtime, range).crashes));
-  }
-  return yield* readStore(window, at, (range) => readEachServiceCrashEvents(organization.id, range, known.namespace, runtimes.map(([, runtime]) => runtime)).pipe(
-    Effect.map(byId),
-  ));
+  return { type: "history", window: resolveRange(input, at), at, history: {} } satisfies MetricRead<EnvironmentCrashes>;
 });
 
 export const readRuntimeServiceMetrics = Effect.fn("Metrics.readRuntimeService")(function* (actor: Actor, input: ReadRuntimeServiceMetricsInput) {
