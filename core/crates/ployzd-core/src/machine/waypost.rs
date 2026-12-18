@@ -73,8 +73,94 @@ use iroh::{
     endpoint::{QuicTransportConfig, presets},
     protocol::Router,
 };
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+
+/// Minimum delay between membership refresh passes, kept whenever any peer
+/// fails, times out, or supplies new facts.
+const REFRESH_MIN: Duration = Duration::from_secs(1);
+/// Maximum steady-state delay between membership refresh passes once every
+/// peer answers cleanly with no new facts.
+const REFRESH_MAX: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RefreshPass {
+    /// Every peer answered cleanly and supplied no new facts.
+    Steady,
+    /// At least one peer supplied new facts.
+    Changed,
+    /// At least one peer visit failed, timed out, or had no valid binding.
+    Incomplete,
+}
+
+impl RefreshPass {
+    fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Incomplete, _) | (_, Self::Incomplete) => Self::Incomplete,
+            (Self::Changed, _) | (_, Self::Changed) => Self::Changed,
+            (Self::Steady, Self::Steady) => Self::Steady,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RefreshBackoff(crate::backoff::Doubling);
+
+impl RefreshBackoff {
+    fn new() -> Self {
+        Self(crate::backoff::Doubling::between(REFRESH_MIN, REFRESH_MAX))
+    }
+
+    fn delay_after(&mut self, pass: RefreshPass) -> Duration {
+        match pass {
+            RefreshPass::Steady => self.0.take(),
+            RefreshPass::Changed | RefreshPass::Incomplete => {
+                self.reset();
+                REFRESH_MIN
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+}
+
+/// Wakes [`Embedded::run`] when an authenticated active peer visits with a
+/// history digest we have not seen from it yet, deduplicated per peer so
+/// permanently unequal histories never ping-pong.
+#[derive(Debug, Default)]
+pub(super) struct PeerUpdates {
+    seen: Mutex<BTreeMap<ployz_core::MachineId, directory::Id>>,
+    notify: Notify,
+}
+
+impl PeerUpdates {
+    pub(super) fn notice(
+        &self,
+        peer: ployz_core::MachineId,
+        digest: directory::Id,
+        active: &[ployz_core::Machine],
+    ) {
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen.retain(|id, _| active.iter().any(|row| row.id == *id));
+        if seen.insert(peer, digest) != Some(digest) {
+            self.notify.notify_one();
+        }
+    }
+
+    fn notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.notify.notified()
+    }
+}
 
 /// The endpoint, the one public observation and direct Ployz visits have the
 /// same lifetime. No other process owns a directory or decides membership.
@@ -84,6 +170,7 @@ pub struct Embedded {
     ep: Endpoint,
     router: Router,
     exchange: Exchange,
+    peer_updates: Arc<PeerUpdates>,
 }
 
 impl Embedded {
@@ -115,6 +202,8 @@ impl Embedded {
                             .map_err(io::Error::other)?,
                     ))
                     .keep_alive_interval(Duration::from_secs(5))
+                    // The network plane already probes and caps WireGuard path MTU.
+                    .mtu_discovery_config(None)
                     .build(),
             )
             .bind()
@@ -138,9 +227,11 @@ impl Embedded {
         // it before any peer can read it. A fresh report supersedes this.
         node.replace(crate::owners::TOPIC, &Default::default())
             .map_err(io::Error::other)?;
+        let peer_updates = Arc::new(PeerUpdates::default());
         let server = visit::Server {
             records: local.owner().watch(),
             slots: tokio::sync::Semaphore::new(64),
+            peer_updates: Arc::clone(&peer_updates),
         };
         let exchange = Exchange::new(local.owner().watch(), ep.clone());
         let router = Router::builder(ep.clone())
@@ -154,6 +245,7 @@ impl Embedded {
             ep,
             router,
             exchange,
+            peer_updates,
         };
         embedded.follow(&embedded.local.record())?;
         Ok(embedded)
@@ -188,7 +280,11 @@ impl Embedded {
         self.node.set_peers(peers).map_err(io::Error::other)
     }
 
-    async fn refresh(&self, record: &LocalMachineRecord, reviewed: &mut [Option<directory::Id>]) {
+    async fn refresh(
+        &self,
+        record: &LocalMachineRecord,
+        reviewed: &mut [Option<directory::Id>],
+    ) -> RefreshPass {
         let active = !record.assignments().is_empty();
         let mut targets: Vec<_> = record.rivals().map(Some).collect();
         if targets.is_empty() {
@@ -196,13 +292,13 @@ impl Embedded {
         }
         let targets = &targets;
         stream::iter(record.journal_active.iter().zip(reviewed))
-            .for_each_concurrent(8, |(row, hint)| async move {
+            .map(|(row, hint)| async move {
                 if row.id == record.id() {
-                    return;
+                    return RefreshPass::Steady;
                 }
                 let source = Member::from(row);
                 let Some(pin) = binding(&source) else {
-                    return;
+                    return RefreshPass::Incomplete;
                 };
                 let mut address = EndpointAddr::new(pin);
                 if active {
@@ -214,6 +310,7 @@ impl Embedded {
                 for addr in contact_addresses(row.public_ip, &row.advertised_endpoints) {
                     address = address.with_ip_addr(addr);
                 }
+                let mut outcome = RefreshPass::Steady;
                 for &target in targets {
                     let pull = visit::pull(
                         &self.local,
@@ -224,16 +321,28 @@ impl Embedded {
                         target,
                         hint,
                     );
-                    match tokio::time::timeout(Duration::from_secs(90), pull).await {
-                        Ok(Ok(_)) => {}
+                    let step = match tokio::time::timeout(Duration::from_secs(90), pull).await {
+                        Ok(Ok(true)) => RefreshPass::Changed,
+                        Ok(Ok(false)) => RefreshPass::Steady,
                         Ok(Err(error)) => {
-                            tracing::debug!(%error, peer=%row.id,"could not refresh membership")
+                            tracing::debug!(%error, peer=%row.id,"could not refresh membership");
+                            RefreshPass::Incomplete
                         }
-                        Err(_) => tracing::debug!(peer=%row.id,"membership visit timed out"),
-                    }
+                        Err(_) => {
+                            tracing::debug!(peer=%row.id,"membership visit timed out");
+                            RefreshPass::Incomplete
+                        }
+                    };
+                    outcome = outcome.combine(step);
                 }
+                outcome
             })
-            .await;
+            .buffer_unordered(8)
+            .fold(
+                RefreshPass::Steady,
+                |acc, next| async move { acc.combine(next) },
+            )
+            .await
     }
 
     /// # Errors
@@ -262,9 +371,21 @@ impl Embedded {
                     break Ok(());
                 }
                 ()=async {
+                    let mut backoff = RefreshBackoff::new();
+                    let mut live_peers = self.node.peers(None).await;
                     loop {
-                        self.refresh(&record, &mut reviewed).await;
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        let pass = self.refresh(&record, &mut reviewed).await;
+                        let delay = backoff.delay_after(pass);
+                        tokio::select! {
+                            () = tokio::time::sleep(delay) => {}
+                            () = self.peer_updates.notified() => {
+                                backoff.reset();
+                            }
+                            updated = self.node.peers(Some(live_peers.clone())) => {
+                                live_peers = updated;
+                                backoff.reset();
+                            }
+                        }
                     }
                 }, if !record.removes_member(record.id(), None) && record.journal_active.iter().any(|r| r.id != record.id()) => {}
             }
