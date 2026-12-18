@@ -3089,7 +3089,6 @@ fn trash_machine() -> MachineId {
     MachineId::parse("d".repeat(32)).unwrap()
 }
 
-/// Stage a restore of Trash entry `TRASH_ENTRY` into Volume `restored`, as `trusted`.
 fn stage_trash(
     store: &ConfigStore,
     who: &Actor,

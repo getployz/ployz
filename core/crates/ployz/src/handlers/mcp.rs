@@ -316,8 +316,6 @@ impl Cloud {
     }
 }
 
-/// The template catalog's answer, read from this computer whichever Store the call reaches.
-/// Opens the template catalog a call reads: `PLOYZ_TEMPLATES_URL`'s, else the default.
 type Templates = fn() -> Result<crate::template_catalog::Catalog, RpcError>;
 
 async fn catalog(query: &tools::CatalogQuery, templates: Templates) -> Result<Value, RpcError> {

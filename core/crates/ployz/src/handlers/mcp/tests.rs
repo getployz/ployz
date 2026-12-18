@@ -284,7 +284,6 @@ fn on_cloud(fake: &Fake, place: Place) -> Server {
     }
 }
 
-/// The template catalog fixture the transcripts were recorded against, never the online one.
 fn fixture_templates() -> Result<crate::template_catalog::Catalog, RpcError> {
     crate::template_catalog::Catalog::at(&ployz_store::testing::catalog::url())
 }
