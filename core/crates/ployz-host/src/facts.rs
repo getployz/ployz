@@ -59,9 +59,13 @@ impl HostPaths {
 pub fn filesystem_space(path: impl AsRef<Path>) -> io::Result<(u64, u64)> {
     let stat = nix::sys::statvfs::statvfs(path.as_ref()).map_err(io::Error::other)?;
     Ok((
-        stat.blocks().saturating_mul(stat.fragment_size()),
-        stat.blocks_available().saturating_mul(stat.fragment_size()),
+        blocks_to_bytes(stat.blocks(), stat.fragment_size()),
+        blocks_to_bytes(stat.blocks_available(), stat.fragment_size()),
     ))
+}
+
+fn blocks_to_bytes(blocks: impl Into<u64>, fragment_size: impl Into<u64>) -> u64 {
+    blocks.into().saturating_mul(fragment_size.into())
 }
 
 pub fn read_root_filesystem() -> Result<Filesystem, Error> {
