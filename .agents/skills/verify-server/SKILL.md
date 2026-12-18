@@ -187,7 +187,7 @@ A `verify-faults` daemon also trusts `ployz_testkit::release_key`, whose secret 
 ## DNS soak
 
 ```bash
-scripts/verify-cluster dns-soak start "$run" machine-1 --workload <container>   # --name defaults to dns-api.app.internal
+scripts/verify-cluster dns-soak start "$run" machine-1 --workload <container>
 scripts/verify-cluster dns-soak stop "$run" machine-1
 ```
 
