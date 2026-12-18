@@ -96,11 +96,42 @@ fn remote(root: &Path, destination: &str, log: &Path, ssh_script: &str) -> Remot
     remote
 }
 
+/// What `ployzd install --probe --json` prints on a host that Docker `docker` is in.
+fn probe_document(docker: &str) -> String {
+    format!(
+        r#"{{"facts": {{"os": {{"id": "debian", "name": "Debian", "version_id": "13"}},
+"kernel": "6.12.0", "arch": "x86_64", "virt": {{"Vm": {{"kind": "kvm"}}}},
+"secure_boot": false, "cgroup": "V2", "systemd": true, "cpu_count": 2,
+"memory_total_bytes": 4294967296, "disks": [], "docker": {docker}, "zpool_present": false}},
+"assessment": {{"blockers": [], "warnings": [], "zfs": {{"Ineligible": {{"reason": {{"code": "root_reserve", "message": "full"}}}}}}}}}}"#
+    )
+}
+
+/// `case` arm for a fake ssh that answers the probe with `document`, written beside it.
+fn probe_arm(root: &Path, document: &str) -> String {
+    let path = root.join("probe.json");
+    fs::write(&path, document).unwrap();
+    format!("  *\"'--probe' '--json'\"*) cat '{}' ;;", path.display())
+}
+
+fn consent() -> DockerConsent {
+    DockerConsent {
+        given: false,
+        rerun: "ployz server add root@host --replace-docker".into(),
+    }
+}
+
 async fn run_remote(remote: &Remote, release: &Path) -> Result<(), ProvisionError> {
     let host = remote.preflight().await?;
     let release = Release::from_release_dir(release, &host.architecture)?;
     remote
-        .install_release(&host, &release, VERSION, &StoragePreparation::None)
+        .install_release(
+            &host,
+            &release,
+            VERSION,
+            &StoragePreparation::None,
+            &consent(),
+        )
         .await
 }
 
@@ -132,6 +163,7 @@ async fn local_setup_runs_the_verified_bootstrap_installer() {
         Preparation::Host {
             storage: &StoragePreparation::None,
             group_user: None,
+            replace_docker: false,
         },
     )
     .await
@@ -216,6 +248,7 @@ async fn unsigned_bootstrap_is_rejected_before_execution() {
 
 /// A fake ssh that runs the stage and fetch commands here for real, as the host would.
 fn fetching_host(log: &Path) -> String {
+    let probe = probe_arm(log.parent().unwrap(), &probe_document(r#""Absent""#));
     format!(
         r#"#!/bin/sh
 printf 'ssh %s\n' "$*" >> '{log}'
@@ -225,6 +258,7 @@ case "$*" in
   *'uname -s; uname -m') printf 'Linux\n{arch}\n' ;;
   *'mkdir -m 700 -- '*|*'curl '*) exec sh -c "$last" ;;
   *'chmod 700 '*' version') printf '%s\n' '{VERSION}' ;;
+{probe}
   *" 'install' "*) ;;
   *'rm -rf -- '*) ;;
   *' -O exit '*) ;;
@@ -290,7 +324,13 @@ async fn another_version_is_installed_from_the_mirrors_not_the_stage() {
     let verified = Release::from_release_dir(&release, &host.architecture).unwrap();
 
     remote
-        .install_release(&host, &verified, "stable", &StoragePreparation::None)
+        .install_release(
+            &host,
+            &verified,
+            "stable",
+            &StoragePreparation::None,
+            &consent(),
+        )
         .await
         .unwrap();
 
@@ -316,7 +356,13 @@ async fn an_archive_that_does_not_match_the_signed_checksum_never_runs_on_the_ho
     fs::write(release.join(daemon_archive()), b"swapped").unwrap();
 
     let error = remote
-        .install_release(&host, &verified, VERSION, &StoragePreparation::None)
+        .install_release(
+            &host,
+            &verified,
+            VERSION,
+            &StoragePreparation::None,
+            &consent(),
+        )
         .await
         .unwrap_err();
 
@@ -350,6 +396,7 @@ case "$*" in
   *'uname -s; uname -m') printf 'Linux\n{arch}\n' ;;
   *'mkdir -m 700 -- '*) ;;
   *'chmod 700 '*' version') printf '%s\n' '{VERSION}' ;;
+{probe}
   *" 'install' "*) ;;
   *'rm -rf -- '*) ;;
   *' -O exit '*) ;;
@@ -358,6 +405,7 @@ esac
 "#,
             log = log.display(),
             arch = env::consts::ARCH,
+            probe = probe_arm(fixture.path(), &probe_document(r#""Absent""#)),
         ),
     );
 
@@ -462,6 +510,7 @@ case "$*" in
   *'uname -s; uname -m') printf 'Linux\n{arch}\n' ;;
   *'mkdir -m 700 -- '*) ;;
   *'chmod 700 '*' version') printf '%s\n' '{VERSION}' ;;
+{probe}
   *" 'install' "*) ;;
   *'rm -rf -- '*) exit 29 ;;
   *' -O exit '*) ;;
@@ -469,6 +518,7 @@ case "$*" in
 esac
 "#,
             arch = env::consts::ARCH,
+            probe = probe_arm(fixture.path(), &probe_document(r#""Absent""#)),
         ),
     );
 
@@ -477,5 +527,77 @@ esac
     assert_eq!(
         error.to_string(),
         "remote bootstrap cleanup exited with exit status: 29"
+    );
+}
+
+/// Over SSH, the host's own probe refuses a Docker Ployz can't use before the installer runs,
+/// and names the line with `--replace-docker`; with that flag the installer gets it.
+#[tokio::test]
+async fn the_hosts_probe_refuses_before_installing_and_the_flag_reaches_the_installer() {
+    let fixture = tempfile::tempdir().unwrap();
+    let log = fixture.path().join("commands.log");
+    let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
+    let debian = r#"{"Present": {"version": "26.1.5+dfsg1", "api": "1.45",
+"buildx": "0.13.1+ds1", "containerd_store": false, "live_restore": false, "error": null,
+"origin": {"Package": {"system": "Deb", "distro": ["docker.io", "docker-cli", "docker-buildx"]}},
+"running_containers": 0, "images": 0}}"#;
+    let mut document: ployz_core::probe_document::ProbeDocument =
+        serde_json::from_str(&probe_document(debian)).unwrap();
+    document.assessment = ployz_host::assess(&document.facts);
+    let script = fetching_host(&log);
+    let remote = remote(fixture.path(), "root@host", &log, &script);
+    // ssh -tt ends the host's lines with CRLF.
+    fs::write(
+        fixture.path().join("probe.json"),
+        document.to_json().unwrap().replace('\n', "\r\n"),
+    )
+    .unwrap();
+    let host = remote.preflight().await.unwrap();
+    let verified = Release::from_release_dir(&release, &host.architecture).unwrap();
+
+    let error = remote
+        .install_release(
+            &host,
+            &verified,
+            VERSION,
+            &StoragePreparation::None,
+            &consent(),
+        )
+        .await
+        .unwrap_err();
+    let ProvisionError::Blocked { blockers, fix } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(blockers.len(), 3);
+    assert_eq!(
+        fix.as_deref(),
+        Some("ployz server add root@host --replace-docker")
+    );
+    let said = fs::read_to_string(&log).unwrap();
+    assert!(!said.contains("'install' '--version'"), "{said}");
+
+    let agreed = DockerConsent {
+        given: true,
+        ..consent()
+    };
+    remote
+        .install_release(
+            &host,
+            &verified,
+            VERSION,
+            &StoragePreparation::None,
+            &agreed,
+        )
+        .await
+        .unwrap();
+    let said = fs::read_to_string(&log).unwrap();
+    for (start, _) in said.match_indices("/tmp/ployz-bootstrap-") {
+        fs::remove_dir_all(stage_directory(&said[start..])).ok();
+    }
+    assert!(
+        said.contains(&format!(
+            "'install' '--version' '{VERSION}' '--storage' 'none' '--replace-docker'"
+        )),
+        "{said}"
     );
 }

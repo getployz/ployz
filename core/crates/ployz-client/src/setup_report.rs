@@ -4,11 +4,13 @@
 //! changes what the user sees: one attempt, a short timeout, every error swallowed.
 //! `DO_NOT_TRACK` turns it off. Its profile never carries hostnames, IPs, the Server name,
 //! labels, Machine ids or secrets. On failure, `error` is the message the user saw; Cloud
-//! removes IP addresses from it, but hostnames may remain.
+//! removes IP addresses from it, but hostnames may remain. A failure that stopped on what the
+//! host is lists every `blockers` it found, and `fix` names the flag that clears them all.
 
 use ployz_core::error_chain;
 use std::{path::Path, time::Instant};
 
+use ployz_core::probe_document::Blocker;
 use ployz_core::{CloudEnrollToken, MachineToken, StorageChoice};
 use serde::Serialize;
 
@@ -89,7 +91,32 @@ enum Outcome {
         failed_step: Step,
         failed_step_seconds: f64,
         error: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        blockers: Option<Vec<Blocker>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fix: Option<Fix>,
     },
+}
+
+/// What rerunning the same command with a flag fixes: every blocker listed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Fix {
+    ReplaceDocker,
+}
+
+/// The failed outcome of `error`, with the blockers it stopped on.
+fn failed(step: Step, seconds: f64, error: &(dyn std::error::Error + 'static)) -> Outcome {
+    let blocked = std::iter::successors(Some(error), |link| link.source())
+        .find_map(|link| link.downcast_ref::<crate::provisioning::ProvisionError>())
+        .and_then(crate::provisioning::ProvisionError::blockers);
+    Outcome::Failed {
+        failed_step: step,
+        failed_step_seconds: seconds,
+        error: error_chain::row(error),
+        blockers: blocked.map(|(blockers, _)| blockers.to_vec()),
+        fix: blocked.and_then(|(_, fixable)| fixable.then_some(Fix::ReplaceDocker)),
+    }
 }
 
 #[derive(Serialize)]
@@ -194,11 +221,7 @@ impl SetupReport {
                 self.finish();
                 Outcome::Succeeded
             }
-            Some(error) => Outcome::Failed {
-                failed_step: step,
-                failed_step_seconds: since.elapsed().as_secs_f64(),
-                error: error_chain::row(error),
-            },
+            Some(error) => failed(step, since.elapsed().as_secs_f64(), error),
         };
         let body = Body {
             outcome,
@@ -303,6 +326,60 @@ mod tests {
                 "{vendor:?} {product:?}"
             );
         }
+    }
+
+    /// Cloud's `setupReportSchema` reads these keys: `blockers` with the probe's codes, and
+    /// `fix` only when `--replace-docker` clears every one.
+    #[test]
+    fn a_blocked_failure_reports_every_blocker_and_its_fix() {
+        use crate::failure::Failure;
+        use crate::provisioning::ProvisionError;
+        use ployz_core::probe_document::BlockerCode;
+
+        let blockers = vec![
+            Blocker::new(BlockerCode::DockerTooOld, "old"),
+            Blocker::new(BlockerCode::BuildxTooOld, "buildx"),
+        ];
+        let fixable = Failure::from(ProvisionError::Blocked {
+            blockers: blockers.clone(),
+            fix: Some("ployz server add --replace-docker".into()),
+        });
+        let body = serde_json::to_value(failed(Step::Install, 1.5, &fixable)).unwrap();
+        assert_eq!(body.get("outcome"), Some(&serde_json::json!("failed")));
+        assert_eq!(body.get("failedStep"), Some(&serde_json::json!("install")));
+        assert_eq!(
+            body.get("blockers"),
+            Some(&serde_json::json!([
+                {"code": "docker_too_old", "message": "old"},
+                {"code": "buildx_too_old", "message": "buildx"},
+            ]))
+        );
+        assert_eq!(body.get("fix"), Some(&serde_json::json!("replace_docker")));
+
+        let unfixable = Failure::from(ProvisionError::CleanupAfter {
+            primary: Box::new(ProvisionError::Blocked {
+                blockers,
+                fix: None,
+            }),
+            causes: None,
+            cleanup: Box::new(ProvisionError::NotRoot),
+            remove: "rm".into(),
+        });
+        let body = serde_json::to_value(failed(Step::Install, 1.5, &unfixable)).unwrap();
+        assert_eq!(
+            body.get("blockers")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
+            Some(2)
+        );
+        assert!(body.get("fix").is_none(), "{body}");
+
+        let other = Failure::from(ProvisionError::NotRoot);
+        let body = serde_json::to_value(failed(Step::Install, 1.5, &other)).unwrap();
+        assert!(
+            body.get("blockers").is_none() && body.get("fix").is_none(),
+            "{body}"
+        );
     }
 
     #[test]

@@ -16,6 +16,20 @@ pub(super) enum PackageManager {
     Dnf,
 }
 
+/// The package manager a ZFS route installs with.
+pub(super) trait RouteManager {
+    fn package_manager(self) -> PackageManager;
+}
+
+impl RouteManager for ployz_host::ZfsRoute {
+    fn package_manager(self) -> PackageManager {
+        match self {
+            Self::Ubuntu | Self::Debian { .. } => PackageManager::Apt,
+            Self::AmazonLinux => PackageManager::Dnf,
+        }
+    }
+}
+
 impl PackageManager {
     /// The manager of `os`'s family: Debian and Ubuntu use apt, Amazon Linux uses dnf.
     pub(super) fn of(os: &OsRelease) -> Option<Self> {
@@ -355,6 +369,18 @@ mod tests {
             ("fedora", Some("40"), None),
         ] {
             assert_eq!(PackageManager::of(&os(id, version)), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn each_zfs_route_installs_with_its_family_manager() {
+        for (id, version, expected) in [
+            ("ubuntu", "24.04", PackageManager::Apt),
+            ("debian", "13", PackageManager::Apt),
+            ("amzn", "2023", PackageManager::Dnf),
+        ] {
+            let route = ployz_host::ZfsRoute::for_os(&os(id, Some(version))).unwrap();
+            assert_eq!(route.package_manager(), expected, "{id}");
         }
     }
 }

@@ -4,7 +4,6 @@ mod assess;
 mod compensation;
 mod host;
 mod images;
-mod os_release;
 mod packages;
 mod prepare;
 mod release;
@@ -12,7 +11,6 @@ mod storage;
 #[cfg(test)]
 mod test_support;
 pub mod upgrade;
-mod zfs_route;
 
 pub use self::host::write_units;
 pub use self::prepare::{discard_zfs_build, prepare};
@@ -20,7 +18,6 @@ pub use self::release::update_cli;
 
 use std::{
     io,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
     time::{Duration, Instant},
@@ -34,11 +31,13 @@ use thiserror::Error;
 
 use crate::{machine_pool::DevicePoolFiles, mutation, units::Unit};
 
+use ployz_host::os_release;
+
 use self::{
     assess::{assess, read_facts},
     host::{
-        activate_units, create_user_and_directories, install_docker, install_prerequisites,
-        install_units, verify_docker, verify_running_daemon, verify_software_prerequisites,
+        activate_units, check_docker, create_user_and_directories, fix_docker, install_docker,
+        install_prerequisites, install_units, verify_running_daemon, verify_software_prerequisites,
     },
     release::{ReleaseSource, install_binaries, installed_release, resolve_release},
     storage::prepare_storage,
@@ -60,6 +59,8 @@ pub enum InstallMode {
         storage: StoragePreparation,
         /// Existing operator to add to the Ployz service group during host preparation.
         group_user: Option<String>,
+        /// `--replace-docker`: the person's yes to replacing a Docker Ployz can't use.
+        replace_docker: bool,
     },
 }
 
@@ -135,6 +136,17 @@ pub enum Error {
     },
     #[error("reconcile previous Machine upgrade")]
     UpgradeReconciliation(#[source] Box<upgrade::Error>),
+}
+
+impl From<ployz_host::Error> for Error {
+    fn from(error: ployz_host::Error) -> Self {
+        match error {
+            ployz_host::Error::Command { stage, message } => Self::Command { stage, message },
+            ployz_host::Error::Refused { stage, message } => Self::Refused { stage, message },
+            ployz_host::Error::Spawn { source } => Self::Spawn { source },
+            ployz_host::Error::Io { stage, source } => Self::Io { stage, source },
+        }
+    }
 }
 
 /// The waits the installer bounds itself with. `Default` is production's.
@@ -217,6 +229,16 @@ impl InstallPaths {
     /// The Machine API socket the installed daemon serves.
     fn socket(&self) -> PathBuf {
         self.layout.socket()
+    }
+
+    /// Where the host's facts are read from.
+    fn host(&self) -> ployz_host::HostPaths {
+        ployz_host::HostPaths {
+            os_release: self.os_release.clone(),
+            secure_boot: self.secure_boot.clone(),
+            proc_dir: self.proc_dir.clone(),
+            zfs_module: self.zfs_module.clone(),
+        }
     }
 
     /// The installed daemon executable.
@@ -331,12 +353,16 @@ async fn install_locked(
         InstallMode::PrepareHost {
             storage,
             group_user,
+            replace_docker,
         } => {
             // Before the ZFS build or any change: Ployz can't use every Docker it would retain.
             let started = Instant::now();
             assess::verify_disk()?;
-            verify_docker()?;
+            let fix = check_docker(paths, *replace_docker)?;
             finished("Checked the disk and Docker", started);
+            if let Some(steps) = fix {
+                fix_docker(paths, &steps).await?;
+            }
             images::spawn_first_pulls();
             prepare_storage(storage, paths)?;
             let started = Instant::now();
@@ -482,17 +508,7 @@ pub(super) fn refuse(stage: &str, message: impl Into<String>) -> Error {
     }
 }
 
-pub(super) fn command_exists(name: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|directory| {
-            let candidate = directory.join(name);
-            candidate.is_file()
-                && candidate
-                    .metadata()
-                    .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
-        })
-    })
-}
+pub(super) use ployz_host::command_exists;
 
 pub(super) fn run_command(
     stage: impl Into<String>,

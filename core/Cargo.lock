@@ -4750,6 +4750,7 @@ dependencies = [
  "ployz-connect",
  "ployz-core",
  "ployz-decide",
+ "ployz-host",
  "ployz-store",
  "ployz-testkit",
  "ployz-ui",
@@ -4868,6 +4869,18 @@ dependencies = [
  "ployz-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ployz-host"
+version = "0.4.6"
+dependencies = [
+ "nix 0.29.0",
+ "ployz-build",
+ "ployz-core",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -5166,6 +5179,7 @@ dependencies = [
  "ployz-build",
  "ployz-core",
  "ployz-decide",
+ "ployz-host",
  "ployz-testkit",
  "ployzd-volplugin",
  "prost 0.13.5",

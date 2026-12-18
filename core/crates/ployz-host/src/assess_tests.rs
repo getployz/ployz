@@ -4,8 +4,21 @@ use ployz_build::{MINIMUM_BUILDX, MINIMUM_DOCKER_API};
 use ployz_core::probe_document::OsRelease;
 use serde_json::json;
 
+use std::path::Path;
+
+use ployz_core::probe_document::{
+    DockerOrigin, DockerStep, PackageSystem, ProbeDocument, Virtualization,
+};
+
 use super::*;
-use crate::installer::test_support::{fixture, run_contract_child_with_environment, write_script};
+use crate::Error;
+use crate::command::error_text;
+use crate::docker::read_docker;
+use crate::facts::{
+    HostPaths, cgroup_version, disks_from_lsblk, read_cgroup, read_cpu_count, read_facts,
+    read_memory_total, read_secure_boot_variable, read_virtualization, read_zpool_present,
+};
+use crate::test_support::{fixture, run_contract_child, write_script};
 
 fn host() -> HostFacts {
     let root_filesystem = Filesystem {
@@ -50,6 +63,9 @@ fn host() -> HostFacts {
             containerd_store: Some(true),
             live_restore: Some(true),
             error: None,
+            origin: None,
+            running_containers: None,
+            images: None,
         },
         zpool_present: Some(false),
         unread: Vec::new(),
@@ -135,6 +151,9 @@ fn an_old_docker_engine_blocks() {
         containerd_store: None,
         live_restore: None,
         error: None,
+        origin: None,
+        running_containers: None,
+        images: None,
     };
     let blockers = assess(&facts).blockers;
     let [blocker] = blockers.as_slice() else {
@@ -160,6 +179,9 @@ fn an_old_buildx_blocks() {
         containerd_store: None,
         live_restore: None,
         error: None,
+        origin: None,
+        running_containers: None,
+        images: None,
     };
     let blockers = assess(&facts).blockers;
     let [blocker] = blockers.as_slice() else {
@@ -186,6 +208,9 @@ fn docker_without_the_containerd_store_blocks() {
         containerd_store: Some(false),
         live_restore: None,
         error: None,
+        origin: None,
+        running_containers: None,
+        images: None,
     };
     assert_eq!(
         codes(&assess(&facts).blockers),
@@ -203,6 +228,9 @@ fn a_docker_that_stopped_answering_blocks_with_its_error() {
         containerd_store: None,
         live_restore: None,
         error: Some("checking Docker: docker: 'buildx' is not a docker command.".into()),
+        origin: None,
+        running_containers: None,
+        images: None,
     };
     assert_eq!(
         assess(&facts).blockers,
@@ -638,12 +666,12 @@ fn probe_contract() {
     const CASE: &str = "PLOYZ_PROBE_CONTRACT";
     if env::var(CASE).is_ok() {
         let root = PathBuf::from(env::var_os("PLOYZ_INSTALLER_CONTRACT_ROOT").unwrap());
-        let facts = read_facts(&InstallPaths::at(&root)).unwrap();
+        let facts = read_facts(&HostPaths::at(&root)).unwrap();
         assert!(
             matches!(facts.docker, DockerFacts::SocketActivated),
             "{facts:?}"
         );
-        assert_eq!(docker_blocker(&facts.docker), None);
+        assert!(docker_blockers(&facts.docker, &facts.os).is_empty());
         assert!(facts.disks.is_none(), "{facts:?}");
         assert_eq!(
             facts.unread,
@@ -679,13 +707,12 @@ fn probe_contract() {
         &commands.join("systemctl"),
         r#"[ "$1 $2 $3" = "is-active --quiet docker.socket" ]"#,
     );
-    run_contract_child_with_environment(
-        "installer::assess::tests::probe_contract",
+    run_contract_child(
+        "assess::tests::probe_contract",
         root,
         OsString::from(CASE),
         OsString::from("probe"),
         "probe",
-        [],
     );
     assert!(!root.join("docker.log").exists());
 }
@@ -703,19 +730,22 @@ fn probe_docker_unreadable_contract() {
     if env::var(CASE).is_ok() {
         let root = PathBuf::from(env::var_os("PLOYZ_INSTALLER_CONTRACT_ROOT").unwrap());
         let docker = root.join("commands/docker");
-        let facts = read_facts(&InstallPaths::at(&root)).unwrap();
+        let facts = read_facts(&HostPaths::at(&root)).unwrap();
         let DockerFacts::Present { error, .. } = &facts.docker else {
             panic!("{facts:?}");
         };
         assert_eq!(error.as_deref(), Some(REASON));
-        let blocker = docker_blocker(&facts.docker).unwrap();
+        let blockers = docker_blockers(&facts.docker, &facts.os);
+        let [blocker] = blockers.as_slice() else {
+            panic!("{blockers:?}");
+        };
         assert_eq!(
-            (blocker.code, blocker.message.as_str()),
+            (blocker.code.clone(), blocker.message.as_str()),
             (BlockerCode::DockerUnreadable, REASON)
         );
         write_script(&docker, DOCKER);
-        let refusal = crate::installer::host::verify_docker().unwrap_err();
-        assert_eq!(error_text(&refusal), REASON);
+        let (_, unread) = read_docker();
+        assert_eq!(error_text(&unread.unwrap()), REASON);
         fs::write(root.join("child-completed"), "docker-unreadable").unwrap();
         return;
     }
@@ -731,13 +761,12 @@ fn probe_docker_unreadable_contract() {
     .unwrap();
     write_script(&commands.join("dockerd"), "exit 0");
     write_script(&commands.join("docker"), DOCKER);
-    run_contract_child_with_environment(
-        "installer::assess::tests::probe_docker_unreadable_contract",
+    run_contract_child(
+        "assess::tests::probe_docker_unreadable_contract",
         root,
         OsString::from(CASE),
         OsString::from("docker-unreadable"),
         "docker-unreadable",
-        [],
     );
 }
 
@@ -749,15 +778,12 @@ fn probe_failed_docker_service_contract() {
     const CASE: &str = "PLOYZ_PROBE_FAILED_DOCKER_CONTRACT";
     if env::var(CASE).is_ok() {
         let root = PathBuf::from(env::var_os("PLOYZ_INSTALLER_CONTRACT_ROOT").unwrap());
-        let facts = read_facts(&InstallPaths::at(&root)).unwrap();
+        let facts = read_facts(&HostPaths::at(&root)).unwrap();
         assert!(
             matches!(facts.docker, DockerFacts::SocketActivated),
             "{facts:?}"
         );
-        assert_eq!(
-            docker_blocker(&facts.docker).map(|blocker| blocker.code),
-            None
-        );
+        assert_eq!(docker_blockers(&facts.docker, &facts.os), []);
         assert_eq!(
             facts
                 .unread
@@ -794,13 +820,12 @@ fn probe_failed_docker_service_contract() {
 *) exit 1 ;;
 esac"#,
     );
-    run_contract_child_with_environment(
-        "installer::assess::tests::probe_failed_docker_service_contract",
+    run_contract_child(
+        "assess::tests::probe_failed_docker_service_contract",
         root,
         OsString::from(CASE),
         OsString::from("failed-docker"),
         "failed-docker",
-        [],
     );
     assert!(!root.join("docker.log").exists());
 }
@@ -812,7 +837,7 @@ fn probe_secure_boot_unreadable_contract() {
     const CASE: &str = "PLOYZ_PROBE_SECURE_BOOT_CONTRACT";
     if env::var(CASE).is_ok() {
         let root = PathBuf::from(env::var_os("PLOYZ_INSTALLER_CONTRACT_ROOT").unwrap());
-        let facts = read_facts(&InstallPaths::at(&root)).unwrap();
+        let facts = read_facts(&HostPaths::at(&root)).unwrap();
         assert_eq!(facts.secure_boot, None);
         assert!(
             facts
@@ -838,13 +863,12 @@ fn probe_secure_boot_unreadable_contract() {
     )
     .unwrap();
     write_script(&commands.join("mokutil"), "echo 'SecureBoot disabled'");
-    run_contract_child_with_environment(
-        "installer::assess::tests::probe_secure_boot_unreadable_contract",
+    run_contract_child(
+        "assess::tests::probe_secure_boot_unreadable_contract",
         root,
         OsString::from(CASE),
         OsString::from("secure-boot"),
         "secure-boot",
-        [],
     );
 }
 
@@ -855,7 +879,7 @@ fn probe_document_bytes_are_frozen() {
     let facts = host();
     let assessment = assess(&facts);
     assert_eq!(
-        probe_json(&ProbeDocument { facts, assessment }).unwrap(),
+        ProbeDocument { facts, assessment }.to_json().unwrap(),
         ELIGIBLE_DOCUMENT_GOLDEN
     );
 
@@ -871,7 +895,7 @@ fn probe_document_bytes_are_frozen() {
     facts.unread = vec!["read CPU count: no processor lines in cpuinfo".into()];
     let assessment = assess(&facts);
     assert_eq!(
-        probe_json(&ProbeDocument { facts, assessment }).unwrap(),
+        ProbeDocument { facts, assessment }.to_json().unwrap(),
         REFUSED_DOCUMENT_GOLDEN
     );
 }
@@ -1045,6 +1069,9 @@ fn probe_document_variants_serialize_as_serde_defaults() {
                 containerd_store: None,
                 live_restore: None,
                 error: Some("buildx broke".into()),
+                origin: None,
+                running_containers: None,
+                images: None,
             },
             json!({"Present": {
                 "version": "29.1.0",
@@ -1091,4 +1118,231 @@ fn probe_document_variants_serialize_as_serde_defaults() {
         serde_json::to_value(&ineligible).unwrap(),
         json!({"Ineligible": {"reason": {"code": "openvz", "message": "No."}}})
     );
+}
+
+fn debian_13() -> OsRelease {
+    OsRelease {
+        id: "debian".into(),
+        name: "Debian".into(),
+        version_id: Some("13".into()),
+    }
+}
+
+fn docker(
+    version: &str,
+    api: &str,
+    buildx: &str,
+    store: bool,
+    origin: Option<DockerOrigin>,
+) -> DockerFacts {
+    DockerFacts::Present {
+        version: version.into(),
+        api: api.into(),
+        buildx: Some(buildx.into()),
+        containerd_store: Some(store),
+        live_restore: Some(false),
+        error: None,
+        origin,
+        running_containers: Some(2),
+        images: Some(5),
+    }
+}
+
+fn deb(packages: &[&str]) -> Option<DockerOrigin> {
+    Some(DockerOrigin::Package {
+        system: PackageSystem::Deb,
+        distro: packages
+            .iter()
+            .map(|package| (*package).to_owned())
+            .collect(),
+    })
+}
+
+/// Debian 13's own Docker fails all three checks, and the probe names each at once rather than
+/// stopping at the first.
+#[test]
+fn debian_13s_docker_lists_every_problem_and_names_its_packages() {
+    let mut facts = host();
+    facts.os = debian_13();
+    facts.docker = docker(
+        "26.1.5+dfsg1",
+        "1.45",
+        "0.13.1+ds1",
+        false,
+        deb(&[
+            "docker.io",
+            "docker-cli",
+            "docker-buildx",
+            "containerd",
+            "runc",
+        ]),
+    );
+    let assessment = assess(&facts);
+    assert_eq!(
+        codes(&assessment.blockers),
+        [
+            "docker_too_old",
+            "buildx_too_old",
+            "docker_containerd_store_off"
+        ]
+    );
+    let [engine, buildx, _] = assessment.blockers.as_slice() else {
+        panic!("{:?}", assessment.blockers);
+    };
+    assert!(
+        engine.message.starts_with(
+            "Docker 26.1.5+dfsg1 from Debian's docker.io package is too old: Ployz needs Docker "
+        ),
+        "{}",
+        engine.message
+    );
+    assert!(
+        engine
+            .message
+            .contains("sudo apt-get remove docker.io docker-cli docker-buildx containerd runc"),
+        "{}",
+        engine.message
+    );
+    assert!(
+        buildx
+            .message
+            .ends_with("Removing Docker above removes it too."),
+        "{}",
+        buildx.message
+    );
+    assert_eq!(
+        assessment.docker_fix,
+        Some(vec![DockerStep::Replace {
+            remove: [
+                "docker.io",
+                "docker-cli",
+                "docker-buildx",
+                "containerd",
+                "runc"
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        }])
+    );
+}
+
+/// `--replace-docker` makes the smallest change that clears what Docker failed, and offers
+/// nothing where it can't clear it all.
+#[test]
+fn the_docker_fix_is_the_smallest_change_for_each_state() {
+    let ce = || deb(&[]);
+    let cases = [
+        // Docker's own Engine with Debian's Buildx left behind: swap only the Buildx.
+        (
+            docker(
+                "29.10.2",
+                "1.54",
+                "0.13.1+ds1",
+                true,
+                deb(&["docker-buildx"]),
+            ),
+            Some(vec![DockerStep::SwapBuildx {
+                remove: vec!["docker-buildx".into()],
+            }]),
+        ),
+        // The same after an upgrade over overlay2: swap Buildx and turn the store on.
+        (
+            docker(
+                "29.10.2",
+                "1.54",
+                "0.13.1+ds1",
+                false,
+                deb(&["docker-buildx"]),
+            ),
+            Some(vec![
+                DockerStep::SwapBuildx {
+                    remove: vec!["docker-buildx".into()],
+                },
+                DockerStep::TurnOnImageStore,
+            ]),
+        ),
+        // Only the store is off: turn it on, install nothing.
+        (
+            docker("29.2.0", "1.53", "v0.37.1", false, ce()),
+            Some(vec![DockerStep::TurnOnImageStore]),
+        ),
+        // The distribution's own Engine with an old Buildx is replaced whole.
+        (
+            docker(
+                "29.2.0",
+                "1.53",
+                "0.13.1",
+                true,
+                deb(&["docker.io", "docker-buildx"]),
+            ),
+            Some(vec![DockerStep::Replace {
+                remove: vec!["docker.io".into(), "docker-buildx".into()],
+            }]),
+        ),
+        // Docker CE too old upgrades from Docker's packages, removing nothing.
+        (
+            docker("25.0.3", "1.44", "v0.12.1", true, ce()),
+            Some(vec![DockerStep::Replace { remove: Vec::new() }]),
+        ),
+        // A snap, or a Docker no package owns, is never replaced.
+        (
+            docker("26.1.5", "1.45", "v0.13.1", false, Some(DockerOrigin::Snap)),
+            None,
+        ),
+        (
+            docker(
+                "26.1.5",
+                "1.45",
+                "v0.13.1",
+                false,
+                Some(DockerOrigin::Unpackaged),
+            ),
+            None,
+        ),
+        (docker("26.1.5", "1.45", "v0.13.1", false, None), None),
+        // Nothing to fix.
+        (docker("29.2.0", "1.53", "v0.37.1", true, ce()), None),
+    ];
+    for (docker, expected) in cases {
+        let mut facts = host();
+        facts.os = debian_13();
+        facts.docker = docker;
+        assert_eq!(assess(&facts).docker_fix, expected, "{:?}", facts.docker);
+    }
+}
+
+/// A Docker that can't answer a check gets no fix: what replacing it would do isn't known.
+#[test]
+fn an_unreadable_docker_gets_no_fix() {
+    let mut facts = host();
+    facts.docker = DockerFacts::Present {
+        version: "29.2.0".into(),
+        api: "1.53".into(),
+        buildx: None,
+        containerd_store: Some(false),
+        live_restore: None,
+        error: Some("checking Docker: docker: 'buildx' is not a docker command.".into()),
+        origin: deb(&["docker.io"]),
+        running_containers: None,
+        images: None,
+    };
+    let assessment = assess(&facts);
+    assert_eq!(
+        codes(&assessment.blockers),
+        ["docker_unreadable", "docker_containerd_store_off"]
+    );
+    assert_eq!(assessment.docker_fix, None);
+}
+
+#[test]
+fn the_installer_refusal_lists_every_problem_and_the_flag_that_fixes_them() {
+    let blockers = [
+        Blocker::new(BlockerCode::DockerTooOld, "Too old."),
+        Blocker::new(BlockerCode::DockerContainerdStoreOff, "Store off."),
+    ];
+    assert_eq!(
+        docker_refusal(&blockers, true),
+        "Docker has 2 problems Ployz can't work with:\n1. Too old.\n2. Store off.\nAdd --replace-docker to fix this with Docker's own packages."
+    );
+    assert_eq!(docker_refusal(&blockers[..1], false), "Too old.");
 }

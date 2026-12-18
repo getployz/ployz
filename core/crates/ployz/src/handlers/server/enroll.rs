@@ -317,6 +317,7 @@ fn enroll(
         );
     }
     let layout = ployz_core::MachineLayout::production();
+    let docker = &crate::enrollment::plan::docker_consent(root);
     enroll_as_add(
         out,
         &plan,
@@ -333,8 +334,12 @@ fn enroll(
         &|installation| async move {
             match installation {
                 Installation::Host(storage) => {
-                    crate::provisioning::provision_local(env!("CARGO_PKG_VERSION"), &storage)
-                        .await?;
+                    crate::provisioning::provision_local(
+                        env!("CARGO_PKG_VERSION"),
+                        &storage,
+                        docker,
+                    )
+                    .await?;
                 }
                 Installation::Daemon => crate::provisioning::synchronize_local_daemon().await?,
             }

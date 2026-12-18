@@ -122,6 +122,7 @@ where
                 remote,
                 &plan.shaping().version(),
                 &requested_storage,
+                &plan.docker_consent(),
             )
             .instrument(crate::trace::phase("install"))
             .await?;
