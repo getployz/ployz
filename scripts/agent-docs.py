@@ -83,8 +83,7 @@ def symbols_in_code(root: Path, names: set[str]) -> set[str]:
     return found
 
 
-def commands(root: Path) -> set[str]:
-    """Every `ployz` path: compiled verbs, Cloud's published commands, and removed ones that still name their replacement."""
+def command_paths(root: Path) -> set[str]:
     def grep(pattern: re.Pattern, *paths: str) -> list[str]:
         return subprocess.run(["git", "grep", "-hoE", pattern.pattern, "--", *paths], cwd=root,
                               capture_output=True, text=True).stdout.splitlines()
@@ -93,7 +92,8 @@ def commands(root: Path) -> set[str]:
     found.add("help")
     found |= {" ".join(re.findall(r'"([^"]+)"', line)) for line in grep(PUBLISHED, "dashboard/src/*.commands.server.ts")}
     gone = {GONE.search(line).group(2) for line in grep(GONE, "core/crates/*.rs")}
-    return found | {path for path in gone if path.split()[0] in {p.split()[0] for p in found}}
+    live_roots = {path.split()[0] for path in found}
+    return found | {path for path in gone if path.split()[0] in live_roots}
 
 
 def unknown_calls(text: str, paths: set[str]) -> list[str]:
@@ -138,7 +138,7 @@ def check(root: Path) -> list[str]:
              if f and (root / f).exists()}
     dirs = {str(Path(f).parents[i]) for f in files if f for i in range(len(Path(f).parents) - 1)}
     symbol_refs: dict[str, list[str]] = {}
-    known = commands(root)
+    known = command_paths(root)
     for rel in docs:
         doc = root / rel
         text = doc.read_text()
