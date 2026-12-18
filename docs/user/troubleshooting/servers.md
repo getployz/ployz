@@ -48,12 +48,13 @@ Use an amd64 (x86_64) or arm64 (aarch64) server running a Linux distribution wit
 
 You'll see `Couldn't reach GitHub. Run the command again (it resumes)`, or the same with
 `GitHub or ployz.sh`. The install line from the dashboard says
-`Couldn't reach GitHub or ployz.sh. Run the command again` and starts the download over. Ployz retries each download and switches to ployz.sh when GitHub is slow or
-unreachable, so the download didn't get through from the server.
+`Couldn't reach GitHub or ployz.sh. Run the command again`. Ployz retries each download and
+switches to ployz.sh when GitHub is slow or unreachable, so the download didn't get through from
+the server.
 
-Run the same command again. It picks up the download where it stopped, and a server that already
-has this release skips it. If it keeps failing, check the server's outbound access with
-`curl -I https://ployz.sh`.
+Run the same command again. `ployz` picks up the download where it stopped (the install line
+starts over), and a server that already has this release skips it. If it keeps failing, check the
+server's outbound access with `curl -I https://ployz.sh`.
 
 ## The install stops while preparing ZFS
 
