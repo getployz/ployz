@@ -17,19 +17,17 @@ code.
 
 You don't get a code when the first server joins from the dashboard's install line, from
 cloud-init or a script, or with `--json` unless you add `--show-recovery-code`. Make one now,
-while a server still runs. From your computer, signed in with `ployz login`:
+while a server still runs:
 
 ```sh
 ployz recovery rotate --connect ssh://root@203.0.113.10
 ```
 
 Give it a server that runs your services, not one marked **Needs access** or showing **Sealed values are locked**.
-It prints a new code, and the backup in Ployz Cloud opens only with that code from then on. Run
-it in a terminal: with no terminal to show the code, it refuses and changes nothing. Only an
-owner or admin can rotate the code.
+It prints a new code; from then on only that code opens Ployz Cloud's backup, or signed out,
+the [bucket's copy](#recover-from-your-backup-bucket). Run it in a terminal: with no terminal to show the code, it refuses and changes nothing.
 
-Rotate the code too if you lose it or think someone else has seen it. You need a running
-server to do that.
+Rotate it too if you lose it or think someone has seen it; that needs a running server.
 
 ## Recover with a passkey
 
@@ -54,10 +52,16 @@ each key, without asking. The copy opens only with this computer's device key, i
 command makes a new one.
 
 When you forget every server and add one again with `ployz server add ssh://root@HOST` from that
-computer, it recovers the key at once and prints "Recovered your Sealing Key." There's no code to
-type. When you add it with a line run on the server (`--command` or an install code), it can't:
-run `ployz recover --connect` as below.
+computer, it recovers the key at once and prints "Recovered your Sealing Key."
+Added with a line run on the server (`--command` or an install code), it can't: run `ployz recover --connect` as below.
 `ployz recover` on that computer also uses the copy before it asks for the code.
+
+## Keep a copy in a file
+
+Without Ployz Cloud or a bucket, keep the key in a file:
+`ployz recovery export sealing.backup --connect ssh://root@203.0.113.10` writes one only you
+can read and prints its own recovery code once. Keep them apart. To recover, add
+`--file sealing.backup` to `ployz recover` in [When sealed values are locked](#when-sealed-values-are-locked).
 
 ## Recover from your backup bucket
 
@@ -70,9 +74,8 @@ Use the same release line that wrote the bucket. A 0.4 recovery code and
 bucket work together on 0.4. The private 0.5 preview can't use them to start
 a cluster or restore a volume.
 
-In the preview, starting a cluster for recovery requires a direct,
-full-access connection to the first server. Use SSH as shown below or run the
-command on that server. A connection through Ployz Cloud can't start recovery.
+In the preview, start recovery over SSH as shown below or on the first server;
+a connection through Ployz Cloud can't.
 
 1. Add a new server that waits for the key in the bucket. It asks for the access key ID and the
    secret access key.
@@ -103,8 +106,7 @@ ployz volume restore --backup <digest> --into data-restored --context recovered
 ```
 
 `ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
-your old code as well. It works only when Ployz Cloud knows your servers' key, so it
-can't rotate the code of a cluster that runs without Ployz Cloud.
+your old code as well. Signed out, it leaves Ployz Cloud's backup on the old code.
 
 ## When sealed values are locked
 
@@ -122,9 +124,8 @@ values." Owners and admins also see **Sealed values are locked** on the **Server
    the server back with an install code, it doesn't trust that computer yet: run
    `ployz device approve --this-device --connect ssh://root@203.0.113.10` first, as
    `ployz recover` tells you.
-2. Type your recovery code when it asks. The prompt doesn't show what you type, and it takes one
-   line: a paste of more than one line is refused and nothing is kept, so paste the code alone.
-   Ctrl-C, or Ctrl-D on an empty line, cancels. A script can pipe the code in with
+2. Type your recovery code when it asks. The prompt doesn't show what you type and takes one
+   line, so paste the code alone. Ctrl-C cancels. A script can pipe the code in with
    `--code-stdin` instead.
 3. Deploy again.
 
@@ -134,7 +135,7 @@ Ployz Cloud sees the recovered key a few seconds after `ployz recover` finishes.
 seconds."
 
 Servers you add after that get the key from this one. If the code is wrong, `ployz recover`
-says so and changes nothing, so you can try again.
+says so and changes nothing; try again.
 
 Ployz Cloud reads the recovered key through the first server you added after forgetting the
 others, so keep that server until Cloud has seen the key. If it's gone before then (removed,

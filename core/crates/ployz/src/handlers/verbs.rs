@@ -917,6 +917,13 @@ pub(crate) const RECOVER: Verb = Verb::local(
 )
 .stdin(&[("--code-stdin", Stdin::Only)])
 .docs("servers/recovery-code.md");
+pub(crate) const RECOVERY_EXPORT: Verb = Verb::local(
+    "recovery export",
+    Never,
+    recovery::export_command,
+    Run::Result(recovery::export),
+)
+.docs("servers/recovery-code.md");
 pub(crate) const RECOVERY_ROTATE: Verb = Verb::cloud(
     "recovery rotate",
     Always,
@@ -1426,6 +1433,7 @@ pub(crate) const VERBS: &[Verb] = &[
     PROJECT_RM,
     PS,
     RECOVER,
+    RECOVERY_EXPORT,
     RECOVERY_ROTATE,
     REGION_LS,
     REGION_RENAME,

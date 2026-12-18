@@ -145,6 +145,15 @@ const CALLS: &[Call] = &[
     call("ps", &["ps"]),
     call("recover", &["recover", "--code-stdin"]),
     call(
+        "recovery export",
+        &[
+            "recovery",
+            "export",
+            "sealing.backup",
+            "--show-recovery-code",
+        ],
+    ),
+    call(
         "recovery rotate",
         &["recovery", "rotate", "--show-recovery-code"],
     ),
