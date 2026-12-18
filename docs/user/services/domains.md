@@ -173,10 +173,10 @@ member's keys locks them out on their next request.
   themselves, so the app should trust it only if you trust everything else you run.
 
 Behind the login, a browser can send a change, like a form post, a `DELETE` or a WebSocket
-connection, only from the app's own pages. The same request sent from any other address, another of your own domains
-included, gets **This request came from another site**. Requests from scripts and API clients,
-which send no `Origin`, and open paths are unaffected. If your sign-in provider posts back to
-your app from another domain, list that callback as an open path.
+connection, only from the app's own pages. The same request sent from any other address, another
+of your own domains included, gets **This request came from another site**. Requests from
+scripts and API clients, which send no `Origin`, and open paths are unaffected. If your sign-in
+provider posts back to your app from another domain, list that callback as an open path.
 
 It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
