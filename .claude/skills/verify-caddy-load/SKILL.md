@@ -53,8 +53,9 @@ The certificate service prunes only pinned files outside `PublishedRoutes.certif
 `FILES_NAMED` checks that the reported files name `c` whenever the live config, a pending load
 or the restart file pins it. `Publisher::apply` calls `name_files` with the pins it is handed
 before any load or write. `settle` sets the files exactly after a skip through the admin or a
-confirmed load. `a_pass_names_its_pinned_files_before_it_loads` moves the naming after the load
-and expects the property to fail.
+confirmed load. The retired pass's empty `settle` and `recheck` clearing the files are outside
+the model, which keeps the role on and has no recheck. `a_pass_names_its_pinned_files_before_it_loads`
+moves the naming to the record and expects the property to fail.
 
 This model has two projections, one replacement of the local Caddy, at most one lost load
 in flight and one restart or start mid-apply. The combined coverage check explored 229,210

@@ -1445,6 +1445,9 @@ impl CaddyLoad {
                 }
                 // `Publisher::settle(acked, input.files())`: a skip through the admin or
                 // a confirmed load names exactly the input's files.
+                if self.broken.names_files_after_loading {
+                    state.name_files();
+                }
                 if through_admin && ok {
                     state.settle_files();
                 }
@@ -1818,7 +1821,7 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
             before.projection,
             before.derived(),
             if model.broken.names_files_after_loading {
-                "skipped"
+                "deferred to the record"
             } else if before.projection.pins_c() {
                 "adds c"
             } else {
