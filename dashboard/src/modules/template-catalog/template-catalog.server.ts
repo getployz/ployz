@@ -1,9 +1,8 @@
 import "@tanstack/react-start/server-only";
-import type { TemplateFeature, TemplateIndexEntry, TemplateSpec, TemplateVariant } from "@ployz/sdk";
-import { TEMPLATE_FEATURES } from "@ployz/sdk/cloud-contract";
 import { Data, Effect, Option, Schema } from "effect";
 import type { StoreRefusal } from "#/lib/refusal";
 import type { CatalogTemplate } from "./template-catalog";
+import { type TemplateFeature, type TemplateIndexEntry, type TemplateSpec, type TemplateVariant, TEMPLATE_FEATURES } from "#/modules/config-store/store-view-types";
 
 const DEFAULT_URL = "https://getployz.github.io/templates/index.json";
 const TIMEOUT_MS = 10_000;

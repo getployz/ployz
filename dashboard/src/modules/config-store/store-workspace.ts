@@ -1,7 +1,7 @@
-import type { ConfigCommand, ConfigWritten, EnvironmentListing, Removal } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import type { Write } from "./store-write";
+import { type ConfigCommand, type ConfigWritten, type EnvironmentListing, type Removal } from "#/modules/config-store/store-view-types";
 
 /** The Deployment that removes an Environment from the Servers, running or ended; null while none started. */
 export const removalDeployment = ({ removal }: Pick<EnvironmentListing, "removal">) =>

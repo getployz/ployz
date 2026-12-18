@@ -1,10 +1,8 @@
-import type {
-  Automated, ConfigItemView, ConfigView, ConfigWritten, DeploymentSummary, DeploymentView, DiffView, EnvironmentsView, EnvironmentView, JsonValue,
-  NodeChange, Outcome, PullRequestView, Removal, RowTransition, ServerRow, ServiceSettingChange, ServiceView, SettingRow, SyncRow,
-} from "@ployz/sdk";
+import type { JsonValue, ServiceSettingChange } from "@ployz/sdk";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import type { StoreRefusal } from "#/lib/refusal";
 import type { SupportShows } from "#/modules/organization/permissions";
+import { type Automated, type ConfigItemView, type ConfigView, type ConfigWritten, type DeploymentSummary, type DeploymentView, type DiffView, type EnvironmentsView, type EnvironmentView, type NodeChange, type Outcome, type PullRequestView, type Removal, type RowTransition, type ServerRow, type ServiceView, type SettingRow, type SyncRow } from "#/modules/config-store/store-view-types";
 
 /** What a Store cell holds, as far as support's view of it goes. */
 type Holds = "variable" | "file" | "other";

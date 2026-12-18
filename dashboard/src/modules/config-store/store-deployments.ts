@@ -1,7 +1,4 @@
-import type {
-  BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DeployWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
-  ServiceListing, StagedBy,
-} from "@ployz/sdk";
+import type { ChangeKind, DeployWarning, JsonValue, RowId } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { shortDigest, shortSha } from "#/lib/short-sha";
 import { listNames } from "#/lib/plural";
@@ -13,6 +10,7 @@ import { branchText, sourceChange } from "./store-branches";
 import { volumeStorageText } from "./store-volumes";
 import { configSettingOf, envKeyOf, isConfigMountSetting, isConfigSetting, isEnvSetting, isMountSetting, mountVolumeOf, nodePath, REGION_PATH, settingWithin } from "./setting-paths";
 import { bytesText } from "#/lib/size";
+import { type BuildView, type DiscardTarget, type DeploymentStatus, type DeploymentSummary, type DeploymentView, type DeploymentWarning, type DiffView, type NodeChange, type NodeOutcome, type NodeStatus, type Outcome, type ServiceListing, type StagedBy } from "#/modules/config-store/store-view-types";
 
 /** A Config file in a change. `content` is missing where the reader may not see it: Ployz support, unless the Organization shows it. */
 const reviewFile = Schema.Struct({ content: Schema.optional(Schema.String), mode: Schema.String, uid: Schema.Number, gid: Schema.Number });

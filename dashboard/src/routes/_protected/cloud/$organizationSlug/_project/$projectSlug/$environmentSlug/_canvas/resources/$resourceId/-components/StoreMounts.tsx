@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { BoxIcon, MoreVerticalIcon } from "lucide-react";
-import type { ConfigListing, DiffView, EnvironmentRef, JsonValue, ServiceListing, VolumeListing } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { FieldError } from "#/components/ui/field";
@@ -14,6 +14,7 @@ import { mountRefusal, volumeWriters, writersText } from "#/modules/config-store
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
 import { SHARED_VOLUME_WHY } from "#/modules/volumes/volumes";
 import { MountEditor, mountFailure, type MountChoice, type MountEditing } from "./MountEditor";
+import { type ConfigListing, type DiffView, type EnvironmentRef, type ServiceListing, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 type MountRow = { counterpart: string; service: ServiceListing; directory: string; hint: ReactNode };
 type DetachedRow = { key: string; service: string; hint: ReactNode };

@@ -1,13 +1,9 @@
 /** @data-source remote: no Config Store view; every read answers unavailable */
 import { queryOptions } from "@tanstack/react-query";
-import type {
-  AppliedQuery, BuildLogQuery, CanvasQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, HistoryAction, DeploymentQuery,
-  DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
-  ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TemplatePlanQuery, TrashQuery, VolumesQuery,
-} from "@ployz/sdk";
 import type { CollectionScope } from "#/collections/scope";
 import { refusal } from "#/lib/refusal";
 import type { StoreResult, StoreViewOf } from "./store.contract";
+import { type AppliedQuery, type BuildLogQuery, type CanvasQuery, type ConfigItemQuery, type ConfigQuery, type ConfigsQuery, type HistoryAction, type DeploymentQuery, type DiffQuery, type DomainsQuery, type EnvironmentQuery, type EnvironmentRef, type EnvironmentsQuery, type NamespaceQuery, type ProjectsQuery, type RemovalsQuery, type RuleQuery, type ServicesQuery, type SyncQuery, type TemplatePlanQuery, type TrashQuery, type VolumesQuery } from "#/modules/config-store/store-view-types";
 
 /** What every view answers: Cloud holds no Projects. */
 const OFFLINE = { ok: false, refusal: refusal("unavailable", "Projects aren't available in the dashboard yet. Use your Servers directly.") } as const;

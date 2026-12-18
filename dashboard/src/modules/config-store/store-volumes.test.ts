@@ -1,6 +1,7 @@
-import type { DiffView, RowId } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { detachedMounts, mountChange, mountPathError, gigabytes, volumeLoss, volumeStorage } from "./store-volumes";
+import { type DiffView } from "#/modules/config-store/store-view-types";
 
 describe("store volumes", () => {
   it("uses an exact managed limit and only opts out when explicitly unchecked", () => {
@@ -62,10 +63,10 @@ it("projects pending mount moves, unsets and new mounts into the writer rules", 
   const { effectiveVolumes } = await import("./store-volumes");
   const { replicaCap, mountRefusal, volumeWriters } = await import("./volume-sharing");
   const { asTestDouble } = await import("#/lib/test-double");
-  const volumes = [asTestDouble<import("@ployz/sdk").VolumeListing>()({ id: "v", name: "data", shared_writes: false, mounts: [{ service: "web", path: "/old" }] })];
-  const services = ["web", "worker", "removed"].map((name) => asTestDouble<import("@ployz/sdk").ServiceListing>()({ id: name, name, change: name === "removed" ? "delete" : null }));
-  const view = asTestDouble<import("@ployz/sdk").EnvironmentView>()({ settings: [{ path: "web.mounts.data", value: "/old", default: null, apply: "staged" }] });
-  const project = (changes: import("@ployz/sdk").Change[]) => effectiveVolumes(volumes, services, { ...view, settings: changes.map((change) =>
+  const volumes = [asTestDouble<import("#/modules/config-store/store-view-types").VolumeListing>()({ id: "v", name: "data", shared_writes: false, mounts: [{ service: "web", path: "/old" }] })];
+  const services = ["web", "worker", "removed"].map((name) => asTestDouble<import("#/modules/config-store/store-view-types").ServiceListing>()({ id: name, name, change: name === "removed" ? "delete" : null }));
+  const view = asTestDouble<import("#/modules/config-store/store-view-types").EnvironmentView>()({ settings: [{ path: "web.mounts.data", value: "/old", default: null, apply: "staged" }] });
+  const project = (changes: import("#/modules/config-store/store-view-types").Change[]) => effectiveVolumes(volumes, services, { ...view, settings: changes.map((change) =>
     ({ path: change.path, value: change.op === "set" ? change.value : null, default: null, apply: "staged" as const })) });
   const moved = project([mountChange("web", "data", "/new")]);
   expect(moved[0]?.mounts).toEqual([{ service: "web", path: "/new" }]);

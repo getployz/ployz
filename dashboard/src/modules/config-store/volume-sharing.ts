@@ -1,5 +1,5 @@
-import type { SettingRow, VolumeListing } from "@ployz/sdk";
 import { desiredReplicas } from "./replica-rows";
+import { type SettingRow, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 // The Store refuses a second writer unless the Volume allows shared writes; these say so before the user asks, and warn
 // where a Volume allows it, or where writers predate the rule.

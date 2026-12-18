@@ -3,7 +3,6 @@ import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { replicaCount } from "#/modules/config-store/volume-sharing";
 import { CANVAS_FIT_VIEW, CANVAS_MIN_ZOOM } from "./canvas/constants";
 import { Suspense, memo, useMemo, useState } from "react";
-import type { SettingRow } from "@ployz/sdk";
 import {
   Background,
   BackgroundVariant,
@@ -36,6 +35,7 @@ import { notSetVariables } from "#/modules/config-store/store-variables";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { RuntimeLensProvider } from "./canvas/RuntimeLensProvider";
 import { StoreRenameLock } from "./StoreRenameLock";
+import { type SettingRow } from "#/modules/config-store/store-view-types";
 
 const EMPTY_SETTING_ROWS = new Map<string, SettingRow>();
 const EMPTY_POSITIONS: CanvasPosition[] = [];

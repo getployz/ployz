@@ -1,7 +1,7 @@
-import type { EnvironmentView } from "@ployz/sdk";
 import { templateTokens } from "@ployz/sdk/config";
 import { Schema } from "effect";
 import { variableNameFold } from "./variables";
+import { type EnvironmentView } from "#/modules/config-store/store-view-types";
 
 /**
  * `${{ }}` references as the client (autocomplete, add form, display) and the server use them, so this must not import

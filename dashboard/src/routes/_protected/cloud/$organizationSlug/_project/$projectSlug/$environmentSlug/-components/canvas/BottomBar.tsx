@@ -12,7 +12,6 @@ import { ConfirmDialog } from "#/components/confirm-dialog";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import type { DeploymentSummary } from "@ployz/sdk";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { deploymentLabel, deploymentLight, deploymentStatusLabel, deploysLabel, uploadLabel, type ChangeGroup } from "#/modules/config-store/store-deployments";
 import { listNames, plural } from "#/lib/plural";
@@ -23,6 +22,7 @@ import { EnvironmentChangesReview } from "./EnvironmentChangesReview";
 import type { Busy } from "#/modules/config-store/store-pending";
 import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
 import type { DeployChoice } from "./useStoreChangeActions";
+import { type DeploymentSummary } from "#/modules/config-store/store-view-types";
 
 /**
  * Where the bottom bar renders while the agent is closed: the scene, outside the canvas that turns inert under a panel.

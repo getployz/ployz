@@ -99,11 +99,11 @@ it.each([
 it("a call refused for lacking a reason is a failed call of type validation, with no intent", async () => {
   const caller = asTestDouble<AgentCaller>()({ userId: "user-1", organization: { id: "org-1", slug: "shop" } });
   const origin = { surface: "cloud", session: sessionIdOf("x"), client: { name: null, version: null }, serverVersion: null, userAgent: null, protocolVersion: null } as const;
-  const answer = await withPostHog(runAgentCall(caller, { tool: "environment_show", input: { intent: "  " }, key: "k", page: { at: "organization" }, origin }) as Effect.Effect<unknown>);
+  const answer = await withPostHog(runAgentCall(caller, { tool: "docs", input: { intent: "  " }, key: "k", page: { at: "organization" }, origin }) as Effect.Effect<unknown>);
   expect(answer).toEqual({ outcome: { ok: false, refusal: { code: "invalid_argument", message: INTENT_REFUSAL, details: null } } });
   const events = await flushed();
   expect(events).toHaveLength(1);
-  expect(events[0]?.properties).toMatchObject({ $mcp_tool_name: "environment_show", $mcp_is_error: true, $mcp_error_type: "validation" });
+  expect(events[0]?.properties).toMatchObject({ $mcp_tool_name: "docs", $mcp_is_error: true, $mcp_error_type: "validation" });
   expect(events[0]?.properties).not.toHaveProperty("$mcp_intent");
 });
 

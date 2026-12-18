@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DiffView, DomainRow, EnvironmentView, ProjectListing, RowId, ServiceListing, SettingDefault } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import { scalarSetting, serviceSetting, settingChange, settingError } from "./catalog";
 import { attachCompactDefaults, deployedVcpuLimit, domainChanged, newProjectName, newServiceName, serviceChangeCount, serviceChanges, serviceSettingRows, uniqueName } from "./store-services";
+import { type DiffView, type DomainRow, type EnvironmentView, type ProjectListing, type ServiceListing, type SettingDefault } from "#/modules/config-store/store-view-types";
 
 const listed = (name: string, privateDns = name): ServiceListing =>
   ({ id: `${name}-id`, row: `${name}:node` as RowId, name, private_dns: privateDns, source: "image", change: null, applied: true, rollout: null, template: null });

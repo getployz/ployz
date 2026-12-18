@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ConfigCommand, RowId } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import * as pending from "#/modules/config-store/store-pending";
@@ -9,6 +9,7 @@ import * as writes from "#/modules/config-store/store-write";
 import { StoreRefused } from "#/lib/refusal";
 import type { StoreService } from "./StoreServiceDrawer";
 import { StoreNetworkingSection } from "./StoreNetworkingSection";
+import { type ConfigCommand } from "#/modules/config-store/store-view-types";
 
 afterEach(() => {
   cleanup();

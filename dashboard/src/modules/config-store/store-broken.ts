@@ -1,4 +1,4 @@
-import type { BrokenReference } from "@ployz/sdk";
+import { type BrokenReference } from "#/modules/config-store/store-view-types";
 
 /** Why `reference` is broken, in words: "redis was removed", "redis has no URL". */
 export function brokenWhy(reference: BrokenReference) {

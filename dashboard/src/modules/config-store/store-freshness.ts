@@ -1,8 +1,9 @@
-import type { EnvironmentRef, ImageFreshness, JsonValue, SourceState, SourcesQuery } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { shortDigest, shortSha } from "#/lib/short-sha";
 import { Option, Schema } from "effect";
 import { plural } from "#/lib/plural";
 import { useCachedStoreView } from "./store-view.queries";
+import { type EnvironmentRef, type ImageFreshness, type SourceState, type SourcesQuery } from "#/modules/config-store/store-view-types";
 
 export function sourcesQuery(environment: EnvironmentRef): { query: "sources" } & SourcesQuery {
   return { query: "sources", environment };

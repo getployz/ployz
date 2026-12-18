@@ -1,4 +1,3 @@
-import type { DomainRow, ReviewLifecycleKind, Rollout, ServiceListing } from "@ployz/sdk";
 import { plural } from "#/lib/plural";
 import { formatRelativeTime } from "#/utils/relative-time";
 import type { CrashMarker } from "#/modules/metrics/metrics";
@@ -6,6 +5,7 @@ import type { RuntimeServiceRecord } from "#/modules/runtime/runtime.collection"
 import type { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { containerServing } from "#/modules/runtime/services-online";
 import type { ServicePage } from "../../_canvas/services/$serviceId/-components/service-pages";
+import { type DomainRow, type ReviewLifecycleKind, type Rollout, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 /**
  * How a status line reads: its colour; `crashed`, red with the explosion; `idle`, a hollow dot for a Service with

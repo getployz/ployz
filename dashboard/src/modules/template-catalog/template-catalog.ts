@@ -1,4 +1,4 @@
-import type { TemplateIndexEntry } from "@ployz/sdk";
+import { type TemplateIndexEntry } from "#/modules/config-store/store-view-types";
 
 /** A catalog template as the gallery shows it: its index entry, with its icon inline. */
 export type CatalogTemplate = TemplateIndexEntry & { readonly iconUrl: string | null };

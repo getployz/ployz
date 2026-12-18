@@ -1,8 +1,9 @@
-import type { DeploymentView, DeployWarning, ServerRow } from "@ployz/sdk";
+import type { DeployWarning } from "@ployz/sdk";
 import {
   deploymentWarningText, heldBack, nodeApplied, nodeStatusLabels, outcomeReason, runtimeName, shownNodeStatus, waitingServices, warnedService,
 } from "#/modules/config-store/store-deployments";
 import { rowLabel, type RunGraph, type RunNode } from "./run-graph";
+import { type DeploymentView, type ServerRow } from "#/modules/config-store/store-view-types";
 
 /** Where a row sorts: what needs a look first, then what runs, waits, finished, and what never ran. */
 export type RunGroup = "problems" | "running" | "queued" | "done" | "other";

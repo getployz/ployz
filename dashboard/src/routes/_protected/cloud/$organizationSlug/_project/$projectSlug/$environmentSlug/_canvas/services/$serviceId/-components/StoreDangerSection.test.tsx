@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ReviewLifecycleKind } from "@ployz/sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { StoreDangerSection, type StoreService } from "./StoreServiceDrawer";
 import * as deletes from "./useRemoveStoreService";
+import { type ReviewLifecycleKind } from "#/modules/config-store/store-view-types";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

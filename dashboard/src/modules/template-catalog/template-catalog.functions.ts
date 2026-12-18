@@ -1,10 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
-import type { TemplateSpec } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 import type { CatalogTemplate } from "./template-catalog";
 import { readCatalogTemplates, readTemplateSpec, type TemplateCatalogError } from "./template-catalog.server";
+import { type TemplateSpec } from "#/modules/config-store/store-view-types";
 
 /** A catalog read: its answer, or why it failed in words a person reads. */
 export type CatalogResult<T> = { ok: true; value: T } | { ok: false; message: string };

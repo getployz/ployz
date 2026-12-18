@@ -1,4 +1,3 @@
-import type { NamedRegion } from "@ployz/sdk";
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useCollectionScope } from "#/collections/use-collection-scope";
@@ -8,6 +7,7 @@ import { isUnauthorized, toErrorMessage } from "#/lib/error-message";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import type { RegionOption } from "#/modules/machines/server-regions";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
+import { type NamedRegion } from "#/modules/config-store/store-view-types";
 
 /**
  * The Organization's regions with their names: those the Servers' `labels` hold and those given a name. Undefined

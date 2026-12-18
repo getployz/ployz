@@ -1,4 +1,4 @@
-import type { OwnedNamespace, TrashEntry, Trashed } from "@ployz/sdk";
+import type { TrashEntry } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import {
   classifyTrashEntry,
@@ -9,6 +9,7 @@ import {
   trashEntryTitle,
   type TrashOwnershipContext,
 } from "./trash-owner";
+import { type OwnedNamespace, type Trashed } from "#/modules/config-store/store-view-types";
 
 const makeEntry = (overrides: Partial<TrashEntry> = {}): TrashEntry => ({
   id: "a".repeat(26),

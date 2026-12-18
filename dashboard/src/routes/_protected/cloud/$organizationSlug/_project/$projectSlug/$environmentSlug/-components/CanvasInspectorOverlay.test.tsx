@@ -15,8 +15,8 @@ import { CanvasInspectorError } from "./CanvasInspectorRouteStates";
 import { ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { serviceSearchSchema } from "../_canvas/services/$serviceId/-components/service-pages";
 import { CanvasNodeList } from "./canvas/CanvasServiceList";
-import type { VolumeListing } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
+import { type VolumeListing } from "#/modules/config-store/store-view-types";
 
 let workspaceWidth = 1000;
 const params = { organizationSlug: "acme", projectSlug: "shop", environmentSlug: "production" };

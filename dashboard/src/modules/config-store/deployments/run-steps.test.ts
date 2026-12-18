@@ -1,9 +1,9 @@
-import type { DeploymentStep, DeploymentView, NodeOutcome, RowPhase, RowTransition, ServerRow } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { machineId } from "#/test/ids";
 import { makeRunGraph } from "./run-graph";
 import { makeRunTimeline } from "./run-steps";
+import { type DeploymentStep, type DeploymentView, type NodeOutcome, type RowPhase, type RowTransition, type ServerRow } from "#/modules/config-store/store-view-types";
 
 const T0 = 1_000;
 const running = (at: number, phase: RowPhase): RowTransition => ({ at: T0 + at, state: "running", phase, serving: false });

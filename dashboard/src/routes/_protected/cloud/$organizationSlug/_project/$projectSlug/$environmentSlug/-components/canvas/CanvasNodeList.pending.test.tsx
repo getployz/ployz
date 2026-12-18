@@ -3,11 +3,11 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MutationObserver, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { afterEach, expect, it } from "vitest";
-import type { ConfigCommand, ConfigListing, VolumeListing } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import { storeWriteKey } from "#/modules/config-store/store-pending";
 import { CanvasNodeList } from "./CanvasServiceList";
 import type { StoreCanvas } from "./types";
+import { type ConfigCommand, type ConfigListing, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 const store = { project: "shop", environment: "production" };
 const volume = asTestDouble<VolumeListing>()({ id: "vol", name: "data", mounts: [], deployed: false, storage: { kind: "docker" }, storage_locked: false, change: null });

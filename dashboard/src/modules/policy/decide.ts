@@ -1,7 +1,7 @@
-import type { AskOrAllow, ConfigCommand, DestructiveKind } from "@ployz/sdk";
 import { type Caller, type Credential, OUTSIDE_ENVIRONMENT, throughAgent } from "#/modules/identity/actor";
 import { OPERATIONS } from "#/modules/operations/operations";
 import { can, PERMISSIONS, PERSON_ONLY, type Permission, type PermissionRole, refusalFor, reads } from "#/modules/organization/permissions";
+import { type AskOrAllow, type ConfigCommand, type DestructiveKind } from "#/modules/config-store/store-view-types";
 
 /**
  * Who acts: a member by role, or Ployz support while the Organization allows it, through a credential, from a surface.

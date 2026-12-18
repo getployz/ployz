@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { DeploymentStatus, RunState } from "@ployz/sdk";
 import type { ToolCallPart, ToolResultPart } from "@tanstack/ai-client";
 import { Option, Schema } from "effect";
 import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from "lucide-react";
@@ -12,6 +11,7 @@ import { type DeploymentLight, deploymentLabel, deploymentLight, deploymentStatu
 import { deploymentQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 import { formatDuration } from "#/utils/relative-time";
+import { type DeploymentStatus, type RunState } from "#/modules/config-store/store-view-types";
 
 const DEPLOYMENT_STATUSES = [
   "waiting_for_ci", "queued", "superseded", "running", "applied", "failed", "unknown", "cancelling", "cancelled",

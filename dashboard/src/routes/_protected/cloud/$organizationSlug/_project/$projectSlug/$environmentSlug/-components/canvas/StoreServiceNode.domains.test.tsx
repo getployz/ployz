@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import type { DomainRow, RowId, ServiceListing } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import * as runtime from "#/providers/runtime-provider";
 import * as uptime from "#/modules/uptime/uptime.queries";
@@ -14,6 +14,7 @@ import * as removal from "../../_canvas/services/$serviceId/-components/useRemov
 import * as trouble from "./use-container-trouble";
 import { NodeContextMenu } from "./NodeContextMenu";
 import { StoreServiceCard } from "./StoreServiceNode";
+import { type DomainRow, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 afterEach(() => {
   cleanup();

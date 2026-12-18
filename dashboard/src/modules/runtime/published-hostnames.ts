@@ -1,4 +1,5 @@
-import type { PublishedHostname, RuntimeView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
+import { type PublishedHostname } from "#/modules/config-store/store-view-types";
 
 /**
  * The hostnames the Servers publish now, each with the Namespace and Service publishing it. As in the runtime's

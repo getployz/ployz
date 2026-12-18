@@ -1,7 +1,7 @@
-import type { Asks, ConfigTrusted } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { type Decision, destroys } from "#/modules/policy/decide";
+import { type Asks, type ConfigTrusted } from "#/modules/config-store/store-view-types";
 
 export const approvalAsks = (decision: Decision | null): Asks =>
   decision?.effect === "ask" && decision.destroys !== true ? "every_deploy" : "destroys";

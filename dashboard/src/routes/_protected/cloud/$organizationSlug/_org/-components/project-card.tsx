@@ -2,11 +2,11 @@ import { useId } from "react";
 import { Background, BackgroundVariant, ReactFlowProvider } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Card, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
-import type { ServiceListing } from "@ployz/sdk";
 import type { RuntimeLensStatus, RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
 import { serviceIcon } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/service-icon";
 import { cn } from "#/lib/utils";
 import { servicesOnline } from "#/modules/runtime/services-online";
+import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
 // Two rows of tiles fit the canvas's minimum height; the narrowest card holds four per row.
 const MAX_TILES = 8;

@@ -1,5 +1,4 @@
 import { useMemo, useState, type ReactNode } from "react";
-import type { BrokenReference, DomainRow, EnvironmentRef, EnvironmentView, ServiceListing } from "@ployz/sdk";
 import { brokenVariables } from "#/modules/config-store/store-broken";
 import { serviceSettingRows } from "#/modules/config-store/store-services";
 import { serviceVariables, storeManagedExports, storeReferenceTargets, storeVariableWriter } from "#/modules/config-store/store-variables";
@@ -23,6 +22,7 @@ import type { PlainVariableRecord, VariableRecord, VariableWriter } from "#/modu
 import type { ReferenceTarget } from "#/modules/variables/variable-autocomplete";
 import type { RawEditorDiff } from "#/modules/variables/variable-raw-editor";
 import { ServiceVariablesRawEditor } from "./ServiceVariablesRawEditor";
+import { type BrokenReference, type DomainRow, type EnvironmentRef, type EnvironmentView, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 const LINK = buttonVariants({ variant: "link", size: "sm", className: "h-auto p-0" });
 

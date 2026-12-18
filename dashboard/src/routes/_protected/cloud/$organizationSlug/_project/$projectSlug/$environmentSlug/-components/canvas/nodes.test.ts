@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { ConfigListing, DiffView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import { rowId } from "#/test/ids";
 import { configTrays } from "#/modules/config-store/store-configs";
@@ -7,6 +6,7 @@ import type { CanvasGroup } from "#/modules/canvas/canvas-groups";
 import type { CanvasPosition } from "#/modules/canvas/canvas-positions";
 import { buildScopedServiceEdges } from "./group-layout";
 import { arrivingNodes, buildStoreNodes, canvasNodeOf, canvasPlacements, storeNodeForSelection, volumeTrays } from "./nodes";
+import { type ConfigListing, type DiffView, type ServiceListing, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 function createCanvasPosition(overrides?: Partial<CanvasPosition>): CanvasPosition {
   return {

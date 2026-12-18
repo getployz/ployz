@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import type { ClientSealedValue, EnvironmentRef, EnvironmentView, RowId, ServiceListing } from "@ployz/sdk";
+import type { ClientSealedValue, RowId } from "@ployz/sdk";
 import { serviceSettingRows } from "./store-services";
 import {
   notSetVariables,
@@ -13,6 +13,7 @@ import {
 import { variableReferrers } from "#/modules/variables/variable-template";
 import { SealError } from "#/modules/sealing/seal-error";
 import { withPendingChanges } from "./store-pending";
+import { type EnvironmentRef, type EnvironmentView, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 const view: EnvironmentView = {
   environment: { id: "env", project: "shop", name: "production", revision: 3 },

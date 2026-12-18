@@ -1,7 +1,8 @@
-import type { ConfigListing, DiffView, JsonValue, ServiceListing, VolumeListing } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import type { MountedConfig } from "#/modules/config-store/store-configs";
 import type { Edge, Node } from "@xyflow/react";
 import type { CanvasGroup, CanvasGroupColor } from "#/modules/canvas/canvas-groups";
+import { type ConfigListing, type DiffView, type ServiceListing, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 export type CanvasResourceType = "service" | "volume" | "config";
 export type CanvasPositionResourceType = CanvasResourceType | "group";

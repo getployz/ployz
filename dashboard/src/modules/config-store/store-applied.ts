@@ -1,5 +1,5 @@
-import type { AppliedSummary } from "@ployz/sdk";
 import { shortSha } from "#/lib/short-sha";
+import { type AppliedSummary } from "#/modules/config-store/store-view-types";
 
 export const appliedFrom = (applied: AppliedSummary) => applied.commit ? shortSha(applied.commit) : applied.source;
 

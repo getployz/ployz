@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ArrowLeftIcon } from "lucide-react";
-import type { JsonValue, TemplateDomainChoice, TemplateInput, TemplateSpec, TemplateVariant } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
 import { FieldError } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -16,6 +16,7 @@ import {
 import { Switch } from "#/components/ui/switch";
 import { inputRuleError } from "#/lib/input-rules";
 import { SourcePickerLayout } from "./source-picker-layout";
+import { type TemplateDomainChoice, type TemplateInput, type TemplateSpec, type TemplateVariant } from "#/modules/config-store/store-view-types";
 
 export type TemplateConfigureSubmission = {
   name?: string;

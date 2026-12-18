@@ -1,6 +1,5 @@
 import { volumeWriters } from "#/modules/config-store/volume-sharing";
 import { Position } from "@xyflow/react";
-import type { DiffView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { serviceChanges } from "#/modules/config-store/store-services";
 import type { CanvasGroup } from "#/modules/canvas/canvas-groups";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition } from "#/modules/canvas/canvas-positions";
@@ -36,6 +35,7 @@ import type {
 } from "./types";
 import type { Arriving } from "#/modules/config-store/store-pending";
 import { mountSetting } from "#/modules/config-store/setting-paths";
+import { type DiffView, type ServiceListing, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 export { SERVICE_EDGE_COLOR, SERVICE_EDGE_SHOWN_COLOR, serviceEdgeReason };
 

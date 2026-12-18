@@ -2,9 +2,9 @@ import "@tanstack/react-start/server-only";
 import { lookup as resolve, type LookupAddress } from "node:dns";
 import { request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
-import type { TunnelAnswer } from "@ployz/sdk";
 import { HOSTNAME_VERIFY_PATH } from "@ployz/sdk/cloud-contract";
 import { Effect } from "effect";
+import { type TunnelAnswer } from "#/modules/config-store/store-view-types";
 
 const REACH_TIMEOUT_MS = 3_000;
 /** A Machine id is 32 characters; anything much longer is some other page. */

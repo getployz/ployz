@@ -2,7 +2,7 @@
 import { QueryClient, queryOptions } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
-import type { RowId, ServiceListing } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import * as writes from "#/modules/config-store/store-write";
@@ -10,6 +10,7 @@ import * as views from "#/modules/config-store/store-view.queries";
 import * as catalogQueries from "#/modules/template-catalog/template-catalog.queries";
 import { StoreRefused } from "#/lib/refusal";
 import { useRemoveStoreService } from "./useRemoveStoreService";
+import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
 const environment = { project: "shop", environment: "production" };
 const service: ServiceListing = { source: "image", change: null, applied: true, rollout: null, template: { id: "postgres", version: 1 }, id: "db", row: "db:node" as RowId, name: "db", private_dns: "db" };

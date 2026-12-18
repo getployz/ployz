@@ -1,7 +1,6 @@
 import { useContext, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "@tanstack/react-router";
-import type { DeploymentSummary, DomainRow, EnvironmentRef } from "@ployz/sdk";
 import { CheckIcon, ExternalLinkIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import { CopyButton } from "#/components/copy-button";
@@ -15,6 +14,7 @@ import { useFinishOnboarding } from "#/modules/onboarding/onboarding.hooks";
 import { templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { BottomBarSlot } from "./BottomBar";
+import { type DeploymentSummary, type DomainRow, type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 type Phase =
   | { kind: "empty" }

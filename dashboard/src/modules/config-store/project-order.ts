@@ -1,5 +1,5 @@
-import type { ProjectListing } from "@ployz/sdk";
 import { Schema } from "effect";
+import { type ProjectListing } from "#/modules/config-store/store-view-types";
 
 export const PROJECT_SORTS = ["activity", "created", "name"] as const;
 export const ProjectSort = Schema.Literals(PROJECT_SORTS);

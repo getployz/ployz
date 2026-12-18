@@ -1,4 +1,5 @@
-import type { ConfigCommand, EnvironmentRef, MachineId, StageMove, VolumeListing } from "@ployz/sdk";
+import type { MachineId } from "@ployz/sdk";
+import { type ConfigCommand, type EnvironmentRef, type StageMove, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 export const DEFAULT_MAX_DOWNTIME_SECS = 20;
 

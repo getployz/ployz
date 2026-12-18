@@ -1,6 +1,5 @@
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
-import type { EnvironmentRef } from "@ployz/sdk";
 import { createServiceCommand, newServiceName, type NewServiceSource } from "#/modules/config-store/store-services";
 import { servicesQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
@@ -9,6 +8,7 @@ import { toErrorMessage } from "#/lib/error-message";
 import { usePlaceNewNode } from "../../$projectSlug/$environmentSlug/-components/canvas/useCanvasPositionMutation";
 import type { FlowPosition } from "../../$projectSlug/$environmentSlug/-components/canvas/types";
 import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, type EnvironmentRouteParams } from "#/lib/environment-routes";
+import { type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 /** Where a new Service goes: its Environment, canvas position, and optional active group. */
 export type NewServicePlacement = { store: EnvironmentRef; environmentId: string; position: FlowPosition; groupId?: string | null };

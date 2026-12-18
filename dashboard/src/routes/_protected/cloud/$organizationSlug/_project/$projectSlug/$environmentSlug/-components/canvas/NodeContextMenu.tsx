@@ -1,5 +1,4 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
-import type { ServiceListing } from "@ployz/sdk";
 import { Link, useLoaderData, useParams } from "@tanstack/react-router";
 import { BracesIcon, SettingsIcon, Trash2Icon } from "lucide-react";
 import {
@@ -15,6 +14,7 @@ import { useRemoveStoreService } from "../../_canvas/services/$serviceId/-compon
 import { useCanvasGroups, type CanvasGroupsContextValue } from "./CanvasGroupsContext";
 import { GroupContextSubmenu } from "./GroupSubmenu";
 import type { StoreCanvas } from "./types";
+import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
 type Nodes = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs">;
 type Shown = { items: ReactNode; style?: CSSProperties };

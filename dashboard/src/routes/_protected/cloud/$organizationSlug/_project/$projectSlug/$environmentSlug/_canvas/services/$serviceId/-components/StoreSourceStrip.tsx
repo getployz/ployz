@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { EnvironmentRef } from "@ployz/sdk";
 import { ArrowUpCircleIcon } from "lucide-react";
 import { CARD_CHILD } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
@@ -7,6 +6,7 @@ import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "#/componen
 import { type Available, availableUpdate, useImageStates, useSourceStates } from "#/modules/config-store/store-freshness";
 import { shortDigest, shortSha } from "#/lib/short-sha";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
+import { type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 type Source = { organizationSlug: string; environment: EnvironmentRef; serviceId: string };
 

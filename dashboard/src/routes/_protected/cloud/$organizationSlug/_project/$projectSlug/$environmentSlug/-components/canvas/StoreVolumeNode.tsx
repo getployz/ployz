@@ -1,7 +1,7 @@
 import { memo, use } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
-import type { Places, VolumeListing } from "@ployz/sdk";
+import type { Places } from "@ployz/sdk";
 import { useRestoreProgress, useVolumePlaces, type VolumePlaces } from "#/modules/volumes/volumes.queries";
 import { restoreSource } from "#/modules/volumes/places";
 import { HardDriveIcon } from "lucide-react";
@@ -20,6 +20,7 @@ import {
   useCanvasNodeVolumePlaces,
   type CanvasNodeStore,
 } from "./canvas-node-store";
+import { type VolumeListing } from "#/modules/config-store/store-view-types";
 
 const placedLine = (places: Places, deployed: boolean) => {
   const server = places.server ?? places.not_in_use[0]?.server;

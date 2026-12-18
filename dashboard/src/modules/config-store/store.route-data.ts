@@ -1,9 +1,9 @@
 import { environmentManager, type FetchQueryOptions } from "@tanstack/react-query";
 import { notFound } from "@tanstack/react-router";
-import type { EnvironmentRef } from "@ployz/sdk";
 import { prefetchRemote, type RouteDataContext } from "#/collections/route-data";
 import type { AwaitableQuery } from "./cluster-queries";
 import type { StoreViewOf } from "./store.contract";
+import { type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 type Projects = StoreViewOf<{ query: "projects" }>["projects"];
 type Environment = StoreViewOf<{ query: "environments"; project: string }>["environments"][number];

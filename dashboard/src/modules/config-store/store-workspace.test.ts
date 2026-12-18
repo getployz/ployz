@@ -1,8 +1,9 @@
-import type { ConfigCommand, ConfigWritten, DeploymentStatus, EnvironmentListing, EnvironmentRemoval, JsonValue } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { removalDeployment, removeTarget, removing, storeEnvironmentNotes } from "./store-workspace";
 import { StoreRefused } from "#/lib/refusal";
+import { type ConfigCommand, type ConfigWritten, type DeploymentStatus, type EnvironmentListing, type EnvironmentRemoval } from "#/modules/config-store/store-view-types";
 
 const refused = (code: string, details: JsonValue) => new StoreRefused({ code, message: code, details });
 

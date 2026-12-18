@@ -1,5 +1,6 @@
-import type { Change, JsonValue } from "@ployz/sdk";
-import catalog from "@ployz/sdk/catalog.json";
+import type { JsonValue } from "@ployz/sdk";
+import catalog from "./store-catalog.json";
+import { type Change } from "#/modules/config-store/store-view-types";
 
 export type ServiceSettingName = keyof typeof catalog.$defs.service.properties;
 

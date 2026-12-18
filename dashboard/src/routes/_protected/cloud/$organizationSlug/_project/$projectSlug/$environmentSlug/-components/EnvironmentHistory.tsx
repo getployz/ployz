@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useRef, useState, useTransition } from "react";
-import type { ChangeKind, HistoryAction, HistoryPreview, SavedRevision } from "@ployz/sdk";
+import type { ChangeKind } from "@ployz/sdk";
 import { linkOptions, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { HistoryIcon, MoreVerticalIcon, Undo2Icon } from "lucide-react";
 import { toast } from "sonner";
@@ -24,6 +24,7 @@ import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/enviro
 import { kindText, Value } from "./canvas/EnvironmentChangesReview";
 import { notSetToast, sealedOnlyPaths } from "./history-not-set";
 import { toErrorMessage } from "#/lib/error-message";
+import { type HistoryAction, type HistoryPreview, type SavedRevision } from "#/modules/config-store/store-view-types";
 
 /** How many more revisions each Show older reads. */
 const HISTORY_PAGE = 50;

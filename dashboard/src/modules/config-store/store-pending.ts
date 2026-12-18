@@ -1,14 +1,12 @@
 import { useMutationState, type Mutation, type MutationFilters, type QueryClient } from "@tanstack/react-query";
-import type {
-  BatchCommand, CanvasView, Change, ChangeKind, ConfigCommand, ConfigView, DiffView, DiscardTarget,
-  EnvironmentRef, EnvironmentView, JsonValue, NodeChange, ServiceListing, ServiceSettingChange, ServicesView,
-} from "@ployz/sdk";
+import type { ChangeKind, JsonValue, ServiceSettingChange } from "@ployz/sdk";
 import { Schema } from "effect";
 import { storedHostname } from "./store-hostname";
 import { commandEnvironments } from "./store.contract";
 import { environmentKey, sameEnvironmentRef } from "./environment-ref";
 import { SOURCE_FIELDS } from "./store-branches";
 import { attachCompactDefaults, compactSettingDefault, copyCompactDefaults, settingRowsByService } from "./store-services";
+import { type BatchCommand, type CanvasView, type Change, type ConfigCommand, type ConfigView, type DiffView, type DiscardTarget, type EnvironmentRef, type EnvironmentView, type NodeChange, type ServiceListing, type ServicesView } from "#/modules/config-store/store-view-types";
 
 /** The mutation key of an Environment's pending writes; `store-write.ts` files each with its command. */
 export const storeWriteKey = (organizationSlug: string, key: string) => ["store-write", organizationSlug, key] as const;

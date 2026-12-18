@@ -1,8 +1,8 @@
-import type { BuildView, DeploymentView, NodeOutcome, RowPhase, ServerRow } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { machineId } from "#/test/ids";
 import { buildLabel, makeRunGraph, orderRows, rowLabel, rowLight } from "./run-graph";
+import { type BuildView, type DeploymentView, type NodeOutcome, type RowPhase, type ServerRow } from "#/modules/config-store/store-view-types";
 
 const deployment = (fields: Partial<DeploymentView>) => asTestDouble<DeploymentView>()({
   id: "d1", status: "running", in_flight: true, builds: [], nodes: [], runtime_names: {}, preview: null, ...fields,

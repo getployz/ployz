@@ -59,7 +59,7 @@ import type {
   VolumeSwitchRequest,
   WatchOptions,
 } from "@ployz/sdk";
-import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames } from "@ployz/sdk";
+import { connect as connectSdk, machineUpgradeAttemptId, pinImages, ployzVersion, RuntimeRows, SealedNames } from "@ployz/sdk";
 import { Context, Data, Effect, Fiber, Layer, Option, Redacted, Schema, type Scope } from "effect";
 import type { JsonValue } from "#/db/tables";
 import { describeFailureCause } from "#/lib/error-message";
@@ -73,22 +73,10 @@ import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-e
 /** The release this SDK speaks; it needs no Machine. */
 export { ployzVersion };
 
-export { machineUpgradeAttemptId, observePreviewHomes, observeSigners, SealedNames };
+export { machineUpgradeAttemptId, SealedNames };
 
 /** The error an SDK call rejects with when a Machine or the Store refuses it. */
 export { RpcError } from "@ployz/sdk";
-
-/** Asks Servers which Volume copies they hold. The SDK's, unless a test provides another. */
-export const VolumeCopyObserver = Context.Reference<{ readonly observe: typeof observeCopies }>("ployz/VolumeCopyObserver", {
-  defaultValue: () => ({ observe: observeCopies }),
-});
-
-export const observeVolumeCopies = Effect.fn("Ployz.observeVolumeCopies")(function* (
-  connections: Parameters<typeof observeCopies>[0], expect: Parameters<typeof observeCopies>[1],
-) {
-  const { observe } = yield* VolumeCopyObserver;
-  return yield* sdkPromise("observe copies", () => observe(connections, expect));
-});
 
 /** The digest each of `tags` runs as now, read from its registry. */
 export const pinImageDigests = (tags: readonly string[]) =>

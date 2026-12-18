@@ -1,7 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ConfigCommand, CopyTerms, EnvironmentRef, MachineId, OperationId, RestoreStaged, Signed, VolumeBirth } from "@ployz/sdk";
+import type { CopyTerms, MachineId, OperationId, Signed, VolumeBirth } from "@ployz/sdk";
 import { mountSetting, volumeNodePath } from "#/modules/config-store/setting-paths";
 import { type Approved, approvalTerms, approveStep, checkRestoreBirth, timedAt } from "#/modules/volumes/approval";
+import { type ConfigCommand, type EnvironmentRef, type RestoreStaged } from "#/modules/config-store/store-view-types";
 
 export type RestoreTerms = {
   readonly namespace: string;

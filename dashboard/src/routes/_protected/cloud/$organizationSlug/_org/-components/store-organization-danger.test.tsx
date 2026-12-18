@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import type { ProjectsView } from "@ployz/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -13,6 +12,7 @@ import * as lens from "#/modules/runtime/use-runtime-lens";
 import * as removal from "#/modules/organization-teardown/organization-removal.functions";
 import * as runtime from "#/providers/runtime-provider";
 import { StoreOrganizationDanger } from "./store-organization-danger";
+import { type ProjectsView } from "#/modules/config-store/store-view-types";
 
 afterEach(() => {
   cleanup();

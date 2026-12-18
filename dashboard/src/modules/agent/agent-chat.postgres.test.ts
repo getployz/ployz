@@ -8,6 +8,7 @@ import { expect, vi } from "vitest";
 import { createAnthropicChat } from "@tanstack/ai-anthropic";
 import { approvalInterrupt } from "#/modules/agent/agent";
 import { agentChat, REISSUE, STEP_LIMIT, STEP_LIMIT_NOTE } from "#/modules/agent/agent-chat.server";
+import { STUB_HELP } from "#/modules/agent/scripted-adapter.server";
 import { AGENT_TOOLS } from "#/modules/agent/agent-runner.server";
 import type { PageContext } from "#/modules/agent/page-context";
 import { FAILURES } from "#/modules/agent/provider-error";
@@ -93,13 +94,13 @@ const sidebar = Effect.fn(function* (options: { asks?: true } = {}) {
   return { provided, caller, decider, userId, persistence, say, waiting, answer, resume, rewind, ageClaim };
 });
 
-it.live("a GitHub read of a repository the Organization can't read reaches the model as the tool's refusal", () =>
+it.live("a tool's refusal reaches the model as the tool's answer", () =>
   Effect.gen(function* () {
     const { say } = yield* sidebar();
-    const answered = yield* say("tree acme/web");
+    const answered = yield* say("look up no-such-page.md");
     expect(answered.interrupts).toEqual([]);
     expect(answered.results).toMatchObject([{ ok: false, refusal: { code: "not_found" } }]);
-    expect(answered.said).toMatch(/^The Store refused: /);
+    expect(answered.said).toMatch(/^The tool refused: /);
   }));
 
 it.live("a turn Claude fails tells the member what happened in plain words, never the provider's JSON", () =>
@@ -147,7 +148,7 @@ it.live("a page the client sends malformed is left out, and the turn still answe
   Effect.gen(function* () {
     const { persistence, say } = yield* sidebar();
     const answered = yield* say("hello", { page: { page: "", service: 7 } });
-    expect(answered.said).toBe("I can list services, remove one, or deploy.");
+    expect(answered.said).toBe(STUB_HELP);
     expect(memberTexts(yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD)))).toEqual([["hello"]]);
   }));
 
@@ -158,17 +159,17 @@ it.live("the stub answers where the member is from the thread's latest page", ()
     expect((yield* say("where am i", { page: architecture })).said).toBe("You are on architecture in shop / production, Service web.");
     expect((yield* say("and now, where am i?")).said).toBe("You are on architecture in shop / production, Service web.");
     expect((yield* say("where am i", { page: { page: "servers", server: "srv-1" } })).said).toBe("You are on servers, Server srv-1.");
-    expect((yield* say("hello", { page: { page: "deploy" } })).said).toBe("I can list services, remove one, or deploy.");
+    expect((yield* say("hello", { page: { page: "deploy" } })).said).toBe(STUB_HELP);
   }));
 
 it.live("a turn that posts the client's whole transcript back stores each tool result once", () =>
   Effect.gen(function* () {
     const { provided, caller, userId, say } = yield* sidebar();
-    yield* say("list services");
+    yield* say("look up logs");
     const persistence = yield* provided(agentPersistence({ organizationId: ORGANIZATION, userId }));
     const stored = yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD));
     const posted = stored.map((message) => message.role === "tool" ? { ...message, id: `tool-${message.toolCallId}` } : message);
-    yield* provided(agentChat(caller, { messages: [...posted, { id: "message-2", role: "user", content: "list services" }], threadId: THREAD, runId: "run-replay" }))
+    yield* provided(agentChat(caller, { messages: [...posted, { id: "message-2", role: "user", content: "look up logs" }], threadId: THREAD, runId: "run-replay" }))
       .pipe(Effect.flatMap(drain));
     const saved = yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD));
     const roles = saved.map((message) => message.role);
@@ -230,12 +231,12 @@ it.live("a message whose request ends before it streams leaves no run behind, so
   }), 15_000);
 
 /**
- * A Save an older sidebar paused on an approval card, as the chat library stored it: the thread holds the call with no
+ * A call an older sidebar paused on an approval card, as the chat library stored it: the thread holds the call with no
  * result, and the card's interrupt waits. Its tools fail if anything runs one.
  */
 const olderCard = (persistence: Effect.Success<ReturnType<typeof agentPersistence>>) => Effect.promise(async () => {
   const model = scriptedAgent();
-  model.setResponses([{ toolCalls: [{ name: "deploy", input: { skip_deploy: true } }] }]);
+  model.setResponses([{ toolCalls: [{ name: "docs", input: { query: "logs" } }] }]);
   const tools = AGENT_TOOLS.map((tool) => toolDefinition({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })
     .server(() => { throw new Error(`${tool.name} ran before its card was answered`); }));
   const card = defineChatMiddleware<unknown, readonly [], readonly [], typeof approvalInterrupt>({
@@ -243,14 +244,14 @@ const olderCard = (persistence: Effect.Success<ReturnType<typeof agentPersistenc
     onInterruptBoundary: (ctx) => {
       const call = ctx.messages.filter((message) => message.role === "assistant").at(-1)?.toolCalls?.[0];
       if (ctx.phase !== "beforeTools" || call === undefined) return undefined;
-      return { interrupts: [approvalInterrupt.interrupt({ key: call.id, reason: "approval_required", message: "Approve the save.", payload: { approvalId: "00000000-0000-4000-8000-00000000a6ff" } })] };
+      return { interrupts: [approvalInterrupt.interrupt({ key: call.id, reason: "approval_required", message: "Approve the call.", payload: { approvalId: "00000000-0000-4000-8000-00000000a6ff" } })] };
     },
   });
-  const stream = chat({ adapter: model, messages: [{ role: "user", content: "save" }], threadId: THREAD, runId: "run-older", tools, middleware: [withPersistence(persistence), card], interrupts: [approvalInterrupt] });
+  const stream = chat({ adapter: model, messages: [{ role: "user", content: "look up logs" }], threadId: THREAD, runId: "run-older", tools, middleware: [withPersistence(persistence), card], interrupts: [approvalInterrupt] });
   for await (const _chunk of stream) { /* drained */ }
 });
 
-// Catches a card from before the upgrade running its Save once a person cancels or approves it, now that no approval stands behind it.
+// Catches a card from before the upgrade running its call once a person cancels or approves it, now that no approval stands behind it.
 it.live.each(["cancelled", "resolved"] as const)("an older approval card, %s, ends its call without running it", (status) =>
   Effect.gen(function* () {
     const { persistence, resume } = yield* sidebar();
@@ -269,7 +270,7 @@ it.live("a turn that runs out of steps tells the member to say continue, and the
   Effect.gen(function* () {
     const { say, persistence } = yield* sidebar();
     const model = scriptedAgent();
-    model.setResponses(Array.from({ length: STEP_LIMIT + 5 }, () => ({ toolCalls: [{ name: "environment_show", input: {} }] })));
+    model.setResponses(Array.from({ length: STEP_LIMIT + 5 }, () => ({ toolCalls: [{ name: "docs", input: { query: "logs" } }] })));
     const stopped = yield* say("tidy up", {}, model);
     expect(model.state.callCount).toBe(STEP_LIMIT);
     expect(stopped.said).toBe(STEP_LIMIT_NOTE);
@@ -378,7 +379,7 @@ it.live("a turn's trace in PostHog nests each tool call under the model call tha
       identifyOrganization: () => Effect.void,
     };
     const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "environment_show", input: { environment: "secretname" } }] }, { text: "All quiet." }]);
+    model.setResponses([{ toolCalls: [{ name: "docs", input: { query: "secretname.md" } }] }, { text: "All quiet." }]);
     yield* say("look around", {}, model).pipe(Effect.provideService(PostHog, sink));
 
     const envelope = { userId: caller.userId, organizationId: ORGANIZATION };
@@ -397,7 +398,7 @@ it.live("a turn's trace in PostHog nests each tool call under the model call tha
       $ai_stream: true,
     };
     expect(captured).toEqual([
-      { ...envelope, event: "$ai_generation", properties: { ...generation, $ai_span_id: expect.any(String), $ai_tools_called: "environment_show", $ai_tool_call_count: 1 } },
+      { ...envelope, event: "$ai_generation", properties: { ...generation, $ai_span_id: expect.any(String), $ai_tools_called: "docs", $ai_tool_call_count: 1 } },
       {
         ...envelope,
         event: "$ai_span",
@@ -406,7 +407,7 @@ it.live("a turn's trace in PostHog nests each tool call under the model call tha
           $ai_session_id: THREAD,
           $ai_span_id: expect.any(String),
           $ai_parent_id: captured[0]?.properties?.["$ai_span_id"],
-          $ai_span_name: "environment_show",
+          $ai_span_name: "docs",
           $ai_latency: expect.any(Number),
           $ai_is_error: true,
         },
@@ -447,11 +448,11 @@ it.live("a refused tool call shows in PostHog as an error", () =>
       identifyOrganization: () => Effect.void,
     };
     const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "environment_show", input: {} }] }, { text: "No Store here." }]);
-    yield* say("list services", {}, model).pipe(Effect.provideService(PostHog, sink));
+    model.setResponses([{ toolCalls: [{ name: "docs", input: { query: "no-such-page.md" } }] }, { text: "No such page." }]);
+    yield* say("look up a page", {}, model).pipe(Effect.provideService(PostHog, sink));
 
     expect(captured.filter(({ event }) => event === "$ai_span").map(({ properties }) => [properties?.["$ai_span_name"], properties?.["$ai_is_error"]]))
-      .toEqual([["environment_show", true]]);
+      .toEqual([["docs", true]]);
     expect(captured.at(-1)).toMatchObject({ event: "$ai_trace", properties: { $ai_is_error: true } });
   }));
 

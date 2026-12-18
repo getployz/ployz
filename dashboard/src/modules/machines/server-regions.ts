@@ -1,4 +1,4 @@
-import type { NamedRegion } from "@ployz/sdk";
+import { type NamedRegion } from "#/modules/config-store/store-view-types";
 
 export const DEFAULT_REGION = "default";
 

@@ -331,4 +331,4 @@ client.volumeSwitch("one" as MachineTarget, { command: "set_volume_size", payloa
 client.volumeSwitch("one" as MachineTarget, { command: "set_volume_size", payload: { name: "data", maximum_bytes: "20GB" } });
 // @ts-expect-error hand_over is not a Volume switch command
 client.volumeSwitch("one" as MachineTarget, { command: "hand_over", payload: { name: "data" } });
-import("../index").then((sdk) => sdk.observeCopies([]) satisfies Promise<import("../generated/payloads").CopyObservation>);
+client.observeCopies() satisfies Promise<import("../generated/payloads").CopyObservation>;

@@ -1,4 +1,4 @@
-import type { EnvironmentRef } from "@ployz/sdk";
+import { type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 /** Names an Environment the same way however a ref spells it; the Store resolves omitted names to defaults. */
 export const environmentKey = (ref: Pick<EnvironmentRef, "project" | "environment">) => `${ref.project ?? ""}/${ref.environment ?? ""}`;

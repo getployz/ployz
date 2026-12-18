@@ -1,4 +1,4 @@
-import type { Apply, ConfigCommand, DiffView, DomainRow, EnvironmentRef, EnvironmentView, JsonValue, ProjectListing, ServiceListing, ServiceSettingChange, SettingDefault, SettingRow, SourceKind } from "@ployz/sdk";
+import type { JsonValue, ServiceSettingChange } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { asRecord } from "#/lib/json";
 import { DNS_LABEL_MAX } from "#/utils/dns-name";
@@ -6,6 +6,7 @@ import { randomName } from "#/utils/random-name";
 import { slugifySegment } from "#/utils/slug";
 import { SOURCE_FIELDS } from "./store-branches";
 import { replicaCount } from "./volume-sharing";
+import { type Apply, type ConfigCommand, type DiffView, type DomainRow, type EnvironmentRef, type EnvironmentView, type ProjectListing, type ServiceListing, type SettingDefault, type SettingRow, type SourceKind } from "#/modules/config-store/store-view-types";
 
 /** Where a new Service's image comes from. */
 export type NewServiceSource =

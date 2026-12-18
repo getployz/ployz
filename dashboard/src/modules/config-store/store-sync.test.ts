@@ -1,6 +1,7 @@
-import type { RowId, SyncRow } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { syncPicks, syncPlaces } from "./store-sync";
+import { type SyncRow } from "#/modules/config-store/store-view-types";
 
 // A row by its RowId, node and name in the node; no name brings the node whole.
 const row = (id: string, node: string, name: string | null, extra: Partial<SyncRow> = {}): SyncRow => ({

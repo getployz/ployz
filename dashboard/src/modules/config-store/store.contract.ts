@@ -1,6 +1,7 @@
-import type { ConfigCommand, ConfigQuery, ConfigView, ConfigWritten, EnvironmentRef as StoreEnvironmentRef, JsonValue, SealingTargetsQuery } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { Schema } from "effect";
 import type { StoreRefusal } from "#/lib/refusal";
+import { type ConfigCommand, type ConfigQuery, type ConfigView, type ConfigWritten, type EnvironmentRef as StoreEnvironmentRef, type SealingTargetsQuery } from "#/modules/config-store/store-view-types";
 
 /**
  * A Cloud command's refusal, in the shape Store tools refuse: the input `field` it names and the JSON Schema that fits

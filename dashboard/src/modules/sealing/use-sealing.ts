@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { ClientSealedValue, SecretValue } from "@ployz/sdk";
+import type { ClientSealedValue } from "@ployz/sdk";
 import { freshSealing, sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { SealError } from "#/modules/sealing/seal-error";
+import { type SecretValue } from "#/modules/config-store/store-view-types";
 
 /** A Sealed value to send: its plaintext, and the variable it goes to. */
 export type SealItem = {

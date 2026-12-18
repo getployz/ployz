@@ -2,7 +2,6 @@ import { memo, use } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { FolderIcon } from "lucide-react";
-import type { ConfigListing } from "@ployz/sdk";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
@@ -12,6 +11,7 @@ import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { useIsCanvasNodeSelected } from "../useCanvasInspectorSelection";
 import { usePendingNode } from "./usePendingNode";
 import { CanvasNodeLink, CanvasNodeStoreContext, useCanvasNodePending, type CanvasNodeStore } from "./canvas-node-store";
+import { type ConfigListing } from "#/modules/config-store/store-view-types";
 
 type StoreConfigCardProps = { config: ConfigListing; selected: boolean; className: string };
 

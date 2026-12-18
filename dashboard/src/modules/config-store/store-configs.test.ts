@@ -1,11 +1,12 @@
 import { Result, Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import type { ConfigItemView, ConfigListing, DiffView, EnvironmentView, RowId, ServiceListing } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import {
   changedAccess, configEdits, configFileSizeError, configReferenceValues, configTrays, draftAccess, executableToggle,
   fileAccessDraftSchema, fileAccessLabel, putConfigFileCommand, saveConfigCommand, utf8Bytes,
 } from "./store-configs";
+import { type ConfigItemView, type ConfigListing, type DiffView, type EnvironmentView, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 const environment = { project: "shop", environment: "production" };
 
@@ -172,7 +173,7 @@ describe("Preview values", () => {
 it("keeps detached mounts separate from a replacement Config with the same name", async () => {
   const { detachedConfigMounts } = await import("./store-configs");
   const { asTestDouble } = await import("#/lib/test-double");
-  const diff = asTestDouble<import("@ployz/sdk").DiffView>()({ changes: [{ type: "service", id: "web-id", name: "web", settings: [
+  const diff = asTestDouble<import("#/modules/config-store/store-view-types").DiffView>()({ changes: [{ type: "service", id: "web-id", name: "web", settings: [
     { path: "web.configs.@old-id", configName: "app", before: "/etc/old", after: null },
     { path: "web.configs.@new-id", configName: "app", before: null, after: "/etc/new" },
   ] }] });

@@ -1,9 +1,9 @@
 import "@tanstack/react-start/server-only";
-import type { Act, CloudQuery, ServersAnswer } from "@ployz/sdk";
+import type { CloudQuery, ServersAnswer } from "@ployz/sdk";
 import { Clock, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
-import { githubBranches, githubCommits, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
+import { githubBranches, githubCommits, githubConnection } from "#/modules/github/github-cli.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { countOrganizationMachines } from "#/modules/runtime/connections.server";
@@ -20,7 +20,7 @@ import { rpcErrorCode, sdkFailureMessage } from "#/modules/runtime/ployz.server"
 import { Conflict, NotFound, Validation } from "#/server/public-error";
 import { unixSeconds } from "#/lib/time-range";
 
-export type CloudCall = { readonly ask: CloudQuery } | { readonly act: Act };
+export type CloudCall = { readonly ask: CloudQuery };
 
 const answer = <A>(value: A): StoreResult<A> => ({ ok: true, value });
 
@@ -124,14 +124,6 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       return yield* githubBranches(caller, query.repository).pipe(Effect.map(answer));
     case "github_commits":
       return yield* githubCommits(caller, query.repository, query.branch).pipe(Effect.map(answer));
-    case "github_tree": {
-      const { query: _, ...tree } = query;
-      return yield* Effect.flatMap(GithubRepositories, (github) => github.tree(caller, tree)).pipe(Effect.map(answer));
-    }
-    case "github_file": {
-      const { query: _, ...file } = query;
-      return yield* Effect.flatMap(GithubRepositories, (github) => github.file(caller, file)).pipe(Effect.map(answer));
-    }
     case "servers": {
       // An Organization with no Servers yet lists none, as any empty list does; the agent's tool says how to add one.
       const lacking = refusedFor(caller, "servers:read", "store");
@@ -148,11 +140,6 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
     case "metrics":
       return yield* metricsRead(caller, query);
     case "events":
-    case "copies":
-    case "snapshots":
-    case "backups":
-    case "operations":
-    case "deploy_decision":
       return refused("unavailable", NOT_IN_CLOUD);
     case "logs":
       if (caller.support !== null && !caller.support.logs) {
@@ -174,10 +161,8 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
   }
 });
 
-const act = (_caller: Caller, _act: Act) => Effect.succeed(refused("unavailable", NOT_IN_CLOUD));
-
-export type CloudServices = Effect.Services<ReturnType<typeof act>> | Effect.Services<ReturnType<typeof ask>>;
-type CloudError = Effect.Error<ReturnType<typeof act>> | Effect.Error<ReturnType<typeof ask>>;
+export type CloudServices = Effect.Services<ReturnType<typeof ask>>;
+type CloudError = Effect.Error<ReturnType<typeof ask>>;
 
 const refusalOf = (error: CloudError) => {
   if (error instanceof StoreRefused) return refused(error.code, error.message, error.details);
@@ -189,9 +174,9 @@ const refusalOf = (error: CloudError) => {
 
 export const callCloud = (caller: Caller, call: CloudCall) =>
   Effect.gen(function* (): Effect.fn.Return<StoreResult<unknown>, CloudError, CloudServices> {
-    return "act" in call ? yield* act(caller, call.act) : yield* ask(caller, call.ask);
+    return yield* ask(caller, call.ask);
   }).pipe(
     Effect.catch((error) => Effect.succeed(refusalOf(error))),
-    Effect.withSpan("CallCloud", { attributes: { call: "act" in call ? call.act.action.action : call.ask.query } }),
+    Effect.withSpan("CallCloud", { attributes: { call: call.ask.query } }),
   );
 

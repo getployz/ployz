@@ -3,7 +3,7 @@ import { shortSha } from "#/lib/short-sha";
 import { useQuery } from "@tanstack/react-query";
 import { Command as CommandPrimitive } from "cmdk";
 import { GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
-import type { EnvironmentRef, ServiceSettingChange } from "@ployz/sdk";
+import type { ServiceSettingChange } from "@ployz/sdk";
 import { GitBranchSelectorDialog } from "#/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector";
 import { Button } from "#/components/ui/button";
 import { SettingsRow } from "#/components/settings/settings-section";
@@ -25,6 +25,7 @@ import { SourcePickerInput, SourcePickerLayout } from "#/routes/_protected/cloud
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
+import { type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 /**
  * A repository's GitHub ids, which branch and file pickers need: the Project's PR plans list every repository its

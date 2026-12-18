@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import type { ConfigView, SettingDefault } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import { serviceSettingRows } from "./store-services";
 import { busyIn, marksOf, showPending } from "./store-pending";
+import { type ConfigView, type SettingDefault } from "#/modules/config-store/store-view-types";
 
 const environment = { project: "shop", environment: "production" };
 
