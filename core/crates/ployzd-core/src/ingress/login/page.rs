@@ -16,6 +16,7 @@ pub(super) enum Page<'a> {
         to: &'a str,
     },
     BadRequest,
+    CrossSite,
 }
 
 struct Shown {
@@ -67,6 +68,14 @@ impl Page<'_> {
                 code: "BAD_REQUEST",
                 title: "This link isn't valid",
                 lede: "Check the address and try again.".to_owned(),
+                action: None,
+                own: "",
+            },
+            Self::CrossSite => Shown {
+                status: StatusCode::FORBIDDEN,
+                code: "CROSS_SITE",
+                title: "This request came from another site",
+                lede: format!("{host} only accepts changes sent from its own pages."),
                 action: None,
                 own: "",
             },

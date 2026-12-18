@@ -36,6 +36,7 @@ pub(crate) const CHECK_PATH: &str = "/check";
 pub(crate) const HOST_HEADER: &str = "Ployz-Login-Host";
 pub(crate) const LOGIN_HEADER: &str = "Ployz-Login";
 pub(crate) const URI_HEADER: &str = "Ployz-Login-Uri";
+pub(crate) const METHOD_HEADER: &str = "Ployz-Login-Method";
 pub(crate) const REQUEST_HEADER: &str = "Ployz-Request-Id";
 pub(crate) const USER_HEADER: &str = "Ployz-User";
 pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "Ployz-Cookie";
@@ -168,6 +169,9 @@ async fn check<A: Authority>(State(gate): State<Arc<Gate<A>>>, headers: HeaderMa
     if !gated {
         return passed(None, &cookies.rest);
     }
+    if !from_this_site(&headers, &site.host) {
+        return site.show(Page::CrossSite);
+    }
     let to = same_site_path(uri).unwrap_or("/");
     match gate.visitor(&site, &cookies.passes) {
         Visitor::Member(user) => passed(user.as_ref(), &cookies.rest),
@@ -188,6 +192,20 @@ fn names_user_another_way(headers: &HeaderMap, login: &IngressLogin) -> bool {
         let name = name.as_str().replace('_', "-");
         name == user || custom.as_ref() == Some(&name)
     })
+}
+
+fn from_this_site(headers: &HeaderMap, host: &IngressHost) -> bool {
+    let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    if text(METHOD_HEADER).is_some_and(|method| matches!(method, "GET" | "HEAD" | "OPTIONS"))
+        && !headers.contains_key(header::UPGRADE)
+    {
+        return true;
+    }
+    match (text("sec-fetch-site"), text(header::ORIGIN.as_str())) {
+        (Some(fetched_from), _) => fetched_from == "same-origin",
+        (None, Some(origin)) => origin == format!("https://{}", host.as_str()),
+        (None, None) => true,
+    }
 }
 
 fn passed(user: Option<&PasskeyAccount>, cookies: &str) -> Response {

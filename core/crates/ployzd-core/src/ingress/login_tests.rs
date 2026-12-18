@@ -18,7 +18,7 @@ use tower::ServiceExt as _;
 
 use super::{
     APP_COOKIES_WITHOUT_LOGIN_HEADER, Authority, CLOCK_SKEW_MILLIS, CookieMac, Gate, HOST_HEADER,
-    LOGIN_HEADER, REQUEST_HEADER, Refused, SignInRefused, URI_HEADER, USER_HEADER,
+    LOGIN_HEADER, METHOD_HEADER, REQUEST_HEADER, Refused, SignInRefused, URI_HEADER, USER_HEADER,
     cookie::{NAME, Pass, SignedIn},
     router,
 };
@@ -418,4 +418,104 @@ async fn the_check_refuses_ambiguous_paths_and_forged_users_even_on_open_paths()
         ),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn a_change_reaches_a_signed_in_app_only_from_its_own_pages() {
+    let all = login(&["/hooks/*"], None);
+    let gate = router(server(trusting(true, true)));
+    let pass = pass_of(&send(&gate, callback(&by_passkey(HOST, 1), "/", &all)).await);
+    let mine = format!("https://{HOST}");
+    for (method, target, fetched_from, origin, passes) in [
+        (
+            "POST",
+            "/api",
+            Some("same-origin"),
+            Some(mine.as_str()),
+            true,
+        ),
+        ("DELETE", "/api", Some("same-origin"), None, true),
+        ("POST", "/api", None, Some(mine.as_str()), true),
+        ("PUT", "/api", None, None, true),
+        (
+            "GET",
+            "/api",
+            Some("same-site"),
+            Some("https://other.acme.com"),
+            true,
+        ),
+        ("HEAD", "/api", Some("cross-site"), None, true),
+        (
+            "OPTIONS",
+            "/api",
+            Some("same-site"),
+            Some("https://other.acme.com"),
+            true,
+        ),
+        (
+            "POST",
+            "/hooks/github",
+            Some("cross-site"),
+            Some("https://evil.example"),
+            true,
+        ),
+        (
+            "POST",
+            "/api",
+            Some("same-site"),
+            Some("https://other.acme.com"),
+            false,
+        ),
+        (
+            "POST",
+            "/api",
+            Some("same-site"),
+            Some(mine.as_str()),
+            false,
+        ),
+        ("POST", "/api", Some("cross-site"), None, false),
+        ("PATCH", "/api", Some("none"), None, false),
+        ("POST", "/api", None, Some("https://other.acme.com"), false),
+        ("POST", "/api", None, Some("http://grafana.acme.com"), false),
+        ("POST", "/api", None, Some("null"), false),
+        ("get", "/api", Some("same-site"), None, false),
+        (
+            "GET",
+            "/ws",
+            Some("same-site"),
+            Some("https://other.acme.com"),
+            false,
+        ),
+        ("GET", "/ws", None, Some("https://other.acme.com"), false),
+        ("GET", "/ws", Some("same-origin"), Some(mine.as_str()), true),
+    ] {
+        let mut request = check(target, &all)
+            .header(METHOD_HEADER, method)
+            .header(header::ACCEPT, "application/json")
+            .header(header::COOKIE, format!("{NAME}={pass}"));
+        if let Some(fetched_from) = fetched_from {
+            request = request.header("sec-fetch-site", fetched_from);
+        }
+        if let Some(origin) = origin {
+            request = request.header(header::ORIGIN, origin);
+        }
+        if target == "/ws" {
+            request = request.header(header::UPGRADE, "websocket");
+        }
+        let response = send(&gate, request.body(Body::empty()).unwrap()).await;
+        let case = format!("{method} {target} {fetched_from:?} {origin:?}");
+        if passes {
+            assert_eq!(response.status(), StatusCode::OK, "{case}");
+        } else {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{case}");
+            assert_eq!(header_of(&response, USER_HEADER), None, "{case}");
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                body.pointer("/error/code"),
+                Some(&serde_json::json!("CROSS_SITE")),
+                "{case}"
+            );
+        }
+    }
 }
