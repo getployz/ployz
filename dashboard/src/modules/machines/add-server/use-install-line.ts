@@ -6,10 +6,6 @@ import { refusalFor } from "#/modules/organization/permissions";
 
 export const ADD_SERVERS_REFUSED = refusalFor("servers:add", "add servers");
 
-/**
- * Mints a code for `servers` Servers each time the card asks; the newest call's answer is the one shown. `resume` shows
- * the code a Server is still running instead, when there is one.
- */
 export function useMintInstallCode(organizationSlug: string) {
   return useMutation({
     mutationFn: ({ servers, resume }: { readonly servers: number; readonly resume: boolean }) =>

@@ -393,9 +393,7 @@ export const machineEnrollmentToken = pgTable(
     /** Minted with Cloudflare Tunnel chosen: a Server that founds with it starts the Cluster with ports 80 and 443 closed. */
     ingressClosed: boolean("ingress_closed").default(false).notNull(),
     installCodeId: uuid("install_code_id").references(() => machineInstallCode.id, { onDelete: "cascade" }),
-    /** When the install line last started a run with this token. */
     setupStartedAt: timestamp("setup_started_at", { mode: "date", withTimezone: true }),
-    /** The latest run's failure; a later run, a success or a join puts it behind. */
     setupFailure: jsonb("setup_failure").$type<SetupFailure>(),
     createdAt,
     updatedAt,
@@ -417,8 +415,7 @@ export const machineEnrollmentToken = pgTable(
 
 /**
  * The code an Install Line's `join` carries: a short token, then the fingerprint of the `pk1_` key the Server trusts. A
- * Server trades it for its own enrollment token, up to `servers` times until it expires. Its hash finds it, and the
- * encrypted copy lets a reopened card show the same line while a Server is still running it.
+ * Server trades it for its own enrollment token, up to `servers` times until it expires.
  */
 export const machineInstallCode = pgTable(
   "machine_install_code",

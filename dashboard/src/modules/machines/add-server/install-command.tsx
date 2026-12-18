@@ -136,7 +136,7 @@ function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onClou
       </div>
       {options}
       <Separator />
-      <Timeline organizationSlug={organizationSlug} progress={progress} founding={founding} replaceDocker={cloudInit ? fixed.cloudInit : fixed.shell} />
+      <Timeline organizationSlug={organizationSlug} progress={progress} founding={founding} replaceDockerLine={cloudInit ? fixed.cloudInit : fixed.shell} />
       {founding && code.ingressClosed ? <p className="text-sm text-muted-foreground">Keep this tab open until your server joins.</p> : null}
     </div>
   );
@@ -216,12 +216,11 @@ const PENDING_JOIN_POLL_MS = 5_000;
 
 const STALL_MS = 3 * 60_000;
 
-function Timeline({ organizationSlug, progress, founding, replaceDocker }: {
+function Timeline({ organizationSlug, progress, founding, replaceDockerLine }: {
   organizationSlug: string;
   progress: InstallCodeProgress | undefined;
   founding: boolean;
-  /** The line again with `--replace-docker`, for a failure that names it as the fix. */
-  replaceDocker: string;
+  replaceDockerLine: string;
 }) {
   const all = progress?.servers ?? [];
   const claimed = all.filter((candidate) => !candidate.joined && candidate.machineId !== null);
@@ -232,7 +231,8 @@ function Timeline({ organizationSlug, progress, founding, replaceDocker }: {
   const at = failure === null ? installStep(server) : failure.step === "install" ? "installing" : "cluster";
   const current = at === null ? 0 : STEPS.findIndex(({ step }) => step === at);
   const joined = all.filter((candidate) => candidate.joined).length;
-  const stalled = useStalled(failure !== null || waiting !== null || at === "online" ? null : at ?? "waiting");
+  const awaitingServer = failure === null && waiting === null && at !== "online";
+  const stalled = useStalled(awaitingServer, at);
   return (
     <div className="flex flex-col gap-2">
       {all.length > 1 ? <p className="text-sm text-muted-foreground">{joined} of {all.length} joined</p> : null}
@@ -243,7 +243,7 @@ function Timeline({ organizationSlug, progress, founding, replaceDocker }: {
           if (step === "cluster" && active && waiting !== null) return <ApproveStep key={waiting.join.machine.id} organizationSlug={organizationSlug} pending={waiting} />;
           const shown = step === "cluster" && !founding ? "Joining your cluster" : active && idle !== undefined ? idle : label;
           if (active && failure !== null) {
-            return <FailedStep key={`${step}-${failure.at}`} label={shown} failure={failure} replaceDocker={failure.fix === REPLACE_DOCKER ? replaceDocker : null} />;
+            return <FailedStep key={`${step}-${failure.at}`} label={shown} failure={failure} replaceDocker={failure.fix === REPLACE_DOCKER ? replaceDockerLine : null} />;
           }
           return (
             <li key={step} className="flex items-center gap-3 py-1 text-sm">
@@ -265,15 +265,14 @@ function Timeline({ organizationSlug, progress, founding, replaceDocker }: {
   );
 }
 
-/** Whether `step` has stood still for a while; null for a step that isn't waiting on the server. */
-function useStalled(step: string | null) {
+function useStalled(awaitingServer: boolean, step: InstallStep | null) {
   const [stalled, setStalled] = useState(false);
   useEffect(() => {
     setStalled(false);
-    if (step === null) return;
+    if (!awaitingServer) return;
     const timer = setTimeout(() => setStalled(true), STALL_MS);
     return () => clearTimeout(timer);
-  }, [step]);
+  }, [awaitingServer, step]);
   return stalled;
 }
 

@@ -107,7 +107,7 @@ it("shows each server's latest failure until it joins", async () => {
   const [issued] = await issue(2);
   await trade(CODE);
   await trade(CODE);
-  const failure = { at: "2026-12-18T01:00:00.000Z", step: "install" as const, error: "Docker 26.1.5 is too old", blockers: [], fix: "replace_docker" };
+  const failure = { at: "2026-12-18T01:00:00.000Z", step: "install" as const, error: "Docker 26.1.5 is too old", blockers: [], fix: "replace_docker" as const };
   const [first, second] = await harness.db.select({ id: machineEnrollmentToken.id }).from(machineEnrollmentToken).orderBy(machineEnrollmentToken.createdAt);
   await harness.db.update(machineEnrollmentToken).set({ setupFailure: failure }).where(eq(machineEnrollmentToken.id, first?.id ?? ""));
   await harness.db.update(machineEnrollmentToken).set({ setupFailure: failure, joinedMachineId: "b".repeat(32) as never }).where(eq(machineEnrollmentToken.id, second?.id ?? ""));

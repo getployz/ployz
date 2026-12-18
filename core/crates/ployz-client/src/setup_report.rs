@@ -219,8 +219,6 @@ impl SetupReport {
     }
 }
 
-/// POST that a run of the install line began with `token`, once, and ignore how that goes,
-/// so Cloud stops showing the failure of the run before it.
 pub async fn send_started(url: &str, token: &CloudEnrollToken) {
     if do_not_track() {
         return;

@@ -755,17 +755,15 @@ async fn wait_joined(
     }
 }
 
-/// How the Server's latest run failed, and what to run on it next, while the wait goes on.
 fn failed_run(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
     format!(
         "The Server's {} step failed: {}\n{} Still waiting...",
-        failure.step,
+        failure.step.as_str(),
         failure.error,
         run_again(failure)
     )
 }
 
-/// What to run on a Server whose run of the install command failed.
 pub(super) fn run_again(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
     match failure.fix_flag() {
         Some(flag) => {

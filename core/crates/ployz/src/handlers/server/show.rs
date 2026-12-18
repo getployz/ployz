@@ -69,7 +69,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                 Some(failure) => ui::warn(format!(
                     "{} failed at its {} step: {}\n{}",
                     adding.name.as_deref().unwrap_or("A Server being added"),
-                    failure.step,
+                    failure.step.as_str(),
                     failure.error,
                     super::enroll::run_again(failure)
                 )),
@@ -138,8 +138,6 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
     })
 }
 
-/// The Servers Cloud sees still being added, when this listing reaches the Cluster through
-/// Cloud. A Cloud too old to say, or one that can't be reached, lists none.
 async fn servers_being_added(leaf: &ArgMatches, context: Option<&str>) -> Vec<AddingServer> {
     #[derive(serde::Deserialize)]
     struct Answer {

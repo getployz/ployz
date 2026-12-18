@@ -256,8 +256,6 @@ async fn access(matches: &ArgMatches, context: Option<&str>) -> Result<Access, E
     }
 }
 
-/// The Cloud sign-in a command reaches the Cluster through; `None` when it names a Cluster to
-/// dial, is signed out, or its sign-in is broken.
 pub(super) async fn cloud_sign_in(
     matches: &ArgMatches,
     context: Option<&str>,

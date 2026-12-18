@@ -32,13 +32,11 @@ pub struct ServersAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub new_environment_region: Option<Region>,
-    /// Servers still being added, newest first. Absent from an older answerer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub adding: Option<Vec<AddingServer>>,
 }
 
-/// A Server running the install line that hasn't joined yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct AddingServer {
     /// Its enrollment, for `ployz server add --wait`.
@@ -59,18 +57,45 @@ pub enum AddingStep {
     Unrecognized,
 }
 
-/// How the latest run of the install line failed on a Server, as it reported.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct SetupFailure {
     pub at: Timestamp,
-    /// `install`, `enroll`, `storage` or `join`.
-    pub step: String,
+    pub step: SetupStep,
     pub error: String,
-    /// Every problem a preflight found, by its code.
     pub blockers: Vec<SetupBlocker>,
-    /// `replace_docker`: rerunning the same command with `--replace-docker` fixes every
-    /// blocker.
-    pub fix: Option<String>,
+    pub fix: Option<SetupFix>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStep {
+    Install,
+    Enroll,
+    Storage,
+    Join,
+    #[serde(other)]
+    Unrecognized,
+}
+
+impl SetupStep {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::Enroll => "enroll",
+            Self::Storage => "storage",
+            Self::Join => "join",
+            Self::Unrecognized => "setup",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupFix {
+    ReplaceDocker,
+    #[serde(other)]
+    Unrecognized,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -80,10 +105,12 @@ pub struct SetupBlocker {
 }
 
 impl SetupFailure {
-    /// The flag a rerun adds to fix every blocker, when the Server named one this CLI knows.
     #[must_use]
-    pub fn fix_flag(&self) -> Option<&'static str> {
-        (self.fix.as_deref() == Some("replace_docker")).then_some("--replace-docker")
+    pub const fn fix_flag(&self) -> Option<&'static str> {
+        match self.fix {
+            Some(SetupFix::ReplaceDocker) => Some("--replace-docker"),
+            Some(SetupFix::Unrecognized) | None => None,
+        }
     }
 }
 

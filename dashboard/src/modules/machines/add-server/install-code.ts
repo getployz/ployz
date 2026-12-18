@@ -9,7 +9,6 @@ export const INSTALL_CODE_SERVERS_MAX = 100;
 export const MintInstallCodeInput = Schema.Struct({
   organizationSlug: StrictOrganizationSlug,
   servers: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: INSTALL_CODE_SERVERS_MAX })),
-  /** Show the person's code a Server is still running, or one they copied that has room, instead of a new one. */
   resume: Schema.optionalKey(Schema.Boolean),
 });
 export type MintInstallCodeInput = typeof MintInstallCodeInput.Type;
@@ -35,7 +34,6 @@ export type InstallCodeServer = {
   readonly joined: boolean;
   readonly name: string | null;
   readonly machineId: string | null;
-  /** The latest run's failure while it hasn't joined. */
   readonly failure: SetupFailure | null;
 };
 
@@ -48,7 +46,6 @@ export type InstallCodeLines = { readonly shell: string; readonly cloudInit: str
 
 export type InstallLineOptions = {
   readonly hostDefaults?: boolean;
-  /** Replace a distro Docker that's too old, with the person's consent. */
   readonly replaceDocker?: boolean;
 };
 

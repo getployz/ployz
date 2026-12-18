@@ -49,15 +49,10 @@ const failureKey = (organizationId: string) => `install-code-failure:${organizat
 
 const live = () => and(isNull(machineInstallCode.revokedAt), gt(machineInstallCode.expiresAt, checkedNow()));
 
-/** A Server traded the code and hasn't joined yet, while its token lasts. */
 const serverInFlight = () => sql<boolean>`exists (select 1 from ${machineEnrollmentToken}
   where ${machineEnrollmentToken.installCodeId} = ${machineInstallCode.id}
   and ${machineEnrollmentToken.joinedMachineId} is null and ${machineEnrollmentToken.expiresAt} > ${checkedNow()})`;
 
-/**
- * The person's newest live code that a Server is still running, or that they copied and still has room, so a reopened
- * card keeps showing its line and how its Server is doing instead of leaving it behind.
- */
 export const resumableInstallCode = Effect.fn("InstallCode.resumable")(function* (organizationId: string, userId: string, ingressClosed: boolean) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({

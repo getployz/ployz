@@ -264,8 +264,6 @@ impl Tool for ServerShow {
 
 const USAGE_MINUTES: u32 = 5;
 
-/// A Server still being added, with how its latest run failed and the command that fixes it,
-/// for the person to run.
 fn adding_server(adding: &AddingServer) -> Value {
     json!({
         "enrollment": adding.enrollment,

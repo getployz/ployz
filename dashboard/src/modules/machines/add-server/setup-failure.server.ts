@@ -11,7 +11,6 @@ import { type SetupFailure, setupFailure } from "./setup-failure";
 
 const ADDS_SHOWN = 20;
 
-/** A failed report replaces the token's last failure; a successful one clears it. */
 export const keepSetupOutcome = Effect.fn("SetupFailure.keep")(function* (tokenId: string, report: SetupReport, at: Date) {
   const { drizzle } = yield* Database;
   yield* drizzle.update(machineEnrollmentToken)
@@ -19,7 +18,6 @@ export const keepSetupOutcome = Effect.fn("SetupFailure.keep")(function* (tokenI
     .where(eq(machineEnrollmentToken.id, tokenId));
 });
 
-/** A run of the install line began with `token`, so the failure of the run before it no longer stands. */
 export const recordSetupStarted = Effect.fn("SetupFailure.started")(function* (token: string) {
   const { drizzle } = yield* Database;
   const started = yield* drizzle.update(machineEnrollmentToken)
@@ -35,15 +33,10 @@ export const recordSetupStarted = Effect.fn("SetupFailure.started")(function* (t
 
 const unixSeconds = (at: Date | string) => Math.floor(new Date(at).getTime() / 1000);
 
-/** A failure as the CLI and agents read it, its time in Unix seconds. */
 export function setupFailureWire(failure: SetupFailure) {
   return { at: unixSeconds(failure.at), step: failure.step, error: failure.error, blockers: failure.blockers, fix: failure.fix };
 }
 
-/**
- * The Organization's Servers a live token shows are being added: a Server traded an install code for it, claimed it,
- * or started or failed a run with it. Newest first.
- */
 export const readServersBeingAdded = Effect.fn("SetupFailure.adding")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select({

@@ -274,7 +274,6 @@ export const setupReportSchema = Schema.Union([
 
 export type SetupReport = typeof setupReportSchema.Type;
 
-/** A run of the install line began, so the failure an earlier run reported is behind it. */
 export const setupStartedSchema = Schema.Struct({ outcome: Schema.Literal("started") });
 
 /** The Cloud Enroll Token a setup report is for: who made it, and whether it joined or expired. */
