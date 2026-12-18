@@ -69,7 +69,7 @@ struct CommitSha(String);
 impl CommitSha {
     /// The first seven digits, for a person to read.
     fn short(&self) -> &str {
-        self.0.get(..7).unwrap_or(&self.0)
+        crate::ui::short_commit(&self.0)
     }
 }
 
