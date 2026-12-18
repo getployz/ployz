@@ -48,6 +48,7 @@ pub enum ReleaseDownloadError {
 pub struct MirrorsUnreachable {
     asset: String,
     tried: Vec<String>,
+    fallback_tried: bool,
     attempts: u32,
     #[source]
     source: reqwest::Error,
@@ -57,7 +58,7 @@ impl MirrorsUnreachable {
     /// What a person reads first: which mirrors failed, and that a rerun resumes.
     #[must_use]
     pub fn headline(&self) -> &'static str {
-        if self.tried.len() > 1 {
+        if self.fallback_tried {
             "Couldn't reach GitHub or ployz.sh. Run the command again (it resumes)"
         } else {
             "Couldn't reach GitHub. Run the command again (it resumes)"
@@ -262,7 +263,9 @@ impl ReleaseDownloads {
         let mut mirror = self.last_answered.load(Ordering::Relaxed);
         let mut attempt = 1;
         let mut tried: Vec<String> = Vec::new();
+        let mut fallback_tried = false;
         loop {
+            fallback_tried |= mirror == 1;
             let host_tried = host(self.mirror(mirror)).to_owned();
             if !tried.contains(&host_tried) {
                 tried.push(host_tried);
@@ -284,6 +287,7 @@ impl ReleaseDownloads {
                 return Err(ReleaseDownloadError::Unreachable(MirrorsUnreachable {
                     asset: asset.to_owned(),
                     tried,
+                    fallback_tried,
                     attempts: attempt,
                     source,
                 }));

@@ -46,8 +46,9 @@ Use an amd64 (x86_64) or arm64 (aarch64) server running a Linux distribution wit
 
 ## The server couldn't reach GitHub
 
-You'll see `Couldn't reach GitHub or ployz.sh. Run the command again (it resumes)`. Ployz retries
-each download and switches to ployz.sh when GitHub is slow, so neither answered from the server.
+You'll see `Couldn't reach GitHub. Run the command again (it resumes)`, or the same with
+`GitHub or ployz.sh`. Ployz retries each download and switches to ployz.sh when GitHub is slow or
+unreachable, so the download didn't get through from the server.
 
 Run the same command again. It picks up the download where it stopped, and a server that already
 has this release skips it. If it keeps failing, check the server's outbound access with
