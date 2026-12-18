@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::certificates::peer::Offer;
 
-/// SHA-256 of a leaf certificate's DER.
 pub(crate) type Digest = [u8; 32];
 
 /// The material a hostname must be served with in the current round.
@@ -30,9 +29,6 @@ pub(crate) struct Target {
     pub(crate) manual: Option<Digest>,
 }
 
-/// The exact name's own manual setting wins. Otherwise a manual wildcard one label up
-/// covers it, as published material did in 0.4 and earlier. Otherwise ACME orders the exact name at the
-/// exact name's revision, so a clear starts a new round that no older offer satisfies.
 pub(crate) fn target<E>(
     host: &IngressHost,
     mut round: impl FnMut(&CertificateHost) -> Result<Policy, E>,
@@ -67,7 +63,6 @@ pub(crate) fn target<E>(
 }
 
 impl Target {
-    /// The round the material must belong to.
     pub(crate) fn policy(&self) -> Policy {
         Policy {
             revision: self.generation,
@@ -130,7 +125,6 @@ impl Kept {
     }
 }
 
-/// The pair to serve for `target` now: the one valid longest.
 pub(crate) fn best<'k, T>(
     held: impl IntoIterator<Item = (&'k Kept, T)>,
     target: &Target,
@@ -142,8 +136,6 @@ pub(crate) fn best<'k, T>(
         .max_by_key(|(kept, _)| kept.not_after)
 }
 
-/// Whether to pull rather than keep what is held: nothing usable is held, or ACME material
-/// is past its renewal point and a holder offers a later one.
 pub(crate) fn wants_pull(
     held: Option<&Kept>,
     target: &Target,
@@ -156,8 +148,6 @@ pub(crate) fn wants_pull(
             .is_none_or(|due| due <= now)
 }
 
-/// The first holder in rank order whose live offer is this exact round, later than what is
-/// held, and not refused before. An offer only says where to ask: the bytes are checked again.
 pub(crate) fn pull<'o>(
     target: &Target,
     held: Option<&Kept>,
@@ -184,7 +174,6 @@ pub(crate) fn pull<'o>(
     })
 }
 
-/// The offer for a pair this Machine serves and Caddy confirmed serving.
 pub(crate) fn offer(kept: &Kept, target: &Target) -> Offer {
     Offer {
         generation: target.generation,

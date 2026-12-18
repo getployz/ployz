@@ -66,7 +66,6 @@ impl Index {
             .map(String::as_str)
     }
 
-    /// Drop every pair `keep` refuses. Whether anything was dropped.
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&CertificateHost, &Kept) -> bool) -> bool {
         let before = self.clone();
         for (name, pairs) in &mut self.names {

@@ -31,23 +31,18 @@ pub(crate) use install::{Installed, Installs};
 
 /// Bound on a PEM chain: a leaf and a few intermediates fit many times over.
 const MAX_CHAIN_BYTES: usize = 64 * 1024;
-/// Bound on the certificates in a chain.
 const MAX_CHAIN_CERTIFICATES: usize = 8;
 /// Bound on a PEM private key: a 8192-bit RSA key is under 7 KiB.
 const MAX_KEY_BYTES: usize = 16 * 1024;
-/// Bound on a transfer, which holds one chain and one key.
 const MAX_TRANSFER_BYTES: usize = MAX_CHAIN_BYTES + MAX_KEY_BYTES + 4 * 1024;
 /// A name under the wildcard parent, used only to check the chain of a `*.x` certificate.
 /// The `*.x` name itself is checked against the leaf directly.
 const WILDCARD_PROBE_LABEL: &str = "ployz-wildcard-probe";
 
-/// Where a certificate came from, which decides the roots it must reach.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Source {
-    /// Issued by the ACME directory this cluster orders from.
     Acme,
-    /// Provided by the operator.
     Manual,
 }
 
@@ -73,14 +68,12 @@ impl fmt::Debug for Fingerprint {
     }
 }
 
-/// The roots a chain must reach.
 #[derive(Clone)]
 pub(crate) struct Trust {
     roots: Arc<RootCertStore>,
 }
 
 impl Trust {
-    /// The public Web PKI roots, which Let's Encrypt and other public CAs chain to.
     #[must_use]
     pub(crate) fn public() -> Self {
         Self {
@@ -90,10 +83,6 @@ impl Trust {
         }
     }
 
-    /// These roots and the ones in `pem`, such as the roots an operator's own certificates use.
-    ///
-    /// # Errors
-    /// [`MaterialError::InvalidRoots`] unless `pem` holds one or more parseable root certificates.
     pub(crate) fn with_roots_pem(self, pem: &[u8]) -> Result<Self, MaterialError> {
         let added = certificates(pem, MAX_CHAIN_BYTES).map_err(|_| MaterialError::InvalidRoots)?;
         let mut roots = Arc::unwrap_or_clone(self.roots);
@@ -118,7 +107,6 @@ impl fmt::Debug for Trust {
     }
 }
 
-/// What a caller requires of material before it holds it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Expect<'a> {
     pub(crate) host: &'a CertificateHost,
@@ -153,7 +141,6 @@ pub(crate) enum MaterialError {
     InvalidRoots,
 }
 
-/// A validated chain and key for one host.
 pub(crate) struct Material {
     host: CertificateHost,
     source: Source,
@@ -167,10 +154,6 @@ pub(crate) struct Material {
 }
 
 impl Material {
-    /// Check `chain_pem` and `key_pem` together against `expect` and `trust` at `now`.
-    ///
-    /// # Errors
-    /// The first check the material fails. The error never holds the material.
     pub(crate) fn validate(
         chain_pem: &[u8],
         key_pem: &[u8],
@@ -243,8 +226,7 @@ impl Material {
             chain: &self.chain_pem,
             key: &self.key_pem,
         };
-        // Serializing borrowed strings into a Vec cannot fail.
-        Zeroizing::new(serde_json::to_vec(&transfer).unwrap_or_default())
+        Zeroizing::new(serde_json::to_vec(&transfer).expect("serializing borrowed strings"))
     }
 
     /// Material a peer sent with [`Material::to_transfer`], checked as fresh input. The
@@ -356,7 +338,6 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// Every block in `pem` as a certificate. Any other block, or none, refuses the whole input.
 fn certificates(pem: &[u8], limit: usize) -> Result<Vec<CertificateDer<'static>>, MaterialError> {
     if pem.len() > limit {
         return Err(MaterialError::TooLarge);
@@ -380,7 +361,6 @@ fn certificates(pem: &[u8], limit: usize) -> Result<Vec<CertificateDer<'static>>
         .collect()
 }
 
-/// The one private key in `pem`, with the PEM label it came under.
 fn private_key(pem: &[u8]) -> Result<(PrivateKeyDer<'static>, &'static str), MaterialError> {
     if pem.len() > MAX_KEY_BYTES {
         return Err(MaterialError::TooLarge);
@@ -406,7 +386,6 @@ fn private_key(pem: &[u8]) -> Result<(PrivateKeyDer<'static>, &'static str), Mat
     }
 }
 
-/// Every PEM block in `pem`, or `None` when any block is malformed.
 fn pem_blocks(pem: &[u8]) -> Option<Vec<Pem>> {
     Pem::iter_from_reader(Cursor::new(pem))
         .collect::<Result<Vec<_>, _>>()
@@ -433,7 +412,6 @@ fn pem(label: &str, der: &[u8]) -> Zeroizing<String> {
     out
 }
 
-/// Whether a DNS subject alternative name on `leaf` is exactly `name`.
 fn names_literal(leaf: &x509_parser::certificate::X509Certificate<'_>, name: &str) -> bool {
     leaf.subject_alternative_name()
         .ok()

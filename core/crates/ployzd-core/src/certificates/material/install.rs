@@ -26,20 +26,17 @@ const KEY_MODE: u32 = 0o600;
 const CERTIFICATE_SUFFIX: &str = ".crt";
 const KEY_SUFFIX: &str = ".key";
 
-/// One installed pair, named by its stem.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Installed {
     stem: String,
 }
 
 impl Installed {
-    /// The certificate's file name in the certificate directory.
     #[must_use]
     pub(crate) fn certificate_file(&self) -> String {
         format!("{}{CERTIFICATE_SUFFIX}", self.stem)
     }
 
-    /// The key's file name in the certificate directory.
     #[must_use]
     pub(crate) fn key_file(&self) -> String {
         format!("{}{KEY_SUFFIX}", self.stem)
@@ -61,14 +58,12 @@ impl Installed {
     }
 }
 
-/// Why installed material could not be read back.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ReadError {
     #[error("read installed certificate material")]
     Io(#[from] io::Error),
     #[error(transparent)]
     Material(#[from] MaterialError),
-    /// The files no longer hold what their name was made from.
     #[error("installed certificate material changed after install")]
     Changed,
 }
@@ -90,11 +85,6 @@ impl Installs {
         }
     }
 
-    /// Write `material`'s pair unless the same pair is already there.
-    ///
-    /// # Errors
-    /// The directory is a symlink or not a directory, or a write failed. A failed write
-    /// leaves every earlier pair as it was.
     pub(crate) fn install(&mut self, material: &Material) -> io::Result<Installed> {
         self.prepare()?;
         let installed = Installed {
@@ -115,11 +105,6 @@ impl Installs {
         Ok(installed)
     }
 
-    /// Read `installed` back and check it again as fresh input.
-    ///
-    /// # Errors
-    /// The files are missing, symlinks or oversize, fail [`Material::validate`], or no
-    /// longer hold the pair their name was made from.
     pub(crate) fn read(
         &self,
         installed: &Installed,
@@ -246,7 +231,6 @@ fn is_stem(stem: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The stem of a file this module writes: a pair's file, or a temporary a crash left.
 fn owned_stem(name: &str) -> Option<&str> {
     let pair = name
         .strip_suffix(CERTIFICATE_SUFFIX)
@@ -271,7 +255,6 @@ fn check_is_directory(metadata: &fs::Metadata) -> io::Result<()> {
     }
 }
 
-/// Read a regular file without following a symlink, refusing one over `limit` bytes.
 fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)

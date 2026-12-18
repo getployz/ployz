@@ -261,7 +261,11 @@ install_cli() {
         0.[5-9].*:ployz_linux_*|0.[1-9][0-9].*:ployz_linux_*|[1-9]*:ployz_linux_*)
             if [ -e /var/lib/ployz ] || [ -L /var/lib/ployz ]; then
                 daemon=ployzd_v1_${archive#ployz_}
-                curl -fsSL -o "$tmp_dir/$daemon" "$base_url/$daemon" || error "Failed to download $daemon"
+                fetch_asset_or_fall_back "$daemon"
+                case "$status" in
+                    2??|000) ;;
+                    *) error "Failed to download $daemon" ;;
+                esac
                 verify_checksum "$daemon" "$tmp_dir/checksums.txt" "$tmp_dir" || error "Daemon checksum verification failed"
                 tar -xzf "$tmp_dir/$daemon" -C "$tmp_dir" ployzd || error "Daemon archive is incomplete"
                 if [ "$(id -u)" = 0 ]; then

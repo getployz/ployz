@@ -85,8 +85,6 @@ pub(super) struct Order {
     pub(super) hooks: Turn,
 }
 
-/// One issuer turn. The issuer decides, and probes the hostname through [`Run`] only once an
-/// order is due.
 pub(super) async fn order(order: Order) {
     let Order {
         issuer,
@@ -157,19 +155,15 @@ fn next(decision: Decision) -> SystemTime {
     }
 }
 
-/// The issuer's hooks for one turn: the round's, and the probe of the hostname.
 struct Run {
     turn: Turn,
     seen: Seen,
     probe_timeout: Duration,
-    /// How the hostname reached this Cluster, once probed.
     route: Mutex<Option<ClusterRoute>>,
 }
 
-/// What one turn reads and reports, bound to the round it started in.
 pub(super) struct Turn {
     pub(super) target: Target,
-    /// What the round held when the turn started.
     pub(super) held: Option<Validity>,
     pub(super) trust: Trust,
     pub(super) ordering: watch::Receiver<BTreeMap<IngressHost, Ordering>>,
@@ -241,7 +235,6 @@ impl Hooks for Run {
     }
 
     async fn adopt(&self, _host: &IngressHost, issued: Issued) -> Result<(), issuer::Error> {
-        let hook = |what: String| issuer::Error::Hook(what);
         let turn = &self.turn;
         let material = Material::validate(
             issued.chain.as_bytes(),
@@ -255,7 +248,7 @@ impl Hooks for Run {
             &turn.trust,
             SystemTime::now(),
         )
-        .map_err(|error: MaterialError| hook(error.to_string()))?;
+        .map_err(|error: MaterialError| issuer::Error::Hook(error.to_string()))?;
         let (done, adopted) = oneshot::channel();
         turn.events
             .send(Event::Adopt {
@@ -265,10 +258,10 @@ impl Hooks for Run {
                 done,
             })
             .await
-            .map_err(|_| hook("the certificate service stopped".to_owned()))?;
+            .map_err(|_| issuer::Error::Hook("the certificate service stopped".to_owned()))?;
         adopted
             .await
-            .map_err(|_| hook("the certificate service stopped".to_owned()))?
-            .map_err(hook)
+            .map_err(|_| issuer::Error::Hook("the certificate service stopped".to_owned()))?
+            .map_err(issuer::Error::Hook)
     }
 }
