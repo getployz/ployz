@@ -1159,7 +1159,7 @@ fn row_words(row: &ployz_core::authority::SummaryRow) -> String {
                 None => after.clone(),
             };
             if let Some(digest) = digest {
-                words.push_str(&format!("  {}", digest.get(..7).unwrap_or(digest)));
+                words.push_str(&format!("  {}", crate::ui::short_image_digest(digest)));
             }
             words
         }

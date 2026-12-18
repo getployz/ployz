@@ -1,4 +1,5 @@
-import type { EnvironmentRef, ImageFreshness, JsonValue, SourceCommit, SourceState, SourcesQuery } from "@ployz/sdk";
+import type { EnvironmentRef, ImageFreshness, JsonValue, SourceState, SourcesQuery } from "@ployz/sdk";
+import { shortDigest, shortSha } from "#/lib/short-sha";
 import { Option, Schema } from "effect";
 import { plural } from "#/lib/plural";
 import { useCachedStoreView } from "./store-view.queries";
@@ -16,10 +17,6 @@ export function useImageStates(organizationSlug: string, environment: Environmen
   const result = useCachedStoreView(organizationSlug, sourcesQuery(environment));
   return new Map(result?.ok ? result.value.images.map((image) => [image.id, image]) : []);
 }
-
-export const shortSha = (commit: SourceCommit) => commit.sha.slice(0, 7);
-
-export const shortDigest = (digest: string) => digest.replace(/^sha256:/, "").slice(0, 7);
 
 export function newImage(image: ImageFreshness): boolean {
   return image.latest !== undefined && image.running !== undefined && image.latest.digest !== image.running;
@@ -40,7 +37,7 @@ export function availableUpdate(state: SourceState | undefined, image: ImageFres
     if (state.auto_deploy || !state.running || !state.latest || !offLatest(state)) return null;
     const count = commitsBehind(state);
     return {
-      from: shortSha(state.running), to: shortSha(state.latest), words: count === null ? null : plural(count, "commit"),
+      from: shortSha(state.running.sha), to: shortSha(state.latest.sha), words: count === null ? null : plural(count, "commit"),
       update: { to: state.latest.sha, from: state.running.sha },
     };
   }
@@ -55,5 +52,5 @@ const stagedSchema = Schema.Struct({ to: Schema.String });
 
 export function stagedUpdate(after: JsonValue | undefined): string | undefined {
   const staged = Option.getOrUndefined(Schema.decodeUnknownOption(stagedSchema)(after));
-  return staged === undefined ? undefined : staged.to.replace(/^sha256:/, "").slice(0, 7);
+  return staged === undefined ? undefined : shortDigest(staged.to);
 }

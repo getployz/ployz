@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { shortSha } from "#/lib/short-sha";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import type { PreviewOutcome, PreviewRow, PreviewsView } from "@ployz/sdk";
@@ -19,7 +20,6 @@ export function useServerName(organizationSlug: string) {
   return (id: string) => servers.find((server) => server.machine.id === id)?.name ?? id.slice(0, 8);
 }
 
-export const shortCommit = (sha: string) => sha.slice(0, 7);
 
 /** Where a live preview answers, as a link opens it. */
 export const addressHref = (address: string) => (address.includes("://") ? address : `https://${address}`);
@@ -51,7 +51,7 @@ export function outcomeLine(row: PreviewRow, view: PreviewsView): OutcomeLine {
         detail: outcome.newer ? "New commits" : undefined,
       };
     case "deploying":
-      return { tone: "info", text: "Deploying", detail: shortCommit(outcome.head) };
+      return { tone: "info", text: "Deploying", detail: shortSha(outcome.head) };
     case "closed":
       return { tone: "muted", text: "Closed" };
     case "not_deployed": {

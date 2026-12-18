@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from "react";
+import { shortSha } from "#/lib/short-sha";
 import type { ServiceListing } from "@ployz/sdk";
 import { Link, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
@@ -78,7 +79,7 @@ export function StoreDeploymentRows({ service, origin }: { service: ServiceListi
     {deployments.map((deployment) => {
       const { by, at } = admission(deployment);
       const detail = uploadLabel(deployment)
-        ?? [deploysLabel(deployment), by && `by ${by}`, stagedByLabel(deployment.staged_by, by), deployment.push?.head.slice(0, 7)].filter(Boolean).join(" · ");
+        ?? [deploysLabel(deployment), by && `by ${by}`, stagedByLabel(deployment.staged_by, by), deployment.push && shortSha(deployment.push.head)].filter(Boolean).join(" · ");
       return (
         <Item key={deployment.id} size="sm" render={<Link {...deploymentDestination(params, deployment.id, { job: service?.id, origin })} />}>
           <ItemContent className="min-w-0">

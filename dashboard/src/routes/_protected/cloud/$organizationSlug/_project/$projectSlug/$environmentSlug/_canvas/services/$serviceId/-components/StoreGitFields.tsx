@@ -1,4 +1,5 @@
 import { useDeferredValue, useState } from "react";
+import { shortSha } from "#/lib/short-sha";
 import { useQuery } from "@tanstack/react-query";
 import { Command as CommandPrimitive } from "cmdk";
 import { GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react";
@@ -198,7 +199,7 @@ export function DeployVersionDialog({ open, onOpenChange, organizationSlug, repo
                           {[commit.author, commit.committed_at === null ? null : formatRelativeTime(new Date(commit.committed_at))].filter(Boolean).join(" · ")}
                         </span>
                       </span>
-                      <CommandShortcut className="font-mono">{commit.sha.slice(0, 7)}</CommandShortcut>
+                      <CommandShortcut className="font-mono">{shortSha(commit.sha)}</CommandShortcut>
                     </CommandItem>
                   ))}
                 </CommandGroup>

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { plural } from "#/lib/plural";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { BellIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -15,7 +16,6 @@ import { PreferencesView } from "./preferences-view";
 const loadList = () => import("./needs-you-list").then((module) => module.default);
 type List = Awaited<ReturnType<typeof loadList>>;
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 function inboxSummary(waiting: number, unread: number) {
   return [

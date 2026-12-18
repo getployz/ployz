@@ -1,4 +1,5 @@
 import type { AgentVia, DeploymentSummary, Staged, StagedBy } from "@ployz/sdk";
+import { plural } from "#/lib/plural";
 
 export const DEPLOY_ASK_REASONS = ["remote", "ask_first", "destructive", "signature"] as const;
 export type DeployAskReason = (typeof DEPLOY_ASK_REASONS)[number];
@@ -60,7 +61,6 @@ const VIA_LABEL = {
 
 export const viaLabel = (via: AgentVia) => VIA_LABEL[via];
 
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 const reasonText = (reason: DeployAskReason, environment: string) => {
   switch (reason) {

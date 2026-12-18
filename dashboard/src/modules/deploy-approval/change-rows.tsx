@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { shortDigest, shortSha } from "#/lib/short-sha";
 import type { VersionsDraft } from "@ployz/sdk";
 import { ArrowRightIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
@@ -65,7 +66,7 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
             )}
             <span className={tone[risk]}>{shows.after}</span>
           </span>
-          {shows.digest === undefined ? null : <span className="font-mono text-xs text-muted-foreground">{shows.digest.slice(0, 7)}</span>}
+          {shows.digest === undefined ? null : <span className="font-mono text-xs text-muted-foreground">{shortDigest(shows.digest)}</span>}
           {shows.full === undefined ? null : <CopyButton value={shows.full} label={row.label === "Commit" ? "Copy commit" : "Copy digest"} size="icon-xs" title={shows.full} />}
         </Line>
       );
@@ -163,11 +164,11 @@ export function RiskyLines({ draft, names, picks, extra }: { draft: VersionsDraf
             <span className="flex items-center gap-1.5 font-mono text-xs">
               {pick.running === null || pick.running === undefined ? null : (
                 <>
-                  <span className="text-muted-foreground">{pick.running.slice(0, 7)}</span>
+                  <span className="text-muted-foreground">{shortSha(pick.running)}</span>
                   <ArrowRightIcon className="size-3 text-muted-foreground" />
                 </>
               )}
-              <span className="text-warning">{pick.commit.slice(0, 7)}</span>
+              <span className="text-warning">{shortSha(pick.commit)}</span>
             </span>
           </Line>
         </li>

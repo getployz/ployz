@@ -1,5 +1,5 @@
 /** "1 change", "3 changes". */
-export const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const names = new Intl.ListFormat("en-GB", { type: "conjunction" });
 /** "a", "a and b", "a, b and c". */

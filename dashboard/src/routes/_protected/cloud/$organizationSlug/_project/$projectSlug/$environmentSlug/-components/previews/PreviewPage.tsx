@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { shortSha } from "#/lib/short-sha";
 import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -23,7 +24,7 @@ import type { Approval } from "#/modules/passkeys/browser-session";
 import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import {
   addressHref, authorLine, CloseOneList, deployable, isUp, needsApproval, outcomeLine, PreviewsRefused, PreviewStatus, RaiseLimit,
-  shortCommit, useClosePreview, useServerName,
+  useClosePreview, useServerName,
 } from "./preview-parts";
 
 /**
@@ -63,7 +64,7 @@ function Preview({ view, row, params }: { view: PreviewsView; row: PreviewRow; p
       actions={live ? <Button render={<a href={addressHref(live)} target="_blank" rel="noreferrer" />}>Open</Button> : undefined}>
       <div className="flex flex-col gap-2">
         <p className="text-sm text-muted-foreground">
-          {authorLine(row)}{row.head ? <>, latest commit <span className="font-mono">{shortCommit(row.head)}</span></> : null}, <RelativeTime date={new Date(row.updated)} />
+          {authorLine(row)}{row.head ? <>, latest commit <span className="font-mono">{shortSha(row.head)}</span></> : null}, <RelativeTime date={new Date(row.updated)} />
         </p>
         <PreviewStatus line={outcomeLine(row, view)} />
       </div>
@@ -152,7 +153,7 @@ function Confirm({ view, row, settings, params }: { view: PreviewsView; row: Pre
   return (
     <SettingsSection id="deploys" title="What deploys">
       <Fact label="Pull request">#{row.number} {row.title}, by {authorLine(row)}</Fact>
-      <Fact label="Commit">{head ? <span className="font-mono">{shortCommit(head)}</span> : "None yet"}</Fact>
+      <Fact label="Commit">{head ? <span className="font-mono">{shortSha(head)}</span> : "None yet"}</Fact>
       <Fact label="Copy of">{settings.start_from}, with its secrets</Fact>
       <Fact label="Services">
         {[built.length > 0 ? `${listNames(built)} from the pull request` : null, pinned.length > 0 ? `${listNames(pinned)} as in ${settings.start_from}` : null]
@@ -171,7 +172,7 @@ function DeployAgain({ view, row, settings, params }: { view: PreviewsView; row:
   const { button, refused } = useDeployHead(view, row, settings, params);
   return (
     <SettingsSection id="again" title="New commits">
-      <SettingsRow label={<>Latest commit <span className="font-mono">{row.head ? shortCommit(row.head) : ""}</span></>}
+      <SettingsRow label={<>Latest commit <span className="font-mono">{row.head ? shortSha(row.head) : ""}</span></>}
         hint={refused ?? "Approves this commit only."} commit="none" control={button} />
     </SettingsSection>
   );
@@ -212,8 +213,8 @@ function Up({ view, row, settings, params }: { view: PreviewsView; row: PreviewR
         <Fact label="Copy of">{settings.start_from}, with its secrets and its own databases</Fact>
         <Fact label="Address">{address ? <span className="font-mono">{address}</span> : "Given when it deploys"}</Fact>
         <Fact label="Commit">
-          <span className="font-mono">{shortCommit(outcome.head)}</span>
-          {newer ? <>, <span className="font-mono">{shortCommit(newer)}</span> not deployed yet</> : null}
+          <span className="font-mono">{shortSha(outcome.head)}</span>
+          {newer ? <>, <span className="font-mono">{shortSha(newer)}</span> not deployed yet</> : null}
         </Fact>
         <Fact label="Server">{server ? serverName(server) : "Chosen when it deploys"}</Fact>
         <Fact label="Last push"><RelativeTime date={new Date(row.updated)} /></Fact>

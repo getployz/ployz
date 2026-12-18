@@ -1,6 +1,6 @@
 use clap::ArgMatches;
 use ployz_core::ServiceName;
-use ployz_store::{Admit, Behind, DeploymentId, Latest, SourceCommit, SourceState, SourcesQuery};
+use ployz_store::{Admit, Behind, DeploymentId, Latest, SourceState, SourcesQuery};
 
 use super::super::store::{Store, environment, mint};
 use super::{Error, linked, open_events, ship};
@@ -46,8 +46,8 @@ pub(in crate::handlers) fn deploy(
                 ui::note(format_args!(
                     "{}  Image {} → {}",
                     ui::escaped(image.service.as_str()),
-                    short_digest(from),
-                    short_digest(to)
+                    ui::short_image_digest(from),
+                    ui::short_image_digest(to)
                 ));
             }
         }
@@ -70,7 +70,7 @@ pub(in crate::handlers) fn deploy(
 fn commit_move(state: &SourceState) -> Option<String> {
     let latest = state.latest.as_ref()?;
     let Some(running) = &state.running else {
-        return Some(format!("Commit {}", short(latest)));
+        return Some(format!("Commit {}", latest.sha.short()));
     };
     let count = match state.behind {
         Some(Behind::UpToDate) => return None,
@@ -81,8 +81,8 @@ fn commit_move(state: &SourceState) -> Option<String> {
     };
     Some(format!(
         "Commit {} → {}{count}",
-        short(running),
-        short(latest)
+        running.sha.short(),
+        latest.sha.short()
     ))
 }
 
@@ -110,8 +110,8 @@ pub(in crate::handlers) fn available(
             from: running.sha.as_str().to_owned(),
             line: format!(
                 "Update available: {} → {}{count}",
-                short(running),
-                short(latest)
+                running.sha.short(),
+                latest.sha.short()
             ),
         });
     }
@@ -125,19 +125,10 @@ pub(in crate::handlers) fn available(
         from: running.to_owned(),
         line: format!(
             "Update available: {} → {}",
-            short_digest(running),
-            short_digest(&latest.digest)
+            ui::short_image_digest(running),
+            ui::short_image_digest(&latest.digest)
         ),
     })
-}
-
-fn short_digest(digest: &str) -> &str {
-    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
-    hex.get(..7).unwrap_or(hex)
-}
-
-fn short(commit: &SourceCommit) -> &str {
-    commit.sha.as_str().get(..7).unwrap_or(commit.sha.as_str())
 }
 
 fn commits(count: u64) -> String {

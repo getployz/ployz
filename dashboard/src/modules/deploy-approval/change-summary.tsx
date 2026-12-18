@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from "react";
+import { shortSha } from "#/lib/short-sha";
 import type { VersionsDraft } from "@ployz/sdk";
 import { GitBranchIcon, GitCommitHorizontalIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
@@ -42,7 +43,6 @@ export function ChangeList({ draft, names, rule, picks = [] }: {
   );
 }
 
-const short = (commit: string) => commit.slice(0, 7);
 
 function PickRows({ pick }: { pick: PlannedPick }) {
   const services = [pick.builder_service, ...pick.run_services.filter((service) => service !== pick.builder_service)];
@@ -52,8 +52,8 @@ function PickRows({ pick }: { pick: PlannedPick }) {
         <span className="flex text-muted-foreground [&_svg]:size-4"><GitCommitHorizontalIcon /></span>
         <span className="shrink-0">{service}</span>
         <span className="min-w-0 flex-1 text-right text-muted-foreground">
-          Commit {pick.running === null || pick.running === undefined ? null : <><span className="font-mono">{short(pick.running)}</span> → </>}
-          <span className="font-mono">{short(pick.commit)}</span>
+          Commit {pick.running === null || pick.running === undefined ? null : <><span className="font-mono">{shortSha(pick.running)}</span> → </>}
+          <span className="font-mono">{shortSha(pick.commit)}</span>
         </span>
       </div>
       {service === pick.builder_service && pick.auto_deploy ? <span className="text-right text-xs text-muted-foreground">Next push replaces it</span> : null}

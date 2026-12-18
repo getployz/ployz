@@ -256,6 +256,13 @@ pub fn short_id(id: &str) -> &str {
     id.get(..12).unwrap_or(id)
 }
 
+/// An image digest as a person compares it: its first 7 hex digits, without `sha256:`.
+#[must_use]
+pub fn short_image_digest(digest: &str) -> &str {
+    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+    hex.get(..7).unwrap_or(hex)
+}
+
 #[must_use]
 pub fn unprintable(c: char) -> bool {
     c.is_control()

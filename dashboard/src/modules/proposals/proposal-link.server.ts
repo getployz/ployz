@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import { shortDigest } from "#/lib/short-sha";
 import type { ConfigCommand, DestructiveEffect, DiffView } from "@ployz/sdk";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
@@ -112,7 +113,7 @@ const storeWriteTitle = (command: ConfigCommand, place: string, shipped: readonl
 };
 
 const latestTitle = (at: Readonly<Record<string, string>> | undefined, services: readonly string[], place: string) => {
-  const named = services.map((service) => at?.[service] === undefined ? service : `${service} at ${at[service].replace(/^sha256:/, "").slice(0, 7)}`);
+  const named = services.map((service) => at?.[service] === undefined ? service : `${service} at ${shortDigest(at[service])}`);
   return at === undefined || Object.keys(at).length === 0 ? `Deploy the latest ${named.join(", ")} to ${place}` : `Deploy ${named.join(", ")} to ${place}`;
 };
 

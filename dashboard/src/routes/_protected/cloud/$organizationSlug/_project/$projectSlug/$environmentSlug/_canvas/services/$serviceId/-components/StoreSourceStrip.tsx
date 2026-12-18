@@ -4,7 +4,8 @@ import { ArrowUpCircleIcon } from "lucide-react";
 import { CARD_CHILD } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "#/components/ui/item";
-import { type Available, availableUpdate, shortDigest, shortSha, useImageStates, useSourceStates } from "#/modules/config-store/store-freshness";
+import { type Available, availableUpdate, useImageStates, useSourceStates } from "#/modules/config-store/store-freshness";
+import { shortDigest, shortSha } from "#/lib/short-sha";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
 
 type Source = { organizationSlug: string; environment: EnvironmentRef; serviceId: string };
@@ -18,7 +19,7 @@ export function StoreSourceRunning({ organizationSlug, environment, serviceId, f
       <span className="flex min-w-0 items-baseline gap-1">
         Running
         <a className="shrink-0 font-mono hover:underline" href={`${githubWeb}/${state.repository}/commit/${state.running.sha}`}
-          target="_blank" rel="noreferrer">{shortSha(state.running)}</a>
+          target="_blank" rel="noreferrer">{shortSha(state.running.sha)}</a>
         {staged ? <span className="shrink-0 font-mono text-changed-deep">→ {staged}</span> : null}
         {state.running.title ? <span className="truncate">{state.running.title}</span> : null}
       </span>

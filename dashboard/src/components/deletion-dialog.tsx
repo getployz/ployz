@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
+import { plural } from "#/lib/plural";
 import { HardDriveIcon, LayersIcon, PackageIcon, ServerIcon, TriangleAlertIcon } from "lucide-react";
 import {
   AlertDialog,
@@ -212,9 +213,6 @@ export type DeletionRow =
 const SHOW_ALL_UP_TO = 4;
 const NAMED_VOLUMES = 2;
 const GROUPED_KINDS = ["service", "environment", "project", "server"] as const;
-
-const plural = (count: number, word: string) =>
-  `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /**
  * Up to four things are all named. Past that, name what can't come back (anything new, then the biggest volumes) and
