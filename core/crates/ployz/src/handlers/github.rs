@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use clap::{ArgMatches, Command};
 use ployz_core::RpcErrorCode;
 use ployz_store::{
-    GithubFileBody, GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView,
+    CommitSha, GithubFileBody, GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView,
     RepositoryName,
 };
 use reqwest::Method;
@@ -155,7 +155,7 @@ struct Commits {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Commit {
-    sha: String,
+    sha: CommitSha,
     message: String,
     author: Option<String>,
     committed_at: Option<String>,
@@ -317,7 +317,7 @@ fn commits(
     let now = chrono::Utc::now();
     for commit in &commits.commits {
         table.row([
-            commit.sha.get(..7).unwrap_or(&commit.sha).to_owned(),
+            commit.sha.short().to_owned(),
             (commit.committed_at.as_deref())
                 .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
                 .map_or_else(|| "-".to_owned(), |at| crate::ui::ago(at.to_utc(), now)),

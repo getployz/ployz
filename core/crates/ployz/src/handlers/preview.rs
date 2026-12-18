@@ -7,7 +7,7 @@ use ployz_core::authority::rule::Builder;
 use ployz_core::authority::rule_draft::{RuleBasis, RuleTerms, default_platform};
 use ployz_core::authority::{AutoDeployRule, PreviewBasis, RuleId, Signed, SignerKey, Timestamp};
 use ployz_store::{
-    ClosePreview, CommitSha, DeployPullRequestPreview, EnvironmentName, PrPlansQuery, PrPlansView,
+    ClosePreview, DeployPullRequestPreview, EnvironmentName, PrPlansQuery, PrPlansView,
     PreviewOutcome, PreviewRow, PreviewRuleQuery, PreviewRuleView, PreviewsQuery, PreviewsView,
     ProjectName, PullRequestNumber, RepositoryName, SetPrPlan,
 };
@@ -178,10 +178,6 @@ fn asked_row(store: &Store<'_>, matches: &ArgMatches) -> Result<(PreviewsView, P
     Ok((view, row))
 }
 
-fn short(commit: &CommitSha) -> String {
-    commit.as_str().chars().take(7).collect()
-}
-
 pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store::store(root)?;
@@ -230,7 +226,11 @@ pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
 }
 
 fn cells(row: &PreviewRow, start_from: Option<&EnvironmentName>) -> (Cell, String, String, String) {
-    let head = row.head.as_ref().map(short).unwrap_or_default();
+    let head = row
+        .head
+        .as_ref()
+        .map(|head| head.short().to_owned())
+        .unwrap_or_default();
     match &row.preview {
         PreviewOutcome::Live {
             address,
@@ -248,7 +248,7 @@ fn cells(row: &PreviewRow, start_from: Option<&EnvironmentName>) -> (Cell, Strin
                 Tone::Good,
             ),
             address.clone().unwrap_or_default(),
-            short(head),
+            head.short().to_owned(),
             server
                 .as_ref()
                 .map(|server| ui::short_id(&server.to_string()).to_owned())
@@ -257,7 +257,7 @@ fn cells(row: &PreviewRow, start_from: Option<&EnvironmentName>) -> (Cell, Strin
         PreviewOutcome::Deploying { head, .. } => (
             Cell::status("deploying", Tone::Change),
             String::new(),
-            short(head),
+            head.short().to_owned(),
             String::new(),
         ),
         PreviewOutcome::NotDeployed { why } => (
@@ -307,7 +307,7 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
             false => ui::stream(format_args!(
                 "Deploying #{} at {} as a preview. {follow} shows it once it's live.",
                 row.number,
-                short(&head)
+                head.short()
             )),
         }
         for skipped in &deployed.skipped {

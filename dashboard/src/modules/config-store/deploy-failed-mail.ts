@@ -1,4 +1,5 @@
 import type { DeploymentView, GitSource } from "@ployz/sdk";
+import { shortSha } from "#/lib/short-sha";
 import { buildInterrupted, buildNodeId, heldBack, outcomeReason, waitingServices } from "#/modules/config-store/store-deployments";
 import { cloudLink } from "#/modules/mail/cloud-link";
 import type { MailContent, MailFact } from "#/modules/mail/layout";
@@ -29,7 +30,7 @@ export function deployFailedMail({ origin, organization, deployment, sources }: 
     ? "Ployz lost track of it partway through, so some of it may be live."
     : "It stopped before it said why.");
   const source = sources.find((found) => serviceOf(found) === failedBuild?.service) ?? (sources.length === 1 ? sources[0] : undefined);
-  const commit = source?.commit?.slice(0, 7);
+  const commit = source?.commit ? shortSha(source.commit) : undefined;
   const job = failedBuild ? `job=${encodeURIComponent(buildNodeId(failedBuild.service))}` : undefined;
   const url = cloudLink(origin, [organization.slug, project, environment, "deployments", deployment.id], job);
   const facts: MailFact[] = [];
@@ -63,7 +64,7 @@ export function deployWaitingMail({ origin, organization, deployment, sources }:
     : held === 0 ? `${only?.service} is`
     : held === 1 ? `1 replica of ${only?.service} is` : `${held} replicas of ${only?.service} are`;
   const source = sources.length === 1 ? sources[0] : undefined;
-  const commit = source?.commit?.slice(0, 7);
+  const commit = source?.commit ? shortSha(source.commit) : undefined;
   const facts: MailFact[] = [];
   if (source) facts.push({ label: "Repository", value: source.repository, mono: true });
   if (source?.branch) facts.push({ label: "Branch", value: source.branch, mono: true });

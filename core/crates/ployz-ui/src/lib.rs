@@ -45,7 +45,8 @@ pub use stream::{
     stderr_bytes, stderr_is_terminal, stdin_is_terminal, stdout, stdout_bytes, stdout_is_terminal,
 };
 pub use table::{
-    Cell, Fields, Table, ago, escaped, escaped_lines, pasteable, printable, short_id, unprintable,
+    Cell, Fields, Table, ago, escaped, escaped_lines, pasteable, printable, short_id,
+    short_image_digest, unprintable,
 };
 #[cfg(feature = "cli")]
 pub use tone::clap_styles;

@@ -257,6 +257,12 @@ pub fn short_id(id: &str) -> &str {
 }
 
 #[must_use]
+pub fn short_image_digest(digest: &str) -> &str {
+    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+    hex.get(..7).unwrap_or(hex)
+}
+
+#[must_use]
 pub fn unprintable(c: char) -> bool {
     c.is_control()
         || matches!(

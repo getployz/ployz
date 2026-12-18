@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useNow } from "#/lib/use-now";
 import type { DeploymentView, NodeOutcome } from "@ployz/sdk";
 import { ArrowLeftIcon, ChevronRightIcon, GlobeIcon, Maximize2Icon, Minimize2Icon, ServerIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
@@ -17,17 +18,6 @@ const ROW = "grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)_3.5rem] items-center g
 const FOLD = 8;
 const at = (seconds: number, span: number) => `${(Math.max(0, Math.min(seconds, span)) / span) * 100}%`;
 
-/** Unix seconds, ticking while the Deployment runs so its bars grow. */
-function useNow(live: boolean) {
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    if (!live) return;
-    const timer = setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => clearInterval(timer);
-  }, [live]);
-  return now;
-}
-
 /**
  * A Deployment's Run: its steps on one time axis, then everything it ran, what needs a look first. A row opens in
  * Architecture's panel: beside the run on a wide screen, over it on a phone.
@@ -35,7 +25,7 @@ function useNow(live: boolean) {
 export function RunTimeline({ deployment, graph, header, selected, onSelect }: {
   deployment: DeploymentView; graph: RunGraph; header: ReactNode; selected: string | undefined; onSelect: (id: string | undefined) => void;
 }) {
-  const now = useNow(deployment.in_flight || deployment.cleanup === "pending");
+  const now = useNow(deployment.in_flight || deployment.cleanup === "pending", 1000) / 1000;
   const timeline = makeRunTimeline(deployment, graph, now);
   const rows = makeRunWaterfall(deployment, graph, now).rows;
   const [full, setFull] = useState(false);

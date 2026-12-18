@@ -1,5 +1,5 @@
 import { refusalFor } from "#/modules/organization/permissions";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createOptimisticAction, useLiveSuspenseQuery } from "@tanstack/react-db";
 import { useOrganizationContext } from "#/collections/use-organization-context";
@@ -32,17 +32,6 @@ export function useRequestUpgrade(
       .finally(() => setPending(false));
   };
   return { pending, upgrade };
-}
-
-/** The clock, ticking while an attempt runs: one reads as unknown once it outlives the observation limit. */
-export function useNow(running: boolean) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now;
 }
 
 type Change = { readonly automatic: boolean } | { readonly channel: ReleaseChannel };

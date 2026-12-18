@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNow } from "#/lib/use-now";
 import { CopyButton } from "#/components/copy-button";
 import { Button } from "#/components/ui/button";
 import { SettingsRow, SettingsSection, SettingsWorkspace } from "#/components/settings/settings-section";
@@ -7,7 +8,7 @@ import { type RoleGate, useRoleGate } from "#/modules/organization/members.queri
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { Spinner } from "#/components/ui/spinner";
 import { releaseLine, rolloutRunning, serverUpgradeLine, type ServerUpgradeLine, skipReason } from "#/modules/server-upgrade/server-upgrade";
-import { UPGRADE_REFUSED, useNow, useRequestUpgrade, useServerUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.hooks";
+import { UPGRADE_REFUSED, useRequestUpgrade, useServerUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.hooks";
 import { useChannelReleases, useServerUpgrades } from "#/modules/server-upgrade/server-upgrade.queries";
 
 /** The Ployz release this Server runs, and its one Upgrade line. */
@@ -24,7 +25,7 @@ export function ServerUpgradeSection({ machine, status, organizationSlug }: {
   const serverLine = releaseLine(version);
   const { releases } = useChannelReleases(organizationSlug);
   const { pending, upgrade } = useRequestUpgrade(organizationSlug, machine);
-  const now = useNow(everyLatest.some((row) => row.outcome === "queued" || row.outcome === "running"));
+  const now = useNow(everyLatest.some((row) => row.outcome === "queued" || row.outcome === "running"), 30_000);
   const gate = useRoleGate(organizationSlug, "servers:operate", UPGRADE_REFUSED);
 
   const line = serverUpgradeLine({

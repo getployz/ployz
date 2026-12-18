@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { plural } from "#/lib/plural";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CircleIcon, CloudIcon, GlobeIcon, XIcon } from "lucide-react";
@@ -215,8 +216,6 @@ function ConnectStep({ scope, view, onBack, onConnected }: {
     </form>
   );
 }
-
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 export function switchLabel(plan: Pick<SwitchPlan, "to" | "moves">) {
   const count = plan.moves.length;

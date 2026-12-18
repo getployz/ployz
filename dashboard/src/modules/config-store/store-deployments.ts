@@ -3,6 +3,7 @@ import type {
   ServiceListing, StagedBy,
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
+import { shortDigest, shortSha } from "#/lib/short-sha";
 import { listNames } from "#/lib/plural";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { settingTitle } from "./catalog";
@@ -141,7 +142,7 @@ const updateSchema = Schema.Struct({ to: Schema.String, from: Schema.optional(Sc
 
 function updateChange(before: JsonValue, after: JsonValue): [string, string] {
   const read = (value: JsonValue) => Option.getOrNull(Schema.decodeUnknownOption(updateSchema)(value));
-  const short = (version: string | null | undefined) => (version ?? "").replace(/^sha256:/, "").slice(0, 7);
+  const short = (version: string | null | undefined) => shortDigest(version ?? "");
   const [was, next] = [read(before), read(after)];
   return [short(next?.from ?? was?.to), short(next?.to)];
 }
@@ -387,7 +388,7 @@ export const deploymentTrouble = ({ status, outcome }: Pick<DeploymentView, "sta
  * stands in, and the ID's first 8 characters when no push is known.
  */
 export const deploymentLabel = ({ number, push, id }: Pick<DeploymentSummary, "number" | "id"> & { push?: { head: string } | null }) =>
-  number !== null ? `#${number}` : (push?.head.slice(0, 7) ?? id.slice(0, 8));
+  number !== null ? `#${number}` : (push ? shortSha(push.head) : id.slice(0, 8));
 
 /** Whether a Deployment ships Service `name`: a full Deploy ships every one, a narrowed one those it names and those they reference. */
 export const shippedService = ({ services, ships }: Pick<DeploymentSummary, "services" | "ships">, name: string) =>
@@ -430,7 +431,7 @@ export function uploadLabel(
   starter?: string | null,
 ) {
   if (!upload) return null;
-  const base = upload.base ? ` · ${upload.base.commit.slice(0, 7)}${upload.base.changed ? " + changes" : ""}` : "";
+  const base = upload.base ? ` · ${shortSha(upload.base.commit)}${upload.base.changed ? " + changes" : ""}` : "";
   const forNow = chooses_upload_at_start ? " for now; chosen again when it starts" : "";
   return `Uploaded${upload.uploader && upload.uploader !== starter ? ` by ${upload.uploader}` : ""}${base}${forNow}`;
 }
@@ -444,7 +445,7 @@ export function deploymentByline(deployment: DeploymentView, service: string | u
   const by = deployment.admitted_by;
   return [
     by ? `by ${by}` : null,
-    commit ? commit.slice(0, 7) : uploadLabel(deployment, by),
+    commit ? shortSha(commit) : uploadLabel(deployment, by),
   ].filter(Boolean).join(" · ");
 }
 

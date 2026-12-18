@@ -1,4 +1,5 @@
 import { upgradeStatus } from "#/modules/machines/server-status";
+import { useNow } from "#/lib/use-now";
 import { useState } from "react";
 import { Settings2Icon } from "lucide-react";
 import { Button } from "#/components/ui/button";
@@ -13,7 +14,7 @@ import {
   serverUpgradeLines,
   type ServersUpgradeLine,
 } from "#/modules/server-upgrade/server-upgrade";
-import { UPGRADE_REFUSED, useNow, useRequestUpgrade, useServerUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.hooks";
+import { UPGRADE_REFUSED, useRequestUpgrade, useServerUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.hooks";
 import { useChannelReleases, useServerUpgrades } from "#/modules/server-upgrade/server-upgrade.queries";
 import { ServerUpgradesDialog } from "./server-upgrades-dialog";
 
@@ -28,7 +29,7 @@ export function useServersUpgrade(organizationSlug: string, list: readonly Serve
   const serversLine = servers.map(({ version }) => releaseLine(version)).find((line) => line !== null) ?? null;
   const release = serversLine === null ? null : releases[channel][serversLine] ?? null;
   const { pending, upgrade } = useRequestUpgrade(organizationSlug, null);
-  const now = useNow(Object.values(upgrades.servers).some((row) => row.outcome === "queued" || row.outcome === "running"));
+  const now = useNow(Object.values(upgrades.servers).some((row) => row.outcome === "queued" || row.outcome === "running"), 30_000);
 
   return {
     line: serversUpgradeLine({ servers, release, latest: upgrades.servers, now, automatic }),
