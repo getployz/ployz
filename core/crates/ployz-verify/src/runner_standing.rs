@@ -377,9 +377,7 @@ struct State {
     last: Option<Action>,
 }
 
-/// A guard taken out, to show the check catches what it prevents. The first six are
-/// guards the code had before `Standing`, the next six the ones `Standing` added, and the
-/// last the cancel token's guard on deleting.
+/// A guard taken out, to show the check catches what it prevents.
 #[derive(Clone, Copy, Debug, Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -861,9 +859,6 @@ impl RunnerStanding {
             Action::CancelInFlight => state.store.status = Status::Ended,
             Action::Takeover => state.store.status = Status::Unknown,
             Action::Cancel => state.store.status = Status::Cancelling,
-            // `connecting` (store_runner.rs) returns `Ok(None)` on Cancel, Lost
-            // or Ended, and the run records NotExecuted (`run_deployment_in`), which the store refuses
-            // from a run it no longer holds.
             Action::Poll(call) => match self.read(state, call, true).0 {
                 Said::Cancel if !broken.connecting_ignores_cancel => {
                     Self::not_executed(state);
@@ -920,16 +915,13 @@ impl RunnerStanding {
                 state.phase = Phase::Returned;
                 state.took = Some(Branch::RuntimeFails);
             }
-            // The read after executing (store_runner.rs `execute`): Lost records Interrupted,
-            // Ended records the outcome, which the store refuses, without deleting. Cancel
-            // calls `running.abort()`, and a cancelled Deploy deletes nothing.
             Action::Check(call) => {
                 let Phase::Checking { exec, cancelled } = state.phase else {
                     return;
                 };
                 let said = self.read(state, call, !broken.check_ignores_lost).0;
                 let aborts = said == Said::Cancel && !broken.deletes_after_cancel;
-                let cancelled = (cancelled || aborts) && !broken.deletes_after_cancel;
+                let token_set = (cancelled || aborts) && !broken.deletes_after_cancel;
                 match said {
                     Said::Lost => {
                         self.executed(state, true);
@@ -943,7 +935,7 @@ impl RunnerStanding {
                     }
                     Said::Keep | Said::Cancel | Said::Ended | Said::Unread => {
                         state.phase = match exec {
-                            Exec::Success if !cancelled => {
+                            Exec::Success if !token_set => {
                                 Self::start(state, Work::RemoveVolumes);
                                 Phase::Removing
                             }
@@ -1776,8 +1768,6 @@ mod tests {
         assert_eq!(last(&path).after_cancel, Some(Work::FillIngress));
     }
 
-    /// Without the cancel token guarding deletion, a run whose read after executing said
-    /// Cancelling deletes the Volumes its Success removes.
     #[test]
     fn deleting_needs_the_cancel_token() {
         let path = breaks(

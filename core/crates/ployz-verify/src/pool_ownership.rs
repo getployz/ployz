@@ -1146,7 +1146,7 @@ fn reads_as(model: &PoolOwnership, before: &State, action: Action, after: &State
         }
         Action::CreateRoot => match after.took {
             Some(Branch::CreateRefusesOwned) => {
-                "Plugin: create finds the marker and refuses (pool.rs create `ployzd_core::installer::storage::build_zfs_module`)".to_owned()
+                "Plugin: create finds the marker and refuses (pool.rs create `ployzd_volplugin::volume_plugin::pool::PoolStorage::create`)".to_owned()
             }
             _ => format!(
                 "Plugin: create {}, creates the backing file, runs zpool create ployz on it{}, and its one_usable returns ployz (pool.rs create `ployzd_volplugin::volume_plugin::pool::PoolStorage::create`); the Volume is created on it (pool.rs VolumeStorage::create `ployzd_volplugin::volume_plugin::pool::VolumeStorage::create`)",
@@ -1239,6 +1239,14 @@ mod tests {
         path.first().expect("a path has a state").0
     }
 
+    fn installer_stopped(path: &Path) -> bool {
+        last(path).installer == Installer::Stopped
+    }
+
+    fn labelled_beside_ployz(path: &Path) -> bool {
+        !took_action(path, Action::DiskMissing) && last(path).last == Some(Action::ZpoolCreate)
+    }
+
     fn position(path: &Path, action: Action) -> Option<usize> {
         path.iter().position(|(_, taken)| *taken == Some(action))
     }
@@ -1320,10 +1328,6 @@ mod tests {
         assert_eq!(recovered.took, Some(Branch::RecoverNone));
     }
 
-    /// A List straddles the install. Its `one_usable` finds nothing imported; the installer
-    /// then creates, checks and records `ployz-device`; the List's `recover` finds no
-    /// importable Pool, since `zpool import` lists only Pools not imported, and refuses on
-    /// the marker (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`) while `ployz-device` is imported.
     #[test]
     fn a_list_across_the_install_refuses_beside_the_imported_device() {
         let path = replay(
@@ -1416,10 +1420,6 @@ mod tests {
         );
     }
 
-    /// The second finding, closed by e2420abca2. The installer recorded the device Pool, and
-    /// the host then boots without the disk. Without `local_storage`'s `has_held_a_pool`
-    /// check, it reads Ready, though `recover` refuses a root-backed Pool. The code as it is
-    /// reads None there, and still reads Ready only for a device Pool no one recorded.
     #[test]
     fn local_storage_needs_to_read_the_marker() {
         let recorded = |path: &Path| took_action(path, Action::Record);
@@ -1454,9 +1454,6 @@ mod tests {
         );
     }
 
-    /// What is left of the second finding: the installer stopped between `zpool create`
-    /// and `remember_device_pool`, so no marker records the labelled disk, and once the
-    /// host boots without it `local_storage` reads Ready.
     #[test]
     fn current_code_reads_ready_while_an_unrecorded_device_is_missing() {
         let path = breaks(as_is(), READY_ONLY_WITH_THE_DISK);
@@ -1525,11 +1522,6 @@ mod tests {
         }
     }
 
-    /// Without the installation gate, a Volume create builds `ployz` after the installer's
-    /// checks, and the installer's `zpool create` then labels the disk beside it, with no
-    /// disk missing. The model does not run `create`'s cleanup (`ployzd_volplugin::volume_plugin::pool::PoolStorage::create`), so the
-    /// test keeps to paths where `ployz` was built before the label, which no cleanup
-    /// undoes.
     #[test]
     fn the_installation_gate_keeps_volume_creates_out_of_the_install() {
         let present = |path: &Path| !took_action(path, Action::DiskMissing);
@@ -1540,10 +1532,7 @@ mod tests {
                 ..Broken::default()
             }),
             NO_ROOT_BESIDE_DEVICE,
-            |path| {
-                !took_action(path, Action::DiskMissing)
-                    && last(path).last == Some(Action::ZpoolCreate)
-            },
+            labelled_beside_ployz,
         );
         let assessed = position(&path, Action::Assess).expect("the installer checked the host");
         let created = position(&path, Action::CreateRoot).expect("the plugin created ployz");
@@ -1593,11 +1582,6 @@ mod tests {
         assert!(!last(&path).host.root);
     }
 
-    /// With `remember_device_pool` before `zpool create`, an installer that stops between
-    /// them leaves a marker for a disk with no label. The story ends on List's `recover`
-    /// refusing on that marker; a Volume create there takes the same refusal
-    /// (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`). A List while that installer still runs refuses too,
-    /// so the test keeps to paths where the installer stopped.
     #[test]
     fn ownership_is_recorded_only_after_zpool_create() {
         let path = breaks_where(
@@ -1606,7 +1590,7 @@ mod tests {
                 ..Broken::default()
             }),
             NOTHING_STRANDED,
-            |path| last(path).installer == Installer::Stopped,
+            installer_stopped,
         );
         let broken = last(&path);
         assert_eq!(broken.took, Some(Branch::RefusesOwned));
@@ -1681,12 +1665,6 @@ mod tests {
         assert!(broken.went_missing && broken.host.intent && !broken.host.marker);
     }
 
-    /// Without clearing a stale intent, an installer that stops before `zpool create`
-    /// leaves an intent on a disk that never got a label. The story ends on List's
-    /// `recover` refusing on that intent; a Volume create there takes the same refusal,
-    /// which the fix adds beside the marker's (`ployzd_volplugin::volume_plugin::pool::PoolStorage::recover`). A List while
-    /// that installer still runs refuses too, so the test keeps to paths where the
-    /// installer stopped.
     #[test]
     fn the_fix_needs_a_stale_intent_to_clear() {
         let path = breaks_where(
@@ -1695,7 +1673,7 @@ mod tests {
                 ..Fix::default()
             }),
             NOTHING_STRANDED,
-            |path| last(path).installer == Installer::Stopped,
+            installer_stopped,
         );
         let broken = last(&path);
         assert_eq!(broken.took, Some(Branch::RefusesIntent));
