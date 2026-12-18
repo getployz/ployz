@@ -180,7 +180,6 @@ export const runAgentCall = Effect.fn("Agent.runCall")(function* (caller: AgentC
   return result;
 });
 
-/** Runs one agent tool call as `caller` to its own answer. */
 const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call: AgentCall) {
   return done(yield* finish(agentStart(call.tool, call.input, placeOf(caller, call.page), call.key), agentRead(caller), agentWrite(caller)));
 });

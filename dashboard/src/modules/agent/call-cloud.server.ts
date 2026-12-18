@@ -26,7 +26,7 @@ const answer = <A>(value: A): StoreResult<A> => ({ ok: true, value });
 
 const CONNECT_SERVERS = { fix: { fix: "connect_servers" } };
 const unreachable = () => refused("unavailable", SERVERS_UNANSWERED_MESSAGE, CONNECT_SERVERS);
-/** What Cloud says of a read or change only Servers answer now. */
+/** What Cloud says of a read or change only Servers answer. */
 const NOT_IN_CLOUD = "Cloud doesn't run this anymore. Use ployz against your Servers.";
 export const NO_SERVERS_MESSAGE = "This Organization has no servers yet. Add one from a terminal; staging still works without one.";
 
@@ -59,8 +59,8 @@ const runtimeAsk = (organizationId: string, query: CloudQuery, readable: Readonl
   }).pipe(Effect.scoped);
 
 /**
- * The Namespaces `caller` may read with `permission`: null for a caller held to no Environments, who reads all. Cloud no
- * longer knows which Namespace is which Environment's, so a caller held to Environments reads none.
+ * The Namespaces `caller` may read with `permission`: null for a caller held to no Environments, who reads all. Cloud
+ * doesn't know which Namespace is which Environment's, so a caller held to Environments reads none.
  */
 const readableNamespaces = (caller: Caller, permission: Permission, namespace: string | null, organizationWide: boolean) => {
   if (callerEnvironment(caller) === undefined) return { readable: null } as const;

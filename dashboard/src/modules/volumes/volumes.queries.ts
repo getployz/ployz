@@ -1,4 +1,4 @@
-/** @data-source remote: no Volume places; every read answers unread until Servers serve them to the dashboard */
+/** @data-source remote: no Volume places; every read answers unread */
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { EnvironmentRef, Places } from "@ployz/sdk";
 
@@ -8,7 +8,7 @@ type EnvironmentPlaces =
 
 const UNREAD: EnvironmentPlaces = { kind: "unread", message: "Cloud no longer knows where your Volumes live." };
 
-/** Where each of an Environment's Volumes lives: unread, since Cloud no longer knows an Environment's Volumes. */
+/** Where each of an Environment's Volumes lives: unread, since Cloud doesn't know an Environment's Volumes. */
 export const placesQuery = (organizationSlug: string, environment: EnvironmentRef) => queryOptions({
   queryKey: ["volume-places", organizationSlug, environment.project, environment.environment] as const,
   queryFn: async (): Promise<EnvironmentPlaces> => UNREAD,
@@ -27,7 +27,7 @@ export function useVolumePlaces(organizationSlug: string, environment: Environme
   return { status: "read", places: data.places[volumeId] ?? null };
 }
 
-/** Whether a restore of `volumeId` runs in this tab: none can now. */
+/** Whether a restore of `volumeId` runs in this tab: never. */
 export function useRestoreProgress(_organizationSlug: string, _volumeId: string) {
   return { running: false, failed: null };
 }

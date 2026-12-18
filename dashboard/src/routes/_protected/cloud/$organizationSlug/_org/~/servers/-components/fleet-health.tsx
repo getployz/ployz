@@ -10,7 +10,6 @@ const PARTS = [
 
 type FleetServer = { readonly machine: { readonly id: string }; readonly status: ServerStatus };
 
-/** Servers per status. */
 export function fleetHealth(servers: readonly FleetServer[]) {
   const counts = { online: 0, building: 0, degraded: 0, offline: 0, unknown: 0 };
   for (const server of servers) counts[server.status] += 1;

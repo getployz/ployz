@@ -85,7 +85,7 @@ const readTrash = (session: PloyzSession, machine: MachineTarget) => session.lis
 const supportsRestoreInto = (capabilities: readonly string[] | undefined) =>
   capabilities !== undefined && capabilities.includes(requirements.trashRestoreInto.capability);
 
-/** Each Namespace's Environment, as Cloud last knew it; which Volumes it holds and what is in Org Trash, Cloud no longer knows. */
+/** Each Namespace's Environment, as Cloud last knew it. Cloud doesn't know which Volumes it holds or what is in Org Trash. */
 export const loadOwnershipContext = Effect.fn("Trash.ownership")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const namespaces = yield* drizzle.select({ namespace: environmentPlace.namespace, project: environmentPlace.project, environment: environmentPlace.environment })

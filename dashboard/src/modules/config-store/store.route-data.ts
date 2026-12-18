@@ -8,12 +8,12 @@ import type { StoreViewOf } from "./store.contract";
 type Projects = StoreViewOf<{ query: "projects" }>["projects"];
 type Environment = StoreViewOf<{ query: "environments"; project: string }>["environments"][number];
 
-/** The Organization's Projects: none, until Servers serve them to the dashboard directly. */
+/** The Organization's Projects: none, since Cloud holds none. */
 export async function requireStoreProjects(_context: RouteDataContext, _organizationSlug: string): Promise<Projects> {
   return [];
 }
 
-/** The Environment a route names: none is found until Servers serve them to the dashboard directly. */
+/** The Environment a route names: never found, since Cloud holds no Environments. */
 export async function requireStoreEnvironment(_context: RouteDataContext,
   _input: { organizationSlug: string; projectSlug: string; environmentSlug: string }): Promise<Environment> {
   throw notFound();

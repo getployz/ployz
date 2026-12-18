@@ -128,7 +128,7 @@ export const readActivity = Effect.fn("Activity.read")(function* (caller: Caller
   if (query.service !== null && query.namespace === null) return refused("invalid_argument", "Name the Service's Environment too.");
   const before = query.before === null ? null : parseCursor(query.before);
   if (query.before !== null && before === null) return refused("invalid_argument", "That page cursor isn't one Activity wrote.");
-  // Cloud no longer knows which Namespace is which Environment's, so a caller held to Environments reads none.
+  // Cloud doesn't know which Namespace is which Environment's, so a caller held to Environments reads none.
   const held = callerEnvironment(caller) !== undefined;
   if (held && query.namespace !== null) {
     const outside = refusedFor(caller, "metrics:read", "organization");

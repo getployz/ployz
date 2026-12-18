@@ -1,4 +1,4 @@
-/** @data-source remote: no Config Store view; every read answers unavailable until Servers serve Projects to the dashboard */
+/** @data-source remote: no Config Store view; every read answers unavailable */
 import { queryOptions } from "@tanstack/react-query";
 import type {
   AppliedQuery, BuildLogQuery, CanvasQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, HistoryAction, DeploymentQuery,
@@ -9,7 +9,7 @@ import type { CollectionScope } from "#/collections/scope";
 import { refusal } from "#/lib/refusal";
 import type { StoreResult, StoreViewOf } from "./store.contract";
 
-/** What every view answers until Servers serve Projects to the dashboard directly. */
+/** What every view answers: Cloud holds no Projects. */
 const OFFLINE = { ok: false, refusal: refusal("unavailable", "Projects aren't available in the dashboard yet. Use your Servers directly.") } as const;
 
 export const storeViewPrefix = (organizationSlug: string) => ["store-view", organizationSlug] as const;

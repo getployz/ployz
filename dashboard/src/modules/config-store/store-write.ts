@@ -29,7 +29,7 @@ function refused(): Write<ConfigWritten> {
   return write;
 }
 
-/** Every write refuses until Servers take changes from the dashboard directly. */
+/** Every write refuses: Cloud holds no Projects to change. */
 export function useStoreWriter(_organizationSlug: string) {
   return {
     edit: (_edit: StoreEdit) => refused(),

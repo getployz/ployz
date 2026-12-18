@@ -3,7 +3,7 @@ import { organization } from "#/modules/organization/tables";
 
 /**
  * Each Environment's Project and Environment names and the Namespace it runs in, so uptime alerts, crash mail and
- * analytics salts can name and find it. Filled from the Config Store when Cloud dropped it; nothing writes it since.
+ * analytics salts can name and find it. Copied once from the dropped Config Store; nothing writes it.
  */
 export const environmentPlace = pgTable(
   "environment_place",

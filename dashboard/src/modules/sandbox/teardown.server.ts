@@ -81,7 +81,6 @@ const keptStep = Effect.fn("AnonymousTeardown.keptStep")(function* (organization
   return again.state === "lapsed" ? null : step(organizationId, again.state, "nothing");
 });
 
-/** Where Organization `organizationId` stands. */
 export const readSandboxState = readOrganizationState;
 
 /**

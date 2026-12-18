@@ -132,7 +132,7 @@ export const createOrganizationToken = Effect.fn("OrganizationToken.create")(fun
   return made(minted);
 });
 
-/** A CI key's one Environment: refused, since Cloud no longer knows which Environments the Organization has. */
+/** A CI key's one Environment: refused, since Cloud doesn't know which Environments the Organization has. */
 export const ciEnvironment = (_caller: Caller, _id: string) =>
   Effect.fail(new Validation({ message: "Cloud can't scope a key to an Environment now. No changes made.", userFacing: true }));
 

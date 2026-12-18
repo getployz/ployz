@@ -41,7 +41,7 @@ export const permissionsCliRoutes = {
   "GET organization-asks": () => Effect.succeed(shownAsks(ASKS)),
 } satisfies CliRoutes;
 
-/** Every ask is on: no setting turns one off now. */
+/** Every ask is on: no setting turns one off. */
 const ASKS: OrganizationAsks = { serverRemovals: "ask", agentDeploys: "ask", destructiveDeploys: "ask" };
 
 const shownAsks = (organization: OrganizationAsks) => ({

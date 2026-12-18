@@ -47,7 +47,7 @@ function emptyRead<T>(window: MetricWindow, at: number, history: T): MetricRead<
   return { type: "history", window, at, history };
 }
 
-/** A Service's metrics, by its Store ID: none, since Cloud no longer knows which runtime a Store Service is. */
+/** A Service's metrics, by its Store ID: none, since Cloud doesn't know which runtime a Store Service is. */
 export const readServiceMetrics = Effect.fn("Metrics.readServiceMetrics")(function* (actor: Actor, input: ReadServiceMetricsInput) {
   yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
@@ -55,7 +55,7 @@ export const readServiceMetrics = Effect.fn("Metrics.readServiceMetrics")(functi
   return emptyRead<ServiceHistory>(window, at, { stepMs: stepFor(window), points: [], servers: [] });
 });
 
-/** An Environment's crashes by Service: none, since Cloud no longer knows an Environment's Services. */
+/** An Environment's crashes by Service: none, since Cloud doesn't know an Environment's Services. */
 export const readEnvironmentCrashes = Effect.fn("Metrics.readEnvironmentCrashes")(function* (actor: Actor, input: ReadEnvironmentCrashesInput) {
   yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
