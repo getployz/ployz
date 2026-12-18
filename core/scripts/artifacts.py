@@ -51,9 +51,9 @@ SDK = "crates/ployz-sdk"
 SDK_FILES = ("ployz-sdk.node", "generated/payloads.d.ts", "generated/capabilities.d.ts", "generated/capabilities.js",
              "generated/capabilities.mjs", "generated/cloud-contract.d.ts", "generated/cloud-contract.js",
              "generated/cloud-contract.mjs", "generated/config-wasm.mjs", "generated/config_wasm_bg.wasm",
-             "generated/native.d.ts")
+             "generated/connect-wasm.mjs", "generated/connect_wasm_bg.wasm", "generated/native.d.ts")
 KINDS = {
-    "sdk": Kind("cloud-sdk", ("ployz-sdk", "ployz-config-wasm"), SDK_FILES,
+    "sdk": Kind("cloud-sdk", ("ployz-sdk", "ployz-config-wasm", "ployz-connect-wasm"), SDK_FILES,
                 "sdk-v4", ("scripts/build-cloud-sdk.sh", "scripts/build-config-wasm.sh"),
                 tuple(f"{SDK}/{name}" for name in SDK_FILES if name.startswith("generated/")),
                 (f"{SDK}/src", f"{SDK}/index.d.ts", f"{SDK}/index.js", f"{SDK}/wrap.js",
@@ -62,7 +62,9 @@ KINDS = {
                  "crates/ployz-authority/src/authority/session.rs", "crates/ployz-authority/src/authority/validity.rs"),
                 ("config-wasm",), ("ts_rs", "TS")),
     # Part of the SDK, cached on its own so the addon can rebuild without it. CI never uploads it alone.
-    "config-wasm": Kind("config-wasm", ("ployz-config-wasm",), ("generated/config-wasm.mjs", "generated/config_wasm_bg.wasm"), "wasm-v2",
+    "config-wasm": Kind("config-wasm", ("ployz-config-wasm", "ployz-connect-wasm"),
+                        ("generated/config-wasm.mjs", "generated/config_wasm_bg.wasm",
+                         "generated/connect-wasm.mjs", "generated/connect_wasm_bg.wasm"), "wasm-v3",
                         ("scripts/build-config-wasm.sh",)),
     "ployzd": Kind("ployzd", ("ployzd",), ("ployzd",), "dev-debug0-strip-v1", machine=True),
     "ployz": Kind("ployz", ("ployz",), ("ployz",), "dev-debug0-strip-v1"),

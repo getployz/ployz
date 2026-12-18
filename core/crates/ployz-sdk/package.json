@@ -12,6 +12,10 @@
     },
     "./package.json": "./package.json",
     "./index.d.ts": "./index.d.ts",
+    "./browser": {
+      "types": "./browser.d.ts",
+      "default": "./browser.mjs"
+    },
     "./warm": {
       "types": "./warm.d.ts",
       "default": "./warm.mjs"
@@ -47,6 +51,7 @@
     "wrap.js",
     "index.d.ts",
     "browser.mjs",
+    "browser.d.ts",
     "generated",
     "config.mjs",
     "config.d.ts",

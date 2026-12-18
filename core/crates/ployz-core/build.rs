@@ -23,7 +23,12 @@ fn main() {
         }};
     }
     let machine_rpc = rpc_catalog!(build_service).build();
-    tonic_build::manual::Builder::new().compile(&[machine_rpc]);
+    // The browser only dials: no server, and no tonic transport to dial with.
+    let native = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32");
+    tonic_build::manual::Builder::new()
+        .build_server(native)
+        .build_transport(native)
+        .compile(&[machine_rpc]);
 }
 
 fn bidi_method(name: &str, route: &str) -> tonic_build::manual::Method {
