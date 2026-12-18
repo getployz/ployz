@@ -30,7 +30,6 @@ export const GITHUB_API_VERSION = "2022-11-28";
 type GithubRequestHeaders = { "X-GitHub-Api-Version": string; Accept?: string; Authorization?: string };
 export type GithubObservationOperation =
   | "resolve_repository"
-  | "list_push_runs"
   | "resolve_branch_head"
   | "compare_commits"
   | "fetch_check_suite"
@@ -43,11 +42,8 @@ export type GithubObservationOperation =
   | "resolve_commit"
   | "installation_token"
   | "download_source"
-  | "fetch_workflow"
   | "dispatch_workflow"
   | "cancel_run"
-  | "rerun_run"
-  | "fetch_run"
   | "fetch_installation"
   | "fetch_pull_request"
   | "list_check_runs"
