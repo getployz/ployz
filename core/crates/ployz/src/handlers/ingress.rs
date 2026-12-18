@@ -10,7 +10,7 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use super::{Error, leaf_matches, with_client};
-use crate::cli::{base, choice, positional, switch, value};
+use crate::cli::{base, choice, positional, switch};
 use crate::ingress::{Doors, MachineDoors, checked_doors, use_doors};
 use crate::ui::{self, Cell, Gaps, Table};
 
@@ -47,8 +47,7 @@ pub(crate) fn use_command(command: Command) -> Command {
         "Examples:\n",
         "  ployz ingress use public\n",
         "  ployz ingress use tunnel\n",
-        "  ployz ingress use tunnel --token-stdin < token.txt\n",
-        "  ployz ingress use tunnel --cloudflare-token-stdin --zone example.com < api-token.txt"
+        "  ployz ingress use tunnel --token-stdin < token.txt"
     ))
     .arg(
         positional("door", true)
@@ -61,16 +60,6 @@ pub(crate) fn use_command(command: Command) -> Command {
     .arg(
         switch("token-stdin", None)
             .help("Read the Cloudflare tunnel token from stdin instead of asking for it"),
-    )
-    .arg(
-        switch("cloudflare-token-stdin", None)
-            .conflicts_with("token-stdin")
-            .help("Read a Cloudflare API token from stdin; Ployz Cloud creates the tunnel and its DNS record"),
-    )
-    .arg(
-        value("zone", None)
-            .requires("cloudflare-token-stdin")
-            .help("The Cloudflare zone generated addresses go under, such as example.com"),
     )
 }
 
@@ -113,11 +102,6 @@ pub(crate) fn use_doors_on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Don
     let doors = leaf
         .get_one::<fn() -> IngressDoors>("door")
         .map_or_else(IngressDoors::public, |door| door());
-    if leaf.get_flag("cloudflare-token-stdin") {
-        return Err(super::unavailable::through_cloud(
-            "Setting Cloudflare Tunnel up with --cloudflare-token-stdin",
-        ));
-    }
     let token = if leaf.get_flag("token-stdin") {
         Some(read_token(std::io::stdin())?)
     } else {
