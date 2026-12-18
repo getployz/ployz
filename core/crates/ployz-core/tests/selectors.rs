@@ -49,8 +49,22 @@ fn machine_target_resolution_prefers_ids_and_keeps_name_ambiguity() {
     let first = machine('1', "duplicate", 1);
     let second = machine('2', "duplicate", 2);
     let id_collision = machine('3', first.id.as_str(), 3);
-    let visible = [first.clone(), second.clone(), id_collision];
+    let visible = [first.clone(), second.clone(), id_collision.clone()];
 
+    let selected = FanoutSelector::One(MachineTarget::from(&second.id));
+    assert_eq!(
+        resolve_machine_selectors(&visible, &[selected.clone(), FanoutSelector::All, selected])
+            .unwrap(),
+        [second.clone(), first.clone(), id_collision]
+    );
+    let duplicate = MachineTarget::parse("duplicate").unwrap();
+    assert_eq!(
+        resolve_machine_selectors(&visible, &[FanoutSelector::One(duplicate.clone())]),
+        Err(MachineSelectorError::Ambiguous {
+            selector: duplicate,
+            matches: vec![first.id, second.id],
+        })
+    );
     assert_eq!(
         MachineTarget::from(&first.id).resolve(&visible),
         NameMatches::One(&first)
@@ -369,6 +383,7 @@ fn machine(id: char, name: &str, seed: u8) -> Machine {
         name: MachineName::parse(name).unwrap(),
         subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([seed; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: Some(IpAddr::from([192, 0, 2, seed])),
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{seed}:51820").parse().unwrap(),

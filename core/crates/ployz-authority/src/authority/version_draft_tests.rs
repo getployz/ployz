@@ -31,6 +31,7 @@ fn asked(pins: BTreeMap<String, String>) -> VersionsAsked {
         cluster: SealingPublicKey::from_bytes(CLUSTER),
         namespace: Namespace::parse("shop").unwrap(),
         volumes: PlannedVolumes::new(),
+        first_on: None,
         services: vec![
             spec("web", &format!("ghcr.io/acme/web@{DIGEST}")),
             spec("postgres", "postgres:17"),
@@ -43,6 +44,7 @@ fn asked(pins: BTreeMap<String, String>) -> VersionsAsked {
         against: Relayed {
             parents: BTreeMap::new(),
             trusted: Trust::default(),
+            receipts: None,
             containers: Vec::new(),
             unanswered: Vec::new(),
         },
@@ -181,6 +183,23 @@ fn data_from_before_births_that_no_server_lists_in_use_refuses_before_any_bundle
         "mounts": [{"volume": "data", "target": "/var/lib/postgresql/data"}]
     }))
     .unwrap());
+    let mut fresh = legacy.clone();
+    fresh.volumes =
+        serde_json::from_value(json!({"pg-data": {"name": "database", "unborn": true}})).unwrap();
+    assert!(matches!(
+        fresh.clone().draft(),
+        Err(DraftError::Birth(birth::BirthError::NoServer(_)))
+    ));
+    let server = MachineId::parse("2".repeat(32)).unwrap();
+    fresh.first_on = Some(server);
+    let draft = fresh.draft().unwrap().unwrap();
+    let birth = draft
+        .steps
+        .iter()
+        .flat_map(|step| step.births.values())
+        .next()
+        .unwrap();
+    assert_eq!(birth.first_on, Some(server));
     legacy.against.unanswered = vec!["web-2".to_owned()];
     let refused = legacy.draft().unwrap_err().to_string();
     assert!(
@@ -854,13 +873,42 @@ mod session_parent {
             passkey: passkey.passkey(),
             approved_by: PasskeyApprover::Server,
         }];
+        let key = Signer::from_seed(&[1; 32]);
+        let issuer = crate::authority::Member {
+            id: crate::MachineId::parse("1".repeat(32)).unwrap(),
+            public_key: crate::WireGuardPublicKey([1; 32]),
+            waypost_key: crate::WaypostPublicKey(*key.public().as_bytes()),
+            subnet: crate::MachineSubnet::parse("10.210.1.0/24").unwrap(),
+        };
+        let installation = crate::authority::Installation {
+            root: issuer.id,
+            network: "10.210.0.0/16".parse().unwrap(),
+            cluster: SealingPublicKey::from_bytes(CLUSTER),
+        };
+        let mut statement = signed_in_session(&passkey);
+        statement.admission = admitted_at.and_then(|admitted_at| {
+            crate::authority::receipt::issue(
+                crate::authority::Receipted::Admission {
+                    witness: SessionWitness::of(&statement).unwrap(),
+                    version: crate::authority::VersionBodyDigest::of_body(&statement.body),
+                },
+                installation,
+                &issuer,
+                &key,
+                Timestamp::from_millis(admitted_at).unwrap(),
+            )
+            .map(Box::new)
+        });
+        asked.against.receipts = Some(crate::authority::ReceiptTrust {
+            installation,
+            issuers: vec![issuer],
+        });
         asked.against.parents = BTreeMap::from([(
             ServiceName::parse("web").unwrap(),
             serde_json::from_value(json!({
                 "parent": "signed",
-                "statement": signed_in_session(&passkey),
+                "statement": statement,
                 "spec": web(),
-                "admitted_at": admitted_at,
             }))
             .unwrap(),
         )]);
@@ -907,38 +955,56 @@ mod session_parent {
             challenge: &grant.challenge(),
             ..HONEST
         }));
-        let bundle = Signed::in_session(&plan, &browser, grant).unwrap();
-        let step = Signed::proposed(&rule, bundle).unwrap();
-        let opens = |now: u64, witnessed| {
+        let mut bundle = Signed::in_session(&plan, &browser, grant).unwrap();
+        let key = Signer::from_seed(&[1; 32]);
+        let issuer = crate::authority::Member {
+            id: crate::MachineId::parse("1".repeat(32)).unwrap(),
+            public_key: crate::WireGuardPublicKey([1; 32]),
+            waypost_key: crate::WaypostPublicKey(*key.public().as_bytes()),
+            subnet: crate::MachineSubnet::parse("10.210.1.0/24").unwrap(),
+        };
+        let installation = crate::authority::Installation {
+            root: issuer.id,
+            network: "10.210.0.0/16".parse().unwrap(),
+            cluster,
+        };
+        let unwitnessed = Signed::proposed(&rule, bundle.clone()).unwrap();
+        bundle.witness = crate::authority::receipt::issue(
+            crate::authority::Receipted::Witness(SessionWitness::of(&bundle).unwrap()),
+            installation,
+            &issuer,
+            &key,
+            plan.issued_at.plus(60_000),
+        )
+        .map(Box::new);
+        let witnessed = Signed::proposed(&rule, bundle).unwrap();
+        let opens = |step: &Signed<AutoDeployRule>, now: u64| {
             let trusted = trusting(&passkey).with_session_clock(SessionClock {
                 cluster,
                 now: plan.issued_at.plus(now),
                 ended: Vec::new(),
-                witnessed,
+                receipts: Some(crate::authority::ReceiptTrust {
+                    installation,
+                    issuers: vec![issuer.clone()],
+                }),
             });
             verify_signature(
                 crate::authority::Budget::default()
-                    .charge(&step, &trusted)
+                    .charge(step, &trusted)
                     .unwrap(),
                 Some(cluster),
             )
             .map(|_| ())
         };
-        let seen = SessionWitness::of(&step).unwrap();
-        assert_eq!(opens(60_000, Vec::new()), Ok(()));
+        assert_eq!(opens(&unwitnessed, 60_000), Ok(()));
         assert_eq!(
-            opens(20 * 60_000, Vec::new()),
+            opens(&unwitnessed, 20 * 60_000),
             Err(AuthorityRefusal::Expired)
         );
         assert_eq!(
-            opens(
-                20 * 60_000,
-                vec![crate::authority::Witnessed {
-                    witness: seen,
-                    seen_at: plan.issued_at.plus(60_000)
-                }]
-            ),
-            Ok(())
+            opens(&witnessed, 20 * 60_000),
+            Ok(()),
+            "a rule step stands after its session by its bundle's witness"
         );
     }
 }

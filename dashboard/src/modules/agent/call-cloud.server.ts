@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, BackupsAnswer, ServersAnswer, Signed, SnapshotsAnswer, Subject, VolumeRun } from "@ployz/sdk";
+import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, BackupsAnswer, ServersAnswer, Signed, SnapshotsAnswer, Subject } from "@ployz/sdk";
 import { Clock, Data, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
@@ -29,7 +29,7 @@ import {
   type OperationCall,
   removeServer,
   rollbackVolume,
-  runVolume,
+  resizeVolumeAs,
   setServer,
   refusedFor,
   upgradeBehind,
@@ -38,13 +38,11 @@ import {
 import { decide, landsIn } from "#/modules/policy/decide";
 import { effective } from "#/modules/policy/effective";
 import { hasApprover } from "#/modules/operations/gate.server";
-import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
+import { OPERATIONS } from "#/modules/operations/operations";
 import type { Permission } from "#/modules/organization/permissions";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { observeVolumeCopies, rpcErrorCode, sdkFailureMessage } from "#/modules/runtime/ployz.server";
-import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { dockerVolumeName } from "#/modules/runtime/naming";
-import { refreshMirror } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
 import { mirrorOnto, mirrorsOf, snapshotsOf } from "#/modules/volumes/volumes.server";
 import { BACK_UP_REQUIRES, backUpVolume, backupsOfVolume } from "#/modules/backups/backups.server";
 import { Conflict, NotFound, Validation } from "#/server/public-error";
@@ -350,29 +348,12 @@ const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: 
   return { decision: decision.effect, reason, rule: `${decision.rule.id} (${decision.rule.source})` };
 });
 
-const volumeRunInput = (run: Exclude<VolumeRun, { run: "mirror" | "rollback" | "back_up" }>, name: string): VolumeRunInput => {
-  switch (run.run) {
-    case "resize":
-      return { kind: "resize", args: { maximum_bytes: run.maximum_bytes } };
-    case "sync":
-      return { kind: "sync", args: { full: run.full } };
-    case "move":
-      return { kind: "move", args: { to: run.to.name, machine: run.to.machine } };
-    case "release":
-      return { kind: "release", args: {} };
-    case "remove_mirror":
-      return { kind: "delete_mirror", args: { slot: null, confirmed_name: name, role: "any" } };
-    case "restore":
-      return { kind: "restore", args: { from: run.from.name, machine: run.from.machine } };
-  }
-};
-
 export type SignedSteps = { readonly removal?: Signed | undefined; readonly copy?: Signed | undefined };
 
 const MIRROR_REQUIRES = "servers:operate" satisfies Permission;
 
 const lossOf = (action: Act["action"]): AcceptedLoss | null | undefined =>
-  "loss" in action ? action.loss : action.action === "volume" && "loss" in action.run ? action.run.loss : undefined;
+  "loss" in action ? action.loss : undefined;
 
 const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): ServerPolicyChange => ({
   ...(set.accepts_builds !== null && { acceptsBuilds: set.accepts_builds }),
@@ -469,12 +450,10 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
     case "volume": {
       // Its Environment is known only once found; the permission is known now, so a token without it never waits on Servers.
       const { run } = action;
-      const quickSync = run.run === "sync" && !run.full;
-      const requires = quickSync ? OPERATIONS["volume.sync"].requires
-        : run.run === "mirror" ? MIRROR_REQUIRES
+      const requires = run.run === "mirror" ? MIRROR_REQUIRES
         : run.run === "rollback" ? OPERATIONS["volume.rollback"].requires
         : run.run === "back_up" ? BACK_UP_REQUIRES
-        : VOLUME_OPERATIONS[volumeRunInput(run, "").kind].requires;
+        : OPERATIONS["volume.resize"].requires;
       const lacking = refusedFor(caller, requires, "store");
       if (lacking !== null) return lacking;
       const found = yield* beforeWrite(findVolume(organizationId, action.volume));
@@ -513,18 +492,12 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
           reason: `Restored ${found.name} to ${run.snapshot} as new volume ${rolled.restored}, mounted in its place. Deploy to start on it.`, servers: [], kept: [], unanswered: [],
         });
       }
-      if (quickSync) {
-        const unsynced = refusedFor(caller, OPERATIONS["volume.sync"].requires, landsIn(found.environmentId));
-        if (unsynced !== null) return unsynced;
-        const synced = yield* refreshMirror({ userId: caller.userId, organizationId }, found.environment, action.volume);
-        if (!synced.ok) return synced;
-        return answer<Operation>({
-          attempt: dashedAttempt(attempt), run: `sync ${found.name}`, state: "done", requested_at: now, ended_at: now,
-          reason: synced.lines.join("\n"), servers: [], kept: [], unanswered: [],
-        });
-      }
-      const input = { volumeId: action.volume, environment: found.environment, ...volumeRunInput(run, found.name) };
-      return yield* admitted(yield* runVolume(caller, input, call), { kind: "volume", volume: action.volume }, "Volume");
+      const resized = yield* resizeVolumeAs(caller, { volumeId: action.volume, environment: found.environment, maximumBytes: run.maximum_bytes });
+      if (!resized.ok) return resized;
+      return answer<Operation>({
+        attempt: dashedAttempt(attempt), run: `resize ${found.name}`, state: "done", requested_at: now, ended_at: now,
+        reason: `${found.name} now holds ${Math.round(resized.held.bound_bytes / 1e9)} GB.`, servers: [], kept: [], unanswered: [],
+      });
     }
   }
 }, Effect.scoped);

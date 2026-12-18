@@ -802,7 +802,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_build_refused_by_enforcement_is_told_apart_by_its_capability() {
-        let (client, _server) = crate::connect::test_support::rpc_bidi_client(|_| async {
+        let (mut client, _server) = crate::connect::test_support::rpc_bidi_client(|_| async {
             Err::<tonic::Response<tokio_stream::Iter<std::vec::IntoIter<Result<_, _>>>>, _>(
                 tonic::Status::with_details(
                     tonic::Code::PermissionDenied,
@@ -814,8 +814,10 @@ mod tests {
             )
         })
         .await;
+        let builder = MachineId::random();
+        client.enter_at(builder);
         let error = client
-            .check_build_capabilities(MachineId::random(), &[], &CancellationToken::new())
+            .check_build_capabilities(builder, &[], &CancellationToken::new())
             .await
             .unwrap_err();
         assert!(
@@ -841,7 +843,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_dropped_build_stream_names_its_transport_cause() {
-        let (client, _server) = crate::connect::test_support::rpc_bidi_client(|_| async {
+        let (mut client, _server) = crate::connect::test_support::rpc_bidi_client(|_| async {
             let queued = remote::encode(&Event::Progress(Progress::Stage(Stage::Queued))).unwrap();
             Ok(tonic::Response::new(tokio_stream::iter([
                 Ok(queued),
@@ -849,6 +851,8 @@ mod tests {
             ])))
         })
         .await;
+        let builder = MachineId::random();
+        client.enter_at(builder);
         let Err(Refused {
             failure: RemoteBuildFailure::Failed { stage, message, .. },
             ..
@@ -856,7 +860,7 @@ mod tests {
             &client,
             Input::Check(Vec::new()),
             Route::Build,
-            MachineId::random(),
+            builder,
             &CancellationToken::new(),
             &mut |_| {},
             &Default::default(),

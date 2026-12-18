@@ -2,24 +2,27 @@ use std::collections::BTreeMap;
 
 use axum::{Json, extract::State};
 use ployz_core::{
-    CopyRefusal, DockerVolumeName, PullState, RpcError, SetVolumeCopyRefused, Snapshot,
-    SnapshotName, VolumeCopy, VolumeGen,
+    DockerVolumeName, PullState, RpcError, SendSource, SendStream, Snapshot, SnapshotName,
+    SwitchError, VolumeCopy, error_chain::inline,
 };
 
 use super::{
-    PluginError, Result, VolumeName, VolumeStorage,
-    copy::{Scope, no_room, refuse},
+    Dataset, PluginError, Result, VolumeName, VolumeStorage,
+    inspect::answering,
     marks::{Mark, Write},
-    storage::Holds,
-    transfer::STOP_DEADLINE,
+    pool::UnlabeledBacking,
+    storage::{FirstPool, Holds},
+    transfer::{Busy, ReceiveFailure, STOP_DEADLINE, Stop},
 };
 use crate::{
     dataset_layout::DatasetLayout,
+    machine_pool::MachinePool,
     volume_copy::{
-        MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorBatonRequest, MirrorHold, MirrorHoldRequest,
+        FenceRequest, MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorHold, MirrorHoldRequest,
         MirrorHoldsRequest, MirrorPointRequest, MirrorPullRequest, MirrorSeen, MirrorStartRequest,
-        MirrorStarted, MirrorStopRequest, PullRequest, SnapshotRequest, VolumeUsageRequest,
+        MirrorStarted, MirrorStopRequest, PullRequest, VolumeUsageRequest,
     },
+    volume_send::protocol,
 };
 
 pub(super) async fn start(
@@ -57,24 +60,24 @@ pub(super) async fn hold(
     Json(storage.mirror_hold(&request).await.map_err(RpcError::from))
 }
 
-pub(super) async fn land(
+pub(super) async fn fence(
     State(storage): State<VolumeStorage>,
-    Json(request): Json<ployz_core::baton::Landing>,
+    Json(request): Json<FenceRequest>,
 ) -> Json<std::result::Result<(), RpcError>> {
-    Json(storage.mirror_land(&request).await)
+    Json(storage.volume_fence(&request).await)
 }
 
-pub(super) async fn baton(
+pub(super) async fn land(
     State(storage): State<VolumeStorage>,
-    Json(request): Json<MirrorBatonRequest>,
-) -> Json<std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError>> {
-    Json(storage.mirror_baton(&request.name).await)
+    Json(request): Json<ployz_core::mirror::Landing>,
+) -> Json<std::result::Result<(), RpcError>> {
+    Json(storage.mirror_land(&request).await)
 }
 
 pub(super) async fn usage(
     State(storage): State<VolumeStorage>,
     Json(request): Json<VolumeUsageRequest>,
-) -> Json<std::result::Result<ployz_core::baton::VolumeUsage, RpcError>> {
+) -> Json<std::result::Result<ployz_core::mirror::VolumeUsage, RpcError>> {
     Json(storage.volume_usage(&request.name).await)
 }
 
@@ -85,21 +88,211 @@ pub(super) async fn holds(
     Json(storage.mirror_holds(&request).await.map_err(RpcError::from))
 }
 
+pub(super) struct Admitted {
+    held: super::storage::HeldMutation,
+    pub(super) name: VolumeName,
+}
+
+pub(super) struct Scope {
+    held: super::storage::HeldMutation,
+    pub(super) pool: MachinePool,
+    pub(super) datasets: Vec<Dataset>,
+    pub(super) name: VolumeName,
+    restoring: Option<String>,
+}
+
+impl Scope {
+    pub(super) fn not_restoring(&self) -> std::result::Result<(), RpcError> {
+        match self.restoring {
+            Some(_) => Err(refused(format!(
+                "Volume {} is being restored from a backup; only that restore may change it",
+                self.name
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn root(&self) -> std::result::Result<Option<&Dataset>, RpcError> {
+        VolumeStorage::dataset(&self.datasets, &self.pool, &self.name).map_err(RpcError::from)
+    }
+
+    pub(super) fn slot(&self) -> Option<&Dataset> {
+        VolumeStorage::slot(&self.datasets, &self.pool, &self.name)
+    }
+
+    pub(super) fn fs(&self) -> Option<&Dataset> {
+        VolumeStorage::slot_fs(&self.datasets, &self.pool, &self.name)
+    }
+
+    fn fenced(&self) -> Option<&Dataset> {
+        VolumeStorage::fenced(&self.datasets, &self.pool, &self.name)
+    }
+}
+
 fn refused(message: String) -> RpcError {
-    refuse(CopyRefusal::NoTransition, None, message)
+    SwitchError::Precondition.rpc_error(message)
 }
 
 fn busy(error: &RpcError) -> bool {
-    matches!(
-        error.evidence::<SetVolumeCopyRefused>(),
-        Some(SetVolumeCopyRefused {
-            reason: CopyRefusal::Busy,
-            ..
-        })
-    )
+    matches!(error.evidence::<SwitchError>(), Some(SwitchError::Busy))
+}
+
+fn no_room(bound: u64, name: &VolumeName, error: &PluginError) -> RpcError {
+    SwitchError::NoCapacity.rpc_error(format!(
+        "this Machine has no room for a {bound} byte copy of {name}{}",
+        error.trash_note()
+    ))
 }
 
 impl VolumeStorage {
+    pub(super) async fn admit(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<Admitted, RpcError> {
+        let name = VolumeName::try_from(wire)?;
+        let held = self.admit_mutation().await?;
+        Ok(Admitted { held, name })
+    }
+
+    pub(super) async fn enter(
+        &self,
+        admitted: Admitted,
+        pool: MachinePool,
+    ) -> std::result::Result<Scope, RpcError> {
+        let datasets = self.datasets(&pool).await?;
+        let restoring = match VolumeStorage::slot(&datasets, &pool, &admitted.name) {
+            Some(slot) => self.marks(&slot.name).local(Mark::BackupRestore).await?,
+            None => None,
+        };
+        Ok(Scope {
+            held: admitted.held,
+            pool,
+            datasets,
+            name: admitted.name,
+            restoring,
+        })
+    }
+
+    pub(super) async fn scope(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<Option<Scope>, RpcError> {
+        let admitted = self.admit(wire).await?;
+        match self.pool.one_usable().await? {
+            Some(pool) => self.enter(admitted, pool).await.map(Some),
+            None if self.pool.has_held_a_pool()? => Err(PluginError::HeldPoolNotImported.into()),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) async fn first_pool(
+        &self,
+        bound: u64,
+        name: &VolumeName,
+    ) -> std::result::Result<MachinePool, RpcError> {
+        let _pool_guard = self.pool.lock_mutation().await?;
+        let gate = match self.pool_or_gate(UnlabeledBacking::Remove).await? {
+            FirstPool::Exists(pool) => return Ok(pool),
+            FirstPool::Absent(gate) => gate,
+        };
+        match self.pool.create(gate, bound).await {
+            Ok(created) => {
+                self.trash_new_pool(&created).await;
+                self.one_pool().await.map_err(RpcError::from)
+            }
+            Err(error @ PluginError::Capacity(..)) => Err(no_room(bound, name, &error)),
+            Err(error) => Err(RpcError::from(error)),
+        }
+    }
+
+    async fn copy_now(&self, scope: &Scope) -> std::result::Result<Option<VolumeCopy>, RpcError> {
+        self.current_copy(&scope.pool, &scope.name)
+            .await
+            .map_err(RpcError::from)
+    }
+
+    async fn written_since(
+        &self,
+        dataset: &str,
+        snapshot: &SnapshotName,
+    ) -> std::result::Result<bool, RpcError> {
+        let written = self
+            .zfs(&[
+                "get",
+                "-Hp",
+                "-o",
+                "value",
+                &format!("written@{snapshot}"),
+                dataset,
+            ])
+            .await?;
+        let bytes: u64 = written.trim().parse().map_err(|error| {
+            RpcError::internal(format!(
+                "ZFS returned an unreadable written byte count {written:?} for {dataset}@{snapshot}: {error}"
+            ))
+        })?;
+        Ok(bytes > 0)
+    }
+
+    /// Fences the Volume for `request.to`: stamps `ployz:fenced-for` on the root, then one
+    /// atomic `zfs rename` into `<pool>/ployz-fenced/`, so the fenced copy carries its one
+    /// destination from the moment it exists. A resend for the same Server answers the fence
+    /// already made; one for any other Server, or a fenced copy naming none, is refused.
+    async fn volume_fence(&self, request: &FenceRequest) -> std::result::Result<(), RpcError> {
+        let scope = self.scope(&request.name).await?.ok_or_else(|| {
+            RpcError::from(PluginError::from(
+                "this Server has no Machine Pool".to_owned(),
+            ))
+        })?;
+        let to = request.to.to_string();
+        let layout = DatasetLayout::of(&scope.pool);
+        if let Some(root) = scope.root()? {
+            let root = root.name.clone();
+            let fenced = layout.fenced(&scope.name);
+            // The daemon checked before it asked, but a start may have come since. Docker
+            // mounts through this plugin under the lock `scope` holds, so a start after this
+            // check finds no root to mount.
+            let running = self.mount_busy(&request.name).await.map_err(|unheld| {
+                SwitchError::Busy.rpc_error(format!(
+                    "Volume {} isn't fenced: Docker didn't say which Containers run with it ({unheld:?})",
+                    scope.name
+                ))
+            })?;
+            if running {
+                return Err(SwitchError::Busy.rpc_error(format!(
+                    "Volume {} isn't fenced: a Container on this Server still runs with it",
+                    scope.name
+                )));
+            }
+            self.ensure_fenced_parent(&scope.datasets, &layout.fenced_parent())
+                .await?;
+            self.set_verified(&root, Mark::FencedFor.name(), &to)
+                .await?;
+            // Inherits readonly=on and mountpoint=none from `<pool>/ployz-fenced`, unmounts,
+            // and refuses while any process still holds a file open.
+            self.zfs(&["rename", &root, &fenced]).await?;
+            crate::faults::kill_inside(crate::faults::Point::Verb("Volume.Fenced"));
+            return Ok(());
+        }
+        let Some(fenced) = scope.fenced() else {
+            return Err(SwitchError::NoWriter.rpc_error(format!(
+                "Volume {} has no writer root on this Server to fence",
+                scope.name
+            )));
+        };
+        match self.marks(&fenced.name).local(Mark::FencedFor).await? {
+            Some(fenced_for) if fenced_for == to => Ok(()),
+            Some(fenced_for) => Err(refused(format!(
+                "Volume {} is already fenced on this Server for a move to {fenced_for}, not {to}",
+                scope.name
+            ))),
+            None => Err(refused(format!(
+                "Volume {} is fenced on this Server for no named move, so it moves nowhere",
+                scope.name
+            ))),
+        }
+    }
+
     async fn mirror_start(
         &self,
         request: &MirrorStartRequest,
@@ -219,14 +412,11 @@ impl VolumeStorage {
             return Ok(());
         };
         if self.receives.status(&name).busy() {
-            return Err(self
-                .refuse_found(
-                    &scope,
-                    CopyRefusal::Busy,
-                    format!("Volume {name}'s Mirror is still stopping its pull; try again"),
-                )
-                .await);
+            return Err(SwitchError::Busy.rpc_error(format!(
+                "Volume {name}'s Mirror is still stopping its pull; try again"
+            )));
         }
+        drop(scope);
         self.discard_slot(&parent, &name).await?;
         self.receives.forget(&name);
         Ok(())
@@ -246,9 +436,6 @@ impl VolumeStorage {
                 scope.name
             )));
         }
-        if let Some(stamp) = &request.stamp {
-            self.keep_stamp(&scope, &parent, stamp).await?;
-        }
         let Some(upto) = &request.upto else {
             return self.seen(&scope, &parent).await;
         };
@@ -259,9 +446,8 @@ impl VolumeStorage {
             name: request.name.clone(),
             from: request.from,
             target: upto.clone(),
-            r#gen: VolumeGen::default(),
         };
-        let pulled = self.pull_into(scope, &pull, None).await;
+        let pulled = self.pull_into(scope, &pull).await;
         let Some((scope, parent)) = self.mirror_scope(&request.name, request.slot).await? else {
             return Ok(MirrorSeen::Gone);
         };
@@ -282,9 +468,250 @@ impl VolumeStorage {
         self.seen(&scope, &parent).await
     }
 
+    async fn pull_into(
+        &self,
+        scope: Scope,
+        request: &PullRequest,
+    ) -> std::result::Result<Option<VolumeCopy>, RpcError> {
+        let name = &scope.name;
+        if scope.root()?.is_some() {
+            return Err(refused(format!(
+                "Volume {name} is the writer on this Machine; it does not pull"
+            )));
+        }
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(name);
+        let target = request.target.to_string();
+        let pulling = match scope.slot() {
+            Some(_) => self.marks(&parent).get(Mark::Pull).await?,
+            None => None,
+        };
+        if pulling.as_deref() == Some(target.as_str()) {
+            match self.receives.take_failure(name, Some(&request.target)) {
+                Err(Busy) => return self.copy_now(&scope).await,
+                Ok(Some(failure)) => {
+                    return self
+                        .copy_now(&scope)
+                        .await
+                        .map(|copy| answering(copy, failure));
+                }
+                Ok(None) => {}
+            }
+        } else if self.receives.status(name).busy() {
+            return Err(SwitchError::Busy
+                .rpc_error(format!("Volume {name} is still receiving another pull")));
+        }
+        let bound = match scope.slot() {
+            Some(slot) => slot.refquota,
+            None => {
+                return Err(refused(format!("Volume {name} has no Mirror slot")));
+            }
+        };
+        if bound == 0 {
+            return Err(RpcError::internal(format!(
+                "slot {parent} carries no bound"
+            )));
+        }
+        let fs = DatasetLayout::of(&scope.pool).slot_fs(name);
+        let newest = match scope.fs() {
+            Some(_) => self.snapshots(&fs).await?.into_iter().next(),
+            None => None,
+        };
+        if let Some(newest) = &newest
+            && newest.name == request.target
+        {
+            self.finish_copy(&fs, bound).await?;
+            let snapshots = self.snapshots(&fs).await?;
+            self.destroy_snapshots(&fs, snapshots.get(1..).unwrap_or_default())
+                .await?;
+            self.complete(&parent, &fs).await?;
+            if pulling.is_some() {
+                self.marks(&parent).clear_pull().await?;
+            }
+            self.receives.forget(name);
+            return self.copy_now(&scope).await;
+        }
+        let retarget = pulling.as_deref() != Some(target.as_str());
+        let bound = self
+            .raise_slot_bound(&scope, &parent, bound, request)
+            .await?;
+        let token = match scope.fs() {
+            Some(_) => self.marks(&fs).get(Mark::ResumeToken).await?,
+            None => None,
+        };
+        let source = match (token, newest) {
+            (Some(token), _) => SendSource::Resume {
+                token,
+                target: request.target.clone(),
+            },
+            (None, Some(base)) => SendSource::Incremental {
+                base: base.guid,
+                target: request.target.clone(),
+            },
+            (None, None) => SendSource::Full {
+                target: request.target.clone(),
+            },
+        };
+        let stream = SendStream {
+            name: request.name.clone(),
+            source,
+        };
+        if retarget {
+            self.marks(&parent).set_pull(&target).await?;
+        }
+        let storage = self.clone();
+        let (from, pulled) = (request.from, name.clone());
+        let spawned = self
+            .receives
+            .spawn(&scope.held, name, &request.target, |stop| async move {
+                let pull = storage.pull_stream(from, stream, (&parent, &fs, &pulled), bound, &stop);
+                let result = match stop.watch_source((storage.disconnected)(from), pull).await {
+                    Ok(()) => storage
+                        .complete(&parent, &fs)
+                        .await
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = &result {
+                    tracing::warn!(%fs, %error, "Volume pull failed");
+                }
+                result
+            });
+        if spawned.is_err() {
+            return Err(SwitchError::Busy
+                .rpc_error(format!("Volume {name} is still receiving another pull")));
+        }
+        self.copy_now(&scope).await
+    }
+
+    async fn pull_stream(
+        &self,
+        from: ployz_core::ManagementAddress,
+        stream: SendStream,
+        (parent, fs, name): (&str, &str, &VolumeName),
+        bound: u64,
+        stop: &Stop,
+    ) -> std::result::Result<(), String> {
+        match self.receive(from, &stream, (parent, fs), bound, stop).await {
+            Ok(()) => return Ok(()),
+            Err(failure @ (ReceiveFailure::Failed(_) | ReceiveFailure::Storage(_))) => {
+                return Err(failure.to_string());
+            }
+            Err(ReceiveFailure::NoStream(_)) => {}
+        }
+        let (target, resumed) = match &stream.source {
+            SendSource::Full { .. } => {
+                return Err(format!(
+                    "{} has no snapshot {} to send",
+                    from.0, stream.name
+                ));
+            }
+            SendSource::Resume { target, .. } => (target.clone(), true),
+            SendSource::Incremental { target, .. } => (target.clone(), false),
+        };
+        let full = SendStream {
+            name: stream.name,
+            source: SendSource::Full { target },
+        };
+        let opened = self
+            .open_stream(from, &full, stop)
+            .await
+            .map_err(|failure| failure.to_string())?;
+        self.admit_origin(parent, fs, &opened)
+            .await
+            .map_err(|failure| failure.to_string())?;
+        stop.check()?;
+        if resumed {
+            self.zfs(&["receive", "-A", fs])
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        if self.exists(fs).await.map_err(|error| error.to_string())? {
+            stop.check()?;
+            self.discard_copy(parent, fs, name, Some(stop))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        self.receive_opened(opened, fs, bound, stop)
+            .await
+            .map_err(|failure| failure.to_string())
+    }
+
+    async fn raise_slot_bound(
+        &self,
+        scope: &Scope,
+        parent: &str,
+        bound: u64,
+        request: &PullRequest,
+    ) -> std::result::Result<u64, RpcError> {
+        let writer = self.fetch_bound(&request.name, request.from).await?;
+        if writer <= bound {
+            return Ok(bound);
+        }
+        match self
+            .grow_bound(&scope.pool, &scope.datasets, parent, bound, writer)
+            .await
+        {
+            Ok(()) => Ok(writer),
+            Err(error @ PluginError::Capacity(..)) => Err(no_room(writer, &scope.name, &error)),
+            Err(error) => Err(RpcError::from(error)),
+        }
+    }
+
+    pub(super) async fn fetch_bound(
+        &self,
+        name: &DockerVolumeName,
+        from: ployz_core::ManagementAddress,
+    ) -> std::result::Result<u64, RpcError> {
+        tokio::select! {
+            biased;
+            reason = (self.disconnected)(from) => Err(RpcError::unavailable(format!(
+                "the request to {} was stopped ({reason})", from.0
+            ))),
+            bound = self.request_bound(name, from) => bound,
+        }
+    }
+
+    async fn request_bound(
+        &self,
+        name: &DockerVolumeName,
+        from: ployz_core::ManagementAddress,
+    ) -> std::result::Result<u64, RpcError> {
+        let url = protocol::bound_url(from, self.send_port, name);
+        let client = ployz_core::http_client_builder()
+            .connect_timeout(self.receive_stall)
+            .timeout(self.receive_stall)
+            .build()
+            .map_err(|error| {
+                RpcError::internal(format!(
+                    "could not build the bound client: {}",
+                    inline(&error)
+                ))
+            })?;
+        let response = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|error| RpcError::internal(format!("GET {url}: {}", inline(&error))))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            let reason = response.text().await.unwrap_or_default();
+            return Err(refused(format!(
+                "Volume {name} has no copy on {}: {reason}",
+                from.0
+            )));
+        }
+        let body = response
+            .error_for_status()
+            .map_err(|error| RpcError::internal(format!("GET {url}: {}", inline(&error))))?
+            .text()
+            .await
+            .map_err(|error| RpcError::internal(format!("GET {url}: {}", inline(&error))))?;
+        protocol::parse_bound(&body)
+            .map_err(|error| RpcError::internal(format!("GET {url} answered {body:?}: {error}")))
+    }
+
     async fn mirror_land(
         &self,
-        landing: &ployz_core::baton::Landing,
+        landing: &ployz_core::mirror::Landing,
     ) -> std::result::Result<(), RpcError> {
         let into = VolumeName::try_from(&landing.into)?;
         let scope = self.scope(&landing.source).await?.ok_or_else(|| {
@@ -312,8 +739,6 @@ impl VolumeStorage {
             {
                 self.destroy(&parent, Holds::Nothing).await?;
             }
-            self.zfs(&["inherit", "mountpoint", &root]).await?;
-            self.zfs(&["set", "readonly=off", &root]).await?;
             return Ok(());
         }
         if scope.slot().is_none() || self.slot_id(&parent).await? != landing.slot {
@@ -322,14 +747,22 @@ impl VolumeStorage {
                 scope.name
             )));
         }
+        if self
+            .marks(&parent)
+            .local(Mark::MirrorRequest)
+            .await?
+            .is_none()
+        {
+            return Err(refused(format!(
+                "Volume {}'s copy on this Server isn't a Mirror, so it can't land as {into}",
+                scope.name
+            )));
+        }
         if self.receives.status(&scope.name).busy() {
-            return Err(self
-                .refuse_found(
-                    &scope,
-                    CopyRefusal::Busy,
-                    format!("Volume {}'s Mirror is still pulling; try again", scope.name),
-                )
-                .await);
+            return Err(SwitchError::Busy.rpc_error(format!(
+                "Volume {}'s Mirror is still pulling; try again",
+                scope.name
+            )));
         }
         let Some(fs) = VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name)
             .map(|fs| fs.name.clone())
@@ -345,14 +778,19 @@ impl VolumeStorage {
         self.complete(&parent, &fs).await?;
         let newest = self.newest_snapshot(&fs).await?.map(|newest| newest.guid);
         if newest != Some(landing.point) {
-            return Err(refuse(
-                CopyRefusal::Behind,
-                None,
-                format!(
-                    "the Mirror of {} here isn't at snapshot {} yet",
-                    scope.name, landing.point
-                ),
-            ));
+            return Err(refused(format!(
+                "the Mirror of {} here isn't at snapshot {} yet",
+                scope.name, landing.point
+            )));
+        }
+        if let Some(expected_origin) = landing.expected_origin {
+            let actual = self.local_origin(&fs, Mark::Origin).await?;
+            if actual != Some(expected_origin) {
+                return Err(refused(format!(
+                    "the Mirror of {} here doesn't carry the expected origin {expected_origin}",
+                    scope.name
+                )));
+            }
         }
         self.admit_holders(&landing.into, Some(landing.origin))
             .await
@@ -360,143 +798,20 @@ impl VolumeStorage {
                 super::holders::Unheld::Foreign => {
                     refused(super::holders::copy_held_for_other_data(&landing.into))
                 }
-                super::holders::Unheld::Unlisted(cause) => refuse(
-                    CopyRefusal::DockerUnavailable,
-                    None,
-                    super::holders::copy_unlisted(&landing.into, &cause),
-                ),
+                super::holders::Unheld::Unlisted(cause) => SwitchError::DockerUnavailable
+                    .rpc_error(super::holders::copy_unlisted(&landing.into, &cause)),
             })?;
-        let carried = self.mirrored_slot(&parent, &fs).await?;
-        let marks = self.marks(&fs);
-        if let Some(carried) = carried {
-            let value = serde_json::to_string(&carried)
-                .map_err(|error| RpcError::from(PluginError::from(error.to_string())))?;
-            marks.apply(&[Write::Set(Mark::LandedBaton, value)]).await?;
-        }
-        marks.land(landing.point, None::<String>).await?;
         self.set_verified(&fs, Mark::Origin.name(), &landing.origin.to_string())
             .await?;
-        marks
+        self.marks(&fs)
             .apply(&[Write::Set(Mark::Restored, "on".to_owned())])
             .await?;
         self.ensure_root(&scope.datasets, &layout.root_parent())
             .await?;
         self.zfs(&["rename", &fs, &root]).await?;
+        crate::faults::kill_inside(crate::faults::Point::Verb("Mirror.Landed"));
         self.destroy(&parent, Holds::Nothing).await?;
-        self.zfs(&["inherit", "mountpoint", &root]).await?;
-        self.zfs(&["set", "readonly=off", &root]).await?;
         Ok(())
-    }
-
-    async fn stamps_here(&self, parent: &str) -> Result<Vec<ployz_core::baton::StampedBaton>> {
-        Ok(self
-            .marks(parent)
-            .local(Mark::MirrorBaton)
-            .await?
-            .and_then(|kept| serde_json::from_str(&kept).ok())
-            .unwrap_or_default())
-    }
-
-    async fn slot_newest(&self, scope: &Scope) -> Result<Option<ployz_core::Snapshot>> {
-        match VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name) {
-            Some(fs) => {
-                let fs = fs.name.clone();
-                self.newest_snapshot(&fs).await
-            }
-            None => Ok(None),
-        }
-    }
-
-    async fn mirrored_slot(
-        &self,
-        parent: &str,
-        fs: &str,
-    ) -> Result<Option<ployz_core::baton::MirroredBaton>> {
-        let newest = self.newest_snapshot(fs).await?;
-        let carried = self
-            .marks(fs)
-            .local(Mark::LandedBaton)
-            .await?
-            .and_then(|kept| serde_json::from_str(&kept).ok());
-        if let Some(carried) = landing_from(carried, newest.as_ref()) {
-            return Ok(Some(carried));
-        }
-        let stamps = self.stamps_here(parent).await?;
-        let Some(stamped) = at_point(&stamps, newest.as_ref().map(|newest| newest.guid)) else {
-            return Ok(None);
-        };
-        let origin = match &newest {
-            Some(newest) => self.origin_of(None, Some((fs, Some(&newest.name)))).await?,
-            None => None,
-        };
-        Ok(Some(ployz_core::baton::MirroredBaton {
-            fence: stamps.last().filter(|fence| *fence != stamped).cloned(),
-            stamped: stamped.clone(),
-            newest,
-            origin,
-        }))
-    }
-
-    async fn keep_stamp(
-        &self,
-        scope: &Scope,
-        parent: &str,
-        stamp: &ployz_core::baton::StampedBaton,
-    ) -> std::result::Result<(), RpcError> {
-        let newest = self.slot_newest(scope).await?.map(|newest| newest.guid);
-        let Some(kept) = keep(self.stamps_here(parent).await?, stamp, newest) else {
-            return Ok(());
-        };
-        let value = serde_json::to_string(&kept)
-            .map_err(|error| RpcError::from(PluginError::from(error.to_string())))?;
-        self.marks(parent)
-            .apply(&[Write::Set(Mark::MirrorBaton, value)])
-            .await?;
-        Ok(())
-    }
-
-    async fn mirror_baton(
-        &self,
-        wire: &DockerVolumeName,
-    ) -> std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError> {
-        let Some(scope) = self.scope(wire).await? else {
-            return Ok(None);
-        };
-        if scope.not_restoring().is_err() {
-            return Ok(None);
-        }
-        if scope.slot().is_none() {
-            return self.landed_baton(&scope).await;
-        }
-        let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
-        let Some(fs) = VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name)
-            .map(|fs| fs.name.clone())
-        else {
-            return Ok(None);
-        };
-        Ok(self.mirrored_slot(&parent, &fs).await?)
-    }
-
-    async fn landed_baton(
-        &self,
-        scope: &Scope,
-    ) -> std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError> {
-        let Some(root) = scope.root()? else {
-            return Ok(None);
-        };
-        let root = root.name.clone();
-        let Some(carried) = self
-            .marks(&root)
-            .local(Mark::LandedBaton)
-            .await?
-            .and_then(|kept| serde_json::from_str::<ployz_core::baton::MirroredBaton>(&kept).ok())
-        else {
-            return Ok(None);
-        };
-        Ok(Some(ployz_core::baton::MirroredBaton {
-            newest: self.newest_snapshot(&root).await?,
-            ..carried
-        }))
     }
 
     async fn lagging(
@@ -549,14 +864,13 @@ impl VolumeStorage {
             pulling,
             failure,
             size_bytes,
-            stamp: self.stamps_here(parent).await?.pop().map(Box::new),
         })
     }
 
     async fn volume_usage(
         &self,
         wire: &DockerVolumeName,
-    ) -> std::result::Result<ployz_core::baton::VolumeUsage, RpcError> {
+    ) -> std::result::Result<ployz_core::mirror::VolumeUsage, RpcError> {
         let root = self.mirror_root(wire).await?;
         let output = self
             .zfs(&[
@@ -576,7 +890,7 @@ impl VolumeStorage {
                 "{root}'s space doesn't read: {output:?}"
             ))));
         };
-        Ok(ployz_core::baton::VolumeUsage {
+        Ok(ployz_core::mirror::VolumeUsage {
             used_bytes,
             snapshot_bytes,
             limit_bytes: limit.filter(|limit| *limit > 0),
@@ -585,13 +899,18 @@ impl VolumeStorage {
         })
     }
 
+    /// The dataset Mirrors of `wire` send from: its writer root, or the root a Move fenced,
+    /// which sends the Move's final point.
     async fn mirror_root(&self, wire: &DockerVolumeName) -> std::result::Result<String, RpcError> {
         let scope = self.scope(wire).await?.ok_or_else(|| {
             RpcError::from(PluginError::from(
                 "this Server has no Machine Pool".to_owned(),
             ))
         })?;
-        let root = scope.root()?.map(|root| root.name.clone());
+        let root = match scope.root()? {
+            Some(root) => Some(root.name.clone()),
+            None => scope.fenced().map(|fenced| fenced.name.clone()),
+        };
         root.ok_or_else(|| {
             refused(format!(
                 "Volume {} has no writer on this Server, so it sends no Mirror",
@@ -608,22 +927,24 @@ impl VolumeStorage {
             return Err(refused(format!("{:?} isn't a Mirror's hold", request.tag)));
         }
         let root = self.mirror_root(&request.name).await?;
-        let epoch = self
-            .marks(&root)
-            .local(Mark::Epoch)
-            .await?
-            .unwrap_or_else(|| "0".to_owned());
         let seconds = chrono::Utc::now().timestamp();
-        let snapshot: SnapshotName = format!("w-{epoch}-{seconds}")
+        let snapshot: SnapshotName = format!("w-0-{seconds}")
             .parse()
             .map_err(|error| RpcError::from(PluginError::from(format!("{error}"))))?;
-        self.copy_run_snapshot(&SnapshotRequest {
-            name: request.name.clone(),
-            snapshot,
-            r#gen: VolumeGen::default(),
-        })
-        .await?;
-        let root = self.mirror_root(&request.name).await?;
+        let snapshots = self.snapshots(&root).await?;
+        if !snapshots.iter().any(|existing| existing.name == snapshot) {
+            let take = match snapshots.first() {
+                None => true,
+                Some(newest) => self.written_since(&root, &newest.name).await?,
+            };
+            if take {
+                self.zfs(&["snapshot", &format!("{root}@{snapshot}")])
+                    .await?;
+            }
+        }
+        let snapshots = self.snapshots(&root).await?;
+        self.destroy_snapshots(&root, snapshots.get(2..).unwrap_or_default())
+            .await?;
         let newest = self
             .snapshots(&root)
             .await?
@@ -677,7 +998,7 @@ impl VolumeStorage {
         let layout = DatasetLayout::of(&pool);
         let mut roots = BTreeMap::new();
         for dataset in self.datasets(&pool).await? {
-            let Some(name) = layout.place(&dataset.name).writer_root() else {
+            let Some(name) = layout.place(&dataset.name).sending_root() else {
                 continue;
             };
             let Ok(wire) = DockerVolumeName::parse(name) else {
@@ -693,22 +1014,26 @@ impl VolumeStorage {
         if roots.is_empty() {
             return Ok(Vec::new());
         }
-        let listed = HeldSnapshot::parse(
-            &self
-                .zfs_listing(&[
-                    "list",
-                    "-Hp",
-                    "-t",
-                    "snapshot",
-                    "-o",
-                    "name,guid,creation,userrefs",
-                    "-S",
-                    "createtxg",
-                    "-r",
-                    &layout.root_parent(),
-                ])
-                .await?,
-        )?;
+        let mut parents = Vec::new();
+        for parent in [layout.root_parent(), layout.fenced_parent()] {
+            let under = format!("{parent}/");
+            if roots.keys().any(|root| root.starts_with(&under)) {
+                parents.push(parent);
+            }
+        }
+        let mut args = vec![
+            "list",
+            "-Hp",
+            "-t",
+            "snapshot",
+            "-o",
+            "name,guid,creation,userrefs",
+            "-S",
+            "createtxg",
+            "-r",
+        ];
+        args.extend(parents.iter().map(String::as_str));
+        let listed = HeldSnapshot::parse(&self.zfs_listing(&args).await?)?;
         let held: Vec<String> = listed
             .iter()
             .filter(|listed| listed.held && roots.contains_key(&listed.dataset))
@@ -779,9 +1104,6 @@ impl VolumeStorage {
             .collect())
     }
 
-    /// Releases every Mirror's hold on the snapshots of `dataset` and its children, so a
-    /// destroy of data no Server writes anymore isn't refused for them. Returns whether
-    /// any hold was released.
     pub(super) async fn release_mirror_holds(&self, dataset: &str) -> Result<bool> {
         self.release_holds_matching(dataset, |tag| tag.starts_with(HOLD_PREFIX))
             .await
@@ -830,178 +1152,6 @@ impl VolumeStorage {
     }
 }
 
-fn landing_from(
-    carried: Option<ployz_core::baton::MirroredBaton>,
-    newest: Option<&ployz_core::Snapshot>,
-) -> Option<ployz_core::baton::MirroredBaton> {
-    let newest = newest?;
-    carried
-        .filter(|carried| carried.stamped.baton.point == newest.guid)
-        .map(|carried| ployz_core::baton::MirroredBaton {
-            newest: Some(newest.clone()),
-            ..carried
-        })
-}
-
-fn at_point(
-    stamps: &[ployz_core::baton::StampedBaton],
-    newest: Option<ployz_core::SnapshotGuid>,
-) -> Option<&ployz_core::baton::StampedBaton> {
-    stamps
-        .iter()
-        .rev()
-        .find(|stamp| Some(stamp.baton.point) == newest)
-}
-
-fn keep(
-    kept: Vec<ployz_core::baton::StampedBaton>,
-    stamp: &ployz_core::baton::StampedBaton,
-    newest: Option<ployz_core::SnapshotGuid>,
-) -> Option<Vec<ployz_core::baton::StampedBaton>> {
-    if !replaces(kept.last(), stamp) {
-        return None;
-    }
-    let mut kept: Vec<_> = at_point(&kept, newest)
-        .filter(|at| *at != stamp)
-        .cloned()
-        .into_iter()
-        .collect();
-    kept.push(stamp.clone());
-    Some(kept)
-}
-
-fn replaces(
-    kept: Option<&ployz_core::baton::StampedBaton>,
-    stamp: &ployz_core::baton::StampedBaton,
-) -> bool {
-    kept.is_none_or(|kept| {
-        if kept.baton.birth != stamp.baton.birth {
-            return stamp.baton.birth.made_at > kept.baton.birth.made_at;
-        }
-        match kept.baton.number.cmp(&stamp.baton.number) {
-            std::cmp::Ordering::Less => true,
-            std::cmp::Ordering::Equal => {
-                kept.baton.passed.is_none() || stamp.baton.passed.is_some()
-            }
-            std::cmp::Ordering::Greater => false,
-        }
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use ployz_core::{
-        BirthNonce, DockerVolumeName, MachineId, Namespace, SlotId, SnapshotGuid, VolumeOrigin,
-        authority::Timestamp,
-        baton::{MirrorBaton, Number, ServiceBirth, StampedBaton},
-    };
-
-    use super::{at_point, keep, landing_from, replaces};
-
-    fn stamp(nonce: u8, number: u64) -> StampedBaton {
-        stamp_at(nonce, number, 1)
-    }
-
-    fn at(point: u64, stamp: StampedBaton) -> StampedBaton {
-        StampedBaton {
-            baton: MirrorBaton {
-                point: SnapshotGuid::new(point),
-                ..stamp.baton
-            },
-            ..stamp
-        }
-    }
-
-    #[test]
-    fn a_landing_cut_short_after_its_origin_changed_still_reads_as_the_mirror_it_was() {
-        let source = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
-        let carried = ployz_core::baton::MirroredBaton {
-            newest: None,
-            stamped: at(1, stamp(4, 7)),
-            fence: None,
-            origin: Some(source),
-        };
-        let newest = |guid| ployz_core::Snapshot {
-            name: "w-0-1".parse().unwrap(),
-            guid: SnapshotGuid::new(guid),
-            created_unix_seconds: 2,
-        };
-        let resumed = landing_from(Some(carried.clone()), Some(&newest(1))).unwrap();
-        assert_eq!(resumed.origin, Some(source));
-        assert_eq!(resumed.newest, Some(newest(1)));
-        assert_eq!(landing_from(Some(carried), Some(&newest(2))), None);
-    }
-
-    #[test]
-    fn a_stamp_sent_ahead_of_a_pull_that_never_landed_never_names_the_older_point() {
-        let held = at(1, stamp(4, 7));
-        let kept = keep(Vec::new(), &held, Some(SnapshotGuid::new(1))).unwrap();
-        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(1))), Some(&held));
-        let passed = StampedBaton {
-            baton: MirrorBaton {
-                passed: Some(ployz_core::baton::To::Machine(
-                    MachineId::parse("b".repeat(32)).unwrap(),
-                )),
-                ..at(2, stamp(4, 7)).baton
-            },
-            ..stamp(4, 7)
-        };
-        let kept = keep(kept, &passed, Some(SnapshotGuid::new(1))).unwrap();
-        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(1))), Some(&held));
-        assert_eq!(kept.last(), Some(&passed));
-        let ahead = at(3, stamp(4, 8));
-        let kept = keep(kept, &ahead, Some(SnapshotGuid::new(2))).unwrap();
-        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(1))), None);
-        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(2))), Some(&passed));
-    }
-
-    fn stamp_at(nonce: u8, number: u64, made_at: u64) -> StampedBaton {
-        StampedBaton {
-            baton: MirrorBaton {
-                home: MachineId::parse("a".repeat(32)).unwrap(),
-                volume: DockerVolumeName::parse("app_vol-data").unwrap(),
-                slot: SlotId::new(9),
-                birth: ServiceBirth {
-                    namespace: Namespace::parse("app").unwrap(),
-                    made_at: Timestamp::from_millis(made_at).unwrap(),
-                    nonce: BirthNonce::from_bytes([nonce; 16]),
-                },
-                number: Number(number),
-                skipped: Vec::new(),
-                passed: None,
-                point: SnapshotGuid::new(1),
-                origin: VolumeOrigin::parse(&"c".repeat(64)).unwrap(),
-            },
-            mac: ployz_core::baton::BatonMac([0; 32]),
-        }
-    }
-
-    #[test]
-    fn a_replayed_older_pull_never_lowers_a_slots_baton_number() {
-        assert!(!replaces(Some(&stamp(4, 7)), &stamp(4, 6)));
-        assert!(replaces(Some(&stamp(4, 7)), &stamp(4, 8)));
-        assert!(replaces(Some(&stamp(4, 7)), &stamp_at(5, 1, 2)));
-        assert!(replaces(None, &stamp(4, 1)));
-    }
-
-    #[test]
-    fn a_replayed_stamp_never_undoes_a_pass_or_goes_back_to_an_older_birth() {
-        let passed = StampedBaton {
-            baton: MirrorBaton {
-                passed: Some(ployz_core::baton::To::Machine(
-                    MachineId::parse("b".repeat(32)).unwrap(),
-                )),
-                ..stamp(4, 7).baton
-            },
-            ..stamp(4, 7)
-        };
-        assert!(!replaces(Some(&passed), &stamp(4, 7)));
-        assert!(replaces(Some(&stamp(4, 7)), &passed));
-        assert!(!replaces(Some(&stamp_at(5, 1, 2)), &stamp(4, 9)));
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
 struct HeldSnapshot {
     dataset: String,
     snapshot: Snapshot,
@@ -1010,7 +1160,7 @@ struct HeldSnapshot {
 
 impl HeldSnapshot {
     fn parse(output: &str) -> Result<Vec<Self>> {
-        let mut listed = Vec::new();
+        let mut snapshots = Vec::new();
         for line in output.lines() {
             let invalid = || PluginError::from(format!("invalid ZFS snapshot output: {line}"));
             let mut fields = line.split('\t');
@@ -1029,16 +1179,17 @@ impl HeldSnapshot {
             let Ok(name) = name.parse::<SnapshotName>() else {
                 continue;
             };
-            listed.push(Self {
+            let userrefs: u64 = userrefs.parse().map_err(|_| invalid())?;
+            snapshots.push(Self {
                 dataset: dataset.to_owned(),
                 snapshot: Snapshot {
                     name,
                     guid: ployz_core::SnapshotGuid::new(guid.parse().map_err(|_| invalid())?),
                     created_unix_seconds: created.parse().map_err(|_| invalid())?,
                 },
-                held: userrefs.parse::<u64>().map_err(|_| invalid())? > 0,
+                held: userrefs > 0,
             });
         }
-        Ok(listed)
+        Ok(snapshots)
     }
 }

@@ -270,8 +270,8 @@ pub struct TrashIntoAsk<'a> {
 /// Returns the first [`AuthorityRefusal`] found: an unsigned or badly signed approval, a
 /// malformed body, an approver that isn't the signer the body names or may not sign a
 /// restore (a dashboard session, a CI or agent key), a body that rides a bundle or names
-/// another Cluster, Machine, entry, Namespace, Volume or birth, an invalid lifetime, or an
-/// expired window.
+/// another Cluster, Machine, entry, Namespace, Volume or birth, a birth not restored onto
+/// this Machine, an invalid lifetime, or an expired window.
 pub fn verify_into(
     approval: &Signed<TrashIntoApproval>,
     ask: TrashIntoAsk<'_>,
@@ -297,7 +297,9 @@ pub fn verify_into(
         ),
         (
             MismatchField::CopyDestination,
-            body.into == *ask.into && body.birth == *ask.birth,
+            body.into == *ask.into
+                && body.birth == *ask.birth
+                && body.birth.restores_onto(body.machine),
         ),
     ])?;
     validity::verify(body.issued_at, body.expires_at, facts.now)?;
@@ -309,7 +311,8 @@ pub fn verify_into(
 /// a passkey's answer is refused, so a restore no Server would take never claims a Volume.
 ///
 /// # Errors
-/// Returns [`AuthorityRefusal::Mismatch`] naming the proposal for one in a bundle,
+/// Returns [`AuthorityRefusal::Mismatch`] naming the proposal for one in a bundle or the new
+/// Volume for a birth not restored onto the approval's Machine,
 /// [`AuthorityRefusal::Unsigned`] for an unsigned one, and a malformed body's refusal.
 pub fn open_into(
     approval: &Signed<TrashIntoApproval>,
@@ -324,7 +327,13 @@ pub fn open_into(
             purpose: Purpose::Workflow,
         });
     }
-    approval.open()
+    let body = approval.open()?;
+    if !body.birth.restores_onto(body.machine) {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::CopyDestination,
+        });
+    }
+    Ok(body)
 }
 
 #[cfg(test)]

@@ -50,7 +50,8 @@ impl VolumeStorage {
         }
         let dataset = match Self::dataset(&datasets, &pool, &name)? {
             Some(root) => root.name.clone(),
-            None => Self::slot_fs(&datasets, &pool, &name)
+            None => Self::fenced(&datasets, &pool, &name)
+                .or_else(|| Self::slot_fs(&datasets, &pool, &name))
                 .ok_or_else(|| unknown(format!("Volume {name} has no writer on this Machine")))?
                 .name
                 .clone(),

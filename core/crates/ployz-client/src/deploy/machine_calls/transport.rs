@@ -251,7 +251,6 @@ restart_policy! {
         wait fn read_live_routes(&self, observer: Observer, questions: &[RouteQuestion], within: Duration) -> Result<LiveRoutesRead, RpcError>;
         wait fn read_routes(&self, observer: Observer, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;
         watched fn poll_routes(&self, observer: Observer, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;
-        once("best-effort hint; Corrosion gossip delivers the same row if dropped") fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]) -> ();
     }
     DeployOperations {
         wait fn prepare_volumes(&self, machine_id: &MachineId, specs: &[ployz_core::ServiceStorageSpec]) -> Result<ployz_core::PreparedVolumes, RpcError>;
@@ -260,10 +259,8 @@ restart_policy! {
         wait fn update_container_placement(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerPlacementUpdated, RpcError>;
         wait fn runs_global(&self, machine_id: &MachineId, slot: &SlotKey, spec: &ResolvedServiceSpec) -> Result<bool, RpcError>;
         wait fn ensure_image(&self, machine_id: &MachineId, spec: &ResolvedServiceSpec, auth: Option<SealedLogin>, holders: &ImageHolders) -> Result<ImagePulled, RpcError>;
-        wait fn baton_status(&self, machine_id: &MachineId) -> Result<ployz_core::baton::BatonStatus, RpcError>;
-        wait fn mirror_volume(&self, machine_id: &MachineId, request: ployz_core::MirrorVolumeRequest) -> Result<ployz_core::baton::VolumeMirrors, RpcError>;
-        wait fn baton_hand(&self, machine_id: &MachineId, request: ployz_core::BatonHandRequest) -> Result<ployz_core::baton::BatonHanded, RpcError>;
-        once("a missed snapshot only warns, so it never holds the Deploy") fn snapshot_volume(&self, machine_id: &MachineId, request: ployz_core::baton::SnapshotVolumeRequest) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError>;
+        wait fn mirror_volume(&self, machine_id: &MachineId, request: ployz_core::MirrorVolumeRequest) -> Result<ployz_core::mirror::VolumeMirrors, RpcError>;
+        once("a missed snapshot only warns, so it never holds the Deploy") fn snapshot_volume(&self, machine_id: &MachineId, request: ployz_core::mirror::SnapshotVolumeRequest) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError>;
     }
     ProxyPlacement {
         wait fn set_ingress_doors(&self, machine_id: &MachineId, request: SetIngressDoorsRequest) -> Result<IngressDoorsSet, RpcError>;
@@ -281,28 +278,22 @@ where
     Redial: Future<Output = Option<Result<(), RedialFailure>>>,
 {
     let deadline = Instant::now() + RESTART_WAIT;
-    // What earlier attempts showed of the Machine. A real answer clears the other two, and
-    // a lost reply and a silence each clear the other. A Machine that answered was not
-    // silent throughout: its answer stands in for a later silence, as `Client::repeat` keeps it.
     let mut answer: Option<RpcError> = None;
     // A send whose answer was lost: the Machine may have done it.
     let mut lost: Option<RpcError> = None;
-    // A Machine that didn't answer: stronger news than an earlier lost reply, as
-    // `keep_lost_call` holds. That fold and `keep_target_reply` are this one's twin for
-    // `Client::repeat`; they differ only in a refused redial, where this wait keeps saying
-    // what the lost send may have done (`still_lost`) and `keep_lost_call` does not.
     let mut silent: Option<RpcError> = None;
     loop {
         let error = match op().await {
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        // An ended client's refusal of its entry never reached the Machine and says nothing
-        // of it: it ends the wait in its own words, still saying what earlier sends may have
-        // done. Other unreached failures, as a refused dial, go through the bookkeeping below
-        // as before.
-        if error.never_reached() && error.code == RpcErrorCode::Unauthenticated {
+        if crate::connect::missing_route(&error)
+            || (error.never_reached() && error.code == RpcErrorCode::Unauthenticated)
+        {
             return Err(still_lost(error, lost.as_ref().or(silent.as_ref())));
+        }
+        if crate::connect::interrupted_call(&error) {
+            return Err(error);
         }
         if error.timed_out() {
             return Err(lost.map_or(error.clone(), |lost| still_lost(error, Some(&lost))));

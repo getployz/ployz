@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -38,8 +36,6 @@ pub struct MachineDetails {
     pub public_key: WireGuardPublicKey,
     #[serde(default)]
     pub advertised_endpoints: Vec<AdvertisedEndpoint>,
-    #[serde(default)]
-    pub store_version: BTreeMap<String, i64>,
     #[serde(default)]
     pub rtts: Vec<RttObservation>,
     /// Labels of Management Client slots holding an accepted or pending key.

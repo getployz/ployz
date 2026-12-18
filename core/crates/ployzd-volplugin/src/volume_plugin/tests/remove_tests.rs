@@ -1,7 +1,7 @@
 //! Docker Volume removal and lookup behavior through plugin routes.
 
-use super::copy_tests::{eventually, let_requests_act};
-use super::inspect_tests::set_property;
+use super::harness::set_property;
+use super::harness::{eventually, let_requests_act};
 use super::*;
 
 const ROOT: &str = "tank/ployz/data";
@@ -19,7 +19,7 @@ async fn docker_remove_moves_the_data_to_the_trash_and_a_create_after_makes_a_fr
         post(
             &socket,
             "/VolumeDriver.Create",
-            create(super::copy_tests::BORN)
+            create(super::harness::BORN)
         )
         .await,
         json!({"Err":""})
@@ -47,7 +47,7 @@ async fn docker_remove_moves_the_data_to_the_trash_and_a_create_after_makes_a_fr
     );
     assert_eq!(
         property(&test, entry, "ployz:origin").as_deref(),
-        Some(super::copy_tests::BORN)
+        Some(super::harness::BORN)
     );
     assert_eq!(property(&test, entry, "canmount").as_deref(), Some("off"));
 
@@ -175,29 +175,6 @@ async fn a_remove_of_a_busy_volume_is_refused_and_leaves_it_mounted_and_mountabl
 }
 
 #[tokio::test]
-async fn remove_refuses_a_promoted_root_docker_has_not_registered() {
-    let test = test_dir();
-    fs::write(test.0.join("root"), "").unwrap();
-    fs::write(test.0.join("volume"), "").unwrap();
-    set_property(&test, "tank/ployz/data", "ployz:promote", "1");
-    let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
-    let socket = test.0.join("plugin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
-
-    let response = post(&socket, "/VolumeDriver.Remove", json!({"Name":"data"})).await;
-
-    assert!(error(&response).contains("not registered"), "{response}");
-    assert!(test.0.join("volume").exists());
-    assert!(
-        !fs::read_to_string(test.0.join("commands"))
-            .unwrap()
-            .contains("zfs destroy")
-    );
-    server.abort();
-}
-
-#[tokio::test]
 async fn remove_never_destroys_an_unbounded_dataset() {
     let test = test_dir();
     fs::write(test.0.join("root"), "").unwrap();
@@ -274,7 +251,6 @@ async fn list_and_statuses_answer_each_root_as_get_does() {
         fs::write(test.0.join(marker), "").unwrap();
     }
     set_property(&test, ROOT, "guid", "7");
-    set_property(&test, ROOT, "ployz:generation", "4");
     set_property(&test, "tank/ployz/sibling", "ployz:restored", "on");
     let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
     let socket = test.0.join("plugin.sock");
@@ -283,7 +259,7 @@ async fn list_and_statuses_answer_each_root_as_get_does() {
     let data = json!({
         "Name":"data",
         "Mountpoint":"/var/lib/ployz-volumes/data",
-        "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:7:4"}
+        "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:7:0"}
     });
 
     assert_eq!(
@@ -524,9 +500,9 @@ async fn docker_lookups_and_mounts_recover_existing_pools_without_create_or_capa
                     r#"#!/bin/sh
 set -eu
 case "$*" in
- 'list -Hp -o name,guid,size,allocated,free,health,readonly')
-  [ ! -e '{root}/imported' ] || printf '{pool}\t7\t4294967296\t0\t4294967296\tONLINE\toff\n' ;;
- import|'import -d {root}/machine-pool') printf 'pool: {pool}\n' ;;
+ 'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
+  [ ! -e '{root}/imported' ] || printf '{pool}\t7\t4294967296\t0\t4294967296\tONLINE\toff\tployz-v1\n' ;;
+ import|'import -d {root}/machine-pool') printf 'pool: {pool}\ncomment: ployz-v1\n' ;;
  'import -N ployz-device'|'import -d {root}/machine-pool -f -N ployz') touch '{root}/imported' ;;
  'list -v -H -P -o name ployz') printf 'ployz\n\t%s\t-\n' '{root}/machine-pool' ;;
  *) exit 97 ;;
@@ -609,38 +585,6 @@ async fn get_answers_absent_without_a_pool_and_hangs_up_while_one_is_not_importe
     fs::remove_dir(test.0.join("ployz-volumes")).unwrap();
     fs::write(test.0.join("machine-pool"), "").unwrap();
     assert_hangs_up(&socket, "/VolumeDriver.Get", br#"{"Name":"data"}"#).await;
-    server.abort();
-}
-
-#[tokio::test]
-async fn copy_routes_refuse_while_a_held_pool_is_not_imported() {
-    let test = test_dir();
-    let (zpool, zfs) = fake_zfs(&test.0, "");
-    let socket = test.0.join("plugin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
-    let routes = [
-        "/Volume.Copy.Inspect",
-        "/Volume.Copy.Forget",
-        "/Volume.Copy.Destroy",
-    ];
-
-    for route in routes {
-        assert_eq!(
-            post(&socket, route, json!({"name": "data"})).await,
-            json!({"Ok": null}),
-            "{route}"
-        );
-    }
-    fs::write(test.0.join("machine-pool"), "").unwrap();
-    for route in routes {
-        let response = post(&socket, route, json!({"name": "data"})).await;
-        assert_eq!(
-            response.pointer("/Err/code"),
-            Some(&json!("unavailable")),
-            "{route}: {response}"
-        );
-    }
     server.abort();
 }
 

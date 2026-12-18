@@ -60,7 +60,7 @@ fn web(copies: [ContainerObservation; 2]) -> ServiceObservation {
     service("web", 'a', copies)
 }
 
-fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) -> RoutesRead {
+fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], unanswered: &[&Machine]) -> RoutesRead {
     RoutesRead {
         routes: acked
             .iter()
@@ -71,10 +71,9 @@ fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) ->
                     .collect();
                 (machine.id, Some(copies))
             })
-            .chain(down.iter().map(|machine| (machine.id, None)))
+            .chain(unanswered.iter().map(|machine| (machine.id, None)))
             .collect(),
         complete: true,
-        down: down.iter().map(|machine| machine.id).collect(),
         token: None,
     }
 }
@@ -722,7 +721,7 @@ fn a_copy_a_deploy_stopped_to_replace_names_its_server_and_service_start() {
 }
 
 #[test]
-fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
+fn a_copy_handed_to_a_server_that_went_away_waits_for_it_to_answer() {
     let [one, two, three] = machines();
     let run = DeploymentLogId::parse("dead-run").unwrap();
     let namespace = qualified("app", "web").namespace;
@@ -780,14 +779,11 @@ fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
     let named = || BTreeMap::from([(docker.clone(), VolumeName::parse("fdata-7").unwrap())]);
 
     let silent = stopped_for_deploy(&judged(&three, &[&three], named()));
-    assert_eq!(
-        silent.get("next"),
-        Some(&json!("ployz volume start-anyway fdata-7 --on machine-1")),
-    );
+    assert_eq!(silent.get("next"), Some(&json!("ployz deploy web")),);
     assert_eq!(
         silent.get("message"),
         Some(&json!(
-            "It was handed to machine-3, which isn't answering, so Ployz can't tell if it runs there. Deploy again once machine-3 answers, or run `ployz volume start-anyway fdata-7 --on machine-1` to start it on machine-1 now."
+            "It was handed to machine-3, which isn't answering, so Ployz can't tell if it runs there. Run `ployz deploy web` once machine-3 answers."
         )),
     );
 
@@ -1425,55 +1421,16 @@ fn draining_beside(omitted: MachineObservation) -> Check {
 }
 
 #[test]
-fn a_server_that_never_arrived_does_not_hide_a_draining_copy() {
-    let unarrived = MachineObservation::new(machine('d', "machine-4"), MembershipObservation::Down);
-    assert!(unarrived.unarrived());
-
-    let check = draining_beside(unarrived);
-
-    assert!(
-        messages(&check).contains(&"Serving 2 of 3 copies. machine-3 draining."),
-        "{:?}",
-        messages(&check)
-    );
-    assert!(warned(&check).is_empty());
-    assert!(
-        !check.partial(),
-        "a Server that never arrived holds no copies to miss"
-    );
-}
-
-#[test]
-fn a_server_that_has_not_joined_names_how_to_forget_it_by_id() {
-    let [one, two, _] = machines();
-    let never = machine('d', "machine-4");
-    let mut observed = listed(&[&one], &[&two]);
-    observed.push(MachineObservation::new(
-        never.clone(),
+fn a_down_server_without_a_profile_may_hold_unseen_copies() {
+    let check = draining_beside(MachineObservation::new(
+        machine('d', "machine-4"),
         MembershipObservation::Down,
     ));
 
-    let check = checked(observed, Vec::new());
-
-    assert_eq!(
-        serde_json::to_value(&check.attention).unwrap(),
-        json!([
-            {
-                "reason": "machine_down",
-                "message": "Down. Its copies serve again once it's back.",
-                "machine": "machine-2",
-            },
-            {
-                "reason": "machine_joining",
-                "message": format!(
-                    "Hasn't joined and may still be joining. Once that Server is deleted or won't \
-                     join, take it out with `ployz server forget {}`.",
-                    never.id.as_str()
-                ),
-                "machine": "machine-4",
-            },
-        ])
-    );
+    assert!(check.partial());
+    let reasons: Vec<_> = check.attention.iter().map(|row| row.reason()).collect();
+    assert_eq!(reasons, ["machine_down"]);
+    assert!(warned(&check).is_empty());
 }
 
 #[test]
@@ -1487,7 +1444,6 @@ fn a_live_server_left_unasked_hides_a_draining_copy_behind_its_warning() {
             MembershipObservation::Unrecognized("paused".to_owned()),
         )
     };
-    assert!(!unrecognized.unarrived());
 
     let check = draining_beside(unrecognized);
 
@@ -1972,42 +1928,6 @@ fn status_names_no_machine_for_a_removed_copy_whose_owner_is_down() {
 }
 
 #[test]
-fn status_names_no_machine_for_a_removed_copy_whose_owner_the_reader_calls_down() {
-    let [one, two, three] = machines();
-    let check = judged_in_app(Observed {
-        down_with_full_disk: BTreeSet::new(),
-        machines: listed(&[&one, &two, &three], &[]),
-        copies: Copies::Listed {
-            live: listing(&[]),
-            reads: vec![(
-                web([routed_on(&one, '1'), routed_on(&three, '3')]),
-                Ok(routes_as_ployzd_answers(
-                    &[(&one, &['1', '3']), (&two, &['1', '3'])],
-                    &[&three],
-                )),
-            )],
-            routed: BTreeMap::from([(
-                two.id,
-                Ok(web_routed_at(&[
-                    ('1', [10, 210, 0, 1]),
-                    ('0', [10, 210, 12, 5]),
-                ])),
-            )]),
-            handed: BTreeMap::new(),
-        },
-    });
-
-    assert!(
-        check
-            .attention
-            .iter()
-            .all(|attention| attention.reason() != "routes_stale_address"),
-        "{}",
-        serde_json::to_value(&check.attention).unwrap()
-    );
-}
-
-#[test]
 fn status_names_no_machine_whose_listing_failed_for_what_its_proxy_routes() {
     let [one, two, three] = machines();
     let check = routing_a_removed_copy(
@@ -2386,7 +2306,7 @@ fn a_server_the_entry_has_not_learned_reads_unknown_not_down() {
 }
 
 #[test]
-fn status_warns_it_skips_a_machine_only_the_reader_calls_down() {
+fn a_machine_the_reader_has_not_heard_from_still_counts() {
     let [one, two, three] = machines();
     let check = checked(
         listed(&[&one, &two, &three], &[]),
@@ -2399,48 +2319,19 @@ fn status_warns_it_skips_a_machine_only_the_reader_calls_down() {
         )],
     );
 
-    assert!(check.attention.is_empty(), "no routes_not_acked row");
     assert_eq!(
-        warned(&check),
-        [
-            "The Server status asked sees machine-3 Down, so status is not checking what it routes or who routes its copies of web."
-        ]
-    );
-}
-
-#[test]
-fn status_names_no_stale_address_for_a_machine_only_the_reader_calls_down() {
-    let [one, two, three] = machines();
-    let check = checked_routing(
-        listed(&[&one, &two, &three], &[]),
-        vec![(
-            web([routed_on(&one, '1'), routed_on(&three, '3')]),
-            Ok(routes_as_ployzd_answers(
-                &[(&one, &['1']), (&two, &['1'])],
-                &[&three],
-            )),
-        )],
-        BTreeMap::from([
-            (
-                two.id,
-                web_routed_at(&[('1', [10, 210, 0, 1]), ('3', [10, 210, 2, 2])]),
-            ),
-            (
-                three.id,
-                web_routed_at(&[('1', [10, 210, 2, 2]), ('3', [10, 210, 0, 1])]),
-            ),
-        ]),
-    );
-
-    assert!(
-        check.attention.is_empty(),
-        "no routes_stale_address row for what machine-3 routes or for its copies"
+        serde_json::to_value(&check.attention).unwrap(),
+        json!([{
+            "reason": "routes_not_acked",
+            "message": "machine-1, machine-2 have not picked up the new copies. Check their network.",
+            "service": "app/web",
+            "machines": ["machine-1", "machine-2"],
+        }]),
+        "machine-3's copy still counts as serving"
     );
     assert_eq!(
         warned(&check),
-        [
-            "The Server status asked sees machine-3 Down, so status is not checking what it routes or who routes its copies of web."
-        ]
+        ["machine-3 has not reported which copies it routes."]
     );
 }
 
@@ -2929,7 +2820,7 @@ fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
 }
 
 #[test]
-fn start_anyway_names_the_mounted_volume_the_last_move_made() {
+fn moved_volumes_names_the_mounted_volume_the_last_move_made() {
     let namespace = Namespace::parse("app").unwrap();
     let listing = |name: &str, mounts: &[&str], from: Option<&str>| ployz_store::VolumeListing {
         volume: ployz_store::VolumeSummary {
@@ -2979,7 +2870,7 @@ fn start_anyway_names_the_mounted_volume_the_last_move_made() {
     };
 
     assert_eq!(
-        start_anyway_volumes(&namespace, &listings),
+        moved_volumes(&namespace, &listings),
         BTreeMap::from([(docker("data-2"), VolumeName::parse("data-3").unwrap())]),
     );
 }

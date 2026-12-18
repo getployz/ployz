@@ -31,6 +31,7 @@ export function restoreVolumeCommand(ask: {
   readonly volume: VolumeListing;
   readonly at: number;
   readonly keepAsNew: boolean;
+  readonly machine: MachineId;
 }): ConfigCommand {
   return {
     command: "restore_volume",
@@ -39,5 +40,6 @@ export function restoreVolumeCommand(ask: {
     volume: ask.volume.name,
     at: ask.at,
     keep_as_new: ask.keepAsNew,
+    machine: ask.machine,
   };
 }

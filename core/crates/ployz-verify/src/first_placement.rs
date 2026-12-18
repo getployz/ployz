@@ -19,12 +19,9 @@
 //!   `deployment::record`): one atomic step that pins the Server of a first copy, keeps the
 //!   pin a later Preview names, and ends a Deployment whose Preview starts the Volume
 //!   elsewhere, before it sends anything;
-//! - Prepare on a Server (`prepare_volumes`): the plain-mount check, called as
-//!   `ployz_core::admit_plain_mount` on the Server's copy and its view of the others, which
-//!   may lag and show none; once it admits, the Volume is ensured, which makes a root when
-//!   there is none;
-//! - Create on a Server (`create_container`): a slot refuses (`create_volume`'s
-//!   `InSlot`); otherwise the Volume is ensured, with no plain-mount check;
+//! - Prepare checks capacity only. Create registers the root unless a slot occupies it.
+//!   This isolates the Store and planner fences. The target checks are proved separately
+//!   in `genesis`, even when the caller ignores the plan.
 //! - one Move, while no Deploy holds the row: the root's Server keeps an old copy in a
 //!   slot, and the target's root is a Writer Docker doesn't list until a Deploy registers
 //!   it.
@@ -41,6 +38,8 @@
 //! doesn't answer; a forgotten Cluster drops its pins), a mirror rm and the forgotten-origin checks after it (`volume_runs`), Global
 //! Services, Shared Writes, a Deploy that applies (its Volume then counts as deployed), and
 //! a resize.
+
+mod genesis;
 
 use std::{
     collections::BTreeMap,
@@ -182,8 +181,6 @@ pub(crate) enum Action {
     Resend(u8),
     End(u8),
     Land(usize),
-    /// Land Prepare `i` against a view that shows no root elsewhere.
-    LandLagging(usize),
     Fill(u8),
     Move(u8),
 }
@@ -345,6 +342,7 @@ fn snapshot(state: &State, unlisted: Option<u8>) -> DeploySnapshot {
                         .parse()
                         .expect("a subnet"),
                     public_key: WireGuardPublicKey([server + 1; 32]),
+                    waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                     public_ip: None,
                     advertised_endpoints: Vec::new(),
                     runtime: ployz_core::MachineRuntime::default(),
@@ -574,7 +572,7 @@ impl FirstPlacement {
         }
     }
 
-    fn land(state: &mut State, index: usize, lagging: bool) {
+    fn land(state: &mut State, index: usize) {
         let request = state.requests.remove(index);
         state.late |= state
             .lanes
@@ -582,18 +580,7 @@ impl FirstPlacement {
             .is_some_and(|lane| lane.step == Step::Over);
         let moved = state.moved;
         let before = host(state, request.to);
-        let ensured = match request.want {
-            Want::Prepare => {
-                let elsewhere = if lagging {
-                    Vec::new()
-                } else {
-                    known_elsewhere(state, request.to)
-                };
-                ployz_core::admit_plain_mount(held_copy(before.held).as_ref(), &elsewhere).is_ok()
-            }
-            Want::Create => before.held != Held::Slot,
-        };
-        if ensured {
+        if request.want == Want::Create && before.held != Held::Slot {
             state.registered_moved |= moved && before.held == Held::Root && !before.registered;
             *host_mut(state, request.to) = Host {
                 held: Held::Root,
@@ -643,12 +630,7 @@ impl Model for FirstPlacement {
                 actions.push(Action::Resend(k));
             }
         }
-        for (index, request) in state.requests.iter().enumerate() {
-            actions.push(Action::Land(index));
-            if request.want == Want::Prepare {
-                actions.push(Action::LandLagging(index));
-            }
-        }
+        actions.extend((0..state.requests.len()).map(Action::Land));
         if state.full.is_none() {
             actions.extend(IDS.into_iter().map(Action::Fill));
         }
@@ -684,8 +666,7 @@ impl Model for FirstPlacement {
                 state.requests.push(request);
             }
             Action::End(k) => self.end(&mut state, k),
-            Action::Land(index) => Self::land(&mut state, index, false),
-            Action::LandLagging(index) => Self::land(&mut state, index, true),
+            Action::Land(index) => Self::land(&mut state, index),
             Action::Fill(server) => state.full = Some(server),
             Action::Move(to) => {
                 for server in IDS {
@@ -736,51 +717,6 @@ impl Model for FirstPlacement {
             }),
         ]
     }
-}
-
-/// The copy a Server's plugin inspect answers with for `held`.
-fn held_copy(held: Held) -> Option<ployz_core::VolumeCopy> {
-    match held {
-        Held::Nothing => None,
-        Held::Root => Some(ployz_core::VolumeCopy::Root {
-            readonly: false,
-            newest: None,
-            epoch: ployz_core::WriterEpoch::default(),
-            seed: false,
-            mark: None,
-            origin: None,
-            placed: None,
-        }),
-        Held::Slot => Some(ployz_core::VolumeCopy::Slot {
-            slot: ployz_core::SlotId::new(1),
-            readonly: true,
-            newest: None,
-            resume_token: None,
-            pull: None,
-            role: None,
-            pull_state: None,
-            origin: None,
-            written_here: false,
-        }),
-    }
-}
-
-/// Every copy on a Server other than `me`, as its replicated view lists them.
-fn known_elsewhere(state: &State, me: u8) -> Vec<ployz_core::KnownCopy> {
-    IDS.into_iter()
-        .filter(|server| *server != me)
-        .filter_map(|server| {
-            let role = match host(state, server).held {
-                Held::Nothing => return None,
-                Held::Root => CopyRole::Writer,
-                Held::Slot => CopyRole::Slot,
-            };
-            Some(ployz_core::KnownCopy {
-                machine: MachineName::parse(name(server)).expect("a Server name"),
-                role,
-            })
-        })
-        .collect()
 }
 
 fn name(server: u8) -> &'static str {

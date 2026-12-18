@@ -15,16 +15,15 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     DOCKER_NETWORK_NAME, EndpointChoice, MACHINE_API_PORT, MeshPeer, NetworkError, Retired,
-    WIREGUARD_INTERFACE_NAME, WireGuardPrivateKey, attach_peer_selections,
+    WIREGUARD_INTERFACE_NAME, WireGuardPrivateKey,
     endpoint_memory::EndpointMemory,
     firewall::Installed,
     path::{self, PathBook, ProbedPeer},
-    peers_for,
 };
 use crate::{
     backoff::Doubling,
-    corrosion::{MachineView, ReplicatedStore},
     machine::{LocalMachineBody, LocalMachineRecord, RecordOwner},
+    owners::MachineView,
 };
 
 const NETWORK_MTU: u32 = 1420;
@@ -38,7 +37,6 @@ pub struct NetworkPlane {
     wireguard: WGApi<Kernel>,
     mtu: u32,
     routes: ManagedRoutes,
-    bootstrap_peers: Vec<MeshPeer>,
     endpoint_peers: Vec<MeshPeer>,
     /// Peers whose path loses packets of the full MTU.
     lowered: BTreeMap<MachineId, Lowered>,
@@ -54,7 +52,6 @@ impl NetworkPlane {
         record: &LocalMachineRecord,
         data_dir: &Path,
     ) -> Result<Option<Self>, NetworkError> {
-        let bootstrap = record.bootstrap();
         let machine = match record.body() {
             LocalMachineBody::Joining { machine, .. }
             | LocalMachineBody::Participating { machine, .. } => machine.clone(),
@@ -78,12 +75,12 @@ impl NetworkPlane {
         if wireguard_created {
             wireguard.create_interface()?;
         }
-        let now = SystemTime::now();
-        let peers = attach_peer_selections(
-            peers_for(&machine.id, &bootstrap),
+        let (peers, _) = rebuild_selections(
+            assigned_peers(record, None),
             Vec::new(),
+            &retained.unwrap_or_default().peers,
             &record.selected_endpoints,
-            now,
+            SystemTime::now(),
         );
         let mut plane = Self {
             machine,
@@ -91,7 +88,6 @@ impl NetworkPlane {
             wireguard,
             mtu: record.wireguard_mtu.unwrap_or(NETWORK_MTU),
             routes,
-            bootstrap_peers: peers.clone(),
             endpoint_peers: if wireguard_created {
                 peers.clone()
             } else {
@@ -116,7 +112,7 @@ impl NetworkPlane {
         };
         if let Err(error) = plane
             .configure_device(&private_key, initialize)
-            .and_then(|()| plane.apply_peers(&peers, &PeerSet::Bootstrap, record))
+            .and_then(|()| plane.apply_peers(&peers))
             .and_then(|applied| applied.routed)
         {
             plane
@@ -141,7 +137,7 @@ impl NetworkPlane {
         Ok(Some(plane))
     }
 
-    /// Keep the mesh matching the Machine view and the WireGuard device.
+    /// Keep the mesh matching local assignments and refresh endpoint hints from the Machine view.
     ///
     /// The device is polled every [`POLL_EVERY`]: handshakes and endpoint roaming have no
     /// event. A rebuild that leaves the mesh unsettled is tried again less often each time,
@@ -151,7 +147,7 @@ impl NetworkPlane {
     /// security agent can rewrite iptables at any time.
     pub async fn run(
         &mut self,
-        machines: Option<(ReplicatedStore, MachineView)>,
+        machines: Option<MachineView>,
         local: RecordOwner,
         mut choices: mpsc::Receiver<EndpointChoice>,
         shutdown: CancellationToken,
@@ -165,14 +161,9 @@ impl NetworkPlane {
                 reapplying,
             ));
         }
-        let Some((replicated, machines)) = machines else {
-            drop(choices);
-            shutdown.cancelled().await;
-            return Ok(());
-        };
-        let mut topology = machines.topology();
+        let mut topology = machines.as_ref().map(MachineView::topology);
         let mut records = local.watch();
-        let mut seen = local.record();
+        let mut seen = Arc::clone(&records.borrow_and_update());
         let probing = shutdown.child_token();
         let _stop_probing = probing.clone().drop_guard();
         let (reports, mut path_reports) = mpsc::channel(16);
@@ -184,11 +175,16 @@ impl NetworkPlane {
             probing,
         ));
         let memory = EndpointMemory::new(local.clone());
-        let mut pending = true;
+        let rebuild = |plane: &mut Self, record: &LocalMachineRecord| {
+            plane
+                .rebuild_latest(machines.as_ref(), record, &memory)
+                .map_err(io::Error::other)
+        };
+        let mut pending = !rebuild(self, &seen)?;
         let mut retry = Doubling::between(POLL_EVERY, PENDING_RETRY_CAP);
-        let mut retry_at = tokio::time::Instant::now();
+        let mut retry_at = tokio::time::Instant::now() + POLL_EVERY;
         let mut ticker = tokio::time::interval(POLL_EVERY);
-        // A slow store read must not leave ticks queued ahead of operator choices.
+        // A slow rebuild must not leave ticks queued ahead of operator choices.
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut audit = tokio::time::interval_at(
             tokio::time::Instant::now() + ROUTE_AUDIT_INTERVAL,
@@ -199,31 +195,35 @@ impl NetworkPlane {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => break,
-                changed = topology.changed() => {
-                    if changed.is_err() {
-                        // The view stops only with the daemon; wait for shutdown.
-                        shutdown.cancelled().await;
-                        break;
-                    }
-                    topology.borrow_and_update();
-                    pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
-                }
                 changed = records.changed() => {
                     if changed.is_err() {
                         shutdown.cancelled().await;
                         break;
                     }
                     let record = Arc::clone(&records.borrow_and_update());
-                    if !record.peers_as(&seen) {
-                        seen = record;
-                        pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
+                    let changed = record.assignments() != seen.assignments();
+                    seen = record;
+                    if changed {
+                        pending = !rebuild(self, &seen)?;
+                    }
+                }
+                changed = async {
+                    match &mut topology {
+                        Some(watch) => watch.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if changed.is_err() {
+                        topology = None;
+                    } else {
+                        pending = !rebuild(self, &seen)?;
                     }
                 }
                 Some(choice) = choices.recv() => self.apply_choice(choice, &memory).await,
                 Some(report) = path_reports.recv() => self.apply_path(report),
                 _ = ticker.tick() => {
                     if pending && retry_at <= tokio::time::Instant::now() {
-                        pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
+                        pending = !rebuild(self, &seen)?;
                         retry_at = tokio::time::Instant::now() + retry.take_jittered();
                     }
                     self.poll_endpoints(&memory);
@@ -257,7 +257,6 @@ impl NetworkPlane {
             wireguard,
             mtu: record.wireguard_mtu.unwrap_or(NETWORK_MTU),
             routes: ManagedRoutes::default(),
-            bootstrap_peers: Vec::new(),
             endpoint_peers: Vec::new(),
             lowered: BTreeMap::new(),
             paths: PathBook::default(),
@@ -403,6 +402,6 @@ use bridge::{FoundNetwork, found_network, required_docker_network_options};
 use firewall_keeper::{keep_firewall, remove_firewall};
 use routes::ManagedRoutes;
 use wireguard::{
-    Lowered, PeerSet, peer_routes, read_device, read_retained_device, validate_retained_device,
-    wireguard_device_exists,
+    Lowered, assigned_peers, peer_routes, read_device, read_retained_device, rebuild_selections,
+    validate_retained_device, wireguard_device_exists,
 };

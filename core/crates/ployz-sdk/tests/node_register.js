@@ -57,6 +57,7 @@ function joinerIdentity() {
     },
     storage: "zfs",
     public_key: Array(32).fill(1),
+    waypost_key: Array(32).fill(8),
     advertised_endpoints: ["192.0.2.9:51820"],
   };
 }
@@ -72,9 +73,6 @@ function joinerIdentity() {
     throw new Error(
       `assigned Machine Name must echo identity, got ${registered.assigned_machine.name}`,
     );
-  }
-  if (!Array.isArray(registered.visible_peers)) {
-    throw new Error("Registered.visible_peers must be an array");
   }
 
   const again = await client.register(assignment);

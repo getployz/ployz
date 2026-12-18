@@ -104,6 +104,8 @@ fn create_device_pool(device: &Path, assessed: &Path, paths: &InstallPaths) -> R
         OsStr::new("none"),
         OsStr::new("-o"),
         OsStr::new("ashift=12"),
+        OsStr::new("-o"),
+        OsStr::new(crate::machine_pool::LINE_COMMENT_OPTION),
         OsStr::new("-O"),
         OsStr::new("canmount=off"),
         OsStr::new(DEVICE_BACKED_POOL_NAME),
@@ -189,6 +191,17 @@ fn existing_device_pool(device: &Path, sys_block: &Path) -> Result<bool, Error> 
                 ),
             ));
         }
+        let comment = zpool_stdout([
+            "get",
+            "-H",
+            "-o",
+            "value",
+            "comment",
+            DEVICE_BACKED_POOL_NAME,
+        ])?;
+        if comment.trim() != crate::machine_pool::LINE_COMMENT {
+            return Err(earlier_line());
+        }
     } else {
         let scan = zpool_stdout(["import"])?;
         let names = crate::machine_pool::importable_names(&scan)
@@ -212,6 +225,9 @@ fn existing_device_pool(device: &Path, sys_block: &Path) -> Result<bool, Error> 
             .find(|section| section.split_whitespace().next() == Some(DEVICE_BACKED_POOL_NAME))
             .ok_or_else(|| refuse(STAGE, "device Machine Pool label is incomplete"))?;
         require_device_backing(status, &device, sys_block)?;
+        if !crate::machine_pool::scanned_on_this_line(&scan, DEVICE_BACKED_POOL_NAME) {
+            return Err(earlier_line());
+        }
         zpool_stdout(["import", "-N", DEVICE_BACKED_POOL_NAME])?;
     }
     let status = zpool_stdout(["status", "-LP", DEVICE_BACKED_POOL_NAME])?;
@@ -226,6 +242,15 @@ fn existing_device_pool(device: &Path, sys_block: &Path) -> Result<bool, Error> 
             "the device Machine Pool is not the sole usable imported Pool",
         )),
     }
+}
+
+fn earlier_line() -> Error {
+    refuse(
+        STAGE,
+        format!(
+            "Machine Pool {DEVICE_BACKED_POOL_NAME} wasn't created by Ployz 0.5 and may hold an earlier Ployz's data; refusing to use it"
+        ),
+    )
 }
 
 fn require_device_backing(status: &str, device: &Path, sys_block: &Path) -> Result<(), Error> {

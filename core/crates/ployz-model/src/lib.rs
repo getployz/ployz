@@ -4,7 +4,6 @@
 )]
 
 pub mod backup;
-pub mod baton;
 pub mod canonical;
 pub mod capability;
 pub mod config;
@@ -21,6 +20,7 @@ pub mod image_name;
 pub mod labels;
 pub mod log_level;
 pub mod machine_telemetry;
+pub mod mirror;
 pub mod rpc_catalog;
 pub mod rpc_error;
 pub mod scrub;

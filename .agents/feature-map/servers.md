@@ -364,7 +364,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-40 A drain leaves a service that writes its volume
 - **Surface:** dashboard
 - **Reach:** drain a Server that holds a single-container Service's Managed Volume (dialog or `ployz server drain`)
-- **Proof:** the dialog's row reads **Stays** with `Stays: it writes a volume here. Use Move to… on its volume, then deploy`; the drain finishes in seconds, admits no Volume Run (`ployz volume runs data` lists none), and the CLI prints `shop-production/db  stays on web-1 (it writes a volume here; move it with ployz service move db --to <another server> --project shop --env production, then ployz deploy --project shop --env production)` and exits non-zero; `ployz volume move data --to web-2` is refused at once with `db writes data. Move it with ployz service move db --to web-2 --project shop --env production, then ployz deploy --project shop --env production.`
+- **Proof:** the dialog's row reads **Stays** with `Stays: it writes a volume here. Use Move to… on its volume, then deploy`; the drain finishes in seconds and the CLI prints `shop-production/db  stays on web-1 (it writes a volume here; move it with ployz service move db --to <another server> --project shop --env production, then ployz deploy --project shop --env production)` and exits non-zero; `ployz service move db --to web-2` then `ployz deploy` moves it
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard
 - **Docs:** servers/manage-servers.md#services-with-a-volume
@@ -470,8 +470,8 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-52 Features name the server that needs an upgrade
 - **Surface:** CLI
-- **Reach:** in a mixed Cluster with one older Server: `ployz logs api`, `ployz exec`, `ployz volume move`, a dashboard Drain or log page
-- **Proof:** `ployz logs` prints other Servers' lines plus `! Server web-2 needs a newer Ployz. It cannot serve ployz.logs.tail.v1.` and exits 3; `exec` exits 1 with `…cannot serve ployz.container.exec.v1.`; the logs page shows **web-2 needs an upgrade to show its logs**; a volume move reads `Volume move needs a newer Ployz on web-1…`
+- **Reach:** in a mixed Cluster with one older Server: `ployz logs api`, `ployz exec`, `ployz service move db --to web-2` then `ployz deploy`, a dashboard Drain or log page
+- **Proof:** `ployz logs` prints other Servers' lines plus `! Server web-2 needs a newer Ployz. It cannot serve ployz.logs.tail.v1.` and exits 3; `exec` exits 1 with `…cannot serve ployz.container.exec.v1.`; the logs page shows **web-2 needs an upgrade to show its logs**; the move is refused before anything stops, naming the Server to upgrade
 - **Needs:** 2 Machines on mixed releases (`--daemon machine-2=<older>`) · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2
 - **Compat:** CLI→daemon, Cloud→Server: the mixed 0.3.19/0.4 cell (M3)
@@ -656,15 +656,6 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: a joining `ployz` older than its peers can't read their answers (≤0.3.3 vs sealed variables)
 - **Docs:** troubleshooting/servers.md#a-new-server-joined-but-global-catch-up-cant-read-another-server
-
-### SRV-73 A server whose cluster store was lost refills it
-- **Surface:** daemon
-- **Reach:** stop Ployz, delete `/var/lib/ployz/corrosion/store.db`, start Ployz; or `docker stop ployz-corrosion`
-- **Proof:** commands through that Server fail with `error: this Server's Cluster store holds no other Server…` until it refills, usually within a minute, then `ployz server ls` through it lists every Server; a stopped `ployz-corrosion` restarts within seconds
-- **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
-- **Drive:** verify-server
-- **Compat:** none
-- **Docs:** troubleshooting/servers.md#a-servers-cluster-store-was-lost
 
 ### SRV-74 Retry a failed add, and see servers that never joined
 - **Surface:** CLI

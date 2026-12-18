@@ -6,7 +6,7 @@ use std::{
 use ipnet::IpNet;
 use ployz_core::{
     AdvertisedEndpoint, Machine, MachineId, MachineName, MachineSubnet, ManagementAddress,
-    PublicIpDiscovery, SelectedEndpoint, WireGuardPublicKey,
+    PublicIpDiscovery, SelectedEndpoint, WaypostPublicKey, WireGuardPublicKey,
 };
 use ployzd::network::{
     EndpointSelection, PeerStatus, allocate_machine_subnet, discover_network, management_address,
@@ -147,6 +147,7 @@ fn machine(seed: u8) -> Machine {
         name: MachineName::parse(format!("machine-{seed}")).unwrap(),
         subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([seed; 32]),
+        waypost_key: WaypostPublicKey([seed; 32]),
         public_ip: None,
         advertised_endpoints: vec![endpoint(seed)],
         runtime: Default::default(),

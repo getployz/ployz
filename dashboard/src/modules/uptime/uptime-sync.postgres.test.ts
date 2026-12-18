@@ -86,7 +86,6 @@ const setup = Effect.fn(function* () {
       ...applied
         ? [
           { id: "run-deployment", handler: () => ({ ran: { id: DEPLOYED, status: "applied", remove: false } }) },
-          { id: "delete-orphan-mirrors", handler: () => null },
         ]
         : [],
     ],

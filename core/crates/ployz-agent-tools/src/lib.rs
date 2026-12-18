@@ -138,7 +138,6 @@ tools! {
     server::ServerClean,
     copies::VolumeMirror,
     copies::VolumeMove,
-    copies::VolumeRelease,
     copies::VolumeBackup,
     copies::VolumeRestore,
     removal::EnvironmentRemove,

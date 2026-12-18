@@ -58,9 +58,6 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         {
             ui::warn(dropped_path(&observed.machine.name));
         }
-        for observed in machines.iter().filter(|observed| observed.unarrived()) {
-            ui::warn(never_joined(observed));
-        }
         for link in unasked_dead_links(&machines, entry) {
             ui::warn(link.explained());
         }
@@ -167,19 +164,6 @@ fn unasked_dead_links(
         .collect()
 }
 
-/// A listed Server that hasn't joined. One whose join is still under way looks the same, even
-/// after its add stopped waiting, so the command that takes it out comes with that condition.
-fn never_joined(observed: &MachineObservation) -> String {
-    format!(
-        "Server {} hasn't joined and may still be joining. Once that Server is deleted or won't \
-         join, take it out with `{}`.",
-        observed.machine.name,
-        ui::pasteable(&crate::enrollment::output::forget_unarrived(
-            observed.machine.id
-        ))
-    )
-}
-
 fn membership_cell(observed: &MachineObservation) -> Cell {
     if matches!(
         observed.membership,
@@ -198,7 +182,9 @@ fn membership_tone(membership: &MembershipObservation) -> Tone {
     match membership {
         MembershipObservation::Up => Tone::Good,
         MembershipObservation::Suspect | MembershipObservation::Unknown => Tone::Change,
-        MembershipObservation::Down | MembershipObservation::Unrecognized(_) => Tone::Bad,
+        MembershipObservation::Conflict
+        | MembershipObservation::Down
+        | MembershipObservation::Unrecognized(_) => Tone::Bad,
     }
 }
 
@@ -206,7 +192,8 @@ fn membership_tone(membership: &MembershipObservation) -> Tone {
 fn daemon_skew_warning(machines: &[MachineObservation], cli_version: &str) -> Option<String> {
     let count = machines
         .iter()
-        .filter(|observed| observed.machine.runtime.daemon_version != cli_version)
+        .map(|observed| observed.machine.runtime.daemon_version.as_str())
+        .filter(|version| !version.is_empty() && *version != cli_version)
         .count();
     match count {
         0 => None,
@@ -314,26 +301,20 @@ pub(in crate::handlers) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui
     let selector = MachineTarget::parse(selector)?;
     let context = leaf.get_one::<String>("context").map(String::as_str);
     runtime()?.block_on(async {
-        let (mut client, held) = super::super::route::connect_held(leaf, context).await?;
-        let direct = Direct {
-            leaf,
-            context,
-            held: held.as_deref(),
-        };
-        inspect(&direct, &mut client, &selector, out).await
+        let mut client = super::super::route::connect(leaf, context).await?;
+        inspect(leaf, &mut client, &selector, out).await
     })
 }
 
 async fn inspect(
-    direct: &Direct<'_>,
+    leaf: &ArgMatches,
     client: &mut crate::connect::Client,
     selector: &MachineTarget,
     out: ui::Answer,
 ) -> Result<ui::Done, Error> {
-    let (details, kept) = tokio::join!(
-        read_details(direct, client, selector),
-        kept_volumes(client, selector)
-    );
+    let id = crate::cluster::exact_machine(client, selector).await?;
+    let exact = MachineTarget::from(&id);
+    let (details, kept) = tokio::join!(read_details(client, &exact), kept_volumes(client, &exact));
     let details = match details {
         Ok(details) => details,
         Err(error) => {
@@ -345,24 +326,13 @@ async fn inspect(
                         .ok()
                         .and_then(Result::ok)
                         .unwrap_or_default();
-                let target =
-                    match selector.resolve(machines.iter().map(|observed| &observed.machine)) {
-                        ployz_core::NameMatches::One(target) => Some(target.id),
-                        ployz_core::NameMatches::None
-                        | ployz_core::NameMatches::Ambiguous { .. } => None,
-                    };
-                let observed = machines
-                    .iter()
-                    .find(|observed| Some(observed.machine.id) == target);
-                if !error.large_packets_dropped()
-                    && let Some(observed) =
-                        observed.filter(|observed| drops_large_packets(observed))
-                {
+                let observed = machines.iter().find(|observed| observed.machine.id == id);
+                if let Some(observed) = observed.filter(|observed| drops_large_packets(observed)) {
                     ui::warn(dropped_path(&observed.machine.name));
                 }
                 let link = crate::deploy::dead_links(&machines, client.entry_machine())
                     .into_iter()
-                    .find(|link| Some(link.machine) == target);
+                    .find(|link| link.machine == id);
                 let reported_full = observed.is_some_and(|observed| {
                     observed.membership == MembershipObservation::Down
                         && observed
@@ -425,7 +395,7 @@ async fn inspect(
             crate::ui::record(&record);
             if kept.as_ref().is_some_and(|kept| !kept.is_empty()) {
                 crate::ui::hint(&Hint::Next(crate::cli::rerun(
-                    direct.leaf,
+                    leaf,
                     &["server", "volumes", &name],
                 )));
             }
@@ -522,11 +492,6 @@ fn kept_summary(kept: &[KeptVolume]) -> String {
     }
 }
 
-/// How long a read routed through the entry runs alone before the same read starts on the
-/// Server itself. A mesh path that loses large replies stalls the routed read until its budget
-/// runs out, while the Server still answers over its own connection.
-const DIRECT_AFTER: Duration = Duration::from_secs(3);
-
 fn inspect_request() -> InspectRequest {
     InspectRequest {
         telemetry: ployz_core::InspectTelemetry::Full,
@@ -536,109 +501,21 @@ fn inspect_request() -> InspectRequest {
     }
 }
 
-/// What a direct read dials from: the command's connection flags, and the connections Cloud
-/// already handed over, if it was Cloud.
-struct Direct<'a> {
-    leaf: &'a ArgMatches,
-    context: Option<&'a str>,
-    held: Option<&'a [crate::context::Connection]>,
-}
-
-/// Inspect the Server `selector` names through the entry. Once that runs past
-/// [`DIRECT_AFTER`], or the entry says large packets to the Server are dropped, read it once
-/// more over a connection to the Server itself. Both share one [`TARGET_RPC_TIMEOUT`] and the
-/// first answer wins; when neither answers, the routed error says why. Any other routed error
-/// returns at once, as a direct dial to a Server that just reset or went down only waits.
-/// Inspect only reads, so asking twice changes nothing.
+/// The Server's details over its own route, read once within [`TARGET_RPC_TIMEOUT`].
 async fn read_details(
-    direct: &Direct<'_>,
     client: &crate::connect::Client,
-    selector: &MachineTarget,
+    target: &MachineTarget,
 ) -> Result<MachineDetails, ConnectError> {
-    let deadline = tokio::time::Instant::now() + TARGET_RPC_TIMEOUT;
-    let routed = tokio::time::timeout_at(
-        deadline,
-        client.call_shared::<op::Inspect>(inspect_request(), Call::once().to(selector)),
-    );
-    tokio::pin!(routed);
-    let routed_error = tokio::select! {
-        outcome = &mut routed => match budgeted(outcome) {
-            Err(error) if error.large_packets_dropped() => error,
-            outcome => return outcome,
-        },
-        () = tokio::time::sleep(DIRECT_AFTER) => {
-            let read = tokio::time::timeout_at(deadline, read_direct(direct, client, selector));
-            tokio::pin!(read);
-            tokio::select! {
-                outcome = &mut routed => match budgeted(outcome) {
-                    Err(error) if error.large_packets_dropped() => {
-                        return read_directly(read.await).ok_or(error);
-                    }
-                    outcome => return outcome,
-                },
-                outcome = &mut read => match read_directly(outcome) {
-                    Some(details) => return Ok(details),
-                    None => return budgeted(routed.await),
-                },
-            }
-        }
-    };
-    read_directly(tokio::time::timeout_at(deadline, read_direct(direct, client, selector)).await)
-        .ok_or(routed_error)
-}
-
-/// A routed outcome whose shared deadline ran out reads as the Server not answering in time.
-fn budgeted(
-    outcome: Result<Result<MachineDetails, ConnectError>, tokio::time::error::Elapsed>,
-) -> Result<MachineDetails, ConnectError> {
-    outcome.unwrap_or_else(|_| {
+    tokio::time::timeout(
+        TARGET_RPC_TIMEOUT,
+        client.call_shared::<op::Inspect>(inspect_request(), Call::once().to(target)),
+    )
+    .await
+    .unwrap_or_else(|_| {
         Err(ConnectError::Rpc(
             crate::connect::TransportError::budget_expired("target Machine RPC timed out"),
         ))
     })
-}
-
-/// The Server's details read over a connection to it alone, or `None` when there is no such
-/// connection, it is the entry already asked, or it doesn't answer.
-async fn read_direct(
-    direct: &Direct<'_>,
-    client: &crate::connect::Client,
-    selector: &MachineTarget,
-) -> Option<(MachineDetails, MachineName)> {
-    let machines = client.clone().machines().await.ok()?;
-    let ployz_core::NameMatches::One(target) =
-        selector.resolve(machines.iter().map(|observed| &observed.machine))
-    else {
-        return None;
-    };
-    let target_id = target.id;
-    if client.entry_machine() == Some(target_id) {
-        return None;
-    }
-    let name = target.name.clone();
-    let server =
-        super::super::route::connect_only(direct.leaf, direct.context, direct.held, &target_id)
-            .await
-            .ok()??;
-    // Untargeted, so the Server answers for itself rather than resolving the selector again
-    // against its own view, where the name may lead elsewhere.
-    let details = server
-        .call_shared::<op::Inspect>(inspect_request(), Call::once())
-        .await
-        .map_err(crate::connect::rpc_error)
-        .ok()?;
-    (details.id == target_id).then_some((details, name))
-}
-
-/// The details a direct read returned, saying where they came from.
-fn read_directly(
-    outcome: Result<Option<(MachineDetails, MachineName)>, tokio::time::error::Elapsed>,
-) -> Option<MachineDetails> {
-    let (details, name) = outcome.ok()??;
-    ui::warn(format!(
-        "{name} did not answer through the Server this command entered by, so it was read over its own connection."
-    ));
-    Some(details)
 }
 
 /// Whether the entry's path probes found that large packets to this Server are dropped.
@@ -746,25 +623,33 @@ fn record(details: &MachineDetails) -> Fields {
         ]);
     }
     lines.extend(details.rtts.iter().map(|rtt| {
-        let peer = rtt
-            .machine
-            .as_ref()
-            .map_or_else(|| rtt.address.to_string(), |peer| peer.name.to_string());
-        // Corrosion can measure the round trip by way of another Server, so it says nothing here.
-        if let Some(ployz_core::WireGuardObservation::Down {
-            since_handshake_secs,
-        }) = rtt.wireguard
-        {
-            let since = since_handshake_secs.map_or_else(
-                || "ever".to_owned(),
-                |secs| format!("for {}", crate::deploy::span(Duration::from_secs(secs))),
-            );
-            return (
-                "peer",
-                format!("{peer} down, no WireGuard handshake {since}"),
-            );
-        }
-        let tenths = rtt.statistics.median_ns / 100_000;
+        let peer = rtt.name.as_ref().map_or_else(
+            || rtt.machine_id.to_string(),
+            |name| format!("{name} ({})", rtt.machine_id),
+        );
+        let health = match rtt.wireguard {
+            Some(ployz_core::WireGuardObservation::Down {
+                since_handshake_secs,
+            }) => {
+                let since = since_handshake_secs.map_or_else(
+                    || "ever".to_owned(),
+                    |secs| format!("for {}", crate::deploy::span(Duration::from_secs(secs))),
+                );
+                format!(" down, no WireGuard handshake {since},")
+            }
+            Some(
+                ployz_core::WireGuardObservation::Up
+                | ployz_core::WireGuardObservation::Unrecognized,
+            )
+            | None => String::new(),
+        };
+        let latency = rtt.waypost_rtt_ns.map_or_else(
+            || "unknown".to_owned(),
+            |ns| {
+                let tenths = ns / 100_000;
+                format!("{}.{} ms", tenths / 10, tenths % 10)
+            },
+        );
         let path = match rtt.path {
             Some(path) if path.large_packets == LargePackets::Dropped => {
                 ", large packets dropped".to_owned()
@@ -775,7 +660,7 @@ fn record(details: &MachineDetails) -> Fields {
         };
         (
             "peer",
-            format!("{peer} {}.{} ms{path}", tenths / 10, tenths % 10),
+            format!("{peer}{health} Waypost RTT {latency}{path}"),
         )
     }));
     lines.push(("management", joined(&details.management_clients)));
@@ -854,23 +739,6 @@ mod tests {
     use ployz_core::MachineStorageObservation;
 
     #[test]
-    fn a_server_that_has_not_joined_is_named_with_the_command_that_forgets_it_by_id() {
-        let machine = crate::global_fixtures::machine('d', "web-3");
-        let id = machine.id;
-        let never = MachineObservation::new(machine, MembershipObservation::Down);
-        assert!(never.unarrived());
-
-        assert_eq!(
-            never_joined(&never),
-            format!(
-                "Server web-3 hasn't joined and may still be joining. Once that Server is deleted \
-                 or won't join, take it out with `ployz server forget {}`.",
-                id.as_str()
-            )
-        );
-    }
-
-    #[test]
     fn storage_column_distinguishes_ready_without_a_pool() {
         assert_eq!(format_storage(None), "Volume support unknown");
         assert_eq!(
@@ -914,6 +782,7 @@ mod tests {
                 "name": "machine-1",
                 "subnet": "10.210.0.0/24",
                 "public_key": key,
+                "waypost_key": vec![8; 32],
                 "public_ip": "5.39.66.176",
                 "labels": { "zone": "a" },
                 "accepts_builds": false,
@@ -932,10 +801,9 @@ mod tests {
             "public_key": key,
             "advertised_endpoints": ["192.168.122.53:51820", "5.39.66.176:51820"],
             "rtts": [{
-                "peer_id": "3f334967-fab6-43ff-8e11-39b7ecbcc9e5",
-                "address": "[fdcc::1]:7570",
-                "machine": { "id": "8bd99128eeb24bfeb80ae7489cd46211", "name": "machine-3" },
-                "statistics": { "median_ns": 1_250_000, "population_stddev_ns": 300_000 }
+                "machine_id": "8bd99128eeb24bfeb80ae7489cd46211",
+                "name": "machine-3",
+                "waypost_rtt_ns": 1_250_000
             }],
             "management_clients": ["cli-5ec2b97c41404ba093fc78cf6489", "cloud"],
             "storage": { "state": "ready" },
@@ -989,16 +857,16 @@ mod tests {
              memory = 2.9 GB available of 4.1 GB\n\
              docker disk = 47.3 GB free of 73.6 GB\n\
              containers = 2\n\
-             peer = machine-3 1.2 ms\n\
+             peer = machine-3 (8bd99128eeb24bfeb80ae7489cd46211) Waypost RTT 1.2 ms\n\
              management = cli-5ec2b97c41404ba093fc78cf6489, cloud\n\
              upgrade = to 0.3.0-beta.7 failed at activating: systemd refused the unit\n"
         );
     }
 
     #[test]
-    fn a_0_3_19_inspect_without_free_addresses_by_part_shows_storage_and_docker_disk() {
+    fn an_inspect_without_free_addresses_by_part_shows_storage_and_docker_disk() {
         let details: MachineDetails = serde_json::from_str(
-            r#"{"id":"8d996790baf04c20b81cdbf8c7897016","phase":"participating","machine":{"labels":{},"accepts_builds":true,"accepts_services":true,"accepts_ingress":true,"id":"8d996790baf04c20b81cdbf8c7897016","name":"s1","subnet":"10.210.0.0/24","public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"public_ip":"5.39.66.176","advertised_endpoints":[],"runtime":{"daemon_version":"0.3.19","docker_version":"29.7.0","hostname":"s1","architecture":"x86_64","os_pretty_name":"Ubuntu 24.04.4 LTS","kernel_version":"6.8.0-117-generic","memory_total_bytes":null,"running_builds":0,"pool_committable_bytes":7516192768,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"management_identity":null,"leaving":false},"build_concurrency":null},"public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"advertised_endpoints":["5.39.66.176:51820"],"store_version":{},"rtts":[],"management_clients":[],"founding":{"kind":"unrecorded"},"telemetry":{"scope":"full","host":{"observed_at_unix_seconds":1792333856,"managed_containers":2,"cpu_count":2,"load_average_milli":20,"memory_total_bytes":4106260480,"memory_available_bytes":2894979072,"docker_root_total_bytes":73635184640,"docker_root_free_bytes":47283404800},"bridge":{"bridge_usable_endpoints":253,"bridge_attached_endpoints":2,"bridge_free_endpoints":251}},"storage":{"state":"pool","size_bytes":10737418240,"used_bytes":1073741824,"free_bytes":9663676416}}"#,
+            r#"{"id":"8d996790baf04c20b81cdbf8c7897016","phase":"participating","machine":{"labels":{},"accepts_builds":true,"accepts_services":true,"accepts_ingress":true,"id":"8d996790baf04c20b81cdbf8c7897016","name":"s1","subnet":"10.210.0.0/24","public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"waypost_key":[8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"public_ip":"5.39.66.176","advertised_endpoints":[],"runtime":{"daemon_version":"1.0.0-beta.1","docker_version":"29.7.0","hostname":"s1","architecture":"x86_64","os_pretty_name":"Ubuntu 24.04.4 LTS","kernel_version":"6.8.0-117-generic","memory_total_bytes":null,"running_builds":0,"pool_committable_bytes":7516192768,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"management_identity":null,"leaving":false},"build_concurrency":null},"public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"advertised_endpoints":["5.39.66.176:51820"],"rtts":[],"management_clients":[],"founding":{"kind":"unrecorded"},"telemetry":{"scope":"full","host":{"observed_at_unix_seconds":1792333856,"managed_containers":2,"cpu_count":2,"load_average_milli":20,"memory_total_bytes":4106260480,"memory_available_bytes":2894979072,"docker_root_total_bytes":73635184640,"docker_root_free_bytes":47283404800},"bridge":{"bridge_usable_endpoints":253,"bridge_attached_endpoints":2,"bridge_free_endpoints":251}},"storage":{"state":"pool","size_bytes":10737418240,"used_bytes":1073741824,"free_bytes":9663676416}}"#,
         )
         .unwrap();
         let mut out = anstream::StripStream::new(Vec::new());
@@ -1017,29 +885,27 @@ mod tests {
         );
     }
 
-    /// A peer the shown Server's WireGuard sees down shows as down, not with a round trip
-    /// that came another way.
     #[test]
-    fn a_peer_whose_wireguard_is_down_shows_down_not_a_round_trip() {
-        let rtt = |name: &str, wireguard: Value| {
-            json!({
-                "peer_id": name,
-                "address": "[fdcc::1]:7570",
-                "machine": { "id": "8bd99128eeb24bfeb80ae7489cd46211", "name": name },
-                "statistics": { "median_ns": 400_000, "population_stddev_ns": 0 },
-                "wireguard": wireguard,
-            })
-        };
+    fn peer_rtt_and_wireguard_health_are_independent() {
         let details: MachineDetails = serde_json::from_value(json!({
             "id": "8d996790baf04c20b81cdbf8c7897016",
             "phase": "participating",
             "public_key": ployz_core::WireGuardPublicKey([7; 32]),
             "advertised_endpoints": [],
             "rtts": [
-                rtt("machine-2", json!({ "state": "up" })),
-                rtt("machine-3", json!({ "state": "down", "since_handshake_secs": 387 })),
-                rtt("machine-4", json!({ "state": "down", "since_handshake_secs": null })),
-                rtt("machine-5", Value::Null),
+                {
+                    "machine_id": "11111111111111111111111111111111", "waypost_rtt_ns": null,
+                    "path": { "mtu": 1320, "lowered": true, "large_packets": "carried" }
+                },
+                {
+                    "machine_id": "22222222222222222222222222222222", "waypost_rtt_ns": 400_000,
+                    "wireguard": { "state": "down", "since_handshake_secs": 387 }
+                },
+                {
+                    "machine_id": "33333333333333333333333333333333", "waypost_rtt_ns": null,
+                    "wireguard": { "state": "down", "since_handshake_secs": null },
+                    "path": { "mtu": 1280, "large_packets": "dropped" }
+                }
             ],
             "management_clients": [],
         }))
@@ -1055,10 +921,9 @@ mod tests {
         assert_eq!(
             peers,
             [
-                "peer = machine-2 0.4 ms",
-                "peer = machine-3 down, no WireGuard handshake for 6m",
-                "peer = machine-4 down, no WireGuard handshake ever",
-                "peer = machine-5 0.4 ms",
+                "peer = 11111111111111111111111111111111 Waypost RTT unknown, mtu 1320",
+                "peer = 22222222222222222222222222222222 down, no WireGuard handshake for 6m, Waypost RTT 0.4 ms",
+                "peer = 33333333333333333333333333333333 down, no WireGuard handshake ever, Waypost RTT unknown, large packets dropped",
             ]
         );
     }
@@ -1125,6 +990,7 @@ mod tests {
                 name: name.parse().unwrap(),
                 subnet: "10.210.7.0/24".parse().unwrap(),
                 public_key: ployz_core::WireGuardPublicKey([7; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: MachineRuntime {
@@ -1236,6 +1102,7 @@ mod tests {
                 name: "node-a".parse().unwrap(),
                 subnet: "10.210.7.0/24".parse().unwrap(),
                 public_key: ployz_core::WireGuardPublicKey([7; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),

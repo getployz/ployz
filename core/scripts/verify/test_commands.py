@@ -43,6 +43,43 @@ class OpenStdin(unittest.TestCase):
         self.assertEqual(self.commands(["cat"], input=b"yaml", timeout=5).stdout, b"yaml")
 
 
+class Doctor(unittest.TestCase):
+    def test_every_entry_must_agree_with_the_other_entries_and_the_kernel(self):
+        nodes = [dict(name=i, machine_id=i, ssh=i, daemon=dict(source="checkout", version="1")) for i in "abc"]
+        run = dict(machines=nodes, binaries={"ployzd": "hash"})
+        views = {i: [dict(machine=dict(id=j, public_key=j.upper(), subnet=f"10.210.{n}.0/24"), membership="up")
+                     for n, j in enumerate("abc")] for i in "abc"}
+        peers = dict(a="C\nB", b="A\nC", c="B\nA")
+
+        def cli(run, commands, args):
+            return unittest.mock.Mock(stdout=json.dumps(dict(servers=views[args[2][-1]])))
+
+        def inspect(node, args):
+            name = node["name"]
+            return unittest.mock.Mock(stdout=f"hash  /proc/1/exe\n1\n{name.upper()}\n{peers[name]}\n".encode())
+
+        backend = unittest.mock.Mock(state=lambda node: "RUNNING", exec=inspect)
+        with tempfile.TemporaryDirectory() as directory, unittest.mock.patch.object(cluster, "cli", cli), \
+                unittest.mock.patch.object(cluster, "overdue_drains", return_value=[]):
+            commands = unittest.mock.Mock(evidence=Path(directory))
+            cluster.doctor(run, commands, backend)
+            for wrong in ("A", "A\nC\nD", "A\nD"):
+                with self.subTest(peers=wrong), self.assertRaises(RuntimeError):
+                    peers["b"] = wrong
+                    cluster.doctor(run, commands, backend)
+            peers["b"] = "A\nC"
+            for field, value in (("subnet", "10.210.9.0/24"), ("public_key", "D")):
+                machine = views["c"][0]["machine"]
+                original = machine[field]
+                machine[field] = value
+                with self.subTest(field=field), self.assertRaises(RuntimeError):
+                    cluster.doctor(run, commands, backend)
+                machine[field] = original
+            views["a"].append(views["a"][0])
+            with self.assertRaises(RuntimeError):
+                cluster.doctor(run, commands, backend)
+
+
 class Enrollment(unittest.TestCase):
     """`--json server add` prints its failure on stdout and leaves stderr empty."""
 

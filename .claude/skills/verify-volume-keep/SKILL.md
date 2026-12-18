@@ -1,6 +1,10 @@
 ---
 name: verify-volume-keep
 description: Model-check what a Server lets into and out of its Volumes (a Restore admitted through the Birth ledger, filled and landed, a person's cancel and delete, the Trash sweep and a clone from Trash; a Mirror slot started, pulled and stopped by its slot id with the holds its home keeps and retention's prunes; resizes by revision) against crashes, late and resent requests, with the Stateright model in core/crates/ployz-verify/src/volume_keep.rs. Use when a change touches core/crates/ployz-decide/src/volume_admit.rs (admit_restore, land, cancel, create, delete, sweeps, mirror_start, mirror_pulls, mirror_stop, slot_holds, prune, resize, kept_bound) or the daemon code that writes the Birth ledger, lands a Restore, stops a Mirror slot or prunes sent snapshots.
+covers:
+  - core/crates/ployz-decide/src/volume_admit.rs
+  - core/crates/ployzd-core/src/docker/spec_store/batons.rs
+sync:
 ---
 
 # Verify what a Server keeps

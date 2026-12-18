@@ -29,6 +29,14 @@ impl Catalog {
             .map(str::trim)
             .filter(|raw| !raw.is_empty())
             .unwrap_or(DEFAULT_URL);
+        Self::at(raw)
+    }
+
+    /// The catalog whose `index.json` is at `raw`.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` when `raw` is not a URL.
+    pub fn at(raw: &str) -> Result<Self, RpcError> {
         let url = Url::parse(raw).map_err(|_| {
             RpcError::new(
                 RpcErrorCode::InvalidArgument,

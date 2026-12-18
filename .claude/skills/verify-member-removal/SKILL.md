@@ -1,19 +1,31 @@
 ---
 name: verify-member-removal
-description: Model-check how each Member records a removed Server and keeps it out (Forget's local denial and its delete, deletion evidence from removed_machines, the accept filter and the pin commit, a resent Register, gossip and crashes) with the Stateright model in core/crates/ployz-verify/src/member_removal.rs. Use when a change touches LocalMachine::forget or admit_removal in core/crates/ployzd-core/src/machine/local_machine/departure.rs, publish_assignment in core/crates/ployzd-core/src/machine/local_machine.rs, refuse_removed or joining_key in core/crates/ployzd-core/src/machine/local_machine/join_approval.rs, ReplicatedStore::machines, record_removed or registration_upsert in core/crates/ployzd-core/src/corrosion/store.rs, removed_machines in corrosion/store/crsql.rs, accepts_machine, removes_member or unlisted_members in core/crates/ployzd-core/src/machine/mod.rs, or remove_members and pin_machines in core/crates/ployzd-core/src/machine/store.rs.
+description: Model-check how a Member keeps a removed Server C out (an approved Forget, a denial a surviving publisher streams or snapshots, a prompted pull, a disconnect, a resent Register, a WireGuard peer plan, a grant in flight and a restart), and how a withdrawal stops a Volume pull from a removed source, with the Stateright models in core/crates/ployz-verify/src/member_removal.rs. Use when a change touches removes_member, permits_grant or standings in core/crates/ployz-decide/src/member_removal.rs, volume_source_disconnect in core/crates/ployzd-core/src/machine/record_watch.rs, or Stop::watch_source in core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs.
+covers:
+  - core/crates/ployz-decide/src/member_removal.rs
+  - core/crates/ployzd-core/src/machine/local_machine/departure.rs
+  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs
+  - core/crates/ployzd-core/src/machine/mod.rs
+  - core/crates/ployzd-core/src/machine/record_owner.rs
+  - core/crates/ployzd-core/src/machine/record_watch.rs
+  - core/crates/ployzd-core/src/machine/store.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs
+sync:
 ---
 
 # Verify member removal
 
-The model in `core/crates/ployz-verify/src/member_removal.rs` explores a Server S removed from three Members. Each Member has its own Corrosion replica of S's row and its own record, which survives a crash. M1 admits joins; M3 joined before S's row reached it. Forget, Cloud's Forget with no approval, gossip, each Member's observation (read, `record_removed`, filter, pin commit), a Register resent to M1 (its check, then its write), and a crash interleave freely, so gossip can land between the Register's check and its write. The model is a hand copy of the code; each `Action` names the function it copies.
+`core/crates/ployz-verify/src/member_removal.rs` holds two models. The module comment of each says what it abstracts and what it assumes.
 
-The properties:
+**Removal.** One receiver, one live stream to C and one surviving publisher B, after A stopped once B committed C's denial. Forget, an unsigned Forget, a missing fact, a pull B or an impostor prompts, a publisher change, a disconnect, a snapshot read and apply, a stale profile, a peer plan and its apply, a grant read and publish, a Register and a restart interleave freely. The properties:
 
-- **A Member that recorded S removed keeps it removed and never pins or accepts S again.**
-- **No Member records S removed unless S was forgotten.** A row missing from a replica is not evidence.
-- **No Member records S removed or deletes S's row unless a person approved S's removal.** Cloud's Forget with no approval is refused before the denial.
-- **A Member that read deletion evidence records it before its observation filters.**
-- **A replica that held S's row deleted never holds S's row again.**
+- **Only an approved Forget or a current authenticated publisher can remove.**
+- **A committed denial survives and keeps C out of pins, streams and enrollment.**
+- **No WireGuard application installs C after a committed denial.**
+- **Applying B's full snapshot repairs a missed denial.**
+
+**Pull (`volume_source`).** A Volume pull stalled in its stream or its receive child, while the source Server's membership is withdrawn. A withdrawal stops the pull, an unrelated edit leaves it running, and the pull reports idle only after its child is reaped.
 
 ## Run it
 
@@ -21,15 +33,15 @@ The properties:
 cd core && cargo nextest run -p ployz-verify -E 'test(member_removal)' --no-capture
 ```
 
-About ten seconds. Green is seven passing tests:
+Green is four passing tests:
 
-- `a_removed_server_stays_out_on_every_member_that_recorded_it` checks every property and every `sometimes` on the code as it ships. A `sometimes` never reached fails it: the model lost that path, so a property passing beside it proves nothing.
-- The other six each apply one `Mutation` and expect a property to fail, printing the path: the removed check dropped from filter and pin, the check made outside the pin commit, a Register that clears the denial, a Register write that inserts over a row its replica deleted after the check, removal recorded from absence, and a Forget served with no approval, as it was while Forget was an unsigned route. One going green means the guard no longer earns its keep, or the model lost the path that shows it.
+- `removal_survives_delayed_work_and_restart` and `withdrawal_stops_a_stalled_pull` check every property and every `sometimes` on the code as it ships, then follow one named path to its end. A `sometimes` never reached fails them: the model lost that path, so a property passing beside it proves nothing.
+- `broken_guards_have_counterexamples` and `broken_source_watches_have_counterexamples` each apply one `Fault` per row and expect the named property to fail. One going green means the guard no longer earns its keep, or the model lost the path that shows it.
 
 ## Read a counterexample
 
-Each numbered row is one step in the code's words, then each Member's replica row (`Present(n)` or `Deleted(n)`, with cr-sqlite's causal length), whether it pins S, whether it holds S removed, and where its observation stands. Confirm every step against the function it names before calling it a bug. If a step does something the code cannot, fix the model and say so.
+The story is the actions in order, joined by `->`. Confirm every step against the code it stands for before calling it a bug. If a step does something the code cannot, fix the model and say so.
 
 ## Keep the model in step
 
-When a change moves where the removed set is read or written, update the matching `Action` arm in the same PR, keep the properties as they are, and rerun. Out of scope: Servers other than S, the WireGuard peers an observation applies, Leave, and a Register at a Member other than M1.
+When a change moves where a denial is checked, committed or applied, or where a pull watches its source, update the matching `Action` arm in the same PR, keep the properties as they are, and rerun.

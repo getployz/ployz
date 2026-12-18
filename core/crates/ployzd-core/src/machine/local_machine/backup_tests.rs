@@ -4,7 +4,9 @@ use ployz_core::{
 };
 
 use super::*;
+use crate::machine::{KeyChangeHeld, RecordOwner, test_support::founder};
 use crate::test_dir::TestDir;
+use ployz_core::authority::KeyRef;
 
 fn device() -> Signer {
     Signer::from_seed(&[7; 32])
@@ -185,6 +187,49 @@ fn the_held_generation_survives_a_restart_and_refuses_an_older_or_forked_record(
     ));
 }
 
+#[test]
+fn backups_open_only_the_current_setting_and_never_fall_back_to_the_held_floor() {
+    let key = SealingKey::generate();
+    let dir = TestDir::new("backup-setting");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let second = signed(&record(key.public_key(), 2), &device());
+    assert!(matches!(
+        raise(None, &key, &dir.0),
+        Err(BackupError::NoBucket)
+    ));
+    assert_eq!(
+        raise(Some(&second), &key, &dir.0).unwrap().held.generation,
+        2
+    );
+    assert_eq!(read_held(&dir.0).unwrap().unwrap().generation, 2);
+
+    let third = signed(&record(key.public_key(), 3), &device());
+    assert_eq!(
+        raise(Some(&third), &key, &dir.0).unwrap().held.generation,
+        3
+    );
+    assert!(matches!(
+        raise(None, &key, &dir.0),
+        Err(BackupError::NoBucket)
+    ));
+    assert!(matches!(
+        raise(Some(&second), &key, &dir.0),
+        Err(BackupError::Older {
+            held: 3,
+            offered: 2
+        })
+    ));
+    let mut redirected = record(key.public_key(), 3);
+    redirected.bucket = "elsewhere".into();
+    assert!(matches!(
+        raise(Some(&signed(&redirected, &device())), &key, &dir.0),
+        Err(BackupError::Forked(3))
+    ));
+    let rotated = SealingKey::generate();
+    assert!(raise(Some(&third), &rotated, &dir.0).is_err());
+    assert_eq!(read_held(&dir.0).unwrap().unwrap().generation, 3);
+}
+
 #[tokio::test]
 async fn a_bucket_takes_only_a_copy_of_its_own_sealing_key() {
     let bucket = Bucket::in_memory();
@@ -293,4 +338,207 @@ async fn only_a_record_this_cluster_stored_is_adopted_from_the_bucket() {
         .await
         .unwrap();
     assert_eq!(stored_record(&bucket, &key).await.unwrap(), theirs);
+}
+
+fn wrapped(key: &SealingKey, generation: Option<u64>) -> KeyCopy {
+    KeyCopy::Wrapped {
+        backup: super::super::sealing_recovery::back_up(key, &ployz_core::RecoveryCode::generate()),
+        generation,
+    }
+}
+
+async fn contents(bucket: &Bucket) -> [Option<bytes::Bytes>; 2] {
+    let read = |key| async move { bucket.read(&key).await.unwrap().map(|held| held.bytes) };
+    [read(key_copy_key()).await, read(record_key()).await]
+}
+
+/// What Ployz 0.4 and earlier keep at `ployz/sealing-key`: a copy with no `line`.
+fn copy_from_0x(key: &SealingKey) -> Vec<u8> {
+    let backup =
+        super::super::sealing_recovery::back_up(key, &ployz_core::RecoveryCode::generate());
+    serde_json::to_vec(&serde_json::json!({
+        "public_key": key.public_key(),
+        "backup": backup,
+        "generation": 1,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_key_copy_ployz_0x_wrote_seeds_no_recovery() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    bucket
+        .put(&key_copy_key(), copy_from_0x(&key))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            read_key_copy(&bucket).await,
+            Err(BackupError::NoKeyCopyInBucket)
+        ));
+    }
+    bucket.delete(&key_copy_key()).await.unwrap();
+    let KeyCopy::Wrapped { backup, .. } = wrapped(&key, None) else {
+        unreachable!()
+    };
+    replace_key_copy(&bucket, key.public_key(), backup.clone(), Some(1))
+        .await
+        .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.public_key, kept.backup), (key.public_key(), backup));
+}
+
+#[tokio::test]
+async fn a_bucket_another_cluster_holds_is_left_as_it_is() {
+    let key = SealingKey::generate();
+    let other = SealingKey::generate();
+    let ours = signed(&record(key.public_key(), 1), &device());
+    let theirs = serde_json::to_vec(&signed(&record(other.public_key(), 1), &device())).unwrap();
+    let their_copy = serde_json::to_vec(&BucketKeyCopy {
+        line: KeyCopyLine::V1,
+        public_key: other.public_key(),
+        backup: super::super::sealing_recovery::back_up(
+            &other,
+            &ployz_core::RecoveryCode::generate(),
+        ),
+        generation: 4,
+    })
+    .unwrap();
+    let held = [
+        [Some(their_copy.clone()), None],
+        [Some(copy_from_0x(&key)), None],
+        [Some(b"not a key copy".to_vec()), None],
+        [None, Some(other.backup_keys().seal_record(&theirs))],
+        [Some(their_copy), Some(theirs)],
+    ];
+    for written in held {
+        let bucket = Bucket::in_memory();
+        for (at, bytes) in [key_copy_key(), record_key()].into_iter().zip(written) {
+            if let Some(bytes) = bytes {
+                bucket.put(&at, bytes).await.unwrap();
+            }
+        }
+        let before = contents(&bucket).await;
+        for key_copy in [wrapped(&key, Some(9)), wrapped(&key, None)] {
+            assert!(matches!(
+                store_in_bucket(&bucket, &key, &ours, &key_copy).await,
+                Err(BackupError::OtherCluster)
+            ));
+        }
+        if before[0].is_some() {
+            let KeyCopy::Wrapped { backup, .. } = wrapped(&key, None) else {
+                unreachable!()
+            };
+            assert!(matches!(
+                replace_key_copy(&bucket, key.public_key(), backup, Some(9)).await,
+                Err(BackupError::OtherCluster)
+            ));
+        }
+        assert_eq!(contents(&bucket).await, before);
+    }
+}
+
+#[tokio::test]
+async fn a_cluster_re_adds_and_retries_its_own_bucket() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    let first = signed(&record(key.public_key(), 1), &device());
+    let copy = wrapped(&key, Some(1));
+    store_in_bucket(&bucket, &key, &first, &copy).await.unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), first);
+    let kept = contents(&bucket).await;
+    store_in_bucket(&bucket, &key, &first, &copy).await.unwrap();
+    assert_eq!(contents(&bucket).await, kept);
+
+    let second = signed(&record(key.public_key(), 2), &device());
+    store_in_bucket(&bucket, &key, &second, &copy)
+        .await
+        .unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), second);
+    let kept = contents(&bucket).await;
+    let third = signed(&record(key.public_key(), 3), &device());
+    for stale in [wrapped(&key, Some(1)), KeyCopy::InBucket] {
+        let refused = store_in_bucket(&bucket, &key, &third, &stale).await;
+        if matches!(stale, KeyCopy::InBucket) {
+            refused.unwrap();
+            assert_eq!(stored_record(&bucket, &key).await.unwrap(), third);
+        } else {
+            assert!(matches!(refused, Err(BackupError::KeyCopyNewer)));
+            assert_eq!(contents(&bucket).await, kept);
+        }
+    }
+
+    bucket.delete(&record_key()).await.unwrap();
+    store_in_bucket(&bucket, &key, &third, &copy).await.unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), third);
+}
+
+async fn raised(local: &LocalMachine) -> Result<BucketApproval, Error> {
+    local
+        .raise_held_bucket()
+        .await
+        .map(|(opened, _)| opened.held.approval)
+}
+
+async fn remove_device(local: &LocalMachine, by: &Signer) {
+    let key = KeyRef::Signing {
+        key: by.public().into(),
+    };
+    local
+        .owner
+        .mutate(move |store| store.remove_key(&KeyChangeHeld::for_test(), key))
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_server_keeps_the_bucket_it_installed_after_the_approving_device_is_removed() {
+    let dir = TestDir::new("backup-installed");
+    let mut store = founder(&dir.0, "entry");
+    let [approver, successor, last] = [7, 8, 9].map(|seed| Signer::from_seed(&[seed; 32]));
+    for signer in [&approver, &successor, &last] {
+        store.approve_device(signer.public().into()).unwrap();
+    }
+    let local =
+        LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin();
+    let cluster = local.record().membership_cluster.unwrap();
+    let held_file = dir.0.join(HELD_FILE);
+    let by = |generation, signer: &Signer| {
+        let mut record = record(cluster, generation);
+        record.signer = SignerKey::Device(signer.public().into());
+        signed(&record, signer)
+    };
+
+    let first = by(1, &approver);
+    local.publish_bucket(first.clone()).await.unwrap();
+    assert_eq!(raised(&local).await.unwrap(), first);
+    let installed_first = std::fs::read(&held_file).unwrap();
+    remove_device(&local, &approver).await;
+    // This Server took `first` while its Device was trusted, so backups go on.
+    assert_eq!(raised(&local).await.unwrap(), first);
+    // Without that installation, `first` needs a trusted approval again.
+    std::fs::remove_file(&held_file).unwrap();
+    assert!(matches!(
+        raised(&local).await,
+        Err(Error::SettingConflict(_))
+    ));
+    std::fs::write(&held_file, &installed_first).unwrap();
+    // The removed Device can't pick a new destination.
+    assert!(local.publish_bucket(by(2, &approver)).await.is_err());
+    assert_eq!(raised(&local).await.unwrap(), first);
+
+    // A trusted successor replaces it, with `first` kept only as history.
+    let second = by(2, &successor);
+    local.publish_bucket(second.clone()).await.unwrap();
+    assert_eq!(raised(&local).await.unwrap(), second);
+    remove_device(&local, &successor).await;
+    assert_eq!(raised(&local).await.unwrap(), second);
+    // An older installation never stands in for the current head.
+    std::fs::write(&held_file, &installed_first).unwrap();
+    assert!(matches!(
+        raised(&local).await,
+        Err(Error::SettingConflict(_))
+    ));
 }

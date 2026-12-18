@@ -81,8 +81,13 @@ device or a server's own terminal. Ployz Cloud can't remove one.
 After you use your passkey once, that browser signs everything else in the dashboard without
 asking again for 15 minutes: deploys, automatic deploy rules and picked commits, preview approvals,
 removing or forgetting a server, signing in behind a Ployz login, the Trash, and volume restores,
-mirrors and starts. Your servers stop taking it after 15 minutes by their own clock. An automatic
-deploy rule or approval you signed in those 15 minutes keeps working after them.
+mirrors and starts. Each server uses its own clock to enforce the 15 minutes.
+
+For an automatic deploy rule to keep working after that, a server must have seen the signed
+rule during those 15 minutes. A service version needs its own receipt from a server that
+accepted that exact version in time. A preview alone earns no receipt for the version.
+Other servers can check a saved receipt while the server that issued it is offline.
+If you remove that server or the receipt is missing, you may need to approve the work again.
 
 Changes to who and what your servers trust always ask for your passkey: adding servers, devices and
 passkeys, removing a device or passkey, Private Access, backups and restores from a backup, and

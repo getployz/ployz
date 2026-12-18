@@ -5,8 +5,8 @@ pub(super) use std::{
 
 pub(super) use ployz::deploy::{
     DeployIntent, DeployOperation, DeployPreview, DeploySnapshot, EliminatingConstraint,
-    EliminatingConstraints, FailoverHold, PlanError, PlanOptions, ReplacementOperation,
-    ServiceAttempt, VolumeSnapshot, preview_deploy,
+    EliminatingConstraints, PlanError, PlanOptions, ReplacementOperation, ServiceAttempt,
+    VolumeSnapshot, preview_deploy,
 };
 
 pub(super) fn plan_deploy<'a>(
@@ -129,6 +129,7 @@ pub(super) fn machine(hex: char, name: &str) -> MachineObservation {
                 .parse()
                 .unwrap(),
             public_key: WireGuardPublicKey([hex as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::<AdvertisedEndpoint>::new(),
             runtime: Default::default(),

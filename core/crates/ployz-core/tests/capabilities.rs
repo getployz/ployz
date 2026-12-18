@@ -37,9 +37,7 @@ const FIELD_FLOOR: &[&str] = &[
     "ployz.rpc.describe-contract.v1",
     "ployz.storage.inspect.v1",
     "ployz.storage.prepare.v1",
-    "ployz.volume.copy.floor.v1",
     "ployz.volume.copy.inspect.v1",
-    "ployz.volume.copy.set.v1",
     "ployz.volume.list.v1",
     "ployz.volume.remove.v1",
     "ployz.volume.seed.v1",
@@ -86,10 +84,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.machine.join-trust.v1",
         "gated: a Server seals the keys and removals it holds only for a recipient whose row claims it, and a joiner that claims it refuses to serve without them, naming the admitting Server to upgrade",
-    ),
-    (
-        "ployz.machine.join.peers.v1",
-        "falls back: a Member that predates it ignores the joiner's claim and replays only the approval's bootstrap, so the joiner peers with that bootstrap as before",
     ),
     (
         "ployz.machine.join.confirm.v1",
@@ -232,22 +226,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: nothing places a preview yet; Cloud must place one only on a Server advertising it. An older daemon admits a preview Namespace as an ordinary one",
     ),
     (
-        "ployz.volume.start.v1",
-        "gated: nothing sends an Operator's Create with versions yet; Cloud must send one only to a Server advertising it. An older daemon ignores `versions`, `rule` and `check` and refuses an Operator's Create before any copy changes, so a Move there fails closed",
-    ),
-    (
-        "ployz.volume.start.image.v1",
-        "gated: Cloud starts a Move's Writer only on a destination advertising it, and otherwise refuses naming the Server to upgrade. An older daemon pulls the start's image again on a start resent after its promote, so the image could have moved",
-    ),
-    (
-        "ployz.volume.cut.running.v1",
-        "gated: a drain sends a cut that needs its holder running only to a Server advertising it, and otherwise leaves the Service where it is, naming the Server to upgrade. An older daemon ignores `running` and cuts a stopped holder",
-    ),
-    (
-        "ployz.volume.keep-written.v1",
-        "gated: Cloud sends a full sync's Forget, or a mirror onto a slot a departure parked, only to a Server advertising it, and otherwise refuses naming the Server to upgrade. An older daemon ignores `discard` and destroys any slot a Forget names, as `mirror rm` asks",
-    ),
-    (
         "ployz.volume.seed-copy.v1",
         "gated: nothing sends it yet; Cloud must offer a restore into a new Volume only when every Member advertises it. An older daemon refuses the unknown call before any copy starts",
     ),
@@ -274,10 +252,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.serving.routed.v1",
         "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
-    ),
-    (
-        "ployz.serving.routes.hint.v1",
-        "falls back: deploy publish ignores Unsupported and transient errors and waits on Corrosion gossip as before",
     ),
     (
         "ployz.ingress.doors.v1",
@@ -322,10 +296,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.build.grant.rule.v1",
         "gated: a rule build's grant request carries `rule` only to a Machine advertising it. An older daemon ignores `rule`, and under Device enforcement it refuses the Operator's mint, so a rule build there fails closed",
-    ),
-    (
-        "ployz.sealing.generate.v1",
-        "gated: the Sealing Key backfill reads each Machine's contract first and never picks a generator that lacks it",
     ),
     (
         "ployz.sealing.share.v1",
@@ -404,20 +374,12 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: names the Server that can't hold or send the Mirror, and why",
     ),
     (
-        "ployz.baton.hand.v1",
-        "refused legibly: only a deploy's runner hands a Baton, and an older daemon refuses the unknown call, naming the capability",
-    ),
-    (
         "ployz.volume.snapshot.list.v1",
         "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
         "ployz.volume.snapshot.v1",
         "refused legibly: a person's snapshot names the Server that refuses it; a Deploy's asked-for snapshot warns and goes on",
-    ),
-    (
-        "ployz.baton.status.v1",
-        "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
         "ployz.machine.end-session.v1",
@@ -545,14 +507,6 @@ mod coverage {
         ),
         ("ployz.private-access.v1", &["on", "off"]),
         (
-            "ployz.sealing.generate.v1",
-            &[
-                "the Cluster publishes no key",
-                "the Cluster awaits recovery of the key it replaces",
-                "the Cluster already publishes one",
-            ],
-        ),
-        (
             "ployz.sealing.install.v1",
             &[
                 "sealed by an accepted Machine's key",
@@ -564,18 +518,6 @@ mod coverage {
             &[
                 "from Cloud's own connection",
                 "from the mesh, or naming a Device slot",
-            ],
-        ),
-        (
-            "ployz.volume.copy.set.v1",
-            &[
-                "a Writer want with a start",
-                "a pull",
-                "a cut",
-                "a promote",
-                "a forget of a copy",
-                "a forget of nothing",
-                "floor, snapshot",
             ],
         ),
         (

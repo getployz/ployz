@@ -339,11 +339,7 @@ async fn assert_machine_logs(
     client: &mut ployz::connect::Client,
     machines: &[ployz_core::Machine; 2],
 ) {
-    for service in [
-        MachineLogService::Ployz,
-        MachineLogService::Docker,
-        MachineLogService::Corrosion,
-    ] {
+    for service in [MachineLogService::Ployz, MachineLogService::Docker] {
         let entries = collect_logs(
             open_machine_logs(
                 client,

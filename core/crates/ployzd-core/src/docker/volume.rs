@@ -12,13 +12,13 @@ use ployz_core::{
     ContainerId, CreateVolumeRequest, DockerVolume, DockerVolumeId, DockerVolumeName,
     DockerVolumeStorageObservation, MachineId, Namespace, QualifiedService, ResolvedServiceSpec,
     RpcError, ServiceName, VolumeIncarnation, VolumeIncarnationEntry, VolumeInventory,
-    VolumeObservationFailure, VolumeOrigin, VolumeSource,
+    VolumeObservationFailure, VolumeSource,
 };
 use ployz_decide::volume_delete::Designated;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Error, LocalDocker, MachineSpecStore, Status, classify, some_map};
+use super::{Error, LocalDocker, Status, classify, some_map};
 use crate::VolumePluginStatus;
 
 const VOLUME_INSPECTION_CONCURRENCY: usize = 8;
@@ -54,15 +54,13 @@ impl CreateVolumeReport {
 #[derive(Clone)]
 pub struct Volumes {
     docker: LocalDocker,
-    specs: MachineSpecStore,
     plugin: crate::storage::Plugin,
 }
 
 impl Volumes {
-    pub(super) fn new(docker: LocalDocker, specs: MachineSpecStore) -> Self {
+    pub(super) fn new(docker: LocalDocker) -> Self {
         Self {
             docker,
-            specs,
             plugin: crate::storage::Plugin::default(),
         }
     }
@@ -93,34 +91,6 @@ impl Volumes {
     }
 
     pub(crate) async fn ensure_volume_source(
-        &self,
-        machine_id: &MachineId,
-        source: &VolumeSource,
-    ) -> Result<(), Error> {
-        self.ensure_source(machine_id, source).await?;
-        if let Some(origin) = source
-            .birth()
-            .and_then(|birth| VolumeOrigin::of(birth).ok())
-            .filter(|origin| !origin.is_preview())
-        {
-            match self.specs.note_root(origin).await {
-                Ok(Ok(_)) => {}
-                Ok(Err(refused)) => tracing::info!(
-                    %origin,
-                    ?refused,
-                    "the Birth Ledger would refuse this Volume's Create (observe only)"
-                ),
-                Err(error) => tracing::warn!(
-                    %origin,
-                    error = %ployz_core::error_chain::inline(&error),
-                    "the Birth Ledger couldn't record this Volume"
-                ),
-            }
-        }
-        Ok(())
-    }
-
-    async fn ensure_source(
         &self,
         machine_id: &MachineId,
         source: &VolumeSource,
@@ -339,21 +309,6 @@ impl Volumes {
                     Err(error) if volume_not_found(&error) => {}
                     Err(error) => return Err(error),
                 }
-            }
-        }
-        Ok(())
-    }
-
-    /// Finish Docker metadata for storage already secured by the volume plugin.
-    pub(crate) async fn ensure_provisioned_volumes(
-        &self,
-        machine_id: &MachineId,
-        specs: &[ployz_core::ServiceStorageSpec],
-    ) -> Result<(), Error> {
-        for spec in specs {
-            for volume in spec.volume_graph().mounted_provisioned_volumes() {
-                self.ensure_volume_source(machine_id, &volume.source)
-                    .await?;
             }
         }
         Ok(())
@@ -598,34 +553,6 @@ impl Volumes {
     /// Returns when Docker rejects the deletion, including when containers
     /// still mount the volume.
     pub async fn remove_volume(&self, name: &DockerVolumeName, force: bool) -> Result<(), Error> {
-        let origin = self
-            .docker
-            .client
-            .inspect_volume(name.as_str())
-            .await
-            .ok()
-            .and_then(|volume| VolumeOrigin::parse(volume.labels.get(labels::VOLUME_ORIGIN)?).ok())
-            .filter(|origin| !origin.is_preview());
-        self.remove(name, force).await?;
-        if let Some(origin) = origin {
-            match self.specs.note_trashed(origin).await {
-                Ok(Ok(())) => {}
-                Ok(Err(refused)) => tracing::info!(
-                    %origin,
-                    ?refused,
-                    "the Birth Ledger would have refused this Volume's delete (observe only)"
-                ),
-                Err(error) => tracing::warn!(
-                    %origin,
-                    error = %ployz_core::error_chain::inline(&error),
-                    "the Birth Ledger couldn't record this Volume's delete"
-                ),
-            }
-        }
-        Ok(())
-    }
-
-    async fn remove(&self, name: &DockerVolumeName, force: bool) -> Result<(), Error> {
         match self
             .docker
             .client
@@ -658,23 +585,6 @@ impl Volumes {
         super::holder::refuse_beside(&self.docker.client, None, name).await
     }
 
-    /// [`Self::refuse_beside`], but `me`, when given, doesn't count.
-    ///
-    /// # Errors
-    /// [`Error::VolumeHeld`] naming the running holder, or the error of a read that failed.
-    pub(crate) async fn refuse_beside_except(
-        &self,
-        name: &DockerVolumeName,
-        me: Option<&ContainerId>,
-    ) -> Result<(), Error> {
-        super::holder::refuse_beside(
-            &self.docker.client,
-            me.map(ContainerId::as_str),
-            name.as_str(),
-        )
-        .await
-    }
-
     /// The Docker name of a Container, other than `me` when given, that runs on the
     /// Docker Volume `name`, whatever made it, or `None`.
     pub(crate) async fn running_beside(
@@ -686,23 +596,6 @@ impl Volumes {
             &self.docker.client,
             me.map(ContainerId::as_str),
             name.as_str(),
-        )
-        .await
-    }
-
-    /// Whether a Service Container of `service` other than `me` runs on the Docker
-    /// Volume `name`. See [`super::holder::service_beside`].
-    pub(crate) async fn service_beside(
-        &self,
-        name: &DockerVolumeName,
-        me: Option<&ContainerId>,
-        service: Option<&QualifiedService>,
-    ) -> Result<bool, Error> {
-        super::holder::service_beside(
-            &self.docker.client,
-            me.map(ContainerId::as_str),
-            name.as_str(),
-            service,
         )
         .await
     }
@@ -832,15 +725,19 @@ async fn provisioned_origin(
     name: &DockerVolumeName,
 ) -> Result<Option<ployz_core::VolumeOrigin>, Error> {
     let copy = plugin
-        .call::<Option<ployz_core::VolumeCopy>>(
-            crate::volume_copy::INSPECT_ROUTE,
-            &crate::volume_copy::CopyRequest { name: name.clone() },
+        .call::<ployz_core::VolumeCopyView>(
+            crate::volume_copy::VOLUME_INSPECT_ROUTE,
+            &ployz_core::InspectVolumeCopyRequest {
+                name: name.clone(),
+                prove: false,
+            },
         )
         .await
         .map_err(|source| Error::VolumeOriginUnread {
             name: name.clone(),
             source: Box::new(source),
-        })?;
+        })?
+        .copy;
     match copy {
         Some(ployz_core::VolumeCopy::Root { origin, .. }) => Ok(origin),
         Some(ployz_core::VolumeCopy::Slot { .. }) | None => {

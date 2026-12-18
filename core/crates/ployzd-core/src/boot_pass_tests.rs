@@ -9,24 +9,20 @@ use ployz_core::{
     AdvertisedEndpoint, ContainerAddress, ContainerId, ContainerKind, ContainerLocator,
     ContainerNow, ContainerObservation, ContainerRuntimeObservation, ContainerWant, CopyRotation,
     EnsuredContainer, Gen, HealthObservation, Machine, MachineId, MachineName, MachineRuntime,
-    MembershipEvidence, Namespace, PullPolicy, QualifiedService, ResolvedServiceSpec, Routed,
-    ServiceMode, UpdateOrder, WireGuardPublicKey,
+    Namespace, PullPolicy, QualifiedService, ResolvedServiceSpec, Routed, ServiceMode, UpdateOrder,
+    WireGuardPublicKey,
 };
 use ployz_decide::caddy_load::RouteEvidence;
 use serde_json::json;
 use tokio::{sync::watch, time::Instant};
 
-use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed, Peers, run};
+use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed, SETTLE, Unready};
 use crate::{
-    corrosion::{Error as CorrosionError, ReplicatedObservations},
-    ingress::PublishedRoutes,
     live_routes::{Heard, Question},
     machine::LocalMachineError,
+    owners::ViewedMachines,
     route_acks::{Membership, required_ackers},
 };
-
-const ACTOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const LOCAL_ACTOR: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 fn machine(name: &str, octet: u8) -> Machine {
     Machine {
@@ -38,6 +34,7 @@ fn machine(name: &str, octet: u8) -> Machine {
         name: MachineName::parse(name).unwrap(),
         subnet: format!("10.210.{octet}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([octet; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([octet; 32]),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{octet}:51820").parse().unwrap(),
@@ -104,38 +101,23 @@ fn routes(routing: &[(&Machine, &[&ContainerObservation])]) -> Routes {
 struct View {
     observed: Observed,
     routes: Routes,
+    /// Owners whose Containers stop answering once this view is read.
+    gone: BTreeSet<ContainerId>,
 }
 
-fn observed(
-    local: &Machine,
-    machines: &[&Machine],
-    down: &[&Machine],
-    containers: Vec<ContainerObservation>,
-    routes: Routes,
-) -> View {
-    let states = down
-        .iter()
-        .map(|machine| (machine.management_address(), MembershipEvidence::Down))
-        .collect::<BTreeMap<_, _>>();
-    let membership = required_ackers(
-        &ReplicatedObservations {
-            observations: machines.iter().map(|machine| (*machine).clone()).collect(),
-            incomplete_ids: Vec::new(),
-        },
-        &machines
-            .iter()
-            .filter(|machine| !machine.accepts_ingress && !routes.contains_key(&machine.id))
-            .map(|machine| machine.id)
-            .collect(),
-        &local.id,
-        Some(&states),
-    );
+fn observed(machines: &[&Machine], containers: Vec<ContainerObservation>, routes: Routes) -> View {
+    let membership = required_ackers(&ViewedMachines::new(
+        machines.iter().map(|machine| (*machine).clone()).collect(),
+        Vec::new(),
+    ));
     View {
         observed: Observed {
             containers,
             membership,
+            record: 0,
         },
         routes,
+        gone: BTreeSet::new(),
     }
 }
 
@@ -173,9 +155,7 @@ impl Cluster {
 
     fn acked_everywhere(&self) -> View {
         observed(
-            &self.local,
             &[&self.local, &self.peer, &self.proxy],
-            &[],
             vec![self.old.clone(), self.new.clone()],
             routes(&[
                 (&self.local, &[&self.new]),
@@ -188,14 +168,10 @@ impl Cluster {
 
 #[derive(Clone)]
 struct FakeHost {
+    own: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
     local: MachineId,
-    targets: watch::Receiver<Peers>,
-    local_actor: &'static str,
-    /// The store's version per actor. `None` is a store already caught up to any target.
-    versions: Option<watch::Receiver<BTreeMap<String, i64>>>,
-    /// The views the store gives, in order; the last one stays.
-    observed: Arc<Mutex<VecDeque<View>>>,
-    reads: Arc<Mutex<usize>>,
+    /// What each sweep reads; the last one repeats.
+    observed: Arc<Mutex<VecDeque<Result<View, Unready>>>>,
     routes: Arc<Mutex<Routes>>,
     silent: Arc<Mutex<BTreeMap<MachineId, usize>>>,
     /// What each owner answers for its Containers; a Container missing here gets no answer.
@@ -215,12 +191,9 @@ impl FakeHost {
             .collect();
         Self {
             local: local.id,
-            targets: watch::channel(Peers::Answered(BTreeMap::new())).1,
-            local_actor: LOCAL_ACTOR,
-            versions: None,
+            own: BTreeMap::new(),
             routes: Arc::new(Mutex::new(view.routes.clone())),
-            observed: Arc::new(Mutex::new(VecDeque::from([view]))),
-            reads: Arc::default(),
+            observed: Arc::new(Mutex::new(VecDeque::from([Ok(view)]))),
             silent: Arc::default(),
             answers,
             refusals: Arc::default(),
@@ -238,39 +211,21 @@ impl BootHost for FakeHost {
         self.local
     }
 
-    async fn peer_targets(&self) -> Peers {
-        self.targets.borrow().clone()
-    }
-
-    async fn local_actor(&self) -> Result<String, CorrosionError> {
-        Ok(self.local_actor.to_owned())
-    }
-
-    async fn catch_up(&self, target: &BTreeMap<String, i64>) -> Result<(), CorrosionError> {
-        if let Some(versions) = &self.versions {
-            versions
-                .clone()
-                .wait_for(|versions| {
-                    target.iter().all(|(actor, version)| {
-                        versions.get(actor).copied().unwrap_or_default() >= *version
-                    })
-                })
-                .await
-                .expect("the test holds the store");
-        }
-        Ok(())
-    }
-
-    async fn observe(&self) -> Result<Observed, CorrosionError> {
-        *self.reads.lock().unwrap() += 1;
+    async fn observe(&self) -> Result<Observed, Unready> {
         let mut views = self.observed.lock().unwrap();
         let view = if views.len() > 1 {
             views.pop_front()
         } else {
             views.front().cloned()
         }
-        .expect("the store has a view");
+        .expect("a current view")?;
         *self.routes.lock().unwrap() = view.routes;
+        let mut refusals = self.refusals.lock().unwrap();
+        refusals.extend(
+            view.gone
+                .into_iter()
+                .map(|container| (container, usize::MAX)),
+        );
         Ok(view.observed)
     }
 
@@ -293,7 +248,7 @@ impl BootHost for FakeHost {
         asked
             .iter()
             .map(|(service, asked)| {
-                let answers = answering
+                let mut answers: BTreeMap<_, _> = answering
                     .iter()
                     .map(|proxy| {
                         let routed = routes
@@ -309,6 +264,11 @@ impl BootHost for FakeHost {
                         )
                     })
                     .collect();
+                let question = BTreeMap::from([(service.clone(), asked.clone())]);
+                answers.insert(
+                    self.local,
+                    Heard::of(RouteEvidence::settled(&self.own).answer(&question)),
+                );
                 (service.clone(), answers)
             })
             .collect()
@@ -359,112 +319,33 @@ fn synced() -> watch::Receiver<bool> {
     watch::channel(true).1
 }
 
-/// Ingress publishes again on its own every few seconds, so the pass never waits
-/// on a fake that has stopped publishing.
-fn published(
-    routes: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
-) -> watch::Receiver<PublishedRoutes> {
-    let (publishes, published) = watch::channel(PublishedRoutes::default());
-    tokio::spawn(async move {
-        while !publishes.is_closed() {
-            publishes.send_modify(|published| {
-                published.count += 1;
-                published.evidence = RouteEvidence::settled(&routes);
-            });
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    });
-    published
+async fn run(
+    mut host: FakeHost,
+    synced: watch::Receiver<bool>,
+    own: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+) {
+    host.own = own;
+    super::run_pass(host, synced).await;
 }
 
 async fn pass(local: &Machine, observed: View) -> Vec<ContainerWant> {
     let own = own_acks(local, &observed);
     let host = FakeHost::new(local, observed);
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
     host.wants()
 }
 
-mod alone {
-    use super::*;
-    use crate::boot_pass::alone;
-
-    fn list(
-        machines: &[&Machine],
-        incomplete_ids: Vec<MachineId>,
-    ) -> ReplicatedObservations<Machine, MachineId> {
-        ReplicatedObservations {
-            observations: machines.iter().map(|machine| (*machine).clone()).collect(),
-            incomplete_ids,
-        }
-    }
-
-    #[test]
-    fn only_this_machine() {
-        let cluster = Cluster::new();
-        let local = &cluster.local.id;
-
-        assert!(alone(&list(&[&cluster.local], Vec::new()), local, &[]));
-        assert!(alone(&list(&[], Vec::new()), local, &[]));
-        assert!(!alone(
-            &list(&[&cluster.local, &cluster.peer], Vec::new()),
-            local,
-            &[]
-        ));
-        assert!(!alone(
-            &list(&[&cluster.local], vec![cluster.peer.id]),
-            local,
-            &[]
-        ));
-    }
-
-    #[test]
-    fn a_joiner_before_its_peers_rows_arrive() {
-        let cluster = Cluster::new();
-
-        assert!(!alone(
-            &list(&[&cluster.local], Vec::new()),
-            &cluster.local.id,
-            std::slice::from_ref(&cluster.peer)
-        ));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn skips_at_once() {
-        let cluster = Cluster::new();
-        let host = FakeHost {
-            targets: watch::channel(Peers::Alone).1,
-            ..FakeHost::new(&cluster.local, cluster.acked_everywhere())
-        };
-        let started = Instant::now();
-
-        run(host.clone(), synced(), published(BTreeMap::new())).await;
-
-        assert_eq!(started.elapsed(), Duration::ZERO);
-        assert!(host.wants().is_empty());
-        assert!(
-            *host.reads.lock().unwrap() == 0,
-            "the pass never read the store"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn skips_once_the_last_peer_leaves() {
-        let cluster = Cluster::new();
-        let (peers, targets) = watch::channel(Peers::Silent);
-        let host = FakeHost {
-            targets,
-            ..FakeHost::new(&cluster.local, cluster.acked_everywhere())
-        };
-        let started = Instant::now();
-        let running = tokio::spawn(run(host.clone(), synced(), published(BTreeMap::new())));
-
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        peers.send_replace(Peers::Alone);
-        running.await.unwrap();
-
-        assert!(started.elapsed() < Duration::from_secs(12));
-        assert!(host.wants().is_empty());
-    }
+#[test]
+fn no_cleanup_without_both_self_and_a_peer() {
+    let cluster = Cluster::new();
+    let local = cluster.local.id;
+    assert!(!super::has_peer(&[], local));
+    assert!(!super::has_peer(std::slice::from_ref(&cluster.peer), local));
+    assert!(!super::has_peer(
+        std::slice::from_ref(&cluster.local),
+        local
+    ));
+    assert!(super::has_peer(&[cluster.local, cluster.peer], local));
 }
 
 #[tokio::test(start_paused = true)]
@@ -480,9 +361,7 @@ async fn higher_gen_acked_everywhere() {
 async fn higher_gen_missing_one_ack() {
     let cluster = Cluster::new();
     let observed = observed(
-        &cluster.local,
         &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
         vec![cluster.old.clone(), cluster.new.clone()],
         routes(&[
             (&cluster.local, &[&cluster.new]),
@@ -499,9 +378,7 @@ async fn an_unpublished_service_retires_its_superseded_copy_without_acks() {
     let cluster = Cluster::new();
     let unpublished = |copy: &ContainerObservation| respec(copy.clone(), |spec| spec.ports.clear());
     let observed = observed(
-        &cluster.local,
         &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
         vec![unpublished(&cluster.old), unpublished(&cluster.new)],
         BTreeMap::new(),
     );
@@ -549,13 +426,13 @@ fn greeting(copy: ContainerObservation, value: &str) -> ContainerObservation {
     })
 }
 
-/// A store row keeps no environment.
+/// Inventory omits environment values.
 fn row(copy: &ContainerObservation) -> ContainerObservation {
     respec(copy.clone(), |spec| spec.container.environment.clear())
 }
 
-/// `local` judging `copies`, each routed by every proxy. The store holds their
-/// rows, and `answer` turns each full copy into what its owner answers.
+/// `local` judging `copies`, each routed by every proxy. The inventory is redacted, and
+/// `answer` turns each full copy into what its owner answers.
 fn host_for(
     cluster: &Cluster,
     local: &Machine,
@@ -563,9 +440,7 @@ fn host_for(
     answer: impl Fn(ContainerObservation) -> Option<ContainerObservation>,
 ) -> (FakeHost, BTreeMap<QualifiedService, BTreeSet<ContainerId>>) {
     let observed = observed(
-        local,
         &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
         copies.iter().map(|copy| row(copy)).collect(),
         routes(&[
             (&cluster.local, copies),
@@ -589,7 +464,7 @@ fn host_for(
 async fn outs(
     (host, own): (FakeHost, BTreeMap<QualifiedService, BTreeSet<ContainerId>>),
 ) -> Vec<ContainerWant> {
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
     host.wants()
 }
 
@@ -892,6 +767,20 @@ async fn kept_when_a_newer_gen_appears_during_the_fetch() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_new_generation_of_the_same_container_needs_its_own_confirmation() {
+    assert!(
+        !set_out_after(|_, copies| {
+            copies
+                .last_mut()
+                .unwrap()
+                .try_update(|parts| parts.r#gen = Some(Gen::new(3)))
+                .unwrap();
+        })
+        .await
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn replaced_once_the_owner_answers_on_a_later_try() {
     let cluster = Cluster::new();
     let older = greeting(copy(1, &cluster.local, 1), "old");
@@ -1130,9 +1019,7 @@ async fn equal_gen() {
     let cluster = Cluster::new();
     let same = copy(2, &cluster.peer, 1);
     let observed = observed(
-        &cluster.local,
         &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
         vec![cluster.old.clone(), same.clone()],
         routes(&[
             (&cluster.local, &[&same]),
@@ -1145,26 +1032,6 @@ async fn equal_gen() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn down_proxy() {
-    let cluster = Cluster::new();
-    let observed = observed(
-        &cluster.local,
-        &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[&cluster.proxy],
-        vec![cluster.old.clone(), cluster.new.clone()],
-        routes(&[
-            (&cluster.local, &[&cluster.new]),
-            (&cluster.peer, &[&cluster.new]),
-        ]),
-    );
-
-    assert_eq!(
-        pass(&cluster.local, observed).await,
-        vec![out(&cluster.old)]
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn asks_a_silent_proxy_again_until_it_answers() {
     let cluster = Cluster::new();
     let observed = cluster.acked_everywhere();
@@ -1172,7 +1039,7 @@ async fn asks_a_silent_proxy_again_until_it_answers() {
     let host = FakeHost::new(&cluster.local, observed);
     host.silent.lock().unwrap().insert(cluster.proxy.id, 2);
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
     assert_eq!(host.wants(), vec![out(&cluster.old)]);
 }
@@ -1189,15 +1056,10 @@ async fn a_proxy_that_never_answers_keeps_the_copy_in_and_leaves_the_out_margin(
         .insert(cluster.proxy.id, usize::MAX);
     let started = Instant::now();
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
     assert!(host.wants().is_empty());
     assert!(started.elapsed() <= BOOT_PASS_WAIT - Duration::from_secs(30));
-}
-
-/// A store at `version` for [`ACTOR`], so the test advances it as replication would.
-fn store_at_version(version: i64) -> watch::Sender<BTreeMap<String, i64>> {
-    watch::Sender::new(BTreeMap::from([(ACTOR.to_owned(), version)]))
 }
 
 #[tokio::test(start_paused = true)]
@@ -1205,7 +1067,7 @@ async fn stale_own_row_does_not_ack() {
     let cluster = Cluster::new();
     let host = FakeHost::new(&cluster.local, cluster.acked_everywhere());
 
-    run(host.clone(), synced(), published(BTreeMap::new())).await;
+    run(host.clone(), synced(), BTreeMap::new()).await;
 
     assert!(
         host.wants().is_empty(),
@@ -1214,13 +1076,11 @@ async fn stale_own_row_does_not_ack() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_machine_whose_proxy_is_disabled_holds_nothing_back() {
+async fn an_ingress_preference_cannot_excuse_a_missing_answer() {
     let mut cluster = Cluster::new();
     cluster.proxy.accepts_ingress = false;
     let observed = observed(
-        &cluster.local,
         &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
         vec![cluster.old.clone(), cluster.new.clone()],
         routes(&[
             (&cluster.local, &[&cluster.new]),
@@ -1228,10 +1088,7 @@ async fn a_machine_whose_proxy_is_disabled_holds_nothing_back() {
         ]),
     );
 
-    assert_eq!(
-        pass(&cluster.local, observed).await,
-        vec![out(&cluster.old)]
-    );
+    assert!(pass(&cluster.local, observed).await.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1239,9 +1096,7 @@ async fn a_machine_without_ingress_that_still_acks_must_ack_the_new_copy() {
     let mut cluster = Cluster::new();
     cluster.proxy.accepts_ingress = false;
     let observed = observed(
-        &cluster.local,
         &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
         vec![cluster.old.clone(), cluster.new.clone()],
         routes(&[
             (&cluster.local, &[&cluster.new]),
@@ -1269,10 +1124,11 @@ fn proxyless(copies: impl FnOnce(&Cluster) -> Vec<ContainerObservation>) -> (Clu
         machine.accepts_ingress = false;
     }
     let observed = observed(
-        &cluster.local,
         &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
-        copies(&cluster),
+        copies(&cluster)
+            .into_iter()
+            .map(|copy| respec(copy, |spec| spec.ports.clear()))
+            .collect(),
         BTreeMap::new(),
     );
     (cluster, observed)
@@ -1310,10 +1166,10 @@ async fn with_no_proxy_a_newer_copy_its_owner_reports_exited_retires_nothing() {
     let (cluster, observed) = without_proxies(|cluster| cluster.new.clone());
     let own = own_acks(&cluster.local, &observed);
     let mut host = FakeHost::new(&cluster.local, observed);
-    host.answers
-        .insert(cluster.new.container_id, exited(&cluster.new));
+    let newer = host.answers.get_mut(&cluster.new.container_id).unwrap();
+    *newer = exited(newer);
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
     assert!(host.wants().is_empty());
 }
@@ -1331,204 +1187,8 @@ async fn with_no_proxy_a_silent_newest_sibling_blocks_retirement() {
     let mut host = FakeHost::new(&cluster.local, observed);
     host.answers.remove(&twin.container_id);
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
-    assert!(host.wants().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn waits_for_peer_targets_and_catch_up() {
-    let store = store_at_version(3);
-    let cluster = Cluster::new();
-    let observed = cluster.acked_everywhere();
-    let own = own_acks(&cluster.local, &observed);
-    let (peer, targets) = watch::channel(Peers::Silent);
-    let host = FakeHost {
-        targets,
-        versions: Some(store.subscribe()),
-        ..FakeHost::new(&cluster.local, observed)
-    };
-    let running = tokio::spawn(run(host.clone(), synced(), published(own)));
-
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(host.wants().is_empty(), "no peer has answered yet");
-    peer.send_replace(Peers::Answered(BTreeMap::from([(ACTOR.to_owned(), 5)])));
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(host.wants().is_empty(), "the store is behind the peer");
-    store.send_modify(|versions| {
-        versions.insert(ACTOR.to_owned(), 5);
-    });
-    tokio::time::timeout(Duration::from_secs(5), running)
-        .await
-        .unwrap()
-        .unwrap();
-
-    assert_eq!(host.wants(), vec![out(&cluster.old)]);
-}
-
-/// Ingress as it runs at boot: each publish renders the routes from the store as
-/// it stood when the render began, and publishing starts before catch-up.
-fn rendered_from(
-    versions: watch::Receiver<BTreeMap<String, i64>>,
-    caught_up_at: i64,
-    stale: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
-    fresh: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
-) -> watch::Receiver<PublishedRoutes> {
-    let (publishes, published) = watch::channel(PublishedRoutes::default());
-    tokio::spawn(async move {
-        while !publishes.is_closed() {
-            let version = versions.borrow().get(ACTOR).copied().unwrap();
-            let routes = if version >= caught_up_at {
-                &fresh
-            } else {
-                &stale
-            };
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            publishes.send_modify(|published| {
-                published.count += 1;
-                published.evidence = RouteEvidence::settled(routes);
-            });
-        }
-    });
-    published
-}
-
-#[tokio::test(start_paused = true)]
-async fn acks_only_from_a_publish_rendered_after_catch_up() {
-    let store = store_at_version(3);
-    let cluster = Cluster::new();
-    // This Machine's row predates the power-off and routes only its old copy.
-    let observed = observed(
-        &cluster.local,
-        &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
-        vec![cluster.old.clone(), cluster.new.clone()],
-        routes(&[
-            (&cluster.local, &[&cluster.old]),
-            (&cluster.peer, &[&cluster.new]),
-            (&cluster.proxy, &[&cluster.new]),
-        ]),
-    );
-    let stale = BTreeMap::from([(api(), BTreeSet::from([cluster.old.container_id]))]);
-    let fresh = BTreeMap::from([(
-        api(),
-        BTreeSet::from([cluster.old.container_id, cluster.new.container_id]),
-    )]);
-    let host = FakeHost {
-        targets: watch::channel(Peers::Answered(BTreeMap::from([(ACTOR.to_owned(), 5)]))).1,
-        versions: Some(store.subscribe()),
-        ..FakeHost::new(&cluster.local, observed)
-    };
-    let published = rendered_from(store.subscribe(), 5, stale, fresh);
-    let running = tokio::spawn(run(host.clone(), synced(), published));
-
-    // Mid-render, so the render in flight read the store before catch-up.
-    tokio::time::sleep(Duration::from_millis(1550)).await;
-    assert!(host.wants().is_empty(), "the store is behind the peer");
-    store.send_modify(|versions| {
-        versions.insert(ACTOR.to_owned(), 5);
-    });
-    tokio::time::timeout(Duration::from_secs(5), running)
-        .await
-        .unwrap()
-        .unwrap();
-
-    assert_eq!(host.wants(), vec![out(&cluster.old)]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn catch_up_skips_this_machines_own_actor() {
-    const PEER_ACTOR: &str = "cccccccccccccccccccccccccccccccc";
-    let store = store_at_version(25);
-    store.send_modify(|versions| {
-        versions.insert(PEER_ACTOR.to_owned(), 4);
-    });
-    let cluster = Cluster::new();
-    let observed = cluster.acked_everywhere();
-    let own = own_acks(&cluster.local, &observed);
-    // A power cut lost this Machine's last two commits, which the peer still holds.
-    let host = FakeHost {
-        targets: watch::channel(Peers::Answered(BTreeMap::from([
-            (ACTOR.to_owned(), 27),
-            (PEER_ACTOR.to_owned(), 4),
-        ])))
-        .1,
-        local_actor: ACTOR,
-        versions: Some(store.subscribe()),
-        ..FakeHost::new(&cluster.local, observed)
-    };
-
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        run(host.clone(), synced(), published(own)),
-    )
-    .await
-    .expect("catch-up waited for this Machine's own lost writes");
-
-    assert_eq!(host.wants(), vec![out(&cluster.old)]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn waits_for_two_publishes_after_catch_up() {
-    let cluster = Cluster::new();
-    let observed = cluster.acked_everywhere();
-    let own = own_acks(&cluster.local, &observed);
-    let host = FakeHost::new(&cluster.local, observed);
-    let (publishes, published) = watch::channel(PublishedRoutes {
-        count: 1,
-        evidence: RouteEvidence::settled(&own),
-        ..PublishedRoutes::default()
-    });
-    let running = tokio::spawn(run(host.clone(), synced(), published));
-    let publish = || {
-        publishes.send_modify(|published| {
-            published.count += 1;
-            published.evidence = RouteEvidence::settled(&own);
-        });
-    };
-
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(
-        host.wants().is_empty(),
-        "a publish before catch-up read the store before it"
-    );
-    publish();
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(
-        host.wants().is_empty(),
-        "the first publish since catch-up may have read the store before it"
-    );
-    publish();
-    running.await.unwrap();
-
-    assert_eq!(host.wants(), vec![out(&cluster.old)]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn no_reachable_peer_does_nothing() {
-    let cluster = Cluster::new();
-    let host = FakeHost {
-        targets: watch::channel(Peers::Silent).1,
-        ..FakeHost::new(&cluster.local, cluster.acked_everywhere())
-    };
-    let started = Instant::now();
-
-    run(host.clone(), synced(), published(BTreeMap::new())).await;
-
-    assert_eq!(started.elapsed(), BOOT_PASS_WAIT);
-    assert!(host.wants().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn times_out_once_and_does_nothing() {
-    let cluster = Cluster::new();
-    let host = FakeHost::new(&cluster.local, cluster.acked_everywhere());
-    let (_publishes, never_published) = watch::channel(PublishedRoutes::default());
-    let started = Instant::now();
-
-    run(host.clone(), synced(), never_published).await;
-
-    assert_eq!(started.elapsed(), BOOT_PASS_WAIT);
     assert!(host.wants().is_empty());
 }
 
@@ -1541,8 +1201,108 @@ async fn first_sync_counts_toward_the_deadline() {
     let (_sync, never_synced) = watch::channel(false);
     let started = Instant::now();
 
-    run(host.clone(), never_synced, published(own)).await;
+    run(host.clone(), never_synced, own).await;
 
     assert_eq!(started.elapsed(), BOOT_PASS_WAIT);
     assert!(host.wants().is_empty());
+}
+
+const SETTLING: Unready = Unready::Settling("An owner's inventory is not current yet.");
+
+/// The Outs a pass sends when its sweeps read `views` in turn, and how long it ran.
+async fn through(
+    cluster: &Cluster,
+    views: Vec<Result<View, Unready>>,
+) -> (Vec<ContainerWant>, Duration) {
+    let observed = cluster.acked_everywhere();
+    let own = own_acks(&cluster.local, &observed);
+    let host = FakeHost::new(&cluster.local, observed);
+    *host.observed.lock().unwrap() = views.into();
+    let started = Instant::now();
+    run(host.clone(), synced(), own).await;
+    (host.wants(), started.elapsed())
+}
+
+#[tokio::test(start_paused = true)]
+async fn waits_for_inventories_still_settling_at_boot() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+
+    let (wants, _) = through(&cluster, vec![Err(SETTLING), Err(SETTLING), Ok(view)]).await;
+
+    assert_eq!(wants, vec![out(&cluster.old)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waits_out_an_inventory_gap_between_sweeps() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+
+    let (wants, _) = through(&cluster, vec![Ok(view.clone()), Err(SETTLING), Ok(view)]).await;
+
+    assert_eq!(wants, vec![out(&cluster.old)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_view_that_never_settles_keeps_every_copy_in_within_the_settle_bound() {
+    let (wants, took) = through(&Cluster::new(), vec![Err(SETTLING)]).await;
+
+    assert!(wants.is_empty());
+    assert!(took <= SETTLE, "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn gaps_between_sweeps_share_one_settle_bound() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+    let mut views = vec![Ok(view)];
+    views.extend(std::iter::repeat_n(Err(SETTLING), 64));
+
+    let (wants, took) = through(&cluster, views).await;
+
+    assert!(wants.is_empty());
+    assert!(took <= SETTLE, "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_cannot_clean_up_skips_at_once() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+    let never =
+        Unready::Never("Boot cleanup needs undisputed assignments for this Machine and a peer.");
+
+    let (wants, took) = through(&cluster, vec![Err(SETTLING), Err(never), Ok(view)]).await;
+
+    assert!(wants.is_empty());
+    assert!(took < SETTLE, "{took:?}");
+}
+
+/// The newer copy's owner stops answering after the first fetch, and the second
+/// sweep reads the record as `record`.
+async fn set_out_when_the_record_reads(record: u64) -> bool {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+    let mut later = view.clone();
+    later.observed.record = record;
+    later.gone.insert(cluster.new.container_id);
+
+    match through(&cluster, vec![Ok(view), Ok(later)])
+        .await
+        .0
+        .as_slice()
+    {
+        [] => false,
+        [want] if *want == out(&cluster.old) => true,
+        other => panic!("unexpected wants {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_out_on_a_spec_confirmed_under_the_same_record() {
+    assert!(set_out_when_the_record_reads(0).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn kept_when_the_record_changes_after_the_fetch() {
+    assert!(!set_out_when_the_record_reads(1).await);
 }

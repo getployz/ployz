@@ -334,6 +334,7 @@ mod tests {
             name: MachineName::parse("machine-2").unwrap(),
             subnet: "10.210.2.0/24".parse().unwrap(),
             public_key: WireGuardPublicKey([2; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: vec![AdvertisedEndpoint(
                 format!("192.0.2.2:{MACHINE_API_PORT}").parse().unwrap(),

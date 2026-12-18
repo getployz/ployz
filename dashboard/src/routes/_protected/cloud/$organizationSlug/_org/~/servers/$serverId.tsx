@@ -16,13 +16,10 @@ import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.
 import { serverDrains } from "#/modules/machines/server-drain.queries";
 import { serverWebTraffic } from "#/modules/machines/server-web-traffic.queries";
 import { serverTrash } from "#/modules/trash/trash.queries";
-import { serverLeftovers } from "#/modules/volume-run/volume-run.leftovers.queries";
-import { volumePlacementsQueryOptions } from "#/modules/volume-placement/volume-placement.queries";
 import { prefetchRemote, streamRemote } from "#/collections/route-data";
 import { NOW_RANGE } from "./-components/server-now";
 import { RunningHere } from "./-components/running-here";
 import { ServerHostSection } from "./-components/server-host-section";
-import { ServerLeftoversSection } from "./-components/server-leftovers-section";
 import { ServerRecoveryNote } from "./-components/server-recovery-note";
 import { ServerResources } from "./-components/server-resources";
 import { ServerSettings } from "./-components/server-settings";
@@ -43,14 +40,13 @@ export const Route = createFileRoute(
   })),
   staticData: { crumb: ServerSwitcher, section: "servers" },
   loader: ({ params, context }) => {
-    // Metrics, service usage, trash, and leftovers stream in without blocking SSR HTML.
+    // Metrics, service usage and trash stream in without blocking SSR HTML.
     streamRemote(
       context,
       serverMetricsQueryOptions({ organizationSlug: params.organizationSlug, machineId: params.serverId, from: "1h", to: "now" }),
       serverMetricsQueryOptions({ organizationSlug: params.organizationSlug, machineId: params.serverId, ...NOW_RANGE }),
       serverServiceUsageQueryOptions(params.organizationSlug, params.serverId, NOW_RANGE),
       serverTrash(params.organizationSlug, params.serverId),
-      serverLeftovers(params.organizationSlug, params.serverId),
     );
     return prefetchRemote(
       context,
@@ -60,7 +56,6 @@ export const Route = createFileRoute(
       channelReleasesQueryOptions(params.organizationSlug),
       serverDrains.options(params.organizationSlug),
       serverWebTraffic.options(params.organizationSlug),
-      volumePlacementsQueryOptions(params.organizationSlug),
       organizationMembersQueryOptions(params.organizationSlug),
     );
   },
@@ -119,7 +114,6 @@ function RouteComponent() {
       <Suspense fallback={<SettingsSectionSkeleton rows={1} />}>
         <ServerUpgradeSection machine={machine} status={server.status} organizationSlug={organizationSlug} />
       </Suspense>
-      {server.status === "offline" ? null : <ServerLeftoversSection organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name }} />}
       {server.status === "offline" ? null : <ServerTrashSection organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name }} />}
       <Suspense fallback={<ServerSettingsSkeleton />}>
         <ServerSettings organizationSlug={organizationSlug} server={server} servers={servers} stale={stale} />

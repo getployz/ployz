@@ -9,7 +9,7 @@ import { openCloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { createEnsureClusterSealingKey } from "#/modules/sealing/sealing-backfill.inngest";
-import { chooseSealingKeyGenerator, recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
+import { recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { AppConfig } from "#/server/config.server";
@@ -75,10 +75,6 @@ describe("ensure-cluster-sealing-key", () => {
     "select public_key from cluster_sealing_key where organization_id = $1 and cluster_key = $2",
     [organizationId, clusterKey],
   )).rows.map(({ public_key }) => public_key as string);
-  const generators = async () => (await harness.pool.query(
-    "select machine_id from cluster_sealing_key_generator where organization_id = $1 and cluster_key = $2",
-    [organizationId, clusterKey],
-  )).rows.map(({ machine_id }) => machine_id as string);
   const sentEvents = (output: Awaited<ReturnType<typeof ensure>>) =>
     vi.mocked(output.ctx.step.sendEvent).mock.calls.length + send.mock.calls.length;
 
@@ -113,35 +109,6 @@ describe("ensure-cluster-sealing-key", () => {
     });
   });
 
-  describe("the generator row", () => {
-    it("keeps the first Machine chosen and returns it to a later choice", async () => {
-      expect(await runEffect(chooseSealingKeyGenerator(organizationId, clusterKey, machine("2")))).toBe(machine("2"));
-      expect(await runEffect(chooseSealingKeyGenerator(organizationId, clusterKey, machine("3")))).toBe(machine("2"));
-
-      expect(await generators()).toEqual([machine("2")]);
-    });
-
-    it("is deleted when its generator left the Cluster", async () => {
-      await runEffect(chooseSealingKeyGenerator(organizationId, clusterKey, machine("2")));
-      reports = [{ result: "generator_gone", generator: machine("2") }];
-
-      const output = await ensure();
-
-      expect(output.result).toEqual({ organizationId, result: "generator_gone", awaitsOperator: false });
-      expect(requests).toEqual([{ expected: null, generator: machine("2") }]);
-      expect(await generators()).toEqual([]);
-    });
-
-    it("stays when the report names another Machine as gone", async () => {
-      await runEffect(chooseSealingKeyGenerator(organizationId, clusterKey, machine("2")));
-      reports = [{ result: "generator_gone", generator: machine("3") }];
-
-      await ensure();
-
-      expect(await generators()).toEqual([machine("2")]);
-    });
-  });
-
   describe("report handling", () => {
     it("records a distributed key and passes it as expected next time", async () => {
       reports = [{
@@ -159,7 +126,7 @@ describe("ensure-cluster-sealing-key", () => {
 
       expect(output.result).toEqual({ organizationId, result: "distributed", awaitsOperator: false });
       expect(await recordedKeys()).toEqual([sealingKey("A")]);
-      expect(requests).toEqual([{ expected: null, generator: null }, { expected: sealingKey("A"), generator: null }]);
+      expect(requests).toEqual([{ expected: null }, { expected: sealingKey("A") }]);
     });
 
     it("records no distributed key that another Organization's Cluster recorded, and stops", async () => {
@@ -174,51 +141,8 @@ describe("ensure-cluster-sealing-key", () => {
       expect(await recordedKeys()).toEqual([]);
     });
 
-    it("chooses the candidate and reruns once with it as generator", async () => {
-      reports = [
-        { result: "needs_generator", candidate: machine("2") },
-        { result: "distributed", public_key: sealingKey("A"), machines: [{ machine: machine("2"), result: "generated" }] },
-      ];
-
-      const output = await ensure();
-
-      expect(output.result).toEqual({ organizationId, result: "distributed", awaitsOperator: false });
-      expect(requests).toEqual([{ expected: null, generator: null }, { expected: null, generator: machine("2") }]);
-      expect(await generators()).toEqual([machine("2")]);
-      expect(await recordedKeys()).toEqual([sealingKey("A")]);
-    });
-
-    it("reruns with the generator already chosen rather than a new candidate", async () => {
-      await runEffect(chooseSealingKeyGenerator(organizationId, clusterKey, machine("2")));
-      reports = [
-        { result: "needs_generator", candidate: machine("3") },
-        { result: "waiting", generator: machine("2") },
-      ];
-
-      const output = await ensure();
-
-      expect(output.result).toEqual({ organizationId, result: "waiting", awaitsOperator: false });
-      expect(requests[1]).toEqual({ expected: null, generator: machine("2") });
-      expect(await generators()).toEqual([machine("2")]);
-    });
-
-    it("stops after the rerun when it still needs a generator", async () => {
-      reports = [
-        { result: "needs_generator", candidate: machine("2") },
-        { result: "needs_generator", candidate: machine("2") },
-      ];
-
-      const output = await ensure();
-
-      expect(output.error).toBeUndefined();
-      expect(requests).toHaveLength(2);
-    });
-
     it.each<BackfillSealingKeyReport>([
       { result: "conflicting", keys: [sealingKey("A"), sealingKey("B")] },
-      { result: "generation_failed", generator: machine("2"), error: { code: "internal", message: "no entropy", details: null } },
-      { result: "no_candidate" },
-      { result: "waiting", generator: machine("2") },
     ])("logs $result and stops without recording anything", async (report) => {
       reports = [report];
 
@@ -229,31 +153,19 @@ describe("ensure-cluster-sealing-key", () => {
       expect(await recordedKeys()).toEqual([]);
     });
 
-    it("stops for the operator on awaits_recovery after a generator was chosen, sending nothing and keeping the row", async () => {
-      reports = [
-        { result: "needs_generator", candidate: machine("2") },
-        { result: "awaits_recovery", machine: machine("2") },
-      ];
+    it.each<BackfillSealingKeyReport>([
+      { result: "awaits_recovery", machine: machine("3") },
+      { result: "none_held" },
+    ])("stops for the operator on $result with one backfill, asking for no key and sending nothing", async (report) => {
+      reports = [report];
 
       const output = await ensure();
 
       expect(output.error).toBeUndefined();
-      expect(output.result).toEqual({ organizationId, result: "awaits_recovery", awaitsOperator: true });
-      expect(requests).toHaveLength(2);
+      expect(output.result).toEqual({ organizationId, result: report.result, awaitsOperator: true });
+      expect(requests).toEqual([{ expected: null }]);
       expect(sentEvents(output)).toBe(0);
-      expect(await generators()).toEqual([machine("2")]);
-    });
-
-    it("stops for the operator when a Server awaits recovery, electing no generator and sending nothing", async () => {
-      reports = [{ result: "awaits_recovery", machine: machine("3") }];
-
-      const output = await ensure();
-
-      expect(output.error).toBeUndefined();
-      expect(output.result).toEqual({ organizationId, result: "awaits_recovery", awaitsOperator: true });
-      expect(requests).toEqual([{ expected: null, generator: null }]);
-      expect(sentEvents(output)).toBe(0);
-      expect(await generators()).toEqual([]);
+      expect(await recordedKeys()).toEqual([]);
     });
 
     it("stops for the operator on no_holder with one backfill", async () => {
@@ -264,11 +176,11 @@ describe("ensure-cluster-sealing-key", () => {
 
       expect(output.error).toBeUndefined();
       expect(output.result).toEqual({ organizationId, result: "no_holder", awaitsOperator: true });
-      expect(requests).toEqual([{ expected: sealingKey("A"), generator: null }]);
+      expect(requests).toEqual([{ expected: sealingKey("A") }]);
       expect(sentEvents(output)).toBe(0);
     });
 
-    it("expects the Organization's Sealing Key for a Cluster that reported none, so no Server generates another", async () => {
+    it("expects the Organization's Sealing Key for a Cluster that reported none", async () => {
       await harness.pool.query(
         "insert into organization_sealing_key (organization_id, public_key) values ($1, $2)",
         [organizationId, sealingKey("A")],
@@ -278,8 +190,7 @@ describe("ensure-cluster-sealing-key", () => {
       const output = await ensure();
 
       expect(output.result).toEqual({ organizationId, result: "no_holder", awaitsOperator: true });
-      expect(requests).toEqual([{ expected: sealingKey("A"), generator: null }]);
-      expect(await generators()).toEqual([]);
+      expect(requests).toEqual([{ expected: sealingKey("A") }]);
     });
   });
 

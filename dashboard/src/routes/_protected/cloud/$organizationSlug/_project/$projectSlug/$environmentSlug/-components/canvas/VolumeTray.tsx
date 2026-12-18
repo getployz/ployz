@@ -8,13 +8,12 @@ import { stagedSurface } from "./node-status";
 import { STAGED_CLASSES, StagedBadge } from "./node-status-view";
 import { usePendingNode } from "./usePendingNode";
 import type { MountedVolume } from "./types";
-import { usePlacementStaged } from "#/modules/volume-placement/volume-placement.hooks";
 import { useVolumePlaces, type VolumePlaces } from "#/modules/volumes/volumes.queries";
-import type { EnvironmentRef, Places } from "@ployz/sdk";
+import type { Places } from "@ployz/sdk";
 import { DOT_CLASSES, placeLook, unprotected } from "#/modules/volumes/places";
 import { Spinner } from "#/components/ui/spinner";
 import type { MountedConfig } from "#/modules/config-store/store-configs";
-import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
+import { SHARED_VOLUME_WHY } from "#/modules/volumes/volumes";
 import { useIsCanvasNodeSelected } from "../useCanvasInspectorSelection";
 import {
   CanvasNodeLink,
@@ -50,7 +49,6 @@ function VolumeTrayFromStore({ tray, selected, nodeStore }: { tray: MountedVolum
       tray={tray}
       selected={selected}
       params={nodeStore.params}
-      environment={nodeStore.environment}
       navigate={nodeStore.navigate}
       preloadNode={nodeStore.preloadNode}
       name={name}
@@ -74,7 +72,6 @@ function VolumeTrayStandalone({ tray, selected }: { tray: MountedVolume; selecte
       tray={tray}
       selected={selected}
       params={params}
-      environment={environment}
       navigate={navigate}
       name={name}
       leaving={leaving}
@@ -85,11 +82,10 @@ function VolumeTrayStandalone({ tray, selected }: { tray: MountedVolume; selecte
   );
 }
 
-function VolumeTrayView({ tray: { volume, sharedWith, mountChanged, writers }, selected, params, environment, navigate, preloadNode, name, leaving, places, lit, setLit }: {
+function VolumeTrayView({ tray: { volume, sharedWith, mountChanged, writers }, selected, params, navigate, preloadNode, name, leaving, places, lit, setLit }: {
   tray: MountedVolume;
   selected: boolean;
   params: EnvironmentRouteParams;
-  environment: EnvironmentRef;
   navigate: ReturnType<typeof useNavigate>;
   preloadNode?: (kind: "service" | "resource", nodeId: string) => void;
   name: string;
@@ -98,8 +94,7 @@ function VolumeTrayView({ tray: { volume, sharedWith, mountChanged, writers }, s
   lit: boolean;
   setLit: (id: string | null) => void;
 }) {
-  const placed = usePlacementStaged(params.organizationSlug, environment, volume);
-  const change = volume.change ?? (mountChanged || placed ? "update" : null);
+  const change = volume.change ?? (mountChanged ? "update" : null);
   const surface = stagedSurface(change);
   const alsoMounted = sharedWith.length > 0 ? `Also mounted by ${listNames(sharedWith)}` : undefined;
   // Several writers on one directory must be said: it's how data gets corrupted.

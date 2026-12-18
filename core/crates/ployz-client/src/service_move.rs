@@ -80,7 +80,7 @@ pub enum MoveRefusal {
     #[error("{service} runs on every server; there is no copy to move")]
     Global { service: QualifiedService },
     #[error(
-        "{service} mounts a volume, so its copy stays with it; move the volume instead with ployz volume move"
+        "{service} mounts a volume, so its copy stays with it; mirror the volume onto that server with ployz volume mirror, then move the service there and deploy"
     )]
     Volume {
         service: QualifiedService,

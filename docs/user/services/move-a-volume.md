@@ -24,27 +24,16 @@ answering once `web-1` has handed the service on, the deploy can't tell whether 
 see
 [When a deploy handed it to a server that stopped answering](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 
-For such a service, `ployz volume move` is refused before anything changes:
+In the private 0.5 preview, a failed move can leave a copy on `web-2` after
+`db` resumes on `web-1`. If the deploy says the original volume has its writer
+again, [stage a fresh move](../troubleshooting/volumes.md#the-original-server-is-writing-again).
 
-```text
-db writes data. Move it with ployz service move db --to web-2 --project shop --env production, then ployz deploy --project shop --env production.
-```
-
-For other volumes, `ployz volume move` takes the volume, and the service that mounts it, to
-another server:
-
-```sh
-ployz volume move data --to web-2
-```
-
-Ployz Cloud copies the volume to `web-2` while your service keeps running, then stops it on
-`web-1` for a final sync and starts it on `web-2`. The service is down only for that last step.
-The command prints the run's id. Add `--wait` to wait for it to finish.
+A volume has no move command of its own. It moves with the service that mounts it, and the
+deploy pulls the last changes onto the new server.
 
 ## What a move needs
 
-Before anything stops, Ployz Cloud asks `web-2` whether it would start your service, and asks again
-just before the switch. The move is refused, and your service keeps running on `web-1`, when:
+Before anything stops, the deploy asks `web-2` whether it would start your service. The move is refused, and your service keeps running on `web-1`, when:
 
 - **No approved version runs there.** `web-2` starts the service only from a version an approved
   device signed, or that a
@@ -85,12 +74,7 @@ and never refreshes.
 
 A new mirror deletes old copies on other servers first, and Details says so.
 
-`ployz volume move`, `release`, `restore`, `mirror`, `mirror rm` and `sync --full` each start a run
-in Ployz Cloud and print its id. Add `--wait` to wait for it to finish. A volume takes one run at a
-time, and none while a deploy runs in its environment. `ployz volume runs data` lists what ran on
-the volume and how it ended. `ployz volume release data` stops a mirror that's still running.
-
-If a run stops partway or a command is refused, see
+If a move stops partway or is refused, see
 [Troubleshooting volumes](../troubleshooting/volumes.md).
 
 ## Good to know

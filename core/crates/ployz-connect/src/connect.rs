@@ -14,12 +14,12 @@ pub use crate::transport::*;
 
 /// A failure, and whether no Machine sent it: the dial failed, or the call went out and
 /// no status came back. A Machine's own refusal is `unanswered: false`, and so is a call
-/// the entry Machine says it could not dial its target for, since no Machine got it.
+/// whose dial failed before it went out, since no Machine got it.
 #[derive(Debug)]
 pub struct CallError {
     pub error: RpcError,
     pub unanswered: bool,
-    /// The entry Machine says it could not dial the call's target.
+    /// This client's dial failed before the call went out.
     pub target_unreached: bool,
 }
 

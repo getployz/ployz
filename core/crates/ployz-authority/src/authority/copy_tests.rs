@@ -42,7 +42,6 @@ fn seed() -> SeedVolumeRequest {
         name: volume("app_vol-data"),
         into: volume("app_vol-data2"),
         guid: SnapshotGuid::new(42),
-        r#gen: None,
     }
 }
 
@@ -67,6 +66,8 @@ fn step(signer: &Signer) -> CopyStep {
             made_at: at(ISSUED),
             nonce: BirthNonce::from_bytes([3; 16]),
             adopts: None,
+            first_on: Some(here()),
+            restored: true,
         },
         backup: None,
     }
@@ -198,4 +199,58 @@ fn a_copy_is_refused_for_another_machine_namespace_or_seed() {
         check(|_| {}, other_into),
         Err(refused(MismatchField::CopyDestination))
     );
+}
+
+#[test]
+fn a_copy_lands_only_a_birth_restored_onto_its_own_machine() {
+    let trusted = trusted();
+    let other = MachineId::parse("b".repeat(32)).unwrap();
+    for (first_on, restored, why) in [
+        (None, false, "a birth that names no first Server"),
+        (
+            Some(here()),
+            false,
+            "a fresh birth, which could begin empty",
+        ),
+        (Some(other), true, "a birth restored onto another Server"),
+    ] {
+        let mut body = step(&device());
+        body.birth.first_on = first_on;
+        body.birth.restored = restored;
+        let signed = bundled(&body, &device());
+        let refusal = Err(refused(MismatchField::CopyDestination));
+        assert_eq!(
+            verify(&signed, &seed(), &facts(&trusted, ISSUED)).map(|_| ()),
+            refusal,
+            "a Server lands {why}"
+        );
+        assert_eq!(
+            open_listed(&signed).map(|_| ()),
+            refusal,
+            "the Store records {why}"
+        );
+        let terms = CopyTerms {
+            cluster: body.cluster,
+            namespace: body.namespace.clone(),
+            machine: body.machine,
+            source: body.source.clone(),
+            source_birth: None,
+            point: body.point,
+            taken_at: body.taken_at,
+            into: body.into.clone(),
+            birth: body.birth.clone(),
+            backup: None,
+            origin: None,
+            operation: body.proposal.operation,
+            issued_at: at(ISSUED),
+            expires_at: at(ISSUED + WINDOW),
+        };
+        assert!(
+            CopyStep::drafted(&terms, body.signer).is_err(),
+            "a client drafts {why}"
+        );
+    }
+    let signed = bundled(&step(&device()), &device());
+    assert!(verify(&signed, &seed(), &facts(&trusted, ISSUED)).is_ok());
+    assert!(open_listed(&signed).is_ok());
 }

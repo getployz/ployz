@@ -83,7 +83,7 @@ async fn data_loss_if_machine_removed_lists_only_volumes_no_other_server_holds()
         },
     )]);
     let session = UnixSession::start().await;
-    let _spawned = session.spawn_machine(description.machine_id, service).await;
+    let _spawned = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),
@@ -130,7 +130,7 @@ async fn failed_volume_listing_is_not_empty_data_loss() {
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![failed];
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),
@@ -155,7 +155,7 @@ async fn omitted_volume_listing_is_not_empty_data_loss() {
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![down];
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),
@@ -176,7 +176,7 @@ async fn omitted_volume_listing_is_not_empty_data_loss() {
 async fn node_data_loss_reads_a_machine_with_volumes_and_one_with_none() {
     let (description, loaded, empty, service) = two_machine_cluster();
     let session = UnixSession::start().await;
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     session
         .assert_sdk_script(
             "node_data_loss.js",
@@ -199,7 +199,7 @@ async fn session_with_two_machines() -> (
 ) {
     let (description, loaded, empty, service) = two_machine_cluster();
     let session = UnixSession::start().await;
-    let spawned = session.spawn_machine(description.machine_id, service).await;
+    let spawned = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),

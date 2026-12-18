@@ -1,6 +1,7 @@
-import type { SessionSigned, Signed } from "@ployz/sdk";
+import type { ReceiptProof, SessionSigned, Signed } from "@ployz/sdk";
 import { Schema } from "effect";
 import { hex } from "#/lib/bytes";
+import { isReceipt } from "#/lib/signed-schema";
 import { type IdentityCard, type OnlyPasskey, passkeyAnswer, passkeyDeclined, passkeyPrompt, type Purpose, signingInput, statementChallenge } from "./passkey-statement";
 
 export type SessionOwner = { readonly user: string; readonly organization: string };
@@ -28,7 +29,8 @@ export type SessionStore = {
   readonly delete: (id: string) => Promise<void>;
   readonly clear: () => Promise<void>;
   readonly cloudNow: () => Promise<number>;
-  readonly witness: (organization: string, signed: SessionSigned) => Promise<boolean>;
+  /** A Server's receipt that it saw `signed` while its session was live, or null when none gave one. */
+  readonly witness: (organization: string, signed: SessionSigned) => Promise<ReceiptProof | null>;
 };
 
 const idOf = ({ user, organization, cluster }: SessionPlace) => `${user} ${organization} ${cluster}`;
@@ -62,10 +64,12 @@ async function inSessions<T>(mode: IDBTransactionMode, call: (sessions: IDBObjec
 
 const indexedSessions: SessionStore = {
   cloudNow: async () => (await import("./passkeys.functions")).cloudNowServerFn(),
-  witness: async (organizationSlug, signed) =>
-    (await (await import("./passkeys.functions")).witnessBrowserSessionServerFn({
+  witness: async (organizationSlug, signed) => {
+    const witnessed = await (await import("./passkeys.functions")).witnessBrowserSessionServerFn({
       data: { organizationSlug, signed: { kind: signed.kind, statement: JSON.stringify(signed.statement) } },
-    })).witnessed,
+    });
+    return witnessed.witnessed ? witnessed.receipt : null;
+  },
   // SAFETY: only `put` writes this store, and only `HeldSession`s.
   get: (id) => inSessions("readonly", (sessions) => sessions.get(id)) as Promise<HeldSession | undefined>,
   // SAFETY: as `get`.
@@ -241,18 +245,20 @@ const sessionOver = (message: string) => SESSION_OVER.some((words) => message.to
 const OUTSIDE_SESSION = "a session may not approve";
 
 async function inSessionWitnessed<A>(ask: Ask<A>, session: HeldSession): Promise<{ readonly answer: A } | null> {
-  const signed: Signed[] = [];
+  const { signers } = ask;
+  const kind = signers === undefined || signers === "passkey" ? null : signers.witnessed;
+  let unwitnessed = false;
   const answer = await ask.answer("session", async (body) => {
     const statement = await inSession(session, body, ask.purpose);
-    signed.push(statement);
-    return statement;
+    if (kind === null) return statement;
+    const receipt = await store.witness(session.organization, { kind, statement }).catch(() => null);
+    if (!isReceipt(receipt)) {
+      unwitnessed = true;
+      return statement;
+    }
+    return { ...statement, witness: receipt };
   });
-  const { signers } = ask;
-  if (signers === undefined || signers === "passkey") return { answer };
-  for (const statement of signed) {
-    if (!await store.witness(session.organization, { kind: signers.witnessed, statement }).catch(() => false)) return null;
-  }
-  return { answer };
+  return unwitnessed ? null : { answer };
 }
 
 export async function approve<A>(ask: Ask<A>): Promise<Approval<A>> {

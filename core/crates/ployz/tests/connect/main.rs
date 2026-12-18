@@ -128,14 +128,13 @@ async fn cli_exec_requires_exit_status_or_detached_start_confirmation() {
                     health: HealthObservation::Healthy,
                 },
             ));
-        let (address, server) = serve_discovery(service).await;
+        let fleet = serve_fleet(service).await;
         let config = tempfile::NamedTempFile::new().unwrap();
+        fleet.write_config(config.path());
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"));
         command.arg("--why=test");
         command.kill_on_drop(true);
         command.args([
-            "--connect",
-            &format!("tcp://{address}"),
             "--ployz-config",
             config.path().to_str().unwrap(),
             "exec",
@@ -149,7 +148,7 @@ async fn cli_exec_requires_exit_status_or_detached_start_confirmation() {
             .await
             .unwrap()
             .unwrap();
-        server.abort();
+        drop(fleet);
         assert_eq!(
             result.status.code(),
             Some(exit),
@@ -252,14 +251,13 @@ async fn cli_exec_says_when_its_container_stopped_under_it() {
             .lock()
             .unwrap()
             .push(web('a', running()));
-        let (address, server) = serve_discovery(service).await;
+        let fleet = serve_fleet(service).await;
         let config = tempfile::NamedTempFile::new().unwrap();
+        fleet.write_config(config.path());
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"));
         command.arg("--why=test");
         command.kill_on_drop(true);
         command.args([
-            "--connect",
-            &format!("tcp://{address}"),
             "--ployz-config",
             config.path().to_str().unwrap(),
             "exec",
@@ -271,7 +269,7 @@ async fn cli_exec_says_when_its_container_stopped_under_it() {
             .await
             .unwrap()
             .unwrap();
-        server.abort();
+        drop(fleet);
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert_eq!(result.status.code(), Some(exit), "{stderr}");
         assert_eq!(String::from_utf8_lossy(&result.stdout), "tick\n");
@@ -309,10 +307,11 @@ async fn cli_exec_retry_repeats_the_scope_flags_it_was_given() {
         .lock()
         .unwrap()
         .push(in_staging('a', 'a'));
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
     let store = tempfile::tempdir().unwrap();
     let ployz = async |args: &[&str]| {
         let home = tempfile::tempdir().unwrap();
+        fleet.write_config(&home.path().join("config.yaml"));
         tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
             .arg("--why=test")
             .current_dir(home.path())
@@ -326,8 +325,6 @@ async fn cli_exec_retry_repeats_the_scope_flags_it_was_given() {
             .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
             .env_remove("PLOYZ_PROJECT")
             .env_remove("PLOYZ_ENV")
-            .arg("--connect")
-            .arg(format!("tcp://{address}"))
             .args(args)
             .output()
             .await
@@ -363,14 +360,14 @@ async fn cli_exec_retry_repeats_the_scope_flags_it_was_given() {
         "true",
     ])
     .await;
-    server.abort();
+    drop(fleet);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains(&format!(
-            "retry: ployz --connect tcp://{address} --why '<REASON>' exec --no-tty --project shop \
+        stderr.contains(
+            "retry: ployz --why '<REASON>' exec --no-tty --project shop \
              --env staging web-1 -- '<COMMAND>'"
-        )),
+        ),
         "{stderr}"
     );
 }
@@ -526,24 +523,17 @@ async fn ordered_connections_stop_after_the_first_success() {
 
 #[tokio::test]
 async fn volume_listing_retains_successes_and_target_failures() {
-    let (address, server) = serve_discovery(DiscoveryService::new(ContractDescription {
+    let mut service = DiscoveryService::new(ContractDescription {
         attest: None,
         machine_id: MachineId::random(),
         protocol_major: PROTOCOL_MAJOR,
         daemon_version: "test".into(),
         capabilities: Default::default(),
         sealing: None,
-    }))
-    .await;
-    let client = connect_selected_with(
-        SelectedConnections {
-            source: ConnectionSource::Direct,
-            connections: vec![Connection::tcp(address)],
-        },
-        Arc::new(SystemConnector::default()),
-    )
-    .await
-    .unwrap();
+    });
+    service.machines = vec![machine('a', "one"), machine('b', "two")];
+    let fleet = serve_fleet(service).await;
+    let client = fleet.client().await;
 
     let result = client
         .list_volumes(&[machine('a', "one"), machine('b', "two")])
@@ -561,7 +551,7 @@ async fn volume_listing_retains_successes_and_target_failures() {
     };
     assert_eq!(failure.machine_id, machine_id('b'));
     assert_eq!(failure.error.code, RpcErrorCode::Unavailable);
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -628,7 +618,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
     down.membership = MembershipObservation::Down;
     down.machine.runtime.daemon_version = "0.4.0".into();
     service.machines.push(down);
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
     let json_cases: &[(&[&str], &str, &str)] = &[(
         &["ps", "--json"],
@@ -636,7 +626,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
         "alpine:3.23.3",
     )];
     for (args, pointer, expected) in json_cases {
-        let output = run_ployz(address, args).await;
+        let output = run_fleet(&fleet, args).await;
         assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
         let document: Value = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|error| panic!("{args:?}: {error}: {output:?}"));
@@ -665,7 +655,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
         ),
     )];
     for (args, expected) in human_cases {
-        let output = run_ployz(address, args).await;
+        let output = run_fleet(&fleet, args).await;
         assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
         assert_eq!(
             String::from_utf8(output.stdout).unwrap(),
@@ -680,12 +670,12 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
         assert!(!stderr.contains(&"b".repeat(32)), "{args:?}: {stderr}");
     }
 
-    let output = run_ployz(address, &["logs", "app/api", "--machine", "down"]).await;
+    let output = run_fleet(&fleet, &["logs", "app/api", "--machine", "down"]).await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("! down is down."), "{stderr}");
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -705,9 +695,9 @@ async fn a_refused_tail_names_the_capability_and_the_server() {
             },
         ));
     service.tail_failure = Some(Status::unimplemented(""));
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
-    let output = run_ployz(address, &["logs", "app/api", "--follow"]).await;
+    let output = run_fleet(&fleet, &["logs", "app/api", "--follow"]).await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
@@ -717,7 +707,7 @@ async fn a_refused_tail_names_the_capability_and_the_server() {
     assert!(!stderr.contains("daemon failed"), "{stderr}");
     assert!(!stderr.contains("cause:"), "{stderr}");
 
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -736,9 +726,9 @@ async fn a_refused_exec_names_the_capability_and_the_server() {
                 health: HealthObservation::Healthy,
             },
         ));
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
-    let output = run_ployz(address, &["exec", "-T", "app/web", "true"]).await;
+    let output = run_fleet(&fleet, &["exec", "-T", "app/web", "true"]).await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
@@ -746,7 +736,7 @@ async fn a_refused_exec_names_the_capability_and_the_server() {
         "{stderr}"
     );
 
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -766,16 +756,16 @@ async fn a_refused_tail_ends_the_json_stream_with_the_error() {
             },
         ));
     service.tail_failure = Some(Status::unimplemented(""));
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
-    let output = run_ployz(address, &["--json", "logs", "app/api", "--follow"]).await;
+    let output = run_fleet(&fleet, &["--json", "logs", "app/api", "--follow"]).await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         stdout.contains("Server one needs a newer Ployz. It cannot serve ployz.logs.tail.v1."),
         "{stdout}"
     );
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -845,6 +835,17 @@ async fn run_ployz(address: std::net::SocketAddr, args: &[&str]) -> std::process
         .unwrap()
 }
 
+/// [`run_ployz`] through `fleet`'s context, holding a connection to each of its Servers.
+async fn run_fleet(fleet: &Fleet, args: &[&str]) -> std::process::Output {
+    tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
+        .arg("--why=test")
+        .args(fleet.args())
+        .args(args)
+        .output()
+        .await
+        .unwrap()
+}
+
 fn listing_container(
     container_hex: char,
     service_hex: char,
@@ -886,34 +887,25 @@ fn listing_container(
 
 #[tokio::test]
 async fn volume_listing_omits_down_and_unknown_and_probes_suspect() {
-    let (address, server) = serve_discovery(DiscoveryService::new(ContractDescription {
+    let mut service = DiscoveryService::new(ContractDescription {
         attest: None,
         machine_id: MachineId::random(),
         protocol_major: PROTOCOL_MAJOR,
         daemon_version: "test".into(),
         capabilities: Default::default(),
         sealing: None,
-    }))
-    .await;
-    let client = connect_selected_with(
-        SelectedConnections {
-            source: ConnectionSource::Direct,
-            connections: vec![Connection::tcp(address)],
-        },
-        Arc::new(SystemConnector::default()),
-    )
-    .await
-    .unwrap();
-
+    });
     let mut down = machine('e', "down");
     down.membership = MembershipObservation::Down;
     let mut unknown = machine('c', "unknown");
     unknown.membership = MembershipObservation::Unknown;
     let mut suspect = machine('b', "suspect");
     suspect.membership = MembershipObservation::Suspect;
-    let result = client
-        .list_volumes(&[machine('a', "one"), down, unknown, suspect])
-        .await;
+    let listed = [machine('a', "one"), down, unknown, suspect];
+    service.machines = listed.to_vec();
+    let fleet = serve_fleet(service).await;
+    let client = fleet.client().await;
+    let result = client.list_volumes(&listed).await;
 
     assert_eq!(
         result
@@ -932,7 +924,7 @@ async fn volume_listing_omits_down_and_unknown_and_probes_suspect() {
         vec![machine_id('b')]
     );
     assert_eq!(result.omissions, vec![machine_id('e'), machine_id('c')]);
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -974,7 +966,7 @@ async fn observing_containers_past_tonic_s_default_4_mib_succeeds() {
         })
         .unwrap();
     service.listed_containers.lock().unwrap().push(container);
-    let (mut client, server, _) = connected_client(service).await;
+    let (mut client, servers) = connected_fleet(service).await;
 
     let result = client
         .live_services(ployz_core::EnvironmentValues::Redacted)
@@ -984,7 +976,7 @@ async fn observing_containers_past_tonic_s_default_4_mib_succeeds() {
 
     assert_eq!(result.failures, []);
     assert_eq!(result.successes.len(), 1);
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1011,7 +1003,7 @@ async fn fanout_reads_retry_failed_legs_without_rerunning_successes() {
             ]),
         ),
     ]);
-    let (mut client, server, _) = connected_client(service.clone()).await;
+    let (mut client, servers) = connected_fleet(service.clone()).await;
 
     let result = client
         .live_services(ployz_core::EnvironmentValues::Redacted)
@@ -1037,7 +1029,7 @@ async fn fanout_reads_retry_failed_legs_without_rerunning_successes() {
         BTreeMap::from([(machine_id('a'), 2), (machine_id('b'), 4)])
     );
 
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test]
@@ -1255,8 +1247,11 @@ async fn unary_call_gives_up_after_four_unavailable_attempts() {
 
 #[tokio::test]
 async fn stream_after_redial_uses_the_replaced_channel() {
-    let first = DiscoveryService::new(test_description());
-    let second = DiscoveryService::new(test_description());
+    // The logs come from the entry itself, so they follow it onto the replaced channel.
+    let mut first = DiscoveryService::new(test_description());
+    first.machines = vec![machine_named(&test_description().machine_id, "one")];
+    let mut second = DiscoveryService::new(test_description());
+    second.machines = first.machines.clone();
     let (address_a, server_a) = serve_discovery(first.clone()).await;
     let (address_b, server_b) = serve_discovery(second.clone()).await;
     let connects = Arc::new(AtomicUsize::new(0));

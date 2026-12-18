@@ -107,7 +107,7 @@ async fn node_preparation_delivers_images_and_retains_them_through_confirmation(
             leaving: false,
         });
         service.builds = Some(recorder.clone());
-        let _machine = session.spawn_machine(description.machine_id, service).await;
+        let _machine = session.spawn_fleet(description.machine_id, service).await;
         session
             .assert_sdk_script(
                 "node_prepare.js",

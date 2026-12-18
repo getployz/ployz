@@ -101,30 +101,21 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
     let live = machine('a');
     let silent = machine('b');
     let answering = live.machine.clone();
-    let (client, server) =
-        crate::connect::test_support::rpc_client(move |rpc: tonic::Request<OpaquePayload>| {
+    let client = test_support::fleet_client(
+        Connection::tcp("127.0.0.1:1".parse().unwrap()),
+        &[live.machine.id, silent.machine.id],
+        move |target: MachineId, rpc: tonic::Request<OpaquePayload>| {
             let answering = answering.clone();
             async move {
-                let target = rpc.metadata().get(ployz_core::ONE_TARGET_HEADER).cloned();
-                let body = rpc.into_inner().decode_request().unwrap().body;
-                if target.is_some_and(|target| target != answering.id.as_str()) {
+                if target != answering.id {
                     std::future::pending::<()>().await;
                 }
+                let body = rpc.into_inner().decode_request().unwrap().body;
                 #[expect(
                     clippy::wildcard_enum_match_arm,
                     reason = "fixture answers only the Deploy Snapshot reads"
                 )]
                 let response = match body {
-                    RpcRequestBody::DescribeContract(_) => {
-                        RpcResponse::from(ployz_core::ContractDescription {
-                            attest: None,
-                            machine_id: answering.id,
-                            protocol_major: ployz_core::PROTOCOL_MAJOR,
-                            daemon_version: "fixture".into(),
-                            capabilities: Default::default(),
-                            sealing: None,
-                        })
-                    }
                     RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
                         containers: Vec::new(),
                     }),
@@ -144,7 +135,6 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
                             public_key: answering.public_key,
                             advertised_endpoints: Vec::new(),
                             machine: Some(answering),
-                            store_version: Default::default(),
                             rtts: Vec::new(),
                             passkeys: Vec::new(),
                             management_clients: Vec::new(),
@@ -163,8 +153,9 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
                 };
                 Ok(tonic::Response::new(response.encode().unwrap()))
             }
-        })
-        .await;
+        },
+    )
+    .await;
 
     let started = tokio::time::Instant::now();
     let snapshot = client
@@ -172,7 +163,6 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
         .await
         .unwrap();
     let elapsed = started.elapsed();
-    server.abort();
 
     assert!(
         elapsed >= TARGET_RPC_TIMEOUT && elapsed < 2 * TARGET_RPC_TIMEOUT,
@@ -339,6 +329,7 @@ fn machine(hex: char) -> MachineObservation {
                 .parse()
                 .unwrap(),
             public_key: WireGuardPublicKey([hex as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::<AdvertisedEndpoint>::new(),
             runtime: Default::default(),
@@ -496,7 +487,6 @@ impl Resealing {
                         public_key: answering.public_key,
                         advertised_endpoints: Vec::new(),
                         machine: Some(answering),
-                        store_version: Default::default(),
                         rtts: Vec::new(),
                         passkeys: Vec::new(),
                         management_clients: Vec::new(),
@@ -758,17 +748,16 @@ async fn a_copy_names_the_user_tag_only_on_an_entry_that_lacks_it() {
         let (seen, source_id, held) = (pulls.clone(), source.id, summary((&image_id, source_tag)));
         let dest_held = dest_holds.map(summary);
         let address = entry.management_address();
-        let (mut client, server) = test_support::rpc_client_over(
+        // The client enters `entry` over SSH and holds a route to the other Server.
+        let client = test_support::fleet_client(
             crate::context::Connection::ssh(
                 crate::context::SshDestination::parse("root@203.0.113.7").unwrap(),
             ),
-            move |rpc: tonic::Request<OpaquePayload>| {
+            &[entry.id, other.id],
+            move |target: MachineId, rpc: tonic::Request<OpaquePayload>| {
                 let (seen, held, dest_held) = (seen.clone(), held.clone(), dest_held.clone());
                 async move {
-                    let on_source = rpc
-                        .metadata()
-                        .get(ployz_core::ONE_TARGET_HEADER)
-                        .is_some_and(|target| target == source_id.as_str());
+                    let on_source = target == source_id;
                     #[expect(
                         clippy::wildcard_enum_match_arm,
                         reason = "fixture answers only an image copy"
@@ -804,7 +793,6 @@ async fn a_copy_names_the_user_tag_only_on_an_entry_that_lacks_it() {
             },
         )
         .await;
-        client.enter_at(entry.id);
 
         let naming = client.image_naming(&dest.id);
         crate::image::copy_running_image(
@@ -829,14 +817,13 @@ async fn a_copy_names_the_user_tag_only_on_an_entry_that_lacks_it() {
             })
             .collect::<Vec<_>>();
         assert_eq!(published, names, "{} to {}", source.name, dest.name);
-        server.abort();
     }
 }
 
 /// A tag a peer holds reaches a Server other than the entry only through that Server's
-/// own pull, the one its creation makes: a call forwarded there arrives as an Operator's,
-/// and an Operator writes no name a Full creation runs. The entry, reached over SSH,
-/// still takes the peer's copy and pulls by name.
+/// own pull, the one its creation makes: a call over a route that doesn't answer for its
+/// Server writes no name a Full creation runs. The entry, reached over SSH, still takes
+/// the peer's copy and pulls by name.
 #[tokio::test]
 async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
     use ployz_core::{
@@ -854,20 +841,17 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
     let (holder_id, address) = (holder.machine.id, holder.machine.management_address());
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = sent.clone();
-    let (mut client, server) = test_support::rpc_client_over(
+    // The client enters `entry` over SSH and holds a route to each other Server.
+    let client = test_support::fleet_client(
         crate::context::Connection::ssh(
             crate::context::SshDestination::parse("root@203.0.113.7").unwrap(),
         ),
-        move |rpc: tonic::Request<OpaquePayload>| {
+        &[entry.machine.id, other.machine.id, holder_id],
+        move |target: MachineId, rpc: tonic::Request<OpaquePayload>| {
             let (seen, machines) = (seen.clone(), machines.clone());
             async move {
-                let target = rpc
-                    .metadata()
-                    .get(ployz_core::ONE_TARGET_HEADER)
-                    .and_then(|target| target.to_str().ok())
-                    .map(str::to_owned);
                 let body = rpc.into_inner().decode_request().unwrap().body;
-                seen.lock().unwrap().push((target.clone(), body.command()));
+                seen.lock().unwrap().push((target, body.command()));
                 #[expect(
                     clippy::wildcard_enum_match_arm,
                     reason = "fixture answers only an image delivery"
@@ -879,7 +863,7 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
                     }),
                     RpcRequestBody::ListImages(_) => RpcResponse::from(MachineImages {
                         containerd_store: true,
-                        images: (target.as_deref() == Some(holder_id.as_str()))
+                        images: (target == holder_id)
                             .then(|| ImageSummary {
                                 id: format!("sha256:{}", "7".repeat(64)),
                                 repo_tags: vec!["nginx:1.27".into()],
@@ -912,7 +896,6 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
         },
     )
     .await;
-    client.enter_at(entry.machine.id);
 
     for (dest, expected) in [
         (&entry, &["pull_image_from_machine", "pull_image"][..]),
@@ -934,12 +917,14 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
             .unwrap()
             .iter()
             .filter(|(target, command)| {
-                target.as_deref() == Some(dest.machine.id.as_str())
-                    && !matches!(*command, "list_images" | "await_peer_pull_sent")
+                *target == dest.machine.id
+                    && !matches!(
+                        *command,
+                        "list_machines" | "list_images" | "await_peer_pull_sent"
+                    )
             })
             .map(|(_, command)| *command)
             .collect::<Vec<_>>();
         assert_eq!(to_dest, expected, "{}", dest.machine.name);
     }
-    server.abort();
 }

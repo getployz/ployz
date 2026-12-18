@@ -29,6 +29,7 @@ fn founder() -> Machine {
         name: MachineName::parse("founder").unwrap(),
         subnet: "10.210.0.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([2; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),
@@ -49,7 +50,6 @@ fn departing() -> ployz_core::MachineDetails {
         public_key: machine.public_key,
         advertised_endpoints: Vec::new(),
         machine: Some(machine),
-        store_version: Default::default(),
         rtts: Vec::new(),
         passkeys: Vec::new(),
         management_clients: Vec::new(),
@@ -330,7 +330,6 @@ async fn restarting_cluster_store(
                     machine: Some(machine.clone()),
                     public_key: machine.public_key,
                     advertised_endpoints: Vec::new(),
-                    store_version: Default::default(),
                     rtts: Vec::new(),
                     passkeys: Vec::new(),
                     management_clients: Vec::new(),
@@ -423,7 +422,6 @@ fn join_readiness_stderr(test: &str, joining_first: bool) -> Option<String> {
                             machine: Some(machine.clone()),
                             public_key: machine.public_key,
                             advertised_endpoints: Vec::new(),
-                            store_version: Default::default(),
                             rtts: Vec::new(),
                             passkeys: Vec::new(),
                             management_clients: Vec::new(),
@@ -482,8 +480,7 @@ fn join_readiness_stderr(test: &str, joining_first: bool) -> Option<String> {
     Some(stderr)
 }
 
-/// The daemon restarts after it enrolls, so the readiness wait after a healthy join must
-/// not read as a failure or send the user to their firewall (#3371).
+/// The restart into private replication is part of a healthy join (#3371).
 #[test]
 fn readiness_after_a_join_waits_for_the_restart_without_blaming_the_network() {
     let Some(stderr) = join_readiness_stderr(

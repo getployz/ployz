@@ -22,6 +22,7 @@ fn server(hex: char) -> MachineObservation {
                 .parse()
                 .unwrap(),
             public_key: WireGuardPublicKey([hex as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),
@@ -295,7 +296,7 @@ fn what_a_move_would_lose_refuses_it() {
     .unwrap();
     assert_eq!(
         refusal(&cluster(vec![copy('a', '1', 1, &volume)]), "s2", None),
-        "app/web mounts a volume, so its copy stays with it; move the volume instead with ployz volume move"
+        "app/web mounts a volume, so its copy stays with it; mirror the volume onto that server with ployz volume mirror, then move the service there and deploy"
     );
 
     let mut shared = cluster(vec![copy('a', '1', 1, &volume)]);

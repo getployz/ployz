@@ -13,12 +13,12 @@ use ployz_core::{
     LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
     PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
     PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
-    PullImageRequest, PushRouteHintRequest, PushRouteHintResponse, PushTargetSet,
-    ReadClusterNameRequest, ReadLiveRoutesRequest, ReadRoutedAddressesRequest,
-    ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RpcError,
-    RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
-    SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest, TailLogsRequest,
-    VolumeInventory, VolumeObservationFailure, VolumeRemoved,
+    PullImageRequest, PushTargetSet, ReadClusterNameRequest, ReadLiveRoutesRequest,
+    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses,
+    RoutedCopies, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
+    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
+    SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
+    VolumeRemoved,
 };
 use serde_json::{Value, json};
 
@@ -61,7 +61,7 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         MachineList => json!({ "enrollment": null, "machines": [] });
         ContractDescription => json!({
             "machine_id": MACHINE_ID,
-            "protocol_major": 1,
+            "protocol_major": 2,
             "daemon_version": "0.0.0",
             "capabilities": [],
         });
@@ -198,7 +198,6 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
                 "routes": { (MACHINE_ID): { (CONTAINER_ID): "in" }, (OTHER_MACHINE_ID): null },
             }],
             "complete": true,
-            "down": [],
         });
         ReadRoutedAddressesRequest => json!({});
         RoutedAddresses => json!({ "routes": null });
@@ -209,8 +208,6 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
             "routes": { "default/api": { (CONTAINER_ID): "possibly_in" } },
         });
         RoutedCopies => json!({ "machine": MACHINE_ID, "routes": null });
-        PushRouteHintRequest => json!({ "containers": [] });
-        PushRouteHintResponse => json!({});
         CreateVolumeRequest => json!({
             "name": "data",
             "driver": "local",
@@ -229,6 +226,19 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
             "error": { "code": "unavailable", "message": "inspect failed", "details": null },
         });
     }
+}
+
+#[test]
+fn a_live_routes_read_from_a_daemon_that_sends_down_still_reads() {
+    let read: LiveRoutesRead =
+        serde_json::from_value(json!({ "answers": [], "complete": true, "down": [] })).unwrap();
+    assert_eq!(
+        read,
+        LiveRoutesRead {
+            answers: Vec::new(),
+            complete: true,
+        }
+    );
 }
 
 #[test]
@@ -364,14 +374,8 @@ fn the_error_model_keeps_its_wire_text_and_retry_table() {
         "Server lc-3 needs a newer Ployz. It cannot serve ployz.x.v1."
     );
 
-    assert_eq!(ployz_core::TARGET_UNANSWERED_KEY, "ployz-target-unanswered");
-    assert_eq!(ployz_core::TARGET_UNREACHED_KEY, "ployz-target-unreached");
     assert_eq!(ployz_core::NO_SUCH_SERVER_REASON, "no_such_server");
     assert_eq!(ployz_core::DEPARTING_KEY, "departing");
-    assert_eq!(
-        ployz_core::LARGE_PACKETS_DROPPED_REASON,
-        "large_packets_dropped"
-    );
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -414,33 +418,6 @@ fn status_helpers_keep_their_details_wire() {
     assert_eq!(
         ployz_core::status_details(hinted.details()),
         Some(json!({ "next": ["ployz status"] }))
-    );
-
-    let unanswered = ployz_core::target_unanswered_status(&wrapped);
-    assert_eq!(unanswered.code(), tonic::Code::Unavailable);
-    assert_eq!(
-        unanswered
-            .metadata()
-            .get(ployz_core::TARGET_UNANSWERED_KEY)
-            .unwrap(),
-        "1"
-    );
-    let unreached = ployz_core::target_unreached_status(&wrapped);
-    assert_eq!(
-        unreached
-            .metadata()
-            .get(ployz_core::TARGET_UNREACHED_KEY)
-            .unwrap(),
-        "1"
-    );
-    let dropped = ployz_core::large_packets_dropped_status(unanswered, "mtu".into());
-    assert_eq!(
-        ployz_core::status_details(dropped.details()),
-        Some(json!({ "reason": "large_packets_dropped" }))
-    );
-    assert_eq!(
-        ployz_core::status_causes(dropped.details()),
-        Some(vec!["disk".to_owned(), "mtu".to_owned()])
     );
 }
 
