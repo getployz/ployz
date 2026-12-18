@@ -168,7 +168,7 @@ enum Change {
     NoGiveWay,
     ReplayRechecksWindow,
     NoResume,
-    KeyReadAfterConsume,
+    AdmitWithoutKey,
 }
 
 const ONE_ANSWER: &str = "an approval answers once until a fresh one releases it";
@@ -253,7 +253,7 @@ impl JoinConsumption {
                     state.draft = Draft::Unapproved;
                 }
             }
-            None if key == ClusterKey::Missing && !self.has(Change::KeyReadAfterConsume) => {}
+            None if key == ClusterKey::Missing && !self.has(Change::AdmitWithoutKey) => {}
             // `require_unused`: X's own id is already in the record.
             None if confirmed => {}
             None => match state.draft {
@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn the_key_is_read_before_the_join_is_consumed() {
-        breaks(changed(Change::KeyReadAfterConsume), SEALED);
+    fn a_join_is_admitted_only_with_the_cluster_key() {
+        breaks(changed(Change::AdmitWithoutKey), SEALED);
     }
 }

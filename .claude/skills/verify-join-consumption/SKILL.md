@@ -67,7 +67,7 @@ Each mutation breaks its property:
 - `the_answer_is_recorded_before_it_goes_out`: the reply goes out before the record.
 - `a_refusal_keeps_the_floor`: a refused check doesn't keep the floor.
 - `restrictions_follow_settlement_and_publication`: the restrictions go out before `publish_member`.
-- `the_key_is_read_before_the_join_is_consumed`: Register with no key admits anyway and records an answer with no capsule, as before 19fd6f4517.
+- `a_join_is_admitted_only_with_the_cluster_key`: Register with no key admits anyway and records an answer with no capsule, as before 19fd6f4517.
 
 ## Real bug or model error
 
