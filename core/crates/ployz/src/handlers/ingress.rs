@@ -460,7 +460,7 @@ mod tests {
         let long = vec![b'a'; TOKEN_LIMIT + 1];
         let oversized = read_token(long.as_slice()).unwrap_err().report();
         assert!(
-            oversized.message.contains("over 8192 bytes"),
+            oversized.message.contains("over 8 KiB"),
             "{}",
             oversized.message
         );

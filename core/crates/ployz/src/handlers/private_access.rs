@@ -273,7 +273,7 @@ mod tests {
         let long = vec![b'a'; KEY_LIMIT + 1];
         let oversized = read_key(long.as_slice()).unwrap_err().report();
         assert!(
-            oversized.message.contains("over 4096 bytes"),
+            oversized.message.contains("over 4 KiB"),
             "{}",
             oversized.message
         );

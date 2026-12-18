@@ -1349,7 +1349,7 @@ mod tests {
             RpcErrorCode::InvalidArgument,
             "{error}"
         );
-        assert!(error.to_string().contains("more than 256 bytes"), "{error}");
+        assert!(error.to_string().contains("more than 256 B"), "{error}");
         assert!(daemon.recoveries.lock().unwrap().is_empty());
     }
 
