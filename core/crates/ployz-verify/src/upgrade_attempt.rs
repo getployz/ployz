@@ -470,8 +470,8 @@ struct State {
     /// The first terminal outcome the receipt held.
     first_terminal: Option<Outcome>,
     /// A new request went on past `request_locked`'s checks and wrote its own attempt's
-    /// Accepted receipt and marker. The model follows this attempt's processes only.
-    next_accepted: bool,
+    /// Accepted receipt and marker.
+    next_attempt_marked: bool,
     /// `record_services_down` wrote this attempt's Failed{Readiness} over the next
     /// attempt's Accepted receipt.
     overwrote_next: bool,
@@ -779,7 +779,9 @@ const COVERAGE: &[Coverage] = &[
         name: "record_services_down leaves the next attempt's receipt",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::RecordFindsAnother) && state.next_accepted,
+        reached: |_, state| {
+            took(state.took, Branch::RecordFindsAnother) && state.next_attempt_marked
+        },
     },
     Coverage {
         name: "request_locked refuses .upgrade-active with no receipt",
@@ -1246,7 +1248,7 @@ impl UpgradeAttempt {
                     (_, Some(outcome)) => !outcome.is_terminal(),
                 };
                 if reader.caller == Caller::NewRequest && !busy {
-                    state.next_accepted = true;
+                    state.next_attempt_marked = true;
                 }
                 state.took = Some(match (reader.caller, busy) {
                     (Caller::NewRequest, true) => Branch::NewRequestBusy,
@@ -1291,9 +1293,7 @@ impl UpgradeAttempt {
     fn readiness_step(&self, state: &mut State, at: Readiness) {
         match at {
             Readiness::Restart => {
-                // The next attempt's marker refuses this try_mutation, which the model
-                // records only for this attempt.
-                let answer = if state.next_accepted {
+                let answer = if state.next_attempt_marked {
                     Answer::Busy
                 } else {
                     let answer = self.admission(state, Asker::Daemon);
@@ -1310,7 +1310,7 @@ impl UpgradeAttempt {
             }
             Readiness::RecordRead => {
                 state.readiness =
-                    if state.receipt == Some(Outcome::Succeeded) && !state.next_accepted {
+                    if state.receipt == Some(Outcome::Succeeded) && !state.next_attempt_marked {
                         Some(Readiness::RecordWrite)
                     } else {
                         state.took = Some(Branch::RecordFindsAnother);
@@ -1318,7 +1318,7 @@ impl UpgradeAttempt {
                     };
             }
             Readiness::RecordWrite => {
-                state.overwrote_next = state.next_accepted;
+                state.overwrote_next = state.next_attempt_marked;
                 state.receipt = Some(Outcome::ServicesDown);
                 state.took = Some(Branch::RecordsServicesDown);
                 state.readiness = None;
@@ -1353,7 +1353,7 @@ impl Model for UpgradeAttempt {
             cleared: None,
             start_lost: false,
             first_terminal: None,
-            next_accepted: false,
+            next_attempt_marked: false,
             overwrote_next: false,
             took: None,
         };
@@ -1553,6 +1553,8 @@ const NO_MUTATION_UNDER_THE_LOCK: &str =
 const RECEIPT_FINAL: &str = "once the receipt is terminal, nothing changes it but a resend's readiness record, from Succeeded to Failed{Readiness}";
 const NEXT_RECEIPT_KEPT: &str =
     "a resend's readiness record never writes over the next attempt's receipt";
+/// The fix changes admission only, so the readiness record's finding stays.
+const FIX_LEAVES_BROKEN: &[&str] = &[NEXT_RECEIPT_KEPT];
 const INTERRUPTED_ONLY_STOPPED: &str =
     "reconcile_locked writes Interrupted only while the worker's unit is stopped";
 const DAEMON_START_SETTLES_FIRST: &str = "a daemon RPC answers Busy on the marker a killed daemon left only after daemon start's settle lost try_installation";
@@ -1593,7 +1595,7 @@ fn story(model: &UpgradeAttempt, path: &[(State, Option<Action>)]) -> String {
             state
                 .receipt
                 .map_or_else(|| "none".to_owned(), |outcome| format!("{outcome:?}")),
-            match (state.next_accepted, state.overwrote_next) {
+            match (state.next_attempt_marked, state.overwrote_next) {
                 (_, true) => " (written over the next attempt's Accepted)",
                 (true, false) => " (the next attempt's Accepted was written)",
                 (false, false) => "",
@@ -2058,10 +2060,10 @@ fn readiness_reads_as(
             "Resend: a Service did not start again; record_services_down reads this attempt's Succeeded, without the installation lock (`ployzd_core::installer::upgrade::record_services_down`)".to_owned()
         }
         Readiness::RecordWrite if after.overwrote_next => {
-            "Resend: record_services_down writes Failed{Readiness} over the next attempt's Accepted receipt, without the installation lock".to_owned()
+            "Resend: record_services_down writes Failed{Readiness} over the next attempt's Accepted receipt, without the installation lock (`ployzd_core::installer::upgrade::record_services_down`)".to_owned()
         }
         Readiness::RecordWrite => {
-            "Resend: record_services_down writes Failed{Readiness}, without the installation lock".to_owned()
+            "Resend: record_services_down writes Failed{Readiness}, without the installation lock (`ployzd_core::installer::upgrade::record_services_down`)".to_owned()
         }
     }
 }
@@ -2253,7 +2255,7 @@ mod tests {
         let path = breaks(as_is(), NEXT_RECEIPT_KEPT);
         let broken = last(&path);
         assert_eq!(broken.receipt, Some(Outcome::ServicesDown));
-        assert!(broken.next_accepted && broken.overwrote_next);
+        assert!(broken.next_attempt_marked && broken.overwrote_next);
         let read = path
             .iter()
             .position(|(state, _)| state.readiness == Some(Readiness::RecordWrite))
@@ -2261,7 +2263,7 @@ mod tests {
         assert!(
             path.iter()
                 .take(read + 1)
-                .all(|(state, _)| !state.next_accepted),
+                .all(|(state, _)| !state.next_attempt_marked),
             "the read came before the next attempt's Accepted"
         );
     }
@@ -2568,8 +2570,7 @@ mod tests {
         assert!(!took_action(&path, Action::Start(Caller::DaemonStart)));
     }
 
-    /// The fix holds, and every `sometimes` it reaches is reached. It reads admission only,
-    /// so the second finding's write stays.
+    /// The fix holds, and every `sometimes` it reaches is reached.
     #[test]
     fn the_fix_answers_from_the_receipt() {
         let model = proposed();
@@ -2578,8 +2579,8 @@ mod tests {
         for property in model.properties() {
             let found = checker.discovery(property.name).is_some();
             match property.expectation {
-                _ if property.name == NEXT_RECEIPT_KEPT => {
-                    assert!(found, "{} holds", property.name)
+                _ if FIX_LEAVES_BROKEN.contains(&property.name) => {
+                    assert!(found, "{} holds", property.name);
                 }
                 stateright::Expectation::Sometimes => assert!(found, "{} unreached", property.name),
                 stateright::Expectation::Always | stateright::Expectation::Eventually => {
