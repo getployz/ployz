@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Effect, Option, Schema } from "effect";
 import { TriangleAlertIcon } from "lucide-react";
@@ -8,13 +7,9 @@ import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "#/components/ui/empty";
 import { Skeleton } from "#/components/ui/skeleton";
 import { useServers } from "#/modules/machines/use-servers";
-import { channelReleasesQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
-import { clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { serverMetricsQueryOptions, serverServiceUsageQueryOptions } from "#/modules/metrics/metrics.queries";
 import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
-import { serverDrains } from "#/modules/machines/server-drain.queries";
-import { serverWebTraffic } from "#/modules/machines/server-web-traffic.queries";
 import { serverTrash } from "#/modules/trash/trash.queries";
 import { prefetchRemote, streamRemote } from "#/collections/route-data";
 import { NOW_RANGE } from "./-components/server-now";
@@ -22,11 +17,9 @@ import { RunningHere } from "./-components/running-here";
 import { ServerHostSection } from "./-components/server-host-section";
 import { ServerRecoveryNote } from "./-components/server-recovery-note";
 import { ServerResources } from "./-components/server-resources";
-import { ServerSettings } from "./-components/server-settings";
 import { ServerStatusLabel } from "./-components/server-status-label";
 import { ServerSwitcher } from "./-components/server-switcher";
 import { ServerTrashSection } from "./-components/server-trash-section";
-import { ServerUpgradeSection } from "./-components/server-upgrade-section";
 import { ServersStaleAlert, ServersUnreachable } from "./-components/servers-unreachable";
 
 export const Route = createFileRoute(
@@ -51,11 +44,6 @@ export const Route = createFileRoute(
     return prefetchRemote(
       context,
       runtimeSnapshotQueryOptions(params.organizationSlug),
-      clusterIngressQueryOptions(params.organizationSlug),
-      latestServerUpgradesQueryOptions(params.organizationSlug),
-      channelReleasesQueryOptions(params.organizationSlug),
-      serverDrains.options(params.organizationSlug),
-      serverWebTraffic.options(params.organizationSlug),
       organizationMembersQueryOptions(params.organizationSlug),
     );
   },
@@ -111,36 +99,12 @@ function RouteComponent() {
       {server.status === "offline" ? null : <ServerResources organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name, version: machine.daemonVersion }} />}
       <ServerHostSection posture={machine.hostPosture} acceptsBuilds={machine.acceptsBuilds} />
       <RunningHere organizationSlug={organizationSlug} server={server} servers={servers} stale={stale} />
-      <Suspense fallback={<SettingsSectionSkeleton rows={1} />}>
-        <ServerUpgradeSection machine={machine} status={server.status} organizationSlug={organizationSlug} />
-      </Suspense>
       {server.status === "offline" ? null : <ServerTrashSection organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name }} />}
-      <Suspense fallback={<ServerSettingsSkeleton />}>
-        <ServerSettings organizationSlug={organizationSlug} server={server} servers={servers} stale={stale} />
-      </Suspense>
     </DashboardPage>
   );
 }
 
-/** Sized placeholder for one settings section so cold client navigation never pops sections in from zero height. */
-function SettingsSectionSkeleton({ rows }: { rows: number }) {
-  return (
-    <div aria-hidden="true" className="flex flex-col gap-2">
-      <Skeleton className="h-4 w-24" />
-      {Array.from({ length: rows }, (_, row) => <Skeleton key={row} className="h-14 w-full rounded-lg" />)}
-    </div>
-  );
-}
-
-function ServerSettingsSkeleton() {
-  return (
-    <div aria-hidden="true" className="flex flex-col gap-6">
-      {[2, 1, 2, 1, 1].map((rows, section) => <SettingsSectionSkeleton key={section} rows={rows} />)}
-    </div>
-  );
-}
-
-/** The page's shape while the Runtime Watch connects: status, Resources, Running here, Services, Builds, Remove. */
+/** The page's shape while the Runtime Watch connects: status, Resources, Running here, Trash. */
 function ServerPageSkeleton() {
   return (
     <div role="status" aria-label="Server loading" className="flex flex-col gap-6">

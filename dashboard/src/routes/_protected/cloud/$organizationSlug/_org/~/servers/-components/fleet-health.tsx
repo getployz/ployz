@@ -1,5 +1,4 @@
 import type { ServerStatus } from "#/modules/machines/server-status";
-import type { ServerUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
 
 const PARTS = [
   { key: "online", label: "online", dot: "bg-success" },
@@ -7,24 +6,19 @@ const PARTS = [
   { key: "degraded", label: "degraded", dot: "bg-warning" },
   { key: "offline", label: "offline", dot: "bg-destructive" },
   { key: "unknown", label: "unknown", dot: "bg-muted-foreground" },
-  { key: "behind", label: "needs upgrade", dot: "bg-warning" },
 ] as const;
 
 type FleetServer = { readonly machine: { readonly id: string }; readonly status: ServerStatus };
 
-/** Servers per status, plus those behind their release line. Behind overlaps the status counts. */
-export function fleetHealth(servers: readonly FleetServer[], upgrades: ReadonlyMap<string, ServerUpgradeLine>) {
-  const counts = { online: 0, building: 0, degraded: 0, offline: 0, unknown: 0, behind: 0 };
-  for (const server of servers) {
-    counts[server.status] += 1;
-    const line = upgrades.get(server.machine.id);
-    if (line?.kind === "behind" || line?.kind === "when-back") counts.behind += 1;
-  }
+/** Servers per status. */
+export function fleetHealth(servers: readonly FleetServer[]) {
+  const counts = { online: 0, building: 0, degraded: 0, offline: 0, unknown: 0 };
+  for (const server of servers) counts[server.status] += 1;
   return counts;
 }
 
-export function FleetHealth({ servers, upgrades }: { servers: readonly FleetServer[]; upgrades: ReadonlyMap<string, ServerUpgradeLine> }) {
-  const counts = fleetHealth(servers, upgrades);
+export function FleetHealth({ servers }: { servers: readonly FleetServer[] }) {
+  const counts = fleetHealth(servers);
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <h2 className="text-sm font-semibold">
