@@ -47,6 +47,8 @@ const normalized = (code: string) => code.replace(/[\s-]/gu, "").toLowerCase();
 
 const failureKey = (organizationId: string) => `install-code-failure:${organizationId}`;
 
+const JUST_MINTED_SECONDS = 10;
+
 const live = () => and(isNull(machineInstallCode.revokedAt), gt(machineInstallCode.expiresAt, checkedNow()));
 
 const serverInFlight = () => sql<boolean>`exists (select 1 from ${machineEnrollmentToken}
@@ -68,7 +70,11 @@ export const resumableInstallCode = Effect.fn("InstallCode.resumable")(function*
       eq(machineInstallCode.ingressClosed, ingressClosed),
       isNotNull(machineInstallCode.encryptedCode),
       live(),
-      or(serverInFlight(), and(isNotNull(machineInstallCode.copiedAt), lt(machineInstallCode.claimed, machineInstallCode.servers))),
+      or(
+        serverInFlight(),
+        and(isNotNull(machineInstallCode.copiedAt), lt(machineInstallCode.claimed, machineInstallCode.servers)),
+        and(eq(machineInstallCode.claimed, 0), gt(machineInstallCode.createdAt, sql`now() - make_interval(secs => ${JUST_MINTED_SECONDS})`)),
+      ),
     ))
     .orderBy(desc(machineInstallCode.createdAt))
     .limit(1);
@@ -93,33 +99,18 @@ export const mintInstallCode = Effect.fn("InstallCode.mint")(function* (actor: A
     cloudOrigin: (yield* AppConfig).app.url.origin,
     ployzVersion: ployzVersion(),
   } as const;
-  const resumed = input.resume === true ? yield* resumableInstallCode(organization.id, actor.userId, ingressClosed) : null;
-  if (resumed !== null) {
-    return { ...shown, id: resumed.id, code: resumed.code, servers: resumed.servers, expiresAt: resumed.expiresAt.toISOString() } satisfies InstallCode & { readonly kind: "code" };
-  }
   const digits = randomDigits(TOKEN_DIGITS) + keyFingerprint(key.key);
-  const { drizzle } = yield* Database;
-  yield* drizzle.update(machineInstallCode)
-    .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
-    .where(and(
-      eq(machineInstallCode.organizationId, organization.id),
-      eq(machineInstallCode.createdByUserId, actor.userId),
-      eq(machineInstallCode.claimed, 0),
-      isNull(machineInstallCode.copiedAt),
-      live(),
-    ));
-  const [minted] = yield* drizzle.insert(machineInstallCode).values({
-    organizationId: organization.id,
-    createdByUserId: actor.userId,
-    codeHash: sha256Hex(digits),
-    encryptedCode: (yield* SecretEncryption).encrypt(grouped(digits)),
-    keyFingerprint: keyFingerprint(key.key),
-    lineKey: key.key,
-    servers: input.servers,
-    ingressClosed,
-    expiresAt: sql`now() + make_interval(secs => ${ENROLLMENT_TOKEN_TTL_MS / 1000})`,
-  }).returning({ id: machineInstallCode.id, expiresAt: machineInstallCode.expiresAt });
-  if (minted === undefined) return yield* Effect.die("Install code insert returned no row");
+  const database = yield* Database;
+  const issued = yield* database.transaction(Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    yield* drizzle.execute(sql`select pg_advisory_xact_lock(hashtext(${`install-code:${organization.id}:${actor.userId}`}))`);
+    const resumed = input.resume === true ? yield* resumableInstallCode(organization.id, actor.userId, ingressClosed) : null;
+    if (resumed !== null) return { kind: "resumed" as const, ...resumed };
+    return { kind: "minted" as const, ...yield* insertInstallCode(organization.id, actor.userId, digits, key.key, input.servers, ingressClosed) };
+  }));
+  if (issued.kind === "resumed") {
+    return { ...shown, id: issued.id, code: issued.code, servers: issued.servers, expiresAt: issued.expiresAt.toISOString() } satisfies InstallCode & { readonly kind: "code" };
+  }
   yield* (yield* PostHog).capture({
     userId: actor.userId,
     organizationId: organization.id,
@@ -128,11 +119,39 @@ export const mintInstallCode = Effect.fn("InstallCode.mint")(function* (actor: A
   });
   return {
     ...shown,
-    id: minted.id,
+    id: issued.id,
     code: grouped(digits),
     servers: input.servers,
-    expiresAt: minted.expiresAt.toISOString(),
+    expiresAt: issued.expiresAt.toISOString(),
   } satisfies InstallCode & { readonly kind: "code" };
+});
+
+const insertInstallCode = Effect.fn("InstallCode.insert")(function* (
+  organizationId: string, userId: string, digits: string, lineKey: string, servers: number, ingressClosed: boolean,
+) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.update(machineInstallCode)
+    .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(and(
+      eq(machineInstallCode.organizationId, organizationId),
+      eq(machineInstallCode.createdByUserId, userId),
+      eq(machineInstallCode.claimed, 0),
+      isNull(machineInstallCode.copiedAt),
+      live(),
+    ));
+  const [minted] = yield* drizzle.insert(machineInstallCode).values({
+    organizationId,
+    createdByUserId: userId,
+    codeHash: sha256Hex(digits),
+    encryptedCode: (yield* SecretEncryption).encrypt(grouped(digits)),
+    keyFingerprint: keyFingerprint(lineKey),
+    lineKey,
+    servers,
+    ingressClosed,
+    expiresAt: sql`now() + make_interval(secs => ${ENROLLMENT_TOKEN_TTL_MS / 1000})`,
+  }).returning({ id: machineInstallCode.id, expiresAt: machineInstallCode.expiresAt });
+  if (minted === undefined) return yield* Effect.die("Install code insert returned no row");
+  return minted;
 });
 
 /** The person copied the code, so a script may still run it: a later card keeps it. */

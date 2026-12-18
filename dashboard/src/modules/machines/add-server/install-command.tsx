@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckIcon, XIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
@@ -44,9 +44,13 @@ export function InstallCommand({ organizationSlug, cluster }: {
   const [showOptions, setShowOptions] = useState(false);
   const remint = useCallback((count: number, resume = false) => mutate({ servers: count, resume }, { onSuccess: setMinted }), [mutate]);
   const [resume, setResume] = useState(true);
+  const asked = useRef<string | null>(null);
 
   useEffect(() => {
-    if (allowed) remint(servers, resume);
+    const ask = `${servers}:${resume}`;
+    if (!allowed || asked.current === ask) return;
+    asked.current = ask;
+    remint(servers, resume);
   }, [allowed, remint, servers, resume]);
 
   const remintOnceSaved = (saving: Promise<void>) => saving.then(() => remint(servers));
@@ -279,15 +283,17 @@ function useStalled(awaitingServer: boolean, step: InstallStep | null) {
 
 const HEADLINE_MAX = 160;
 
-function headline(error: string) {
-  const first = error.trim().split("\n", 1)[0] ?? "";
+function headline({ error, blockers }: SetupFailure) {
+  if (blockers.length > 1) return `${blockers.length} things to fix before this server can join`;
+  const first = (blockers[0]?.message ?? error).trim().split("\n", 1)[0] ?? "";
   return first.length > HEADLINE_MAX ? `${first.slice(0, HEADLINE_MAX).trimEnd()}…` : first;
 }
 
 function FailedStep({ label, failure, replaceDocker }: { label: string; failure: SetupFailure; replaceDocker: string | null }) {
   const [expanded, setExpanded] = useState(false);
-  const shown = headline(failure.error);
-  const more = shown !== failure.error.trim();
+  const shown = headline(failure);
+  const full = (failure.blockers.length === 1 ? failure.blockers[0]?.message ?? "" : failure.error).trim();
+  const more = failure.blockers.length <= 1 && shown !== full;
   return (
     <li className="flex flex-col gap-1 py-1 text-sm">
       <span className="flex items-center gap-3">
@@ -300,10 +306,10 @@ function FailedStep({ label, failure, replaceDocker }: { label: string; failure:
         <p className="break-words">{shown}</p>
         {failure.blockers.length > 1 ? (
           <ul className="flex flex-col text-muted-foreground">
-            {failure.blockers.map((blocker) => <li key={blocker.code} className="break-words">{blocker.message}</li>)}
+            {failure.blockers.map((blocker, index) => <li key={index} className="break-words">{blocker.message}</li>)}
           </ul>
         ) : null}
-        {more && expanded ? <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{failure.error}</pre> : null}
+        {more && expanded ? <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{full}</pre> : null}
         <div className="flex flex-wrap items-center gap-x-2">
           <span className="text-muted-foreground">Run the command again on the server.</span>
           {more ? (

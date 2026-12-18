@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { tolerateForeignDom } from "#/lib/foreign-dom";
 import { asTestDouble } from "#/lib/test-double";
@@ -145,7 +146,7 @@ const failedAt = (failure: Partial<NonNullable<InstallCodeServer["failure"]>>) =
 it("turns the step that failed into the error and the way out, with the fix line when the server names it", async () => {
   minted();
   progress([failedAt({
-    error: "2 things to fix before this server can join\nDocker 26.1.5 is too old\nBuildx 0.13.1 is too old",
+    error: "Ployz can't install on this Server until 2 problems are fixed:\n1. Docker 26.1.5 is too old\n2. Buildx 0.13.1 is too old",
     blockers: [{ code: "docker_too_old", message: "Docker 26.1.5 is too old" }, { code: "buildx_too_old", message: "Buildx 0.13.1 is too old" }],
     fix: "replace_docker",
   })]);
@@ -156,12 +157,28 @@ it("turns the step that failed into the error and the way out, with the fix line
   const installing = screen.getByText("Installing Ployz").closest("li");
   expect(installing?.querySelector('[data-slot="spinner"]')).toBeNull();
   expect(installing?.textContent).toContain("2 things to fix before this server can join");
+  expect(installing?.textContent).not.toContain("until 2 problems are fixed");
   expect(installing?.textContent).toContain("Run the command again on the server.");
   expect(screen.getByText("Buildx 0.13.1 is too old")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  expect(installing?.querySelector("pre")?.textContent).toBe("2 things to fix before this server can join\nDocker 26.1.5 is too old\nBuildx 0.13.1 is too old");
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Copy command to replace Docker" }));
   await waitFor(() => expect(copy).toHaveBeenCalledWith(`${LINE} --replace-docker`));
+});
+
+it("expands a long error from a server that names no blockers", async () => {
+  minted();
+  progress([failedAt({ error: "Could not download bootstrap release checksums.\ncause: operation timed out" })]);
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+  expect(screen.getByText("Installing Ployz").closest("li")?.querySelector("pre")?.textContent).toBe("Could not download bootstrap release checksums.\ncause: operation timed out");
+});
+
+it("makes one code per open when React runs effects twice", async () => {
+  const create = minted();
+  progress();
+  render(<StrictMode><QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider></StrictMode>);
+  await screen.findByText(LINE, { exact: false });
+  expect(create).toHaveBeenCalledTimes(1);
 });
 
 it("offers no fix line for a failure without one, and no expand for a short one", async () => {

@@ -84,8 +84,17 @@ it("stops taking codes for an Organization after 20 wrong guesses at its fingerp
 
 const resumable = (userId = owner, ingressClosed = false) => harness.runEffect(resumableInstallCode(ACME, userId, ingressClosed));
 
-it("reopens on the code a server is still running, and leaves it once that server joins", async () => {
+const minuteAgo = () => ({ createdAt: new Date(Date.now() - 60_000) });
+
+it("reopens on a code made seconds ago, so a card that asks twice gets one code", async () => {
   const [issued] = await issue(1);
+  expect(await resumable()).toMatchObject({ id: issued?.id, code: CODE });
+  await harness.db.update(machineInstallCode).set(minuteAgo());
+  expect(await resumable()).toBeNull();
+});
+
+it("reopens on the code a server is still running, and leaves it once that server joins", async () => {
+  const [issued] = await issue(1, false, minuteAgo());
   expect(await resumable()).toBeNull();
   await trade(CODE);
   expect(await resumable()).toMatchObject({ id: issued?.id, code: CODE, servers: 1 });
@@ -97,7 +106,7 @@ it("reopens on the code a server is still running, and leaves it once that serve
 });
 
 it("reopens on a copied code that still has room, and never on a revoked one", async () => {
-  await issue(2, false, { copiedAt: new Date() });
+  await issue(2, false, { copiedAt: new Date(), ...minuteAgo() });
   expect(await resumable()).toMatchObject({ code: CODE, servers: 2 });
   await harness.db.update(machineInstallCode).set({ revokedAt: new Date() });
   expect(await resumable()).toBeNull();
