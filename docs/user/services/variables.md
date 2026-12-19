@@ -104,9 +104,8 @@ service still gets the real value when it deploys.
   for the key. It seals only to your cluster's key as
   [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key), so run
   `ployz device pin` before you seal with the CLI.
-- Your sealed values open only on your servers. Keep your organization's
-  [recovery code](../servers/recovery-code.md): if you lose every server, it's the only way to
-  open them again.
+- Your sealed values open only on your servers. Each computer running `ployz` and each trusted
+  passkey can keep a [copy of the key](../servers/recovery-code.md) to open them again.
 - To seal a plain variable, choose **Seal** from its menu. You can't unseal it. Saving the
   sealed value removes its earlier values from History too, so older versions show **Sealed**.
   A retried deployment of an older version gets the sealed value, not the one it had.

@@ -145,18 +145,19 @@ When your passkey can't act from the browser you're in, the dashboard says why a
 
 Sealed variables, `ployz private-access on` and `ployz ingress use tunnel` seal the secret on your
 computer, to your cluster's key. Before the CLI seals through Ployz Cloud, it checks that key
-against one it read from a server itself. When you start a cluster with
-`ployz server add root@203.0.113.10`, the CLI keeps that server's key for you. Otherwise, pin it
+against one it read from a server itself. A cluster you start with
+`ployz server add root@203.0.113.10` pins its key unless another is pinned. Otherwise, pin it
 once per organization:
 
 ```sh
 ployz device pin --connect ssh://root@203.0.113.10
 ```
 
-`pin` reads the key over SSH or on the server, never through Ployz Cloud. Until you pin it, the CLI
-refuses to seal through Ployz Cloud and names `ployz device pin`. If Ployz Cloud later sends a
-different key, the CLI refuses too, and the secret never leaves your computer. When your cluster's
-key changes, for example after you [start fresh](recovery-code.md#start-fresh), run `pin` again.
+`pin` reads the key over SSH or on the server, never through Ployz Cloud, and keeps a
+[copy](recovery-code.md#keep-a-copy-on-your-computer). Until then, the CLI won't seal through
+Ployz Cloud. If Ployz Cloud later sends another key, the CLI refuses, and the secret never leaves
+your computer. If your cluster's key changes, as after you
+[start fresh](recovery-code.md#start-fresh), run `pin` again.
 
 ## Add a CI or agent key
 

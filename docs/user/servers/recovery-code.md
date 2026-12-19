@@ -19,7 +19,7 @@ a passkey, or pin the key on a computer once with `ployz device pin --connect ss
 A computer whose device your servers trust keeps a copy in
 `~/.config/ployz/sealing-key-copies.json`, beside its device key, the first time it reaches a
 server over SSH or the server's socket. One that reaches its servers only through Ployz Cloud
-makes it when it [pins the key](manage-servers.md#pin-your-clusters-key). Signed in, it also gives
+makes it when it [pins the key](devices-and-keys.md#pin-your-clusters-key). Signed in, it also gives
 the copy to Ployz Cloud. A CI or agent key never gets one.
 
 When you forget every server and add one again with `ployz server add ssh://root@HOST` from that
