@@ -15,7 +15,7 @@ ployz uptime [OPTIONS] [SERVICE]
 | --- | --- |
 | `<SERVICE>` | The Service's name, e.g. web. Fails if it has no public address, since nothing checks it. Leave it out to list every checked Service in the Environment. |
 | `--check <true\|false>` | true to check the Service's public address now from every region and answer that round instead. Needs service. One of `true`, `false`. |
-| `--env <ENVIRONMENT>` | The Service's Environment, by name, e.g. staging. Defaults to the Project's Default Environment. |
+| `--env <ENVIRONMENT>` | The Service's Environment, by name, e.g. staging. Leave it out when the Project has only one. |
 | `--from <FROM>` | Start of the range: how far back from now, e.g. 15m, 6h or 7d, or a UTC instant, e.g. 2026-10-11T14:00:00.000Z (default 1h). |
 | `--project <PROJECT>` | The Service's Project, by name, e.g. shop. Leave it out when the Organization has only one Project. |
 | `--to <TO>` | End of the range: now, or an offset or UTC instant like from (default now). |

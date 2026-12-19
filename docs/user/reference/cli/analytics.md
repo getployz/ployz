@@ -22,7 +22,7 @@ ployz analytics show [OPTIONS] [MODE]
 | Argument | What it does |
 | --- | --- |
 | `<MODE>` | web, api, errors or goals to read (default web); on, goal_add or goal_rm to change. One of `web`, `api`, `errors`, `goals`, `on`, `goal_add`, `goal_rm`. |
-| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Defaults to the Project's Default Environment. |
+| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Leave it out when the Project has only one. |
 | `--goal <GOAL>` | For goal_rm: the goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done. |
 | `--name <NAME>` | What the goal is called, e.g. Signed up. |
 | `--path <PATH>` | The path it counts, e.g. /signup/done or /docs/\*. |
@@ -52,7 +52,7 @@ ployz analytics on [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Defaults to the Project's Default Environment. |
+| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Leave it out when the Project has only one. |
 | `--project <PROJECT>` | The Project, by name, e.g. shop. Leave it out when the Organization has only one Project. |
 | `--timezone <TIMEZONE>` | The time zone its days are counted in, e.g. Europe/Berlin (default UTC). Ignored once analytics has been on. |
 
@@ -84,7 +84,7 @@ ployz analytics goal add [OPTIONS] <NAME> <PATH>
 | --- | --- |
 | `<NAME>` | What the goal is called, e.g. Signed up. |
 | `<PATH>` | The path it counts, e.g. /signup/done or /docs/\*. |
-| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Defaults to the Project's Default Environment. |
+| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Leave it out when the Project has only one. |
 | `--project <PROJECT>` | The Project, by name, e.g. shop. Leave it out when the Organization has only one Project. |
 
 ```text
@@ -106,7 +106,7 @@ ployz analytics goal rm [OPTIONS] <GOAL>
 | Argument | What it does |
 | --- | --- |
 | `<GOAL>` | The goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done. |
-| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Defaults to the Project's Default Environment. |
+| `--env <ENVIRONMENT>` | The Environment, by name, e.g. production. Leave it out when the Project has only one. |
 | `--project <PROJECT>` | The Project, by name, e.g. shop. Leave it out when the Organization has only one Project. |
 
 ```text
