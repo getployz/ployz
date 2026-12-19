@@ -17,7 +17,16 @@ describe("prfBytes", () => {
     await expect(crypto.subtle.digest("SHA-256", bytes)).resolves.toBeInstanceOf(ArrayBuffer);
   });
 
-  it.each([undefined, "not base64url!"])("has no result for %s", (result) => {
+  it.each([
+    ["nothing", undefined],
+    ["not base64url", "not base64url!"],
+    ["an empty buffer", new ArrayBuffer(0)],
+    ["16 bytes", BYTES.slice(0, 16)],
+    ["33 bytes", new Uint8Array(33).fill(1)],
+    ["32 zero bytes", new Uint8Array(32)],
+    ["a base64url string one character long, which atob can't decode", "A"],
+    ["a base64url string of 31 bytes", btoa(String.fromCharCode(...BYTES.slice(0, 31))).replace(/=+$/, "")],
+  ] as const)("has no result for %s", (_, result) => {
     expect(prfBytes(result)).toBeNull();
   });
 });

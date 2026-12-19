@@ -615,6 +615,29 @@ where
                 "Ployz Cloud didn't agree to start a new Cluster in place of the one with Sealing Key {key}, so this Server started nothing.{released} Check the key on Start over in Ployz Cloud, and that Ployz Cloud is up to date."
             )));
         }
+        if let (Some(Recovery::Seed(seed)), TokenFrom::Here { organization }) =
+            (&recovery, &self.from)
+            && let Some(pin) = crate::sealing_pin::pinned_other_than(
+                &crate::sealing_pin::Pins::beside(&plan.reach().config()),
+                organization,
+                seed.expected_public_key,
+            )
+            .map_err(Error::from)?
+        {
+            let released = match mode {
+                InitializeMode::New => format!(
+                    " {}.",
+                    release_founding(cloud_url, token, details.id, &pairing).await
+                ),
+                InitializeMode::Resume => String::new(),
+            };
+            return Err(Error::conflict(format!(
+                "Ployz Cloud asks this Server to wait for Sealing Key {}, but this computer pinned {} for your Organization, so this Server started nothing.{released} If you started a new Cluster on purpose, pin it with {}.",
+                seed.expected_public_key,
+                pin.public_key,
+                crate::sealing_pin::PIN_COMMAND
+            )));
+        }
         let state = match (mode, details.phase) {
             (InitializeMode::Resume, LocalMachinePhase::Participating) => {
                 if !resumes_founding(details.founding, claim) {
@@ -833,8 +856,13 @@ where
         }
         if let TokenFrom::Here { organization } = self.from {
             let pins = crate::sealing_pin::Pins::beside(&plan.reach().config());
-            if let Err(error) =
-                crate::sealing_pin::pin_founded(&mut ready, &pins, organization).await
+            if let Err(error) = crate::sealing_pin::pin_founded(
+                &mut ready,
+                &pins,
+                organization,
+                plan.shaping().abandons_sealing_key(),
+            )
+            .await
             {
                 ui::warn(format!(
                     "This computer didn't pin the new Cluster's Sealing Key: {error}. Pin it with {}.",

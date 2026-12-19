@@ -4,6 +4,7 @@ import { DhkemX25519HkdfSha256, HkdfSha256, X25519 } from "@hpke/dhkem-x25519";
 import type { CredentialId, MachineId, SealingPublicKey, WireGuardPublicKey } from "@ployz/sdk";
 import { recoverBody as recoverStatementBody, recoveryDeclarationBody } from "@ployz/sdk/authority";
 import { fromBase64, toBase64 } from "#/lib/bytes";
+import { PRF_BYTES } from "#/modules/passkeys/prf-bytes";
 import { CopyUnopenable } from "./seal-error";
 
 const encoder = new TextEncoder();
@@ -20,6 +21,7 @@ export async function recoverySalt(organizationId: string, sealingKey: string) {
 }
 
 export async function recoveryKeyPair(prf: Uint8Array<ArrayBuffer>) {
+  if (prf.length !== PRF_BYTES || prf.every((byte) => byte === 0)) throw new CopyUnopenable("This passkey's answer can't hold a copy.");
   const keyPair = await suite.kem.deriveKeyPair(prf);
   return { keyPair, recipient: toBase64(new Uint8Array(await suite.kem.serializePublicKey(keyPair.publicKey))) };
 }

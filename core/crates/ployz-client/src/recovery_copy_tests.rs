@@ -178,36 +178,41 @@ fn only_servers_hold_the_key_unless_an_old_server_cant_say() {
 }
 
 #[test]
-fn a_server_that_lost_its_key_gets_only_the_copy_declared_to_it() {
+fn a_server_that_lost_its_key_is_offered_every_copy_declared_to_it_and_no_other() {
     let config = tempfile::tempdir().unwrap();
     let config = config.path().join("config.json");
     let (secret, sealing) = cluster(1);
     let (other, other_sealing) = cluster(2);
+    let (third, third_sealing) = cluster(3);
     let machine = |hex: &str| MachineId::parse(hex.repeat(32)).unwrap();
     let declared = |copy, to: &str| LocalCopy {
         copy,
         declared_to: [machine(to)].into_iter().collect(),
     };
     let copies = LocalCopies::beside(&config);
-    copies
-        .keep(
-            sealing,
-            declared(copy_for(&[3; 32], NO_ORGANIZATION, &secret), "a"),
-        )
-        .unwrap();
-    copies
-        .keep(
-            other_sealing,
-            declared(copy_for(&[3; 32], NO_ORGANIZATION, &other), "b"),
-        )
-        .unwrap();
+    for (key, secret, to) in [
+        (sealing, secret, "a"),
+        (other_sealing, other, "b"),
+        (third_sealing, third, "a"),
+    ] {
+        copies
+            .keep(
+                key,
+                declared(copy_for(&[3; 32], NO_ORGANIZATION, &secret), to),
+            )
+            .unwrap();
+    }
 
-    assert_eq!(declared_to(&config, machine("a")).unwrap(), Some(sealing));
+    let mut for_a = declared_to(&config, machine("a")).unwrap();
+    for_a.sort();
+    let mut both = vec![sealing, third_sealing];
+    both.sort();
+    assert_eq!(for_a, both);
     assert_eq!(
         declared_to(&config, machine("b")).unwrap(),
-        Some(other_sealing)
+        vec![other_sealing]
     );
-    assert_eq!(declared_to(&config, machine("c")).unwrap(), None);
+    assert!(declared_to(&config, machine("c")).unwrap().is_empty());
 }
 
 #[test]
@@ -223,4 +228,63 @@ fn a_copies_file_that_cant_be_read_is_never_overwritten() {
 
     assert!(matches!(kept, Err(CopyError::Damaged(_))));
     assert_eq!(std::fs::read(&file).unwrap(), b"{\"other cluster\": half");
+}
+
+fn signed_in(organization: &str) -> Credential {
+    Credential::Device(
+        serde_json::from_value(serde_json::json!({
+            "cloud": "https://cloud.example",
+            "token": "session-token",
+            "account": { "id": "u1", "email": "dev@example.test", "name": "Dev" },
+            "organization": { "id": organization, "slug": "acme" },
+        }))
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn a_server_cloud_picked_gets_a_copy_only_of_the_key_this_computer_pinned() {
+    use crate::context::{Connection, ConnectionSource, SelectedConnections};
+    use crate::sealing_pin::{Pin, Pins};
+    use ployz_core::MachineName;
+    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
+
+    let (_, held) = cluster(1);
+    let (_, chosen_by_cloud) = cluster(2);
+    let row = serde_json::from_value(serde_json::json!({"machines": [
+        {"name": "edge", "id": "1".repeat(32), "version": "0.4.0", "online": true,
+         "sealing": held.to_string()},
+    ]}))
+    .unwrap();
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(row, Scenario::default(), sockets.path(), None).unwrap();
+    let client = |source| {
+        let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
+        crate::connect::connect_selected_with(
+            SelectedConnections {
+                source,
+                connections: vec![Connection::unix(socket).unwrap()],
+            },
+            std::sync::Arc::new(crate::connect::SystemConnector::default()),
+        )
+    };
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path().join("config.json");
+    let pins = Pins::beside(&config);
+    let pin = |public_key| Pin {
+        public_key,
+        server: MachineName::parse("edge").unwrap(),
+    };
+    let device = signed_in("org-a");
+    let direct = client(ConnectionSource::Direct).await.unwrap();
+    let from_cloud = client(ConnectionSource::Cloud).await.unwrap();
+
+    assert!(vouched_for(None, &direct, &config, held).unwrap());
+    assert!(!vouched_for(None, &from_cloud, &config, held).unwrap());
+    assert!(!vouched_for(Some(&device), &from_cloud, &config, held).unwrap());
+    pins.set("org-a", pin(chosen_by_cloud)).unwrap();
+    assert!(!vouched_for(Some(&device), &from_cloud, &config, held).unwrap());
+    pins.set("org-a", pin(held)).unwrap();
+    assert!(vouched_for(Some(&device), &from_cloud, &config, held).unwrap());
+    assert!(!vouched_for(Some(&signed_in("org-b")), &from_cloud, &config, held).unwrap());
 }

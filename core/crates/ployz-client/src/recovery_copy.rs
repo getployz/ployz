@@ -123,6 +123,9 @@ async fn keep(
     let Some(seed) = key::load(&key::path(config))? else {
         return Ok(());
     };
+    if !vouched_for(credential, client, config, sealing_key)? {
+        return Ok(());
+    }
     let local = LocalCopies::beside(config);
     let entry = client.entry_machine();
     let held = local.read()?.remove(&sealing_key);
@@ -146,6 +149,28 @@ async fn keep(
         upload(credential, signed_in, &seed, sealing_key, &copy, config).await?;
     }
     Ok(())
+}
+
+/// Whether this computer may keep a copy of `sealing_key` from `client`: over a
+/// connection the person chose and Cloud doesn't carry, or one whose key matches the key
+/// this computer pinned for its Organization. A Server Cloud picked can't make this computer
+/// keep, or later recover onto, a key Cloud chose.
+fn vouched_for(
+    credential: Option<&Credential>,
+    client: &Client,
+    config: &Path,
+    sealing_key: SealingPublicKey,
+) -> Result<bool, CopyError> {
+    if crate::sealing_pin::SealTo::direct(client) {
+        return Ok(true);
+    }
+    let Some(Credential::Device(signed_in)) = credential else {
+        return Ok(false);
+    };
+    let pinned = crate::sealing_pin::Pins::beside(config)
+        .get(&signed_in.organization.id)
+        .map_err(|_| CopyError::Damaged(ConfigDir::new(config).sealing_keys()))?;
+    Ok(pinned.is_some_and(|pin| pin.public_key == sealing_key))
 }
 
 async fn wrap(
@@ -172,6 +197,7 @@ async fn wrap(
             Call::converging(),
         )
         .await?;
+    open(seed, &[NO_ORGANIZATION], &wrapped.copy, sealing_key)?;
     Ok(wrapped.copy)
 }
 
@@ -246,6 +272,9 @@ pub async fn recover(
     client: &mut Client,
     config: &Path,
 ) -> Result<Option<SealingPublicKey>, CopyError> {
+    if crate::ci_key::from_env().is_some() {
+        return Ok(None);
+    }
     let Some(seed) = key::load(&key::path(config))? else {
         return Ok(None);
     };
@@ -256,19 +285,35 @@ pub async fn recover(
         )
         .await?;
     let awaited = match details.sealing {
-        Some(Sealing::AwaitsRecovery { public_key }) => public_key,
-        Some(Sealing::NeedsAccess) => match declared_to(config, details.id)? {
-            Some(public_key) => public_key,
-            None => return Ok(None),
-        },
+        Some(Sealing::AwaitsRecovery { public_key }) => vec![public_key],
+        Some(Sealing::NeedsAccess) => declared_to(config, details.id)?,
         _ => return Ok(None),
     };
-    let Some(secret) = opened_copy(&seed, config, awaited).await? else {
+    let mut refused = None;
+    for awaited in awaited {
+        match hand_over(&seed, config, client, &details, awaited).await {
+            Ok(None) => {}
+            Ok(Some(recovered)) => return Ok(Some(recovered)),
+            Err(error) => refused = Some(error),
+        }
+    }
+    refused.map_or(Ok(None), Err)
+}
+
+/// Hand `details`' Server the key `awaited` from this computer's copy, or its copy in Cloud.
+async fn hand_over(
+    seed: &[u8; 32],
+    config: &Path,
+    client: &mut Client,
+    details: &MachineDetails,
+    awaited: SealingPublicKey,
+) -> Result<Option<SealingPublicKey>, CopyError> {
+    let Some(secret) = opened_copy(seed, config, awaited).await? else {
         return Ok(None);
     };
     let sealed =
         hand_off(&secret, &awaited, &details.public_key).map_err(|_| CopyError::HandOff)?;
-    let signer = Signer::from_seed(&seed);
+    let signer = Signer::from_seed(seed);
     let (issued_at, expires_at) = window();
     let statement = Recover {
         machine: details.id,
@@ -289,14 +334,15 @@ pub async fn recover(
     Ok(Some(recovered.public_key))
 }
 
-/// The key of this computer's copy that it declared to `machine`, which lost its key file
-/// and says only that it needs access.
-fn declared_to(config: &Path, machine: MachineId) -> Result<Option<SealingPublicKey>, CopyError> {
+/// The keys of this computer's copies that it declared to `machine`, which lost its key
+/// file and says only that it needs access.
+fn declared_to(config: &Path, machine: MachineId) -> Result<Vec<SealingPublicKey>, CopyError> {
     Ok(LocalCopies::beside(config)
         .read()?
         .into_iter()
-        .find(|(_, held)| held.declared_to.contains(&machine))
-        .map(|(public_key, _)| public_key))
+        .filter(|(_, held)| held.declared_to.contains(&machine))
+        .map(|(public_key, _)| public_key)
+        .collect())
 }
 
 /// A copy made before copies were kept locally names the Organization it was made in.

@@ -234,14 +234,15 @@ async fn a_founding_pins_the_founders_own_key_only_over_a_connection_the_person_
     let fleet = FakeFleet::start(planted_row(), Scenario::default(), sockets.path(), None).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let pins = Pins::beside(&dir.path().join("config.toml"));
-    pins.set("org-a", pinned(7)).unwrap();
 
     let mut from_cloud = client_from(&fleet, ConnectionSource::Cloud).await;
     assert_eq!(
-        pin_founded(&mut from_cloud, &pins, "org-a").await.unwrap(),
+        pin_founded(&mut from_cloud, &pins, "org-a", None)
+            .await
+            .unwrap(),
         None
     );
-    assert_eq!(pins.get("org-a").unwrap(), Some(pinned(7)));
+    assert_eq!(pins.get("org-a").unwrap(), None);
 
     let mut chosen = direct_client(&fleet).await;
     let edge = Pin {
@@ -249,8 +250,48 @@ async fn a_founding_pins_the_founders_own_key_only_over_a_connection_the_person_
         server: MachineName::parse("edge").unwrap(),
     };
     assert_eq!(
-        pin_founded(&mut chosen, &pins, "org-a").await.unwrap(),
+        pin_founded(&mut chosen, &pins, "org-a", None)
+            .await
+            .unwrap(),
         Some(edge.clone())
     );
     assert_eq!(pins.get("org-a").unwrap(), Some(edge));
+}
+
+#[tokio::test]
+async fn a_founding_replaces_another_pin_only_when_the_person_gave_that_key_up() {
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(planted_row(), Scenario::default(), sockets.path(), None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pins = Pins::beside(&dir.path().join("config.toml"));
+    pins.set("org-a", pinned(7)).unwrap();
+    let mut chosen = direct_client(&fleet).await;
+
+    let refused = pin_founded(&mut chosen, &pins, "org-a", None).await;
+    assert!(refused.unwrap_err().to_string().contains("the pin stays"));
+    assert_eq!(pins.get("org-a").unwrap(), Some(pinned(7)));
+
+    let replaced = pin_founded(&mut chosen, &pins, "org-a", Some(pinned(7).public_key))
+        .await
+        .unwrap();
+    assert_eq!(replaced.map(|pin| pin.public_key), Some(key(1)));
+    assert_eq!(
+        pins.get("org-a").unwrap().map(|pin| pin.public_key),
+        Some(key(1))
+    );
+}
+
+#[test]
+fn a_new_server_may_wait_only_for_the_key_this_computer_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let pins = Pins::beside(&dir.path().join("config.toml"));
+
+    assert_eq!(pinned_other_than(&pins, "org-a", key(3)).unwrap(), None);
+    pins.set("org-a", pinned(7)).unwrap();
+    assert_eq!(pinned_other_than(&pins, "org-a", key(7)).unwrap(), None);
+    assert_eq!(
+        pinned_other_than(&pins, "org-a", key(3)).unwrap(),
+        Some(pinned(7))
+    );
+    assert_eq!(pinned_other_than(&pins, "org-b", key(3)).unwrap(), None);
 }

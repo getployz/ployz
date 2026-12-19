@@ -1505,8 +1505,13 @@ mod tests {
         assert!(stderr.contains(KEEP_THE_CODE), "{stderr}");
     }
 
-    /// A Server holding `secret` that wraps a copy for any declaration, counting each.
-    fn copying(socket: &Path, secret: [u8; 32]) -> (tokio::runtime::Runtime, Arc<AtomicUsize>) {
+    /// A Server that says it holds `secret` and wraps `wrapped` for any declaration,
+    /// counting each.
+    fn copying(
+        socket: &Path,
+        secret: [u8; 32],
+        wrapped: [u8; 32],
+    ) -> (tokio::runtime::Runtime, Arc<AtomicUsize>) {
         let held = SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret));
         let contract = ContractDescription {
             attest: None,
@@ -1530,7 +1535,7 @@ mod tests {
                 };
                 counted.fetch_add(1, Ordering::SeqCst);
                 let copy = ployz_core::recovery_copy::copy(
-                    &secret,
+                    &wrapped,
                     &held,
                     &request.declaration.open().unwrap().recipient,
                 )
@@ -1553,8 +1558,8 @@ mod tests {
         let held = SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret));
         let first = dir.path().join("first.sock");
         let replaced = dir.path().join("replaced.sock");
-        let (_first, first_wraps) = copying(&first, secret);
-        let (_replaced, replaced_wraps) = copying(&replaced, secret);
+        let (_first, first_wraps) = copying(&first, secret, secret);
+        let (_replaced, replaced_wraps) = copying(&replaced, secret, secret);
         let runtime = runtime().unwrap();
 
         for socket in [&first, &first, &replaced, &replaced] {
@@ -1583,5 +1588,33 @@ mod tests {
             .open(&copy, &held)
             .unwrap();
         assert_eq!(*opened, secret);
+    }
+
+    #[test]
+    fn a_copy_that_doesnt_open_to_the_key_the_server_claims_never_replaces_a_good_one() {
+        let dir = config_dir(None, "");
+        let config = dir.path().join("config.yaml");
+        crate::device::key::store(&crate::device::key::path(&config), &[5; 32]).unwrap();
+        let secret = [6; 32];
+        let honest = dir.path().join("honest.sock");
+        let lying = dir.path().join("lying.sock");
+        let (_honest, _) = copying(&honest, secret, secret);
+        let (_lying, lying_wraps) = copying(&lying, secret, [8; 32]);
+        let runtime = runtime().unwrap();
+        let offer = |socket: &Path| {
+            let matches = root(dir.path(), Some(socket), &["status"]);
+            let mut client = runtime
+                .block_on(dial(leaf_matches(&matches), "ployz status"))
+                .unwrap();
+            runtime.block_on(crate::recovery_copy::offer(None, &mut client, &config));
+        };
+        let copies = crate::config_dir::ConfigDir::new(&config).sealing_key_copies();
+        offer(&honest);
+        let good = std::fs::read(&copies).unwrap();
+
+        offer(&lying);
+
+        assert_eq!(lying_wraps.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&copies).unwrap(), good);
     }
 }

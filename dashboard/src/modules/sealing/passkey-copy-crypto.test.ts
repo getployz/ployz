@@ -55,4 +55,12 @@ describe("passkey copy", () => {
     expect(new Uint8Array(await suite.open(params, blob.slice(32), fromBase64(sealing.publicKey)))).toEqual(sealing.key);
     await expect(suite.open(params, blob.slice(32), fromBase64((await sealingKeyPair()).publicKey))).rejects.toThrow();
   });
+
+  it.each([
+    ["an empty answer", new Uint8Array(0)],
+    ["a short answer", new Uint8Array(16).fill(7)],
+    ["all zeros", new Uint8Array(32)],
+  ])("never derives a recovery key from %s, which anyone could compute", async (_, prf) => {
+    await expect(recoveryKeyPair(prf)).rejects.toBeInstanceOf(CopyUnopenable);
+  });
 });
