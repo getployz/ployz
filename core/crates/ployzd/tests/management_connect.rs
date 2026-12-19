@@ -2405,7 +2405,8 @@ fn refused(failure: CallError) -> ployz_core::RpcError {
 }
 
 /// A runner connection proves no key, so the Server refuses what no token or a malformed
-/// one asks, on the connection itself, before it reads anything from GitHub.
+/// one asks, before it reads anything from GitHub, and then closes the connection so the
+/// caller keeps no runner slot.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
     let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
@@ -2430,26 +2431,37 @@ async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
         shutdown.clone(),
     ));
     let client = raw_endpoint(&relay_url).await;
-    let connection = client
-        .connect(machine, ployz_core::RULE_RUNNER_ALPN)
-        .await
-        .unwrap();
     let ask = |body: Vec<u8>| {
-        let connection = connection.clone();
+        let (client, machine) = (client.clone(), machine.clone());
         async move {
+            let connection = client
+                .connect(machine, ployz_core::RULE_RUNNER_ALPN)
+                .await
+                .unwrap();
             let (mut send, mut recv) = connection.open_bi().await.unwrap();
             // A runner larger than the Server reads may find the stream stopped mid-write.
             let _ = send.write_all(&body).await;
             let _ = send.finish();
             let reply = recv.read_to_end(1 << 20).await.unwrap();
-            match serde_json::from_slice(&reply).unwrap() {
+            let code = match serde_json::from_slice(&reply).unwrap() {
                 ployz_core::RuleRunnerReply::Refused(error) => error.code,
                 other @ (ployz_core::RuleRunnerReply::CheckedIn(_)
                 | ployz_core::RuleRunnerReply::Granted(_)
                 | ployz_core::RuleRunnerReply::Ensured(_)) => {
                     panic!("an unauthenticated request was answered: {other:?}")
                 }
-            }
+            };
+            let closed = tokio::time::timeout(Duration::from_secs(5), connection.closed())
+                .await
+                .expect("the Server closes a connection it refused");
+            let iroh::endpoint::ConnectionError::ApplicationClosed(close) = closed else {
+                panic!("expected the Server's close, got {closed:?}");
+            };
+            assert_eq!(
+                close.error_code,
+                management::rule_runner::RULE_RUNNER_REFUSED
+            );
+            code
         }
     };
     let check_in = serde_json::to_vec(&ployz_core::RuleRunnerRequest::CheckIn(
@@ -2469,7 +2481,6 @@ async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
         ask(vec![b' '; ployz_core::RULE_RUNNER_REQUEST_BYTES + 1]).await,
         RpcErrorCode::InvalidArgument
     );
-    connection.close(VarInt::from_u32(0), b"done");
     shutdown.cancel();
     server.await.unwrap();
 }

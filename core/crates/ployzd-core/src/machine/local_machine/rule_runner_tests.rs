@@ -340,6 +340,23 @@ async fn a_check_in_is_refused_before_github_is_asked_for_anything_it_need_not_b
             .await),
         "runner NoRule"
     );
+    // A rule no trusted key signed is refused offline too, before any key is fetched.
+    let (mut stranger, theirs) = fixture.runner_rule(&fixture.runner_spec(&fixture.sealed("db")));
+    let signer = Signer::from_seed(&[9; 32]);
+    stranger.signer = ployz_core::authority::SignerKey::Device(signer.public().into());
+    let forged = RuleInstall {
+        rule: Signed::sign(&stranger, &signer).unwrap(),
+        ..theirs
+    };
+    assert!(matches!(
+        fixture
+            .check_in(
+                &check_in_with(token(&aud, "stranger", |_| {}), Some(forged)),
+                &unverifiable,
+            )
+            .await,
+        Err(Error::RuleGrantRefused(_))
+    ));
     fixture
         .check_in(
             &check_in_with(token(&aud, "install", |_| {}), Some(install)),
@@ -754,6 +771,18 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
             .rule_runner_grant(&grant, &github, now())
             .await),
         "token"
+    );
+    // GitHub signed a check-in token, but it names no grant: refused before any record.
+    let check_in_grant = RuleRunnerGrant {
+        token: token(&aud, "as-grant", |_| {}),
+        ..grant.clone()
+    };
+    assert_eq!(
+        why(fixture
+            .machine
+            .rule_runner_grant(&check_in_grant, &github, now())
+            .await),
+        "Audience"
     );
     let built = fixture.runner_built(&rule);
     for (kind, slot) in [

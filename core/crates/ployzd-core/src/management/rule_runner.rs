@@ -37,6 +37,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// Close code for a runner turned away while [`MAX_RUNNERS`] are served.
 pub const RULE_RUNNER_BUSY: VarInt = VarInt::from_u32(0x60);
+/// Close code once a request is refused for its token or its bytes, so a caller GitHub
+/// never vouched for keeps no slot.
+pub const RULE_RUNNER_REFUSED: VarInt = VarInt::from_u32(0x61);
 
 /// What a runner's grant mints into: the live grants, and this Server's image ingest.
 #[derive(Default)]
@@ -103,9 +106,11 @@ pub(super) async fn serve(
             let _ = send.reset(VarInt::from_u32(0));
             continue;
         };
-        let (local, builds) = (local.clone(), Arc::clone(&builds));
+        let (local, builds, connection) = (local.clone(), Arc::clone(&builds), connection.clone());
         served.spawn(async move {
-            answer(send, recv, &local, &builds).await;
+            if answer(send, recv, &local, &builds).await == Answered::Unvouched {
+                connection.close(RULE_RUNNER_REFUSED, b"refused");
+            }
             drop(permit);
         });
     }
@@ -113,32 +118,62 @@ pub(super) async fn serve(
     while served.join_next().await.is_some() {}
 }
 
-async fn answer(mut send: SendStream, mut recv: RecvStream, local: &LocalMachine, builds: &Builds) {
-    let reply =
+#[derive(Debug, Eq, PartialEq)]
+enum Answered {
+    Served,
+    /// Refused for its bytes or its token: nothing shows GitHub vouched for the caller.
+    Unvouched,
+}
+
+async fn answer(
+    mut send: SendStream,
+    mut recv: RecvStream,
+    local: &LocalMachine,
+    builds: &Builds,
+) -> Answered {
+    let unvouched = |code, message: &str| (refusal(code, message), Answered::Unvouched);
+    let (reply, answered) =
         match tokio::time::timeout(REQUEST_TIMEOUT, recv.read_to_end(RULE_RUNNER_REQUEST_BYTES))
             .await
         {
-            Err(_) => refusal(
+            Err(_) => unvouched(
                 RpcErrorCode::Unavailable,
                 "The request took too long to arrive.",
             ),
-            Ok(Err(_)) => refusal(
+            Ok(Err(_)) => unvouched(
                 RpcErrorCode::InvalidArgument,
                 "The request is unreadable or too large.",
             ),
             Ok(Ok(bytes)) => match serde_json::from_slice::<RuleRunnerRequest>(&bytes) {
-                Err(error) => refusal(RpcErrorCode::InvalidArgument, &error.to_string()),
+                Err(error) => unvouched(RpcErrorCode::InvalidArgument, &error.to_string()),
                 Ok(request) => match GithubOnline::shared() {
-                    Some(github) => handle(request, local, builds, github, Timestamp::now()).await,
-                    None => refusal(
-                        RpcErrorCode::Unavailable,
-                        "This Server can't reach GitHub to check a rule build.",
+                    Some(github) => {
+                        let reply = handle(request, local, builds, github, Timestamp::now()).await;
+                        let answered = match &reply {
+                            RuleRunnerReply::Refused(error)
+                                if error.code == RpcErrorCode::Unauthenticated =>
+                            {
+                                Answered::Unvouched
+                            }
+                            RuleRunnerReply::Refused(_)
+                            | RuleRunnerReply::CheckedIn(_)
+                            | RuleRunnerReply::Granted(_)
+                            | RuleRunnerReply::Ensured(_) => Answered::Served,
+                        };
+                        (reply, answered)
+                    }
+                    None => (
+                        refusal(
+                            RpcErrorCode::Unavailable,
+                            "This Server can't reach GitHub to check a rule build.",
+                        ),
+                        Answered::Served,
                     ),
                 },
             },
         };
     let Ok(bytes) = serde_json::to_vec(&reply) else {
-        return;
+        return answered;
     };
     // A runner that never takes its reply frees the stream once the wait is up.
     let _ = tokio::time::timeout(REQUEST_TIMEOUT, async {
@@ -147,6 +182,7 @@ async fn answer(mut send: SendStream, mut recv: RecvStream, local: &LocalMachine
         }
     })
     .await;
+    answered
 }
 
 pub(crate) async fn handle(

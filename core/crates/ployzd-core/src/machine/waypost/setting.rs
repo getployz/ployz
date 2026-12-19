@@ -121,6 +121,19 @@ impl HeldRule {
         serde_json::from_str(&self.signed.body).map_err(|_| RuleRefusal::Body)
     }
 
+    /// Whether this rule, at `generation`, may replace `heads`: each is older or this very
+    /// rule. A restatement settles Servers that each took it, and changes nothing.
+    pub(crate) fn supersedes<'h>(
+        &self,
+        generation: u64,
+        heads: impl IntoIterator<Item = &'h HeldRule>,
+    ) -> bool {
+        generation > 0
+            && heads.into_iter().all(|head| {
+                head == self || head.body().is_ok_and(|head| head.generation < generation)
+            })
+    }
+
     /// Check what a Server can check without trust: the body names this rule in
     /// `cluster`, every Service has exactly the spec whose template the rule approves,
     /// and the whole fits [`MAX_RULE_BYTES`]. Returns the body.
@@ -431,15 +444,23 @@ impl LocalMachineRecord {
             }),
             Value::Ingress { member, .. } => *member == item.author,
             // Current trust decides whether it counts when read, as a bucket's does.
-            // A restatement of the one rule every head holds settles Servers that each
-            // held it on their own, and changes nothing.
             Value::Rule(held) => self.membership_cluster.is_some_and(|cluster| {
                 held.fits(cluster).is_ok_and(|body| {
-                    body.generation > floor
-                        || (body.generation == floor
-                            && priors.clone().flatten().all(
-                                |prior| matches!(&prior.value, Value::Rule(prior) if prior == held),
-                            ))
+                    held.supersedes(
+                        body.generation,
+                        priors
+                            .clone()
+                            .flatten()
+                            .filter_map(|prior| match &prior.value {
+                                Value::Rule(prior) => Some(&**prior),
+                                Value::Name(_)
+                                | Value::Doors(_)
+                                | Value::Bucket(_)
+                                | Value::Certificate { .. }
+                                | Value::Ingress { .. }
+                                | Value::Witness { .. } => None,
+                            }),
+                    )
                 })
             }),
             Value::Witness {

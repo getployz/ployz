@@ -710,6 +710,7 @@ fn held_rule(
     local: &LocalMachine,
     id: u8,
     generation: u64,
+    earlier_ms: u64,
 ) -> crate::machine::waypost::setting::HeldRule {
     use ployz_core::authority::{
         AutoDeployRule, BuildPolicy, CommitSha, RuleId, RuleService,
@@ -768,7 +769,7 @@ fn held_rule(
             seeded: None,
             image_from: None,
         }],
-        issued_at: Timestamp::now(),
+        issued_at: Timestamp::from_millis(Timestamp::now().as_millis() - earlier_ms).unwrap(),
         ended: false,
         signer: SignerKey::Device(signer.public().into()),
     };
@@ -794,7 +795,7 @@ async fn hold(
 #[tokio::test]
 async fn servers_that_each_held_one_rule_agree_and_hold_it_again() {
     let Three { a, b, c, _dir } = Three::new().await;
-    let rule = held_rule(&a.local, 0x31, 1);
+    let rule = held_rule(&a.local, 0x31, 1, 0);
     // Two runners checked in on two Servers before either heard of the other.
     assert!(hold(&a.local, &rule).await.unwrap());
     assert!(hold(&b.local, &rule).await.unwrap());
@@ -818,29 +819,54 @@ async fn servers_that_each_held_one_rule_agree_and_hold_it_again() {
         );
     }
 
-    // A newer generation one Server took alone still outranks an older one held beside it.
-    let older = held_rule(&a.local, 0x32, 1);
-    let newer = held_rule(&a.local, 0x32, 2);
+    // Split heads of two generations: the newer settles them, the older is refused, both
+    // in the check a runner's check-in runs before it spends its token and in Waypost.
+    let check_hold = |site: &LocalMachine, held| {
+        crate::machine::local_machine::rule_runner::check_hold(&site.record(), held).map(drop)
+    };
+    let older = held_rule(&a.local, 0x32, 1, 0);
+    let newer = held_rule(&a.local, 0x32, 2, 0);
     assert!(hold(&a.local, &older).await.unwrap());
     assert!(hold(&c.local, &newer).await.unwrap());
     assert!(pull(&a, &c, None).await.unwrap());
-    let refused =
-        crate::machine::local_machine::rule_runner::check_hold(&a.local.record(), &older, 4243);
+    assert_eq!(a.local.record().rule_heads(older.rule).len(), 2);
+    let refused = check_hold(&a.local, &older);
     assert!(
-        matches!(
-            &refused,
-            Err(crate::machine::LocalMachineError::RuleRunnerRefused(
-                crate::machine::local_machine::rule_runner::RuleRunnerRefusal::Install(
-                    crate::machine::waypost::setting::RuleRefusal::Older {
-                        held: 2,
-                        offered: 1
-                    }
-                )
-            ))
-        ),
+        matches!(&refused, Err(error) if older_refusal(error, 2, 1)),
         "{refused:?}"
     );
+    assert!(hold(&a.local, &older).await.is_err());
+    check_hold(&a.local, &newer).unwrap();
+    hold(&a.local, &newer).await.unwrap();
+    assert_eq!(a.local.record().rule_heads(newer.rule), vec![newer.clone()]);
+
+    // Two different rules of one generation: nothing settles them but a newer one.
+    let first = held_rule(&a.local, 0x33, 2, 0);
+    let second = held_rule(&a.local, 0x33, 2, 60_000);
+    assert!(hold(&a.local, &first).await.unwrap());
+    assert!(hold(&c.local, &second).await.unwrap());
+    assert!(pull(&a, &c, None).await.unwrap());
+    for brought in [&first, &second] {
+        let refused = check_hold(&a.local, brought);
+        assert!(
+            matches!(&refused, Err(error) if older_refusal(error, 2, 2)),
+            "{refused:?}"
+        );
+        assert!(hold(&a.local, brought).await.is_err());
+    }
+    check_hold(&a.local, &held_rule(&a.local, 0x33, 3, 0)).unwrap();
     for site in [a, b, c] {
         site.router.shutdown().await.unwrap();
     }
+}
+
+fn older_refusal(error: &crate::machine::LocalMachineError, held: u64, offered: u64) -> bool {
+    matches!(
+        error,
+        crate::machine::LocalMachineError::RuleRunnerRefused(
+            crate::machine::local_machine::rule_runner::RuleRunnerRefusal::Install(
+                crate::machine::waypost::setting::RuleRefusal::Older { held: h, offered: o }
+            )
+        ) if *h == held && *o == offered
+    )
 }
