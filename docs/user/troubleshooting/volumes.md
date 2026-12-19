@@ -3,15 +3,14 @@ title: Troubleshooting volumes
 description: Fix volume moves that stop partway or are refused, volumes holding other data, and copies Ployz keeps.
 ---
 
-Fixes for [moving](../services/move-a-volume.md), [mirroring](../services/mirror-a-volume.md) and
-restoring a volume. The examples move the volume `data` from `web-1` to `web-2`.
+Fixes for [moving, mirroring and restoring](../services/move-copy-or-restore-a-volume.md) a volume. The examples
+move `data` from `web-1` to `web-2`.
 
 ## The original server is writing again
 
-In the private 0.5 preview, a failed `ployz service move` can leave a copy on
-the target after the original server resumes writing. Follow these steps only
-when the deploy says the original volume has its writer again. If the target
-stopped answering during the handoff, [reconnect it first](../services/volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
+On 0.5, a failed `ployz service move` can leave a copy on the target after the original
+server resumes writing. Follow these steps only when the deploy says the original volume has its writer again. If the target
+stopped answering during the handoff, [reconnect it first](../services/move-copy-or-restore-a-volume.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 
 Suppose `db` is writing to `data` on `web-1` again, and the failed move left
 `data-2` on `web-2`. Run `ployz diff` and save any other edits to `db`.
@@ -40,7 +39,7 @@ uses a separate volume beside the copy left on `web-2`.
 A move runs inside a deploy, so the deploy says how it ended. If the new copy fails before it
 serves, the deploy starts your service on `web-1` again. If `web-2` stopped answering once `web-1`
 handed the service on, follow
-[When a deploy handed it to a server that stopped answering](../services/volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
+[When a deploy handed it to a server that stopped answering](../services/move-copy-or-restore-a-volume.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 If the deploy says the original volume has its writer again, see
 [The original server is writing again](#the-original-server-is-writing-again).
 

@@ -189,7 +189,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2 with verify-server `power off`
 - **Compat:** none
-- **Docs:** services/volumes.md#when-its-server-goes-down
+- **Docs:** services/move-copy-or-restore-a-volume.md#when-a-volumes-server-goes-down
 
 ### VOL-21 Copies shows where a Volume's data lives
 - **Surface:** dashboard
@@ -198,7 +198,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=3
 - **Compat:** Cloud→Server: a 0.3.19 Server's copy reads **Needs a newer Ployz**
-- **Docs:** services/volumes.md#copies
+- **Docs:** services/move-copy-or-restore-a-volume.md#check-on-a-mirror
 
 ### VOL-22 A deploy won't start a Service whose Volume has no writer
 - **Surface:** CLI
@@ -207,7 +207,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/volumes.md#when-a-volume-has-no-writer
+- **Docs:** services/move-copy-or-restore-a-volume.md#when-a-volume-has-no-writer
 
 ### VOL-25 Restoring a point into a new Volume is turned off
 - **Surface:** dashboard
@@ -216,7 +216,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2
 - **Compat:** none
-- **Docs:** services/restore-a-volume.md#restoring-a-point-is-turned-off-in-this-version
+- **Docs:** services/move-copy-or-restore-a-volume.md#restore-a-snapshot
 
 ### VOL-26 Move a Volume and its Service to another Server
 - **Surface:** CLI
@@ -225,7 +225,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`, `probe`)
 - **Compat:** Cloud→Server: a Move onto an older Server is refused before anything stops
-- **Docs:** services/move-a-volume.md
+- **Docs:** services/move-copy-or-restore-a-volume.md#move-a-volume
 
 ### VOL-27 A Move is refused before anything stops when the destination can't start the Service
 - **Surface:** CLI
@@ -243,7 +243,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2
 - **Compat:** Cloud→Server: a 0.3.19 Server blocks mirrors until upgraded
-- **Docs:** services/mirror-a-volume.md#add-a-mirror
+- **Docs:** services/move-copy-or-restore-a-volume.md#add-a-mirror
 
 ### VOL-32 Mirror a Volume from the CLI
 - **Surface:** CLI
@@ -252,7 +252,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** Cloud→Server: as VOL-31
-- **Docs:** services/mirror-a-volume.md#mirror-from-the-cli
+- **Docs:** services/move-copy-or-restore-a-volume.md#add-a-mirror
 
 ### VOL-33 Refresh a mirror, by hand or every 15 minutes
 - **Surface:** CLI
@@ -261,7 +261,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2 for the panel
 - **Compat:** Cloud→Server: the 15-minute refresh waits while any Server is too old
-- **Docs:** services/mirror-a-volume.md#refresh-a-mirror
+- **Docs:** services/move-copy-or-restore-a-volume.md#add-a-mirror
 
 ### VOL-35 Remove a mirror in the dashboard
 - **Surface:** dashboard
@@ -270,7 +270,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2
 - **Compat:** none
-- **Docs:** services/mirror-a-volume.md#remove-a-mirror
+- **Docs:** services/move-copy-or-restore-a-volume.md#remove-a-mirror
 
 ### VOL-36 Delete a mirror or old copy from the CLI
 - **Surface:** CLI
@@ -279,7 +279,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** Cloud→Server: a pre-`--if-old-copy` Cloud refuses the flag and deletes nothing; a beta.2 self-host Cloud can't remove a Move's old copy
-- **Docs:** services/mirror-a-volume.md#mirror-from-the-cli
+- **Docs:** services/move-copy-or-restore-a-volume.md#remove-a-mirror
 
 ### VOL-37 The agent removes every read-only copy at once
 - **Surface:** MCP
@@ -297,7 +297,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2
 - **Compat:** Cloud→Server: a ≤0.4.0-beta.2 Server is told to upgrade first
-- **Docs:** services/move-a-volume.md#the-old-copy-a-move-leaves
+- **Docs:** services/move-copy-or-restore-a-volume.md#move-a-volume
 
 ### VOL-39 Servers keep a copy that may hold writes no other Server has
 - **Surface:** daemon

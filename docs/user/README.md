@@ -38,9 +38,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [Databases](services/databases.md): PostgreSQL, MySQL, Redis and MongoDB, connecting, backups
 - [Volumes](services/volumes.md): files that survive deploys
 - [Configs](services/configs.md): shared text files mounted read-only into services
-- [Mirror a volume](services/mirror-a-volume.md): keep a read-only copy of a volume on a second server
-- [Move a volume](services/move-a-volume.md): move a volume and its service to another server
-- [Restore a volume](services/restore-a-volume.md): make a copy the volume again when its server is gone
+- [Mirror, move or restore a volume](services/move-copy-or-restore-a-volume.md): a copy on a second server, moves, snapshots and backups
 - [Back up volumes](services/backups.md): keep copies of every volume in your own S3 bucket
 - [Domains](services/domains.md): generated addresses, custom domains, https
 - [Cloudflare Tunnel](services/cloudflare-tunnel.md): serve your apps through a tunnel instead of open ports

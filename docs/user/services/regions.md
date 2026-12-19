@@ -152,8 +152,8 @@ another service can only pick the volume's region, and its row says so.
 
 ## When a volume is outside the region
 
-A service with a [volume](volumes.md) runs on the server that writes the volume. A
-[mirror](mirror-a-volume.md) in the region doesn't count. A deploy doesn't move a volume, so a
+A service with a [volume](volumes.md) runs on its volume's server, even with a
+[mirror](move-copy-or-restore-a-volume.md) in the region. A deploy doesn't move a volume, so a
 service whose volume is outside its region waits. With the environment moved to `syd` and
 `pg-data` on a server in `fsn`:
 

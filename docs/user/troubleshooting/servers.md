@@ -724,8 +724,8 @@ server: it keeps its place among your servers until it reboots or you remove it.
    then deploy again. Its page offers **Forget server** while it's offline.
 
    See [When a server goes down](../services/scaling.md#when-a-server-goes-down) for which
-   services come back, and [When its server goes down](../services/volumes.md#when-its-server-goes-down)
-   for volume recovery. Only 0.4 supports `ployz volume failover` while the writer is offline.
+   services come back, and [When a volume's server goes down](../services/move-copy-or-restore-a-volume.md#when-a-volumes-server-goes-down)
+   for volumes.
 
 ## A server shows Degraded
 

@@ -477,7 +477,7 @@ Release Channel, and mirroring, syncing, restoring or resizing a volume. Each st
 [approval settings](../account/permissions.md#choose-what-asks-first) say.
 
 A volume moves with its service through `ployz service move` and a deploy. See
-[Move a volume](../services/move-a-volume.md).
+[Move a volume](../services/move-copy-or-restore-a-volume.md#move-a-volume).
 
 `ployz server rm` and `ployz server forget <server>` work only from an approved device or over
 SSH on a server. Elsewhere they stop before changing anything and name the server that needs an
@@ -632,7 +632,7 @@ ployz service move db --to web-3
 ployz deploy
 ```
 
-See [Move a volume](../services/move-a-volume.md).
+See [Move a volume](../services/move-copy-or-restore-a-volume.md#move-a-volume).
 
 While a volume moves to `web-3`, or a moved service still has to start there, Ployz Cloud refuses
 to drain `web-3` or turn off **Run services here** for it:
@@ -1077,8 +1077,6 @@ When a server's release can't serve a feature, the feature names that server:
   web-2 to see its logs** with **Open web-2**, or **Upgrade 2 servers to see their logs** with
   **Open Servers**. Upgrade the server from its page, then refresh the logs page. See
   [Logs](../observe/logs.md).
-- **Copies** on a volume names the servers to upgrade before any volume moves or mirrors. See
-  [Move a volume](../services/move-a-volume.md).
 - **A volume resize** on such a server fails and names it: "Volume resize needs a newer Ployz on
   web-1." Upgrade it, then resize again.
 - **Drain** in Ployz Cloud names the servers to upgrade before it changes anything:
@@ -1340,8 +1338,8 @@ wait for the upgrade or install to finish and run it again. Nothing was removed.
 ## Forget a server that is gone
 
 If a server is gone, forget it. Forgetting takes it out of your cluster even when the server
-can't answer. The volumes it held come back only where they have a
-[mirror](../services/volumes.md#when-its-server-goes-down); the rest are lost with it.
+can't answer. Its volumes are lost with it: [restore a backup](../services/backups.md#restore-a-backup)
+of each, or on 0.4 [fail over to a mirror](../services/move-copy-or-restore-a-volume.md#when-a-volumes-server-goes-down).
 
 When the server is offline, its page shows **Forget web-2** under **Danger**. Click **Forget
 server**, type its name, then click **Forget**. You verify with your passkey, as for a removal.

@@ -8,9 +8,8 @@ for its data, a generated password and the variables your app needs to connect. 
 it's an ordinary service you can change like any other.
 
 > [!WARNING]
-> A database lives on one server. Add a [mirror](mirror-a-volume.md) of its volume
-> to keep a backup on another of your servers, which you can [restore](restore-a-volume.md) or
-> move the database to. A mirror isn't an offsite backup: see [Back up a database](#back-up-a-database).
+> A database lives on one server. Add a [mirror](move-copy-or-restore-a-volume.md) of its volume to
+> move it to another server. A mirror isn't a backup: see [Back up a database](#back-up-a-database).
 
 ## Add a database
 
