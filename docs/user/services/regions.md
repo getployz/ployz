@@ -77,7 +77,7 @@ pick it.
 The region is a staged change like any other: `ployz diff` shows it as `@environment.region`,
 and `ployz discard @environment.region` drops it. In Ployz Cloud, the environment's bottom bar
 counts it and **Details** lists it as **Region**, where you can discard it. To deploy it, use
-[**Deploy**](../deploy/deployments.md#deploy-from-the-dashboard) in the dashboard or run
+[**Deploy**](../deploy/deployments.md#deploy-your-changes) in the dashboard or run
 `ployz deploy` on an approved device. The
 [Ployz agent](../account/agent-sidebar.md) can stage a region too. When its deploy asks for your
 approval, the page shows the region.

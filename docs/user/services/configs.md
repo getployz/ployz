@@ -117,4 +117,4 @@ likewise be selected with `web.configs.@UUID`; discarding it preserves another c
 even when the configs share a name. `ployz diff` names a mount by its config, as `web.configs.sentry`;
 `ployz diff --json` keeps the exact `web.configs.@UUID` path beside `configName`.
 
-Next, [review your deployments](../deploy/deployments.md).
+Next, [deploy your changes](../deploy/deployments.md).

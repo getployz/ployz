@@ -60,9 +60,9 @@ the top of the page.
 
 A build can wait before it starts:
 
-- **Behind another deployment** in the same environment. See
-  [When another deployment is running](../deploy/deployments.md#when-another-deployment-is-running).
-- **For room on a server.** Each server runs as many builds at once as its **Builds at once**
+- **Behind another deployment** in the environment. See
+  [When another deployment is running](../deploy/follow-a-deployment.md#when-another-deployment-is-running).
+- **For room on a server.** Each server runs as many builds as its **Builds at once**
   allows. Raise it, or let more servers run builds.
 - **For a GitHub runner.** If your servers come next in the build order, the build moves to
   them when GitHub doesn't start it in time.

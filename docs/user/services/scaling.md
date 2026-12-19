@@ -17,7 +17,7 @@ flowchart LR
 
 1. Open your service and go to **Settings → Scale**.
 2. Set **Replicas**, up to 50.
-3. Choose [**Deploy**](../deploy/deployments.md#deploy-from-the-dashboard), or run `ployz deploy`
+3. Choose [**Deploy**](../deploy/deployments.md#deploy-your-changes), or run `ployz deploy`
    on an approved device.
 
 ![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)

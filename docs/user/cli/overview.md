@@ -403,7 +403,6 @@ CI or when a coding agent runs it, it returns the link at once and exits 4, and 
 `deploy` doesn't wait, even with `--approve link`: it exits 4 at once, keeps the link for someone
 who has one, and names `ployz device approve --this-device --connect ssh://root@HOST`, which
 approves this computer on that server. Run it for each server that needs to trust the device.
-See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
 ### Wait for a person's yes
 

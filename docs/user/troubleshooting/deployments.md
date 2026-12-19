@@ -255,7 +255,7 @@ The deploy applied, but part of it didn't happen or couldn't be checked. The lin
 say what:
 
 - **A service is waiting**, as `db is waiting:` with what it waits on, such as a volume with no
-  writer. See [Follow a deployment](../deploy/deployments.md#follow-a-deployment), fix the cause and
+  writer. See [Follow a deployment](../deploy/follow-a-deployment.md), fix the cause and
   deploy again.
 - **An old replica was left running.** See
   [Old and new versions answer at once](#old-and-new-versions-answer-at-once).
@@ -296,7 +296,7 @@ version, and an old worker keeps taking jobs.
 2. Deploy again. With nothing staged, click **Redeploy** on the newest deployment, or run
    `ployz deploy web`.
 
-See [Old replicas left running](../deploy/deployments.md#old-replicas-left-running).
+See [Old replicas](../deploy/follow-a-deployment.md#when-old-replicas-are-left-running).
 
 ## Some requests get the wrong answer after a server lost power
 
