@@ -5,7 +5,7 @@ import { createLambdaHandler } from "./lambda.js";
 import { KmsSigner, PemSigner } from "./signer.js";
 import { APP_ID, keys } from "./test/harness.js";
 
-const config = { appId: APP_ID, clientId: "Iv1.stub", clientSecret: "unused", cloud: "https://cloud.ployz.test" };
+const config = { appId: APP_ID, clientId: "Iv1.stub", clientSecret: "unused" };
 
 describe("signers", () => {
   it("a PemSigner JWT verifies with the App's public key", async () => {

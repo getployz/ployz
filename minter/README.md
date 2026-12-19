@@ -36,7 +36,6 @@ MINTER_APP_KEY_FILE=<pem file, mode 600> \
 MINTER_APP_CLIENT_ID=<client id> \
 MINTER_APP_CLIENT_SECRET_FILE=<file, mode 600> \
 MINTER_BEARER_FILE=<file, mode 600> \
-MINTER_CLOUD_ORIGIN=<Cloud origin> \
 node dist/local.js
 ```
 
@@ -52,7 +51,6 @@ The operator deploys the minter. No CI job does. It runs as an AWS Lambda behind
 | `GITHUB_APP_ID` | The App ID |
 | `GITHUB_APP_CLIENT_ID` | The App's client ID |
 | `GITHUB_APP_CLIENT_SECRET` | The App's client secret |
-| `MINTER_CLOUD_ORIGIN` | Cloud's origin, which the minter puts in every dispatch's `cloud` input |
 
 The Lambda role may call `kms:Sign` on that key and write its own log group, and nothing else. Cloud's IAM user may call `lambda:InvokeFunctionUrl` on the function, and `lambda:InvokeFunction` on it only with `lambda:InvokedViaFunctionUrl` true, and nothing else: AWS requires both for a Function URL with `AWS_IAM` auth. The Lambda entry signs only with KMS, dispatches only the templates in `src/canonical-workflows.json`, and refuses any request that IAM did not authenticate.
 

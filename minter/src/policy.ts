@@ -14,9 +14,6 @@ export type ReadPermissions = Partial<Record<ReadPermission, "read">>;
 export const BUILD_WORKFLOW_FILE = "ployz-build.yml";
 export const BUILD_WORKFLOW_PATH = `.github/workflows/${BUILD_WORKFLOW_FILE}`;
 
-/** Inputs Cloud may set on a dispatch. `cloud` is not among them: the minter fills it from its own config. */
-export const BUILD_INPUTS = ["build", "runner", "commit"] as const;
-
 /** Copied from `PR_CHECK_NAME` in `dashboard/src/modules/config-store/store-pull-requests.ts`, never imported. */
 export const PLOYZ_CHECK_NAMES: ReadonlySet<string> = new Set(["Ployz · ready to merge"]);
 

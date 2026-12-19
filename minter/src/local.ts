@@ -78,7 +78,6 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
       appId,
       clientId: env("MINTER_APP_CLIENT_ID"),
       clientSecret: secretFile("MINTER_APP_CLIENT_SECRET_FILE"),
-      cloud: new URL(env("MINTER_CLOUD_ORIGIN")).origin,
       canonical: canonical(),
     },
   });

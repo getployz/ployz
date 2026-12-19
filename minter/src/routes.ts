@@ -17,8 +17,6 @@ export interface MinterConfig {
   appId: string;
   clientId: string;
   clientSecret: string;
-  /** Cloud's origin, the `cloud` input of every dispatch. Cloud never sets it. */
-  cloud: string;
   /** Digests of the `ployz-build.yml` files the minter dispatches. */
   canonical: ReadonlySet<string>;
 }
@@ -123,7 +121,7 @@ export const ROUTES: Readonly<Record<string, AnyRoute>> = {
       if (!config.canonical.has(digest)) throw new Refusal("the build workflow is not a canonical template");
       const run = await github.json("dispatch_workflow", token, "POST", `/repositories/${body.repository_id}/actions/workflows/${BUILD_WORKFLOW_FILE}/dispatches`, {
         ref: `refs/heads/${body.branch}`,
-        inputs: { ...definedInputs(inputs), cloud: config.cloud },
+        inputs: definedInputs(inputs),
         return_run_details: true,
       });
       const runId = field(run, "workflow_run_id", "number", "dispatch_workflow");

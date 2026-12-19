@@ -14,7 +14,6 @@ export const BUILDER = "b".repeat(40);
 export const CLIENT_SECRET = `stub-client-secret-${randomBytes(8).toString("hex")}`;
 export const CODE = `stub-code-${randomBytes(8).toString("hex")}`;
 export const USER_TOKEN = `ghu_${randomBytes(12).toString("hex")}`;
-export const CLOUD = "https://cloud.ployz.test";
 export const API = "https://api.github.test";
 
 export const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -114,7 +113,6 @@ export function harness(routes: StubRoutes = {}, config: Partial<MinterConfig> =
       appId: APP_ID,
       clientId: "Iv1.stub",
       clientSecret: CLIENT_SECRET,
-      cloud: CLOUD,
       canonical: new Set([workflowDigest(Buffer.from(CANONICAL_WORKFLOW))]),
       ...config,
     },

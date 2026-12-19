@@ -67,7 +67,6 @@ export const handler = (event: FunctionUrlEvent) => {
       appId: env("GITHUB_APP_ID"),
       clientId: env("GITHUB_APP_CLIENT_ID"),
       clientSecret: env("GITHUB_APP_CLIENT_SECRET"),
-      cloud: new URL(env("MINTER_CLOUD_ORIGIN")).origin,
     },
   });
   return deployed(event);

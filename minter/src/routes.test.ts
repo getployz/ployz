@@ -7,7 +7,6 @@ import {
   BUILDER,
   CANONICAL_WORKFLOW,
   CLIENT_SECRET,
-  CLOUD,
   CODE,
   HEAD,
   INSTALLATION,
@@ -110,7 +109,7 @@ describe("/v1/dispatch", () => {
   });
   const valid = { installation_id: INSTALLATION, repository_id: REPOSITORY, branch: "main", inputs: { build: "dep1.web", runner: "ubuntu-latest", commit: HEAD } };
 
-  it("dispatches a canonical file at the branch head, with cloud from config", async () => {
+  it("dispatches a canonical file at the branch head with only the inputs Cloud set", async () => {
     const minter = harness(dispatchRoutes(CANONICAL_WORKFLOW));
     const response = await minter.call("/v1/dispatch", valid);
     expect(response).toEqual({
@@ -119,7 +118,7 @@ describe("/v1/dispatch", () => {
     });
     expect(sent(minter.calls, "POST", DISPATCH)[0]?.body).toEqual({
       ref: "refs/heads/main",
-      inputs: { build: "dep1.web", runner: "ubuntu-latest", commit: HEAD, cloud: CLOUD },
+      inputs: { build: "dep1.web", runner: "ubuntu-latest", commit: HEAD },
       return_run_details: true,
     });
     expect(tokenRequests(minter.calls).map((call) => call.body)).toEqual([
@@ -173,16 +172,16 @@ describe("/v1/dispatch", () => {
     expect(response).toMatchObject({ status: 400, body: { reason: "branch not found" } });
   });
 
-  it("dispatches the shipped rule template with only the commit, and fills cloud", async () => {
+  it("dispatches the shipped rule template with no inputs", async () => {
     const { CANONICAL_DIGESTS } = await import("./policy.js");
     // The docs carry the dashboard's rule template verbatim; a dashboard test holds them to it.
     const docs = readFileSync(new URL("../../docs/user/deploy/github.md", import.meta.url), "utf8");
     const rule = /```yaml\n(name: Ployz build\n[\s\S]*?)```/.exec(docs)?.[1] ?? "";
     expect(rule).toContain("getployz/build/.github/workflows/build.yml@");
     const minter = harness(dispatchRoutes(rule), { canonical: CANONICAL_DIGESTS });
-    const body = { ...valid, inputs: { commit: HEAD } };
+    const body = { ...valid, inputs: {} };
     expect((await minter.call("/v1/dispatch", body)).status).toBe(200);
-    expect(sent(minter.calls, "POST", DISPATCH)[0]?.body).toEqual({ ref: "refs/heads/main", inputs: { commit: HEAD, cloud: CLOUD }, return_run_details: true });
+    expect(sent(minter.calls, "POST", DISPATCH)[0]?.body).toEqual({ ref: "refs/heads/main", inputs: {}, return_run_details: true });
   });
 
   it("refuses the stand-in template, which the shipped set doesn't list", async () => {
