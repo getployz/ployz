@@ -12,9 +12,9 @@ CREATE TABLE "config_store_archive" (
 	"kind" text NOT NULL,
 	"source" text,
 	"source_key" text,
-	"environment_id" text NOT NULL,
-	"project" text NOT NULL,
-	"environment" text NOT NULL,
+	"environment_id" text,
+	"project" text,
+	"environment" text,
 	"namespace" text,
 	"service" text,
 	"author" text,
@@ -22,7 +22,7 @@ CREATE TABLE "config_store_archive" (
 	"payload" jsonb NOT NULL,
 	"archived_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "config_store_archive_pkey" PRIMARY KEY("source","source_key"),
-	CONSTRAINT "config_store_archive_kind_check" CHECK ("kind" in ('draft', 'sealed', 'deploy'))
+	CONSTRAINT "config_store_archive_kind_check" CHECK ("kind" in ('draft', 'sealed', 'deploy', 'setting'))
 );
 --> statement-breakpoint
 ALTER TABLE "service_act" DROP CONSTRAINT "service_act_proposal_id_operation_proposals_id_fkey";--> statement-breakpoint
@@ -58,10 +58,12 @@ DO $$ BEGIN
     ON CONFLICT DO NOTHING;
   END IF;
 END $$;--> statement-breakpoint
--- The Config Store's drafts, service policies, Sealed variables, Deployments and builds, archived in the statement that
+-- The Config Store's drafts, service policies, Sealed variables, Deployments, builds and settings, archived in the statement that
 -- drops its tables, its migration ledger, change log and forget triggers. Sealed values stay inside each row's text as the
--- ciphertext they were. A Store from before a table's migration lacks it, so each copy runs only when its table exists,
--- and reads columns a later migration added from the row's JSON, where a missing one is NULL.
+-- ciphertext they were, and auto-deploy rules the signed text they were. A Store from before a table's migration lacks
+-- it, so each copy runs only when its table exists, and reads columns a later migration added from the row's JSON, where
+-- a missing one is NULL. Build orders, region names, PR plans and removal marks keep only the owner they had: an
+-- Organization, a Project, or an Environment while it still exists.
 DO $$ DECLARE
   stored record;
   copied record;
@@ -98,7 +100,11 @@ BEGIN
         'coalesce(to_jsonb(x)->>''admitted_by_user'', to_jsonb(x)->>''admitted_by'')', '(to_jsonb(x)->>''admitted'')::bigint',
         format('to_jsonb(x) || jsonb_build_object(''rows'', %s, ''steps'', %s)', deployment_rows, deployment_steps)),
       ('config_build', 'deploy', 'JOIN config_deployment d ON d."environment_id" = w.environment_id JOIN config_build x ON x."deployment_id" = d."id"',
-        'jsonb_build_array(x."deployment_id", x."service")', 'to_jsonb(d)->>''namespace''', 'x."service"', 'NULL', '(to_jsonb(x)->>''started'')::bigint', 'to_jsonb(x)')
+        'jsonb_build_array(x."deployment_id", x."service")', 'to_jsonb(d)->>''namespace''', 'x."service"', 'NULL', '(to_jsonb(x)->>''started'')::bigint', 'to_jsonb(x)'),
+      ('config_auto_deploy_rules', 'setting', 'JOIN config_auto_deploy_rules x ON x."environment_id" = w.environment_id',
+        'jsonb_build_array(x."environment_id", x."rule_id")', 'w."namespace"', 'NULL', 'NULL', 'NULL', 'to_jsonb(x)'),
+      ('config_auto_deploy_rule', 'setting', 'JOIN config_auto_deploy_rule x ON x."environment_id" = w.environment_id',
+        'jsonb_build_array(x."environment_id")', 'w."namespace"', 'NULL', 'NULL', 'NULL', 'to_jsonb(x)')
     ) AS c (source, kind, joined, source_key, namespace, service, author, at, payload) LOOP
       IF to_regclass('public.' || copied.source) IS NOT NULL THEN
         EXECUTE format(
@@ -112,6 +118,38 @@ BEGIN
           copied.payload, copied.joined);
       END IF;
     END LOOP;
+  END IF;
+  IF to_regclass('public.config_build_order') IS NOT NULL THEN
+    INSERT INTO "config_store_archive" ("organization_id", "kind", "source", "source_key", "payload")
+    SELECT o."id", 'setting', 'config_build_order', jsonb_build_array(x."organization_id")::text, to_jsonb(x)
+    FROM config_build_order x JOIN "organization" o ON o."id"::text = x."organization_id"
+    ON CONFLICT DO NOTHING;
+  END IF;
+  IF to_regclass('public.config_region_name') IS NOT NULL THEN
+    INSERT INTO "config_store_archive" ("organization_id", "kind", "source", "source_key", "payload")
+    SELECT o."id", 'setting', 'config_region_name', jsonb_build_array(x."organization_id", x."key")::text, to_jsonb(x)
+    FROM config_region_name x JOIN "organization" o ON o."id"::text = x."organization_id"
+    ON CONFLICT DO NOTHING;
+  END IF;
+  IF to_regclass('public.config_pr_plan') IS NOT NULL THEN
+    INSERT INTO "config_store_archive" ("organization_id", "kind", "source", "source_key", "project", "payload")
+    SELECT o."id", 'setting', 'config_pr_plan', jsonb_build_array(x."project_id", x."repository_id")::text, p."name", to_jsonb(x)
+    FROM config_pr_plan x
+      JOIN config_project p ON p."id" = x."project_id"
+      JOIN "organization" o ON o."id"::text = x."organization_id"
+    ON CONFLICT DO NOTHING;
+  END IF;
+  IF to_regclass('public.config_removal_mark') IS NOT NULL THEN
+    INSERT INTO "config_store_archive"
+      ("organization_id", "kind", "source", "source_key", "environment_id", "project", "environment", "namespace", "author", "at", "payload")
+    SELECT o."id", 'setting', 'config_removal_mark', jsonb_build_array(x."id")::text, e."id", p."name", e."name", n."namespace",
+      x."by", x."at", to_jsonb(x)
+    FROM config_removal_mark x
+      JOIN "organization" o ON o."id"::text = x."organization_id"
+      LEFT JOIN config_environment e ON e."id" = x."environment_id"
+      LEFT JOIN config_project p ON p."id" = coalesce(x."project_id", e."project_id")
+      LEFT JOIN config_namespace n ON n."environment_id" = e."id"
+    ON CONFLICT DO NOTHING;
   END IF;
   FOR stored IN SELECT tablename FROM pg_tables
     WHERE schemaname = 'public' AND tablename LIKE 'config\_%' AND tablename <> 'config_store_archive' LOOP
