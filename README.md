@@ -191,7 +191,7 @@ Turn on **Production** on [Ployz Cloud](https://ployz.dev) when you want externa
 
 ## Self-hosting the dashboard
 
-Run the dashboard yourself instead of Ployz Cloud. See [dashboard/README.md](dashboard/README.md#self-host) and [docs/user/self-hosting.md](docs/user/self-hosting.md).
+Run the dashboard yourself instead of Ployz Cloud. See the operator guide, [dashboard/self-host/README.md](dashboard/self-host/README.md).
 
 ## Contributing
 

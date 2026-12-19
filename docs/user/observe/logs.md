@@ -124,10 +124,10 @@ Ployz hides your Sealed values before a line leaves the server. See
 Live output always streams from your servers. Older lines and search come from Ployz Cloud's log
 history. The Logs page says when Cloud has none, and a service's **Logs** tab says the rest:
 
-- **Log history isn’t set up.** This Cloud has no ClickHouse. On
-  [self-hosted](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) Cloud, set
-  `CLICKHOUSE_PASSWORD` and start with `--profile observe`. Live output still works, and search
-  covers only the lines loaded in the page.
+- **Log history isn’t set up.** This Cloud has no ClickHouse. On a
+  [self-hosted](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) Cloud, its operator
+  turns on the `observe` profile. Live output still works, and search covers only the lines loaded
+  in the page.
 - **This service isn’t sending logs yet.** A container started before this release still uses
   Docker's old log settings, so its logs never reach Cloud. Click **Redeploy** to replace it.
   It deploys the whole environment.

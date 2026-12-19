@@ -27,7 +27,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: local Cloud (the lab Cloud stands in for a self-hosted one)
 - **Drive:** verify-server `--bare --cloud`
 - **Compat:** CLI→Cloud
-- **Docs:** self-hosting.md#4-sign-in-and-add-a-server
+- **Docs:** dashboard/self-host/README.md#4-sign-in-and-add-a-server (operator guide, outside docs/user)
 
 ### INS-08 Install without ZFS (Docker only)
 - **Surface:** install
@@ -135,7 +135,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 0 Machines (a Docker host) · Volumes: none · Cloud: self-hosted (not prod) · External: GitHub OAuth App and GitHub App, a public https address
 - **Drive:** verify-dashboard (its local Cloud runs the same app but not the compose packaging); otherwise manual on this host
 - **Compat:** Cloud self-host: images are `ghcr.io/getployz/ployz-cloud:${PLOYZ_CLOUD_VERSION}` (the source `dashboard/self-host/compose.yml` refuses to start without it; check the release asset sets it)
-- **Docs:** self-hosting.md#2-configure
+- **Docs:** dashboard/self-host/README.md#2-configure
 
 ### INS-20 Add a server to a self-hosted Cloud
 - **Surface:** install
@@ -144,16 +144,16 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine · Volumes: none · Cloud: self-hosted (the `--cloud` lab Cloud stands in) · External: the production relay for the hosted path
 - **Drive:** verify-server `--cloud`
 - **Compat:** CLI→Cloud, Cloud→Server: a CLI and Cloud on different releases install different Server releases
-- **Docs:** self-hosting.md#4-sign-in-and-add-a-server
+- **Docs:** dashboard/self-host/README.md#4-sign-in-and-add-a-server (operator guide, outside docs/user)
 
 ### INS-21 Upgrade self-hosted Cloud, and refuse an older image
 - **Surface:** install
-- **Reach:** the upgrade script in self-hosting.md with `VERSION=vX.Y.Z` (fetch compose, `pull`, `up -d`, whose `migrate` service applies the migrations); then start an older image against the migrated database; `PLOYZ_ALLOW_OLDER_IMAGE=1`
+- **Reach:** the upgrade script in dashboard/self-host/README.md with `VERSION=vX.Y.Z` (fetch compose, `pull`, `up -d`, whose `migrate` service applies the migrations); then start an older image against the migrated database; `PLOYZ_ALLOW_OLDER_IMAGE=1`
 - **Proof:** the script refuses a tag older than the running one (`… is older than …. Not downgrading.`); after the upgrade `docker compose config --images` shows the new tag and pages load; an older image's `db:migrate`, `web` and `worker` refuse and name the image version; with `PLOYZ_ALLOW_OLDER_IMAGE=1` it starts with a warning
 - **Needs:** 0 Machines (a Docker host) · Volumes: none · Cloud: self-hosted · External: GitHub apps and https address from INS-19
 - **Drive:** manual on this host (no verify skill covers compose packaging)
 - **Compat:** Cloud self-host, upgrade: 11 drizzle and Config Store 0047–0059 migrations (incl. DROP TABLE) between 0.3 and 0.4; a beta.3 → beta.2 rollback likely breaks on 0057
-- **Docs:** self-hosting.md#upgrade
+- **Docs:** dashboard/self-host/README.md#upgrade
 
 ### INS-22 Reseal secrets when upgrading self-hosted Cloud from v0.3.4 or earlier
 - **Surface:** install
@@ -162,7 +162,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine · Volumes: none · Cloud: self-hosted · External: a v0.3.4 self-host database to start from
 - **Drive:** manual (verify-server `--cloud` can't start from an old database)
 - **Compat:** Cloud self-host, upgrade
-- **Docs:** self-hosting.md#upgrading-from-v034-or-earlier
+- **Docs:** **undocumented** (dropped from the operator guide: nobody upgrades from v0.3.4 any more)
 
 ### INS-23 Keep logs and metrics in self-hosted Cloud
 - **Surface:** install
@@ -171,4 +171,4 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine · Volumes: none · Cloud: self-hosted (or the `--cloud` lab Cloud with the observe stack)
 - **Drive:** verify-server `--cloud`; see observe.md for what the pages show
 - **Compat:** Cloud→Server: 0.3 Servers run no Collector, so they show no history in main Cloud
-- **Docs:** self-hosting.md#keep-logs-and-metrics-in-cloud-optional
+- **Docs:** dashboard/self-host/README.md#keep-logs-and-metrics-in-cloud-optional

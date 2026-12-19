@@ -8,9 +8,9 @@ import {
   type SetNotificationInApp,
 } from "#/modules/notifications/notification-types";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { docsUrl } from "#/lib/docs";
+import { selfHostGuideUrl } from "#/lib/docs";
 
-export const EMAIL_SETUP_DOCS = docsUrl("/docs/self-hosting#2-configure");
+export const EMAIL_SETUP_DOCS = selfHostGuideUrl("2-configure");
 /** What the row of a kind that reads observe data says on a Cloud that keeps none. */
 function needsShippingHint(type: NotificationType): string | undefined {
   if (type === "crash") return "Crash notifications need Cloud log shipping.";
@@ -18,7 +18,7 @@ function needsShippingHint(type: NotificationType): string | undefined {
   return undefined;
 }
 
-export const LOG_SHIPPING_DOCS = docsUrl("/docs/self-hosting#keep-logs-and-metrics-in-cloud-optional");
+export const LOG_SHIPPING_DOCS = selfHostGuideUrl("keep-logs-and-metrics-in-cloud-optional");
 
 const LINK = "underline underline-offset-4 hover:text-foreground";
 

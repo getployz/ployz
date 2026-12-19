@@ -108,111 +108,12 @@ same build, and attaches `ployz-cloud-compose.yml` (pinned to that tag) and
 
 ## Self-host
 
-Self-hosted Cloud runs the released image as web and worker beside Inngest,
-Redis, and Postgres ([`self-host/compose.yml`](self-host/compose.yml)). You bring
-your own GitHub apps; billing is off, so Organizations are unlimited. The relay,
-Hosted DNS, installer, and release binaries remain Ployz-hosted.
+[`self-host/README.md`](self-host/README.md) is the operator guide: the GitHub apps, `.env`,
+starting, upgrading and the `observe` profile, for [`self-host/compose.yml`](self-host/compose.yml).
 
-```
-browser ──TLS proxy──► web :3000 ──┐
-GitHub webhooks ───────► web       ├─► Postgres (ployz_cloud, inngest)
-                        worker ◄───┤─► Inngest :8288 API / :8289 Connect ─► Redis
-```
-
-The image is `linux/amd64`. Put a TLS proxy in front of web's `WEB_PORT`. Web is
-published on `WEB_BIND` (default `127.0.0.1`) because Docker-published ports skip UFW;
-a proxy on another host needs a private `WEB_BIND`, never `0.0.0.0`. Inngest publishes
-no host port: web and worker reach it on the compose network.
-
-### 1. Create the GitHub apps
-
-Replace `https://cloud.example.com` with your `APP_URL`.
-
-**OAuth App** (sign-in) at GitHub → Settings → Developer settings → OAuth Apps:
-
-| Field | Value |
-| --- | --- |
-| Homepage URL | `https://cloud.example.com` |
-| Authorization callback URL | `https://cloud.example.com/api/auth/callback/github` |
-
-Copy the Client ID to `GITHUB_CLIENT_ID` and a new client secret to `GITHUB_CLIENT_SECRET`.
-
-**GitHub App** (repository access) at GitHub → Settings → Developer settings → GitHub Apps
-(or under your organization):
-
-| Field | Value |
-| --- | --- |
-| Homepage URL | `https://cloud.example.com` |
-| Callback URL | `https://cloud.example.com/api/github/callback` |
-| Request user authorization (OAuth) during installation | Checked |
-| Webhook URL | `https://cloud.example.com/api/github/webhook` (Active) |
-| Webhook secret | `openssl rand -hex 32`, also `GITHUB_APP_WEBHOOK_SECRET` |
-| Repository permissions | Contents: Read-only, Checks: Read and write, Metadata: Read-only, Actions: Read and write, Pull requests: Read and write |
-| Subscribe to events | Push, Check suite, Workflow run, Pull request |
-
-Actions: Read and write and the Workflow run event are for GitHub builds: Cloud checks for
-the `ployz-build.yml` workflow and dispatches it. Installations created before you add
-them keep building on servers until their owner approves the new permissions in GitHub.
-
-Pull requests: Read-only, Checks: Read and write and the Pull request event are for PR
-Environments: Cloud makes one per pull request and posts a "Ployz · ready to merge" check.
-Pull requests: Read and write lets Cloud keep one comment on each pull request with its
-preview link. Until an installation's owner approves it, the link goes in the check instead.
-Add them only after upgrading to a release that handles pull request deliveries; older
-releases answer those deliveries with an error. Installations created before you add them
-get no PR Environments until their owner approves the new permissions in GitHub.
-
-Installation events are delivered without subscribing. Copy the App ID to
-`GITHUB_APP_ID`, the URL name from `github.com/apps/<slug>` to `GITHUB_APP_SLUG`,
-and a generated private key (the whole PEM, quoted) to `GITHUB_APP_PRIVATE_KEY`.
-Copy its Client ID and a new client secret to `GITHUB_APP_CLIENT_ID` and
-`GITHUB_APP_CLIENT_SECRET`.
-
-**One App for both.** The GitHub App can also serve sign-in in place of the OAuth
-App: set `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` to its client ID and secret. It
-then needs the account permission Email addresses: Read-only, for private emails at
-sign-in, and both Callback URLs, `/api/github/callback` first and
-`/api/auth/callback/github` second, because GitHub sends a fresh installation back
-to the first one.
-
-### 2. Configure and start
-
-Download `ployz-cloud-compose.yml` as `compose.yml` and `ployz-cloud.env.example`
-as `.env` from the release into one directory, then fill in `.env`. Every
-uncommented variable is required; web and worker exit at boot, naming each
-missing or malformed variable.
-Leave all `POLAR_*` and `POSTHOG_*` variables unset.
-
-```sh
-docker compose up -d                             # migrate runs first, then web and worker
-docker compose ps                                # worker turns healthy once Connected
-```
-
-The one-shot `migrate` service runs `db:migrate` on every `docker compose up`, before web and worker start. It applies Cloud's migrations, then opens the Config Store once so its own migrations run there too; a failure in either exits non-zero, and web and worker don't start. web and worker also refuse to start, naming the missing migrations, when the database lacks any migration their image ships. The worker's healthcheck is `/ready`:
-200 while its Inngest Connect connection is active, 503 otherwise. It is not a
-database, schema, or GitHub check. Compose gives the worker a 30-minute
-`stop_grace_period` so active steps drain.
-
-### 3. Sign in, then install the GitHub App
-
-Sign in to Cloud with GitHub first, then install the GitHub App as that same
-GitHub user (from Cloud or `github.com/apps/<slug>`). Installation webhooks are
-only attached to a GitHub account already linked in Cloud.
-
-### Upgrade
-
-Replace `compose.yml` with the asset from `releases/download/<tag>/` (or bump
-`PLOYZ_CLOUD_VERSION`), never `releases/latest`: that is the newest stable
-release and silently downgrades a prerelease install. An image older than the
-database refuses `db:migrate`, web and worker startup (`scripts/check-schema.ts`),
-naming its version; `PLOYZ_ALLOW_OLDER_IMAGE=1` starts it anyway, with a warning, for a
-rollback. Hosted web runs the same check, so a Railway rollback past a migration needs that
-variable on web. The user docs' upgrade snippet refuses a downgrade. Then:
-
-```sh
-docker compose pull
-docker compose up -d
-```
-
-A `compose.yml` from before the `migrate` service applies no migrations on `up`. Replace it, or run
-`docker compose run --rm web npm run db:migrate` before `up -d`.
+The one-shot `migrate` service runs `db:migrate` on every `docker compose up`, before web and
+worker start: Cloud's migrations, then it opens the Config Store once so the Store's own migrations
+run too. A failure in either exits non-zero, and web and worker don't start. An image older than
+the database refuses `db:migrate`, web and worker (`scripts/check-schema.ts`), naming its version;
+`PLOYZ_ALLOW_OLDER_IMAGE=1` starts it anyway, with a warning. Hosted web runs the same check, so a
+Railway rollback past a migration needs that variable on web.

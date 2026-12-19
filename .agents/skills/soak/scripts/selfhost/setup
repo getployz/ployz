@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # setup <app-url> <version>     on the self-host lab's host, as root, from the directory holding these files
 #
-# Installs Ployz Cloud <version> (v0.3.8, say) by docs/user/self-hosting.md into /root/ployz-cloud, with a fake
+# Installs Ployz Cloud <version> (v0.3.8, say) by dashboard/self-host/README.md into /root/ployz-cloud, with a fake
 # GitHub for sign-in, then serves it at <app-url> (https://MY-SERVER) through Caddy and Let's Encrypt. On a bare
 # Boat host, MY-SERVER is the host's IPv6 address with dashes on sslip.io. Every secret is generated here and stays
 # in /root/ployz-cloud/.env, mode 600; nothing is printed. Rerunning keeps .env and redeploys.

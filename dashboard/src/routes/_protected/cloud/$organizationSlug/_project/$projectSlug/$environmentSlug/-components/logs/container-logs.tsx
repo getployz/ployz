@@ -21,10 +21,10 @@ import { deploymentDestination } from "#/modules/config-store/deployments/run-se
 import { getContainerLogStream, type ContainerLogSelection } from "#/modules/runtime/container-log.stream";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
-import { docsUrl } from "#/lib/docs";
+import { selfHostGuideUrl } from "#/lib/docs";
 export type { ContainerLogSelection } from "#/modules/runtime/container-log.stream";
 
-const LOG_HISTORY_DOCS = docsUrl("/docs/self-hosting");
+const LOG_HISTORY_DOCS = selfHostGuideUrl("keep-logs-and-metrics-in-cloud-optional");
 
 const LEVELS = ["error", "warn", "info", "debug"] as const;
 const levelTone = { error: "text-destructive", warn: "text-warning", info: null, debug: "text-muted-foreground" } as const;

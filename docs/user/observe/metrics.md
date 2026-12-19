@@ -134,7 +134,7 @@ picking a range.
 Every metrics view says why it has nothing to show:
 
 - **Metrics aren't enabled on this Service** (or **Server**). Cloud has no ClickHouse. Start the
-  `observe` profile and set `OBSERVE_CLICKHOUSE_URL`, as
+  `observe` profile, as
   [self-hosting](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) describes.
 - **web-1 isn't reporting.** No numbers have arrived in the last minute. The charts still show
   what arrived before. Check that the server runs this release and can reach Cloud.
