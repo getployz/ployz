@@ -34,7 +34,8 @@ couldn't confirm that managed volumes are available. If it appears after a resta
 `sudo zpool status` on that server to check that its storage came back before you replace or remove
 any volumes.
 
-If the page shows **Can't reach your servers right now**, see
+From the CLI, `ployz server ls` lists your servers and `ployz server show web-1` shows one. If the
+page shows **Can't reach your servers right now**, see
 [Troubleshooting servers](../troubleshooting/servers.md#cant-reach-your-servers-right-now).
 
 ## See what runs on a server
@@ -173,8 +174,8 @@ in `default`.
 
 Only the label changes: nothing restarts or moves until your next deploy. If the server hasn't
 picked up the change, the row says so, with **Try again**. Only owners and admins can set a region.
-From the CLI, use `ployz server set web-1 --region fsn` and `ployz region`; see the
-[CLI reference](../reference/cli/server.md).
+From the CLI, `ployz server set web-1 --region fsn` sets a region, `ployz region ls` lists them and
+`ployz region rename` renames one.
 
 **Pool**, under **Placement**, keeps the server for the services whose replicas name that pool; see
 [Run replicas on chosen servers](../services/scaling.md#run-replicas-on-chosen-servers).
