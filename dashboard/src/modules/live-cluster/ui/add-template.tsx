@@ -89,8 +89,8 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
                       <FieldContent>
                         <FieldTitle>{entry.name}</FieldTitle>
                         <FieldDescription>
-                          {entry.summary} {entry.services.map((service) => service.name).join(", ")}
-                          {keepsData(entry) ? ", with a volume" : ""}.
+                          {entry.summary} Adds {entry.services.map((service) => service.name).join(" and ")}
+                          {keepsData(entry) ? ", keeping its data on a volume" : ""}.
                         </FieldDescription>
                       </FieldContent>
                       <RadioGroupItem id={`template-${entry.id}`} value={entry.id} />
