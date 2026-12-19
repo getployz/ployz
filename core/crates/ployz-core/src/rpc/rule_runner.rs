@@ -193,6 +193,8 @@ pub struct RuleCopy {
     pub service: ServiceName,
     pub service_id: ServiceId,
     pub kind: ContainerKind,
+    /// The image the copy runs, as its spec names it.
+    pub image: String,
     #[serde(rename = "gen")]
     pub r#gen: Gen,
     #[serde(default, skip_serializing_if = "Option::is_none")]

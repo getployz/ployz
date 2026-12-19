@@ -425,6 +425,7 @@ impl LocalMachine {
                 service: copy.service_name().clone(),
                 service_id: copy.service_id(),
                 kind: copy.kind,
+                image: copy.resolved_spec.container.image.clone(),
                 r#gen: copy.copy_gen(),
                 rotation: copy.rotation.clone(),
                 runtime: copy.runtime.clone(),

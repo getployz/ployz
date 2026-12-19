@@ -368,11 +368,24 @@ async fn replace_everywhere(
             };
             match hooked {
                 Ok(Hooked::Ran) => {}
+                // The command runs once per build, so this run can't deploy past it: the
+                // build is done only if an earlier run already rolled it out everywhere.
                 Ok(Hooked::Earlier) => {
-                    crate::ui::note(format!(
-                        "An earlier run of this build already ran {}'s pre-deploy command, so it rolls {} out. This run leaves it.",
-                        service.service, service.service
-                    ));
+                    let rolled = listed.values().all(|(_, copies)| {
+                        let routed = copies.iter().filter(|copy| {
+                            copy.service == service.service
+                                && copy.kind == ContainerKind::ServiceContainer
+                                && copy.rotation == Some(CopyRotation::In)
+                        });
+                        routed.clone().count() > 0
+                            && routed.into_iter().all(|copy| copy.image == service.image)
+                    });
+                    if !rolled {
+                        failures.push(format!(
+                            "{}: an earlier run of this build already ran its pre-deploy command and didn't finish rolling it out. Push a new commit to deploy again.",
+                            service.service
+                        ));
+                    }
                     continue;
                 }
                 Err(error) => {
