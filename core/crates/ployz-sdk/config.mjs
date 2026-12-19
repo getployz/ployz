@@ -1,4 +1,4 @@
-import { config_request, overlay_patch, patch_fragment, patch_from_fragment, stage_patch } from '#wasm';
+import { config_request, drop_shipped, overlay_patch, patch_fragment, patch_from_fragment, sealed_digest, signed_lines, stage_patch } from '#wasm';
 
 const request = input => JSON.parse(config_request(JSON.stringify(input)));
 export const parseServiceSetting = (field, value) => request({ operation: 'parse_setting', value: { field, value } });
@@ -16,3 +16,6 @@ export const overlayPatch = (patch, installed, complete) => JSON.parse(overlay_p
 export const stagePatch = (patch, action) => JSON.parse(stage_patch(JSON.stringify(patch), JSON.stringify(action)));
 export const patchFragment = patch => patch_fragment(JSON.stringify(patch));
 export const patchFromFragment = fragment => JSON.parse(patch_from_fragment(fragment));
+export const signedLines = (patch, installed, complete, sealedHere) => JSON.parse(signed_lines(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify([...sealedHere])));
+export const sealedDigest = value => sealed_digest(JSON.stringify(value));
+export const dropShipped = (patch, staged, shipped) => JSON.parse(drop_shipped(JSON.stringify(patch), JSON.stringify(staged), JSON.stringify(shipped)));

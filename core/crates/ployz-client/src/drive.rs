@@ -24,7 +24,8 @@ use std::{
 
 use ployz_core::{
     DeployIntent, DeployOutcome, ExecutionError, GithubToken, MachineId, Namespace, PlanOptions,
-    RequestedServiceSpec, RpcError, RuleId, ServiceAttempt,
+    PruneScope, RequestedServiceSpec, RpcError, RuleId, ServiceAttempt, ServiceName,
+    ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
 };
 use serde::{Deserialize, Serialize};
@@ -46,11 +47,15 @@ const PLAN_ATTEMPTS: usize = 3;
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Drive {
-    /// Specs a person signed, and the versions they signed for them.
+    /// Specs a person signed, the versions they signed for them, and the Services the same
+    /// Deploy removes, which need no signature.
     Signed {
         namespace: Namespace,
         specs: Vec<RequestedServiceSpec>,
         versions: Vec<Signed<ServiceVersion>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<ServiceName>>")]
+        removals: Vec<ServiceName>,
     },
     Push {
         repository_id: u64,
@@ -118,9 +123,17 @@ pub async fn drive(
             namespace,
             specs,
             versions,
+            removals,
         } => {
             let approvals = Approvals::signed(versions, RuleProofs::default());
-            let ended = deploy(client, &namespace, specs, approvals, cancellation).await;
+            let ended = deploy(
+                client,
+                &namespace,
+                (specs, removals),
+                approvals,
+                cancellation,
+            )
+            .await;
             vec![DriveDeploy {
                 namespace,
                 rule: None,
@@ -158,22 +171,26 @@ pub async fn pushed_by(
     rules::pushed_by(client, repository_id, branch).await
 }
 
-/// Deploy `specs` in `namespace` and nothing else, carrying `approvals`, under a Deploy
-/// lease on every Server the plan touches. Leases are taken in `MachineId` order; when the
-/// Servers the plan touches grow while they are taken, it plans again.
+/// Deploy `specs` in `namespace` and remove `removals`, nothing else, carrying `approvals`,
+/// under a Deploy lease on every Server the plan touches. Leases are taken in `MachineId`
+/// order; when the Servers the plan touches grow while they are taken, it plans again.
 async fn deploy(
     client: &mut Client,
     namespace: &Namespace,
-    specs: Vec<RequestedServiceSpec>,
+    (specs, removals): (Vec<RequestedServiceSpec>, Vec<ServiceName>),
     approvals: Approvals,
     cancellation: &CancellationToken,
 ) -> Ended {
     let options = PlanOptions {
-        selected: (specs.iter())
-            .map(|spec| ServiceAttempt {
-                name: spec.name.clone(),
-            })
+        selected: (specs.iter().map(|spec| &spec.name))
+            .chain(&removals)
+            .map(|name| ServiceAttempt { name: name.clone() })
             .collect(),
+        prune: match removals.is_empty() {
+            true => PruneScope::default(),
+            false => PruneScope::Removals,
+        },
+        removals: ServiceRemovals::from_names(removals),
         placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
         ..PlanOptions::default()
     };

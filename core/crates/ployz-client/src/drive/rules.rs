@@ -213,7 +213,14 @@ async fn built(
         })
         .collect();
     let approvals = Approvals::signed(Vec::new(), proofs);
-    let ended = super::deploy(client, &rule.body.namespace, specs, approvals, cancellation).await;
+    let ended = super::deploy(
+        client,
+        &rule.body.namespace,
+        (specs, Vec::new()),
+        approvals,
+        cancellation,
+    )
+    .await;
     drop(retained);
     ended
 }
@@ -294,7 +301,14 @@ pub(super) async fn follow(
             }
             (false, _) => {
                 let approvals = Approvals::signed(Vec::new(), proofs);
-                super::deploy(client, &rule.body.namespace, specs, approvals, cancellation).await
+                super::deploy(
+                    client,
+                    &rule.body.namespace,
+                    (specs, Vec::new()),
+                    approvals,
+                    cancellation,
+                )
+                .await
             }
         };
         runs.push(DriveDeploy {

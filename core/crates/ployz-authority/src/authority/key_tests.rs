@@ -354,6 +354,45 @@ mod passkey_device {
     }
 
     #[test]
+    fn a_trusted_passkey_trusts_a_browser_key_only_at_its_scope_and_only_for_a_visit() {
+        let authenticator = authenticator();
+        let browser = ClientAccess::Browser {
+            scope: ClientScope::Operator,
+        };
+        let key = ClientKey::from_bytes([4; 32]);
+        let draft = |expires: u64| {
+            KeyStep::passkey_client(
+                cluster(),
+                (key, browser, at(expires)),
+                vec![here()],
+                operation(),
+                (at(ISSUED), at(ISSUED + WINDOW)),
+            )
+            .unwrap()
+        };
+        let visit = draft(ISSUED + ClientAccess::BROWSER_LIFETIME_MILLIS);
+        let step = sent(&visit.step, &visit.bundle, &authenticator);
+        let (verified, _) = verify(&step, &facts(&trusting(&authenticator), ISSUED)).unwrap();
+        let KeyVerified::Trust { key: trusted, .. } = verified else {
+            panic!("a trust");
+        };
+        assert_eq!(
+            *trusted,
+            NewKey::Client {
+                key,
+                access: browser,
+                expires_at: at(ISSUED + ClientAccess::BROWSER_LIFETIME_MILLIS),
+            }
+        );
+        let longer = draft(ISSUED + ClientAccess::BROWSER_LIFETIME_MILLIS + 1);
+        let step = sent(&longer.step, &longer.bundle, &authenticator);
+        assert!(
+            verify(&step, &facts(&trusting(&authenticator), ISSUED)).is_err(),
+            "a browser key never outlives one visit"
+        );
+    }
+
+    #[test]
     fn one_passkey_tap_removes_each_key_on_any_machine_long_after_its_window() {
         let authenticator = authenticator();
         let keys = vec![

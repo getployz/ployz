@@ -1,4 +1,4 @@
-import type { Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput } from './generated/payloads';
+import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -52,3 +52,12 @@ export function patchFragment(patch: Patch): string;
 
 /** The Patch a link's fragment carries. Throws an Error that says the link is damaged. */
 export function patchFromFragment(fragment: string): Patch;
+
+/** What a person reads before their passkey signs `patch` landed on `installed`, every line as `ployz deploy` words it: each field signed, Sealed values only as secrets, each URL's real host, and each secret a change hands to another Service. `sealedHere` holds the {@link sealedDigest} of each value this browser sealed. */
+export function signedLines(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, sealedHere: Iterable<string>): SignedLine[];
+
+/** The digest {@link signedLines} knows a Sealed value this browser sealed by. */
+export function sealedDigest(value: EnvValue): string;
+
+/** `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed; a Service someone staged more on since keeps its changes. */
+export function dropShipped(patch: Patch, staged: Patch, shipped: Patch): Patch;

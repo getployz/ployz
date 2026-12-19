@@ -172,23 +172,6 @@ impl Setting {
     }
 }
 
-/// `value` as a person reads it: its text, with each Sealed part shown as `secret` says.
-pub(crate) fn rendered(
-    value: &EnvValue,
-    secret: &dyn Fn(&ployz_core::SealedValue) -> String,
-) -> String {
-    match value {
-        EnvValue::Text(text) => text.clone(),
-        EnvValue::Sealed(part) => secret(part),
-        EnvValue::Template(template) => (template.template.iter())
-            .map(|part| match part {
-                ployz_core::EnvPart::Text(text) => text.clone(),
-                ployz_core::EnvPart::Sealed(part) => secret(part),
-            })
-            .collect(),
-    }
-}
-
 pub(crate) fn shown_var(value: &EnvValue) -> Value {
     match value.text() {
         Some(text) => json!(text),
