@@ -5,8 +5,13 @@ shots=$dash/scripts/docs-shots/shots.json
 images=$(cd "$dash/../docs/user/images" && pwd)
 run=$dash/.verify/run
 
+wanted=("$@")
+for image in "${wanted[@]}"; do
+  jq -e --arg image "$image" 'any(.[]; .image == $image)' "$shots" > /dev/null || { echo "run.sh: $image is not in shots.json" >&2; exit 1; }
+done
+
 [ ! -f "$run/session" ] || agent-browser --session "$(cat "$run/session")" close > /dev/null
-VERIFY_IDLE_TIMEOUT=0 "$dash/scripts/verify/up.sh" > /dev/null
+env -u SERVERS -u FAKE_SERVERS -u FAKE_GITHUB -u BILLING -u MAIL VERIFY_IDLE_TIMEOUT=0 "$dash/scripts/verify/up.sh" > /dev/null
 [ "${KEEP:-0}" = 1 ] || trap '"$dash/scripts/verify/down.sh" > /dev/null' EXIT
 "$dash/scripts/verify/as.sh" ada > /dev/null
 base=http://localhost:$(sed -n 's/^PORT=//p' "$run/env")
@@ -50,7 +55,6 @@ step() {
 ab open "$base/cloud/ada/shop/production"
 ab wait --text "acme.com" || ab reload
 
-wanted=("$@")
 taken=() skipped=()
 while IFS= read -r shot; do
   image=$(jq -r .image <<< "$shot")
@@ -69,5 +73,5 @@ while IFS= read -r shot; do
   taken+=("$image")
 done < <(jq -c '.[]' "$shots")
 
-printf 'took %s\n' "${taken[@]}"
+[ ${#taken[@]} -eq 0 ] || printf 'took %s\n' "${taken[@]}"
 [ ${#skipped[@]} -eq 0 ] || printf 'skipped %s\n' "${skipped[@]}"

@@ -68,6 +68,7 @@ def screenshots(root):
     problems += [f"{IMAGES}/manifest.json: {image} is not an image there" for image in sorted(set(manifest) - images)]
     shots = {shot["image"] for shot in json.loads((root / SHOTS).read_text())}
     problems += [f"{SHOTS}: no entry for {image}" for image in sorted(images - shots)]
+    problems += [f"{SHOTS}: {image} is not an image in {IMAGES}" for image in sorted(shots - images)]
     stale = []
     for image in sorted(images & set(manifest)):
         covers = manifest[image].get("covers", [])
@@ -92,7 +93,7 @@ def report(problems, stale, unsynced, stale_images):
     if stale_images:
         lines += ["", f"| Screenshot in {IMAGES} | Taken | Commits since on covered code |", "|---|---|---|"]
         lines += [f"| {image} | {taken} | {commits} |" for commits, image, taken in stale_images]
-        lines += ["", "Retake them with `dashboard/scripts/docs-shots/run.sh IMAGE...`."]
+        lines += ["", f"`dashboard/scripts/docs-shots/run.sh IMAGE...` retakes the ones {SHOTS} gives steps; it lists what the rest need."]
     return "\n".join(lines).strip()
 
 

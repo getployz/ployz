@@ -48,6 +48,15 @@
           "option",
           "Database"
         ]
+      },
+      {
+        "type": "postgres"
+      },
+      {
+        "show": [
+          "option",
+          "PostgreSQL"
+        ]
       }
     ]
   },
@@ -289,7 +298,8 @@
     "element": [
       "region",
       "Resource inspector"
-    ]
+    ],
+    "height": 1000
   },
   {
     "image": "service-settings-deploy.png",
@@ -359,7 +369,7 @@
         ]
       },
       {
-        "type": "DATABASE_URL"
+        "type": "DB_PORT"
       },
       {
         "click": [

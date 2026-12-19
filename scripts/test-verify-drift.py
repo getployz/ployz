@@ -77,7 +77,7 @@ class VerifyDriftTest(unittest.TestCase):
             shots = root / "dashboard/scripts/docs-shots"
             shots.mkdir(parents=True)
             (shots / "shots.json").write_text(json.dumps([
-                {"image": name} for name in ["stale.png", "fresh.png", "unlisted.png", "bare.png"]
+                {"image": name} for name in ["stale.png", "fresh.png", "unlisted.png", "bare.png", "renamed.png"]
             ]))
             git("add", ".")
             git("commit", "-qm", "base")
@@ -91,6 +91,7 @@ class VerifyDriftTest(unittest.TestCase):
                 "docs/user/images/unlisted.png: no entry in manifest.json",
                 "docs/user/images/manifest.json: deleted.png is not an image there",
                 "dashboard/scripts/docs-shots/shots.json: no entry for gone.png",
+                "dashboard/scripts/docs-shots/shots.json: renamed.png is not an image in docs/user/images",
                 "docs/user/images/manifest.json: bare.png has no covers",
                 "docs/user/images/gone.png: covers dashboard/gone.tsx, which is not in the repository",
             ])
