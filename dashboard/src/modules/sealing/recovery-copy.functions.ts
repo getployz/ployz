@@ -2,7 +2,7 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
-import { readPasskeyCopySetup, readRecovery, recoverWithPasskey, wrapPasskeyCopy } from "./recovery-copy.server";
+import { readKeyHolders, readPasskeyCopySetup, readRecovery, recoverWithPasskey, wrapPasskeyCopy } from "./recovery-copy.server";
 
 const Base64Url = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,4096}$/));
 const Assertion = Schema.Struct({
@@ -23,6 +23,14 @@ export const readPasskeyCopySetupFn = createServerFn({ method: "GET" })
   .handler(({ context, data }) => {
     setResponseHeader("cache-control", "private, no-store");
     return runActor(context, readPasskeyCopySetup(context.actor, data.organizationSlug));
+  });
+
+export const readKeyHoldersFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(OrganizationSlugInput))
+  .handler(({ context, data }) => {
+    setResponseHeader("cache-control", "private, no-store");
+    return runActor(context, readKeyHolders(context.actor, data.organizationSlug));
   });
 
 export const wrapPasskeyCopyFn = createServerFn({ method: "POST" })

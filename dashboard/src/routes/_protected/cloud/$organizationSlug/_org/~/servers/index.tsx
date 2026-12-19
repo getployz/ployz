@@ -12,7 +12,7 @@ import { FleetHealth } from "./-components/fleet-health";
 import { JoiningRow, PendingJoins, usePendingJoins } from "./-components/pending-joins";
 import { SERVER_LIST, ServerRow } from "./-components/server-row";
 import { serversPageState } from "./-components/servers-page-state";
-import { SealingAlerts } from "./-components/sealing-alerts";
+import { KeyHolderCount, SealingAlerts } from "./-components/sealing-alerts";
 import { ServersSkeleton } from "./-components/servers-skeleton";
 import { ServersStaleAlert, ServersUnreachable } from "./-components/servers-unreachable";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
@@ -44,6 +44,7 @@ function RouteComponent() {
       <AddServerDialog organizationSlug={organizationSlug} label="Add server" />
     )}>
       <SealingAlerts organizationSlug={organizationSlug} servers={servers} />
+      <KeyHolderCount organizationSlug={organizationSlug} />
       {page.kind === "fleet" || page.kind === "first-run" ? <PendingJoins organizationSlug={organizationSlug} joins={joins.filter((join) => !join.cliApproving)} /> : null}
       {page.kind === "loading" ? (
         <ServersSkeleton />

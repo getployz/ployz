@@ -51,6 +51,7 @@ const SPINNER_FILES = {
   "modules/passkeys/ask-trust.tsx": "an ask to be trusted waiting on Cloud",
   "modules/machines/add-server/join-approval.tsx": "a join's approval waiting on the identity step, then on the Server",
   "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
+  "modules/sealing/key-holders-banner.tsx": "Keep a copy on your passkey, writing",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/EnvironmentHistory.tsx": "a Restore waiting on the Store",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/BottomBar.tsx": "a Save or Deploy waiting on the Store",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/EnvironmentChangesReview.tsx": "a Save or Deploy waiting on the Store",
@@ -100,7 +101,8 @@ const NETWORK_FILES = {
 /** Remote Reads a loader cannot prefetch, and what warms them instead. */
 const ON_DEMAND_READS = {
   recoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
-  passkeyCopySetupQueryOptions: "read by the passkey list once it shows; the Add recovery copy offer appears once it lands",
+  passkeyCopySetupQueryOptions: "read by the passkey list once it shows, and by the key holders banner while only Servers hold the key; the Keep a copy offer appears once it lands",
+  keyHoldersQueryOptions: "read by every Organization page's banner, which shows only once it lands and says only Servers hold the key",
   logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
   runningServersQueryOptions: "read only once Cloud can't reach the Cluster; Forget stays hidden until it lands",
   clusterFoundedQueryOptions: "read only while this tab holds a Cloudflare token for the first Server, which runs the tunnel setup once it founds",

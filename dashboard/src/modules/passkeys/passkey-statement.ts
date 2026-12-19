@@ -6,6 +6,7 @@
 import type { PasskeyAssertion } from "@ployz/sdk";
 import { base64url } from "#/lib/bytes";
 import { identityStep } from "./identity-step";
+import { prfBytes } from "./prf-bytes";
 import type { Problem } from "./passkey-trouble";
 
 /**
@@ -87,8 +88,7 @@ async function promptPasskey(
     signature: base64url(response.signature),
   };
   if (prfSalt === undefined) return assertion;
-  const first = credential.getClientExtensionResults().prf?.results?.first;
-  return { assertion, prf: first === undefined ? null : new Uint8Array(first instanceof ArrayBuffer ? first : first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength)) };
+  return { assertion, prf: prfBytes(credential.getClientExtensionResults().prf?.results?.first) };
 }
 
 export type IdentityCard = "shown" | "skipped";

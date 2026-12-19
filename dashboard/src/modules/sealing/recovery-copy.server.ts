@@ -15,6 +15,7 @@ import { currentFounder } from "#/modules/runtime/connections.server";
 import { type ClusterOutOfTime, clusterRead, firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSdkError } from "#/modules/runtime/ployz.server";
 import { awaitedSealingKey, heldSealingKey } from "#/modules/sealing/awaited-key";
+import { keyHolders } from "#/modules/sealing/sealing-holders";
 import { bindUserDevice } from "#/modules/key-removal/key-removal.server";
 import { Database } from "#/server/database.server";
 import { Conflict, Unavailable, Validation } from "#/server/public-error";
@@ -68,6 +69,27 @@ export const readPasskeyCopySetup = Effect.fn("RecoveryCopy.readSetup")(function
     .flatMap(({ passkeys }) => passkeys?.map(({ code }) => code) ?? []);
   const passkeys = missing.filter(({ code }) => trusted.includes(code)).map(({ code, credentialId }) => ({ code, credentialId }));
   return passkeys.length === 0 ? null : { organizationId, sealingKey, passkeys };
+});
+
+/** How many Servers and copies hold the Cluster's Sealing Key, as the Servers trust them now. */
+export const readKeyHolders = Effect.fn("RecoveryCopy.readHolders")(function* (actor: Actor, organizationSlug: string) {
+  const organizationId = yield* memberOf(actor, organizationSlug, "servers:read");
+  if (organizationId === null) return null;
+  const machines = yield* runtimeMachines(organizationId);
+  const sealingKey = heldSealingKey(machines.map((machine) => machine.runtime.sealing));
+  if (sealingKey === null) return null;
+  const trusted = yield* entryTrust(organizationId);
+  if (trusted === null) return null;
+  const { drizzle } = yield* Database;
+  const cloudCopies = yield* drizzle.select({ kind: organizationRecoveryCopy.holderKind, code: organizationRecoveryCopy.holderCode })
+    .from(organizationRecoveryCopy)
+    .where(and(eq(organizationRecoveryCopy.organizationId, organizationId), eq(organizationRecoveryCopy.sealingPublicKey, sealingKey)));
+  return keyHolders({
+    servers: machines.filter(({ runtime }) => runtime.sealing?.kind === "held").length,
+    cloudCopies: cloudCopies.flatMap(({ kind, code }) => kind === "passkey" || kind === "device" ? [{ kind, code }] : []),
+    trusted,
+    serverCopies: trusted.recoveryHolders,
+  });
 });
 
 export const wrapPasskeyCopy = Effect.fn("RecoveryCopy.wrap")(function* (actor: Actor, input: {

@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient, useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
 import { CatchBoundary, getRouteApi, type ErrorComponentProps } from "@tanstack/react-router";
 import { KeyRoundIcon, TerminalIcon } from "lucide-react";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { RouteErrorAlert } from "#/components/route-error-alert";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
@@ -22,10 +21,8 @@ import {
   type PasskeysView,
 } from "#/modules/passkeys/passkeys.queries";
 import { RelativeTime } from "#/components/relative-time";
-import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { passkeyCopySetupQueryOptions } from "#/modules/sealing/recovery-copy.queries";
-import { addPasskeyCopy } from "#/modules/sealing/use-passkey-copy";
-import { toErrorMessage } from "#/lib/error-message";
+import { useKeepPasskeyCopy } from "#/modules/sealing/use-passkey-copy";
 
 const organizationRoute = getRouteApi("/_protected/cloud/$organizationSlug");
 
@@ -121,29 +118,13 @@ function AddRecoveryCopy({ organizationSlug, code, trustedOn }: { organizationSl
   useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: passkeyCopySetupQueryOptions(organizationSlug).queryKey });
   }, [queryClient, organizationSlug, trustedOn]);
-  const [adding, setAdding] = useState(false);
+  const { keep, pending } = useKeepPasskeyCopy(organizationSlug);
   const passkey = setup?.passkeys.find((candidate) => candidate.code === code);
   if (setup == null || passkey === undefined) return null;
-  async function add(copySetup: NonNullable<typeof setup>, holder: NonNullable<typeof passkey>) {
-    setAdding(true);
-    try {
-      await addPasskeyCopy(organizationSlug, copySetup, holder);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["sealing", organizationSlug] }),
-        queryClient.invalidateQueries({ queryKey: ["passkeys", organizationSlug] }),
-      ]);
-    } catch (error) {
-      if (!(error instanceof PasskeyDeclined && error.problem.cancelled === true)) {
-        toast.error(error instanceof PasskeyDeclined ? error.message : toErrorMessage(error, "Couldn't add a recovery copy. Try again."));
-      }
-    } finally {
-      setAdding(false);
-    }
-  }
   return (
-    <Button variant="outline" size="sm" disabled={adding} onClick={() => void add(setup, passkey)}>
-      {adding ? <Spinner data-icon="inline-start" /> : null}
-      Add recovery copy
+    <Button variant="outline" size="sm" disabled={pending} onClick={() => void keep(setup, passkey)}>
+      {pending ? <Spinner data-icon="inline-start" /> : null}
+      Keep a copy
     </Button>
   );
 }
