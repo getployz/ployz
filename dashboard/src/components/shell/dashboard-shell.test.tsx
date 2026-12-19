@@ -169,7 +169,7 @@ it("puts the logo, the four places, the way back to the organization and the acc
   const { rail } = await show();
   const links = within(rail).getAllByRole("link");
   expect(links.map((link) => link.getAttribute("aria-label") ?? link.textContent)).toEqual(
-    ["Projects", "Architecture", "Logs", "Analytics", "Projects", "Servers", "Drafts", "Activity", "Organization"],
+    ["Projects", "Architecture", "History", "Logs", "Analytics", "Projects", "Servers", "Drafts", "Activity", "Organization"],
   );
   expect(links[0]?.getAttribute("href")).toBe("/cloud/acme/~");
   expect(links[0]?.getAttribute("title")).toBe("Projects");
@@ -199,7 +199,7 @@ it("narrows the rail to named icons wherever the canvas shows", async () => {
 it("keeps the four places as tabs on phones", async () => {
   const { router } = await show();
   const tabs = screen.getByRole("navigation", { name: "Places" });
-  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Architecture", "Logs", "Analytics"]);
+  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Architecture", "History", "Logs", "Analytics"]);
   expect(within(tabs).queryByRole("button", { name: "More" })).toBeNull();
   fireEvent.click(within(tabs).getByRole("link", { name: "Analytics" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/store/production/analytics"));

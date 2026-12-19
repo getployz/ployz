@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { linkOptions, type RegisteredRouter } from "@tanstack/react-router";
 import { ENVIRONMENT_INDEX_ROUTE_TO } from "#/lib/environment-routes";
-import { ActivityIcon, Building2Icon, ChartLineIcon, CircleUserRoundIcon, CreditCardIcon, FilePenIcon, LayoutGridIcon, PlugIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
+import { ActivityIcon, Building2Icon, HistoryIcon, ChartLineIcon, CircleUserRoundIcon, CreditCardIcon, FilePenIcon, LayoutGridIcon, PlugIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
 
 type RegisteredPath =
   RegisteredRouter["routeTree"]["types"]["fileRouteTypes"]["to"];
@@ -45,7 +45,7 @@ const SERVERS_PAGES = [
 ] as const satisfies ReadonlyArray<{ id: string; label: string; path: RegisteredPath; routes: readonly RegisteredRouteId[] }>;
 
 /** Architecture is the Environment's canvas. */
-const environmentPlaceOrder = ["architecture", "logs", "analytics"] as const;
+const environmentPlaceOrder = ["architecture", "history", "logs", "analytics"] as const;
 const environmentRailOrder = environmentPlaceOrder;
 type EnvironmentPlace = (typeof environmentPlaceOrder)[number];
 const environmentPlaces = {
@@ -53,6 +53,11 @@ const environmentPlaces = {
     label: "Architecture",
     icon: WorkflowIcon,
     path: ENVIRONMENT_INDEX_ROUTE_TO,
+  },
+  history: {
+    label: "History",
+    icon: HistoryIcon,
+    path: "/cloud/$organizationSlug/$projectSlug/$environmentSlug/history",
   },
   logs: {
     label: "Logs",
