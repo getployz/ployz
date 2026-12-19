@@ -27,10 +27,10 @@ export type DriveAsk = typeof DriveAsk.Type;
 
 /**
  * One drive in one Organization. `key` names the request it answers (a webhook delivery, a hand-off, a follow slot), so
- * sending it again for that request starts nothing new.
+ * sending it again for that request starts nothing new. Drives in one `lane` run one at a time.
  */
 export const driveRequested = defineEvent({
   name: "driver/deploy.requested",
-  schema: Schema.Struct({ organizationId: githubNonEmptyStringSchema, key: githubNonEmptyStringSchema, ask: DriveAsk }),
+  schema: Schema.Struct({ organizationId: githubNonEmptyStringSchema, key: githubNonEmptyStringSchema, lane: githubNonEmptyStringSchema, ask: DriveAsk }),
   id: ({ organizationId, key }) => `drive:${organizationId}:${key}`,
 });

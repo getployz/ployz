@@ -130,7 +130,8 @@ it.live(
           const push = yield* handleGithubWebhookRequest(request("push", "delivery-push", branchPush));
           assert.strictEqual(push.status, 200);
         }
-        const drives = sent.slice(2).map((event) => (event as { id: string }).id);
+        // One send carries every Organization's drive.
+        const drives = sent.slice(2).flatMap((batch) => (batch as { id: string }[]).map((event) => event.id));
         assert.deepStrictEqual(drives.sort(), [
           `drive:${SHOP}:push:delivery-push`, `drive:${SHOP}:push:delivery-push`,
           `drive:${LAB}:push:delivery-push`, `drive:${LAB}:push:delivery-push`,
@@ -141,7 +142,7 @@ it.live(
         ]) {
           assert.strictEqual((yield* handleGithubWebhookRequest(request("push", "delivery-quiet", quiet))).status, 200);
         }
-        assert.strictEqual(sent.length, 6);
+        assert.strictEqual(sent.length, 4);
         assert.strictEqual(
           (yield* handleGithubWebhookRequest(request("push", "delivery-push-malformed", { installation: { id: 17 } }))).status,
           422,

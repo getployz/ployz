@@ -26,7 +26,7 @@ export const createDriveDeploy = (inngest: PloyzInngest, runEffect: EffectRunner
       id: "drive-deploy",
       retries: 2,
       triggers: [{ event: driveRequested.eventType }],
-      concurrency: [{ key: "event.data.organizationId", limit: 4 }],
+      concurrency: [{ key: "event.data.organizationId", limit: 4 }, { key: "event.data.lane", limit: 1 }],
       timeouts: { finish: "2h" },
     },
     async ({ event, step }) => executeDriveDeploy({ event, step }, runEffect),
@@ -40,7 +40,7 @@ export async function executeScheduleRegistryFollow(
   const slot = Math.floor(now.getTime() / (FOLLOW_EVERY_MINUTES * 60_000));
   if (organizationIds.length > 0) {
     await step.sendEvent("follow-tags", organizationIds.map((organizationId) =>
-      driveRequested.create({ organizationId, key: `follow:${slot}`, ask: { kind: "follow" } })));
+      driveRequested.create({ organizationId, key: `follow:${slot}`, lane: `${organizationId}:follow`, ask: { kind: "follow" } })));
   }
   return { organizationCount: organizationIds.length };
 }

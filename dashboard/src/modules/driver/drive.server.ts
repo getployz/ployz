@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import type { Drive, DriveReport } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { organizationAccess } from "#/modules/github/github-access";
-import { GithubAuthority } from "#/modules/github/github-authority.server";
+import { GithubAuthority, githubBuildWorkflowDigest, githubWorkflowTemplates } from "#/modules/github/github-authority.server";
 import { GITHUB_BUILD_WORKFLOW_PATH } from "#/modules/github/github-build-workflow";
 import { readGithubRepositoryContents } from "#/modules/github/github-observation.api";
 import { listLinkedOrganizationIds } from "#/modules/github/github.repository";
@@ -11,25 +11,32 @@ import { sendInngestEvent } from "#/modules/inngest/client";
 import { organizationMachine } from "#/modules/machines/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { type DriveAsk, driveRequested } from "./driver.events";
 
 /** The report stays in the Inngest run's history and its log line (see `runDrive`); Cloud stores no row. */
-export type DriveResult = { readonly skipped: "actions" } | { readonly report: DriveReport };
+export type DriveResult = { readonly skipped: "actions" | "unreachable" } | { readonly report: DriveReport };
+
+/** Whether a commit's `ployz-build.yml`, as GitHub's contents API encodes it, is the rule workflow a push runs. */
+export function actionsBuilds(base64: string | undefined) {
+  return base64 !== undefined && githubWorkflowTemplates().get(githubBuildWorkflowDigest(Buffer.from(base64, "base64"))) === "rule";
+}
 
 /**
- * The Drive a push becomes, or null when GitHub Actions builds it: a repository whose commit holds Ployz's workflow
- * runs it on every push and deploys straight to its Servers. Otherwise a rule Server builds the commit, reading it with
- * a token for that one repository's contents.
+ * The Drive a push becomes, or null when GitHub Actions builds it: a commit whose `ployz-build.yml` is Ployz's rule
+ * workflow runs it on every push and deploys straight to its Servers. Any other file, such as the dispatch-only build
+ * workflow, runs nothing on a push, so a rule Server builds the commit, reading it with a token for that one
+ * repository's contents.
  */
 const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: Extract<DriveAsk, { kind: "push" }>) {
   const access = organizationAccess(organizationId, ask.installationId);
-  const actions = yield* readGithubRepositoryContents(access, ask.repository, GITHUB_BUILD_WORKFLOW_PATH, ask.commit).pipe(
-    Effect.as(true),
-    Effect.catchIf((error) => error._tag === "GithubObservationError" && error.code === "not_found", () => Effect.succeed(false)),
+  const file = yield* readGithubRepositoryContents(access, ask.repository, GITHUB_BUILD_WORKFLOW_PATH, ask.commit).pipe(
+    Effect.map((found) => ("content" in found && found.encoding === "base64" ? found.content : undefined)),
+    Effect.catchIf((error) => error._tag === "GithubObservationError" && error.code === "not_found", () => Effect.succeed(undefined)),
   );
-  if (actions) return null;
+  if (actionsBuilds(file)) return null;
   const reader = yield* (yield* GithubAuthority).readToken(ask.installationId, {
     repositoryIds: [ask.repositoryId],
     permissions: { contents: "read" },
@@ -66,9 +73,14 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
   }
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") {
+    // The next follow reads the tags again, so a follow doesn't retry; a push or a plan does.
+    if (drive.kind === "follow") return { skipped: "unreachable" } satisfies DriveResult;
     return yield* new Unavailable({ message: "Your servers didn't answer. Ployz tries again.", userFacing: true });
   }
-  const report = yield* opened.connected.drive(drive);
+  const report = yield* opened.connected.drive(drive).pipe(
+    Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error) =>
+      Effect.fail(new Validation({ message: `This drive can't run: ${error.message}`, userFacing: true }))),
+  );
   // The run's log is the only place Cloud says how a drive ended.
   yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
   return { report } satisfies DriveResult;
@@ -87,10 +99,13 @@ export type BranchPush = {
 /** Ask each Organization linked to the push's installation to drive it, keyed by the delivery. */
 export const drivePush = Effect.fn("Driver.drivePush")(function* (push: BranchPush) {
   const organizations = yield* listLinkedOrganizationIds(push.installationId);
-  for (const organizationId of organizations) {
-    yield* sendInngestEvent(driveRequested.create({
+  // One send for every Organization, so a failure leaves none of them asked and GitHub's redelivery asks them all.
+  if (organizations.length > 0) {
+    yield* sendInngestEvent(organizations.map((organizationId) => driveRequested.create({
       organizationId,
       key: `push:${push.deliveryId}`,
+      // Pushes to one branch run one at a time, in the order they came, so an older commit never lands last.
+      lane: `${organizationId}:push:${push.repositoryId}:${push.branch}`,
       ask: {
         kind: "push",
         installationId: push.installationId,
@@ -99,7 +114,7 @@ export const drivePush = Effect.fn("Driver.drivePush")(function* (push: BranchPu
         branch: push.branch,
         commit: push.commit,
       },
-    }));
+    })));
   }
   return organizations.length;
 });
@@ -132,6 +147,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
   yield* sendInngestEvent(driveRequested.create({
     organizationId: input.organizationId,
     key: `signed:${input.key}`,
+    lane: `${input.organizationId}:signed:${input.key}`,
     ask: { kind: "signed", namespace: input.namespace, specs: input.specs, versions: input.versions },
   }));
   return { handedOff: true } as const;
