@@ -362,6 +362,177 @@ impl Edit {
     }
 }
 
+/// A difference between two specs no Patch edit carries, such as a Volume, a label or a
+/// privilege: a Patch can't make one spec of the other.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unreachable;
+
+/// The edits that make `from`, a spec the Servers run, into `to`, such as a version they
+/// kept, each from what `from` holds: a rollback staged as an ordinary change.
+///
+/// # Errors
+/// [`Unreachable`] when `to` differs from `from` in a way no edit carries.
+pub fn edits_to(
+    from: &crate::ResolvedServiceSpec,
+    to: &RequestedServiceSpec,
+) -> Result<Vec<Edit>, Unreachable> {
+    let was = from.to_requested();
+    let (old, new) = (&was.container, &to.container);
+    let mut edits = Vec::new();
+    let mut edit = |changed: bool, made: Edit| {
+        if changed {
+            edits.push(made);
+        }
+    };
+    edit(
+        old.image != new.image,
+        Edit::Image(Change {
+            from: old.image.clone(),
+            to: new.image.clone(),
+        }),
+    );
+    edit(
+        old.command != new.command,
+        Edit::Command(Change {
+            from: old.command.clone(),
+            to: new.command.clone(),
+        }),
+    );
+    edit(
+        old.entrypoint != new.entrypoint,
+        Edit::Entrypoint(Change {
+            from: old.entrypoint.clone(),
+            to: new.entrypoint.clone(),
+        }),
+    );
+    let keys: BTreeSet<&String> = old
+        .environment
+        .keys()
+        .chain(new.environment.keys())
+        .collect();
+    for key in keys {
+        let (before, after) = (old.environment.get(key), new.environment.get(key));
+        edit(
+            before != after,
+            Edit::Var {
+                key: key.clone(),
+                from: before.cloned(),
+                to: after.cloned(),
+            },
+        );
+    }
+    edit(
+        old.sealed_identity != new.sealed_identity,
+        Edit::SealedIdentity(Change {
+            from: old.sealed_identity.clone(),
+            to: new.sealed_identity.clone(),
+        }),
+    );
+    edit(
+        old.healthcheck != new.healthcheck,
+        Edit::Healthcheck(Change {
+            from: old.healthcheck.clone(),
+            to: new.healthcheck.clone(),
+        }),
+    );
+    edit(
+        old.resources != new.resources,
+        Edit::Resources(Change {
+            from: old.resources.clone(),
+            to: new.resources.clone(),
+        }),
+    );
+    edit(
+        old.restart != new.restart,
+        Edit::Restart(Change {
+            from: old.restart.clone(),
+            to: new.restart.clone(),
+        }),
+    );
+    edit(
+        old.stop_timeout_secs != new.stop_timeout_secs,
+        Edit::StopTimeout(Change {
+            from: old.stop_timeout_secs,
+            to: new.stop_timeout_secs,
+        }),
+    );
+    edit(
+        old.stop_signal != new.stop_signal,
+        Edit::StopSignal(Change {
+            from: old.stop_signal.clone(),
+            to: new.stop_signal.clone(),
+        }),
+    );
+    let (replicas_was, replicas_now) = (Replicas::of(&was), Replicas::of(to));
+    edit(
+        replicas_was != replicas_now,
+        Edit::Replicas(Change {
+            from: replicas_was.clone(),
+            to: replicas_now,
+        }),
+    );
+    edit(
+        was.placement != to.placement,
+        Edit::Placement(Change {
+            from: was.placement.clone(),
+            to: to.placement.clone(),
+        }),
+    );
+    edit(
+        was.ports != to.ports,
+        Edit::Ports(Change {
+            from: was.ports.clone(),
+            to: to.ports.clone(),
+        }),
+    );
+    edit(
+        was.pre_deploy != to.pre_deploy,
+        Edit::PreDeploy(Change {
+            from: was.pre_deploy.clone(),
+            to: to.pre_deploy.clone(),
+        }),
+    );
+    edit(
+        was.update != to.update,
+        Edit::Update(Change {
+            from: was.update.clone(),
+            to: to.update.clone(),
+        }),
+    );
+    let names: BTreeSet<&String> = (was.configs().iter().map(|config| &config.name))
+        .chain(to.configs().iter().map(|config| &config.name))
+        .collect();
+    for name in names {
+        let content = |spec: &RequestedServiceSpec| {
+            (spec.configs().iter())
+                .find(|config| config.name == *name)
+                .map(|config| config.content.clone())
+        };
+        let (before, after) = (content(&was), content(to));
+        edit(
+            before != after,
+            Edit::Config {
+                name: name.clone(),
+                from: before,
+                to: after,
+            },
+        );
+    }
+    edit(
+        was.config_mounts() != to.config_mounts(),
+        Edit::ConfigMounts(Change {
+            from: was.config_mounts().to_vec(),
+            to: to.config_mounts().to_vec(),
+        }),
+    );
+    let mut landed = was.clone();
+    let result = land_edits(&edits, &mut landed);
+    if !result.moved.is_empty() || result.invalid_configs.is_some() || landed != *to {
+        return Err(Unreachable);
+    }
+    Ok(edits)
+}
+
 /// A Service's config files and their mounts, edited together: a mount must name a file
 /// only once every edit of the Service has landed.
 struct ConfigFiles {

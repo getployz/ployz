@@ -410,3 +410,32 @@ fn config_files_and_mounts_land_together_and_must_agree_after() {
     assert_eq!(added.configs()[0].content, b"port = 80");
     assert_eq!(added.config_mounts()[0].config_name, "app.toml");
 }
+
+/// A rollback is the edits from what runs to the kept spec: they land to exactly that spec,
+/// and a difference no edit carries refuses it rather than signing a half rollback.
+#[test]
+fn a_rollback_lands_exactly_the_kept_spec_or_refuses() {
+    let mut kept = config_spec(&[("app.toml", "port = 80")], &["app.toml"]);
+    kept.container
+        .environment
+        .insert("LOG_LEVEL".into(), EnvValue::Text("info".into()));
+    let mut now = config_spec(&[("app.toml", "port = 81")], &[]);
+    now.container.image = "nginx:1.30-alpine".into();
+    now.container
+        .environment
+        .insert("DEBUG".into(), EnvValue::Text("1".into()));
+    let running = now
+        .to_resolved(id('a'), crate::ResolvedUpdateConfig::default())
+        .unwrap();
+    let edits = super::edits_to(&running, &kept).unwrap();
+    let mut landed = running.to_requested();
+    let result = super::land_edits(&edits, &mut landed);
+    assert!(result.moved.is_empty() && result.invalid_configs.is_none());
+    assert_eq!(landed, kept);
+    let mut privileged = kept.clone();
+    privileged.container.privileged = true;
+    assert_eq!(
+        super::edits_to(&running, &privileged),
+        Err(super::Unreachable)
+    );
+}

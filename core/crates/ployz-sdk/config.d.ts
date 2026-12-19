@@ -64,3 +64,6 @@ export function dropShipped(patch: Patch, staged: Patch, shipped: Patch): Patch;
 
 /** A new Managed Volume's birth, which the Service spec that mounts it signs: first written on `first_on`, its nonce this browser's 16 random bytes, as `ployz service add --volume` mints one. */
 export function volumeBirth(asked: { namespace: string; name: string; first_on: string; made_at: number; seed: Uint8Array }): VolumeBirth;
+
+/** The Patch edits that make `running`, the spec a Service runs, into `kept`, a spec its Servers kept: a rollback staged as an ordinary change. Throws an Error when `kept` differs in a way no edit carries. */
+export function editsTo(running: ResolvedServiceSpec, kept: ResolvedServiceSpec): PatchEdit[];

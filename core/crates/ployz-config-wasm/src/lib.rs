@@ -970,3 +970,21 @@ pub fn volume_birth(input: &str) -> Result<String, JsError> {
     };
     serde_json::to_string(&birth).map_err(|error| JsError::new(&error.to_string()))
 }
+
+/// The Patch edits that make the spec a Service runs, `running`, into `kept`, a spec its
+/// Servers kept: a rollback staged as an ordinary change, as [`ployz_core::patch::edits_to`]
+/// makes them.
+///
+/// # Errors
+/// Rejects specs that aren't specs, and a `kept` that differs in a way no edit carries.
+#[wasm_bindgen]
+pub fn edits_to(running: &str, kept: &str) -> Result<String, JsError> {
+    let running: ResolvedServiceSpec =
+        serde_json::from_str(running).map_err(|error| JsError::new(&error.to_string()))?;
+    let kept: ResolvedServiceSpec =
+        serde_json::from_str(kept).map_err(|error| JsError::new(&error.to_string()))?;
+    let edits = ployz_core::patch::edits_to(&running, &kept.to_requested()).map_err(|_| {
+        JsError::new("That version differs in a setting a rollback here can't change. Roll it back with ployz.")
+    })?;
+    serde_json::to_string(&edits).map_err(|error| JsError::new(&error.to_string()))
+}
