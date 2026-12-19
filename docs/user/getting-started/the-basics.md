@@ -54,7 +54,7 @@ The bottom bar collects your staged changes and counts them, like **1 change**. 
 lets you review or discard each one, and **Deploy** ships them all. Each deploy becomes a
 deployment, with its own page and logs. See [Deployments](../deploy/deployments.md).
 
-![The bottom bar with one staged change](../images/bottom-bar-changes.png)
+![The bottom bar with staged changes](../images/bottom-bar-changes.png)
 
 A Git push deploys too, like **Deploy**: the services it builds get your latest commit, and every
 saved change goes along. To send staged changes with the next push, click **Save only** in

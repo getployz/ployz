@@ -14,7 +14,7 @@ environment's canvas is a service, and Ployz runs it as one or more replicas on 
 2. Choose what the service runs, then pick the repository, image or database.
 3. Click **Deploy** in the bottom bar.
 
-![The Add service menu](../images/add-service-menu.png)
+![The Create menu](../images/add-service-menu.png)
 
 | Choose | For | More |
 | --- | --- | --- |

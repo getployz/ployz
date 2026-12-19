@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_DIRS = [".claude/skills", ".agents/skills"]
 IMAGES = "docs/user/images"
+SHOTS = "dashboard/scripts/docs-shots/shots.json"
 
 
 def header(text):
@@ -65,6 +66,8 @@ def screenshots(root):
     images = {Path(path).name for path in listed if path}
     problems = [f"{IMAGES}/{image}: no entry in manifest.json" for image in sorted(images - set(manifest))]
     problems += [f"{IMAGES}/manifest.json: {image} is not an image there" for image in sorted(set(manifest) - images)]
+    shots = {shot["image"] for shot in json.loads((root / SHOTS).read_text())}
+    problems += [f"{SHOTS}: no entry for {image}" for image in sorted(images - shots)]
     stale = []
     for image in sorted(images & set(manifest)):
         covers = manifest[image].get("covers", [])
@@ -89,6 +92,7 @@ def report(problems, stale, unsynced, stale_images):
     if stale_images:
         lines += ["", f"| Screenshot in {IMAGES} | Taken | Commits since on covered code |", "|---|---|---|"]
         lines += [f"| {image} | {taken} | {commits} |" for commits, image, taken in stale_images]
+        lines += ["", "Retake them with `dashboard/scripts/docs-shots/run.sh IMAGE...`."]
     return "\n".join(lines).strip()
 
 

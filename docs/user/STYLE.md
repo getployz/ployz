@@ -138,8 +138,9 @@ error text is the one exception; tell the product team when it uses these words.
   shot to orient the reader (where am I?) and a focused shot of the panel or dialog for a
   specific step. No large empty canvas, nothing blurry. Redact tokens, secrets, IPs and emails
   first. Where one belongs but doesn't exist yet, leave `<!-- screenshot: what it shows -->`.
-  List each image in `images/manifest.json` with the dashboard files it shows (`covers`); the
-  nightly run reports an image whose files changed since it was taken.
+  List each image in `images/manifest.json` with the dashboard files it shows (`covers`), and
+  how to take it in `dashboard/scripts/docs-shots/shots.json`. The nightly run reports an image
+  whose files changed since it was taken; `run.sh` beside `shots.json` retakes it.
 - **Example names:** one app throughout. Project `my-app`, environments `production` and
   `staging`, services `web` and `postgres` (and `worker` when you need a third). The quick
   start uses the example repo `render-examples/express-hello-world`, so its service is
