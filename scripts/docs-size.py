@@ -25,7 +25,7 @@ CEILINGS = {
     "cli/overview.md": 65607,
     "cli/ployz-ts.md": 4699,
     "cli/templates.md": 5026,
-    "deploy/deployments.md": 12488,
+    "deploy/deployments.md": 13196,
     "deploy/docker-image.md": 13862,
     "deploy/follow-a-deployment.md": 5555,
     "deploy/github.md": 28529,

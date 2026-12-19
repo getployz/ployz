@@ -36,8 +36,8 @@ in Details is the approval itself. The bar then shows the deploy, like `Deployin
 then **Live**. If it's refused, your changes stay staged and the message says why.
 
 For 15 minutes after you use your passkey, that browser doesn't ask again; see
-[This browser](../account/security.md#this-browser). A deploy that changes only replicas,
-placement or CPU and memory limits needs no prompt, since your servers already have a signature
+[This browser](../account/security.md#this-browser). A deploy that changes only replica
+counts or CPU and memory limits needs no prompt, since your servers already have a signature
 for that version. When the deploy also changes what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt
 signs the rule.
@@ -87,7 +87,7 @@ menu, or run `ployz deploy --no-prune`. It still removes the services you remove
   may serve again until then.
 - **A CI key can't remove services.** Its deploy is refused with
   `You can't destroy anything here, and this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`
-  Its redeploy of a deploy that removed services is refused too, and names who can run it.
+  It's refused the same way when any server can't be checked. Its redeploy of a deploy that removed services is refused too, and names who can run it.
 - **Deploying only some services never removes another.** `ployz deploy web` also ships the
   services `web` references, with their saved changes. After you remove `big`, `ployz deploy big`
   fails with `Service big is staged for removal; a full Deploy removes it`.
@@ -112,7 +112,8 @@ you never deployed is deleted, after Ployz asks. A new service's image or reposi
 discarded alone: discard the service.
 
 In the CLI, `ployz discard` with no path drops every staged change in the environment, including
-ones someone else or an agent staged, and lists each. Pass a path, like
+ones someone else or an agent staged, and lists each. It goes back to what is deployed, saved changes included, and names the command that brings
+each back; `--target review` matches **Discard all**. Pass a path, like
 `ployz discard web.env.KEY`, to drop one change.
 
 ## Confirm a deploy that deletes data
@@ -130,7 +131,7 @@ deploy.
 
 Ployz asks again if what it would delete changed since you said yes. A Git push can't ask, so it
 keeps the data, and your next deploy asks. If Ployz can't check a server for that data, the
-deploy deletes nothing and names the server; try again once it answers.
+deploy is refused, deletes nothing and names the server; try again once it answers.
 
 ## Deploy from an approved device
 
@@ -191,19 +192,26 @@ Each deploy starts from the last version a person approved and changes only what
 - Any other staged change, in any service, volume or config, stops the deploy before it signs.
   Deploy it from a device, or discard it with the command the error names, which drops it for
   everyone.
-- A service built from source, or never deployed by a person, has no version to start from:
-  deploy it once on a device first.
+- A service built from source, or never deployed by a person, has no version to start from.
+  Switch it to an image, then deploy it once on a device.
 
 What the flags name is saved to the service's settings once the deploy is sent, even if it's then
 refused, and your next deploy ships it.
 
 ## After a server upgrade, deploy each unsigned service once
 
-Servers upgraded from 0.3, or from 0.4.0-beta.2 or earlier, keep running what they ran, but the next deploy of
-each service needs a signature, even one that only scales it down. Deploy each environment once,
-with **Deploy** or `ployz deploy`. That deploy restarts every service once, including ones with a
-volume. A volume made before 0.4 also needs one deploy over SSH from an approved device,
-`ployz deploy --connect ssh://root@<server>`, answering `y` to `Use the data marked above?`.
+Servers upgraded from 0.3, or from 0.4.0-beta.2 or earlier, keep running what they ran, but the
+next deploy of each service needs a signature, even one that only scales it down. Upgrade every
+server first, then `ployz` on your devices. Deploy each environment once, with **Deploy** or
+`ployz deploy`. That deploy restarts every service once, including ones with a volume.
+
+A volume made before 0.4 also needs one deploy over SSH from an approved device:
+
+- For one server, run `ployz deploy --connect ssh://root@<server>` and answer `y` to
+  `Use the data marked above?`. For several, deploy with a [context](../cli/overview.md) that
+  lists every server's connection: one `--connect` reaches only that host.
+- The deploy records where the volume's data began only when every server answers and the
+  containers using it run on one server. Until then the volume works but can't move.
 
 ## Good to know
 
@@ -212,8 +220,8 @@ volume. A volume made before 0.4 also needs one deploy over SSH from an approved
   again.
 - **Sealed values show by name.** An approval never shows a sealed value, so Ployz Cloud could
   replace one before a deploy you approve.
-- **Your signature covers what runs, not where.** Replica counts, placement and CPU and memory
-  limits can change without a new signature. That can stop or slow a service, but can't reach
-  more of your data.
+- **Your signature doesn't cover how many replicas run.** Replica counts and CPU and memory
+  limits can change without a new signature, and so can placement, unless the service mounts a
+  volume or reaches its server. That can stop or slow a service, but can't reach more of your data.
 
 Next: [follow a deployment](follow-a-deployment.md).
