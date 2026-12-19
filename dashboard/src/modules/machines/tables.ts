@@ -265,3 +265,20 @@ export const organizationSealingKey = pgTable(
     ),
   ],
 );
+
+/**
+ * A region's display name in Ployz Cloud, by the key its Servers' `region` label holds. Only Cloud shows it: Servers
+ * place by the key and never read this, so it carries no authority.
+ */
+export const regionName = pgTable(
+  "region_name",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    updatedAt,
+  },
+  (table) => [primaryKey({ columns: [table.organizationId, table.key] })],
+);

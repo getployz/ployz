@@ -27,9 +27,8 @@ function useRegionRules() {
   return rules;
 }
 
-/** The regions the Servers' `region` labels name, each by its key: a region is its label. */
+/** The region keys the Servers' `region` labels name: a region is its label. */
 export function useMachineRegions(_organizationSlug: string, machines: readonly { readonly region: string | null }[]) {
   const rules = useRegionRules();
-  const labels = rules?.regionLabels(machines);
-  return { labels, regions: labels?.map((key) => ({ key, name: key })) };
+  return { labels: rules?.regionLabels(machines) };
 }

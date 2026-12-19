@@ -129,6 +129,7 @@ const COMMAND_FILES = {
   "modules/live-cluster/live-cluster-provider.tsx": "connecting waits on the passkey prompt and on every Server trusting this visit's key; nothing reads a Server before both land",
   "modules/live-cluster/ui/deploy-bar.tsx": "a Deploy waits on the passkey prompt and on Cloud taking the signed plan; it can't be shown as started before both land",
   "routes/_protected/cloud/$organizationSlug/_org/-components/organization-danger.tsx": "deleting an organization is destructive and waits on its Servers letting go",
+  "modules/machines/region-names.tsx": "the rename dialog stays open until Cloud saves every name, so a refused name shows in it",
 };
 
 function walk(dir: string): string[] {
