@@ -33,7 +33,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 ## Services
 
 - [Services](services/services.md): add, rename, restart or delete a service
-- [Service settings](services/settings.md): what each field does
+- [Service settings](reference/service-settings.md): what each field does
 - [Variables](services/variables.md): variables, secrets, references between services
 - [Databases](services/databases.md): PostgreSQL, MySQL, Redis and MongoDB, connecting, backups
 - [Volumes](services/volumes.md): files that survive deploys

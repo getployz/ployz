@@ -130,7 +130,7 @@ impl PolicySetting {
             Self::AutoDeploy => Spec {
                 name: "autoDeploy",
                 label: "Auto-deploy",
-                description: "Deploy the Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once.",
+                description: "Deploy on each push to its branch through the GitHub App, or each new image of its tag. Takes effect at once.",
                 field: "autoDeploy",
                 access: None,
                 core: None,
@@ -158,7 +158,7 @@ impl PolicySetting {
             Self::WatchPaths => Spec {
                 name: "watchPaths",
                 label: "Watch paths",
-                description: "Gitignore-style patterns of repository paths a push must change to auto-deploy; the last matching pattern wins and ! excludes. Empty means any change. Takes effect at once.",
+                description: "Gitignore-style patterns of repository paths a push must change to auto-deploy; the last matching pattern wins and ! excludes. Patterns start at the repository root, whatever the root directory. Empty means any change. Takes effect at once.",
                 field: "watchPaths",
                 access: None,
                 core: None,

@@ -33,7 +33,7 @@ request. See [Environments](../environments/environments.md).
 
 **Service.** One thing that runs: a web app, a worker or a database. It runs your GitHub
 repository, which Ployz builds, or a Docker image, as one or more replicas.
-[Service settings](../services/settings.md) lists what you can set on one.
+[Service settings](../reference/service-settings.md) lists every setting.
 
 **Volume.** A disk attached to one server, where a service keeps files across deploys and
 restarts, like a database's data. The service that uses it runs on that server. See

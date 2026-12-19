@@ -434,14 +434,14 @@ pub(crate) const DIFF: Verb = Verb::cloud(
     review::diff_command,
     Run::Result(review::diff),
 )
-.docs("services/settings.md");
+.docs("reference/service-settings.md");
 pub(crate) const DISCARD: Verb = Verb::cloud(
     "discard",
     Never,
     review::discard_command,
     Run::Result(review::discard),
 )
-.docs("services/settings.md");
+.docs("reference/service-settings.md");
 pub(crate) const DOCS: Verb =
     Verb::local("docs", Never, docs::command, Run::Result(docs::run)).docs("cli/overview.md");
 pub(crate) const DOMAIN_ADD: Verb = Verb::cloud(
@@ -548,10 +548,10 @@ pub(crate) const EXPLAIN: Verb = Verb::cloud(
     catalog::explain_command,
     Run::Result(catalog::explain),
 )
-.docs("services/settings.md");
+.docs("reference/service-settings.md");
 pub(crate) const GET: Verb =
     Verb::cloud("get", Never, config::get_command, Run::Result(config::get))
-        .docs("services/settings.md");
+        .docs("reference/service-settings.md");
 pub(crate) const GITHUB_CAT: Verb = Verb::cloud(
     "github cat",
     Never,
@@ -1108,7 +1108,7 @@ pub(crate) const SET: Verb =
             ("--patch", Stdin::OnDash),
             ("--secret", Stdin::Only),
         ])
-        .docs("services/settings.md");
+        .docs("reference/service-settings.md");
 pub(crate) const STATUS: Verb = Verb::cloud(
     "status",
     Never,

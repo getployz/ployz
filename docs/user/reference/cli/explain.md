@@ -15,4 +15,4 @@ ployz explain [OPTIONS] <path>
 | --- | --- |
 | `<path>` | SERVICE.SETTING, for example web.replicas, or a Setting's name alone, such as memLimit. |
 
-See [services/settings.md](../../services/settings.md).
+See [reference/service-settings.md](../../reference/service-settings.md).
