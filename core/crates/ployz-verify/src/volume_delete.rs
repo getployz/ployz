@@ -23,11 +23,11 @@ pub(crate) enum Outcome {
     Unsupported,
 }
 
+/// `RootRead::incarnation` in ployzd-volplugin's `volume_plugin/marks.rs` and
+/// `VolumeStorage::incarnation` in `volume_plugin/removal.rs`: `zfs:<guid>:0`, the guid alone.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct Token {
     guid: u8,
-    epoch: u8,
-    generation: u8,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -105,14 +105,26 @@ impl State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Action {
+    /// `VolumeSnapshot::observed` in ployz-client's `deploy.rs`, from a listing any number of
+    /// steps old.
     Read(Option<u8>),
+    /// `Client::remove_volume_on` in ployz-connect's `cluster.rs`.
     Send,
+    /// `LocalMachine::remove_volume_exact` in ployzd-core's `local_machine/container.rs`, under
+    /// `finish_volume_delete`'s claims.
     Land,
     RemoveAfterCheck,
+    /// The copy leaves the name for the Trash.
     Discard,
+    /// A fresh create, a seed's landing (`volume_plugin/seed.rs`) or a Mirror landing
+    /// (`VolumeStorage::mirror_land` in `volume_plugin/mirror.rs`): a new dataset.
     Birth,
+    /// A Trash restore (`volume_plugin/trash.rs`): the entry renamed back, its guid unchanged.
     Restore(u8),
-    MoveBack { same_epoch: bool },
+    /// A Move away and back: `VolumeStorage::volume_fence` renames the root into
+    /// `<pool>/ployz-fenced/`, and the copy comes back through a fresh Mirror slot that
+    /// `mirror_land` renames into place.
+    MoveBack,
     Flip,
 }
 
@@ -120,8 +132,7 @@ pub(crate) enum Action {
 pub(crate) enum Broken {
     ByName,
     NoSwitch,
-    GuidOnly,
-    EpochToken,
+    Unfence,
 }
 
 #[derive(Clone, Debug)]
@@ -132,21 +143,6 @@ pub(crate) struct VolumeDeleteModel {
 impl VolumeDeleteModel {
     const fn shipped() -> Self {
         Self { broken: None }
-    }
-
-    fn token(&self, state: &State, copy: u8) -> Token {
-        let made = state.stored(copy);
-        match self.broken {
-            Some(Broken::GuidOnly) => Token {
-                guid: made.guid,
-                ..Token::default()
-            },
-            Some(Broken::EpochToken) => Token {
-                generation: 0,
-                ..made
-            },
-            _ => Token { epoch: 0, ..made },
-        }
     }
 
     fn remove_live(next: &mut State, planned: Option<u8>) {
@@ -215,8 +211,7 @@ impl Model for VolumeDeleteModel {
             Some(_) => {
                 actions.push(Action::Discard);
                 if state.minted < MAX_COPIES {
-                    actions.push(Action::MoveBack { same_epoch: false });
-                    actions.push(Action::MoveBack { same_epoch: true });
+                    actions.push(Action::MoveBack);
                 }
             }
             None => {
@@ -240,7 +235,7 @@ impl Model for VolumeDeleteModel {
                 next.planned = match copy {
                     Some(copy) if state.new_daemon => Planned::Copy {
                         copy,
-                        token: self.token(state, copy),
+                        token: state.stored(copy),
                     },
                     Some(_) | None => Planned::ByName,
                 };
@@ -271,7 +266,7 @@ impl Model for VolumeDeleteModel {
                         Self::report(&mut next, Outcome::Unsupported);
                     }
                     (Route::Exact, Some(token)) => {
-                        let found = state.live.map(|live| self.token(state, live));
+                        let found = state.live.map(|live| state.stored(live));
                         let found = found.as_ref().map_or(Designated::Absent, Designated::Copy);
                         match volume_delete(&token, found) {
                             Verdict::Gone => Self::report(&mut next, Outcome::Removed),
@@ -302,43 +297,25 @@ impl Model for VolumeDeleteModel {
             Action::Birth => {
                 let copy = next.minted;
                 next.minted += 1;
-                next.store(
-                    copy,
-                    Token {
-                        guid: copy,
-                        ..Token::default()
-                    },
-                );
+                next.store(copy, Token { guid: copy });
                 next.live = Some(copy);
                 next.seen.insert(copy);
             }
-            Action::MoveBack { same_epoch } => {
+            Action::MoveBack => {
                 let away = state.live?;
                 let copy = next.minted;
                 next.minted += 1;
-                let away = state.stored(away);
-                next.store(
-                    copy,
-                    Token {
-                        guid: away.guid,
-                        epoch: away.epoch + u8::from(!same_epoch),
-                        generation: away.generation + 1,
-                    },
-                );
+                let guid = match self.broken {
+                    Some(Broken::Unfence) => state.stored(away).guid,
+                    _ => copy,
+                };
+                next.store(copy, Token { guid });
                 next.live = Some(copy);
                 next.seen.insert(copy);
             }
             Action::Restore(copy) => {
                 next.trash.remove(copy);
                 next.restores += 1;
-                let restored = state.stored(copy);
-                next.store(
-                    copy,
-                    Token {
-                        epoch: restored.epoch + 1,
-                        ..restored
-                    },
-                );
                 next.live = Some(copy);
             }
             Action::Flip => {
@@ -431,20 +408,10 @@ mod tests {
     }
 
     #[test]
-    fn a_requested_epoch_takes_a_copy_promoted_again_at_the_same_epoch() {
+    fn a_move_back_into_the_fenced_dataset_is_taken_for_the_copy_read() {
         breaks(
             VolumeDeleteModel {
-                broken: Some(Broken::EpochToken),
-            },
-            "a delete naming its copy removes only that copy",
-        );
-    }
-
-    #[test]
-    fn a_guid_alone_takes_a_copy_moved_back() {
-        breaks(
-            VolumeDeleteModel {
-                broken: Some(Broken::GuidOnly),
+                broken: Some(Broken::Unfence),
             },
             "a delete naming its copy removes only that copy",
         );

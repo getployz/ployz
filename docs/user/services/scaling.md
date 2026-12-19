@@ -26,8 +26,13 @@ Ployz gives each server one replica before any server gets a second, starting fr
 server for each service of each environment, so many projects with a `web` service don't all
 start it on the same servers. Where servers are otherwise equal, one with more memory is more
 likely to get a new replica. A replica that crashes gets no traffic until it recovers. A new replica
-gets none until it passes its [healthcheck](settings.md#healthcheck); once it has, it keeps getting
+gets none until it passes its [healthcheck](../reference/service-settings.md#healthcheck); once it has, it keeps getting
 traffic if the check fails later, and the dashboard warns.
+
+**CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz
+doesn't check that a server has room for them, so leave some headroom. A deploy that only changes
+the CPU limit, or only raises the Memory limit, applies it without restarting replicas. Clearing
+a limit, or lowering or first setting the Memory limit, replaces them.
 
 To run a set number of replicas in each of your [regions](regions.md#run-a-service-in-more-than-one-region),
 click **Add region** under **Replicas**, or use the CLI: `ployz set web.replicas='{"fsn":2,"syd":1}'`.
@@ -107,9 +112,6 @@ can't move to are greyed out with the reason. The header shows **Moving…** unt
 Nothing is pinned. The next deploy places replicas by its usual spread, so it may move this one
 again, even when the service has no rows or `placement`.
 
-**CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz
-doesn't check that a server has room for them, so leave some headroom.
-
 ## Add a server
 
 1. [Add a server](../servers/add-a-server.md#add-one-server-that-joins-right-away). It joins your other servers and takes web
@@ -179,7 +181,7 @@ If `ployz exec -T db -- true` cannot find a running container while a server is 
 it names the missing servers and exits 3. The service may still run there, so an incomplete
 answer does not mean it is gone. `ployz ps` and `ployz logs` also name servers that did not answer.
 They and `ployz status` give each server 3 seconds to answer, so a server that just went down
-delays them about 3 seconds, not 10. Before 0.4.0 they waited 10 seconds.
+delays them about 3 seconds.
 
 To bring services back:
 
@@ -205,9 +207,7 @@ To bring services back:
    A server the others still count as online is skipped the same way when it doesn't answer
    within 10 seconds: Ployz is stopped or frozen there, it is overloaded, or
    [large packets to it are dropped](../troubleshooting/servers.md#large-packets-to-a-server-are-dropped).
-   A server that answers within 10 seconds, however slowly, is deployed as usual. Before 0.4 a
-   deploy skipped only a server with dropped large packets (from 0.3.8) or with Ployz stopped
-   (from 0.3.12), and any other silence failed it with `Machine web-3 did not answer`. A skipped
+   A server that answers within 10 seconds, however slowly, is deployed as usual. A skipped
    server's replicas start on your other servers. Each service whose replicas moved says so on its
    row, as in `switched 1/1; web-3 skipped, copies started on web-1, any copy on web-3 still answers`,
    and `--json` lists a `moved_off` warning naming the service, the skipped server and where its

@@ -11,13 +11,13 @@
 //! are checked as written. Three pieces are copies, and drift unless kept in step:
 //!
 //! - lowering a Service's counts and the Environment's region into its spec, as
-//!   `lower_snapshot` in ployz-core config/lowering.rs does (its `placement` and `regions`);
+//!   `lower_snapshot` in ployz-model config/lowering.rs does (its `placement` and `regions`);
 //! - the Store's rule that a Service with a Volume counts replicas in one region
 //!   (`Problem::Regions` in `problems`, ployz-store rules.rs), by never offering such counts;
 //! - the Store's record of the Deploy: each Service's node outcome (`node_outcomes` in
 //!   ployz-store deployment/outcomes.rs), the Deployment's end (a Refusal fails it, `record`
-//!   in deployment/record.rs), `all_waiting` (deployment/mod.rs) and `live`
-//!   (deployment/history.rs), which skips a Deployment that applied nothing.
+//!   in deployment/record.rs), `all_waiting` (deployment/mod.rs), and `live`
+//!   (deployment/history.rs).
 //!
 //! Out of scope: execution failures, health checks and rollbacks; Bridge endpoint capacity
 //! and host ports (unbounded and none); Global Services; dependencies; a Server that
@@ -328,7 +328,7 @@ impl Scenario {
 pub(crate) struct Broken {
     /// `all_waiting` as it was before R5's fix (2e3364db24): a Deployment reads nothing
     /// applied only when a node was never attempted, so a Service left waiting in some
-    /// regions with an Unchanged node moves Live.
+    /// regions with an Unchanged node reads applied.
     pub(crate) all_waiting_needs_unattempted: bool,
 }
 
@@ -1219,9 +1219,19 @@ impl Verdict<'_> {
         self.applied() && left && !(0..services).any(|service| self.advanced(service))
     }
 
-    /// The config `live` names once this Deploy is recorded, when it moves.
+    /// The config `live` names once this Deploy is recorded, when it moves. `live` reads
+    /// the newest Deployment whose run the Store stamped `live_at` (deployment/history.rs).
+    /// The runner asks for the stamp at the traffic switch, once every operation completed
+    /// and there was at least one (`Switches::finished` in ployz-client deploy/exec/mod.rs),
+    /// and `record` (deployment/record.rs) stamps it only when the preview left no Service
+    /// waiting or refused.
     fn live(&self) -> Option<Config> {
-        (self.applied() && !self.all_waiting()).then(|| self.state.config.clone())
+        (!self.preview.operations.is_empty() && self.preview.waits().next().is_none())
+            .then(|| self.state.config.clone())
+    }
+
+    fn reads_applied(&self) -> bool {
+        self.applied() && !self.all_waiting()
     }
 
     fn held_back(&self) -> bool {
@@ -1500,7 +1510,10 @@ impl Verdict<'_> {
             }
         }
         let unchanged = !self.effects.touched();
-        if unchanged && self.preview.waits().next().is_some() && self.live().is_some() {
+        if unchanged
+            && self.preview.waits().next().is_some()
+            && (self.reads_applied() || self.live().is_some())
+        {
             fail(NOTHING_APPLIED);
         }
         if since.nothing() && !unchanged {
@@ -2077,8 +2090,6 @@ mod tests {
         assert!(broke(&path, WAITS_WHILE_SHORT));
     }
 
-    /// The Store's `all_waiting` before R5 read only blocked Services, so a Deploy that
-    /// left replicas waiting in one region and advanced nothing moved Live.
     #[test]
     fn nothing_applied_needs_the_partial_wait() {
         let model = RegionPlacement {

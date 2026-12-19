@@ -60,7 +60,7 @@ your app against staging's own data.
 
 To move between staging and production, click the environment's name in the top bar.
 
-![The environment switcher: production, the default, and staging](../images/environment-switcher.png)
+![The environment switcher, with production the default](../images/environment-switcher.png)
 
 Staging's `web` follows the same Git branch as production's. To test other code there, pick
 another, like `develop`, in its [Source settings](../deploy/github.md#choose-the-git-branch).

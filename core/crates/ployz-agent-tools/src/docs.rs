@@ -16,7 +16,7 @@ use crate::refusal::Refusal;
 
 include!(concat!(env!("OUT_DIR"), "/docs_pages.rs"));
 
-const UNSEARCHED: &str = "reference/";
+const UNSEARCHED: &str = "reference/cli/";
 
 /// How many sections a search returns.
 pub const RESULTS: usize = 5;
@@ -226,7 +226,7 @@ mod tests {
             "healthcheck failing",
             &[
                 "troubleshooting/deployments.md#my-running-service-fails-its-healthcheck",
-                "services/settings.md#healthcheck",
+                "reference/service-settings.md#healthcheck",
             ],
         ),
         (
@@ -237,7 +237,7 @@ mod tests {
             "private docker registry image",
             &[
                 "deploy/docker-image.md#use-a-private-image",
-                "services/settings.md#registry-credentials",
+                "reference/service-settings.md#registry-credentials",
             ],
         ),
         (

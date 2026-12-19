@@ -17,15 +17,15 @@
 //!
 //! The actors, each step its own transition:
 //!
-//! - the handler, `MachineService::ensure` (ployzd/src/machine_api/local.rs), then
-//!   `converge_now` and `create_and_start` (ployzd/src/machine/local_machine/container.rs):
+//! - the handler, `MachineService::ensure` (ployzd-api/src/machine_api/local.rs), then
+//!   `converge_now` and `create_and_start` (ployzd-core/src/machine/local_machine/container.rs):
 //!   it reads the slot its request names and plans, recovers a half-made Container of that
-//!   key (`matching_creation`, ployzd/src/docker/lifecycle.rs), creates or adopts the
+//!   key (`matching_creation`, ployzd-core/src/docker/lifecycle.rs), creates or adopts the
 //!   Container a name conflict finds, checks the image by ID (`image_differs`) before it
 //!   starts or answers, starts, then reads the Container it acted on and answers. Any of
 //!   those steps may end in an error instead. One request, and one resend after a lost
 //!   answer or a send the entry couldn't dial (`RestartTolerant`,
-//!   ployz/src/deploy/machine_calls/transport.rs), which the entry may refuse to dial again for;
+//!   ployz-client/src/deploy/machine_calls/transport.rs), which the entry may refuse to dial again for;
 //! - the planter, an honest other caller (an older CLI's move of the same copy, a
 //!   hand-written ensure.v1, a second drain), acting at most twice in the slot `move:{old}`
 //!   or in a second drain's minted slot: it creates a Container of either spec and either
@@ -33,7 +33,7 @@
 //!   move's minted slot: only a forger can name it, which is an accepted residual;
 //! - a Machine restore, once: it gives the move's own Container a new ID under the same key
 //!   and spec, and the move remains its creator;
-//! - the drain, `move_container` (ployz/src/deploy/exec/start.rs): it mints its slot once,
+//! - the drain, `move_container` (ployz-client/src/deploy/exec/start.rs): it mints its slot once,
 //!   sends, may cancel at any point the resend wait included, waits out health, and after
 //!   any end but a healthy Container sends one Gone by its slot's key. It reports the
 //!   replacement removed only when that Gone left the slot empty and no send of it went out

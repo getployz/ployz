@@ -458,7 +458,7 @@ mod volume_source {
     //! and its full-stream fallback (mirror.rs). Assume pending wakes are delivered,
     //! local work runs and the child exits on cancellation. No network progress,
     //! timeout or restart helps. Successful transfers and retries belong to
-    //! volume_fence and volume_keep.
+    //! volume_fence.
 
     use super::{Checker, Model, Narrated, Property, Record, Variant, harness};
 

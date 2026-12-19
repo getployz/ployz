@@ -18,4 +18,4 @@ ployz discard [OPTIONS] [path]
 | `<path>` | SERVICE, SERVICE.SETTING, volumes.VOLUME, configs.CONFIG or a `ployz diff` row [default: everything]. |
 | `--target <target>` | Head resets deploy changes; saved abandons draft reversals; review returns everything to the latest save [default: head, or saved for a path only saved lists]. One of `head`, `saved`, `review`. |
 
-See [services/settings.md](../../services/settings.md).
+See [reference/service-settings.md](../../reference/service-settings.md).
