@@ -2403,3 +2403,71 @@ fn refused(failure: CallError) -> ployz_core::RpcError {
     assert!(!failure.unanswered, "{failure}");
     failure.error
 }
+
+/// A runner connection proves no key, so the Server refuses what no token or a malformed
+/// one asks, on the connection itself, before it reads anything from GitHub.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
+    use tokio::io::AsyncWriteExt as _;
+
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let (_dir, owner, local) = participating().await;
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let machine = EndpointAddr::new(endpoint.id()).with_relay_url(relay_url.clone());
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let client = raw_endpoint(&relay_url).await;
+    let connection = client
+        .connect(machine, ployz_core::RULE_RUNNER_ALPN)
+        .await
+        .unwrap();
+    let ask = |body: Vec<u8>| {
+        let connection = connection.clone();
+        async move {
+            let (mut send, mut recv) = connection.open_bi().await.unwrap();
+            // A runner larger than the Server reads may find the stream stopped mid-write.
+            let _ = send.write_all(&body).await;
+            let _ = send.finish();
+            let reply = recv.read_to_end(1 << 20).await.unwrap();
+            match serde_json::from_slice(&reply).unwrap() {
+                ployz_core::RuleRunnerReply::Refused(error) => error.code,
+                other => panic!("an unauthenticated request was answered: {other:?}"),
+            }
+        }
+    };
+    let check_in = serde_json::to_vec(&ployz_core::RuleRunnerRequest::CheckIn(
+        ployz_core::RuleCheckIn {
+            token: ployz_core::GithubToken::new("not-a-jwt".to_owned()),
+            reader: None,
+            install: None,
+        },
+    ))
+    .unwrap();
+    assert_eq!(ask(check_in).await, RpcErrorCode::Unauthenticated);
+    assert_eq!(
+        ask(b"{\"op\":\"deploy\"}".to_vec()).await,
+        RpcErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        ask(vec![b' '; ployz_core::RULE_RUNNER_REQUEST_BYTES + 1]).await,
+        RpcErrorCode::InvalidArgument
+    );
+    connection.close(VarInt::from_u32(0), b"done");
+    shutdown.cancel();
+    server.await.unwrap();
+}
