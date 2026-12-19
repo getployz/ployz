@@ -682,8 +682,9 @@ fn log_targets<'a>(
             .filter(|service| {
                 namespace.is_none_or(|namespace| service.identity.namespace == *namespace)
             })
+            // By ID: two Services may share a name, and each is its own.
             .map(|service| ServiceArg {
-                service: ServiceSelector::from(&service.identity),
+                service: ServiceSelector::from(&service.service_id),
                 containers: Vec::new(),
             })
             .collect::<Vec<_>>();
@@ -698,9 +699,12 @@ fn log_targets<'a>(
     for arg in args {
         let selected = select_service(services, &arg.service)
             .map_err(|error| not_running(services, namespace, error))
-            .and_then(|service| select_log_containers(service, &arg.containers));
-        let containers = match selected {
-            Ok(containers) => containers,
+            .and_then(|service| {
+                select_log_containers(service, &arg.containers)
+                    .map(|containers| (service.identity.clone(), containers))
+            });
+        let (identity, containers) = match selected {
+            Ok(selected) => selected,
             Err(error) => {
                 targets.push(Err(error));
                 continue;
@@ -723,7 +727,13 @@ fn log_targets<'a>(
             }));
             continue;
         }
-        targets.push(Ok((arg.service.clone(), containers)));
+        // Every Service is asked by its ID, and shown by its name.
+        let shown = if every {
+            ServiceSelector::from(&identity)
+        } else {
+            arg.service.clone()
+        };
+        targets.push(Ok((shown, containers)));
     }
     if targets.is_empty() {
         targets.push(Err(if deployment.is_some() {

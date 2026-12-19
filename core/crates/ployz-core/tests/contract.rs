@@ -1697,6 +1697,7 @@ fn a_last_in_refusal_names_the_check_it_failed() {
             siblings: std::collections::BTreeSet::from([
                 ployz_core::ContainerId::parse(&copy).unwrap()
             ]),
+            service: None,
         })
     );
     assert_eq!(serde_json::to_value(&refusal).unwrap(), wire);

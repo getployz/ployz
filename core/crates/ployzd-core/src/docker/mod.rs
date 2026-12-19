@@ -308,13 +308,13 @@ impl LocalDocker {
 
     async fn service_containers(
         &self,
-        service: &QualifiedService,
+        namespace: &ployz_core::Namespace,
+        service_id: ployz_core::ServiceId,
     ) -> Result<Vec<(ContainerId, HashMap<String, String>)>, Error> {
         self.labelled(vec![
             labels::MANAGED.to_owned(),
-            labels::SERVICE_ID.to_owned(),
-            format!("{}={}", labels::NAMESPACE, service.namespace),
-            format!("{}={}", labels::SERVICE_NAME, service.name),
+            format!("{}={}", labels::NAMESPACE, namespace),
+            format!("{}={}", labels::SERVICE_ID, service_id),
         ])
         .await
     }
@@ -936,8 +936,9 @@ impl Observation {
             .collect())
     }
 
-    /// This Machine's Service Containers of `service`, each with the gen its labels
-    /// carry and the rotation this Machine recorded. Nothing is inspected, so no health
+    /// This Machine's Service Containers of `service_id` in `namespace`, under whatever
+    /// name each routes, each with the gen its labels carry and the rotation this Machine
+    /// recorded. Nothing is inspected, so no health
     /// check runs.
     ///
     /// # Errors
@@ -945,11 +946,12 @@ impl Observation {
     /// Returns when Docker or the Machine database cannot be read.
     pub async fn service_copies(
         &self,
-        service: &QualifiedService,
+        namespace: &ployz_core::Namespace,
+        service_id: ployz_core::ServiceId,
     ) -> Result<Vec<ServiceCopy>, Error> {
         let listed = self
             .docker
-            .service_containers(service)
+            .service_containers(namespace, service_id)
             .await?
             .into_iter()
             .filter(|(_, labels)| !labels.contains_key(labels::HOOK))

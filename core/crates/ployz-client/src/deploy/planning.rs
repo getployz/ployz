@@ -9,7 +9,7 @@ use ployz_core::{
     ObservedDataLoss, PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService,
     Region, RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId,
     ServiceMode, ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder,
-    VolumeToCreate, WaitingReplicas, explicit_ingress_hosts, hostname_owners,
+    VolumeToCreate, WaitingReplicas, explicit_ingress_hosts, hostname_owner_services,
     same_service_mode_kind,
 };
 
@@ -932,7 +932,7 @@ fn placed_on(
         .map(|service| {
             let kept = observed
                 .iter()
-                .filter(|observed| observed.identity.name == *service)
+                .filter(|observed| observed.holds_name(service))
                 .flat_map(|observed| &observed.containers)
                 .map(ServiceContainer::as_observation)
                 .filter(|copy| !named.contains(&copy.container_id))
@@ -958,16 +958,27 @@ fn placed_on(
 /// starts less the running copies it removes, with each Server that loses copies paired
 /// with one that gains them.
 fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> Vec<CopyMove> {
+    let deployed = planned
+        .groups
+        .iter()
+        .filter_map(ServiceGroup::service)
+        .collect::<Vec<_>>();
     let running = snapshot
         .services_in(namespace)
         .iter()
         .flat_map(|observed| {
+            // A copy counts under the name this Deploy gives its Service, whatever name a
+            // rename left it under.
+            let name = deployed
+                .iter()
+                .find(|name| observed.holds_name(name))
+                .map_or_else(|| observed.identity.name.clone(), |name| (*name).clone());
             observed
                 .containers
                 .iter()
                 .map(ServiceContainer::as_observation)
                 .filter(|copy| super::is_active_runtime(&copy.runtime))
-                .map(|copy| (copy.container_id, observed.identity.name.clone()))
+                .map(move |copy| (copy.container_id, name.clone()))
         })
         .collect::<BTreeMap<_, _>>();
     let mut change = BTreeMap::<ServiceName, BTreeMap<MachineId, isize>>::new();
@@ -1203,6 +1214,7 @@ fn left_pending(
     if ended_runs.is_empty() || intent.namespace.is_system() {
         return BTreeSet::new();
     }
+    let services = snapshot.services_in(&intent.namespace);
     snapshot
         .containers
         .iter()
@@ -1210,9 +1222,10 @@ fn left_pending(
             container.namespace == intent.namespace
                 && container.kind == ployz_core::ContainerKind::ServiceContainer
                 && container.rotation == Some(CopyRotation::Pending)
-                && requested
-                    .iter()
-                    .any(|spec| spec.name == *container.service_name())
+                && requested.iter().any(|spec| {
+                    spec.name == *container.service_name()
+                        || resolved_id(&services, &spec.name) == Some(container.service_id())
+                })
                 && container
                     .deploy_label()
                     .is_some_and(|run| ended_runs.contains(&run) && container.made_under(&run))
@@ -1730,8 +1743,9 @@ fn hostname_handovers(
     volume_handovers: &[VolumeHandover],
 ) -> Result<Vec<HostnameHandover>, PlanError> {
     let applied = intent.applied_names();
+    let services = snapshot.services_in(&intent.namespace);
     let owners = |signed_only: bool| {
-        hostname_owners(snapshot.containers.iter().filter(|container| {
+        hostname_owner_services(snapshot.containers.iter().filter(|container| {
             !retiring.contains(&container.identity()) && (!signed_only || container.signed())
         }))
     };
@@ -1749,11 +1763,15 @@ fn hostname_handovers(
         } else {
             &owners
         };
+        let resolved = resolved_id(&services, &spec.name);
         for hostname in explicit_ingress_hosts(&spec.ports) {
-            let Some(owner) = owners.get(hostname) else {
+            let Some((owner, owner_id)) = owners.get(hostname) else {
                 continue;
             };
-            if owner.namespace != intent.namespace || owner.name == spec.name {
+            if owner.namespace != intent.namespace
+                || owner.name == spec.name
+                || resolved == Some(*owner_id)
+            {
                 continue;
             }
             let Some(dropper) = intent.target.iter().find(|spec| spec.name == owner.name) else {
@@ -2048,6 +2066,7 @@ fn assemble_plan(
         placement::validate_host_ports(spec)?;
         refuse_name_held_twice(spec, &services)?;
     }
+    refuse_one_service_under_two_names(&requested, &services)?;
     let mut volume_plan = VolumePlan::new(snapshot, intent, &target, &requested)?;
     let name_errors_with_service = requested.len() > 1;
     let blocks_unmountable = intent.options.mode().blocks_unmountable();
@@ -2445,6 +2464,7 @@ fn reject_hostname_conflicts(
     // A Service this Deploy signs outranks a publisher not admitted signed, as every
     // Ingress Proxy ranks them, so only a signed publisher blocks it.
     let retiring = retiring.iter().collect::<BTreeSet<_>>();
+    let services = snapshot.services_in(namespace);
     let owner_of = |hostname: &IngressHost, claimant: &ServiceName| {
         let signs = options.signs(claimant);
         let handed_over = |identity: &QualifiedService| {
@@ -2455,13 +2475,16 @@ fn reject_hostname_conflicts(
                         && handover.to == *claimant
                 })
         };
-        hostname_owners(snapshot.containers.iter().filter(|container| {
+        hostname_owner_services(snapshot.containers.iter().filter(|container| {
             let identity = container.identity();
             !retiring.contains(&identity)
                 && !handed_over(&identity)
                 && (!signs || container.signed())
         }))
         .remove(hostname)
+        // A copy of the claimant's own Service under a rename's old name is no other owner.
+        .filter(|(_, owner_id)| resolved_id(&services, claimant) != Some(*owner_id))
+        .map(|(owner, _)| owner)
     };
     let mut claimed = BTreeMap::<&IngressHost, QualifiedService>::new();
     for spec in requested {
@@ -2492,6 +2515,14 @@ fn reject_hostname_conflicts(
     Ok(())
 }
 
+/// The Service ID a Deploy of `name` updates: the Service a serving copy of which holds it.
+fn resolved_id(services: &[ServiceObservation], name: &ServiceName) -> Option<ServiceId> {
+    services
+        .iter()
+        .find(|service| service.holds_name(name))
+        .map(|service| service.service_id)
+}
+
 /// Find observed Services absent from the full target, excluding reserved namespaces.
 /// The caller must apply the intent's prune refusal before deleting them.
 fn obsolete_services(
@@ -2508,7 +2539,7 @@ fn obsolete_services(
         .collect::<BTreeSet<_>>();
     services
         .iter()
-        .filter(|service| !declared.contains(&service.identity.name))
+        .filter(|service| !declared.iter().any(|name| service.holds_name(name)))
         .map(|service| service.identity.clone())
         .collect()
 }
@@ -2728,6 +2759,27 @@ impl ServiceBudget<'_> {
 }
 
 /// Refuses `spec` when two Services with different IDs hold its name: deploying either
+/// Refuses two specs whose names one Service holds, as mid-rename under both: deploying
+/// both would make one Service of two.
+fn refuse_one_service_under_two_names(
+    requested: &[RequestedServiceSpec],
+    services: &[ServiceObservation],
+) -> Result<(), PlanError> {
+    for service in services {
+        let mut held = requested
+            .iter()
+            .filter(|spec| service.holds_name(&spec.name));
+        if let (Some(first), Some(second)) = (held.next(), held.next()) {
+            return Err(PlanError::OneServiceTwoNames {
+                service_id: service.service_id,
+                first: first.name.clone(),
+                second: second.name.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// splits the name's traffic or retires someone's Service.
 fn refuse_name_held_twice(
     spec: &RequestedServiceSpec,

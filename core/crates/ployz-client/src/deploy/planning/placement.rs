@@ -117,17 +117,22 @@ pub fn hosts<'c>(
 ) -> BTreeMap<ServiceName, BTreeSet<MachineId>> {
     let mut hosts = BTreeMap::<ServiceName, BTreeSet<MachineId>>::new();
     for service in services {
-        hosts
-            .entry(service.identity.name.clone())
-            .or_default()
-            .extend(
-                service
-                    .containers
-                    .iter()
-                    .map(ServiceContainer::as_observation)
-                    .filter(|copy| super::super::is_active_runtime(&copy.runtime))
-                    .map(|copy| copy.machine_id),
-            );
+        let running = service
+            .containers
+            .iter()
+            .map(ServiceContainer::as_observation)
+            .filter(|copy| super::super::is_active_runtime(&copy.runtime))
+            .collect::<Vec<_>>();
+        // Under its Service's name, and under each name a rename left a copy routing.
+        let names = std::iter::once(service.identity.name.clone())
+            .chain(running.iter().map(|copy| copy.service_name().clone()))
+            .collect::<BTreeSet<_>>();
+        for name in names {
+            hosts
+                .entry(name)
+                .or_default()
+                .extend(running.iter().map(|copy| copy.machine_id));
+        }
     }
     hosts
 }

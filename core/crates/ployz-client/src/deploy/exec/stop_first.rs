@@ -352,12 +352,15 @@ pub(super) async fn remove_container<C: MachineOperations>(
     };
     let running = crate::deploy::is_active_runtime(&observed.runtime);
     let copy = cleanup::Copy::observed(&observed);
+    // What this Deploy recorded of the new copies is under its Service's name, which a
+    // rename leaves other than the name this copy routes under.
+    let group = shared
+        .plan
+        .removed_by(index)
+        .unwrap_or_else(|| copy.service.clone());
     // A copy a proxy still routes stays: its step stays open with it.
     let stopping = progress.step(StepName::StoppingOld, Some(&copy.service.name));
-    let gapped = copy
-        .drains()
-        .then(|| shared.gapped.get(&copy.service))
-        .flatten();
+    let gapped = copy.drains().then(|| shared.gapped.get(&group)).flatten();
     if let Some(gapped) = &gapped
         && let Some(routing) =
             gaps_still_routing(client, &copy, gapped.machines.iter().copied()).await
@@ -379,19 +382,14 @@ pub(super) async fn remove_container<C: MachineOperations>(
             .leave_running(progress, &copy, Left::NotConfirmed(gaps));
         return Ok(Ran::default());
     }
-    // A copy left under the name a rename replaced empties that name: no copy serves it
-    // after the rename.
-    let empty = match shared.plan.removals.get(&index) {
-        Some(service) if **service != copy.service.name => EmptyPolicy::MayEmpty,
-        _ => EmptyPolicy::from(purpose),
-    };
+    let empty = EmptyPolicy::from(purpose);
     let proxy_wait = shared
         .plan
         .proxy_wait(
             client,
             Observer::Machine(copy.machine_id),
-            &copy.service,
-            &shared.listed.get(&copy.service).unwrap_or_default(),
+            &group,
+            &shared.listed.get(&group).unwrap_or_default(),
         )
         .await;
     let unreached = shared
@@ -402,7 +400,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         cleanup::retire_unconfirmed(client, &copy, empty, anonymous_volumes).await
     } else if empty == EmptyPolicy::RequireOtherIn
         && copy.rotation == CopyRotation::In
-        && let Some(listed) = shared.listed.get(&copy.service)
+        && let Some(listed) = shared.listed.get(&group)
     {
         match cleanup::retire_listed(
             client,

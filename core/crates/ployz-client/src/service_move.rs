@@ -195,6 +195,29 @@ fn from_flags(servers: &[MachineTarget]) -> String {
         .join(" or ")
 }
 
+/// `selected`'s name, which a move reads its copies under, refused while copies of another
+/// Service ID run under it too: the move would carry them along.
+fn only_under_its_name(
+    services: &[ployz_core::ServiceObservation],
+    selected: &ployz_core::ServiceObservation,
+) -> Result<QualifiedService, MoveRefusal> {
+    let sharing = services
+        .iter()
+        .filter(|service| service.identity == selected.identity)
+        .collect::<Vec<_>>();
+    if sharing.len() > 1 {
+        return Err(MoveRefusal::Service(ServiceSelectorError::NameAmbiguity {
+            selector: ServiceSelector::from(&selected.identity),
+            matches: sharing
+                .iter()
+                .map(|service| service.identity.clone())
+                .collect(),
+            service_ids: sharing.iter().map(|service| service.service_id).collect(),
+        }));
+    }
+    Ok(selected.identity.clone())
+}
+
 impl From<MoveRefusal> for RpcError {
     fn from(refusal: MoveRefusal) -> Self {
         let code = match &refusal {
@@ -248,7 +271,7 @@ pub fn plan(
         .transpose()
         .map_err(MoveRefusal::Server)?;
     let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
-    let service = select_service(&services, service)?.identity.clone();
+    let service = only_under_its_name(&services, select_service(&services, service)?)?;
     if service.namespace.is_system() {
         return Err(MoveRefusal::System { service });
     }
@@ -667,7 +690,7 @@ fn move_sources(
     service: &ServiceSelector,
 ) -> Result<Vec<ployz_core::MachineId>, MoveRefusal> {
     let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
-    let identity = select_service(&services, service)?.identity.clone();
+    let identity = only_under_its_name(&services, select_service(&services, service)?)?;
     let serves_in_rotation = |id: &ployz_core::MachineId| {
         placement::in_rotation(snapshot, &identity)
             .any(|copy| copy.machine_id == *id && *copy.rotation() == CopyRotation::In)

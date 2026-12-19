@@ -358,11 +358,16 @@ pub(super) async fn publish_group<C: MachineOperations>(
                 let copy = match copy {
                     OldCopy::Observed(copy) => copy,
                     OldCopy::Missing(container_id) => {
+                        // A copy left under a rename's old name routes under that name.
+                        let routed_as = progress.routed_name(&container_id).map_or_else(
+                            || service.clone(),
+                            |name| QualifiedService::new(service.namespace.clone(), name),
+                        );
                         if !shared.plan.publishes_hostname(&container_id)
                             || owner_sees_no_proxy_routing(
                                 client,
                                 &machine_id,
-                                service,
+                                &routed_as,
                                 &container_id,
                             )
                             .await
@@ -458,23 +463,10 @@ pub(super) async fn publish_group<C: MachineOperations>(
         return Published::Listed;
     }
     let deadline = Instant::now() + cleanup::ACK_WAIT;
-    // A copy left under the name a rename replaced empties that name: no copy serves it
-    // after the rename, so its Out may leave none In.
-    let empty = |copy: &cleanup::Copy| {
-        if copy.service == *service {
-            EmptyPolicy::RequireOtherIn
-        } else {
-            EmptyPolicy::MayEmpty
-        }
-    };
-    let sent = join_all(outs.iter().map(|copy| async move {
-        match empty(copy) {
-            EmptyPolicy::RequireOtherIn => {
-                cleanup::send_out_retrying_last_in(client, copy, cancellation, deadline).await
-            }
-            EmptyPolicy::MayEmpty => cleanup::send_out(client, copy, EmptyPolicy::MayEmpty).await,
-        }
-    }))
+    let sent = join_all(
+        outs.iter()
+            .map(|copy| cleanup::send_out_retrying_last_in(client, copy, cancellation, deadline)),
+    )
     .await;
     // An Out that may have landed but was never seen unlisted admits no
     // later rotation change, so the group does not publish.
@@ -487,7 +479,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
         .await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(Ok(sent)) if proxy_wait.skips(&copy, empty(&copy), sent) => {
+            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
                 fenced.push(copy);
             }
             Ok(Ok(_)) => unlisting.push(copy),
@@ -521,13 +513,18 @@ pub(super) async fn publish_group<C: MachineOperations>(
             }
         }
     }
-    if !unlisting.is_empty() {
+    // Each old copy is unlisted under the name it routes, which a rename leaves its own.
+    let mut by_name = BTreeMap::<QualifiedService, Vec<cleanup::Copy>>::new();
+    for copy in unlisting {
+        by_name.entry(copy.service.clone()).or_default().push(copy);
+    }
+    for (routed_as, mut unlisting) in by_name {
         let unlisted = cleanup::Listed {
             ids: unlisting.iter().map(|copy| copy.container_id).collect(),
             publishes_hostname: unlisting.iter().any(|copy| copy.publishes_hostname),
         };
         let waiting = progress.step(StepName::WaitingForOldRoutes, Some(&service.name));
-        let unlisted = cleanup::wait_none_listed(client, service, &unlisted, cancellation).await;
+        let unlisted = cleanup::wait_none_listed(client, &routed_as, &unlisted, cancellation).await;
         let (left, error) = match unlisted.map(cleanup::Waited::failure) {
             Ok(Ok(())) => {
                 waiting.done();

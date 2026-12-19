@@ -17,6 +17,18 @@ use crate::{HttpProtocol, IngressHost, QualifiedService, ServiceId};
 pub fn hostname_owners<'a>(
     observations: impl IntoIterator<Item = &'a ContainerObservation>,
 ) -> BTreeMap<IngressHost, QualifiedService> {
+    hostname_owner_services(observations)
+        .into_iter()
+        .map(|(hostname, (identity, _))| (hostname, identity))
+        .collect()
+}
+
+/// [`hostname_owners`], with the owning copy's Service ID: a rename leaves the owner's
+/// name other than the Service's new one, and the ID says they are one Service.
+#[must_use]
+pub fn hostname_owner_services<'a>(
+    observations: impl IntoIterator<Item = &'a ContainerObservation>,
+) -> BTreeMap<IngressHost, (QualifiedService, ServiceId)> {
     let mut winners: BTreeMap<IngressHost, (bool, i64, QualifiedService, ServiceId)> =
         BTreeMap::new();
     for observation in observations {
@@ -37,7 +49,7 @@ pub fn hostname_owners<'a>(
     }
     winners
         .into_iter()
-        .map(|(hostname, (_, _, identity, _))| (hostname, identity))
+        .map(|(hostname, (_, _, identity, service_id))| (hostname, (identity, service_id)))
         .collect()
 }
 

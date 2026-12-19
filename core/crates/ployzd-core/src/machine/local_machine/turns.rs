@@ -28,7 +28,7 @@
 //! work waited is refused before any effect, and one that lost only its Device slot acts
 //! as an Operator.
 
-use ployz_core::QualifiedService;
+use ployz_core::{QualifiedService, RpcErrorCode};
 use ployz_decide::order::{Claim, Side, Work};
 use tracing::Instrument as _;
 
@@ -134,7 +134,13 @@ impl Installed {
         replacement: Option<&ployz_core::ContainerId>,
     ) -> Result<ServiceTurn, Error> {
         let renamed = match replacement {
-            Some(id) => self.0.service_of(id).await.ok(),
+            Some(id) => match self.0.service_of(id).await {
+                Ok(replacement) => Some(replacement),
+                // A replacement Docker no longer has routes nothing, and the removal keeps
+                // the Volumes it would have relied on it for.
+                Err(Error::Docker(error)) if error.rpc_code() == RpcErrorCode::NotFound => None,
+                Err(error) => return Err(error),
+            },
             None => None,
         };
         match renamed {
@@ -419,6 +425,12 @@ impl LocalMachine {
         let turn = self.commit_turn(&Work::Free).await?;
         self.refuse_departing()?;
         Ok(turn)
+    }
+
+    /// `service`'s claim, held until dropped, as an effect on one of its copies holds it.
+    #[cfg(test)]
+    pub(super) async fn claim_service(&self, service: &QualifiedService) -> Claimed {
+        self.claim(Work::Service(service.clone()).commit()).await
     }
 
     #[cfg(test)]

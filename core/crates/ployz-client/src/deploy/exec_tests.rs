@@ -154,6 +154,7 @@ struct LateRestore {
 struct Recorded {
     machine_id: MachineId,
     service: QualifiedService,
+    service_id: ServiceId,
     kind: ContainerKind,
     r#gen: Gen,
     /// The Deploy label its create carried, as the daemon writes it.
@@ -176,6 +177,7 @@ impl Recorded {
         Self {
             machine_id: observed.machine_id,
             service: observed.identity(),
+            service_id: observed.service_id(),
             kind: observed.kind,
             r#gen: observed.copy_gen(),
             deploy: observed.deploy_label(),
@@ -206,10 +208,12 @@ impl Recorded {
         observed
     }
 
+    /// A copy of the same Service ID, whatever name it routes under, as the daemon counts.
     fn is_sibling_of(&self, other: &Self) -> bool {
         self.kind == ContainerKind::ServiceContainer
             && self.present
-            && self.service == other.service
+            && self.service.namespace == other.service.namespace
+            && self.service_id == other.service_id
     }
 }
 
@@ -470,6 +474,7 @@ impl Scripted {
             Recorded {
                 machine_id: *machine_id,
                 service: service.clone(),
+                service_id: observation(machine_id, container_id, running()).service_id(),
                 kind: ContainerKind::ServiceContainer,
                 r#gen,
                 deploy: None,
@@ -933,17 +938,18 @@ impl Scripted {
             && copy.rotation == CopyRotation::In
             && !allow_empty
         {
-            let live: Vec<ContainerId> = siblings()
+            let live: Vec<(ContainerId, QualifiedService)> = siblings()
                 .filter(|(_, sibling)| !self.down.contains(&sibling.machine_id))
-                .map(|(id, _)| *id)
+                .map(|(id, sibling)| (*id, sibling.service.clone()))
                 .collect();
             drop(copies);
-            let routes = if self.lags(machine_id, false) {
-                self.before(&copy.service)
-            } else {
-                self.routes(&copy.service, false)
-            };
-            let acked = live.iter().any(|sibling| {
+            // Each sibling counts once proxies route it under the name it serves.
+            let acked = live.iter().any(|(sibling, routed_as)| {
+                let routes = if self.lags(machine_id, false) {
+                    self.before(routed_as)
+                } else {
+                    self.routes(routed_as, false)
+                };
                 routes
                     .values()
                     .all(|route| route.as_ref().is_some_and(|route| route.contains(sibling)))
@@ -965,7 +971,8 @@ impl Scripted {
                     ployz_core::LastInRefused::SiblingOwners
                 } else {
                     ployz_core::LastInRefused::Routes {
-                        siblings: live.iter().copied().collect(),
+                        siblings: live.iter().map(|(sibling, _)| *sibling).collect(),
+                        service: live.first().map(|(_, routed_as)| routed_as.clone()),
                     }
                 });
                 return Decision::Refused(refused);
@@ -1202,9 +1209,12 @@ impl Scripted {
                 self.deploys.lock().unwrap().push(new.deployment_id.clone());
                 self.slots.lock().unwrap().push(new.slot.clone());
                 created = Some((
-                    QualifiedService::new(
-                        new.slot.namespace.clone(),
-                        new.resolved_spec.name.clone(),
+                    (
+                        QualifiedService::new(
+                            new.slot.namespace.clone(),
+                            new.resolved_spec.name.clone(),
+                        ),
+                        new.resolved_spec.service_id,
                     ),
                     new.slot.kind,
                     new.r#gen,
@@ -1278,7 +1288,7 @@ impl Scripted {
             | Reply::Refused(..)
             | Reply::Mirrors(_) => None,
         };
-        if let (Some((service, kind, r#gen, deploy, key, replaces)), Some(id)) =
+        if let (Some(((service, service_id), kind, r#gen, deploy, key, replaces)), Some(id)) =
             (created, container_id)
         {
             let mut copies = self.copies.lock().unwrap();
@@ -1296,7 +1306,8 @@ impl Scripted {
             // Service and kind, In or Held, and no other copy claimed it.
             if let Some(old) = replaces.and_then(|old| copies.get_mut(&old))
                 && old.machine_id == machine
-                && old.service == service
+                && old.service.namespace == service.namespace
+                && old.service_id == service_id
                 && old.kind == kind
                 && matches!(old.rotation, CopyRotation::In | CopyRotation::Held(_))
                 && old.replaced_by.is_none()
@@ -1308,6 +1319,7 @@ impl Scripted {
                 Recorded {
                     machine_id: machine,
                     service,
+                    service_id,
                     kind,
                     r#gen,
                     deploy,

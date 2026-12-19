@@ -150,6 +150,15 @@ impl Progress {
     }
 
     /// The Service planned operation `index` works on, as its row names it.
+    /// The name `container` routed under when the Deploy read it, which a rename leaves
+    /// other than its Service's new one.
+    pub(super) fn routed_name(&self, container: &ContainerId) -> Option<ServiceName> {
+        self.rows()
+            .iter()
+            .find(|row| row.operation.container_id() == Some(*container))
+            .and_then(|row| row.service_name.clone())
+    }
+
     pub(super) fn service_of(&self, index: usize) -> Option<ServiceName> {
         self.rows()
             .get(index)

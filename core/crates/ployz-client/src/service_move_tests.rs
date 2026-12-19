@@ -347,6 +347,32 @@ fn what_a_move_would_lose_refuses_it() {
 }
 
 #[test]
+fn a_name_two_services_share_refuses_the_move_even_by_id() {
+    let mut other = replicated(1);
+    other.service_id = ployz_core::ServiceId::parse("b".repeat(32)).unwrap();
+    let snapshot = cluster(vec![
+        copy('a', '1', 1, &replicated(1)),
+        copy('b', '1', 2, &other),
+    ]);
+
+    let refused = plan(
+        &snapshot,
+        &ServiceSelector::from(&replicated(1).service_id),
+        &target("s2"),
+        None,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            refused,
+            MoveRefusal::Service(ployz_core::ServiceSelectorError::NameAmbiguity { .. })
+        ),
+        "{refused}"
+    );
+}
+
+#[test]
 fn unknown_names_refuse_the_move() {
     let snapshot = cluster(vec![copy('a', '1', 1, &replicated(1))]);
     assert_eq!(

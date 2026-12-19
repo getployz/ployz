@@ -745,8 +745,9 @@ pub async fn send_out_retrying_last_in<C: CopyLifecycle>(
             Err(refusal) => refusal,
         };
         let retry = match (&refusal.reason, &refusal.last_in) {
-            (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings })) => {
-                routed_elsewhere(client, copy, siblings, cancellation, deadline).await
+            (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings, service })) => {
+                let routed_as = service.as_ref().unwrap_or(&copy.service);
+                routed_elsewhere(client, copy, (routed_as, siblings), cancellation, deadline).await
             }
             (ContainerRefusalReason::LastIn, _) => {
                 let floor = if backoff == LAST_IN_BACKOFF_CAP {
@@ -771,16 +772,18 @@ pub async fn send_out_retrying_last_in<C: CopyLifecycle>(
     }
 }
 
+/// Whether every proxy routes one of `siblings` under `routed_as`, the name the Server
+/// named in its refusal, which a rename leaves different from `copy`'s own.
 async fn routed_elsewhere<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    siblings: &BTreeSet<ContainerId>,
+    (routed_as, siblings): (&QualifiedService, &BTreeSet<ContainerId>),
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> bool {
     let mut question = RouteQuestion {
         token: None,
-        service: copy.service.clone(),
+        service: routed_as.clone(),
         asked: Asked::Copies(siblings.clone()),
         satisfied: BTreeSet::new(),
         budget_ms: 0,

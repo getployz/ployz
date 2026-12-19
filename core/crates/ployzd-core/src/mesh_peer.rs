@@ -123,6 +123,34 @@ impl LocalMachine {
         .await
     }
 
+    /// Every peer's copies of `service_id` in `namespace`, whatever name each routes under.
+    pub(crate) async fn peer_service_copies(
+        &self,
+        namespace: &ployz_core::Namespace,
+        service_id: ployz_core::ServiceId,
+    ) -> Result<Vec<ContainerObservation>, Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(read) = &self.inventory_for_test {
+            let mut rows = read().await?;
+            rows.retain(|row| row.namespace == *namespace && row.service_id() == service_id);
+            return Ok(rows);
+        }
+        self.peer_inventory(|owner, client| async move {
+            let mut rows = containers_on(
+                &owner,
+                client,
+                ListContainersRequest {
+                    namespace: Some(namespace.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            rows.retain(|row| row.service_id() == service_id);
+            Ok(rows)
+        })
+        .await
+    }
+
     // Docker can omit a mirror slot or a writer that has not registered yet.
     pub(crate) async fn peer_copies(
         &self,

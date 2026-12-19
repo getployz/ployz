@@ -1788,7 +1788,7 @@ async fn a_start_first_replace_stops_its_old_copy_once_traffic_switched() {
     client.assert_done();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_rename_retires_the_copy_left_under_the_old_name() {
     let machine = machine('1');
     let (old, new) = (container('a'), container('b'));

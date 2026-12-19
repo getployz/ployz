@@ -21,7 +21,8 @@
 //!   A1 In (`rotation.rs` `write` under `finish_service`).
 //! - **Retire A0**: an Out-write of A0 under `finish_service`, then `converge_now`'s
 //!   Remove: the drain outside any claim (no step here: it reads nothing the model holds),
-//!   `service_turn`, the caller's access, `leave_rotation`'s read for Gone with
+//!   `removal_turn` (`Work::Retire` of A0 and its replacement A1, one Service here, so A's
+//!   claim), the caller's access, `leave_rotation`'s read for Gone with
 //!   `Lifecycle::replaced`'s reads of the replacement record and A1's rotation and run,
 //!   then `retire`'s Docker remove and record delete.
 //! - **In-write B**: `finish_service(B)`, the caller's access, `rotation_turn`'s read of
@@ -487,7 +488,7 @@ impl MachineOrder {
         }
     }
 
-    /// `Installed::service_turn` for `Work::Service` and `stop_turn` for `Work::Stop`,
+    /// `Installed::removal_turn` for `Work::Retire` and `stop_turn` for `Work::Stop`,
     /// both of which the old code took as `exclusive_turn`.
     fn turn(&self, work: &Work<Service>) -> Vec<Claim<Service>> {
         if self.has(Broken::OneTurn) {
@@ -535,7 +536,10 @@ impl MachineOrder {
                 Op::Write(Copy::A0, Want::Out),
                 Op::Release,
             ])
-            .chain(acquire(self.turn(&Work::Service(Service::A))))
+            .chain(acquire(self.turn(&Work::Retire {
+                copy: Service::A,
+                replacement: Service::A,
+            })))
             .chain([
                 Op::Check,
                 Op::Read(Copy::A0, Want::Gone),

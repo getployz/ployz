@@ -41,12 +41,17 @@ impl ServiceObservation {
         self.identity.name.as_str() == selector
     }
 
-    /// True when any copy of this Service carries `name`, the newest or an older one left
-    /// under the name a rename replaced.
+    /// True when a copy of this Service that serves carries `name`: In, or from before
+    /// rotation, and running. A Pending, Out, stopped or hook copy routes nothing, so it
+    /// holds no name.
     #[must_use]
     pub fn holds_name(&self, name: &crate::ServiceName) -> bool {
-        self.members()
-            .any(|container| container.as_observation().service_name() == name)
+        self.containers.iter().any(|container| {
+            let observation = container.as_observation();
+            observation.service_name() == name
+                && observation.runtime.may_serve()
+                && matches!(observation.rotation, None | Some(crate::CopyRotation::In))
+        })
     }
 
     /// Every role-proven member of this Service.
