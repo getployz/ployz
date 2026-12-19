@@ -192,10 +192,10 @@ export const propose = Effect.fn("Drafts.propose")(function* (
     skipped: proposal.skipped ?? null,
   }).onConflictDoNothing().returning();
   if (row !== undefined) return { proposal: proposalOf(row), made: true };
-  const [kept] = yield* drizzle.select().from(draftPatch)
-    .where(and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.sourceKey, proposal.sourceKey ?? "")));
-  if (kept === undefined) return yield* Effect.die(new Error("A proposal conflicted with no source."));
-  return { proposal: proposalOf(kept), made: false };
+  // Only a source is unique, so only a proposal from a source that already made one lands here.
+  const kept = proposal.sourceKey === undefined ? null : yield* proposalFrom(organizationId, proposal.sourceKey);
+  if (kept === null) return yield* Effect.die(new Error("A proposal conflicted with no source."));
+  return { proposal: kept, made: false };
 });
 
 export const readProposal = Effect.fn("Drafts.readProposal")(function* (organizationId: string, id: string) {

@@ -9,9 +9,6 @@ import { Ployz, type PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 
-/** How long a person's `ployz key add --visitor` trusts a visitor key: a Server refuses it after this. */
-export const VISITOR_KEY_DAYS = 30;
-
 const CAPABILITY = /^ployz1:([A-Za-z0-9_-]{86})$/u;
 
 /** The capability that dials the Server a Cloud capability names, as the visitor key: that Server's identity, then the seed. */
@@ -84,7 +81,5 @@ export const openVisitorSession = Effect.fn("VisitorKey.open")(function* (organi
   return yield* ployz.connect(options, { closeWithin: clusterRead }).pipe(clusterRead);
 });
 
-export type VisitorSession = Exclude<Effect.Success<ReturnType<typeof openVisitorSession>>, NoVisitor>;
-
-export const isVisitorSession = (opened: VisitorSession | NoVisitor): opened is PloyzSession => !("reason" in opened);
+export const isVisitorSession = (opened: PloyzSession | NoVisitor): opened is PloyzSession => !("reason" in opened);
 
