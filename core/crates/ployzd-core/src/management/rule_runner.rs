@@ -33,6 +33,8 @@ const MAX_STREAMS: usize = 4;
 const IDLE: Duration = Duration::from_secs(15);
 /// How long a runner may take to send a whole request, or to take its reply.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a refused caller's reply may take to be taken before its connection closes.
+const UNVOUCHED_WAIT: Duration = Duration::from_secs(1);
 /// The longest one runner connection is served, so no client keeps a slot for good.
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// Close code for a runner turned away while [`MAX_RUNNERS`] are served.
@@ -175,8 +177,13 @@ async fn answer(
     let Ok(bytes) = serde_json::to_vec(&reply) else {
         return answered;
     };
-    // A runner that never takes its reply frees the stream once the wait is up.
-    let _ = tokio::time::timeout(REQUEST_TIMEOUT, async {
+    // A runner that never takes its reply frees the stream once the wait is up, and a caller
+    // GitHub never vouched for gets only a moment before its connection closes.
+    let wait = match answered {
+        Answered::Served => REQUEST_TIMEOUT,
+        Answered::Unvouched => UNVOUCHED_WAIT,
+    };
+    let _ = tokio::time::timeout(wait, async {
         if send.write_all(&bytes).await.is_ok() && send.finish().is_ok() {
             let _ = send.stopped().await;
         }

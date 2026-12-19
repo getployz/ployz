@@ -418,20 +418,13 @@ impl LocalMachineRecord {
         }
         let mut floor = 0;
         for prior in priors.clone().flatten() {
-            match (&prior.value, self.membership_cluster) {
-                (Value::Bucket(approval), Some(cluster)) => {
-                    let Ok(held) = bucket::installed(approval, cluster) else {
-                        return Admission::Refuse;
-                    };
-                    floor = floor.max(held.record.generation);
-                }
-                (Value::Rule(held), _) => {
-                    let Ok(body) = held.body() else {
-                        return Admission::Refuse;
-                    };
-                    floor = floor.max(body.generation);
-                }
-                _ => {}
+            if let (Value::Bucket(approval), Some(cluster)) =
+                (&prior.value, self.membership_cluster)
+            {
+                let Ok(held) = bucket::installed(approval, cluster) else {
+                    return Admission::Refuse;
+                };
+                floor = floor.max(held.record.generation);
             }
         }
         let valid = match &item.value {

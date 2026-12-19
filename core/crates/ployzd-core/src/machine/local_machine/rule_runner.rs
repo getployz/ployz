@@ -46,6 +46,10 @@ pub enum RuleRunnerRefusal {
     Install(RuleRefusal),
     #[error("The rule to hold builds another repository than the token's run.")]
     InstallRepository,
+    #[error("The rule to hold has ended, so it deploys nothing.")]
+    InstallEnded,
+    #[error("The rule to hold doesn't deploy to this Server.")]
+    InstallElsewhere,
     #[error(transparent)]
     Conflict(SettingConflict),
     #[error("A deploy creates a new Service Container, and run_hook a new pre-deploy hook.")]
@@ -335,14 +339,26 @@ impl LocalMachine {
     ) -> Result<EnsuredContainer, Error> {
         let proof = self.rule_runner_proof(&request, kind)?;
         let held = self.held(request.rule)?;
-        let (_, claims) = self
+        let (rule, claims) = self
             .runner_token(&held, &request.token, &request.claim.authority, github, now)
             .await?;
-        if request.claim.audience().ok().as_deref() != Some(claims.aud.as_str()) {
+        // Only a built image of this rule's live generation deploys, so a grant's token and
+        // claim never reach the records a deploy's checks write.
+        let claim = &request.claim;
+        let field = if claim.cluster != rule.cluster || claim.rule != rule.rule {
+            Some(MismatchField::Rule)
+        } else if claim.generation != rule.generation {
+            Some(MismatchField::Generation)
+        } else if !matches!(claim.stage, BuildStage::Built { .. }) {
+            Some(MismatchField::Stage)
+        } else if claim.audience().ok().as_deref() != Some(claims.aud.as_str()) {
+            Some(MismatchField::Audience)
+        } else {
+            None
+        };
+        if let Some(field) = field {
             return Err(Error::RuleDeployRefused(
-                super::rule_deploy::RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Audience,
-                }),
+                super::rule_deploy::RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch { field }),
             ));
         }
         let local = self.clone().at(Call::daemon_for_operator());
@@ -423,6 +439,13 @@ pub(crate) fn check_hold(
         .charge(&held.signed, &trusted)
         .map_err(Error::RuleGrantRefused)?;
     verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
+    if body.ended {
+        return Err(refused(RuleRunnerRefusal::InstallEnded));
+    }
+    let here = record.id();
+    if !body.machines.contains(&here) {
+        return Err(refused(RuleRunnerRefusal::InstallElsewhere));
+    }
     // Every head counts here, so a removed signer or a conflict never blocks a newer rule,
     // and Waypost admits exactly what passes.
     let heads = record.rule_heads(held.rule);

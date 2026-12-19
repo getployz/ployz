@@ -357,6 +357,36 @@ async fn a_check_in_is_refused_before_github_is_asked_for_anything_it_need_not_b
             .await,
         Err(Error::RuleGrantRefused(_))
     ));
+    // So is a rule that has ended, or that deploys to other Servers.
+    for (change, refusal) in [
+        (
+            (|rule: &mut AutoDeployRule| rule.ended = true) as fn(&mut AutoDeployRule),
+            "runner InstallEnded",
+        ),
+        (
+            |rule: &mut AutoDeployRule| {
+                rule.machines = vec![ployz_core::MachineId::parse("f".repeat(32)).unwrap()];
+            },
+            "runner InstallElsewhere",
+        ),
+    ] {
+        let (mut brought, theirs) =
+            fixture.runner_rule(&fixture.runner_spec(&fixture.sealed("db")));
+        change(&mut brought);
+        let install = RuleInstall {
+            rule: Signed::sign(&brought, &fixture.signer).unwrap(),
+            ..theirs
+        };
+        assert_eq!(
+            why(fixture
+                .check_in(
+                    &check_in_with(token(&aud, refusal, |_| {}), Some(install)),
+                    &unverifiable,
+                )
+                .await),
+            refusal
+        );
+    }
     fixture
         .check_in(
             &check_in_with(token(&aud, "install", |_| {}), Some(install)),
@@ -823,5 +853,26 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
             )
             .await),
         "Audience"
+    );
+    // A grant's token names a grant's claim: no deploy takes it, before any record.
+    let grant_claim = claim_for(fixture.cluster, &rule);
+    let grant_as_deploy = RuleRunnerDeploy {
+        rule: rule.rule,
+        token: token(&grant_claim.audience().unwrap(), "grant-as-deploy", |_| {}),
+        claim: grant_claim,
+        want: want("service_container", &spec),
+        reader: None,
+    };
+    assert_eq!(
+        why(fixture
+            .machine
+            .rule_runner_deploy(
+                grant_as_deploy,
+                ContainerKind::ServiceContainer,
+                &github,
+                now()
+            )
+            .await),
+        "Stage"
     );
 }

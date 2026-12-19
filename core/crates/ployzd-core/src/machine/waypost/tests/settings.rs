@@ -870,3 +870,15 @@ fn older_refusal(error: &crate::machine::LocalMachineError, held: u64, offered: 
         ) if *h == held && *o == offered
     )
 }
+
+#[tokio::test]
+async fn no_rule_of_generation_zero_replaces_anything() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let zero = held_rule(&a.local, 0x34, 0, 0);
+    assert!(!zero.supersedes(0, []));
+    assert!(hold(&a.local, &zero).await.is_err());
+    assert!(held_rule(&a.local, 0x34, 1, 0).supersedes(1, []));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
