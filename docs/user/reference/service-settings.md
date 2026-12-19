@@ -5,10 +5,18 @@ description: "Every field in a service's Settings: what it does and its default.
 
 Open a service on the canvas, then click **Settings**. Your changes are staged until you
 [deploy](../deploy/deployments.md), except the few that **take effect at once**. Each field
-shows its path for `ployz set`, such as `web.replicas` for a service named `web`;
-`ployz explain web.replicas` describes one with an example. `ployz get web` lists a service's
-settings with their values and defaults, `ployz diff` shows what you staged, and `ployz discard`
-undoes it.
+shows its path for `ployz set`, such as `web.replicas` for a service named `web`. Setting
+names match whatever their case.
+
+`ployz explain web.replicas` describes one setting with an example, and
+`ployz explain replicas` describes it for any service. `ployz get web` lists a service's
+settings with their values and defaults: text prints in quotes, `-` means unset, a named
+unset value prints like `No limit (default)`, a setting with no default says `(no default)`,
+and an invisible character prints as its code, like `\u{202e}`. `ployz get` with no service
+prints only the settings you changed and says how many it left out; `--all` prints those too.
+
+When other changes are already staged, `ployz set` says how many, and `--json` has the count
+in `others_staged`. `ployz diff` shows what you staged, and `ployz discard` undoes it.
 
 ## Source
 
@@ -85,7 +93,7 @@ Gitignore-style patterns of repository paths a push must change to auto-deploy; 
 
 ![Settings → Networking: a generated domain, Custom domain, and the Private address](../images/service-settings-networking.png)
 
-### Private DNS
+### Private address
 
 The name other Services in the Environment reach it at, as NAME.internal. Renaming the Service keeps it. Unset returns it to the Service's name.
 
@@ -156,13 +164,13 @@ Who builds this Service first: "github" for GitHub Actions, or a Server's Machin
 
 ### Start after
 
-Services, by private address, that start healthy before this one. Services its variables reference are waited for already. A Service can't wait for itself, or for one that waits for it.
+Services, by private address, that start healthy before this one. Services its variables reference are waited for already. Deploying only this Service doesn't wait for a repository Service the Deploy leaves out. A Service can't wait for itself, or for one that waits for it.
 
 `web.after` · default **None**. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
 
 ### Healthcheck
 
-A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.
+A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300, up to 3600). Text sets the path. Unset turns it off, along with the image's own check.
 
 `web.healthcheck` · unset by default. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
 
@@ -174,7 +182,7 @@ How often an on-failure restart policy restarts a replica before it stays stoppe
 
 ### Pre-deploy command
 
-Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell.
+Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell. Turn it off and the next Deploy removes the old pre-deploy containers.
 
 `web.preDeployCommand` · unset by default. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
 

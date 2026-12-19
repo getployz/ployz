@@ -44,7 +44,7 @@ source to its restart policy: [Service settings](../reference/service-settings.m
 
 The rename is staged. Other services keep reaching it at its private name, which stays the same,
 and [references](variables.md#reference-another-services-variable) to it keep working. To change
-the private name, see [Private DNS](../reference/service-settings.md#private-dns). Once you deploy, deploy
+the private name, see [Private address](../reference/service-settings.md#private-address). Once you deploy, deploy
 progress, failure output and `ployz ps` show the new name.
 
 If an older environment has a service named `configs`, rename it before editing its settings:
@@ -65,10 +65,22 @@ To change a source, pick **Switch to …** from its **⋯** menu. A service that
 repository builds its default Git branch from the repository root; one that switches to an image
 loses its root directory and build settings.
 
+From the CLI, `ployz set web.repository=acme/web` or `ployz set web.image=nginx:1.27` switches
+the source; one `set` takes one of them, not both. Each setting is checked against the source the
+whole edit leaves, so switch in the same `set` to use the other source's settings. An unset is
+never refused, except `branch` on a repository service. An empty service takes the build
+settings, and only an empty service takes `imageFrom`.
+
+```sh
+ployz set web.branch=dev web.repository=acme/web            # works on an image service
+ployz set web.image=nginx:1.27 web.buildMethod=dockerfile   # refused: an image is not built
+```
+
 ## Delete a service
 
 Right-click the service on the canvas, or open its **Settings**, and click **Delete service**.
-Then deploy. Until you do, it keeps running, and discarding the change brings it back.
+Then deploy. Until you do, it keeps running, and discarding the change brings it back. A
+service still marked **New** was never saved, so it's deleted at once, after asking.
 
 Variables and config files that reference a deleted service don't stop you. Each shows
 **Broken reference** in red, like **redis was removed**, and so do **Details**, `ployz diff` and

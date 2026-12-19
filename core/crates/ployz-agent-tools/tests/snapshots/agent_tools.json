@@ -300,7 +300,7 @@
             "description": "Settings to change, in the shape they are shown in, e.g. `{\"replicas\": 2}`. Anything left out stays as it is.",
             "properties": {
               "after": {
-                "description": "Services, by private address, that start healthy before this one. Services its variables reference are waited for already. A Service can't wait for itself, or for one that waits for it.",
+                "description": "Services, by private address, that start healthy before this one. Services its variables reference are waited for already. Deploying only this Service doesn't wait for a repository Service the Deploy leaves out. A Service can't wait for itself, or for one that waits for it.",
                 "examples": [
                   [
                     "snuba-api"
@@ -516,7 +516,7 @@
                     ]
                   }
                 ],
-                "description": "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
+                "description": "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300, up to 3600). Text sets the path. Unset turns it off, along with the image's own check.",
                 "examples": [
                   {
                     "path": "/health",
@@ -736,7 +736,7 @@
                     "type": "array"
                   }
                 ],
-                "description": "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell.",
+                "description": "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell. Turn it off and the next Deploy removes the old pre-deploy containers.",
                 "examples": [
                   "npm run migrate",
                   [
@@ -781,7 +781,7 @@
                 ],
                 "maxLength": 63,
                 "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-                "title": "Private DNS",
+                "title": "Private address",
                 "type": "string"
               },
               "replaceEntrypoint": {

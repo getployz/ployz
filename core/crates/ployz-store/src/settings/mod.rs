@@ -220,7 +220,7 @@ impl ServiceSetting {
             Self::Healthcheck => Spec {
                 name: "healthcheck",
                 label: "Healthcheck",
-                description: "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
+                description: "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300, up to 3600). Text sets the path. Unset turns it off, along with the image's own check.",
                 field: "healthcheck",
                 access: Some(access!(healthcheck)),
                 core: Some(Setting::Healthcheck),
@@ -363,7 +363,7 @@ impl ServiceSetting {
             Self::PreDeployCommand => Spec {
                 name: "preDeployCommand",
                 label: "Pre-deploy command",
-                description: "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell.",
+                description: "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell. Turn it off and the next Deploy removes the old pre-deploy containers.",
                 field: "preDeployCommand",
                 access: Some(access!(pre_deploy_command)),
                 core: Some(Setting::PreDeployCommand),
@@ -404,7 +404,7 @@ impl ServiceSetting {
             Self::After => Spec {
                 name: "after",
                 label: "Start after",
-                description: "Services, by private address, that start healthy before this one. Services its variables reference are waited for already. A Service can't wait for itself, or for one that waits for it.",
+                description: "Services, by private address, that start healthy before this one. Services its variables reference are waited for already. Deploying only this Service doesn't wait for a repository Service the Deploy leaves out. A Service can't wait for itself, or for one that waits for it.",
                 field: "after",
                 access: Some(Access {
                     read: |config| match config.after.as_slice() {
@@ -469,7 +469,7 @@ impl ServiceSetting {
             },
             Self::PrivateDns => Spec {
                 name: "privateDns",
-                label: "Private DNS",
+                label: "Private address",
                 description: "The name other Services in the Environment reach it at, as NAME.internal. Renaming the Service keeps it. Unset returns it to the Service's name.",
                 field: "privateDns",
                 access: Some(access!(private_dns)),

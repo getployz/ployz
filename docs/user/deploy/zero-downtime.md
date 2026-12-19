@@ -30,8 +30,9 @@ Your app keeps serving the whole time.
   fails and the old version keeps running.
 - **Services that depend on each other start in order.** If `web`'s
   [variables](../services/variables.md) reference `${{ postgres.DATABASE_URL }}`, `postgres`
-  switches first, and passes its health check first if it has one. Name a dependency no variable
-  shows, like a worker's queue, under **Start after**.
+  switches first, and passes its health check first if it has one. Services that don't depend on
+  each other deploy at the same time. Name a dependency no variable shows, like a
+  worker's queue, under **Start after**.
 
 ## Choose how a deploy replaces replicas
 

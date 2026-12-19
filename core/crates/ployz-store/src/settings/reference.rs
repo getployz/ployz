@@ -230,10 +230,18 @@ fn page() -> String {
         "---\ntitle: Service settings\ndescription: \"Every field in a service's Settings: what it does and its default.\"\n---\n\n\
          Open a service on the canvas, then click **Settings**. Your changes are staged until you\n\
          [deploy](../deploy/deployments.md), except the few that **take effect at once**. Each field\n\
-         shows its path for `ployz set`, such as `web.replicas` for a service named `web`;\n\
-         `ployz explain web.replicas` describes one with an example. `ployz get web` lists a service's\n\
-         settings with their values and defaults, `ployz diff` shows what you staged, and `ployz discard`\n\
-         undoes it.\n",
+         shows its path for `ployz set`, such as `web.replicas` for a service named `web`. Setting\n\
+         names match whatever their case.\n\
+         \n\
+         `ployz explain web.replicas` describes one setting with an example, and\n\
+         `ployz explain replicas` describes it for any service. `ployz get web` lists a service's\n\
+         settings with their values and defaults: text prints in quotes, `-` means unset, a named\n\
+         unset value prints like `No limit (default)`, a setting with no default says `(no default)`,\n\
+         and an invisible character prints as its code, like `\\u{202e}`. `ployz get` with no service\n\
+         prints only the settings you changed and says how many it left out; `--all` prints those too.\n\
+         \n\
+         When other changes are already staged, `ployz set` says how many, and `--json` has the count\n\
+         in `others_staged`. `ployz diff` shows what you staged, and `ployz discard` undoes it.\n",
     );
     for section in Section::ALL {
         writeln!(
