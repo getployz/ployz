@@ -52,7 +52,6 @@ pub enum Drive {
         specs: Vec<RequestedServiceSpec>,
         versions: Vec<Signed<ServiceVersion>>,
     },
-    /// A push of `commit` to `branch`.
     Push {
         repository_id: u64,
         branch: String,
@@ -67,14 +66,13 @@ pub enum Drive {
     Follow,
 }
 
-/// What each Deploy of one run did.
 #[derive(Debug, Serialize, TS)]
 pub struct DriveReport {
-    pub runs: Vec<DriveRun>,
+    pub deploys: Vec<DriveDeploy>,
 }
 
 #[derive(Debug, Serialize, TS)]
-pub struct DriveRun {
+pub struct DriveDeploy {
     pub namespace: Namespace,
     /// The rule a push or a tag follow deployed under; `None` for a signed plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,7 +94,7 @@ pub enum Ended {
         /// Servers the plan touched that didn't answer the lease request.
         unreached: BTreeSet<MachineId>,
     },
-    /// Nothing changed. Users read the message.
+    /// Nothing changed; `message` is user-facing copy.
     Refused { message: String },
 }
 
@@ -108,8 +106,6 @@ impl Ended {
     }
 }
 
-/// Run `drive` to its end.
-///
 /// # Errors
 /// Returns only when the Servers can't be listed; every later failure is a run's outcome.
 pub async fn drive(
@@ -117,7 +113,7 @@ pub async fn drive(
     drive: Drive,
     cancellation: &CancellationToken,
 ) -> Result<DriveReport, RpcError> {
-    let runs = match drive {
+    let deploys = match drive {
         Drive::Signed {
             namespace,
             specs,
@@ -125,7 +121,7 @@ pub async fn drive(
         } => {
             let approvals = Approvals::signed(versions, RuleProofs::default());
             let ended = deploy(client, &namespace, specs, approvals, cancellation).await;
-            vec![DriveRun {
+            vec![DriveDeploy {
                 namespace,
                 rule: None,
                 ended,
@@ -147,7 +143,7 @@ pub async fn drive(
         }
         Drive::Follow => rules::follow(client, cancellation).await?,
     };
-    Ok(DriveReport { runs })
+    Ok(DriveReport { deploys })
 }
 
 /// Deploy `specs` in `namespace` and nothing else, carrying `approvals`, under a Deploy

@@ -12,13 +12,13 @@ export async function executeDriveDeploy(
   runEffect: EffectRunner,
 ) {
   const { organizationId, ask } = requiredEventData(driveRequested)(event);
-  // One step: a retry runs the whole drive again, and a Deploy that already finished plans nothing.
+  // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.
   return step.run("drive", () => runEffect(runDrive(organizationId, ask)));
 }
 
 /**
- * The one job that deploys for Cloud. It holds no state of its own: it opens the Organization's Servers, runs one drive
- * under their Deploy leases, and keeps the report only in this run.
+ * The one job that deploys for Cloud. It holds no state of its own: it opens the Organization's Servers and runs one
+ * drive under their Deploy leases.
  */
 export const createDriveDeploy = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>
   inngest.createFunction(
@@ -45,7 +45,7 @@ export async function executeScheduleRegistryFollow(
   return { organizationCount: organizationIds.length };
 }
 
-/** Read every registry rule's tags again: each Organization's Servers deploy a tag's new digest only under its rule. */
+/** Read every registry rule's tags again. */
 export const createScheduleRegistryFollow = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>
   inngest.createFunction(
     {

@@ -16,7 +16,7 @@ use ployz_core::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{DriveRun, Ended};
+use super::{DriveDeploy, Ended};
 use crate::cluster::Call;
 use crate::connect::Client;
 use crate::deploy::{Approvals, RuleProofs};
@@ -37,9 +37,8 @@ struct Listed {
     holders: BTreeSet<MachineId>,
 }
 
-/// The live rules every Server that answers holds, newest generation of each. A Server
-/// checks a rule's signature again before it acts on it, so one that lies here gets
-/// nothing a person didn't sign.
+/// The live rules any answering Server holds, newest generation of each, with the Servers
+/// that answered with exactly it.
 async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
     let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
@@ -84,7 +83,7 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
     }
     if !answered {
         return Err(RpcError::unavailable(
-            "No Server answered for the automatic deploy rules it holds.",
+            "No Server answered when asked for its automatic deploy rules.",
         ));
     }
     Ok(rules
@@ -98,7 +97,7 @@ pub(super) async fn push(
     client: &mut Client,
     push: &Push,
     cancellation: &CancellationToken,
-) -> Result<Vec<DriveRun>, RpcError> {
+) -> Result<Vec<DriveDeploy>, RpcError> {
     let mut runs = Vec::new();
     for rule in listed(client).await? {
         let covers = rule.body.source.github().is_some_and(|source| {
@@ -110,7 +109,7 @@ pub(super) async fn push(
             continue;
         }
         let ended = built(client, &rule, push, cancellation).await;
-        runs.push(DriveRun {
+        runs.push(DriveDeploy {
             namespace: rule.body.namespace.clone(),
             rule: Some(rule.body.rule),
             ended,
@@ -129,8 +128,8 @@ async fn built(
 ) -> Ended {
     let Some(builder) = builder(client, rule).await else {
         return Ended::refused(
-            "No Server of the rule can build a push from the rule it holds. Upgrade the rule's \
-             Servers.",
+            "None of this rule's Servers can build a push: none holds its newest version with a \
+             daemon that builds from it. Upgrade them, or sign the rule to them again.",
         );
     };
     let mut proofs = RuleProofs::default();
@@ -227,7 +226,7 @@ async fn builder(client: &Client, rule: &Listed) -> Option<MachineId> {
 pub(super) async fn follow(
     client: &mut Client,
     cancellation: &CancellationToken,
-) -> Result<Vec<DriveRun>, RpcError> {
+) -> Result<Vec<DriveDeploy>, RpcError> {
     let rules: Vec<Listed> = (listed(client).await?.into_iter())
         .filter(|rule| rule.body.source.registry().is_some())
         .collect();
@@ -281,7 +280,7 @@ pub(super) async fn follow(
                 super::deploy(client, &rule.body.namespace, specs, approvals, cancellation).await
             }
         };
-        runs.push(DriveRun {
+        runs.push(DriveDeploy {
             namespace: rule.body.namespace.clone(),
             rule: Some(rule.body.rule),
             ended,

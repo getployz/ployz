@@ -15,7 +15,7 @@ import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { type DriveAsk, driveRequested } from "./driver.events";
 
-/** What Cloud keeps of a run: nothing. The report lives in the run's own history and goes with it. */
+/** The report stays in the Inngest run's history and its log line (see `runDrive`); Cloud stores no row. */
 export type DriveResult = { readonly skipped: "actions" } | { readonly report: DriveReport };
 
 /**
@@ -38,12 +38,12 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
 });
 
 function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
-  // SAFETY: the SDK decodes each spec and version again and refuses the drive when one isn't.
+  // SAFETY: `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
   return { kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions } as Drive;
 }
 
 /** How one Deploy of a drive ended, for its run's log: specs and versions stay out of it. */
-function endedOf(run: DriveReport["runs"][number]) {
+function endedOf(run: DriveReport["deploys"][number]) {
   const where = { namespace: run.namespace, rule: run.rule ?? null };
   switch (run.ended.status) {
     case "unchanged": return { ...where, status: run.ended.status };
@@ -54,7 +54,6 @@ function endedOf(run: DriveReport["runs"][number]) {
   }
 }
 
-/** Run one drive in `organizationId` to its end. Its Servers check every change it carries against what a person signed. */
 export const runDrive = Effect.fn("Driver.run")(function* (organizationId: string, ask: DriveAsk) {
   const drive: Drive | null = ask.kind === "push"
     ? yield* pushDrive(organizationId, ask)
@@ -71,7 +70,7 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
   }
   const report = yield* opened.connected.drive(drive);
   // The run's log is the only place Cloud says how a drive ended.
-  yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, runs: report.runs.map(endedOf) });
+  yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
   return { report } satisfies DriveResult;
 }, Effect.scoped);
 
@@ -124,10 +123,7 @@ export const HandOffInput = Schema.Struct({
   versions: Schema.Array(Schema.Unknown),
 });
 
-/**
- * Hand Cloud a plan a person signed, to run after the client that signed it is gone. Cloud adds nothing to it: every
- * Server checks each spec against the versions, so a plan no one signed changes nothing that reaches data.
- */
+/** Hand Cloud a plan a person signed, to run after the client that signed it is gone. */
 export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: Caller, input: typeof HandOffInput.Type) {
   yield* requireAccessById(caller, input.organizationId, "changes:deploy");
   if (new TextEncoder().encode(JSON.stringify(input)).length > MAX_HAND_OFF_BYTES) {

@@ -89,8 +89,8 @@ impl LocalMachine {
     }
 
     /// Hold a rule a person signed, as a runner's check-in holds one it brings: only when
-    /// a key trusted now signed it, it names this Server, and it may replace every head
-    /// Servers hold for it.
+    /// a key trusted now signed it, it names this Server, and it is the same generation as,
+    /// or newer than, every one Servers hold for it.
     ///
     /// # Errors
     /// [`Error::RuleRunnerRefused`] for a rule this Server won't hold, and

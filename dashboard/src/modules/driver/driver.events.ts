@@ -3,7 +3,7 @@ import { githubBranchNameSchema, githubExactShaSchema, githubIdSchema, githubNon
 import { defineEvent } from "#/modules/inngest/define-event";
 
 /**
- * What one drive asks. A signed plan carries specs and the versions a person signed for them, which every Server checks;
+ * What one drive asks. A signed plan carries specs and the versions a person signed for them;
  * a push names the commit and the installation Cloud reads it through; a tag follow names nothing.
  */
 export const DriveAsk = Schema.Union([

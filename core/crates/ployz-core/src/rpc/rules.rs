@@ -1,7 +1,7 @@
 //! The automatic deploy rules a Cluster's Servers hold. A person's client hands a Server
 //! the rule they signed to hold, and a driver lists what the Servers hold to find what a
 //! push or a registry tag deploys. Holding adds no trust: a Server holds only a rule a key
-//! it trusts signed, and checks the rule again before it acts on it.
+//! it trusts signed.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

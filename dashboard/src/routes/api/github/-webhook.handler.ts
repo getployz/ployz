@@ -66,7 +66,7 @@ export const handleGithubWebhookRequest = Effect.fn(
     return new Response("OK", { status: 200 });
   }
 
-  // A push only asks each linked Organization's Servers what their rules deploy; it carries no authority of its own.
+  // A push only asks each linked Organization's Servers what their rules deploy.
   if (event === "push") {
     const decoded = decodeGithubBranchPush(payload.value);
     if (EffectResult.isFailure(decoded)) {

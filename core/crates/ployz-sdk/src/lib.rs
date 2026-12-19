@@ -734,8 +734,7 @@ impl Client {
         to_json(&report)
     }
 
-    /// Run one ask of the deploy driver to its end. Every Server checks what it carries
-    /// against the signatures and rules a person signed.
+    /// Run one ask of the deploy driver to its end.
     ///
     /// # Errors
     ///
