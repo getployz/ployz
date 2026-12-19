@@ -1632,9 +1632,12 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             tonic::Code::Unauthenticated,
             &error,
         )),
-        LocalMachineError::OnlyCloudManagesSlots
-        | LocalMachineError::NeedsFullScope
-        | LocalMachineError::ReadOnly => Err(
+        LocalMachineError::ReadOnly => Err(ployz_core::hinted_status(
+            tonic::Code::PermissionDenied,
+            &error,
+            serde_json::json!({ "capability": ployz_core::MANAGEMENT_SCOPE_CAPABILITY }),
+        )),
+        LocalMachineError::OnlyCloudManagesSlots | LocalMachineError::NeedsFullScope => Err(
             ployz_core::caused_status(tonic::Code::PermissionDenied, &error),
         ),
         LocalMachineError::DeployRefused(ployz_core::authority::AuthorityRefusal::VolumeNotGranted {

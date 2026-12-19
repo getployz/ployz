@@ -7,11 +7,11 @@ use ployz_core::authority::{ClientAccess, ClientScope, KeyChange, KeyRef, NewKey
 use ployz_core::{ClientKey, KeyStepRequest, MachineTarget, op};
 
 use super::members::{Bundle, Roster};
-use super::{Answer, Error, answered, context, results};
+use super::{Error, answered, context, results};
 use crate::cluster::Call;
 use crate::device::{DeviceSigning, key};
 use crate::handlers::{config_path, route, runtime};
-use crate::ui::{self, Gaps};
+use crate::ui;
 
 /// The key `leaf` names with `--visitor` or `--browser`, and what it may call.
 pub(super) fn typed(leaf: &ArgMatches) -> Option<Result<(ClientKey, ClientAccess), Error>> {
@@ -65,6 +65,9 @@ pub(super) fn add(
         .map_or_else(String::new, |at| at.format("%-d %b %Y %H:%M UTC").to_string());
         out.fanout("servers", &servers, &gaps, || {
             ui::rows(&results(&servers));
+            if servers.is_empty() {
+                return;
+            }
             ui::note(match access {
                 ClientAccess::Visitor => {
                     format!("Key {key} reads your servers until {until}. It changes nothing.")
@@ -113,8 +116,8 @@ pub(super) fn remove(
                 }
             })
             .await;
-        let servers: Vec<Answer> = answered(&roster.reach, removed);
-        let gaps: Gaps = roster.reach.named(unread);
+        let servers = answered(&roster.reach, removed);
+        let gaps = roster.reach.named(unread);
         out.fanout("servers", &servers, &gaps, || ui::rows(&results(&servers)))
             .map_err(Into::into)
     })
