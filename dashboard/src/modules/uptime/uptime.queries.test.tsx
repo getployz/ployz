@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ServiceUptime } from "./uptime-status";
 import * as functions from "./uptime-status.functions";
-import { useRequestUptimeProbe, useUnreachableHost } from "./uptime.queries";
+import { serviceUptimeQueryOptions, useRequestUptimeProbe, useUnreachableHost } from "./uptime.queries";
 import { organizationKeys } from "#/modules/organization/organization-state.queries";
 
 afterEach(() => vi.restoreAllMocks());
@@ -36,16 +36,18 @@ it("reads the Service's probe as pending before Cloud answers, and puts it back 
     check: { id: "check", url: "https://web.example", intervalSeconds: 60 },
     status: "up", uptime: 1, points: [], checks: [], latest: [], incidents: [], regions: {}, probe: null,
   };
-  const day = ["uptime", "env", "web", "-24h", "now"];
-  const other = ["uptime", "env", "api", "-24h", "now"];
-  queryClient.setQueryData(day, uptime);
-  queryClient.setQueryData(other, uptime);
+  const range = { from: "-24h", to: "now" };
+  const day = [...serviceUptimeQueryOptions({ organizationSlug: "acme", namespace: "env" }, "web", range).queryKey];
+  const other = [...serviceUptimeQueryOptions({ organizationSlug: "acme", namespace: "env" }, "api", range).queryKey];
+  const elsewhere = [...serviceUptimeQueryOptions({ organizationSlug: "beta", namespace: "env" }, "web", range).queryKey];
+  for (const key of [day, other, elsewhere]) queryClient.setQueryData(key, uptime);
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
   const { result } = renderHook(() => useRequestUptimeProbe({ organizationSlug: "acme", namespace: "env" }, "web"), { wrapper });
 
   act(() => result.current.mutate());
   await waitFor(() => expect(queryClient.getQueryData<ServiceUptime>(day)?.probe).toMatchObject({ answered: false }));
   expect(queryClient.getQueryData<ServiceUptime>(other)?.probe).toBeNull();
+  expect(queryClient.getQueryData<ServiceUptime>(elsewhere)?.probe).toBeNull();
 
   act(() => refuse(new Error("offline")));
   await waitFor(() => expect(queryClient.getQueryData<ServiceUptime>(day)?.probe).toBeNull());

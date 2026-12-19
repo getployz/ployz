@@ -7,7 +7,7 @@ import { readEnvironmentCrashesServerFn, readOrganizationServerMetersServerFn, r
 /** One Service's metrics over `from`..`to`, summed across its Servers. */
 export function serviceMetricsQueryOptions(input: ReadServiceMetricsInput) {
   return queryOptions({
-    queryKey: ["metrics", input.namespace, input.service, input.from, input.to] as const,
+    queryKey: ["metrics", input.organizationSlug, input.namespace, input.service, input.from, input.to] as const,
     queryFn: () => readServiceMetricsServerFn({ data: input }),
     staleTime: 30_000,
     // Readings arrive in the Servers' pushes, which bring no change to invalidate on.
@@ -41,7 +41,7 @@ export function organizationServerMetersQueryOptions(
 export function environmentCrashesQueryOptions(scope: { organizationSlug: string; namespace: string }) {
   const input = { ...scope, ...DEFAULT_RANGE };
   return queryOptions({
-    queryKey: ["metrics", "crashes", scope.namespace, input.from, input.to] as const,
+    queryKey: ["metrics", "crashes", scope.organizationSlug, scope.namespace, input.from, input.to] as const,
     queryFn: () => readEnvironmentCrashesServerFn({ data: input }),
     staleTime: 60_000,
     refetchInterval: 300_000,
