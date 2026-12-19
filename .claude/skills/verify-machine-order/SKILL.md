@@ -18,7 +18,7 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs
   - core/crates/ployzd-core/src/machine/record_owner.rs
   - core/crates/ployzd-core/src/machine/store.rs
-sync:
+sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
 
 # Verify the Machine's claim order
@@ -51,10 +51,10 @@ Each interesting interleaving is a `sometimes`: B's In-write landing during Dock
 ## Run it
 
 ```
-cd core && cargo test -p ployz-verify machine_order -- --nocapture
+cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features --locked -E 'test(/^machine_order::/)'
 ```
 
-About 5 s warm. The model runs twice: with Retire A0, In-write B and B's stops, about 1,149,000 states with any free side taken and 838,000 with the fair locks; and with Register and Forget in their place, about 7,500. All nine actors at once are too many to explore in CI. CI runs it in the workspace nextest.
+About 5 s warm (`each_piece_of_work_waits_only_on_the_work_it_touches`; every other test under 0.3 s). The model runs twice: with Retire A0, In-write B and B's stops, about 1,149,000 states with any free side taken and 838,000 with the fair locks; and with Register and Forget in their place, about 7,500. All nine actors at once are too many to explore in CI. CI runs it in the workspace nextest.
 
 Green means all eight tests pass:
 
@@ -82,6 +82,6 @@ Each row of a counterexample is one actor's step in the code's words, then the l
 
 Bounds: two Services, four copies, one create, one key change, one piece of work that runs alone, one Register and one Forget of the same Member. A0 starts In or Held.
 
-Out of scope: a join approval, which takes the Register's claims and orders nothing they don't; a Server Access Set and the activation of a slot that accepted no key, which take `Work::Free` and stop trusting no key; the replicated reads and peer round trips of a `LastIn` Out-write; a listing's adoption, which the compare-and-set refuses; the installation guard and `close_when_idle`; the switch a Volume step holds across a create; a crash; `Fence::withdraw` (`Work::Withdraw`), which only a Volume holder's cut takes; and keys that change by replication, not through `finish_keys`.
+Out of scope: a join approval, which takes the Register's claims and orders nothing they don't; a Server Access Set and the activation of a slot that accepted no key, which take `Work::Free` and stop trusting no key; the replicated reads and peer round trips of a `LastIn` Out-write; a listing's adoption, which the compare-and-set refuses; the installation guard and `close_when_idle`; the switch a Volume step holds across a create; a crash; a Volume delete by its copy (`Work::VolumeDelete`), which takes the key change's claims and removes no caller (verify-volume-delete covers it); an in-place update's `update_turn` (`spec_store.rs`), a mutex taken last under the gate shared; and keys that change by replication, not through `finish_keys`.
 
 `Leaving::withdraw` reads the rotation and marks the copy withdrawn under no claim and with no access check. A caller removed meanwhile can withdraw a copy until its turn refuses it, and the withdrawal ends when the stop returns. A removal that read A1 unwithdrawn can drop A0's volumes just as A1's stop withdraws it. A1's Docker stop still waits for the removal, so the outcome matches the removal running first.
