@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "c694eb79-daa9-47f1-ada0-df872393779c",
+  "id": "9ee9267d-8b3c-45ff-9bea-71d7868436c4",
   "prevIds": [
     "485fc5d7-0743-43c7-ab3e-4d69db6b3542",
     "5fbd6812-3fb0-40f3-8581-c4d25f4ac251"
@@ -22,6 +22,25 @@
         "n|rel|public.environment_place",
         "n|type|public.environment_place",
         "n|rel|public.environment_place_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "config_store_archive"
+      ],
+      "writes": [
+        "s|tbl|public.config_store_archive",
+        "n|tbl|public.config_store_archive",
+        "e|tbl|public.config_store_archive",
+        "n|rel|public.config_store_archive",
+        "n|type|public.config_store_archive",
+        "n|rel|public.config_store_archive_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -356,6 +375,28 @@
       ]
     },
     {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "config_store_archive",
+        "config_store_archive_owner_idx"
+      ],
+      "writes": [
+        "s|idx|public.config_store_archive_owner_idx",
+        "n|idx|public.config_store_archive_owner_idx",
+        "e|idx|public.config_store_archive_owner_idx",
+        "n|rel|public.config_store_archive_owner_idx"
+      ],
+      "reads": [
+        "n|tbl|public.config_store_archive",
+        "n|sch|public",
+        "n|col|public.config_store_archive.organization_id",
+        "n|col|public.config_store_archive.kind",
+        "n|col|public.config_store_archive.environment_id"
+      ]
+    },
+    {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
@@ -377,6 +418,29 @@
         "n|col|public.organization.id",
         "e|uniqueness|public.organization.id"
       ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "config_store_archive"
+      ],
+      "writes": [
+        "s|fk|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey",
+        "n|fk|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey",
+        "e|fk|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey",
+        "n|con|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.config_store_archive",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.config_store_archive.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
     }
   ],
   "deltas": [
@@ -385,6 +449,15 @@
       "row": {
         "schema": "public",
         "name": "environment_place",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "config_store_archive",
         "isRlsEnabled": false,
         "entityType": "tables"
       }
@@ -473,6 +546,214 @@
       "op": "create",
       "row": {
         "schema": "public",
+        "table": "config_store_archive",
+        "name": "organization_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "source",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "source_key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "project",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "environment",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "service",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "author",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "payload",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "archived_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
         "table": "environment_place",
         "name": "environment_place_namespace_idx",
         "nameExplicit": true,
@@ -503,8 +784,65 @@
       "op": "create",
       "row": {
         "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_owner_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "kind",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "environment_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
         "table": "environment_place",
         "name": "environment_place_organization_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "organization_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_organization_id_organization_id_fkey",
         "nameExplicit": false,
         "columns": [
           "organization_id"
@@ -531,6 +869,30 @@
         ],
         "nameExplicit": false,
         "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_pkey",
+        "columns": [
+          "source",
+          "source_key"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_kind_check",
+        "value": "\"kind\" in ('draft', 'sealed', 'deploy')",
+        "entityType": "checks"
       }
     },
     {
