@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { DEFAULT_RANGE } from "#/lib/time-range";
 import { environmentCrashesQueryOptions, serviceMetricsQueryOptions } from "#/modules/metrics/metrics.queries";
 import { environmentUptimeQueryOptions, serviceUptimeQueryOptions } from "#/modules/uptime/uptime.queries";
 import { analyticsViewQueryOptions, apiViewQueryOptions, errorsViewQueryOptions } from "#/modules/web-analytics/ui/analytics.queries";
@@ -16,6 +17,12 @@ const keys = (organizationSlug: string) => {
     metrics: serviceMetricsQueryOptions({ ...scope, service: "web", ...range }).queryKey,
   };
 };
+
+it("an Organization slugged like a read's name never shares another read's key", () => {
+  const service = serviceMetricsQueryOptions({ organizationSlug: "crashes", namespace: "beta", service: "shop--production", ...DEFAULT_RANGE }).queryKey;
+  const crashes = environmentCrashesQueryOptions({ organizationSlug: "beta", namespace: "shop--production" }).queryKey;
+  expect(service).not.toEqual(crashes);
+});
 
 it("two Organizations with the same Namespace never share a cached read", () => {
   const [acme, beta] = [keys("acme"), keys("beta")];
