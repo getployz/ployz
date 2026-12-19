@@ -1,10 +1,10 @@
 use std::{collections::BTreeSet, fmt::Write as _, net::Ipv4Addr, sync::OnceLock};
 
 use ployz_core::{
-    ContainerAddress, ContainerId, ContainerKind, ContainerObservation, ContainerObservationParts,
-    ContainerRuntimeObservation, CopyRotation, HealthObservation, MachineId, Namespace,
-    ProxyRoutes, ResolvedServiceSpec, ServiceContainer, carried_in_view, proxy_routes,
-    serving_containers,
+    Admission, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
+    ContainerObservationParts, ContainerRuntimeObservation, CopyRotation, HealthObservation,
+    MachineId, Namespace, ProxyRoutes, ResolvedServiceSpec, ServiceContainer, proxy_routes,
+    reach::Reach, serving_containers,
 };
 use ployz_decide::retired_fence::{self, Remove};
 use stateright::{Model, Property};
@@ -31,6 +31,8 @@ pub(crate) struct Broken {
     pub(crate) carry_keeps_deleted: bool,
     pub(crate) arms_held_stop: bool,
     pub(crate) arm_at_remove_only: bool,
+    /// `write_retired` and `rebuild_retired` leave the keeper's cached listing as it was.
+    pub(crate) owned_write_keeps_cache: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -38,6 +40,8 @@ pub(crate) struct RetiredFence {
     pub(crate) broken: Broken,
     pub(crate) remove_times_out: bool,
     pub(crate) flush_keeps_chain: bool,
+    /// `iptables -F PLOYZ-RETIRED`, with the keeper's cached listing.
+    pub(crate) flush_chain_only: bool,
     pub(crate) creates_at_once: usize,
 }
 
@@ -52,9 +56,11 @@ pub(crate) const AS_SHIPPED: RetiredFence = RetiredFence {
         carry_keeps_deleted: false,
         arms_held_stop: false,
         arm_at_remove_only: false,
+        owned_write_keeps_cache: false,
     },
     remove_times_out: false,
     flush_keeps_chain: false,
+    flush_chain_only: false,
     creates_at_once: 1,
 };
 
@@ -88,10 +94,7 @@ pub(crate) enum RowRotation {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Row {
     Unseen,
-    Seen {
-        rotation: RowRotation,
-        complete: bool,
-    },
+    Seen(RowRotation),
     Deleted,
 }
 
@@ -167,6 +170,7 @@ pub(crate) struct Dial {
 pub(crate) enum Flush {
     Deleted,
     Emptied,
+    ChainOnly,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -176,7 +180,8 @@ pub(crate) enum Took {
     StartKeptFence,
     StartUnfencedLive,
     ReappliedChain,
-    CarriedIncomplete,
+    RefilledFromCache,
+    CarriedStale,
     DroppedDeleted,
     ArmFailedKeptRunning,
     StopFailedFenced,
@@ -191,19 +196,23 @@ pub(crate) struct State {
     pub(crate) chain: Option<BTreeSet<Ipv4Addr>>,
     pub(crate) hooked: bool,
     pub(crate) flushed: bool,
+    /// `Writer::written`: the chain as the last install left it, `None` once an owned
+    /// write cleared it.
+    pub(crate) written: Option<BTreeSet<Ipv4Addr>>,
     pub(crate) retiring: Option<Retiring>,
     pub(crate) creating: Vec<Creating>,
     pub(crate) last_handed: Option<u8>,
     pub(crate) snapshot: Option<BTreeSet<Ipv4Addr>>,
     pub(crate) owed_reset: BTreeSet<u8>,
     pub(crate) routed: Option<BTreeSet<usize>>,
+    pub(crate) stale: bool,
     pub(crate) dialed: Option<Dial>,
     pub(crate) routed_deleted: bool,
     pub(crate) took: Option<Took>,
     pub(crate) restarts: u8,
     pub(crate) reboots: u8,
     pub(crate) flushes: u8,
-    pub(crate) splits: u8,
+    pub(crate) stales: u8,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -228,8 +237,8 @@ pub(crate) enum Action {
     Install,
     See(usize),
     Admit(usize),
-    Split(usize),
-    Join(usize),
+    Stale,
+    Fresh,
     Delete(usize),
     Pass,
     Dial(u8),
@@ -292,20 +301,24 @@ impl State {
             .find(|at| !taken(*at))
     }
 
-    fn write(&mut self, fenced: BTreeSet<Ipv4Addr>) {
+    /// `write_retired` or `rebuild_retired`, under `owned_writer`.
+    fn write(&mut self, fenced: BTreeSet<Ipv4Addr>, model: &RetiredFence) {
         self.chain = Some(fenced.clone());
         self.set = fenced;
-    }
-
-    fn arm(&mut self, at: u8) {
-        if let Some(armed) = retired_fence::arm(&self.set, &one(at)) {
-            self.write(armed);
+        if !model.broken.owned_write_keeps_cache {
+            self.written = None;
         }
     }
 
-    fn hand_out(&mut self, at: u8) {
+    fn arm(&mut self, at: u8, model: &RetiredFence) {
+        if let Some(armed) = retired_fence::arm(&self.set, &one(at)) {
+            self.write(armed, model);
+        }
+    }
+
+    fn hand_out(&mut self, at: u8, model: &RetiredFence) {
         if let Some(cleared) = retired_fence::clear(&self.set, &one(at)) {
-            self.write(cleared);
+            self.write(cleared, model);
             self.took = Some(Took::ClearedForCreate);
         }
         self.owed_reset.remove(&at);
@@ -319,7 +332,7 @@ impl State {
                 handed_out: false,
             });
         } else {
-            self.hand_out(at);
+            self.hand_out(at, model);
             self.creating.push(Creating {
                 at,
                 handed_out: true,
@@ -344,55 +357,43 @@ impl State {
 
     /// `install`'s PLOYZ-RETIRED document and its hook.
     fn install(&mut self, fenced: BTreeSet<Ipv4Addr>, model: &RetiredFence) {
+        self.flushed = false;
+        if self.hooked && self.written.is_some() && self.written == self.chain {
+            return;
+        }
         if self.chain.is_none() {
             self.took = Some(Took::ReappliedChain);
+        } else if self.hooked && self.chain != Some(fenced.clone()) {
+            self.took = Some(Took::RefilledFromCache);
         }
         if self.chain.is_none() || !model.broken.reapply_declares_only_when_missing {
             self.chain = Some(fenced);
         }
         self.hooked = true;
-        self.flushed = false;
+        if model.flush_chain_only {
+            self.written.clone_from(&self.chain);
+        }
     }
 
     fn crash(&mut self) {
         self.up = false;
         self.set.clear();
+        self.written = None;
         self.retiring = None;
         self.snapshot = None;
         self.last_handed = None;
     }
 
+    /// The proxy's pass in `Serving::apply` (`core/crates/ployzd-core/src/serving.rs`).
     fn pass(&self, model: &RetiredFence) -> Option<BTreeSet<usize>> {
         let containers: Vec<ServiceContainer> = self
             .containers
             .iter()
             .enumerate()
             .filter_map(|(id, container)| match container.row {
-                Row::Seen {
-                    rotation,
-                    complete: true,
-                } => Some(service_container(id, container.at, rotation)),
-                Row::Seen {
-                    complete: false, ..
-                }
-                | Row::Unseen
-                | Row::Deleted => None,
+                Row::Seen(rotation) => Some(service_container(id, container.at, rotation)),
+                Row::Unseen | Row::Deleted => None,
             })
-            .collect();
-        let incomplete: BTreeSet<ContainerId> = self
-            .containers
-            .iter()
-            .enumerate()
-            .filter(|(_, container)| {
-                matches!(
-                    container.row,
-                    Row::Seen {
-                        complete: false,
-                        ..
-                    }
-                )
-            })
-            .map(|(id, _)| container_id(id))
             .collect();
         let current: ProxyRoutes = self
             .routed
@@ -410,12 +411,18 @@ impl State {
                 )
             })
             .collect();
-        let carried = if model.broken.carry_keeps_deleted {
-            current
+        let routes = if model.broken.carry_keeps_deleted {
+            proxy_routes(&containers, |_: &MachineId| false, &current)
         } else {
-            carried_in_view(&current, &containers, &incomplete)
+            let mut reach = Reach::new(machine(PROXY));
+            reach.keep(current);
+            let stale = if self.stale {
+                BTreeSet::from([machine(OWNER)])
+            } else {
+                BTreeSet::new()
+            };
+            reach.pass(&containers, &BTreeSet::new(), &stale).routes
         };
-        let routes = proxy_routes(&containers, |_: &MachineId| false, &carried);
         routes.into_values().next().map(|route| {
             route
                 .iter()
@@ -436,6 +443,13 @@ fn spec() -> &'static ResolvedServiceSpec {
         }))
         .expect("a resolved spec")
     })
+}
+
+const OWNER: u8 = 1;
+const PROXY: u8 = 2;
+
+fn machine(at: u8) -> MachineId {
+    MachineId::parse(format!("{at:032x}")).expect("a Machine id")
 }
 
 fn container_id(id: usize) -> ContainerId {
@@ -459,7 +473,7 @@ fn service_container(id: usize, at: u8, rotation: RowRotation) -> ServiceContain
             container_id: container_id(id),
             display_name: format!("api-{id}"),
             created_at_unix_nanos: 0,
-            machine_id: MachineId::parse(format!("{:032x}", 1)).expect("a Machine id"),
+            machine_id: machine(OWNER),
             namespace: Namespace::parse("app").expect("a Namespace"),
             kind: ContainerKind::ServiceContainer,
             runtime: ContainerRuntimeObservation::Running {
@@ -472,7 +486,7 @@ fn service_container(id: usize, at: u8, rotation: RowRotation) -> ServiceContain
             stopped: false,
             run: None,
             log_driver: None,
-            admission: None,
+            admission: Some(Admission::Signed),
             replaced_by: None,
             handed_off: None,
         })
@@ -491,29 +505,28 @@ impl Model for RetiredFence {
                 at: 0,
                 docker: Docker::Live,
                 rotation: OwnerRotation::In,
-                row: Row::Seen {
-                    rotation: RowRotation::In,
-                    complete: true,
-                },
+                row: Row::Seen(RowRotation::In),
             }],
             up: true,
             set: BTreeSet::new(),
             chain: Some(BTreeSet::new()),
             hooked: true,
             flushed: false,
+            written: None,
             retiring: None,
             creating: Vec::new(),
             last_handed: Some(0),
             snapshot: None,
             owed_reset: BTreeSet::new(),
             routed: Some(BTreeSet::from([0])),
+            stale: false,
             dialed: None,
             routed_deleted: false,
             took: None,
             restarts: 1,
             reboots: 1,
             flushes: 1,
-            splits: 1,
+            stales: 1,
         }]
     }
 
@@ -598,6 +611,9 @@ impl Model for RetiredFence {
                 if self.flush_keeps_chain {
                     actions.push(Action::Flush(Flush::Emptied));
                 }
+                if self.flush_chain_only {
+                    actions.push(Action::Flush(Flush::ChainOnly));
+                }
             }
             if self.broken.reapply_snapshot_released {
                 actions.push(if state.snapshot.is_some() {
@@ -617,14 +633,9 @@ impl Model for RetiredFence {
         for (id, container) in state.containers.iter().enumerate() {
             match container.row {
                 Row::Unseen => actions.push(Action::See(id)),
-                Row::Seen { rotation, complete } => {
+                Row::Seen(rotation) => {
                     if rotation == RowRotation::Pending {
                         actions.push(Action::Admit(id));
-                    }
-                    if !complete {
-                        actions.push(Action::Join(id));
-                    } else if state.splits > 0 {
-                        actions.push(Action::Split(id));
                     }
                     if container.docker == Docker::Gone {
                         actions.push(Action::Delete(id));
@@ -632,6 +643,11 @@ impl Model for RetiredFence {
                 }
                 Row::Deleted => {}
             }
+        }
+        if state.stale {
+            actions.push(Action::Fresh);
+        } else if state.stales > 0 {
+            actions.push(Action::Stale);
         }
         actions.push(Action::Pass);
         actions.extend((0..ADDRESSES).map(Action::Dial));
@@ -647,7 +663,7 @@ impl Model for RetiredFence {
             Action::ArmAtFloor(id, Ends::Done) => {
                 let at = state.container(id).at;
                 if !self.broken.arm_at_remove_only {
-                    state.arm(at);
+                    state.arm(at, self);
                 }
                 state.retiring = Some(Retiring::Draining { container: id });
                 state.owed_reset.insert(at);
@@ -672,7 +688,7 @@ impl Model for RetiredFence {
                 container.docker = Docker::Stopped;
                 let at = container.at;
                 if self.broken.arms_held_stop {
-                    state.arm(at);
+                    state.arm(at, self);
                 }
             }
             Action::Restore(id) => {
@@ -686,7 +702,7 @@ impl Model for RetiredFence {
             }
             Action::Arm(id) => {
                 let at = state.container(id).at;
-                state.arm(at);
+                state.arm(at, self);
                 match &mut state.retiring {
                     Some(Retiring::Removing { armed, .. }) => *armed = true,
                     Some(Retiring::Draining { .. }) => unreachable!("a draining copy only stops"),
@@ -730,7 +746,7 @@ impl Model for RetiredFence {
                 let retiring = state.retiring.take().expect("a retire");
                 let container = *state.container(retiring.container());
                 if let Some(cleared) = retired_fence::clear(&state.set, &one(container.at)) {
-                    state.write(cleared);
+                    state.write(cleared, self);
                     if container.docker != Docker::Gone {
                         state.took = Some(Took::DisarmedLive);
                     }
@@ -742,7 +758,7 @@ impl Model for RetiredFence {
             }
             Action::HandOut(k) => {
                 let at = state.creating.get(k).expect("a create").at;
-                state.hand_out(at);
+                state.hand_out(at, self);
                 state.creating.get_mut(k).expect("a create").handed_out = true;
             }
             Action::Land(k) => {
@@ -796,9 +812,12 @@ impl Model for RetiredFence {
                 if state.chain.is_none() || state.flushed {
                     state.owed_reset.clear();
                 }
-                state.write(fenced);
+                state.write(fenced, self);
                 state.hooked = true;
                 state.flushed = false;
+                if self.flush_chain_only {
+                    state.written.clone_from(&state.chain);
+                }
                 state.up = true;
                 let held: BTreeSet<u8> = state
                     .containers
@@ -812,9 +831,9 @@ impl Model for RetiredFence {
                 state.flushes -= 1;
                 state.chain = match flush {
                     Flush::Deleted => None,
-                    Flush::Emptied => Some(BTreeSet::new()),
+                    Flush::Emptied | Flush::ChainOnly => Some(BTreeSet::new()),
                 };
-                state.hooked = false;
+                state.hooked &= flush == Flush::ChainOnly;
                 state.flushed = true;
             }
             Action::Reapply => {
@@ -827,56 +846,41 @@ impl Model for RetiredFence {
                 state.install(snapshot, self);
             }
             Action::See(id) => {
-                state.container_mut(id).row = Row::Seen {
-                    rotation: RowRotation::Pending,
-                    complete: true,
-                };
+                state.container_mut(id).row = Row::Seen(RowRotation::Pending);
+                state.stale = false;
             }
             Action::Admit(id) => {
-                if let Row::Seen { rotation, .. } = &mut state.container_mut(id).row {
-                    *rotation = RowRotation::In;
-                }
+                state.container_mut(id).row = Row::Seen(RowRotation::In);
+                state.stale = false;
             }
-            Action::Split(id) => {
-                state.splits -= 1;
-                if let Row::Seen { complete, .. } = &mut state.container_mut(id).row {
-                    *complete = false;
-                }
+            Action::Stale => {
+                state.stales -= 1;
+                state.stale = true;
             }
-            Action::Join(id) => {
-                if let Row::Seen { complete, .. } = &mut state.container_mut(id).row {
-                    *complete = true;
-                }
+            Action::Fresh => state.stale = false,
+            Action::Delete(id) => {
+                state.container_mut(id).row = Row::Deleted;
+                state.stale = false;
             }
-            Action::Delete(id) => state.container_mut(id).row = Row::Deleted,
             Action::Pass => {
                 let routed = state.pass(self);
                 let row = |id: &usize| state.container(*id).row;
-                let carried_incomplete = routed.iter().flatten().any(|id| {
-                    matches!(
-                        row(id),
-                        Row::Seen {
-                            complete: false,
-                            ..
-                        }
-                    )
-                });
+                let carried_stale = state.stale
+                    && routed
+                        .iter()
+                        .flatten()
+                        .any(|id| state.routed.iter().flatten().any(|kept| kept == id));
                 let dropped_deleted = state.routed.iter().flatten().any(|id| {
                     row(id) == Row::Deleted && !routed.iter().flatten().any(|kept| kept == id)
-                }) && state.containers.iter().any(|container| {
-                    matches!(
-                        container.row,
-                        Row::Seen {
-                            rotation: RowRotation::Pending,
-                            complete: true
-                        }
-                    )
-                });
+                }) && state
+                    .containers
+                    .iter()
+                    .any(|container| container.row == Row::Seen(RowRotation::Pending));
                 if routed.iter().flatten().any(|id| row(id) == Row::Deleted) {
                     state.routed_deleted = true;
                 }
-                if carried_incomplete {
-                    state.took = Some(Took::CarriedIncomplete);
+                if carried_stale {
+                    state.took = Some(Took::CarriedStale);
                 } else if dropped_deleted {
                     state.took = Some(Took::DroppedDeleted);
                 }
@@ -977,10 +981,16 @@ const COVERAGE: &[Coverage] = &[
         reached: |_, state| state.took == Some(Took::ReappliedChain),
     },
     Coverage {
-        name: "an incomplete row's copy stays in the carried route",
+        name: "a stale scan keeps its copy in the carried route",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.took == Some(Took::CarriedIncomplete),
+        reached: |_, state| state.took == Some(Took::CarriedStale),
+    },
+    Coverage {
+        name: "the re-apply refills a chain flushed under its hook",
+        on: |model| model.flush_chain_only,
+        omit: None,
+        reached: |_, state| state.took == Some(Took::RefilledFromCache),
     },
     Coverage {
         name: "a deleted row's copy leaves the route while another copy is Pending",
@@ -1059,7 +1069,7 @@ fn reads_as(state: &State, action: Action) -> String {
             format!("retire: Docker's remove of {} ends {outcome:?}", at(id))
         }
         Action::Disarm => "retire: disarms(Failed), so Retired::disarm".to_owned(),
-        Action::Take => "create_container: take under endpoint_creates".to_owned(),
+        Action::Take => "create_container: take under handed".to_owned(),
         Action::HandOut(k) => format!("create_container: hand_out for create {k}"),
         Action::Land(k) => format!("create_container: Docker's create {k} lands"),
         Action::Restart => "ployzd restarts; Docker finishes the creates it was sent".to_owned(),
@@ -1069,11 +1079,11 @@ fn reads_as(state: &State, action: Action) -> String {
         Action::Reapply => "firewall keeper: Installed::reapply".to_owned(),
         Action::Snapshot => "firewall keeper: reapply copies the set and drops its lock".to_owned(),
         Action::Install => "firewall keeper: reapply installs from its copy".to_owned(),
-        Action::See(id) => format!("proxy replica: {}'s row arrives Pending", at(id)),
-        Action::Admit(id) => format!("proxy replica: {}'s row goes In", at(id)),
-        Action::Split(id) => format!("proxy replica: {}'s row loses a column", at(id)),
-        Action::Join(id) => format!("proxy replica: {}'s row is whole again", at(id)),
-        Action::Delete(id) => format!("proxy replica: {}'s row is deleted", at(id)),
+        Action::See(id) => format!("owner scan: {}'s row arrives Pending", at(id)),
+        Action::Admit(id) => format!("owner scan: {}'s row goes In", at(id)),
+        Action::Stale => "proxy: the owner's scan goes stale".to_owned(),
+        Action::Fresh => "proxy: a fresh scan of the owner arrives".to_owned(),
+        Action::Delete(id) => format!("owner scan: {}'s row is gone", at(id)),
         Action::Pass => "proxy: Reach::pass".to_owned(),
         Action::Dial(at) => format!("proxy: a stale dial to .{}", ip(at).octets()[3]),
     }
@@ -1112,7 +1122,7 @@ pub(crate) fn story(path: &[(State, Option<Action>)]) -> String {
         });
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    {} | daemon {} set {} chain {chain}{}{} | owed {} | routed {:?}{dialed}",
+            "{n:2}. {what}\n    {} | daemon {} set {} chain {chain}{}{} | owed {} | routed {:?}{}{dialed}",
             containers.join(", "),
             if state.up { "up" } else { "down" },
             addresses(&state.set),
@@ -1120,6 +1130,7 @@ pub(crate) fn story(path: &[(State, Option<Action>)]) -> String {
             creating(&state.creating),
             addresses(&owed),
             state.routed,
+            if state.stale { " stale" } else { "" },
         );
     }
     story
@@ -1194,7 +1205,7 @@ mod tests {
         };
         let checker = check(model);
         println!(
-            "hand-out outside endpoint_creates: {} states",
+            "hand-out outside handed: {} states",
             checker.unique_state_count()
         );
         for property in SAFETY {
@@ -1323,13 +1334,12 @@ mod tests {
         });
         let path = breaks(model, DELETED_NEVER_ROUTED);
         let after = last(&path);
-        assert!(after.containers.iter().any(|container| matches!(
-            container.row,
-            Row::Seen {
-                rotation: RowRotation::Pending,
-                ..
-            }
-        )));
+        assert!(
+            after
+                .containers
+                .iter()
+                .any(|container| matches!(container.row, Row::Seen(RowRotation::Pending)))
+        );
         assert!(took_any(&path, |action| matches!(
             action,
             Action::Delete(_)
@@ -1447,5 +1457,38 @@ mod tests {
         for property in [NO_LIVE_FENCED, NO_FENCED_BODY, DELETED_NEVER_ROUTED] {
             assert!(checker.discovery(property).is_none(), "{property} fails");
         }
+    }
+
+    #[test]
+    fn a_flush_of_the_chain_alone_is_refilled() {
+        let model = RetiredFence {
+            flush_chain_only: true,
+            ..AS_SHIPPED
+        };
+        let checker = check(model);
+        println!(
+            "flush of the chain alone: {} states",
+            checker.unique_state_count()
+        );
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn owned_write_keeps_cache_leaves_a_flushed_chain_empty() {
+        let model = RetiredFence {
+            flush_chain_only: true,
+            ..broken(Broken {
+                owned_write_keeps_cache: true,
+                ..Broken::default()
+            })
+        };
+        let path = breaks(model, STALE_DIAL_RESET);
+        let after = last(&path);
+        dial_unreset_while_owed(&after);
+        assert!(after.hooked);
+        assert_eq!(after.chain, Some(BTreeSet::new()));
+        assert!(!after.set.is_empty());
+        assert!(took_action(&path, Action::Flush(Flush::ChainOnly)));
+        assert!(took_action(&path, Action::Reapply));
     }
 }
