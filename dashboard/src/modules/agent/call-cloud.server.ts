@@ -21,10 +21,6 @@ import { Conflict, NotFound, Validation } from "#/server/public-error";
 import { unixSeconds } from "#/lib/time-range";
 import { isVisitorSession, openVisitorSession } from "#/modules/agent/visitor-key.server";
 
-/**
- * `through: "visitor"` reads the Servers with the Organization's visitor key alone, as Remote MCP does: it holds no
- * other key, so a Server refuses it every change.
- */
 export type CloudCall = { readonly ask: CloudQuery; readonly through?: "visitor" };
 export type Through = CloudCall["through"];
 
@@ -61,8 +57,9 @@ const VISITOR_REFUSED = "Cloud's visitor key couldn't read your servers. A perso
 
 const visitorAsk = (organizationId: string, query: CloudQuery, readable: ReadonlyArray<string> | null, sealed: ReadonlyArray<string> | null) =>
   Effect.gen(function* () {
-    const opened = yield* openVisitorSession(organizationId).pipe(Effect.catch((error) => Effect.succeed({ failed: error } as const)));
-    if ("failed" in opened) return refused("unavailable", VISITOR_REFUSED);
+    const result = yield* Effect.result(openVisitorSession(organizationId));
+    if (result._tag === "Failure") return refused("unavailable", VISITOR_REFUSED);
+    const opened = result.success;
     if (!isVisitorSession(opened)) return opened.reason === "no_key" ? refused("unavailable", NO_VISITOR_KEY) : yield* notConnected(organizationId);
     return yield* opened.agentAsk(query, readable, sealed).pipe(
       Effect.map(answer),

@@ -1,4 +1,5 @@
-import type { EnvValue, ResolvedServiceSpec } from "@ployz/sdk";
+import type { EnvValue, Patch, ResolvedServiceSpec } from "@ployz/sdk";
+import { stagePatch } from "@ployz/sdk/config";
 import { Schema } from "effect";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { type Intent, liveServices, resolveIntent } from "#/modules/drafts/live-edits";
@@ -74,6 +75,14 @@ const variableOf = (key: string, service: WorkingService, live: ResolvedServiceS
 
 const NO_SETTING = "ployz has no draft setting for it yet; set it again with ployz";
 
+const stagedWith = (patch: Patch, action: StageAction): { patch: Patch } | { why: string } => {
+  try {
+    return { patch: stagePatch(patch, action) };
+  } catch (error) {
+    return { why: `ployz can't read what the Config Store kept: ${error instanceof Error ? error.message : String(error)}` };
+  }
+};
+
 type Planned = { readonly intent: Intent } | { readonly why: string };
 const why = (reason: string): Planned => ({ why: reason });
 
@@ -103,12 +112,13 @@ const intentOf = (name: string, setting: string, service: WorkingService, live: 
 };
 
 /**
- * A Config Store draft as the stage actions it makes against what the Servers run now. `staged` names the settings the
+ * A Config Store draft as the Patch it makes against what the Servers run now. `staged` names the settings the
  * draft changed, as `{lineage}:{setting}`; `names` the last name each lineage had, for a Service the draft removed.
  * Each `from` is the Servers' live value, the one a Patch lands on: the Store's own record of what it deployed wasn't
  * kept. A setting with no Patch field, or no Server running its Service, is skipped and says why.
  */
 export const convertArchivedDraft = (
+  namespace: string,
   working: Working,
   staged: ReadonlyArray<string>,
   specs: ReadonlyArray<ResolvedServiceSpec>,
@@ -116,7 +126,7 @@ export const convertArchivedDraft = (
 ) => {
   const services = new Map(working.services.map((service) => [service.lineageId, service]));
   const live = liveServices(specs);
-  const actions: StageAction[] = [];
+  let patch: Patch = { namespace };
   const skipped: ImportSkip[] = [];
   for (const key of [...staged].sort()) {
     const split = key.indexOf(":");
@@ -133,8 +143,14 @@ export const convertArchivedDraft = (
       ? setting === "node" ? { intent: { service: name, set: "remove" } } : why("the draft removed this Service")
       : intentOf(name, setting, service, found === undefined || found === "ambiguous" ? undefined : found.spec);
     const resolved = "why" in planned ? { ok: false, why: planned.why } as const : resolveIntent(live, planned.intent);
-    if (resolved.ok) actions.push(resolved.action);
-    else skipped.push({ service: name, setting, why: resolved.why });
+    if (!resolved.ok) {
+      skipped.push({ service: name, setting, why: resolved.why });
+      continue;
+    }
+    // A value no ployz parser reads, such as a cut ciphertext, skips its setting and nothing else.
+    const staged = stagedWith(patch, resolved.action);
+    if ("why" in staged) skipped.push({ service: name, setting, why: staged.why });
+    else patch = staged.patch;
   }
-  return { actions, skipped };
+  return { patch, skipped };
 };

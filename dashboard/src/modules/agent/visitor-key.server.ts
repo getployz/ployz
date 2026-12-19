@@ -11,11 +11,14 @@ import { SecretEncryption } from "#/utils/encrypted-secret.server";
 
 const CAPABILITY = /^ployz1:([A-Za-z0-9_-]{86})$/u;
 
-/** The capability that dials the Server a Cloud capability names, as the visitor key: that Server's identity, then the seed. */
+/** A `ployz1:` capability starts with the Server's identity, then the client's seed. */
+const SERVER_IDENTITY_BYTES = 32;
+
+/** The capability that dials the Server `capability` names as the visitor key. */
 export const visitorCapability = (capability: string, seed: Buffer) => {
   const body = CAPABILITY.exec(capability)?.[1];
   if (body === undefined) return null;
-  const server = Buffer.from(body, "base64url").subarray(0, 32);
+  const server = Buffer.from(body, "base64url").subarray(0, SERVER_IDENTITY_BYTES);
   return `ployz1:${Buffer.concat([server, seed]).toString("base64url")}`;
 };
 

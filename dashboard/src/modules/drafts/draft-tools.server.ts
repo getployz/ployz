@@ -15,7 +15,7 @@ import { sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { Forbidden, Validation } from "#/server/public-error";
 
 /** A link longer than this won't survive a chat or an email; the proposal waits in the inbox instead. */
-export const MAX_LINK_CHARS = 8000;
+const MAX_LINK_CHARS = 8000;
 
 /** Where a person reviews an Organization's drafts, and the link that carries `patch` itself, when it's short enough. */
 export const draftLinks = (appUrl: URL, organizationSlug: string, patch: Patch, proposal: string | null) => {

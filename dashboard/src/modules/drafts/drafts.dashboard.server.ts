@@ -14,10 +14,8 @@ import { Conflict, Validation } from "#/server/public-error";
 
 type Org = { readonly organizationSlug: string };
 
-/** The edits as JSON text: a list, each one parsed in full by stagePatch. */
 const readEdits = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
 
-/** The Organization's Drafts page: staged Environments, open proposals, and whether a visitor key reads its Servers. */
 export const draftsInbox = Effect.fn("Drafts.inbox")(function* (actor: Actor, input: Org) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "project:read");
   const { staged, proposals } = yield* listDrafts(organization.id);

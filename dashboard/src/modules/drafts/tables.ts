@@ -14,10 +14,8 @@ export type DraftAuthor =
 export type ImportSkip = { readonly service: string | null; readonly setting: string; readonly why: string };
 
 /**
- * An Environment's unsigned changes. `staging` is the one Patch the CLI and the dashboard both edit, saved per edit, one
- * per Environment; every save bumps `revision` and names the revision it read, so two editors never overwrite each
- * other. A `proposal` is a Patch an agent, a link or the Config Store import offers: a person takes it into staging or
- * drops it, which closes it. Cloud stores no signature and nothing here deploys: a person signs on their own device.
+ * An Environment's unsigned changes: its one `staging` Patch, which the CLI and the dashboard share, and `proposal`s a
+ * person takes into it. Nothing here deploys: a person signs on their own device.
  */
 export const draftPatch = pgTable("draft_patch", {
   id: uuid("id").primaryKey().defaultRandom(),

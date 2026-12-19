@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
+import { Uuid } from "#/lib/schema";
 import {
   draftsInbox, dropDraftProposal, forgetOrganizationVisitorKey, importDrafts, makeOrganizationVisitorKey, saveLinkedPatch,
   stageDraftEdit, takeDraftProposal, visitorKeyState,
@@ -7,7 +8,7 @@ import {
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 
 const Namespace = Schema.String.check(Schema.isMaxLength(200));
-const ProposalInput = Schema.Struct({ ...OrganizationSlugInput.fields, id: Schema.String.check(Schema.isMaxLength(64)) });
+const ProposalInput = Schema.Struct({ ...OrganizationSlugInput.fields, id: Uuid });
 const EnvironmentInput = Schema.Struct({ ...OrganizationSlugInput.fields, namespace: Namespace });
 /** Each action and the Patch arrive as JSON text for the strict parser every client uses, which refuses what it doesn't know. */
 const JsonText = Schema.String.check(Schema.isMaxLength(300_000));

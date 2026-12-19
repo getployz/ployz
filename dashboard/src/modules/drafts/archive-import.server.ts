@@ -1,12 +1,10 @@
 import "@tanstack/react-start/server-only";
-import type { Patch } from "@ployz/sdk";
-import { stagePatch } from "@ployz/sdk/config";
 import { and, eq, inArray, like } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { configStoreArchive } from "#/modules/config-store-archive/tables";
 import { convertArchivedDraft, Working } from "#/modules/drafts/archive-convert";
-import { emptyPatch, type Proposal, propose, proposalFrom } from "#/modules/drafts/drafts.server";
+import { type Proposal, propose, proposalFrom } from "#/modules/drafts/drafts.server";
 import { draftPatch } from "#/modules/drafts/tables";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { Database } from "#/server/database.server";
@@ -84,14 +82,7 @@ export const importArchivedDrafts = Effect.fn("ArchiveImport.import")(function* 
   const working = readEnvironment(environment.payload);
   if (Option.isNone(working)) return { kind: "none", message: "The old Config Store's draft for this Environment can't be read." } satisfies Imported;
   const names = lineageNames(rows.flatMap((row) => row.source === "config_saved" ? Option.toArray(readSaved(row.payload)) : []));
-  const { actions, skipped } = convertArchivedDraft(working.value.working, staged, specs, names);
-  // A value the Store kept that no ployz parser reads, such as a cut ciphertext, skips its setting and nothing else.
-  let patch: Patch = emptyPatch(namespace);
-  for (const action of actions) {
-    const staged = yield* Effect.try(() => stagePatch(patch, action)).pipe(Effect.option);
-    if (Option.isSome(staged)) patch = staged.value;
-    else skipped.push({ service: "stage" in action ? action.stage.name : null, setting: "a value", why: "ployz can't read what the Config Store kept for it" });
-  }
+  const { patch, skipped } = convertArchivedDraft(namespace, working.value.working, staged, specs, names);
   const { proposal, made } = yield* propose(organizationId, {
     patch,
     title: "Staged in the Config Store before 0.5",

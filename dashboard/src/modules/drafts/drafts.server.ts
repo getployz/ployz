@@ -190,20 +190,17 @@ export const propose = Effect.fn("Drafts.propose")(function* (
     patch: proposal.patch,
     sourceKey: proposal.sourceKey ?? null,
     skipped: proposal.skipped ?? null,
-  }).onConflictDoNothing().returning();
-  if (row !== undefined) return { proposal: proposalOf(row), made: true };
-  // Only a source is unique, so only a proposal from a source that already made one lands here.
-  const kept = proposal.sourceKey === undefined ? null : yield* proposalFrom(organizationId, proposal.sourceKey);
-  if (kept === null) return yield* Effect.die(new Error("A proposal conflicted with no source."));
-  return { proposal: kept, made: false };
+  }).onConflictDoNothing({ target: [draftPatch.organizationId, draftPatch.sourceKey] }).returning();
+  const kept = row === undefined && proposal.sourceKey !== undefined ? yield* proposalFrom(organizationId, proposal.sourceKey) : null;
+  if (kept !== null) return { proposal: kept, made: false };
+  if (row === undefined) return yield* Effect.die(new Error("The proposal wasn't saved."));
+  return { proposal: proposalOf(row), made: true };
 });
 
 export const readProposal = Effect.fn("Drafts.readProposal")(function* (organizationId: string, id: string) {
   const { drizzle } = yield* Database;
-  const [row] = UUID.test(id)
-    ? yield* drizzle.select().from(draftPatch)
-      .where(and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.id, id), openProposal))
-    : [];
+  const [row] = yield* drizzle.select().from(draftPatch)
+    .where(and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.id, id), openProposal));
   if (row === undefined) return yield* new NotFound({ message: "No such proposal. Someone may have taken or dropped it." });
   return proposalOf(row);
 });
@@ -216,10 +213,8 @@ export const actionsOf = (patch: Patch): StageAction[] => [
   ...(patch.new ?? []).map((spec: RequestedServiceSpec): StageAction => ({ put_new: { spec } })),
 ];
 
-const UUID = /^[0-9a-f-]{36}$/u;
-
 const closeProposal = (organizationId: string, id: string) =>
-  !UUID.test(id) ? Effect.succeed([]) : Effect.flatMap(Database, ({ drizzle }) => drizzle.update(draftPatch).set({ closedAt: sql`now()` })
+  Effect.flatMap(Database, ({ drizzle }) => drizzle.update(draftPatch).set({ closedAt: sql`now()` })
     .where(and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.id, id), openProposal))
     .returning({ id: draftPatch.id }));
 

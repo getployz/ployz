@@ -18,7 +18,6 @@ import { draftsInbox, draftsInboxKey } from "#/modules/drafts/drafts.queries";
 import { summarizePatch } from "#/modules/drafts/patch-summary";
 import { useRoleGate } from "#/modules/organization/members.queries";
 
-/** Drafts: each Environment's staged changes, shared with ployz, and the proposals agents, links and the import left. */
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/drafts")({
   staticData: { section: "drafts" },
   loader: ({ params, context }) => prefetchRemote(context, draftsInbox(params.organizationSlug)),

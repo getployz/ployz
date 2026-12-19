@@ -10,7 +10,6 @@ import { forgetVisitorKeyServerFn, makeVisitorKeyServerFn } from "#/modules/draf
 import { visitorKey, visitorKeyKey } from "#/modules/drafts/drafts.queries";
 import { useRoleGate } from "#/modules/organization/members.queries";
 
-/** Remote MCP's visitor key: Cloud makes it, a person trusts it on their Servers, and it only ever reads. */
 export function AgentsSettings({ organizationSlug }: { organizationSlug: string }) {
   return (
     <Suspense fallback={<Skeleton className="h-32 w-full" />}>

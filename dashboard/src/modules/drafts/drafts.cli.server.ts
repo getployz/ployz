@@ -6,6 +6,7 @@ import {
   readStaging, saveStaging, type Staging, takeProposal,
 } from "#/modules/drafts/drafts.server";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
+import { Uuid } from "#/lib/schema";
 import { throughAgent } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import type { Permission } from "#/modules/organization/permissions";
@@ -49,6 +50,9 @@ const stagedBy = (call: CliCall, permission: Permission) => Effect.gen(function*
   if (throughAgent(call.caller)) return yield* new Validation({ message: AGENT_STAGES, userFacing: true });
   return yield* environmentOf(call, permission);
 });
+
+const NO_PROPOSAL = cliRefusalResponse({ code: "not_found", message: "No such proposal. Someone may have taken or dropped it.", details: null });
+const isProposalId = Schema.is(Uuid);
 
 /** What a save that read an older revision answers: 409, nothing written, and the staging that stands. */
 const stale = (current: Staging) => cliRefusalResponse({
@@ -105,10 +109,12 @@ export const draftsCliRoutes = {
   "POST proposals/:id/take": (call) => Effect.gen(function* () {
     if (throughAgent(call.caller)) return yield* new Validation({ message: AGENT_STAGES, userFacing: true });
     yield* requireAccessById(call.caller, call.caller.organization.id, "changes:stage");
-    return stagingWire(yield* takeProposal(call.caller.organization.id, call.id ?? "", authorOf(call.caller)));
+    if (!isProposalId(call.id)) return NO_PROPOSAL;
+    return stagingWire(yield* takeProposal(call.caller.organization.id, call.id, authorOf(call.caller)));
   }),
   "DELETE proposals/:id": (call) => Effect.gen(function* () {
     yield* requireAccessById(call.caller, call.caller.organization.id, "changes:stage");
-    return yield* dropProposal(call.caller.organization.id, call.id ?? "");
+    if (!isProposalId(call.id)) return NO_PROPOSAL;
+    return yield* dropProposal(call.caller.organization.id, call.id);
   }),
 } satisfies CliRoutes;

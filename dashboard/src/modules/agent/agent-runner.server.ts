@@ -7,6 +7,7 @@ import { callCloud } from "#/modules/agent/call-cloud.server";
 import type { PagePlace } from "#/modules/agent/page-context";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
+import { COMMANDS } from "#/modules/commands/registry.server";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { refused } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
@@ -93,14 +94,23 @@ const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
   return { error: { code, message, details: { ...asRecord(details), ...said } } } satisfies Answer;
 });
 
-/** Remote MCP reads the Servers with the Organization's visitor key alone, so nothing it calls can change them. */
+const REMOTE_READS_ONLY = "Remote MCP only reads Cloud and, through its visitor key, your servers. Propose a change with draft_propose, and a person reviews and signs it.";
+
+/** The published commands that only read Cloud's own records. */
+const CLOUD_READS = new Set<string>(COMMANDS.filter((command) => command.kind === "read").map((command) => command.name));
+
+/**
+ * Remote MCP reads Servers with the visitor key alone. A command that isn't a published read, such as Server Trash's,
+ * would read them with Cloud's own key instead, so it doesn't run there.
+ */
 const agentRead = (caller: AgentCaller, origin: CallOrigin) => (ask: Ask) => Effect.gen(function* () {
-  if (ask.at === "command") return yield* ran(caller, ask.ask);
+  if (ask.at === "command") {
+    return origin.surface === "cloud" && !CLOUD_READS.has(ask.ask.command)
+      ? { error: { code: "forbidden", message: REMOTE_READS_ONLY, details: null } } satisfies Answer
+      : yield* ran(caller, ask.ask);
+  }
   return answered(yield* callCloud(caller, origin.surface === "cloud" ? { ask: ask.ask, through: "visitor" } : { ask: ask.ask }));
 });
-
-/** What Remote MCP answers any change with: it holds no write authority, and proposes a draft instead. */
-export const REMOTE_READS_ONLY = "Remote MCP changes nothing. Propose the change with draft_propose, and a person reviews and signs it.";
 
 const agentWrite = (caller: AgentCaller, origin: CallOrigin) => (write: Write) =>
   origin.surface === "cloud"

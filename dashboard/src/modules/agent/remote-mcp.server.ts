@@ -105,7 +105,6 @@ const unkeyed = (tool: string, fields: JsonObject) => {
 
 const SERVER_VERSION = "1.0.0";
 
-/** Remote MCP reads, and proposes drafts: it lists no tool that changes anything. */
 const REMOTE_TOOLS = AGENT_TOOLS.filter((tool) => tool.readOnly);
 
 const FEEDBACK_TOOL = "send_feedback";
