@@ -53,16 +53,19 @@ class OverdueDrains(unittest.TestCase):
 
     def test_a_retirement_on_a_second_ssh_target_is_checked_at_its_owner(self):
         self.run_["machines"].append({"name": "machine-2", "machine_id": "m2", "ssh": "root@machine-2"})
-        def direct(run, commands, args, **kwargs):
-            owner, peer = ("m1", "m2") if "ssh://root@machine-1" in args else ("m2", "m1")
-            rows = [{"machine_id": owner, "container_id": DRAINING, "draining": True,
-                     "resolved_spec": {"name": "web"}}] if owner == "m2" else []
-            failure = {"machine_id": peer, "error": {"code": "unavailable",
-                       "details": {"route": "none", "target": peer, "reached": False}}}
-            return subprocess.CompletedProcess(args, 3, json.dumps({"containers": rows, "failures": [failure], "omitted": []}))
-        cluster.cli = direct
-        self.assertEqual(self.overdue(STARTED, FORCED),
-                         ["machine-2: web Container aaaaaaaaaaaa still drains past 300 s; see journalctl -u ployz"])
+        unrouted = {"route": "none", "reached": False}
+        relay_blocked = {"reason": "target_unanswered", "timed_out": True}
+        for details in (unrouted, relay_blocked):
+            def direct(run, commands, args, **kwargs):
+                owner, peer = ("m1", "m2") if "ssh://root@machine-1" in args else ("m2", "m1")
+                rows = [{"machine_id": owner, "container_id": DRAINING, "draining": True,
+                         "resolved_spec": {"name": "web"}}] if owner == "m2" else []
+                failure = {"machine_id": peer, "error": {"code": "unavailable", "details": details}}
+                return subprocess.CompletedProcess(args, 3, json.dumps({"containers": rows, "failures": [failure], "omitted": []}))
+            cluster.cli = direct
+            with self.subTest(details=details):
+                self.assertEqual(self.overdue(STARTED, FORCED),
+                                 ["machine-2: web Container aaaaaaaaaaaa still drains past 300 s; see journalctl -u ployz"])
 
     def test_a_local_inspection_failure_is_never_an_empty_list(self):
         def refused(run, commands, args, **kwargs):

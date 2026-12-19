@@ -659,11 +659,10 @@ def overdue_drains(run, commands, backend):
         if result.returncode not in (0, 3):
             raise RuntimeError(f"{holder['name']}: ps failed with status {result.returncode}")
         report = json.loads(result.stdout)
-        failures = report.get("failures", [])
-        unrouted = {failure["machine_id"] for failure in failures
-                    if failure["error"].get("details", {}).get("route") == "none"}
-        expected = ids - {owner} if result.returncode == 3 else set()
-        if report.get("omitted") or len(failures) != len(expected) or unrouted != expected:
+        # Only the holder's own rows matter here. Another Server may be missing: this CLI has no
+        # route to it, or reaches it only through a relay the lab blocks.
+        missing = [row["machine_id"] for row in report.get("failures", []) + report.get("omitted", [])]
+        if owner in missing or not set(missing) <= ids - {owner} or bool(missing) != (result.returncode == 3):
             raise RuntimeError(f"{holder['name']}: incomplete local Container inspection")
         draining = [row for row in report["containers"] if row["machine_id"] == owner and row.get("draining")]
         if not draining:
