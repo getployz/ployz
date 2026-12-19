@@ -16,11 +16,10 @@
 //!   `issued_floor` for a picked commit, from `rule_deploy_admitted` in rule_deploy.rs for
 //!   a rule, before any evidence branch), the image pull (`Lifecycle::create_admitted`),
 //!   then `AdmittedSpec::still_holds` in `Lifecycle::create_admitted` right before Docker
-//!   creates it (ployzd-core's docker/lifecycle.rs). The earlier `still_holds` in
-//!   `Lifecycle::create_with_admission` only refuses more. The approvals: version V1 signed
+//!   creates it (ployzd-core's docker/lifecycle.rs). The approvals: version V1 signed
 //!   at 1, the forget's own version V2 signed at 2, whose first read also raises the floor,
 //!   rule R1 issued at 1 and reached through a verified build, rule R2 approved again at 3,
-//!   Rp, R2 running a commit a person picked at 1 (explored beside R2 alone), and W, a
+//!   R2Picked, R2 running a commit a person picked at 1, and W, a
 //!   version of the sibling Service `app/web` at 1.
 //! - An Operator's start of a stopped Container (`Checked::start_checked` through
 //!   `LocalMachine::operator_start_refusal` in admission.rs), one `Standing::admits` read of
@@ -36,13 +35,8 @@
 //! between is the accepted handoff race, so the properties hold each check to the floor it
 //! read, never to a later one.
 //!
-//! Out of scope: a second Machine (each one decides alone), the forget fan-out, the
-//! signature checks before the floor (the authority tests cover them), session signatures
-//! and the lapse filter `admit_versions` runs before `admit`, a rule build's grant
-//! (`admit_rule_grant`, `check_rule_build`, `consume_rule_proof`), Full access and Local
-//! creations, `Check` reads that raise nothing, `AdmittedBy::Legacy` starts, and the start
-//! of a pre-upgrade copy with no kept admission that its own run handed off
-//! (`operator_start_refusal`, covered by verify-stop-first-restore).
+//! Out of scope: a second Machine (each one decides alone), the forget fan-out, and the
+//! signature checks before the floor (the authority tests cover them).
 
 use std::{collections::BTreeMap, fmt::Write as _, sync::OnceLock};
 
@@ -80,8 +74,7 @@ enum Approval {
     R1,
     R2,
     W,
-    /// R2 running a commit a person picked at 1 (`KeptSelected`).
-    Rp,
+    R2Picked,
 }
 
 const APPROVALS: [Approval; 5] = [
@@ -92,23 +85,20 @@ const APPROVALS: [Approval; 5] = [
     Approval::W,
 ];
 
-/// A picked commit beside the rule approved again, apart from the other approvals, since
-/// all six together take minutes to explore.
-const PICKS: [Approval; 2] = [Approval::R2, Approval::Rp];
+const PICKS: [Approval; 2] = [Approval::R2, Approval::R2Picked];
 
 impl Approval {
     const fn at(self) -> Minute {
         match self {
             Self::V1 | Self::R1 | Self::W => 1,
             Self::V2 => 2,
-            Self::R2 | Self::Rp => 3,
+            Self::R2 | Self::R2Picked => 3,
         }
     }
 
-    /// When the person picked the commit a rule runs.
     const fn picked(self) -> Option<Minute> {
         match self {
-            Self::Rp => Some(1),
+            Self::R2Picked => Some(1),
             Self::V1 | Self::V2 | Self::R1 | Self::R2 | Self::W => None,
         }
     }
@@ -230,7 +220,6 @@ enum Mutation {
     FloorPerCluster,
     /// A start asks only whether its keys are trusted, not whether they still cover it.
     TrustOnly,
-    /// A rule admission reads the floor at the rule's time only, not at its pick's.
     PickUnfloored,
     /// A start asks whether a key still covers the Service, not the Sealed parts the
     /// Container opened.
@@ -324,15 +313,10 @@ fn covers_kept(b_trusted: bool, b_narrowed: bool, spec_only: bool) -> [bool; 2] 
 #[derive(Clone, Copy, Debug)]
 struct ServiceFloor {
     variant: Variant<Mutation>,
-    /// Explore [`PICKS`] instead of [`APPROVALS`].
-    picks: bool,
+    approvals: &'static [Approval],
 }
 
 impl ServiceFloor {
-    fn approvals(self) -> &'static [Approval] {
-        if self.picks { &PICKS } else { &APPROVALS }
-    }
-
     fn has(self, mutation: Mutation) -> bool {
         self.variant.proposal() == Some(mutation)
     }
@@ -351,7 +335,7 @@ impl ServiceFloor {
         let Some(floor) = floor else { return false };
         (self.has(Mutation::FloorInclusive) && time(approval.at()) <= floor)
             || (self.has(Mutation::RulesRetiredForGood)
-                && matches!(approval, Approval::R1 | Approval::R2 | Approval::Rp))
+                && matches!(approval, Approval::R1 | Approval::R2 | Approval::R2Picked))
     }
 
     /// The first floor read, as the admission code makes it: the floor it leaves, when it
@@ -361,7 +345,7 @@ impl ServiceFloor {
         let now = time(state.clock);
         let after = match approval {
             _ if approval.verified_rule() && self.has(Mutation::RuleFloorOnlyOnline) => Some(floor),
-            Approval::R1 | Approval::R2 | Approval::Rp => self
+            Approval::R1 | Approval::R2 | Approval::R2Picked => self
                 .rule_times(approval)
                 .into_iter()
                 .all(|at| service_floor::admits(time(at), floor, now).is_ok())
@@ -508,7 +492,7 @@ impl Model for ServiceFloor {
         if state.ahead_forgets < 1 {
             actions.push(Action::ForgetAhead);
         }
-        for &approval in self.approvals() {
+        for &approval in self.approvals {
             match state.phase(approval) {
                 Phase::Idle => actions.push(Action::Check(approval)),
                 Phase::Checked => actions.push(Action::Pull(approval)),
@@ -616,7 +600,7 @@ impl Model for ServiceFloor {
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
-        let unexplored: &[&str] = if self.picks {
+        let unexplored: &[&str] = if self.approvals.contains(&Approval::R2Picked) {
             &[OWN_VERSION_CREATES, SIBLING_CREATES]
         } else {
             &[PICK_REFUSED]
@@ -650,7 +634,7 @@ impl Model for ServiceFloor {
                 |_, state: &State| state.recheck_refused,
             ),
             Property::sometimes(PICK_REFUSED, |_, state: &State| {
-                state.phase(Approval::Rp) == Phase::Refused
+                state.phase(Approval::R2Picked) == Phase::Refused
                     && state.floor.is_some_and(|floor| floor > 1)
             }),
             Property::sometimes(
@@ -763,7 +747,7 @@ mod tests {
     fn mutated(mutation: Mutation) -> ServiceFloor {
         ServiceFloor {
             variant: Variant::Proposed(mutation),
-            picks: false,
+            approvals: &APPROVALS,
         }
     }
 
@@ -773,7 +757,7 @@ mod tests {
     fn no_approval_below_the_floor_is_used_once_the_floor_is_read() {
         let checker = check(ServiceFloor {
             variant: Variant::Shipped,
-            picks: false,
+            approvals: &APPROVALS,
         });
         println!("as shipped: {} states", checker.unique_state_count());
         checker.assert_properties();
@@ -821,26 +805,22 @@ mod tests {
         breaks(mutated(Mutation::Clamp), FLOOR_SIGNED);
     }
 
-    /// Reading the floor only at the rule's time, a commit picked before the forget is
-    /// created under the rule approved again after it.
     #[test]
     fn a_picked_commit_reads_the_floor_too() {
         breaks(
             ServiceFloor {
                 variant: Variant::Proposed(Mutation::PickUnfloored),
-                picks: true,
+                approvals: &PICKS,
             },
             NO_USE_BELOW,
         );
     }
 
-    /// A rule approved again and a commit picked under it keep every property, each held to
-    /// the floor at both its times.
     #[test]
     fn a_picked_commit_is_held_to_the_floor_at_both_times() {
         let checker = check(ServiceFloor {
             variant: Variant::Shipped,
-            picks: true,
+            approvals: &PICKS,
         });
         println!("picks: {} states", checker.unique_state_count());
         checker.assert_properties();

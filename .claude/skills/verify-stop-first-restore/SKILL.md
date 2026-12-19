@@ -61,7 +61,7 @@ A Restore (`restore.rs`), asked by the next deploy (`partway.rs` `restore_stoppe
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^stop_first_restore::/)' --no-capture
 ```
 
-Green is 23 passing tests, each a second or two. `current_code_breaks_only_the_finding` checks that the shipped model breaks only `O and N never run at once` and reaches every `sometimes`; `compensate_restores_o_beside_an_adopted_n` prints the finding's path (NIC-981); `the_fix_keeps_one_copy_running` checks every property once `compensate` leaves O stopped beside an adopted N it keeps. When NIC-981 is fixed, make that fix the shipped behaviour and fold the three back into one check of every property. Each mutation test breaks its property, on a path without the finding:
+Green is 23 passing tests, each a second or two. `shipped_breaks_only_one_running` checks that the shipped model breaks only `O and N never run at once` and reaches every `sometimes`; `compensate_restores_o_beside_an_adopted_n` prints the finding's path (NIC-981); `the_fix_keeps_one_copy_running` checks every property once `compensate` leaves O stopped beside an adopted N it keeps. When NIC-981 is fixed, make that fix the shipped behaviour and fold the three back into one check of every property. Each mutation test breaks its property, on a path without the finding:
 
 - `the_create_is_fenced_at_admission`: a create's admission skips the refusal.
 - `the_start_of_a_pending_copy_is_fenced`: a start of R's Pending copy skips the refusal.

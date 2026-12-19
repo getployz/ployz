@@ -8,8 +8,7 @@
 //! Embedded::refresh to run visit::pull (waypost/visit.rs). Each read stages a
 //! denial that Withdrawal::verified and Withdrawal::confirmed_by check
 //! (waypost/directory.rs), and Apply calls the `import` that receive_facts calls
-//! with LocalMachineRecord::contact as the fresh publisher check. Its staged
-//! revision check is model-checked in assignment::publication.
+//! with LocalMachineRecord::contact as the fresh publisher check.
 //! A profile can enrich an assignment but cannot supply one (accepts_machine in
 //! machine/mod.rs, assigned_peers in network/linux/wireguard.rs). ApplyPeer models
 //! NetworkPlane::rebuild_latest selecting from the last record it saw, excluding
@@ -18,8 +17,7 @@
 //! the record watchers that drop C (MeshIo::incoming through
 //! RecordOwner::peer_disconnect, visit::Server::serve, Embedded::follow, mirror
 //! admission), with the same latency excluded.
-//! Original grants remain in members.json even after Forget; apply_directory
-//! derives C's standing from the whole history. ReadGrant's filter stands for
+//! Original grants remain in members.json even after Forget. ReadGrant's filter stands for
 //! review's and resume_membership's removes_member checks.
 //! Approval (admit_removal, removal::verify) and owner authentication are inputs.
 //!

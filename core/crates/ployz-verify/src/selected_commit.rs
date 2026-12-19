@@ -1,9 +1,3 @@
-//! A person's pick of an older commit (`SelectedCommit`, `CommitAuthority::Selected`)
-//! against two Machines' gates and a breached Cloud that presents any rule, pick, claim,
-//! VerifiedBuild or commit it has stored, to any Service on any Machine, in any order.
-//!
-//! The gates are restated by hand, each from the code it names:
-//!
 //! - Cloud's `Grant`: `admit_grant` restates `LocalMachine::admit_rule_grant`
 //!   (ployzd-core's machine/local_machine/rule_grant.rs), with the pick's floor and the
 //!   spend in `ConsumptionLog::consume_rule_proof` (consumption.rs), and the cache in
@@ -13,7 +7,7 @@
 //! - Cloud's `ServerBuild`: `admit_server_build` restates `LocalMachine::check_rule_build`
 //!   (rule_deploy.rs), called from build/source.rs and `still_approved` in ployzd-core's
 //!   build.rs, then the branch-head check in build/source.rs, and `SealingKey::rule_built`
-//!   (sealing_key.rs), which issues a VerifiedBuild of what the Server built.
+//!   (sealing_key.rs).
 //! - Cloud's `Create`: `admit_create` restates `admit_rule_deploy` and
 //!   `rule_deploy_admitted` (rule_deploy.rs) with `AutoDeployRule::verify_creation`,
 //!   `rule_floor`, `issued_floor`, and `holds` and `issue` over `VerifiedBuild::input`.
@@ -21,11 +15,7 @@
 //!   and its `selected: KeptSelected` (admission.rs).
 //! - `verify_selected` restates `AutoDeployRule::verify_selected` (rule.rs), its signer
 //!   trusted for `Ask::Selected` (trusted_key.rs, scope.rs).
-//! - `mark_rule` restates `ConsumptionLog::mark_rule` and `check_mark` (consumption.rs) and
-//!   calls `ployz_decide::rule_mark::Mark`.
-//! - The approver signs generation 2, a live body, its end, or both; the person picks P
-//!   again under Next; the remover untrusts K; a forget raises `web`'s floor; each Machine
-//!   learns those on its own, and crashes.
+//! - `mark_rule` restates `ConsumptionLog::mark_rule` and `check_mark` (consumption.rs).
 
 use std::{collections::BTreeSet, fmt::Write as _};
 
@@ -202,10 +192,8 @@ enum Took {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     pushed: bool,
-    /// The approver signed Next, generation 2's live body.
-    approved: Option<Body>,
-    /// The approver signed generation 2's end.
-    ended: bool,
+    next_signed: bool,
+    end_signed: bool,
     repicked: bool,
     removed: bool,
     forgot: Option<Forgot>,
@@ -259,7 +247,7 @@ impl State {
     }
 
     fn ended_on(&self, m: M) -> bool {
-        self.ended && self.machine(m).mark == Some(Body::Ended.mark())
+        self.end_signed && self.machine(m).mark == Some(Body::Ended.mark())
     }
 
     fn mark_generation(&self, m: M) -> u8 {
@@ -356,17 +344,10 @@ struct SelectedCommit {
     run: Run,
 }
 
-/// Which steps a check explores. Each addition beside every other step takes many minutes,
-/// so each runs apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Run {
-    /// Grants, creates and kept starts on both Machines; the approver signs generation 2's
-    /// live body or its end.
     Main,
-    /// Server builds in place of grants and creates. A Server build's VerifiedBuild is of
-    /// the head, which an online create of P already receipts.
     ServerBuilds,
-    /// The approver signs both the live body and the end, and only `M::One` is asked.
     BothEnds,
 }
 
@@ -637,13 +618,13 @@ impl SelectedCommit {
             actions.push(Action::Push);
         }
         let both = run == Run::BothEnds;
-        if state.approved.is_none() && (both || !state.ended) {
+        if !state.next_signed && (both || !state.end_signed) {
             actions.push(Action::Approve(Body::Next));
         }
-        if !state.ended && (both || state.approved.is_none()) {
+        if !state.end_signed && (both || !state.next_signed) {
             actions.push(Action::Approve(Body::Ended));
         }
-        if state.approved == Some(Body::Next) && !state.repicked {
+        if state.next_signed && !state.repicked {
             actions.push(Action::Repick);
         }
         if !state.removed {
@@ -654,8 +635,8 @@ impl SelectedCommit {
         }
         let rules: Vec<Body> = [Body::A, Body::B]
             .into_iter()
-            .chain(state.approved)
-            .chain(state.ended.then_some(Body::Ended))
+            .chain(state.next_signed.then_some(Body::Next))
+            .chain(state.end_signed.then_some(Body::Ended))
             .collect();
         let authorities: Vec<Authority> = [Authority::Head, Authority::Selected(Sel::S1)]
             .into_iter()
@@ -732,8 +713,8 @@ impl Model for SelectedCommit {
     fn init_states(&self) -> Vec<State> {
         vec![State {
             pushed: false,
-            approved: None,
-            ended: false,
+            next_signed: false,
+            end_signed: false,
             repicked: false,
             removed: false,
             forgot: None,
@@ -754,14 +735,14 @@ impl Model for SelectedCommit {
         state.took = None;
         match action {
             Action::Push => state.pushed = true,
-            Action::Approve(Body::Ended) => state.ended = true,
-            Action::Approve(body) => state.approved = Some(body),
+            Action::Approve(Body::Ended) => state.end_signed = true,
+            Action::Approve(_) => state.next_signed = true,
             Action::Repick => state.repicked = true,
             Action::Remove => state.removed = true,
             Action::Forget(service) => {
                 state.forgot = Some(Forgot {
                     service,
-                    next: state.approved.is_some() || state.ended,
+                    next: state.next_signed || state.end_signed,
                     s2: state.repicked,
                 });
             }
@@ -928,10 +909,10 @@ fn story(model: &SelectedCommit, path: &[(State, Option<Action>)]) -> String {
         };
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    head={:?} approved={:?} ended={} S2={} K={} forgot={:?} M1={} M2={} receipts={:?} broke={:?}",
+            "{n:2}. {what}\n    head={:?} next signed={} end signed={} S2={} K={} forgot={:?} M1={} M2={} receipts={:?} broke={:?}",
             state.head(),
-            state.approved,
-            state.ended,
+            state.next_signed,
+            state.end_signed,
             state.repicked,
             if state.removed { "removed" } else { "trusted" },
             state.forgot,
@@ -1069,8 +1050,6 @@ mod tests {
         checker.assert_properties();
     }
 
-    /// With the live body and the end both signed at generation 2, the end beats the live
-    /// body on a Machine that marked it, and every property holds.
     #[test]
     fn an_end_beats_a_live_body_at_its_generation() {
         let checker = check(SelectedCommit {
@@ -1081,8 +1060,6 @@ mod tests {
         checker.assert_properties();
     }
 
-    /// Server builds keep every property: a pick is refused and a head build checks the
-    /// branch head.
     #[test]
     fn a_server_build_opens_only_the_head() {
         let checker = check(with_server_builds(Broken::default()));
@@ -1210,11 +1187,9 @@ mod tests {
             ..Broken::default()
         };
         let path = breaks(without(broken), ENDED_STAYS_ENDED);
-        assert!(last(&path).ended);
+        assert!(last(&path).end_signed);
     }
 
-    /// A Server build refuses a pick in `verify_authority`: one that took it would open
-    /// a producer's secrets for whatever commit Cloud names.
     #[test]
     fn a_server_build_refuses_a_pick() {
         let broken = Broken {

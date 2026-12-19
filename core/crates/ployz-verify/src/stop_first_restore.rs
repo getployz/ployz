@@ -299,8 +299,6 @@ pub(crate) enum Mutation {
     PersonStartSkipsOpenRestore,
     UntaggedStartWaits,
     RemoveSkipsMark,
-    /// The proposed fix: `compensate` leaves O stopped beside an adopted N it keeps, as
-    /// `restore_group` does.
     KeepOldStoppedBesideAdopted,
 }
 
@@ -1311,9 +1309,8 @@ mod tests {
         variant: Variant::Shipped,
     };
 
-    /// The code as it ships breaks only `ONE_RUNNING`, and reaches every `sometimes`.
     #[test]
-    fn current_code_breaks_only_the_finding() {
+    fn shipped_breaks_only_one_running() {
         let checker = check(SHIPPED);
         println!("as shipped: {} states", checker.unique_state_count());
         for property in SHIPPED.properties() {
@@ -1330,10 +1327,6 @@ mod tests {
         }
     }
 
-    /// The finding, NIC-981. Another run's create lands a running N in R's slot after R stopped O;
-    /// R's start adopts it, its health fails, and `compensate` keeps the N it did not make
-    /// but still restores O, so both run. A Provisioned Volume's holder check would refuse
-    /// O's start; nothing else does.
     #[test]
     fn compensate_restores_o_beside_an_adopted_n() {
         let path = breaks(SHIPPED, ONE_RUNNING);
@@ -1343,8 +1336,6 @@ mod tests {
         assert!(broken.new_theirs && !broken.refused);
     }
 
-    /// Leaving O stopped beside an adopted N it keeps, as `restore_group` already does,
-    /// keeps every property.
     #[test]
     fn the_fix_keeps_one_copy_running() {
         let checker = check(mutated(Mutation::KeepOldStoppedBesideAdopted));
@@ -1352,7 +1343,7 @@ mod tests {
         checker.assert_properties();
     }
 
-    fn not_the_finding(path: &[(State, Option<Action>)]) -> bool {
+    fn without_compensate_beside_adopted(path: &[(State, Option<Action>)]) -> bool {
         !took_action(path, Action::Unhealthy)
     }
 
@@ -1407,7 +1398,7 @@ mod tests {
         breaks_where(
             mutated(Mutation::BootResumesBareMarks),
             ONE_RUNNING,
-            |path| not_the_finding(path),
+            |path| without_compensate_beside_adopted(path),
         );
     }
 
@@ -1431,7 +1422,7 @@ mod tests {
         breaks_where(
             mutated(Mutation::AdoptFencesOnlyPending),
             ONE_RUNNING,
-            |path| not_the_finding(path),
+            |path| without_compensate_beside_adopted(path),
         );
     }
 
