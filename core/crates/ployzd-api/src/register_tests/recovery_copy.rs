@@ -204,6 +204,19 @@ async fn a_trusted_passkeys_or_devices_declaration_gets_a_copy_only_its_secret_o
         recipient.open(&copy, &sealing_key).unwrap().as_slice(),
         key.secret()
     );
+    let mut holders = holder
+        .inspect(ployz_core::InspectRequest::default())
+        .await
+        .unwrap()
+        .recovery_holders
+        .unwrap();
+    holders.sort();
+    let mut expected = vec![
+        passkey.trusted().passkey.code(),
+        DeviceKey::from(device.public()).code(),
+    ];
+    expected.sort();
+    assert_eq!(holders, expected);
     let _ = std::fs::remove_dir_all(dir);
 }
 

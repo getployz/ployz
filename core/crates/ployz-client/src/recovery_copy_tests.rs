@@ -98,3 +98,71 @@ fn a_copy_made_in_an_organization_still_opens() {
     let opened = open(&device, &[NO_ORGANIZATION, "org_1"], &copy, sealing).unwrap();
     assert_eq!(*opened, secret);
 }
+
+fn server(sealing: Option<Sealing>, copies: Option<Vec<DeviceCode>>) -> MachineDetails {
+    MachineDetails {
+        id: ployz_core::MachineId::parse("a".repeat(32)).unwrap(),
+        phase: ployz_core::LocalMachinePhase::Participating,
+        machine: None,
+        public_key: ployz_core::WireGuardPublicKey([1; 32]),
+        advertised_endpoints: Vec::new(),
+        rtts: Vec::new(),
+        management_clients: Vec::new(),
+        devices: Vec::new(),
+        removed_keys: Vec::new(),
+        removed_grants: Vec::new(),
+        passkeys: Vec::new(),
+        grants: Vec::new(),
+        founding: Default::default(),
+        telemetry: None,
+        storage: None,
+        upgrade: None,
+        sealing,
+        token: None,
+        recovery_holders: copies,
+    }
+}
+
+fn code(seed: u8) -> DeviceCode {
+    DeviceKey::from_bytes([seed; 32]).code()
+}
+
+#[test]
+fn holders_count_servers_and_every_copy_once() {
+    let (_, sealing) = cluster(1);
+    let held = || {
+        Some(Sealing::Held {
+            public_key: sealing,
+        })
+    };
+
+    let counted = holders(&[
+        server(held(), Some(vec![code(1), code(2)])),
+        server(held(), Some(vec![code(2)])),
+        server(Some(Sealing::NeedsAccess), Some(vec![code(3)])),
+    ]);
+
+    assert_eq!(counted.servers, 2);
+    assert_eq!(counted.copies, [code(1), code(2)].into_iter().collect());
+    assert!(!counted.servers_only());
+}
+
+#[test]
+fn only_servers_hold_the_key_unless_an_old_server_cant_say() {
+    let (_, sealing) = cluster(1);
+    let held = || {
+        Some(Sealing::Held {
+            public_key: sealing,
+        })
+    };
+
+    assert!(
+        holders(&[
+            server(held(), Some(Vec::new())),
+            server(held(), Some(Vec::new()))
+        ])
+        .servers_only()
+    );
+    assert!(!holders(&[server(held(), Some(Vec::new())), server(held(), None)]).servers_only());
+    assert!(!holders(&[server(Some(Sealing::NeedsAccess), Some(Vec::new()))]).servers_only());
+}

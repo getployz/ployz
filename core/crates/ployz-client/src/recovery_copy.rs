@@ -2,13 +2,13 @@
 //! beside `device.key`, so `ployz recover` on it brings the key back with no code and no
 //! Cloud. Signed in, the copy also goes to Cloud.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 use ployz_core::{
-    DeviceKey, InspectRequest, RecoverWithCopyRequest, RecoveryCopy, Sealing, SealingPublicKey,
-    WrapRecoveryCopyRequest,
+    DeviceCode, DeviceKey, InspectRequest, MachineDetails, MachineTarget, RecoverWithCopyRequest,
+    RecoveryCopy, Sealing, SealingPublicKey, WrapRecoveryCopyRequest,
     authority::{
         CanonicalError, HolderRef, Recover, RecoveryDeclaration, Signed, Signer, Timestamp,
         UnixSeconds, recovery::MAX_LIFETIME_SECONDS,
@@ -337,6 +337,67 @@ async fn held_copy(
         Err(LoginError::Status { status: 404, .. }) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// Who holds the Cluster's Sealing Key: the Servers that keep it, and the passkeys and
+/// Devices any of them knows keep a copy.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub struct Holders {
+    pub servers: usize,
+    pub copies: BTreeSet<DeviceCode>,
+    /// Servers that hold the key but whose daemon predates copy holders, so `copies` may
+    /// be short.
+    pub unreported: usize,
+}
+
+impl Holders {
+    /// Every holder is a Server, so losing the Servers loses the key.
+    #[must_use]
+    pub fn servers_only(&self) -> bool {
+        self.servers > 0 && self.copies.is_empty() && self.unreported == 0
+    }
+}
+
+/// Count the holders from each Server's own answer.
+#[must_use]
+pub fn holders<'a>(details: impl IntoIterator<Item = &'a MachineDetails>) -> Holders {
+    let mut holders = Holders::default();
+    for details in details {
+        if !matches!(details.sealing, Some(Sealing::Held { .. })) {
+            continue;
+        }
+        holders.servers += 1;
+        match &details.recovery_holders {
+            Some(copies) => holders.copies.extend(copies.iter().copied()),
+            None => holders.unreported += 1,
+        }
+    }
+    holders
+}
+
+/// Ask every Server the Cluster lists who holds the key. A Server that doesn't answer
+/// is left out.
+///
+/// # Errors
+/// When the Cluster's Servers can't be listed.
+pub async fn read_holders(client: &mut Client) -> Result<Holders, ConnectError> {
+    let machines = client.machines().await?;
+    let asked = machines.iter().map(|observation| {
+        let mut client = client.clone();
+        let target = MachineTarget::from(&observation.machine.id);
+        async move {
+            client
+                .call::<op::Inspect>(InspectRequest::default(), Call::target_read(&target))
+                .await
+                .ok()
+        }
+    });
+    let details: Vec<MachineDetails> = futures_util::future::join_all(asked)
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(holders(&details))
 }
 
 fn window() -> (UnixSeconds, UnixSeconds) {
