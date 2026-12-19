@@ -1,7 +1,7 @@
 use ployz_core::error_chain;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::Duration,
 };
 
@@ -231,16 +231,24 @@ impl Client {
         ));
         let mut client = match route.missed_cap {
             None => dial.await?,
-            Some(unanswered) if unanswered.load(Ordering::Relaxed) => {
-                return Err(listed_unanswered());
-            }
-            Some(unanswered) => match tokio::time::timeout(routes::LISTED_DIAL_CAP, dial).await {
-                Ok(dialed) => dialed?,
-                Err(_) => {
-                    unanswered.store(true, Ordering::Relaxed);
-                    return Err(listed_unanswered());
+            Some(missed) => {
+                let now = tokio::time::Instant::now();
+                if lock(missed).is_some_and(|until| now < until) {
+                    return Err(ConnectError::ListedUnanswered);
                 }
-            },
+                match tokio::time::timeout(routes::LISTED_DIAL_CAP, dial).await {
+                    Ok(dialed) => {
+                        let client = dialed?;
+                        *lock(missed) = None;
+                        client
+                    }
+                    Err(_) => {
+                        *lock(missed) =
+                            Some(tokio::time::Instant::now() + routes::LISTED_MISS_WINDOW);
+                        return Err(ConnectError::ListedUnanswered);
+                    }
+                }
+            }
         };
         client.session.ending_with(&self.session);
         self.session.ended()?;
@@ -1272,11 +1280,10 @@ pub enum DeadConfirmed {
     No,
 }
 
-fn listed_unanswered() -> ConnectError {
-    ConnectError::Rpc(TransportError::budget_expired(&format!(
-        "no answer within {} s on the route its entry listed",
-        routes::LISTED_DIAL_CAP.as_secs()
-    )))
+fn lock(missed: &routes::Missed) -> std::sync::MutexGuard<'_, Option<tokio::time::Instant>> {
+    missed
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn stopped_answering(machine: &Machine) -> RpcError {

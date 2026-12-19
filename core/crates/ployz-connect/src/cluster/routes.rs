@@ -5,7 +5,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -20,16 +20,23 @@ use crate::context::{Connection, Transport};
 /// drops it.
 pub(super) type Held = Arc<tokio::sync::Mutex<Option<Client>>>;
 
-/// How long a dial to a Server only an entry's listing named may take. Past it the Server
-/// reads as unanswered for the rest of the client's life.
-pub(super) const LISTED_DIAL_CAP: Duration = Duration::from_secs(3);
+/// How long a dial to a Server only an entry's listing named may take.
+pub(crate) const LISTED_DIAL_CAP: Duration = Duration::from_secs(3);
+
+/// How long a listed Server that missed [`LISTED_DIAL_CAP`] fails calls at once before the
+/// next call dials it again, so a fan-out pays the cap once and a long wait still sees the
+/// Server come back.
+pub(super) const LISTED_MISS_WINDOW: Duration = Duration::from_secs(10);
+
+/// When a listed Server's last missed dial stops failing calls at once.
+pub(super) type Missed = Mutex<Option<tokio::time::Instant>>;
 
 pub(super) struct Route<'a> {
     pub(super) connection: &'a Connection,
     pub(super) held: &'a Held,
-    /// Set once a dial to a Server only an entry's listing named missed [`LISTED_DIAL_CAP`];
-    /// `None` for a route the person or Cloud chose.
-    pub(super) missed_cap: Option<&'a AtomicBool>,
+    /// The miss window of a Server only an entry's listing named; `None` for a route the
+    /// person or Cloud chose.
+    pub(super) missed_cap: Option<&'a Missed>,
 }
 
 /// The connection to each Server a command may call directly, and whether it reaches
@@ -38,7 +45,7 @@ pub(super) struct Route<'a> {
 pub struct Routes {
     connections: Arc<Vec<Connection>>,
     /// One slot per exact Machine ID a connection names, the first such connection's.
-    held: Arc<BTreeMap<MachineId, (usize, Held, AtomicBool)>>,
+    held: Arc<BTreeMap<MachineId, (usize, Held, Missed)>>,
     /// The connections from this index on came from an entry's listing.
     listed_from: usize,
     /// Whether only the entry Machine is reachable with Full scope, however many
@@ -151,7 +158,7 @@ impl Routes {
         for (index, connection) in connections.iter().enumerate() {
             if let Some(machine) = connection.machine_id() {
                 held.entry(*machine)
-                    .or_insert_with(|| (index, Held::default(), AtomicBool::new(false)));
+                    .or_insert_with(|| (index, Held::default(), Missed::default()));
             }
         }
         Self {
@@ -205,26 +212,24 @@ impl Routes {
 
     pub(super) fn to(&self, machine: &str) -> Option<Route<'_>> {
         let machine = MachineId::parse(machine).ok()?;
-        let (index, held, unanswered) = self.held.get(&machine)?;
+        let (index, held, missed) = self.held.get(&machine)?;
         Some(Route {
             connection: self.connections.get(*index)?,
             held,
-            missed_cap: (*index >= self.listed_from).then_some(unanswered),
+            missed_cap: (*index >= self.listed_from).then_some(missed),
         })
     }
 
     pub(super) async fn redial(&self, machine: &str) {
         if let Some(route) = self.to(machine) {
             route.held.lock().await.take();
-            if let Some(unanswered) = route.missed_cap {
-                unanswered.store(false, std::sync::atomic::Ordering::Relaxed);
-            }
         }
     }
 
     /// These routes with `added`, a connection the person named, in place of any route an
     /// entry's listing gave its Server; unchanged when a chosen route already names that
-    /// Server. Listed routes to other Servers keep their cap.
+    /// Server. Listed routes to other Servers keep their cap. The routes are built afresh:
+    /// no client is held and no miss is remembered.
     #[must_use]
     pub fn with_chosen(&self, added: Connection) -> Self {
         let (chosen, listed) = self.connections.split_at(self.listed_from);

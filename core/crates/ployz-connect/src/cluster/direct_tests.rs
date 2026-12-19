@@ -465,9 +465,10 @@ async fn a_tunnel_goes_only_on_its_owners_connection() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_and_stays_so() {
+async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_for_its_miss_window() {
     let (a, b) = (id('a'), id('b'));
-    let (fleet, _log) = fleet(&[(a, Answer::Lists)], &[]).await;
+    let (fleet, _log) = fleet(&[(a, Answer::Lists), (b, Answer::Lists)], &[]).await;
+    fleet.hanging.lock().unwrap().push(b);
     let entered = client(&fleet, a, &[]).await;
     let listed = Peer {
         machine_id: b,
@@ -487,8 +488,13 @@ async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_and_stays_
     .await
     .expect("an unreachable listed Server held the call to the target's whole budget");
     assert_eq!(started.elapsed(), LISTED_DIAL_CAP);
-    let first = crate::transport::rpc_error(first.unwrap_err());
-    assert!(first.timed_out(), "{first:?}");
+    let first = first.unwrap_err();
+    assert!(matches!(first, ConnectError::ListedUnanswered), "{first:?}");
+    let first = crate::transport::rpc_error(first);
+    assert!(
+        !first.timed_out() && first.never_reached(),
+        "a restart wait gives up on a timeout but waits out an unreached Server: {first:?}"
+    );
 
     let again = tokio::time::Instant::now();
     list(&client, b.as_str()).await.unwrap_err();
@@ -498,6 +504,13 @@ async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_and_stays_
         "the next call waited again"
     );
     assert_eq!(fleet.dials_of(b), 1);
+
+    tokio::time::sleep(super::routes::LISTED_MISS_WINDOW).await;
+    fleet.hanging.lock().unwrap().clear();
+    list(&client, b.as_str())
+        .await
+        .expect("a Server that answers again stays unreachable past its miss window");
+    assert_eq!(fleet.dials_of(b), 2);
 }
 
 #[tokio::test(start_paused = true)]

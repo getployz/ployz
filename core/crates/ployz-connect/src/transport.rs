@@ -843,6 +843,7 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
                 .with_details(json!({ "answer": UNREADABLE_ANSWER }))
         }
         error @ (ConnectError::EntryNotReady
+        | ConnectError::ListedUnanswered
         | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
         | ConnectError::Dial(_)) => {
@@ -1155,6 +1156,13 @@ pub enum ConnectError {
         CONNECT_CONFIRM_TIMEOUT
     )]
     EntryNotReady,
+    /// Not retried at once: a Server only an entry's listing named costs one cap per miss
+    /// window, not one per retry.
+    #[error(
+        "the Server didn't connect within {:?} on the route its entry listed",
+        crate::cluster::routes::LISTED_DIAL_CAP
+    )]
+    ListedUnanswered,
     #[error("Couldn't open a connection to the Server.")]
     Io(#[from] io::Error),
     #[error(
@@ -1265,6 +1273,7 @@ impl Coded for ConnectError {
             ConnectError::Attempt(_)
             | ConnectError::Exhausted(_)
             | ConnectError::EntryNotReady
+            | ConnectError::ListedUnanswered
             | ConnectError::SshSessionsInUse
             | ConnectError::Io(_)
             | ConnectError::Dial(_)
@@ -1438,7 +1447,7 @@ impl ConnectError {
                 target_unreached: true,
                 ..none
             },
-            Self::EntryNotReady => Facts {
+            Self::EntryNotReady | Self::ListedUnanswered => Facts {
                 retry: Retry::AfterRestart,
                 unreachable: true,
                 unreached: true,

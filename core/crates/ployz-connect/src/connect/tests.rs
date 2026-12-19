@@ -284,6 +284,7 @@ fn each_connect_failure_names_one_retry_class() {
             Retry::Never,
         ),
         (ConnectError::EntryNotReady, Retry::AfterRestart),
+        (ConnectError::ListedUnanswered, Retry::AfterRestart),
         (remote(RpcErrorCode::Unavailable), Retry::Never),
         (ConnectError::ClientRefused, Retry::Never),
         (ConnectError::OlderMachine, Retry::Never),
@@ -485,6 +486,8 @@ fn only_a_spent_budget_reports_the_target_unanswered() {
             false,
         ),
         (ConnectError::EntryNotReady, false),
+        // A listed route that didn't connect says nothing of whether its Server lives.
+        (ConnectError::ListedUnanswered, false),
     ] {
         assert_eq!(error.target_unanswered(), unanswered, "{error}");
     }
@@ -2548,6 +2551,7 @@ fn every_other_connect_error_keeps_its_facts() {
         (ssh(SshFailure::Network), Now, false, true),
         (ssh(SshFailure::Auth), Never, false, true),
         (ConnectError::EntryNotReady, AfterRestart, true, true),
+        (ConnectError::ListedUnanswered, AfterRestart, true, true),
         (all_failed(false), Now, true, true),
         (all_failed(true), Now, true, false),
         (ConnectError::SshClientMissing, Never, false, true),
@@ -2576,7 +2580,10 @@ fn every_other_connect_error_keeps_its_facts() {
         ),
     ] {
         // Only a dial that failed before the call went out says the target never got it.
-        let dial = matches!(error, ConnectError::Io(_) | ConnectError::EntryNotReady);
+        let dial = matches!(
+            error,
+            ConnectError::Io(_) | ConnectError::EntryNotReady | ConnectError::ListedUnanswered
+        );
         assert_eq!(
             error.facts(),
             Facts {

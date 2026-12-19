@@ -181,7 +181,34 @@ pub(super) async fn enter_chosen(
         }
         Err(_) => remembered,
     };
+    let chosen = Routes::chosen(
+        naming_entry(own, client.connection(), client.entry_machine()),
+        single,
+    );
     Ok(client.with_routes(chosen.from_directory(&peers, device)))
+}
+
+/// `connections`, the one the client entered by naming the Machine ID the entry confirmed
+/// when it named none, as `--connect ssh://…` doesn't: its Server is then reached on the
+/// route the person chose, never on one the entry's listing gives it.
+fn naming_entry(
+    connections: Vec<Connection>,
+    entered: &Connection,
+    entry: Option<ployz_core::MachineId>,
+) -> Vec<Connection> {
+    let Some(entry) = entry else {
+        return connections;
+    };
+    connections
+        .into_iter()
+        .map(|connection| {
+            if connection.machine_id().is_none() && connection.transport() == entered.transport() {
+                connection.with_machine_id(entry)
+            } else {
+                connection
+            }
+        })
+        .collect()
 }
 
 /// The Servers to remember after a listing: those it names with an identity, then each
@@ -1221,6 +1248,47 @@ mod tests {
             kept(Vec::new(), &gone, &remembered, &own),
             [peer('a')],
             "the Server the context enters by is never forgotten"
+        );
+    }
+
+    #[test]
+    fn directory_discovery_reaches_a_connect_entry_on_its_chosen_route_not_a_listed_one() {
+        let peer = |hex: char| Peer {
+            machine_id: ployz_core::MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+            name: ployz_core::MachineName::parse(format!("machine-{hex}")).unwrap(),
+            identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+            addresses: Vec::new(),
+        };
+        let typed = Connection::ssh(crate::context::SshDestination::parse("root@a").unwrap());
+
+        let routes = Routes::chosen(
+            naming_entry(vec![typed.clone()], &typed, Some(peer('a').machine_id)),
+            true,
+        )
+        .from_directory(&[peer('a'), peer('b')], [9; 32]);
+
+        let entry = routes
+            .connections()
+            .iter()
+            .find(|route| route.machine_id() == Some(&peer('a').machine_id));
+        assert_eq!(
+            entry.map(Connection::transport),
+            Some(typed.transport()),
+            "the entry's listed Management route replaced the SSH one the person typed"
+        );
+        assert_eq!(
+            routes
+                .connections()
+                .iter()
+                .filter(|route| route.machine_id() == Some(&peer('a').machine_id))
+                .count(),
+            1
+        );
+        assert!(
+            routes
+                .connections()
+                .iter()
+                .any(|route| route.machine_id() == Some(&peer('b').machine_id))
         );
     }
 
