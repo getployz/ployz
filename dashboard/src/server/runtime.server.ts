@@ -4,6 +4,7 @@ import * as Resource from "@effect/opentelemetry/Resource";
 import { Layer, ManagedRuntime } from "effect";
 import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import { PloyzLive } from "#/modules/runtime/ployz.server";
+import { VisitorSessionsLive } from "#/modules/agent/visitor-key.server";
 import { PolarLive } from "#/modules/billing/polar-provider.server";
 import { PostHogLive } from "#/modules/analytics/posthog.server";
 import { McpAnalyticsLive } from "#/modules/agent/agent-calls.server";
@@ -37,6 +38,7 @@ const InfrastructureLive = Layer.mergeAll(
   GithubRepositoriesLive,
   GithubOidcKeysLive,
   GithubSourcesLive,
+  VisitorSessionsLive,
 ).pipe(
   Layer.provideMerge(GithubApiLive),
   Layer.provideMerge(GithubTokensLive),

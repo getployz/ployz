@@ -16,6 +16,7 @@ import { account, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { InngestClient } from "#/modules/inngest/client";
 import { makeOrganizationRuntimeLayer, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { VisitorSessionsLive } from "#/modules/agent/visitor-key.server";
 import { PloyzLive } from "#/modules/runtime/ployz.server";
 import { Database, DatabaseLive } from "#/server/database.server";
 import { testConfigLayer } from "#/test/config-environment";
@@ -64,6 +65,7 @@ const storeCloudLayer = Effect.fn(function* (options: StoreCloudOptions) {
     Layer.succeed(Polar, options.polar ?? { mode: "self_hosted" }),
     // Reading what the Servers enforce opens a Ployz session, which needs a paired fleet to reach anything.
     PloyzLive,
+    VisitorSessionsLive,
     Layer.succeed(InngestClient, options.inngest ?? sendsNowhere()),
     fleet == null
       // No Cluster is paired: domains read as unobserved.

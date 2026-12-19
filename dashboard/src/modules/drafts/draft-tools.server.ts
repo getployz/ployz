@@ -4,13 +4,12 @@ import { overlayPatch, patchFragment, stagePatch } from "@ployz/sdk/config";
 import { Effect, Schema } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, projectJsonValue } from "#/lib/json";
-import { visitorSessionOr } from "#/modules/agent/visitor-key.server";
+import { visitorRead } from "#/modules/agent/visitor-key.server";
 import { authorOf, emptyPatch, listProposals, parseNamespace, propose, readStaging } from "#/modules/drafts/drafts.server";
 import { Changes, intentsOf, liveServices, resolveIntent } from "#/modules/drafts/live-edits";
 import type { AgentCaller } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { landsIn } from "#/modules/policy/decide";
-import { sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { decodeInput, NAMESPACE, type Outcome, refuse, remoteTool, settle, VISITOR_REFUSALS } from "#/modules/agent/remote-tool.server";
 
 /** A link longer than this won't survive a chat or an email; the proposal waits in the inbox instead. */
@@ -57,16 +56,15 @@ const runPropose = Effect.fn("DraftTools.propose")(function* (caller: AgentCalle
   const title = input.title.trim() === "" ? null : input.title.trim();
   const parsed = intentsOf(input.changes);
   if (!parsed.ok) return refuse("invalid_argument", `${parsed.why} Nothing was proposed.`);
-  const opened = yield* visitorSessionOr(caller.organization.id);
-  if (opened.refused !== undefined) return refuse("unavailable", VISITOR_REFUSALS[opened.refused]);
-  const installed = yield* opened.session.installedSpecs(namespace).pipe(Effect.result);
-  if (installed._tag === "Failure") return refuse("unavailable", `${sdkFailureMessage(installed.failure)} Nothing was proposed.`);
-  const live = liveServices(installed.success.specs);
+  const read = yield* visitorRead(caller.organization.id, (session) => session.installedSpecs(namespace));
+  if ("refused" in read) return refuse("unavailable", `${VISITOR_REFUSALS[read.refused]} Nothing was proposed.`);
+  const installed = read.answer;
+  const live = liveServices(installed.specs);
   const resolved = parsed.intents.map((intent) => resolveIntent(live, intent));
   const unresolved = resolved.flatMap((outcome, index) => outcome.ok ? [] : [`change ${index + 1}: ${outcome.why}`]);
   if (unresolved.length > 0) return refuse("invalid_argument", `${unresolved.join("; ")}. Nothing was proposed.`);
   const patch = resolved.reduce<Patch>((staged, outcome) => outcome.ok ? stagePatch(staged, outcome.action) : staged, emptyPatch(namespace));
-  const { conflicts } = overlayPatch(patch, installed.success.specs, installed.success.complete);
+  const { conflicts } = overlayPatch(patch, installed.specs, installed.complete);
   const { proposal } = yield* propose(caller.organization.id, { patch, title, author: authorOf(caller) });
   return {
     ok: true,
@@ -77,7 +75,7 @@ const runPropose = Effect.fn("DraftTools.propose")(function* (caller: AgentCalle
       message: "Proposed. Nothing changed on your servers: a person reviews it, stages it and signs the deploy.",
     })) ?? {},
   } satisfies Outcome;
-}, Effect.scoped);
+});
 
 /**
  * The tools Remote MCP adds for drafts. An agent reads staging and proposes changes; it never stages, deploys or signs:

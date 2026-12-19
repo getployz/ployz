@@ -19,7 +19,7 @@ import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.serv
 import { rpcErrorCode, sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { Conflict, NotFound, Validation } from "#/server/public-error";
 import { unixSeconds } from "#/lib/time-range";
-import { isVisitorSession, openVisitorSession } from "#/modules/agent/visitor-key.server";
+import { visitorRead } from "#/modules/agent/visitor-key.server";
 
 export type CloudCall = { readonly ask: CloudQuery; readonly through?: "visitor" };
 export type Through = CloudCall["through"];
@@ -57,15 +57,11 @@ export const VISITOR_REFUSED = "Cloud's visitor key couldn't read your servers. 
 
 const visitorAsk = (organizationId: string, query: CloudQuery, readable: ReadonlyArray<string> | null, sealed: ReadonlyArray<string> | null) =>
   Effect.gen(function* () {
-    const result = yield* Effect.result(openVisitorSession(organizationId));
-    if (result._tag === "Failure") return refused("unavailable", VISITOR_REFUSED);
-    const opened = result.success;
-    if (!isVisitorSession(opened)) return opened.reason === "no_key" ? refused("unavailable", NO_VISITOR_KEY) : yield* notConnected(organizationId);
-    return yield* opened.agentAsk(query, readable, sealed).pipe(
-      Effect.map(answer),
-      Effect.catch((error) => Effect.succeed(refused(rpcErrorCode(error) ?? "unavailable", `${sdkFailureMessage(error)} ${VISITOR_REFUSED}`))),
-    );
-  }).pipe(Effect.scoped);
+    const read = yield* visitorRead(organizationId, (session) => session.agentAsk(query, readable, sealed));
+    if ("answer" in read) return answer(read.answer);
+    if (read.refused === "no_servers") return yield* notConnected(organizationId);
+    return refused("unavailable", read.refused === "no_key" ? NO_VISITOR_KEY : VISITOR_REFUSED);
+  });
 
 const runtimeAsk = (organizationId: string, query: CloudQuery, readable: ReadonlyArray<string> | null, sealed: ReadonlyArray<string> | null, through: Through) =>
   through === "visitor" ? visitorAsk(organizationId, query, readable, sealed) : Effect.gen(function* () {

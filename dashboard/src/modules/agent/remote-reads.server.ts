@@ -5,12 +5,11 @@ import { asRecord, projectJsonValue } from "#/lib/json";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import { decodeInput, NAMESPACE, type Outcome, refuse, remoteTool, settle } from "#/modules/agent/remote-tool.server";
 import { VISITOR_REFUSALS } from "#/modules/agent/remote-tool.server";
-import { visitorSessionOr } from "#/modules/agent/visitor-key.server";
+import { visitorRead } from "#/modules/agent/visitor-key.server";
 import { parseNamespace } from "#/modules/drafts/drafts.server";
 import type { AgentCaller } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { landsIn } from "#/modules/policy/decide";
-import { sdkFailureMessage } from "#/modules/runtime/ployz.server";
 
 const answered = (result: { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly refusal: { readonly code: string; readonly message: string } }): Outcome =>
   result.ok
@@ -44,15 +43,14 @@ const runServices = Effect.fn("RemoteReads.services")(function* (caller: AgentCa
   const input = yield* decodeInput(ServicesInput, raw);
   const namespace = yield* parseNamespace(input.namespace);
   yield* requireAccessById(caller, caller.organization.id, "servers:read", landsIn(namespace));
-  const opened = yield* visitorSessionOr(caller.organization.id);
-  if (opened.refused !== undefined) return refuse("unavailable", VISITOR_REFUSALS[opened.refused]);
-  const installed = yield* opened.session.installedSpecs(namespace).pipe(Effect.result);
-  if (installed._tag === "Failure") return refuse("unavailable", sdkFailureMessage(installed.failure));
+  const read = yield* visitorRead(caller.organization.id, (session) => session.installedSpecs(namespace));
+  if ("refused" in read) return refuse("unavailable", VISITOR_REFUSALS[read.refused]);
+  const installed = read.answer;
   const byService = new Map<string, ResolvedServiceSpec[]>();
-  for (const spec of installed.success.specs) byService.set(spec.service_id, [...byService.get(spec.service_id) ?? [], spec]);
+  for (const spec of installed.specs) byService.set(spec.service_id, [...byService.get(spec.service_id) ?? [], spec]);
   const services = [...byService.values()].flatMap((specs) => serviceOf(specs) ?? []);
-  return { ok: true, value: asRecord(projectJsonValue({ namespace, services, complete: installed.success.complete })) ?? {} } satisfies Outcome;
-}, Effect.scoped);
+  return { ok: true, value: asRecord(projectJsonValue({ namespace, services, complete: installed.complete })) ?? {} } satisfies Outcome;
+});
 
 /**
  * The tools Remote MCP reads the Cluster with. Each reads through the Organization's visitor key, which every Server
