@@ -2010,6 +2010,16 @@ pub(super) fn deployed_container(
 }
 
 /// A running Container of `spec` in `namespace`, its ID `id` repeated.
+/// One Service ID per Service Name, so every copy a test lists of a Service is one Service.
+fn same_service_id(name: &ployz_core::ServiceName) -> ServiceId {
+    let hex = name
+        .as_str()
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    ServiceId::parse(format!("{hex:0<32.32}")).unwrap()
+}
+
 pub(super) fn running_container_in(
     machine: &MachineObservation,
     spec: &RequestedServiceSpec,
@@ -2027,7 +2037,7 @@ pub(super) fn running_container_in(
     .unwrap();
     let resolved = spec
         .to_resolved(
-            ServiceId::random(),
+            same_service_id(&spec.name),
             ResolvedUpdateConfig {
                 order: UpdateOrder::StartFirst,
                 monitor_millis: spec.update.monitor_millis,
