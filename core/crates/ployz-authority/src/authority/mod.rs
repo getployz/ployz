@@ -24,14 +24,12 @@ mod open;
 pub mod preview_draft;
 pub mod private_access;
 pub mod proposal;
-pub mod receipt;
 pub mod recovery;
 pub mod refusal;
 pub mod removal;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
-pub mod session;
 pub mod shown;
 pub mod source;
 pub mod summary;
@@ -60,8 +58,8 @@ pub use key::{
     PasskeyDeviceDraft, PasskeyRemovalDraft, Prior,
 };
 pub use keys::{
-    Approver, KeySignature, OwnPrompt, OwnSession, Purpose, Signed, Signer, SignerKey,
-    SigningPublicKey, Statement,
+    Approver, KeySignature, OwnPrompt, Purpose, Signed, Signer, SignerKey, SigningPublicKey,
+    Statement,
 };
 pub use login::{LoginAccepted, LoginApproval, LoginFacts, LoginNonce, LoginTerms};
 pub use mirror_stop::{
@@ -74,7 +72,6 @@ pub use private_access::{
     key_approval_challenge,
 };
 pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepKind};
-pub use receipt::{Installation, ReceiptProof, ReceiptPurpose, ReceiptTrust, Receipted};
 pub use recovery::{
     Declared, HolderRef, Recover, RecoveryDeclaration, RecoveryFacts, UnixSeconds,
     verify_declaration, verify_recover,
@@ -94,10 +91,6 @@ pub use rule_draft::{
 pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
-};
-pub use session::{
-    EndSession, Ending, Evidence, GrantDigest, InSession, SessionAdmission, SessionClock,
-    SessionGrant, SessionTerms, SessionWitness, SignedBodyDigest, VersionBodyDigest,
 };
 pub use source::{
     ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,

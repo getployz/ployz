@@ -36,7 +36,7 @@ describe("approveRuleEnd", () => {
     vi.stubGlobal("navigator", { credentials: { get } });
     const on = view(kept());
     const draft = await draftEnd(on, only(on), 5_000);
-    const { answer: signed } = await approveRuleEnd(null, null, on, only(on), 5_000);
+    const signed = await approveRuleEnd(null, on, only(on), 5_000);
     expect(signed).toEqual({
       body: draft.body,
       signatures: [],
@@ -51,6 +51,6 @@ describe("approveRuleEnd", () => {
     vi.stubGlobal("location", { hostname: "localhost" });
     vi.stubGlobal("navigator", { credentials: { get: async () => null } });
     const on = view(kept());
-    await expect(approveRuleEnd(null, null, on, only(on))).rejects.toThrow("Your passkey didn't answer. Try again.");
+    await expect(approveRuleEnd(null, on, only(on))).rejects.toThrow("Your passkey didn't answer. Try again.");
   });
 });

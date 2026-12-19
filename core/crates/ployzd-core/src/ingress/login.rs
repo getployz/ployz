@@ -320,7 +320,6 @@ impl<A: Authority> Gate<A> {
         let by = match accepted.by {
             Approver::Signing(key) => SignedIn::Device(key.into()),
             Approver::Passkey(code) => SignedIn::Passkey(code),
-            Approver::Session(session) => SignedIn::Passkey(session.passkey),
         };
         if matches!(by, SignedIn::Device(_)) && site.login.user_header.is_some() {
             return Err(SignInRefused::DeviceOnUserHeader);

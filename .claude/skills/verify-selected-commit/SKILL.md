@@ -16,7 +16,6 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs
-  - core/crates/ployzd-core/src/machine/local_machine/session_end.rs
   - core/crates/ployzd-core/src/sealing_key.rs
 sync: 1e8715b35b01c649d7e9fcd8b4ec36eb7772f961
 ---
@@ -78,7 +77,7 @@ Each failing path prints as a numbered story. Every Cloud step names the gate it
 
 One rule ID and one repository, so the Cluster, Namespace, repository, ref, workflow and builder checks hold for every request and are left out. Preview rules are out. Every Machine is in `rule.machines`. One forget, of `web`'s floor. A VerifiedBuild is kept only for P. The Sealed digest and the spent `jti` hold for every request: a re-dispatch is the same consent. The builder's checkout is folded into the grant: the audience binds the dispatch input as `grant.commit`. The mark is the real `ployz_decide::rule_mark::Mark`, so an end beats a live body at its own generation; only the both-ends run signs both. Server builds run apart from grants and creates; their VerifiedBuild is left out, since it is of the head, which an online create of P already receipts.
 
-Not covered: a pick or rule signed through a 15-minute dashboard session (the gates read trust from `rule_clock`'s session clock: a session's pick stands only while the session is live on the Server's clock, or with a Member's witness receipt; a kept start maps the session to its passkey); the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
+Not covered: the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
 
 ## Keep the model in step
 

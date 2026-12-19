@@ -10,8 +10,7 @@
 //! A [`TrashIntoApproval`] makes one entry the data of a new Volume instead. It names the
 //! Volume and the birth it carries, so only a version that expects that birth mounts it,
 //! and since that Volume may then serve any Server of its Environment, only a key that may
-//! sign lasting authority signs it: a passkey's own prompt or a full CLI Device, never a
-//! dashboard session.
+//! sign lasting authority signs it: a passkey's own prompt or a full CLI Device.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -85,9 +84,6 @@ pub struct TrashApproval {
 impl Statement for TrashApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
     const TAKES_ASSERTION: bool = true;
-    fn signed_at(&self) -> Option<Timestamp> {
-        Some(self.issued_at)
-    }
 }
 
 /// What a client knows when it drafts an approval.
@@ -216,9 +212,6 @@ pub struct TrashIntoApproval {
 impl Statement for TrashIntoApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
     const TAKES_ASSERTION: bool = true;
-    fn signed_at(&self) -> Option<Timestamp> {
-        Some(self.issued_at)
-    }
 }
 
 /// What a client knows when it drafts a restore into a new Volume.
@@ -269,7 +262,7 @@ pub struct TrashIntoAsk<'a> {
 /// # Errors
 /// Returns the first [`AuthorityRefusal`] found: an unsigned or badly signed approval, a
 /// malformed body, an approver that isn't the signer the body names or may not sign a
-/// restore (a dashboard session, a CI or agent key), a body that rides a bundle or names
+/// restore (a CI or agent key), a body that rides a bundle or names
 /// another Cluster, Machine, entry, Namespace, Volume or birth, a birth not restored onto
 /// this Machine, an invalid lifetime, or an expired window.
 pub fn verify_into(

@@ -6,7 +6,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { KeyApproval, PrivateAccessOn } from "@ployz/sdk";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
-import { approve } from "#/modules/passkeys/browser-session";
+import { approve } from "#/modules/passkeys/passkey-approval";
 import { SealError } from "#/modules/sealing/seal-error";
 
 const UNSEALED = "Couldn't seal the key, so nothing was sent. Try again.";
@@ -41,9 +41,9 @@ export async function approvedKey(
   } catch (error) {
     throw new KeyNotApproved(error instanceof SealError ? error.message : UNSEALED);
   }
-  const { answer } = await approve({
-    owner: null, cluster: publicKey, purpose: "workflow", signers: "passkey",
-    answer: (signer, sign) => sign(privateAccessApprovalBody({ cluster: publicKey, sealed_auth_key: sealed, issued_at: now, signer })),
+  const answer = await approve({
+    purpose: "workflow",
+    answer: (sign) => sign(privateAccessApprovalBody({ cluster: publicKey, sealed_auth_key: sealed, issued_at: now, signer: "passkey" })),
   });
   const assertion = answer.assertions?.[0];
   if (assertion === undefined) throw new KeyNotApproved(UNSEALED);

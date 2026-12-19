@@ -30,9 +30,6 @@ pub struct BucketRecord {
 
 impl Statement for BucketRecord {
     const PURPOSE: Purpose = Purpose::Workflow;
-    fn signed_at(&self) -> Option<Timestamp> {
-        Some(self.issued_at)
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

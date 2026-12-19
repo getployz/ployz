@@ -60,7 +60,6 @@ mod service_floor;
 #[cfg(test)]
 mod service_path;
 #[cfg(test)]
-mod session_version;
 #[cfg(test)]
 mod settings;
 #[cfg(test)]

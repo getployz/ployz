@@ -8,7 +8,6 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::{
@@ -100,10 +99,6 @@ impl Start {
 
 impl Statement for ServiceVersion {
     const PURPOSE: Purpose = Purpose::Workflow;
-    const RECEIPT: super::receipt::ReceiptPurpose = super::receipt::ReceiptPurpose::Admission;
-    fn signed_at(&self) -> Option<Timestamp> {
-        Some(self.signed_at)
-    }
 }
 
 impl StepBody for ServiceVersion {
@@ -255,8 +250,6 @@ pub struct Approved {
     /// forget that reaches the parent also reaches every edit of it.
     pub floor_at: Timestamp,
     pub forget_older: bool,
-    /// SHA-256 of the version's body.
-    pub body_digest: [u8; 32],
 }
 
 /// Check `versions` against the creation `facts` names. Only a statement with the digest
@@ -369,10 +362,7 @@ fn whole_cluster_envelope<T>(signed: &Signed<T>, trusted: &TrustedKeys) -> bool 
         trusted
             .passkeys()
             .any(|passkey| passkey.passkey.credential_id == assertion.credential_id)
-    }) || signed
-        .session
-        .as_deref()
-        .is_some_and(|grant| whole_cluster_envelope(grant, trusted))
+    })
 }
 
 /// Whether `version` admits the creation `requested` describes. Its signer alone must
@@ -437,7 +427,6 @@ fn admits(
         signed_at: body.signed_at,
         floor_at,
         forget_older: body.forget_older,
-        body_digest: Sha256::digest(version.body.as_bytes()).into(),
     })
 }
 
@@ -681,11 +670,7 @@ fn envelope_verifications<T>(signed: &Signed<T>, trusted: &TrustedKeys) -> usize
                 .count()
         })
         .sum::<usize>();
-    let session = signed
-        .session
-        .as_deref()
-        .map_or(0, |grant| envelope_verifications(grant, trusted) + 1);
-    devices + passkeys + session
+    devices + passkeys
 }
 
 /// Read at most [`MAX_PRESENTED`] signed versions.

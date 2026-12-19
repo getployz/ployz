@@ -6,14 +6,13 @@ import { Schema } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rustMachineIdSchema } from "#/lib/schema";
 import * as members from "#/modules/organization/members.queries";
-import { approved } from "#/modules/passkeys/browser-session.test-fixture";
 import * as approval from "#/modules/trash/trash-approval";
 import type { EnrichedTrashEntry } from "#/modules/trash/trash-owner";
 import * as functions from "#/modules/trash/trash.functions";
 import { ServerTrashSection } from "./server-trash-section";
 
 const server = { id: Schema.decodeUnknownSync(rustMachineIdSchema)("1".repeat(32)), name: "web-1" };
-const signed = approved("signed");
+const signed = "signed";
 const first = "a".repeat(26);
 const second = "b".repeat(26);
 const third = "d".repeat(26);
@@ -122,7 +121,7 @@ it("deletes the picked entries only once the server's name is typed, approving e
   fireEvent.click(confirm);
 
   await waitFor(() => expect(emptyFn).toHaveBeenCalled());
-  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", null, server.id, "empty", [first]);
+  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", server.id, "empty", [first]);
   expect(emptyFn).toHaveBeenCalledWith({ data: { organizationSlug: "ada", machineId: server.id, approval: "signed" } });
 });
 

@@ -12,16 +12,14 @@ use ployz_core::{
     DeviceCode, MachineId, Namespace, PreviewRefusal, QualifiedService, SealingPublicKey,
     ServiceName,
     authority::{
-        AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, GrantDigest,
-        JoinApproval, ProposalRef, ReceiptProof, Receipted, RuleId, RuleIdentity, SessionAdmission,
-        SessionClock, SessionWitness, Signed, Timestamp, UnixSeconds, validity, version::Forget,
+        AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, JoinApproval,
+        ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, UnixSeconds, version::Forget,
     },
     first_key::FirstKeyHint,
 };
 use ployz_decide::{
     rule_mark::Mark,
     service_floor::{self, Raise, Refused, Signature},
-    session_version::{self, Window},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -33,7 +31,7 @@ use tokio::sync::{
     oneshot,
 };
 
-use super::{Admit, Error, admission::floor_refusal, session_end::Issuer};
+use super::{Admit, Error, admission::floor_refusal};
 
 const FILE_NAME: &str = "consumption.db";
 
@@ -108,15 +106,6 @@ CREATE TABLE IF NOT EXISTS confirmations (
 CREATE TABLE IF NOT EXISTS previews (
     namespace TEXT PRIMARY KEY,
     state TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS ended_sessions (
-    grant_digest TEXT PRIMARY KEY,
-    expires_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS session_receipts (
-    subject TEXT PRIMARY KEY,
-    at INTEGER NOT NULL,
-    receipt TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS holder_declarations (
     holder TEXT NOT NULL,
@@ -353,79 +342,6 @@ fn keep_floor(tx: &Transaction<'_>, at: Timestamp) -> rusqlite::Result<()> {
         [millis(at)?],
     )?;
     Ok(())
-}
-
-fn session_clock(
-    tx: &Transaction<'_>,
-    cluster: SealingPublicKey,
-    read: Timestamp,
-) -> rusqlite::Result<SessionClock> {
-    let now = floored(tx, read)?;
-    keep_floor(tx, now)?;
-    tx.execute(
-        "DELETE FROM ended_sessions WHERE expires_at < ?1",
-        [millis(now)?],
-    )?;
-    let mut statement = tx.prepare("SELECT grant_digest FROM ended_sessions")?;
-    let ended = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .map(|digest| parsed(&digest?))
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(SessionClock {
-        cluster,
-        now,
-        ended,
-        receipts: None,
-    })
-}
-
-fn kept_receipt(
-    tx: &Transaction<'_>,
-    subject: Receipted,
-) -> rusqlite::Result<Option<(Timestamp, ReceiptProof)>> {
-    tx.query_row(
-        "SELECT at, receipt FROM session_receipts WHERE subject = ?1",
-        [json(&subject)?],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-    )
-    .optional()?
-    .map(|(at, receipt)| Ok((timestamp(at)?, parsed(&receipt)?)))
-    .transpose()
-}
-
-fn save_receipt(
-    tx: &Transaction<'_>,
-    subject: Receipted,
-    at: Timestamp,
-    receipt: ReceiptProof,
-) -> rusqlite::Result<()> {
-    tx.execute(
-        "INSERT INTO session_receipts (subject, at, receipt) VALUES (?1, ?2, ?3)
-         ON CONFLICT (subject) DO NOTHING",
-        params![json(&subject)?, millis(at)?, json(&receipt)?],
-    )?;
-    Ok(())
-}
-
-/// A session signature a version admission rests on, checked again when it commits.
-pub(crate) struct SessionAdmit {
-    /// Where it sits among the admission's signatures.
-    pub index: usize,
-    pub issued_at: Timestamp,
-    pub expires_at: Timestamp,
-    pub witness: SessionWitness,
-    pub version: ployz_core::authority::VersionBodyDigest,
-    /// Whether a receipt it carries, checked against this Server's Members, holds for it.
-    pub receipted: bool,
-}
-
-impl SessionAdmit {
-    fn window(&self, clock: &SessionClock) -> Window {
-        Window::of(
-            clock.ended.contains(&self.witness.grant),
-            validity::verify_strict(self.issued_at, self.expires_at, clock.now).is_ok(),
-        )
-    }
 }
 
 fn service_floor_of(tx: &Transaction<'_>, key: &str) -> rusqlite::Result<Option<Timestamp>> {
@@ -769,10 +685,7 @@ impl ConsumptionLog {
     /// Admit `signatures` for a new Container of `service` in `cluster` at `now`, as
     /// [`service_floor::admit`] decides, and keep the floor a forget among them raised,
     /// unless `admit` only checks. The floor is read and raised in one transaction, so no
-    /// forget lands between them. Each of `sessions` is checked again in that transaction:
-    /// one whose session ended or lapsed since it was verified stands only by its receipt.
-    /// A recorded admission keeps `issuer`'s receipt for each session still live then, and
-    /// a resend keeps the first.
+    /// forget lands between them.
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
@@ -780,9 +693,9 @@ impl ConsumptionLog {
         &self,
         cluster: SealingPublicKey,
         service: &QualifiedService,
-        (signatures, sessions): (Vec<Signature<K>>, Vec<SessionAdmit>),
+        signatures: Vec<Signature<K>>,
         read: impl FnOnce() -> Result<Timestamp, Error> + Send + 'static,
-        (admit, issuer): (Admit, Option<Issuer>),
+        admit: Admit,
     ) -> Result<Result<Vec<(K, Timestamp)>, AuthorityRefusal>, Error> {
         let key = floor_key(cluster, service);
         self.run(move |log| {
@@ -791,58 +704,21 @@ impl ConsumptionLog {
                     Ok(now) => now,
                     Err(error) => return Ok(Refuse(error)),
                 };
-                let clock = session_clock(tx, cluster, now)?;
-                let lapsed: Vec<usize> = sessions
-                    .iter()
-                    .filter(|held| !session_version::stands(held.window(&clock), held.receipted))
-                    .map(|held| held.index)
-                    .collect();
-                let standing: Vec<_> = signatures
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| !lapsed.contains(index))
-                    .map(|(_, signature)| *signature)
-                    .collect();
-                if standing.is_empty() {
-                    let ended = sessions
-                        .iter()
-                        .any(|held| clock.ended.contains(&held.witness.grant));
-                    return Ok(Commit(Err(if ended {
-                        AuthorityRefusal::SessionEnded
-                    } else {
-                        AuthorityRefusal::Expired
-                    })));
+                let now = floored(tx, now)?;
+                keep_floor(tx, now)?;
+                if signatures.is_empty() {
+                    return Ok(Commit(Err(AuthorityRefusal::Expired)));
                 }
                 let floor = service_floor_of(tx, &key)?;
-                let admitted = match service_floor::admit(&standing, floor, clock.now) {
+                let admitted = match service_floor::admit(&signatures, floor, now) {
                     Ok(admitted) => admitted,
                     Err(refused) => return Ok(Commit(Err(floor_refusal(refused)))),
                 };
-                let records = admit == Admit::Record;
-                if records
+                if admit == Admit::Record
                     && let Some(raised) = admitted.floor
                     && admitted.floor != floor
                 {
                     set_service_floor(tx, &key, raised)?;
-                }
-                for held in sessions {
-                    if !session_version::keeps_receipt(held.window(&clock), records)
-                        || !signatures
-                            .get(held.index)
-                            .is_some_and(|sig| sig.check(admitted.floor, clock.now).is_ok())
-                    {
-                        continue;
-                    }
-                    let subject = Receipted::Admission {
-                        witness: held.witness,
-                        version: held.version,
-                    };
-                    if let Some(receipt) = issuer
-                        .as_ref()
-                        .and_then(|issuer| issuer.issue(subject, clock.now))
-                    {
-                        save_receipt(tx, subject, clock.now, receipt)?;
-                    }
                 }
                 Ok(Commit(Ok(admitted.keys)))
             })
@@ -1350,96 +1226,6 @@ impl ConsumptionLog {
                      VALUES (?1, ?2, ?3)
                      ON CONFLICT (holder, sealing_key) DO UPDATE SET issued_at = excluded.issued_at",
                     params![holder, sealing_key, issued_at],
-                )?;
-                Ok(Commit(()))
-            })
-        })
-        .await?
-    }
-
-    pub(crate) async fn floor_and_read_session_clock(
-        &self,
-        cluster: SealingPublicKey,
-        read: impl FnOnce() -> Timestamp + Send + 'static,
-    ) -> Result<SessionClock, Error> {
-        self.run(move |log| {
-            log.transact(Error::ApprovalRecord, |tx| {
-                Ok(Commit(session_clock(tx, cluster, read())?))
-            })
-        })
-        .await?
-    }
-
-    /// The receipt kept for `witness`, or `check`'s receipt on this Server's floored session
-    /// clock, kept in the same commit. A kept one answers without `check`, so a lost reply
-    /// gets the same time and proof back.
-    ///
-    /// # Errors
-    /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) async fn witness_once(
-        &self,
-        cluster: SealingPublicKey,
-        witness: SessionWitness,
-        read: impl FnOnce() -> Timestamp + Send + 'static,
-        check: impl FnOnce(&SessionClock) -> Result<ReceiptProof, AuthorityRefusal> + Send + 'static,
-    ) -> Result<Result<(Timestamp, ReceiptProof), AuthorityRefusal>, Error> {
-        self.run(move |log| {
-            log.transact(Error::ApprovalRecord, |tx| {
-                let subject = Receipted::Witness(witness);
-                if let Some(kept) = kept_receipt(tx, subject)? {
-                    return Ok(Commit(Ok(kept)));
-                }
-                let clock = session_clock(tx, cluster, read())?;
-                let receipt = match check(&clock) {
-                    Ok(receipt) => receipt,
-                    Err(refusal) => return Ok(Commit(Err(refusal))),
-                };
-                save_receipt(tx, subject, clock.now, receipt)?;
-                Ok(Commit(Ok((clock.now, receipt))))
-            })
-        })
-        .await?
-    }
-
-    /// The receipt kept for each of `versions` this Server admitted under a live session,
-    /// in order.
-    ///
-    /// # Errors
-    /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(crate) async fn session_admissions(
-        &self,
-        versions: Vec<SessionAdmission>,
-    ) -> Result<Vec<Option<(Timestamp, ReceiptProof)>>, Error> {
-        self.run(move |log| {
-            log.read(Error::ApprovalRecord, |tx| {
-                versions
-                    .iter()
-                    .map(|asked| {
-                        kept_receipt(
-                            tx,
-                            Receipted::Admission {
-                                witness: asked.witness,
-                                version: asked.version,
-                            },
-                        )
-                    })
-                    .collect()
-            })
-        })
-        .await?
-    }
-
-    pub(crate) async fn end_session(
-        &self,
-        grant: GrantDigest,
-        expires_at: Timestamp,
-    ) -> Result<(), Error> {
-        self.run(move |log| {
-            log.transact(Error::ApprovalRecord, |tx| {
-                tx.execute(
-                    "INSERT INTO ended_sessions (grant_digest, expires_at) VALUES (?1, ?2)
-                     ON CONFLICT (grant_digest) DO NOTHING",
-                    params![json(&grant)?, millis(expires_at)?],
                 )?;
                 Ok(Commit(()))
             })

@@ -120,8 +120,6 @@ pub enum KeyKind {
     FullCli,
     Ci,
     Agent,
-    /// A browser's key a passkey granted for one short session.
-    Session,
 }
 
 impl KeyKind {
@@ -131,9 +129,6 @@ impl KeyKind {
             Self::FullCli => CapSet::ALL,
             Self::Person => CapSet::ALL.without(Cap::Exec),
             Self::Ci | Self::Agent => CapSet(CapSet::bit(Cap::Spec)),
-            Self::Session => CapSet(
-                CapSet::bit(Cap::Spec) | CapSet::bit(Cap::HostReach) | CapSet::bit(Cap::Remove),
-            ),
         }
     }
 
@@ -152,7 +147,6 @@ impl fmt::Display for KeyKind {
             Self::FullCli => "full CLI",
             Self::Ci => "CI",
             Self::Agent => "agent",
-            Self::Session => "session",
         })
     }
 }

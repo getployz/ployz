@@ -136,9 +136,6 @@ pub(super) struct DeployService {
     /// build back, and the token has expired by the next, so only the verified build
     /// admits a creation after it.
     rule_checks: Option<RuleChecks>,
-    /// The receipt it answers for each session-signed version it admitted, by body.
-    admissions:
-        BTreeMap<ployz_core::authority::VersionBodyDigest, ployz_core::authority::ReceiptProof>,
     /// The signed versions each new creation carried.
     presented:
         Arc<Mutex<Vec<Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>>>>,
@@ -240,7 +237,6 @@ impl DeployService {
             grants: false,
             mint_refusal: None,
             rule_checks: None,
-            admissions: BTreeMap::new(),
             presented: Arc::default(),
         }
     }
@@ -683,17 +679,6 @@ impl DeployService {
 
     pub(super) fn created_specs(&self) -> Arc<Mutex<Vec<ResolvedServiceSpec>>> {
         self.created_specs.clone()
-    }
-
-    /// It admitted `version` while its session was live, and answers `receipt` for it.
-    pub(super) fn admitted(
-        mut self,
-        version: &ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>,
-        receipt: ployz_core::authority::ReceiptProof,
-    ) -> Self {
-        let asked = ployz_core::authority::SessionAdmission::of(version).unwrap();
-        self.admissions.insert(asked.version, receipt);
-        self
     }
 
     pub(super) fn presented(
@@ -1300,30 +1285,6 @@ impl FakeMachine for DeployService {
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         reply(ployz_core::ContainerAdmitted {})
-    }
-
-    async fn admitted_versions(
-        &self,
-        request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        let RpcRequestBody::AdmittedVersions(asked) =
-            request.into_inner().decode_request().unwrap().body
-        else {
-            return Err(Status::invalid_argument("expected admitted_versions"));
-        };
-        let admitted = (asked.versions.iter())
-            .map(|asked| {
-                let receipt = *self.admissions.get(&asked.version)?;
-                Some(ployz_core::SessionAdmitted {
-                    at: ployz_core::authority::Timestamp::now(),
-                    receipt,
-                })
-            })
-            .collect();
-        reply(ployz_core::VersionsAdmitted {
-            admitted,
-            trust: None,
-        })
     }
 
     async fn ensure_container(

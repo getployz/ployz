@@ -351,9 +351,6 @@ impl MachineRpc for MachineService {
         request_machine_upgrade,
         leave,
         forget,
-        end_session,
-        admitted_versions,
-        witness_session,
         prune_images,
         list_kept_volumes,
         remove_kept_volumes,
@@ -1403,16 +1400,6 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &Gate::new(ployz_core::RESTORE_TRASH_INTO_CAPABILITY).next(
                 "the Server's Trash in the dashboard with your passkey, or the full-access CLI",
             ),
-        )),
-        LocalMachineError::SessionRefused(_) => Err(gated(
-            tonic::Code::PermissionDenied,
-            &error,
-            &Gate::new(ployz_core::END_SESSION_CAPABILITY),
-        )),
-        LocalMachineError::WitnessRefused(_) => Err(gated(
-            tonic::Code::PermissionDenied,
-            &error,
-            &Gate::new(ployz_core::WITNESS_SESSION_CAPABILITY),
         )),
         LocalMachineError::RemovalRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,

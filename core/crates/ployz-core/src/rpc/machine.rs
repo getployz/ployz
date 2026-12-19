@@ -12,10 +12,7 @@ use crate::rpc_error::RpcError;
 use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineRuntime,
     MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice, WireGuardPublicKey,
-    authority::{
-        AutoDeployRule, CommitApproval, EndSession, ProposalApproval, ReceiptProof, ReceiptTrust,
-        RemovalApproval, SessionAdmission, Signed, Timestamp,
-    },
+    authority::{RemovalApproval, Signed},
 };
 
 /// The empty payload of the capability-description command.
@@ -142,73 +139,6 @@ pub enum Forgotten {
         now: MachineNow,
         error: RpcError,
     },
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct EndSessionRequest {
-    pub end: Signed<EndSession>,
-}
-
-/// An End answers the same however often it is sent.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum SessionEnded {
-    /// This Machine refuses the session from now until its window closes.
-    Ended,
-    /// The session's window had already closed here.
-    Over,
-}
-
-/// What a browser's session signed that Ployz Cloud keeps for later, handed to a Server
-/// while the session is live so it stands after it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct WitnessSessionRequest {
-    pub signed: SessionSigned,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", content = "statement", rename_all = "snake_case")]
-pub enum SessionSigned {
-    Rule(Signed<AutoDeployRule>),
-    Commit(Signed<CommitApproval>),
-    Bundle(Signed<ProposalApproval>),
-}
-
-/// A Server's witness of what a session signed: when it verified it live, and its receipt
-/// to carry as that statement's `witness`, or for a step, its bundle's. A resend answers
-/// the same kept receipt.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct SessionWitnessed {
-    pub at: Timestamp,
-    pub receipt: ReceiptProof,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct AdmittedVersionsRequest {
-    pub versions: Vec<SessionAdmission>,
-}
-
-/// A Server's admission of each version asked while its session was live, in order, or
-/// none, and the Members whose receipts it takes now.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct VersionsAdmitted {
-    pub admitted: Vec<Option<SessionAdmitted>>,
-    /// This Server's installation and current Members, `None` while it has no roster.
-    pub trust: Option<ReceiptTrust>,
-}
-
-/// When a Server admitted one version while its session was live, and its receipt to carry
-/// as that version's `admission`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct SessionAdmitted {
-    pub at: Timestamp,
-    pub receipt: ReceiptProof,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

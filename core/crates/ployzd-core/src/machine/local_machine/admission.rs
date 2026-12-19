@@ -6,7 +6,7 @@ use ployz_core::{
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
-        VerifiedBuild, VersionBodyDigest, VersionFacts, deploy::Creation, version,
+        VerifiedBuild, VersionFacts, deploy::Creation, version,
     },
 };
 use ployz_decide::service_floor::{self, Refused, Signature};
@@ -15,7 +15,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{
     Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, LogUnavailable, RecordOwner,
-    Scope, consumption::SessionAdmit, session_end::Issuer,
+    Scope,
 };
 use crate::docker::ContainerRuntime;
 
@@ -132,7 +132,6 @@ impl From<Approver> for KeptKey {
         match approver {
             Approver::Signing(key) => Self::Device(key),
             Approver::Passkey(code) => Self::Passkey(code),
-            Approver::Session(session) => Self::Passkey(session.passkey),
         }
     }
 }
@@ -663,16 +662,7 @@ impl LocalMachine {
                 field: MismatchField::SourceBuild,
             }));
         }
-        let clock = match cluster {
-            Some(cluster) if versions.iter().any(Signed::carries_session) => {
-                Some(self.session_clock(&record, cluster, Timestamp::now).await?)
-            }
-            _ => None,
-        };
-        let trusted = match &clock {
-            Some(clock) => record.trusted_keys().with_session_clock(clock.clone()),
-            None => record.trusted_keys(),
-        };
+        let trusted = record.trusted_keys();
         let facts = VersionFacts {
             cluster,
             trusted: &trusted,
@@ -697,32 +687,13 @@ impl LocalMachine {
                 forget: approved.forget_older,
             })
             .collect();
-        let sessions = (approved.by.iter().enumerate())
-            .filter_map(|(index, approved)| match &approved.by {
-                Approver::Session(held) => Some(SessionAdmit {
-                    index,
-                    issued_at: held.grant.issued_at,
-                    expires_at: held.grant.expires_at,
-                    witness: held.witness(),
-                    version: VersionBodyDigest::from_bytes(approved.body_digest),
-                    receipted: clock
-                        .as_ref()
-                        .is_some_and(|clock| held.receipt_holds(clock)),
-                }),
-                Approver::Signing(_) | Approver::Passkey(_) => None,
-            })
-            .collect();
-        let issuer = Issuer::of(&record, cluster);
         let records = self.owner().watch();
         let now = move || {
             let current = records.borrow();
             if !Arc::ptr_eq(&record, &current)
                 && (current.passkeys != record.passkeys
                     || current.grants != record.grants
-                    || !current.devices().eq(record.devices())
-                    || clock.as_ref().is_some_and(|clock| {
-                        super::session_end::receipt_trust(&current, cluster) != clock.receipts
-                    }))
+                    || !current.devices().eq(record.devices()))
             {
                 return Err(Error::DirectoryUnavailable);
             }
@@ -730,13 +701,7 @@ impl LocalMachine {
         };
         let keys = match self
             .approvals
-            .admit_versions(
-                cluster,
-                service,
-                (signatures, sessions),
-                now,
-                (admit, issuer),
-            )
+            .admit_versions(cluster, service, signatures, now, admit)
             .await?
         {
             Ok(keys) => keys,
@@ -979,15 +944,6 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             );
         }
         AuthorityRefusal::Expired => "This approval expired. Deploy again.",
-        AuthorityRefusal::SessionEnded => {
-            "The session that approved this deploy ended. Deploy again."
-        }
-        AuthorityRefusal::SessionNotStarted => {
-            "This server's clock is behind the session that approved this deploy. Deploy again."
-        }
-        AuthorityRefusal::OutsideSession { .. } | AuthorityRefusal::SessionNotTaken => {
-            return format!("This deploy needs your passkey: {refusal}.");
-        }
         AuthorityRefusal::RetiredBuilder { .. } => {
             "This automatic deploy rule pins a builder Ployz no longer trusts. Your next deploy signs a new rule."
         }

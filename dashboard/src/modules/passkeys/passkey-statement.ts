@@ -12,7 +12,7 @@ import type { Problem } from "./passkey-trouble";
  * What a signature is for, as `keys::Purpose` names it. Each purpose signs under its own prefix. `proposal` is Cloud's
  * own, for a Proposal's approval, which no Server takes.
  */
-export type Purpose = "workflow" | "rule" | "commit" | "proposal" | "recovery" | "session";
+export type Purpose = "workflow" | "rule" | "commit" | "proposal" | "recovery";
 
 const encoder = new TextEncoder();
 

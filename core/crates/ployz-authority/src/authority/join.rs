@@ -96,9 +96,6 @@ pub struct JoinApproval {
 
 impl Statement for JoinApproval {
     const PURPOSE: Purpose = Purpose::Join;
-    fn signed_at(&self) -> Option<Timestamp> {
-        Some(self.issued_at)
-    }
 }
 
 impl StepBody for JoinApproval {
@@ -331,7 +328,7 @@ pub fn verify_settled(
     trusted: &TrustedKeys,
     cluster: SealingPublicKey,
 ) -> Option<JoinApproval> {
-    if signed.carries_session() || !signed.assertions.is_empty() {
+    if !signed.assertions.is_empty() {
         return None;
     }
     let (body, by, _) = open_approval(signed, trusted, Some(cluster)).ok()?;
@@ -396,8 +393,7 @@ fn approves_signer(body: &JoinApproval, by: &Approver) -> bool {
         (SignerKey::Passkey(_), Approver::Passkey(code)) => {
             body.passkeys.iter().any(|passkey| passkey.code() == *code)
         }
-        (SignerKey::Passkey(_), Approver::Signing(_) | Approver::Session(_))
-        | (SignerKey::Session(_), _) => false,
+        (SignerKey::Passkey(_), Approver::Signing(_)) => false,
     }
 }
 
@@ -421,10 +417,6 @@ impl From<&JoinAllocation> for Member {
     }
 }
 
-/// A person's approval of the Members every Machine trusts when it turns enforcement on.
-///
-/// A Device signs it, or a trusted passkey answers a prompt of its own for it. A browser
-/// key under a session grant never does: the set stands for the Cluster's whole life.
 #[cfg(test)]
 mod tests {
     use super::*;

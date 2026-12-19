@@ -34,7 +34,6 @@ import {
 import type { DoorsWant } from "#/modules/ingress/doors.states";
 import { switchDoorsServerFn } from "#/modules/ingress/doors.functions";
 import { signSwitch } from "#/modules/ingress/switch-tap";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { clusterIngressKeys, clusterIngressObservationQueryOptions, publicAddressesQueryOptions, useClusterIngress } from "#/modules/ingress/doors.queries";
 import { useMemberGate } from "#/modules/organization/members.queries";
 import { useTrafficPlan } from "#/modules/organization-setup/organization-setup.hooks";
@@ -128,7 +127,6 @@ function SwitchBanner({ scope, change, setup }: { scope: ClusterScope; change: L
 /** Ask for the same switch again, then follow it on its own page. */
 export function useRetrySwitch(scope: ClusterScope) {
   const queryClient = useQueryClient();
-  const owner = useSessionOwner(scope.organizationSlug);
   const navigate = useNavigate();
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -136,7 +134,7 @@ export function useRetrySwitch(scope: ClusterScope) {
     setPending(true);
     setRefusal(null);
     try {
-      const signed = await signSwitch(scope.organizationSlug, to, owner);
+      const signed = await signSwitch(scope.organizationSlug, to);
       await switchDoorsServerFn({ data: { organizationSlug: scope.organizationSlug, to, signed } });
       await queryClient.invalidateQueries({ queryKey: clusterIngressKeys.all });
       await navigate({ to: "/cloud/$organizationSlug/~/servers/public-networking/switch", params: { organizationSlug: scope.organizationSlug }, search: {} });

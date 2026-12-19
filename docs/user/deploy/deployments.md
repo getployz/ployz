@@ -35,8 +35,7 @@ the bar first grows to list just those lines, with **Confirm** and **Cancel**. *
 in Details is the approval itself. The bar then shows the deploy, like `Deploying web · 1 of 2`,
 then **Live**. If it's refused, your changes stay staged and the message says why.
 
-For 15 minutes after you use your passkey, that browser doesn't ask again; see
-[This browser](../account/security.md#this-browser). A deploy that changes only replica
+Each **Deploy** asks for your passkey. A deploy that changes only replica
 counts or CPU and memory limits needs no prompt, since your servers already have a signature
 for that version. When the deploy also changes what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt

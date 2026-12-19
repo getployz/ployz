@@ -145,14 +145,6 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::RemovalTerms>();
     declarations.add::<ployz_core::authority::LoginApproval>();
     declarations.add::<ployz_core::authority::LoginTerms>();
-    declarations.add::<ployz_core::authority::SessionGrant>();
-    declarations.add::<ployz_core::authority::SessionTerms>();
-    declarations.add::<ployz_core::EndSessionRequest>();
-    declarations.add::<ployz_core::SessionEnded>();
-    declarations.add::<ployz_core::VersionsAdmitted>();
-    declarations.add::<ployz_core::SessionAdmitted>();
-    declarations.add::<ployz_core::SessionSigned>();
-    declarations.add::<ployz_core::SessionWitnessed>();
     declarations.add::<ployz_core::authority::MirrorStopStep>();
     declarations.add::<ployz_core::authority::MirrorStopTerms>();
     declarations.add::<ployz_core::authority::MirrorStopDraft>();
@@ -163,7 +155,6 @@ fn typescript_declarations() -> String {
     declarations.add::<super::TrashRestores>();
     declarations.add::<ployz_core::TrashRestoredInto>();
     declarations.add::<super::KeyTrustAnswer>();
-    declarations.add::<super::SessionEndAnswer>();
     declarations.add::<crate::ingress::IngressCheck>();
     declarations.add::<ExecutionError>();
     declarations.add::<LocalMachineRemoved>();

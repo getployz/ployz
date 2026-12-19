@@ -41,8 +41,6 @@ export type {
   RuleSummary,
   RuleTerms,
   ServiceBirth,
-  SessionGrant,
-  SessionTerms,
   Signed,
   SignerKey,
   SkippedHolder,
@@ -97,10 +95,8 @@ import type {
   RuleView,
   SealedIdentity,
   SealedLogin,
-  SessionTerms,
   Signed,
   SourceNeed,
-  ReceiptTrust,
   TrashIntoTerms,
   TrashTerms,
   MirrorStopDraft,
@@ -165,37 +161,28 @@ export function bucketRecordBody(record: BucketRecord): string;
 export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
 
 /**
- * A sign-in to `terms.hostname` behind a Ployz login, which a passkey or this browser's session answers, in canonical
+ * A sign-in to `terms.hostname` behind a Ployz login, which a passkey answers, in canonical
  * form, by the ployz-core code the Servers run. Usable for two minutes from `terms.issued_at`. Throws an Error for
  * malformed terms.
  */
 export function loginApprovalBody(terms: LoginTerms): string;
 
 /**
- * The grant a passkey answers to let this browser's key `terms.key` act for fifteen minutes from `terms.issued_at`, in
- * canonical form, by the ployz-core code the Servers run. Throws an Error for malformed terms.
- */
-export function sessionGrantBody(terms: SessionTerms): string;
-
-/** The End of the session `grant` started, in canonical form, for the session's own key. Throws an Error for a malformed grant. */
-export function endSessionBody(grant: Signed): string;
-
-/**
- * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle `signer`
+ * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle a passkey
  * answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since the epoch): the bundle to
  * answer and the step body both Servers are handed with it. Throws an Error for malformed terms.
  */
-export function mirrorStopStep(terms: MirrorStopTerms, signer?: "passkey" | "session"): MirrorStopDraft;
+export function mirrorStopStep(terms: MirrorStopTerms): MirrorStopDraft;
 
 
 /**
  * A restore of the point `terms.point` of `terms.source` into the new Volume `terms.into` on `terms.machine`, as the one
- * step of a bundle `signer` answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
  * the epoch): the bundle to answer and the step body the Server is handed with it. `terms.birth.nonce` is 16 random
  * bytes from this browser. Send it with `volumeSwitch(machine, { command: "seed_copy", payload })`, then write
  * `record_restore` with the signed step once the Server answers. Throws an Error for malformed terms.
  */
-export function copyStep(terms: CopyTerms, signer?: "passkey" | "session"): CopyDraft;
+export function copyStep(terms: CopyTerms): CopyDraft;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`
@@ -279,8 +266,6 @@ export function versionSteps(asked: {
    * `source` drafts, else the live rule `source.rule` keeps. Throws an Error when no live rule builds one.
    */
   selected?: readonly { commit: string; builder_service: string; run_services: readonly string[] }[];
-  /** Who answers the bundle: the passkey, the default, or a session it granted. */
-  signer?: "passkey" | "session";
 }): VersionsDraft | null;
 
 /** A Git Service's source as the Store relays it, and the latest commit of its branch as Cloud last saw it. */
@@ -334,7 +319,6 @@ export type PushImages = { registry: RegistrySource };
  */
 export type Against = {
   parents?: Readonly<Record<string, Parent>>;
-  receipts?: ReceiptTrust | null;
   trusted: Pick<MachineDetails, "devices" | "passkeys" | "grants">;
   containers: readonly HeldContainer[];
   unanswered?: readonly string[];

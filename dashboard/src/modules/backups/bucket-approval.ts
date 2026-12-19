@@ -1,5 +1,5 @@
 import type { BucketTerms, PasskeyBucketApproval } from "./backups";
-import { approve } from "#/modules/passkeys/browser-session";
+import { approve } from "#/modules/passkeys/passkey-approval";
 
 export type BucketInput = {
   readonly url: string;
@@ -30,9 +30,9 @@ export async function approvedBucket(terms: BucketTerms, input: BucketInput, now
     access_key_id: input.accessKeyId.trim(),
     secret_access_key: input.secretAccessKey.trim(),
   }));
-  const { answer } = await approve({
-    owner: null, cluster: terms.cluster, purpose: "workflow", signers: "passkey",
-    answer: (signer, sign) => sign(bucketRecordBody({
+  const answer = await approve({
+    purpose: "workflow",
+    answer: (sign) => sign(bucketRecordBody({
       cluster: terms.cluster,
       generation: terms.generation,
       endpoint,
@@ -40,7 +40,7 @@ export async function approvedBucket(terms: BucketTerms, input: BucketInput, now
       region: input.region.trim() || "auto",
       credentials,
       issued_at: now,
-      signer,
+      signer: "passkey",
     })),
   });
   const assertion = answer.assertions?.[0];

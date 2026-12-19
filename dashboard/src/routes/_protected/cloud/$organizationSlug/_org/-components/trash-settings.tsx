@@ -18,7 +18,6 @@ import { useRoleGate } from "#/modules/organization/members.queries";
 import { refusalFor } from "#/modules/organization/permissions";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";
 import { passkeyFailure } from "#/modules/passkeys/passkey-problem";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { RestoreTrashIntoDialog } from "#/modules/trash/restore-trash-dialog";
 import { approvedTrash } from "#/modules/trash/trash-approval";
 import { type EnrichedTrashEntry, restoresWithScopeDeploy, trashEntryTitle } from "#/modules/trash/trash-owner";
@@ -155,7 +154,6 @@ function DeletedVolumesSection({ organizationSlug }: { organizationSlug: string 
   const queryClient = useQueryClient();
   const { data } = useSuspenseQuery(organizationTrash(organizationSlug));
   const operateGate = useRoleGate(organizationSlug, "servers:operate", OPERATE_REFUSED);
-  const owner = useSessionOwner(organizationSlug);
   const [restoring, setRestoring] = useState<EnrichedTrashEntry | null>(null);
   const [deleting, setDeleting] = useState<EnrichedTrashEntry | null>(null);
 
@@ -264,10 +262,9 @@ function DeletedVolumesSection({ organizationSlug }: { organizationSlug: string 
             }),
             approve: async (named) => {
               const target = deleting;
-              const approved = await approvedTrash(queryClient, organizationSlug, owner, target.server.id, "empty", named);
+              const approval = await approvedTrash(queryClient, organizationSlug, target.server.id, "empty", named);
               return async () => {
-                const emptied = await approved
-                  .send((approval) => emptyServerTrashServerFn({ data: { organizationSlug, machineId: target.server.id, approval } }))
+                const emptied = await emptyServerTrashServerFn({ data: { organizationSlug, machineId: target.server.id, approval } })
                   .catch((error) => { throw serverDistrust(error); });
                 await Promise.all([
                   queryClient.invalidateQueries({ queryKey: organizationTrashKey(organizationSlug) }),

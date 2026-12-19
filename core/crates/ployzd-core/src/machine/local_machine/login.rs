@@ -3,7 +3,7 @@ use ployz_core::{
     authority::{LoginAccepted, LoginApproval, LoginFacts, Signed, Timestamp, TrustedKeys, login},
 };
 
-use super::{LocalMachine, session_end::ApprovalClock};
+use super::{LocalMachine, approval_clock::ApprovalClock};
 use crate::ingress::login::{Authority, CookieMac, Refused};
 
 impl Authority for LocalMachine {
@@ -31,7 +31,7 @@ impl Authority for LocalMachine {
             now,
             ..
         } = self
-            .approval_clock(approval)
+            .approval_clock()
             .await
             .map_err(|error| Refused::Clock(Box::new(error)))?;
         let facts = LoginFacts {

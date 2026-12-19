@@ -92,9 +92,6 @@ fn dense_steps<'de, D: serde::Deserializer<'de>>(
 impl Statement for ProposalApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
     const TAKES_ASSERTION: bool = true;
-    fn signed_at(&self) -> Option<Timestamp> {
-        Some(self.issued_at)
-    }
 }
 
 /// Where a step body says it sits: which proposal, and at which index.
@@ -116,18 +113,6 @@ pub(super) trait StepBody: Statement {
     fn namespace(&self) -> Option<&Namespace>;
     /// What the step asks of the key that signed it.
     fn ask(&self) -> Ask<'_>;
-}
-
-/// A bundle witnesses its non-version steps. Each version needs its own admission.
-#[must_use]
-pub fn step_evidence<T: Statement>(
-    bundle: &Signed<ProposalApproval>,
-    step: &Signed<T>,
-) -> Option<super::Evidence> {
-    match T::RECEIPT {
-        super::ReceiptPurpose::Admission => step.evidence(),
-        super::ReceiptPurpose::Witness => bundle.evidence(),
-    }
 }
 
 /// Open `step`, an unsigned step body, as the step of `bundle` it names, signed by one of
@@ -161,11 +146,7 @@ pub(super) fn open_step<T: StepBody>(
         .find(|approver| approver.signs_as(plan.signer));
     first_mismatch([(MismatchField::Signer, by.is_some())])?;
     placed(&plan, step, &body)?;
-    let mut by = by.expect("the signer check passed");
-    if let Approver::Session(held) = &mut by {
-        held.receipt = step_evidence(bundle, step);
-    }
-    Ok((body, by, cluster))
+    Ok((body, by.expect("the signer check passed"), cluster))
 }
 
 /// `step`, an unsigned step body, as the step of `bundle` it names, checked as

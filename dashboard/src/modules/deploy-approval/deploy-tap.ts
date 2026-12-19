@@ -10,7 +10,7 @@ import { Option, Schema } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { type Approval, approve, type SessionOwner, type Signer } from "#/modules/passkeys/browser-session";
+import { approve } from "#/modules/passkeys/passkey-approval";
 import type { IdentityCard, OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
@@ -48,7 +48,6 @@ export function moved(version: string | null | undefined, written: number | null
 
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ service: Schema.String })));
 const decodeSigned = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ namespace: Schema.String, service: Schema.String, digest: Schema.String })));
-const decodeWindow = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ expires_at: Schema.Number })));
 const decodePicked = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   builder_service: Schema.String, commit: Schema.String, run_services: Schema.Array(Schema.String),
 })));
@@ -60,15 +59,11 @@ export const versionService = (version: PostedVersion): string | null =>
 /** What `version` signs, or null for a body that doesn't read. */
 export const signedAs = (version: PostedVersion) => Option.getOrNull(decodeSigned(version.statement.body));
 
-/** Whether `version` signs `service` of `namespace` as `digest`, the spec its runner will send, under a session still open at `now`. */
-export const signs = (version: PostedVersion, place: { readonly namespace: string; readonly service: string; readonly digest: string | undefined }, now = Date.now()): boolean => {
-  const grant = version.statement.proposal?.session?.body;
-  const open = grant === undefined || Option.match(decodeWindow(grant), { onNone: () => false, onSome: ({ expires_at }) => expires_at > now });
-  return open && Option.match(decodeSigned(version.statement.body), {
+export const signs = (version: PostedVersion, place: { readonly namespace: string; readonly service: string; readonly digest: string | undefined }): boolean =>
+  Option.match(decodeSigned(version.statement.body), {
     onNone: () => false,
     onSome: (body) => body.namespace === place.namespace && body.service === place.service && body.digest === place.digest,
   });
-};
 
 export type PlannedPick = NonNullable<PlanView["picks"]>[number];
 
@@ -316,18 +311,6 @@ export type Answer = { readonly versions: PostedVersion[]; readonly rule?: Saved
 
 type Signing = Pick<Ask, "draft" | "asked" | "passkeys" | "prior">;
 
-const REDRAFT = "This browser couldn't draft the deploy.";
-
-export async function draftFor(signer: Signer, shown: VersionsDraft, asked: VersionsAsked | null): Promise<VersionsDraft> {
-  if (signer === "passkey") return shown;
-  if (asked === null) throw new Error(REDRAFT);
-  const { versionSteps } = await import("@ployz/sdk/authority");
-  const now = Date.now();
-  const draft = versionSteps({ ...asked, issued_at: now, expires_at: now + WINDOW_MS, signer });
-  if (draft === null) throw new Error(REDRAFT);
-  return draft;
-}
-
 function answerOf(draft: VersionsDraft, proposal: Signed, prior: SavedRule["prior"]): Answer {
   const versions = draft.steps.map((step) => {
     const posted: PostedVersion = { statement: { body: step.body, signatures: [], proposal }, births: step.births };
@@ -344,19 +327,12 @@ function answerOf(draft: VersionsDraft, proposal: Signed, prior: SavedRule["prio
   return { versions, ...selected, rule: withdrawals.length > 0 ? { ...rule, withdrawals } : rule };
 }
 
-export async function signVersions(ask: Signing, owner: SessionOwner | null = null, card: IdentityCard = "shown"): Promise<Approval<Answer>> {
-  const shown = ask.draft;
-  if (shown === null) {
-    const answer: Answer = { versions: [] };
-    return { answer, send: (deliver) => deliver(answer) };
-  }
+export async function signVersions(ask: Signing, card: IdentityCard = "shown"): Promise<Answer> {
+  const draft = ask.draft;
+  if (draft === null) return { versions: [] };
   return approve({
-    owner, cluster: ask.asked?.cluster ?? null, purpose: "workflow", passkeys: ask.passkeys, card,
-    signers: shown.source !== undefined || (shown.selected ?? []).length > 0 ? { witnessed: "bundle" } : undefined,
-    answer: async (signer, sign) => {
-      const draft = await draftFor(signer, shown, ask.asked);
-      return answerOf(draft, await sign(draft.bundle), ask.prior);
-    },
+    purpose: "workflow", passkeys: ask.passkeys, card,
+    answer: async (sign) => answerOf(draft, await sign(draft.bundle), ask.prior),
   });
 }
 
@@ -418,7 +394,7 @@ export async function deployWith(steps: DeploySteps, command: AdmitDeploy, handl
   steps.held(prepared.held);
 }
 
-export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind: "ready" }>, owner: SessionOwner | null, now = Date.now()): Promise<PostedVersion[]> {
+export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind: "ready" }>, now = Date.now()): Promise<PostedVersion[]> {
   const names = new Set((plan.unsigned ?? []).filter(({ needs }) => needs === "version").map(({ service }) => service));
   const groups: { services: NonNullable<PlanView["target"]>[number][]; pins: Record<string, string> }[] = [];
   for (const spec of (plan.target ?? []).filter(({ name }) => names.has(name))) {
@@ -439,7 +415,7 @@ export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind
       seed: [...crypto.getRandomValues(new Uint8Array(16))], against: tap.against, commits: [],
     };
     const draft = versionSteps(asked);
-    if (draft !== null) versions.push(...(await signVersions({ draft, asked, passkeys: tap.passkeys, prior: null }, owner)).answer.versions);
+    if (draft !== null) versions.push(...(await signVersions({ draft, asked, passkeys: tap.passkeys, prior: null })).versions);
   }
   return versions;
 }

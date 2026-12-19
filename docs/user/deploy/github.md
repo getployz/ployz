@@ -139,13 +139,11 @@ Agents do the same with the `deploy` tool's `latest` option.
 Your servers deploy a push only under an automatic deploy rule you approve from an
 [approved device](../servers/devices-and-keys.md#what-needs-an-approved-device), or with a
 [passkey](../servers/devices-and-keys.md#add-a-passkey) your servers trust. The rule stands for
-every future push. In the 15 minutes after you use your passkey, the dashboard signs it without
-asking again; see [This browser](../account/security.md#this-browser).
+every future push.
 
 In the dashboard, connect a service to its repository and click **Save**. Save shows the
 repository and branch, the builder, the servers and each service's settings, and **Save**
-asks for your passkey once, for the rule and what you save, unless you used it in the last 15
-minutes. A later Save asks again only when it
+asks for your passkey once, for the rule and what you save. A later Save asks again only when it
 changes something the rule covers. Each branch deploys under its own rule, which covers every service that builds from that
 branch, whatever its **Auto-deploy**. One Save renews one branch's rule. If it changes services on
 another branch too, new pushes to that branch wait for your next deploy, which signs its rule

@@ -2,8 +2,7 @@ use super::*;
 use crate::{
     DeviceKey,
     authority::{
-        GrantDigest, SessionClock, SessionGrant, SessionTerms,
-        keys::{OwnPrompt, OwnSession, Signer},
+        keys::{OwnPrompt, Signer},
         scope::{CapSet, Grant, GrantKind, KeyPlaces, KeyScope, TrustedGrant},
         trusted_key::tests::{Answer, Authenticator, HONEST},
         trusted_key::{PasskeyApprover, TrustedPasskey},
@@ -15,10 +14,6 @@ const ISSUED: u64 = 10 * MINUTE;
 
 fn device() -> Signer {
     Signer::from_seed(&[7; 32])
-}
-
-fn browser() -> Signer {
-    Signer::from_seed(&[21; 32])
 }
 
 fn cluster() -> SealingPublicKey {
@@ -198,69 +193,4 @@ fn a_ci_key_never_signs_in() {
         verify(&signed, &facts(&trusted, &grafana)),
         Err(AuthorityRefusal::OutOfScope { .. } | AuthorityRefusal::Unscoped { .. })
     ));
-}
-
-fn grant(passkey: &Authenticator) -> Signed<SessionGrant> {
-    let signed = Signed::unsigned(&SessionGrant::drafted(&SessionTerms {
-        cluster: cluster(),
-        key: browser().public(),
-        issued_at: at(ISSUED),
-    }))
-    .unwrap();
-    let assertion = passkey.answer(&Answer {
-        challenge: &signed.challenge(),
-        ..HONEST
-    });
-    signed.answered(assertion)
-}
-
-#[test]
-fn a_live_session_signs_in_as_its_passkey_and_an_ended_one_does_not() {
-    let passkey = Authenticator::es256(4);
-    let session = grant(&passkey);
-    let digest = GrantDigest::of(&session);
-    let signed = Signed::in_session(
-        &approval(
-            "grafana.acme.com",
-            SignerKey::Session(OwnSession::Session),
-            ISSUED + MINUTE,
-        ),
-        &browser(),
-        session,
-    )
-    .unwrap();
-    let grafana = host("grafana.acme.com");
-    let now = ISSUED + 2 * MINUTE;
-    let clocked = |ended: Vec<GrantDigest>| {
-        trusted(&passkey).with_session_clock(SessionClock {
-            cluster: cluster(),
-            now: at(now),
-            ended,
-            receipts: None,
-        })
-    };
-    let live = clocked(Vec::new());
-    let accepted = verify(
-        &signed,
-        &LoginFacts {
-            now: at(now),
-            ..facts(&live, &grafana)
-        },
-    )
-    .unwrap();
-    let Approver::Session(held) = accepted.by else {
-        panic!("{:?}", accepted.by)
-    };
-    assert_eq!(held.passkey, passkey.passkey().code());
-    let ended = clocked(vec![digest]);
-    assert_eq!(
-        verify(
-            &signed,
-            &LoginFacts {
-                now: at(now),
-                ..facts(&ended, &grafana)
-            }
-        ),
-        Err(AuthorityRefusal::SessionEnded)
-    );
 }

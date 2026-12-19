@@ -10,7 +10,7 @@ import { deviceApprovalQueryOptions } from "#/modules/devices/device-approval.qu
 import type { DeviceMember } from "#/modules/devices/tables";
 import { keptAnswer, type Kept } from "#/modules/passkeys/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { approve } from "#/modules/passkeys/browser-session";
+import { approve } from "#/modules/passkeys/passkey-approval";
 import { PasskeyDeclined, passkeyDeclined, problemOf } from "#/modules/passkeys/passkey-statement";
 import { passkeysQueryOptions, trustedEverywhere } from "#/modules/passkeys/passkeys.queries";
 
@@ -31,11 +31,10 @@ const draftOf = (key: string, terms: Terms, now: number) => passkeyDeviceStep({
  */
 async function approveDevice(key: string, terms: Terms): Promise<Signed> {
   const draft = draftOf(key, terms, Date.now());
-  const { answer } = await approve({
-    owner: null, cluster: terms.cluster, purpose: "workflow", signers: "passkey",
-    answer: async (_, sign) => ({ body: draft.step, signatures: [], proposal: await sign(draft.bundle) }),
+  return approve({
+    purpose: "workflow",
+    answer: async (sign) => ({ body: draft.step, signatures: [], proposal: await sign(draft.bundle) }),
   });
-  return answer;
 }
 
 /** The computer that signed in, approved on the Organization's Servers with this person's passkey. */

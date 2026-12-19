@@ -207,9 +207,7 @@ impl LocalMachine {
             .held_sealing(record.phase())
             .and_then(ployz_core::Sealing::held_key)
             .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let clock = self
-            .rule_clock(&grant.rule, Some(&grant.authority), now)
-            .await?;
+        let clock = self.clock_at(move || now).await?;
         let trusted = clock.trusted;
         // One budget across the rule, the approval and GitHub's token, each charged before
         // any is checked, as a creation spends.
@@ -335,7 +333,7 @@ impl LocalMachine {
         // The keys as they stand now, after GitHub answered: a removal acknowledged
         // during that wait retires the pick.
         if let Some((by, _)) = &picked {
-            self.rule_clock(&grant.rule, Some(&grant.authority), now)
+            self.clock_at(move || now)
                 .await?
                 .trusted
                 .covers(by, ployz_core::authority::Ask::Selected)

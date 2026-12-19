@@ -11,9 +11,9 @@ const sources = readdirSync(SRC, { recursive: true, withFileTypes: true })
 
 const matching = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ file }) => file).sort();
 
-it("signs what a person approves only through the session's `approve`, the passkey's own copy of the Sealing Key aside", () => {
+it("signs what a person approves only through `approve`, the passkey's own copy of the Sealing Key aside", () => {
   expect(matching(/\bpasskeyAnswer\(/)).toEqual([
-    "modules/passkeys/browser-session.ts",
+    "modules/passkeys/passkey-approval.ts",
     "modules/passkeys/passkey-statement.ts",
     "modules/sealing/use-passkey-copy.ts",
   ]);

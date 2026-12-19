@@ -8,15 +8,13 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Spinner } from "#/components/ui/spinner";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import type { Approval } from "#/modules/passkeys/browser-session";
 import { askPasskey, problemOf } from "#/modules/passkeys/passkey-statement";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
-import type { OperationId, Signed } from "@ployz/sdk";
+import type { OperationId, PasskeyAssertion, Signed } from "@ployz/sdk";
 import { asksPasskey, isCall, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { restoreSignedWithProposal } from "#/modules/volumes/restore";
-import { decideApproved, proposalStatement, signProposal, type StatementAnswer, statementOperation } from "#/modules/proposals/proposal-statement";
+import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
 import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals, stageRollback, unstageRollback } from "#/modules/proposals/proposals.queries";
 
@@ -101,8 +99,8 @@ function DecidedProposal({ proposal }: { proposal: ProposalView }) {
 type Approve = Extract<Parameters<typeof decideProposal>[2], { approve: unknown }>["approve"];
 
 type Carried =
-  | { readonly as: "statement"; readonly approval: Approval<StatementAnswer> }
-  | { readonly as: "copy" | "removal"; readonly approval: Approval<Signed> };
+  | { readonly as: "statement"; readonly approval: PasskeyAssertion }
+  | { readonly as: "copy" | "removal"; readonly approval: Signed };
 
 function PendingProposal({ organizationSlug, proposal, listed }: { organizationSlug: string; proposal: ProposalView; listed: boolean }) {
   const queryClient = useQueryClient();
@@ -111,7 +109,6 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
   const [clicked, setClicked] = useState<"approve" | "deny" | null>(null);
   const [refused, setRefused] = useState<Problem | null>(null);
   const [approvals] = useState(() => keptAnswer<Carried>());
-  const owner = useSessionOwner(organizationSlug);
   const [unanswered, setUnanswered] = useState(false);
   const call = onlyCall(proposal);
   const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
@@ -149,12 +146,12 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
         if (restore !== null) {
           // SAFETY: an OperationId is 32 lowercase hex digits, which a statement's operation is.
           const operation = await statementOperation(statement) as OperationId;
-          return { as: "copy", approval: await restoreSignedWithProposal(queryClient, organizationSlug, owner, restore.terms, operation) };
+          return { as: "copy", approval: await restoreSignedWithProposal(queryClient, organizationSlug, restore.terms, operation) };
         }
         const removal = removes === null ? null
-          : await signRemovalInOrganization(queryClient, organizationSlug, removes, owner, await statementOperation(statement));
+          : await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(statement));
         return removal === null
-          ? { as: "statement", approval: await signProposal(queryClient, organizationSlug, owner, proposal) }
+          ? { as: "statement", approval: await signProposal(proposal) }
           : { as: "removal", approval: removal };
       });
     });
@@ -165,9 +162,7 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
     }
     const decide = (approve: Approve) => decideProposal(organizationSlug, proposal.id, { approve });
     const carried = signed.value;
-    const answer = await (carried.as === "statement"
-      ? decideApproved(carried.approval, decide)
-      : decideApproved(carried.approval, (bundle) => decide(carried.as === "copy" ? { copy: bundle } : { removal: bundle })))
+    const answer = await decide(carried.as === "statement" ? { passkey: carried.approval } : carried.as === "copy" ? { copy: carried.approval } : { removal: carried.approval })
       .catch((error) => ({ ok: false as const, ...problemOf(error, () => "Couldn't approve this. Try again.") }));
     const lost = !answer.ok && "unanswered" in answer && answer.unanswered === true;
     if (!answer.ok && !lost) approvals.drop();

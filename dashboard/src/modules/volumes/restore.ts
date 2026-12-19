@@ -1,7 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ConfigCommand, CopyTerms, EnvironmentRef, MachineId, OperationId, RestoreStaged, Signed, VolumeBirth } from "@ployz/sdk";
 import { mountSetting, volumeNodePath } from "#/modules/config-store/setting-paths";
-import type { Approval, SessionOwner } from "#/modules/passkeys/browser-session";
 import { type Approved, approvalTerms, approveStep, checkRestoreBirth, timedAt } from "#/modules/volumes/approval";
 
 export type RestoreTerms = {
@@ -30,10 +29,10 @@ async function copyTerms(queryClient: QueryClient, organizationSlug: string, ter
   return copy;
 }
 
-export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms): Promise<Approved<Signed>> {
+export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms): Promise<Approved<Signed>> {
   const copy = await copyTerms(queryClient, organizationSlug, terms);
   const { copyStep } = await import("@ployz/sdk/authority");
-  return { approval: await approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer)), expiresAt: copy.expires_at };
+  return { approval: await approveStep((at) => copyStep(timedAt(copy, at))), expiresAt: copy.expires_at };
 }
 
 export function restoreBackupCommand(
@@ -82,15 +81,15 @@ export async function approvedBackupRestore(
     origin: backup.origin,
   };
   const { copyStep } = await import("@ployz/sdk/authority");
-  return { approval: await approveStep(null, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer), "passkey"), expiresAt: copy.expires_at };
+  return { approval: await approveStep((at) => copyStep(timedAt(copy, at))), expiresAt: copy.expires_at };
 }
 
 export async function restoreSignedWithProposal(
-  queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms, operation: OperationId,
-): Promise<Approval<Signed>> {
+  queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms, operation: OperationId,
+): Promise<Signed> {
   const copy = { ...await copyTerms(queryClient, organizationSlug, terms), operation };
   const { copyStep } = await import("@ployz/sdk/authority");
-  return approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer));
+  return approveStep((at) => copyStep(timedAt(copy, at)));
 }
 
 export function undoRestoreCommand(environment: EnvironmentRef, staged: RestoreStaged, source: string): ConfigCommand {

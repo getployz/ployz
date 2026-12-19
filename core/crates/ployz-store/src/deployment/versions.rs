@@ -303,61 +303,6 @@ fn insert(
     Ok(())
 }
 
-/// Keep the admission receipt each of `admitted` carries beside the statement Deployment
-/// `id` already holds for its Service at the digest it runs: a copy of that statement with
-/// only its `admission` added. A statement `id` doesn't run, one held copy already carries
-/// a receipt for, or a version no session signed is skipped. The Store checks no receipt:
-/// every Server does.
-///
-/// # Errors
-/// Returns `conflict` when another runner holds the Deployment, or a storage error.
-pub(crate) fn keep_admitted(
-    tx: &mut dyn Tx,
-    id: &DeploymentId,
-    runner: &crate::RunnerId,
-    admitted: &[Signed<ServiceVersion>],
-) -> Result<(), RpcError> {
-    let stored = super::load(tx, id)?;
-    if stored.summary.runner.as_ref() != Some(runner) {
-        return Err(error::conflict(
-            "Another runner holds this Deployment",
-            json!({ "deployment": id }),
-        ));
-    }
-    let organization = organization(tx, id)?;
-    let record = record_of(tx, id)?;
-    let bare = |statement: &Signed<ServiceVersion>| {
-        let mut statement = statement.clone();
-        (statement.witness, statement.admission) = (None, None);
-        statement
-    };
-    for statement in admitted {
-        let (Some(admission), Some(_), Ok(body)) = (
-            statement.admission.clone(),
-            ployz_core::authority::SessionAdmission::of(statement),
-            statement.open(),
-        ) else {
-            continue;
-        };
-        let runs = record
-            .services
-            .get(&body.service)
-            .is_some_and(|ran| ran.digest == body.digest);
-        if body.namespace != *stored.namespace() || !runs {
-            continue;
-        }
-        let service = (&body.namespace, &body.service);
-        let held = kept(tx, organization.as_str(), service, body.digest)?
-            .into_iter()
-            .find(|held| bare(held) == bare(statement));
-        if let Some(mut held) = held.filter(|held| held.admission.is_none()) {
-            held.admission = Some(admission);
-            insert(tx, organization.as_str(), (&held, &body))?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn freeze(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -487,28 +432,6 @@ fn push_new(presented: &mut Vec<Signed<ServiceVersion>>, statement: Signed<Servi
     }
 }
 
-/// `statements` with each signed statement once, carrying every receipt any of its kept
-/// copies carries. A Server's receipt rides beside the signature, so a copy kept before
-/// it came back must never stand in for one kept after.
-fn merged(statements: Vec<Signed<ServiceVersion>>) -> Vec<Signed<ServiceVersion>> {
-    let bare = |statement: &Signed<ServiceVersion>| {
-        let mut statement = statement.clone();
-        (statement.witness, statement.admission) = (None, None);
-        statement
-    };
-    let mut kept: Vec<Signed<ServiceVersion>> = Vec::with_capacity(statements.len());
-    for statement in statements {
-        match kept.iter_mut().find(|held| bare(held) == bare(&statement)) {
-            Some(held) => {
-                held.witness = held.witness.take().or(statement.witness);
-                held.admission = held.admission.take().or(statement.admission);
-            }
-            None => kept.push(statement),
-        }
-    }
-    kept
-}
-
 /// Every signed version kept for `service` in `namespace` at `digest`, newest first, at
 /// most as many as one request carries.
 fn kept(
@@ -560,8 +483,7 @@ fn newest(
     )?
     .iter()
     .map(|row| row.json(0, "Signed version"))
-    .collect::<Result<_, _>>()
-    .map(merged)
+    .collect()
 }
 
 /// The last version a person approved of each of `services`, for a key that signs

@@ -7,8 +7,7 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as members from "#/modules/organization/members.queries";
-import * as browserSession from "#/modules/passkeys/browser-session";
-import { approved } from "#/modules/passkeys/browser-session.test-fixture";
+import * as passkeyApproval from "#/modules/passkeys/passkey-approval";
 import * as passkeyFunctions from "#/modules/passkeys/passkeys.functions";
 import type { TrustAsksView } from "#/modules/passkeys/passkeys.queries";
 import { TrustAsksSection } from "./trust-asks-section";
@@ -49,7 +48,7 @@ async function renderSection(asks: TrustAsksView = linusAsks()) {
 
 async function renderRefusingServer() {
   const step: Signed = { body: "{}", signatures: [] };
-  const signs = vi.spyOn(browserSession, "approve").mockImplementation(async () => approved(step));
+  const signs = vi.spyOn(passkeyApproval, "approve").mockImplementation(async () => step);
   vi.spyOn(passkeyFunctions, "trustMemberPasskeyServerFn")
     .mockResolvedValue({ trusted: [], refused: [{ server: "machine-1", reason: REFUSED }], done: false, waiting: [] });
   await renderSection();
@@ -68,7 +67,7 @@ it("disables Trust and says why when no server trusts any of the viewer's passke
 it("limits WebAuthn signing to the viewer's trusted passkeys when trusting an ask", async () => {
   const approvers = [{ credentialId: "b3duZXI", code: "aaaaaaaaaa" }];
   const step: Signed = { body: "{}", signatures: [] };
-  const signs = vi.spyOn(browserSession, "approve").mockImplementation(async () => approved(step));
+  const signs = vi.spyOn(passkeyApproval, "approve").mockImplementation(async () => step);
   vi.spyOn(passkeyFunctions, "trustMemberPasskeyServerFn")
     .mockResolvedValue({ trusted: ["machine-1"], refused: [], done: true, waiting: [] });
   await renderSection(linusAsks(approvers));

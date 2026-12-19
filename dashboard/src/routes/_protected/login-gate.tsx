@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Schema } from "effect";
@@ -10,7 +10,7 @@ import { Button } from "#/components/ui/button";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "#/components/ui/item";
 import { Spinner } from "#/components/ui/spinner";
-import { approveLogin, callbackTarget, loginSession, postLogin } from "#/modules/login-gate/login-approval";
+import { approveLogin, callbackTarget, postLogin } from "#/modules/login-gate/login-approval";
 import { loginDomainQueryOptions } from "#/modules/login-gate/login-gate.queries";
 import type { LoginDomain } from "#/modules/login-gate/login-gate.server";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
@@ -59,32 +59,24 @@ function NoAccess() {
   );
 }
 
-type Stage = { kind: "checking" } | { kind: "ready" } | { kind: "signing" } | { kind: "failed"; message: string };
+type Stage = { kind: "ready" } | { kind: "signing" } | { kind: "failed"; message: string };
 
 function SignIn({ hostname, to, domain }: { hostname: string; to: string; domain: LoginDomain & { cluster: string } }) {
   const session = useAuth();
-  const [stage, setStage] = useState<Stage>({ kind: "checking" });
-  const started = useRef(false);
+  const [stage, setStage] = useState<Stage>({ kind: "ready" });
   const user = session?.user;
-  const place = user === undefined ? null : { user: user.id, organization: domain.organization.slug, cluster: domain.cluster };
 
   const sign = async () => {
-    if (place === null) return;
+    if (user === undefined) return;
     setStage({ kind: "signing" });
     try {
-      await (await approveLogin(place, hostname)).send(async (approval) => postLogin(hostname, approval, to));
+      postLogin(hostname, await approveLogin(domain.cluster, hostname), to);
     } catch (error) {
       setStage({ kind: "failed", message: passkeyDeclined(error).message });
     }
   };
 
-  useEffect(() => {
-    if (started.current || place === null) return;
-    started.current = true;
-    void loginSession(place).then((held) => held === null ? setStage({ kind: "ready" }) : sign());
-  });
-
-  const busy = stage.kind === "checking" || stage.kind === "signing";
+  const busy = stage.kind === "signing";
   return (
     <div className="flex flex-col gap-6">
       <PloyzMark className="size-11" decorative />

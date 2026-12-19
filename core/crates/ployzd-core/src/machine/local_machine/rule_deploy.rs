@@ -38,8 +38,8 @@ use ployz_core::{
 };
 
 use super::{
-    Admit, AdmittedBy, Error, KeptSelected, LocalMachine, rule_grant::Github,
-    session_end::ApprovalClock,
+    Admit, AdmittedBy, Error, KeptSelected, LocalMachine, approval_clock::ApprovalClock,
+    rule_grant::Github,
 };
 use crate::sealing_key::SealingKey;
 
@@ -272,13 +272,7 @@ impl LocalMachine {
         budget: &mut Budget,
         admit: Admit,
     ) -> Result<RuleAdmitted, Error> {
-        let clock = self
-            .rule_clock(
-                &proof.rule,
-                proof.claim.as_ref().map(|claim| &claim.authority),
-                now,
-            )
-            .await?;
+        let clock = self.clock_at(move || now).await?;
         self.rule_deploy_admitted(
             want,
             proof,
@@ -288,19 +282,6 @@ impl LocalMachine {
             admit,
         )
         .await
-    }
-
-    pub(super) async fn rule_clock(
-        &self,
-        rule: &Signed<AutoDeployRule>,
-        authority: Option<&CommitAuthority>,
-        now: Timestamp,
-    ) -> Result<ApprovalClock, Error> {
-        let carries_session = rule.carries_session()
-            || authority
-                .and_then(CommitAuthority::session_witness)
-                .is_some();
-        self.clock_for(carries_session, move || now).await
     }
 
     async fn rule_deploy_admitted(
@@ -596,7 +577,7 @@ impl LocalMachine {
             .held_sealing(record.phase())
             .and_then(Sealing::held_key)
             .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let clock = self.rule_clock(signed, Some(authority), now).await?;
+        let clock = self.clock_at(move || now).await?;
         let trusted = clock.trusted;
         let mut budget = Budget::default();
         let charged = budget
@@ -763,11 +744,7 @@ fn refusal_text(refusal: &AuthorityRefusal) -> String {
         | AuthorityRefusal::NoClusterIdentity
         | AuthorityRefusal::Expired
         | AuthorityRefusal::ProofReplayed
-        | AuthorityRefusal::Overspent
-        | AuthorityRefusal::OutsideSession { .. }
-        | AuthorityRefusal::SessionEnded
-        | AuthorityRefusal::SessionNotStarted
-        | AuthorityRefusal::SessionNotTaken => {
+        | AuthorityRefusal::Overspent => {
             return format!("This server refused the automatic deploy rule: {refusal}.");
         }
     };

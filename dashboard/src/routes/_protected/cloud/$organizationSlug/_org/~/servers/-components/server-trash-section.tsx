@@ -15,7 +15,6 @@ import { bytesText } from "#/lib/size";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";
 import { passkeyFailure } from "#/modules/passkeys/passkey-problem";
-import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { RestoreTrashIntoDialog } from "#/modules/trash/restore-trash-dialog";
 import { approvedTrash } from "#/modules/trash/trash-approval";
 import { type EnrichedTrashEntry, restoresWithScopeDeploy, trashEntryTitle } from "#/modules/trash/trash-owner";
@@ -118,7 +117,6 @@ function TrashEntries({
       queryClient.invalidateQueries({ queryKey: organizationTrashKey(organizationSlug) }),
     ]);
   };
-  const owner = useSessionOwner(organizationSlug);
   const toggle = (id: string, on: boolean) => setPicked((current) => {
     const next = new Set(current);
     if (on) next.add(id); else next.delete(id);
@@ -221,9 +219,9 @@ function TrashEntries({
             evidence: ids,
           }),
           approve: async (named) => {
-            const approved = await approvedTrash(queryClient, organizationSlug, owner, server.id, "empty", named);
+            const approval = await approvedTrash(queryClient, organizationSlug, server.id, "empty", named);
             return async () => {
-              const emptied = await approved.send((approval) => emptyServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval } }))
+              const emptied = await emptyServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval } })
                 .catch((error) => { throw serverDistrust(error); });
               await settle();
               if (emptied.failed.length > 0) throw new Error(emptied.failed.map((failure) => `Couldn't delete ${nameOf(entries, [failure.id])}: ${failure.reason}`).join(" "));

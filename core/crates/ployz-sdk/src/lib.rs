@@ -370,22 +370,6 @@ impl Client {
         to_json(&self.inner.pending_joins().await.map_err(rpc_to_napi)?)
     }
 
-    /// A Server's receipt for each of `versions` it admitted while its session was live, in
-    /// order: null for one no session signed or none admitted. The caller attaches each to
-    /// its version's `admission`, keeping one the version already holds.
-    ///
-    /// # Errors
-    /// Returns `invalid_argument` for a malformed version, or transport errors.
-    #[napi(ts_return_type = "Promise<VersionsAdmitted>")]
-    pub async fn admitted(
-        &self,
-        #[napi(ts_arg_type = "Signed[]")] versions: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>> =
-            from_js(versions).map_err(invalid_argument)?;
-        to_json(&self.inner.admitted(&versions).await.map_err(rpc_to_napi)?)
-    }
-
     /// Hand the entry Machine `approval`, a signed approval of a join waiting there.
     ///
     /// # Errors
@@ -441,42 +425,6 @@ impl Client {
             &self
                 .inner
                 .remove_key(step, machine)
-                .await
-                .map_err(rpc_to_napi)?,
-        )
-    }
-
-    /// Hand a dashboard session's End, signed by the session's own key, to every Server;
-    /// each checks it itself. One answer per Server, refused or not.
-    ///
-    /// # Errors
-    /// Returns a generated [`RpcError`] JSON payload when `end` is not a signed End or the
-    /// session is closed.
-    #[napi(ts_return_type = "Promise<SessionEndAnswer[]>")]
-    pub async fn end_session(
-        &self,
-        #[napi(ts_arg_type = "Signed")] end: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let end = from_js(end).map_err(invalid_argument)?;
-        to_json(&self.inner.end_session(end).await.map_err(rpc_to_napi)?)
-    }
-
-    /// Hand one Server `signed`, a statement a browser's session signed that Cloud keeps, so
-    /// it stands after the session.
-    ///
-    /// # Errors
-    /// Returns a generated [`RpcError`] JSON payload when no session live on that Server
-    /// signed it.
-    #[napi(ts_return_type = "Promise<SessionWitnessed>")]
-    pub async fn witness_session(
-        &self,
-        #[napi(ts_arg_type = "SessionSigned")] signed: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let signed = from_js(signed).map_err(invalid_argument)?;
-        to_json(
-            &self
-                .inner
-                .witness_session(signed)
                 .await
                 .map_err(rpc_to_napi)?,
         )

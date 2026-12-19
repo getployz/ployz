@@ -422,7 +422,6 @@ stdout:
       "runtime": {
         "architecture": "x86_64",
         "capabilities": [
-          "ployz.authority.admitted-versions.v1",
           "ployz.authority.key-prior.v1",
           "ployz.authority.parent-versions.v1",
           "ployz.authority.scoped-keys.v1",
@@ -474,7 +473,6 @@ stdout:
           "ployz.ingress.login.v1",
           "ployz.ingress.tunnel.v1",
           "ployz.logs.tail.v1",
-          "ployz.machine.end-session.v1",
           "ployz.machine.enroll-for-recovery.v1",
           "ployz.machine.enroll.v1",
           "ployz.machine.forget-versions.v1",
