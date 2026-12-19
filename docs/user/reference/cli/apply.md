@@ -1,11 +1,11 @@
 ---
 title: ployz apply
-description: "Stage what ployz.ts changes in an Environment"
+description: "Stage what makes an Environment run what ployz.ts declares; ployz deploy ships it"
 ---
 
 ## ployz apply
 
-Stage what ployz.ts changes in an Environment
+Stage what makes an Environment run what ployz.ts declares; ployz deploy ships it
 
 ```sh
 ployz apply [OPTIONS]
@@ -13,12 +13,9 @@ ployz apply [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--file <PATH>` | ployz.ts to read [default: the nearest one]. |
-| `--plan <PATH>` | Apply the plan ployz plan --out saved, if nothing moved since. |
-| `-y, --yes` | Don't ask. A plan that removes something also needs --confirm-destructive. |
-| `--confirm-destructive` | With --yes, remove what the plan removes, and its data, without asking. |
-| `--show-values` | Show variable values and Config file contents instead of hiding them. |
 
 See [cli/ployz-ts.md](../../cli/ployz-ts.md).

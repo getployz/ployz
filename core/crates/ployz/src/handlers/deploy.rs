@@ -1,8 +1,8 @@
-//! `ployz deploy` and `ployz deployment`: ship an Environment from the Config Store,
-//! and read, redeploy, start and cancel its Deployments. Cloud's runner runs a
-//! Deployment admitted over HTTPS, and `deploy` follows it until it ends. With the
-//! hidden in-process Store this CLI is the Deployment's runner: it claims it,
-//! prepares and confirms it on the Cluster, and records what happened.
+//! `ployz deploy`: ship an Environment's staged Patch, with any inline changes and newer
+//! digests of the tags it runs, signed by this Device and rolled out under a Deploy lease
+//! on each Server it touches. `ployz deployment` is Cloud's record of Deployments.
+
+pub(super) mod run;
 
 use super::place::scoped;
 
@@ -11,149 +11,55 @@ use clap::{Arg, ArgAction, Command, ValueHint};
 use crate::cli::{base, positional, switch, value};
 
 pub(super) fn deploy_command(command: Command) -> Command {
-    following(
-        scoped(base(
-            command,
-            "Deploy everything staged and follow the Deployment",
-        ))
-        .arg(
-            positional("service", false)
-                .action(ArgAction::Append)
-                .help("Deploy only these Services [default: every Service]"),
-        )
-        .arg(switch("plan", None).visible_alias("dry-run").help(
-            "Show what would deploy, whether you may deploy it here, and whether it \
-                     turns on automatic deploys; run nothing",
-        ))
-        .arg(
-            switch("latest", None)
-                .requires("service")
-                .conflicts_with_all([
-                    "plan",
-                    "skip-deploy",
-                    "no-prune",
-                    "recreate",
-                    "prune",
-                    "image",
-                    "var",
-                    "start-command",
-                    "forget-older",
-                    "upload",
-                ])
-                .help(
-                    "Deploy these Services as last saved, at their Git branch's newest commit \
-                     or what their image tag points to now. Staged changes stay staged",
-                ),
-        )
-        .arg(
-            switch("skip-deploy", None)
-                .conflicts_with_all(["service", "plan", "upload", "events", "detach"])
-                .help("Save everything staged for the next deploy instead of deploying it"),
-        )
-        .arg(
-            switch("no-prune", None)
-                .conflicts_with_all(["service", "skip-deploy", "prune"])
-                .help(
-                    "Keep Services running in the Environment that it doesn't hold. A deploy of \
-                     every Service removes them by default",
-                ),
-        )
-        .arg(
-            switch("recreate", None)
-                .conflicts_with_all(["plan", "skip-deploy", "upload"])
-                .help(
-                    "Replace every running container of the Services this deploy ships, even \
-                     one whose settings are unchanged, so each Server admits and addresses it \
-                     again",
-                ),
-        )
-        // Hidden: kept so older scripts still run; a deploy of every Service prunes
-        // without them.
-        .arg(
-            switch("prune", None)
-                .conflicts_with_all(["service", "plan", "skip-deploy"])
-                .hide(true),
-        )
-        .arg(crate::cli::yes(
-            "Sign every change without asking, and delete the data of any Volume this \
-             deploy deletes. Prints what it signs",
-        ))
-        .arg(
-            crate::cli::repeated("image")
-                .value_name("SERVICE=IMAGE")
-                .conflicts_with_all(["plan", "skip-deploy", "upload"])
-                .help(
-                    "Run SERVICE from IMAGE and save it to its settings. A CI key signs this, \
-                     --var and --start-command",
-                ),
-        )
-        .arg(
-            crate::cli::repeated("var")
-                .value_name("SERVICE.NAME=VALUE")
-                .conflicts_with_all(["plan", "skip-deploy", "upload"])
-                .help("Set a variable of SERVICE and save it to its settings"),
-        )
-        .arg(
-            crate::cli::repeated("start-command")
-                .value_name("SERVICE=COMMAND")
-                .conflicts_with_all(["plan", "skip-deploy", "upload"])
-                .help("Set SERVICE's start command and save it to its settings"),
-        )
-        .arg(
-            switch("forget-older", None)
-                .conflicts_with_all(["plan", "skip-deploy", "upload"])
-                .help(
-                    "Have every server refuse a new container of an older version of what \
-                     this deploy signs when it opens a secret, mounts a volume, pulls its image \
-                     with a login or reaches its server. Running containers keep running. \
-                     Automatic deploy rules for these services stop, and Ployz Cloud can't \
-                     move or drain the containers a rule built, until you approve the rule \
-                     again",
-                ),
-        )
-        .arg(
-            value("at", None)
-                .value_name("VERSION")
-                .requires("service")
-                .conflicts_with_all([
-                    "plan",
-                    "skip-deploy",
-                    "no-prune",
-                    "recreate",
-                    "prune",
-                    "image",
-                    "var",
-                    "start-command",
-                    "forget-older",
-                    "upload",
-                ])
-                .help(
-                    "Deploy the Service at this commit, by its SHA or first digits, or at \
-                     this digest of its image, like sha256:…. Staged changes stay staged",
-                ),
-        )
-        .arg(
-            switch("show-signed", None)
-                .conflicts_with_all(["plan", "skip-deploy", "upload"])
-                .help("Print every detail and the exact text your key signs"),
-        )
-        .arg(crate::cli::reviewed_version().hide(true))
-        .arg(crate::cli::approve())
-        .arg(crate::cli::no_wait())
-        .arg(
-            value("message", None)
-                .value_name("TEXT")
-                .help("Say what this Deploy ships; shown on the Deployment"),
-        ),
+    scoped(base(
+        command,
+        "Deploy what is staged, with newer images for tags",
+    ))
+    .arg(
+        positional("service", false)
+            .action(ArgAction::Append)
+            .help("Deploy only these Services, by name or Service ID [default: every Service]"),
     )
     .arg(
-        value("upload", None)
-            .value_name("DIR")
-            .value_hint(ValueHint::DirPath)
-            .hide(true)
-            .help("Build Services without a source of their own from DIR"),
+        switch("plan", None)
+            .visible_alias("dry-run")
+            .help("Show what would deploy, step by step; change nothing"),
     )
+    .arg(crate::cli::yes(
+        "Remove the Services this deploy removes without asking",
+    ))
+    .arg(
+        crate::cli::repeated("image")
+            .value_name("SERVICE=IMAGE")
+            .help("Run SERVICE from IMAGE, in this deploy alone; nothing stays staged"),
+    )
+    .arg(
+        crate::cli::repeated("var")
+            .value_name("SERVICE.NAME=VALUE")
+            .help("Set a variable of SERVICE, in this deploy alone"),
+    )
+    .arg(
+        crate::cli::repeated("start-command")
+            .value_name("SERVICE=COMMAND")
+            .help("Set SERVICE's start command, in this deploy alone"),
+    )
+    .args(UNBUILT.map(|(id, value)| match value {
+        Some(value) => super::unavailable::unbuilt_value(id, value),
+        None => super::unavailable::unbuilt_switch(id),
+    }))
 }
+
+/// Flags of the Config Store's `deploy` this one doesn't run yet.
+pub(super) const UNBUILT: [(&str, Option<&str>); 8] = [
+    ("skip-deploy", None),
+    ("no-prune", None),
+    ("recreate", None),
+    ("latest", None),
+    ("forget-older", None),
+    ("no-wait", None),
+    ("at", Some("VERSION")),
+    ("approve", Some("HOW")),
+];
 
 /// `--events` and `--detach`, for every command that queues a Deployment and follows it.
 pub(super) fn following(command: Command) -> Command {

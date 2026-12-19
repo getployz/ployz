@@ -25,8 +25,8 @@ ployz template install [OPTIONS] [template]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<template>` | Template ID, such as n8n or postgres. |
 | `--file <PATH>` | Install a TemplateSpec JSON file from PATH, or - for stdin. |
 | `--variant <VARIANT>` | Which variant of the template, such as queue for n8n; the default when omitted. |

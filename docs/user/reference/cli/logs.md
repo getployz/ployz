@@ -20,8 +20,8 @@ ployz logs [OPTIONS] [SERVICE[:CONTAINER]]...
 | `-n, --tail <tail>` | Lines from the end of the log; all for everything. Default `100`. |
 | `--until <until>` | Lines before this time: 10m, 2h, 7d, 2026-01-31, 2026-01-31T10:30:00, an RFC 3339 timestamp or Unix seconds. |
 | `--utc` | Show times in UTC. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<SERVICE[:CONTAINER]>` | A Service, or one of its Containers by name or ID prefix. |
 | `--deployment <ID>` | Only the containers this Deployment created, in its Environment, running or not. |
 | `--history` | Read the lines Ployz Cloud stored, up to 30 days, instead of asking the Servers. |

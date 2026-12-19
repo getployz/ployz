@@ -17,7 +17,42 @@ pub(super) fn new_command(command: Command) -> Command {
 }
 
 pub(super) fn ls_command(command: Command) -> Command {
-    command.about("List the Organization's Projects")
+    base(
+        command,
+        "List the Projects the Servers run or this computer stages",
+    )
+}
+
+/// Every Project, with its Environments.
+pub(super) fn ls(
+    root: &clap::ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, super::Error> {
+    super::runtime()?.block_on(async {
+        let (listed, gaps) = super::authoring::environments(root).await?;
+        let mut projects = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for listed in &listed {
+            if let ployz_core::Place::Environment {
+                project,
+                environment,
+                ..
+            } = &listed.place
+            {
+                (projects.entry(project.to_string()).or_default()).push(environment.to_string());
+            }
+        }
+        let mut table = crate::ui::Table::new(
+            ["PROJECT", "ENVIRONMENTS"],
+            "No Project runs or is staged yet.",
+        );
+        for (project, environments) in &projects {
+            table.row([project.clone(), environments.join(", ")]);
+        }
+        let answer: Vec<_> = (projects.iter())
+            .map(|(name, environments)| serde_json::json!({ "name": name, "environments": environments }))
+            .collect();
+        Ok(out.fanout("projects", &answer, &gaps, || crate::ui::rows(&table))?)
+    })
 }
 
 pub(super) fn rename_command(command: Command) -> Command {

@@ -954,6 +954,58 @@ fn provision_and_publish_rows() -> Vec<Row> {
     ]
 }
 
+fn staging_and_patch_rows() -> Vec<Row> {
+    use crate::patch::PatchDeployError;
+    use crate::staging::StagingError;
+    let namespace = |name: &str| ployz_core::Namespace::parse(name).unwrap();
+    vec![
+        row(
+            "staging/io",
+            StagingError::Io {
+                path: "p.json".into(),
+                source: io::Error::other("x"),
+            },
+        ),
+        row(
+            "staging/unreadable",
+            StagingError::Unreadable {
+                path: "p.json".into(),
+                source: ployz_core::patch::PatchError::Fragment,
+            },
+        ),
+        row(
+            "staging/foreign",
+            StagingError::Foreign {
+                path: "p.json".into(),
+                namespace: namespace("shop--production"),
+                found: namespace("shop--staging"),
+            },
+        ),
+        row(
+            "patch/conflicts",
+            PatchDeployError::Conflicts(vec![ployz_core::patch::Conflict {
+                service: ServiceName::parse("web").unwrap(),
+                service_id: None,
+                kind: ployz_core::patch::ConflictKind::Gone,
+            }]),
+        ),
+        row(
+            "patch/births",
+            PatchDeployError::Births {
+                volumes: vec![
+                    ployz_core::DockerVolumeName::parse("shop--production_data").unwrap(),
+                ],
+            },
+        ),
+        row("patch/no-cluster", PatchDeployError::NoCluster),
+        row("patch/unsettled", PatchDeployError::Unsettled),
+        row(
+            "patch/read",
+            PatchDeployError::Read(rpc(RpcErrorCode::Unavailable)),
+        ),
+    ]
+}
+
 fn table() -> String {
     connect_rows()
         .into_iter()
@@ -961,6 +1013,7 @@ fn table() -> String {
         .chain(operator_rows())
         .chain(login_rows())
         .chain(provision_and_publish_rows())
+        .chain(staging_and_patch_rows())
         .map(|(label, error)| {
             let (code, details) = classify(error.as_ref());
             format!("{label} | {} | {details}\n", code.as_str())

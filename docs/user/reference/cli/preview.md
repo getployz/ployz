@@ -23,7 +23,7 @@ ployz preview close [OPTIONS] <number>
 | --- | --- |
 | `<number>` | The pull request's number. |
 | `--repo <REPOSITORY>` | The repository, like acme/web [default: the Project's only one]. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `-y, --yes` | Delete the preview's data without asking. |
 
 Needs `changes:deploy`. See [environments/preview-environments.md](../../environments/preview-environments.md).
@@ -40,7 +40,7 @@ ployz preview deploy [OPTIONS] <number>
 | --- | --- |
 | `<number>` | The pull request's number. |
 | `--repo <REPOSITORY>` | The repository, like acme/web [default: the Project's only one]. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 
 Needs `changes:deploy`. See [environments/preview-environments.md](../../environments/preview-environments.md).
 
@@ -55,7 +55,7 @@ ployz preview ls [OPTIONS]
 | Argument | What it does |
 | --- | --- |
 | `--repo <REPOSITORY>` | The repository, like acme/web [default: the Project's only one]. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 
 See [environments/preview-environments.md](../../environments/preview-environments.md).
 
@@ -70,7 +70,7 @@ ployz preview off [OPTIONS]
 | Argument | What it does |
 | --- | --- |
 | `--repo <REPOSITORY>` | The repository, like acme/web [default: the Project's only one]. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `-y, --yes` | Turn previews off without asking. |
 
 Needs `project:edit`. See [environments/preview-environments.md](../../environments/preview-environments.md).
@@ -86,7 +86,7 @@ ployz preview on [OPTIONS]
 | Argument | What it does |
 | --- | --- |
 | `--repo <REPOSITORY>` | The repository, like acme/web [default: the Project's only one]. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--from <ENV>` | The Environment previews copy [default: the one they copy now]. |
 | `--servers <SERVER>` | The Servers previews may run on, by name [default: those they run on now, else every Server that can hold one]. |
 | `--limit <N>` | How many previews may be live at once, from 2 to 12. |

@@ -14,8 +14,8 @@ ployz metrics [OPTIONS] <service|--server <NAME>>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service names. |
 | `--server <NAME>` | A Server's totals and each Service on it. |
 | `--since <since>` | Range start, for history in Ployz Cloud: 10m, 2h, 7d, 2026-01-31, 2026-01-31T10:30:00, an RFC 3339 timestamp or Unix seconds. Default `1h`. |

@@ -584,7 +584,7 @@ mod tests {
             (
                 &[
                     "volume",
-                    "add",
+                    "set",
                     "data",
                     "--shared-writes",
                     "--color",
@@ -595,7 +595,7 @@ mod tests {
             (
                 &[
                     "volume",
-                    "add",
+                    "set",
                     "data",
                     "--color",
                     "always",

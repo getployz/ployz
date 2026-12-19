@@ -84,6 +84,8 @@ reported_errors! {
         crate::cluster::RoleWaitError,
         UnconfirmedDataLoss,
         InputError,
+        crate::staging::StagingError,
+        crate::patch::PatchDeployError,
     ],
     by_hand: [ConnectError, OperatorError, LoginError, PublishError, ProvisionError, Message],
 }

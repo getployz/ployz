@@ -13,11 +13,15 @@ ployz project [OPTIONS] [COMMAND]
 
 ## ployz project ls
 
-List the Organization's Projects
+List the Projects the Servers run or this computer stages
 
 ```sh
 ployz project ls [OPTIONS]
 ```
+
+| Argument | What it does |
+| --- | --- |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 
 See [cli/overview.md](../../cli/overview.md).
 

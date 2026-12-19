@@ -417,12 +417,12 @@ async fn login(matches: &ArgMatches) -> Result<Login, Error> {
 /// no credential is read. Otherwise a credential Cloud accepts dials through its Server
 /// Access, and signed out the command dials directly. A login that is broken stops every
 /// route, since no route can tell whether it was meant to be used.
-enum Access {
+pub(super) enum Access {
     Cloud(Credential),
     Direct { signed_out: bool },
 }
 
-async fn access(matches: &ArgMatches, context: Option<&str>) -> Result<Access, Error> {
+pub(super) async fn access(matches: &ArgMatches, context: Option<&str>) -> Result<Access, Error> {
     if crate::cli::connection(matches).is_some() || context.is_some() {
         return Ok(Access::Direct { signed_out: false });
     }

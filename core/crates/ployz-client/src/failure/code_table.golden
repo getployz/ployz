@@ -206,3 +206,11 @@ publish/runtime | internal | null
 publish/gone | not_found | null
 publish/other-cloud | conflict | null
 publish/slow | unavailable | null
+staging/io | unavailable | {"path":"p.json"}
+staging/unreadable | conflict | {"path":"p.json"}
+staging/foreign | conflict | {"path":"p.json"}
+patch/conflicts | conflict | {"conflicts":[{"kind":{"conflict":"gone"},"service":"web","service_id":null}]}
+patch/births | conflict | {"volumes":["shop--production_data"]}
+patch/no-cluster | conflict | null
+patch/unsettled | unavailable | null
+patch/read | unavailable | null

@@ -126,6 +126,18 @@ impl Fleet for Fake {
         Ok(format!("{image}@sha256:{}", "2".repeat(64)))
     }
 
+    fn every(&self) -> BTreeSet<MachineId> {
+        BTreeSet::new()
+    }
+
+    async fn copies(
+        &self,
+        _machine: MachineId,
+        _lease: ployz_core::DeployLease,
+    ) -> Result<ployz_core::VolumeInventory, RpcError> {
+        Ok(ployz_core::VolumeInventory::default())
+    }
+
     async fn plan(
         &mut self,
         _intent: &DeployIntent,
@@ -184,7 +196,15 @@ fn bump() -> Patch {
 
 async fn deploy(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
     let signer = Signer::from_seed(&[7; 32]);
-    run(fake, &bump(), &signer, &CancellationToken::new(), None).await
+    run(
+        fake,
+        &bump(),
+        &signer,
+        &CancellationToken::new(),
+        None,
+        &super::FirstCopies::new(),
+    )
+    .await
 }
 
 #[tokio::test]

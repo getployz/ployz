@@ -34,7 +34,7 @@ ployz key add [OPTIONS] <line|--ci|--visitor <KEY>|--browser <KEY>>
 | `--service <SERVICE>` | Only this service, in the one --env. |
 | `--volume <SERVICE/VOLUME>` | A volume the key's deploys may mount, in each --env; repeat for more. |
 | `--name <NAME>` | What to call the key, such as the pipeline that holds it. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `<line>` | The key from your install command (pk1_…), to trust on this Server. |
 | `--ci` | A key for a CI pipeline. |
 | `--visitor <KEY>` | Let this key read your servers for 29 days, as Ployz Cloud's Remote MCP does. It changes nothing. |
@@ -127,7 +127,7 @@ ployz key scope [OPTIONS] <code>
 | `--service <SERVICE>` | Only this service, in the one --env. |
 | `--volume <SERVICE/VOLUME>` | A volume the key's deploys may mount, in each --env; repeat for more. |
 | `--name <NAME>` | What to call the key, such as the pipeline that holds it. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `<code>` | The key's code from ployz key ls. |
 | `--add-volume <SERVICE/VOLUME>` | Add a volume the key's deploys may mount, keeping everything else it holds. |
 | `-y, --yes` | Fail instead of asking when the change widens the key or drops a volume or its name. |

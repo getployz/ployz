@@ -1,0 +1,425 @@
+//! What every command that stages or deploys an Environment's changes starts from: the
+//! Servers' specs, the Patch staged for the Environment, and the Namespace that
+//! `--project` and `--env` name.
+
+use clap::ArgMatches;
+use ployz_client::patch::Observed;
+use ployz_client::staging::{Inbox, PatchFiles, Staging};
+use ployz_core::patch::{Base, Edit, Patch, ServiceChange};
+use ployz_core::{
+    EnvValue, Hint, Namespace, RequestedServiceSpec, SealedIdentity, SealingPublicKey, ServiceId,
+    ServiceName,
+};
+
+use super::setting::{Setting, To};
+use super::{Error, config_path, leaf_matches, place, route};
+use crate::connect::Client;
+use crate::ui::Gaps;
+
+/// One Environment, as a command edits or deploys it.
+pub(super) struct Authoring {
+    pub(super) client: Client,
+    pub(super) config: std::path::PathBuf,
+    pub(super) live: Observed,
+    pub(super) namespace: Namespace,
+    pub(super) staging: Staging,
+    /// Whether nothing runs or is staged in the Environment yet.
+    pub(super) new: bool,
+    /// The key a secret seals to, once [`Self::trust_sealing`] checked it.
+    sealing: Option<SealingPublicKey>,
+}
+
+/// A Service a command names: one the Servers run, or a draft staged to start.
+#[derive(Clone)]
+pub(super) enum Named {
+    Running {
+        id: ServiceId,
+        name: ServiceName,
+        /// Each distinct spec its copies run.
+        specs: Vec<RequestedServiceSpec>,
+    },
+    Draft(Box<RequestedServiceSpec>),
+}
+
+/// What a person typed for a Setting: plain text, a secret to seal, or nothing.
+#[derive(Clone)]
+pub(super) enum Typed {
+    Text(String),
+    Secret(String),
+    Unset,
+}
+
+/// Every Environment the Servers run or this computer stages, with what each is.
+#[derive(serde::Serialize)]
+pub(super) struct Listed {
+    pub(super) namespace: Namespace,
+    pub(super) place: ployz_core::Place,
+    /// Whether a Server that answered runs a Service in it; otherwise it is only staged.
+    pub(super) running: bool,
+}
+
+/// The Environments the Servers run and this computer stages, and the Servers that didn't
+/// answer.
+pub(super) async fn environments(root: &ArgMatches) -> Result<(Vec<Listed>, Gaps), Error> {
+    let leaf = leaf_matches(root);
+    let context = leaf.get_one::<String>("context").map(String::as_str);
+    let config = config_path(leaf)?;
+    let mut client = route::connect_full(leaf, context).await?;
+    let cluster = client
+        .confirm_entry()
+        .await?
+        .and_then(ployz_core::Sealing::held_key);
+    let live = ployz_client::patch::read_live(&mut client).await?;
+    let drafts = match cluster {
+        Some(cluster) => {
+            staging(leaf, context, &config, &cluster)
+                .await?
+                .drafts()
+                .await?
+        }
+        None => Vec::new(),
+    };
+    let running: std::collections::BTreeSet<&Namespace> = live.namespaces().collect();
+    let mut every: Vec<&Namespace> = running.iter().copied().collect();
+    every.extend(drafts.iter().map(Patch::namespace));
+    every.sort();
+    every.dedup();
+    let listed = every
+        .into_iter()
+        .filter(|namespace| !namespace.is_system())
+        .map(|namespace| Listed {
+            namespace: namespace.clone(),
+            place: namespace.place(),
+            running: running.contains(namespace),
+        })
+        .collect();
+    let gaps =
+        Gaps::from_parts(live.failures.clone(), live.omitted.clone()).observed(&live.machines);
+    Ok((listed, gaps))
+}
+
+/// Where staged changes live: Cloud's inbox when signed in to Ployz Cloud, else this
+/// computer's Patch files for the Cluster with Sealing Key `cluster`.
+async fn staging(
+    leaf: &ArgMatches,
+    context: Option<&str>,
+    config: &std::path::Path,
+    cluster: &SealingPublicKey,
+) -> Result<Staging, Error> {
+    Ok(match route::access(leaf, context).await? {
+        route::Access::Cloud(credential) => {
+            Staging::Inbox(Inbox::new(credential, acting_as_agent()))
+        }
+        route::Access::Direct { .. } => Staging::Files(PatchFiles::new(config, cluster)),
+    })
+}
+
+/// The digests of the Sealed values this computer sealed, which a deploy's confirmation
+/// tells apart from ones sealed anywhere else. Unreadable reads as none.
+pub(super) fn sealed_here(config: &std::path::Path) -> std::collections::BTreeSet<String> {
+    let record = ployz_client::config_dir::ConfigDir::new(config).sealed_here();
+    std::fs::read_to_string(record)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Note `value` as sealed on this computer.
+fn record_sealed(config: &std::path::Path, value: &EnvValue) -> Result<(), Error> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let record = ployz_client::config_dir::ConfigDir::new(config).sealed_here();
+    let mut file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&record)?;
+    writeln!(file, "{}", super::deploy::run::sealed_digest(value))?;
+    Ok(())
+}
+
+/// Whether an agent runs this command, as itself or through its own login.
+pub(super) fn acting_as_agent() -> bool {
+    crate::agent_call::agent_name().is_some() || crate::agent_login::acting()
+}
+
+impl Authoring {
+    /// Reach the Cluster as this Device, read what its Servers run, and find the
+    /// Environment `--project` and `--env` name.
+    pub(super) async fn open(root: &ArgMatches) -> Result<Self, Error> {
+        let scope = crate::scope::Scope::flags(leaf_matches(root))?.at();
+        Self::open_scoped(root, &scope).await
+    }
+
+    /// [`Self::open`] at `environment` of `project`, whatever the flags say.
+    pub(super) async fn open_at(
+        root: &ArgMatches,
+        project: &ployz_core::ProjectName,
+        environment: &ployz_core::EnvironmentName,
+    ) -> Result<Self, Error> {
+        let scope = crate::scope::EnvironmentRef {
+            project: Some(project.clone()),
+            environment: Some(environment.clone()),
+        };
+        Self::open_scoped(root, &scope).await
+    }
+
+    async fn open_scoped(
+        root: &ArgMatches,
+        scope: &crate::scope::EnvironmentRef,
+    ) -> Result<Self, Error> {
+        let leaf = leaf_matches(root);
+        let context = leaf.get_one::<String>("context").map(String::as_str);
+        let config = config_path(leaf)?;
+        let mut client = route::connect_full(leaf, context).await?;
+        let cluster = client
+            .confirm_entry()
+            .await?
+            .and_then(ployz_core::Sealing::held_key)
+            .ok_or_else(|| {
+                Error::conflict(
+                    "The Server this CLI reached holds no Sealing Key, so nothing can be staged for its Cluster yet.",
+                )
+            })?;
+        let live = ployz_client::patch::read_live(&mut client).await?;
+        let staging = staging(leaf, context, &config, &cluster).await?;
+        let drafts = staging.drafts().await?;
+        let namespace = place::resolve(
+            scope,
+            live.namespaces().chain(drafts.iter().map(Patch::namespace)),
+        )?;
+        let new = !live.namespaces().any(|running| *running == namespace)
+            && !drafts.iter().any(|draft| *draft.namespace() == namespace);
+        Ok(Self {
+            client,
+            config,
+            live,
+            namespace,
+            staging,
+            new,
+            sealing: None,
+        })
+    }
+
+    /// Check the key a secret seals to: the entry Server's own report over a connection
+    /// the person chose, else only the key this computer pinned, never one on Cloud's word.
+    pub(super) async fn trust_sealing(&mut self, root: &ArgMatches) -> Result<(), Error> {
+        let config = config_path(leaf_matches(root))?;
+        let reported = self
+            .client
+            .confirm_entry()
+            .await?
+            .and_then(ployz_core::Sealing::held_key);
+        let seal_to = super::device::seal_to(&config, &self.client).await?;
+        self.sealing = Some(seal_to.key(&mut self.client, reported).await?);
+        Ok(())
+    }
+
+    /// The sentence a staging command ends with: what it staged or proposed, and where.
+    pub(super) fn said_staged(&self, what: &str) -> String {
+        let namespace = &self.namespace;
+        let new = if self.new { " (a new Environment)" } else { "" };
+        match self.staging.proposes() {
+            true => {
+                format!("Proposed {what} in {namespace}{new}; a person stages it in Ployz Cloud.")
+            }
+            false => format!("Staged {what} in {namespace}{new}; ployz deploy ships it."),
+        }
+    }
+
+    pub(super) fn base(&self) -> Base {
+        self.live.base(&self.namespace)
+    }
+
+    /// The Servers that didn't answer the read, named.
+    pub(super) fn gaps(&self) -> Gaps {
+        Gaps::from_parts(self.live.failures.clone(), self.live.omitted.clone())
+            .observed(&self.live.machines)
+    }
+
+    pub(super) async fn staged(&self) -> Result<Patch, Error> {
+        Ok(self.staging.read(&self.namespace).await?)
+    }
+
+    /// The Service `typed` names in this Environment: by Service ID or name among what the
+    /// Servers run, else a draft of that name staged in `patch`.
+    pub(super) fn named(&self, base: &Base, patch: &Patch, typed: &str) -> Result<Named, Error> {
+        if let Ok(id) = ServiceId::parse(typed)
+            && let Some((id, name, specs)) = base.services().find(|(found, ..)| *found == id)
+        {
+            return Ok(running(id, name, specs));
+        }
+        let held: Vec<_> = (base.services())
+            .filter(|(_, name, _)| name.as_str() == typed)
+            .collect();
+        match held[..] {
+            [(id, name, specs)] => return Ok(running(id, name, specs)),
+            [] => {}
+            _ => {
+                return Err(Error::ambiguous(format!(
+                    "More than one Service runs as {typed} in {}; name one by its Service ID.",
+                    self.namespace
+                ))
+                .hint(Hint::Valid(
+                    held.iter().map(|(id, ..)| id.to_string()).collect(),
+                )));
+            }
+        }
+        if let Some(draft) =
+            (patch.new_services().iter()).find(|draft| draft.name.as_str() == typed)
+        {
+            return Ok(Named::Draft(Box::new(draft.clone())));
+        }
+        Err(Error::not_found(format!(
+            "No Service {typed} runs or is staged in {}.",
+            self.namespace
+        ))
+        .hint(Hint::Next(format!(
+            "ployz service add {typed} --image IMAGE"
+        ))))
+    }
+
+    /// Stage `setting` of `named` as `typed` in `patch`, sealing a secret to this Cluster.
+    pub(super) fn stage(
+        &self,
+        patch: &mut Patch,
+        named: Named,
+        setting: &Setting,
+        typed: Typed,
+    ) -> Result<(), Error> {
+        match named {
+            Named::Running { id, name, specs } => {
+                if let Some(ServiceChange::Remove { .. }) = patch.services().get(&id) {
+                    return Err(Error::conflict(format!(
+                        "{name} is staged for removal, so it takes no edits."
+                    ))
+                    .hint(Hint::Undo(format!("ployz discard {name}"))));
+                }
+                let mut identity = None;
+                let mut edits = Vec::new();
+                for spec in &specs {
+                    let to = self.to(setting, &typed, spec, &mut identity)?;
+                    edits.push(setting.edit(spec, to)?);
+                }
+                edits.dedup();
+                let [edit] = &edits[..] else {
+                    return Err(Error::conflict(format!(
+                        "{name}'s copies run different {setting} values; finish the deploy that left them so first."
+                    )));
+                };
+                if let Some(identity) = identity {
+                    patch.stage(
+                        id,
+                        name.clone(),
+                        Edit::SealedIdentity(ployz_core::patch::Change {
+                            from: None,
+                            to: Some(identity),
+                        }),
+                    );
+                }
+                patch.stage(id, name, edit.clone());
+            }
+            Named::Draft(mut spec) => {
+                let mut identity = None;
+                let to = self.to(setting, &typed, &spec, &mut identity)?;
+                if identity.is_some() {
+                    spec.container.sealed_identity = identity;
+                }
+                let edit = setting.edit(&spec, to)?;
+                edit.land(&mut spec)
+                    .expect("an edit made from the draft lands on it");
+                patch.put_new(*spec);
+            }
+        }
+        Ok(())
+    }
+
+    /// The value `typed` stages on `spec`: a secret sealed under the identity `spec`'s
+    /// Sealed values have, or a new one put in `identity` for the caller to stage too.
+    fn to(
+        &self,
+        setting: &Setting,
+        typed: &Typed,
+        spec: &RequestedServiceSpec,
+        identity: &mut Option<SealedIdentity>,
+    ) -> Result<To, Error> {
+        Ok(match (typed, setting) {
+            (Typed::Text(text), _) => To::Text(text.clone()),
+            (Typed::Unset, _) => To::Unset,
+            (Typed::Secret(plaintext), Setting::Var(key)) => {
+                let sealed_for = match (&spec.container.sealed_identity, &identity) {
+                    (Some(held), _) => held.clone(),
+                    (None, Some(made)) => made.clone(),
+                    (None, None) => identity
+                        .insert(SealedIdentity {
+                            organization: STANDALONE.to_owned(),
+                            environment: self.namespace.environment_id(),
+                            service: uuid::Uuid::new_v4(),
+                        })
+                        .clone(),
+                };
+                let sealing = self.sealing.as_ref().ok_or_else(|| {
+                    Error::coded(
+                        ployz_core::RpcErrorCode::Internal,
+                        "The Cluster's Sealing Key wasn't checked before sealing.",
+                    )
+                })?;
+                let sealed = ployz_core::seal_value(sealing, &sealed_for, key, plaintext).map_err(
+                    |error| {
+                        Error::caused(
+                            ployz_core::RpcErrorCode::Internal,
+                            "The secret couldn't be sealed.",
+                            error,
+                        )
+                    },
+                )?;
+                let value = EnvValue::Sealed(sealed.value);
+                record_sealed(&self.config, &value)?;
+                To::Sealed(value)
+            }
+            (Typed::Secret(_), _) => {
+                return Err(Error::usage(format!(
+                    "Only a variable can be secret; {}.{setting} can't.",
+                    spec.name
+                )));
+            }
+        })
+    }
+}
+
+/// The Organization a Sealed value made without Ployz Cloud is bound to. It only has to
+/// stay the same for the value to open.
+const STANDALONE: &str = "standalone";
+
+fn running(id: ServiceId, name: &ServiceName, specs: &[ployz_core::ResolvedServiceSpec]) -> Named {
+    Named::Running {
+        id,
+        name: name.clone(),
+        specs: specs
+            .iter()
+            .map(ployz_core::ResolvedServiceSpec::to_requested)
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    #[test]
+    fn a_seal_is_recorded_owner_only_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        let value = EnvValue::Text("stands in for a sealed value".into());
+
+        record_sealed(&config, &value).unwrap();
+
+        let record = ployz_client::config_dir::ConfigDir::new(&config).sealed_here();
+        let mode = std::fs::metadata(record).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(sealed_here(&config).contains(&super::super::deploy::run::sealed_digest(&value)));
+    }
+}

@@ -194,7 +194,7 @@ impl std::fmt::Display for Field {
 
 /// The spec a field edit moved off its base: the Server holds neither `from` nor `to`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Moved;
+pub struct Moved;
 
 impl<T: Clone + PartialEq> Change<T> {
     fn land(&self, slot: &mut T) -> Result<(), Moved> {
@@ -241,7 +241,10 @@ impl Edit {
 
     /// Land this edit on `spec`: set the field to `to` where it holds `from`, and leave it
     /// where it already holds `to`.
-    pub(crate) fn land(&self, spec: &mut RequestedServiceSpec) -> Result<(), Moved> {
+    ///
+    /// # Errors
+    /// [`Moved`] when the field holds neither, and `spec` is left as it was.
+    pub fn land(&self, spec: &mut RequestedServiceSpec) -> Result<(), Moved> {
         let container = &mut spec.container;
         match self {
             Self::Image(change) => change.land_by(&mut container.image, |live, image| {

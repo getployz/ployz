@@ -5,7 +5,7 @@ use clap::ArgMatches;
 use ployz_core::RpcError;
 
 use super::Error;
-use crate::ui::{Answer, Done, Follow, Raw};
+use crate::ui::{Answer, Done, Follow};
 
 /// `what` refused: `ployz deploy`, or a part of a command such as `--history`.
 pub(super) fn feature(what: &str) -> Error {
@@ -48,6 +48,30 @@ pub(super) fn events(root: &ArgMatches, _out: Follow) -> Result<Done, Error> {
     Err(refused(root))
 }
 
-pub(super) fn raw(root: &ArgMatches, _out: Raw) -> Result<Done, Error> {
-    Err(refused(root))
+/// A flag of a command that runs natively now whose part isn't rebuilt yet: hidden, and
+/// refused by [`refuse_unbuilt`] with the same sentence as a command that isn't.
+pub(super) fn unbuilt_switch(name: &'static str) -> clap::Arg {
+    crate::cli::switch(name, None).hide(true)
+}
+
+/// [`unbuilt_switch`] for a flag that takes a value, named `value_name` in usage.
+pub(super) fn unbuilt_value(name: &'static str, value_name: &'static str) -> clap::Arg {
+    crate::cli::value(name, None)
+        .value_name(value_name)
+        .hide(true)
+}
+
+/// Refuse the first of `ids` given on the command line.
+pub(super) fn refuse_unbuilt(root: &ArgMatches, ids: &[&str]) -> Result<(), Error> {
+    let leaf = super::leaf_matches(root);
+    let given = ids
+        .iter()
+        .find(|id| leaf.value_source(id) == Some(clap::parser::ValueSource::CommandLine));
+    match given {
+        Some(id) => Err(feature(&format!(
+            "ployz {} --{id}",
+            crate::cli::command_path(root)
+        ))),
+        None => Ok(()),
+    }
 }

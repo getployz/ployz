@@ -51,12 +51,56 @@ pub enum PatchDeployError {
     /// every Server that could hold it.
     #[error("This Patch would make new Managed Volumes; add each one to a Server first.")]
     Births { volumes: Vec<DockerVolumeName> },
+    #[error("Volume {volume} already has a copy on another Server.")]
+    CopyElsewhere {
+        volume: DockerVolumeName,
+        machines: Vec<MachineId>,
+    },
+    /// A Server that could hold a first copy wasn't leased or didn't list its copies, so a
+    /// copy there can't be ruled out.
+    #[error("Not every Server answered, so no Volume's first copy can be made.")]
+    FirstCopyUnread { machines: Vec<MachineId> },
     #[error(transparent)]
     Plan(#[from] DeployError),
     #[error(transparent)]
     Lease(#[from] LeaseError),
     #[error("The Servers this Deploy touches kept changing while it took their leases.")]
     Unsettled,
+}
+
+impl crate::coded::Coded for PatchDeployError {
+    fn code(&self) -> ployz_core::RpcErrorCode {
+        use ployz_core::RpcErrorCode as Code;
+        match self {
+            Self::Conflicts(_) => Code::Conflict,
+            Self::Read(error) => error.code.clone(),
+            Self::NoCluster | Self::Births { .. } | Self::CopyElsewhere { .. } => Code::Conflict,
+            Self::Pin(_) | Self::Lease(_) | Self::Unsettled | Self::FirstCopyUnread { .. } => {
+                Code::Unavailable
+            }
+            Self::Sign(_) => Code::Internal,
+            Self::Plan(DeployError::Plan(error)) => error.code(),
+            Self::Plan(DeployError::Connect(_) | DeployError::Namespace(_)) => Code::Unavailable,
+        }
+    }
+
+    fn evidence(&self) -> Option<serde_json::Value> {
+        match self {
+            Self::Conflicts(conflicts) => Some(serde_json::json!({ "conflicts": conflicts })),
+            Self::Births { volumes } => Some(serde_json::json!({ "volumes": volumes })),
+            Self::CopyElsewhere { volume, machines } => {
+                Some(serde_json::json!({ "volume": volume, "machines": machines }))
+            }
+            Self::FirstCopyUnread { machines } => Some(serde_json::json!({ "machines": machines })),
+            Self::Read(_)
+            | Self::NoCluster
+            | Self::Pin(_)
+            | Self::Sign(_)
+            | Self::Plan(_)
+            | Self::Lease(_)
+            | Self::Unsettled => None,
+        }
+    }
 }
 
 /// What a Patch's Deploy did.
@@ -71,6 +115,77 @@ pub struct Deployed {
     pub unreached: BTreeSet<MachineId>,
 }
 
+/// What the Servers that answered run, by Namespace, and the Servers asked.
+#[derive(Debug)]
+pub struct Observed {
+    pub machines: Vec<MachineObservation>,
+    pub failures: Vec<ployz_core::MachineFailure<RpcError>>,
+    /// The Servers that didn't answer.
+    pub omitted: Vec<MachineId>,
+    specs: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
+}
+
+impl Observed {
+    /// What runs in `namespace`: nothing when no Server that answered runs it.
+    #[must_use]
+    pub fn base(&self, namespace: &Namespace) -> Base {
+        Base::of(
+            self.specs.get(namespace).into_iter().flatten(),
+            self.complete(),
+        )
+    }
+
+    /// Every Namespace a Server that answered runs a Service in.
+    pub fn namespaces(&self) -> impl Iterator<Item = &Namespace> {
+        self.specs.keys()
+    }
+
+    /// Whether every Server answered.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        self.failures.is_empty() && self.omitted.is_empty()
+    }
+}
+
+/// What the Servers run, read with each copy's spec.
+///
+/// # Errors
+/// Returns when the Servers can't be listed.
+pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
+    let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
+    let live = client
+        .live_services_from(&machines, EnvironmentValues::Included)
+        .await
+        .map_err(crate::connect::rpc_error)?;
+    let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
+    for service in live.services() {
+        // A copy that stopped for good keeps the spec it ran; the running ones say
+        // what the Service is now, unless none runs.
+        let running: Vec<&ServiceContainer> = (service.containers.iter())
+            .filter(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime))
+            .collect();
+        let copies = if running.is_empty() {
+            service.containers.iter().collect()
+        } else {
+            running
+        };
+        specs
+            .entry(service.identity.namespace.clone())
+            .or_default()
+            .extend(
+                copies
+                    .into_iter()
+                    .map(|copy| copy.as_observation().resolved_spec.clone()),
+            );
+    }
+    Ok(Observed {
+        machines,
+        failures: live.containers.failures,
+        omitted: live.containers.omissions,
+        specs,
+    })
+}
+
 /// What the Servers run in `namespace`, and the Servers asked.
 ///
 /// # Errors
@@ -79,31 +194,8 @@ pub async fn read(
     client: &mut Client,
     namespace: &Namespace,
 ) -> Result<(Base, Vec<MachineObservation>), RpcError> {
-    let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
-    let live = client
-        .live_services_from(&machines, EnvironmentValues::Included)
-        .await
-        .map_err(crate::connect::rpc_error)?;
-    let complete = live.containers.failures.is_empty() && live.containers.omissions.is_empty();
-    let services = live.services();
-    let specs = (services.iter())
-        .filter(|service| service.identity.namespace == *namespace)
-        .flat_map(|service| {
-            // A copy that stopped for good keeps the spec it ran; the running ones say
-            // what the Service is now, unless none runs.
-            let running: Vec<&ServiceContainer> = (service.containers.iter())
-                .filter(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime))
-                .collect();
-            let copies = if running.is_empty() {
-                service.containers.iter().collect()
-            } else {
-                running
-            };
-            copies
-                .into_iter()
-                .map(|copy| &copy.as_observation().resolved_spec)
-        });
-    Ok((Base::of(specs, complete), machines))
+    let live = read_live(client).await?;
+    Ok((live.base(namespace), live.machines))
 }
 
 /// What a Patch's Deploy asks of the Cluster, one call per step.
@@ -112,6 +204,14 @@ pub(crate) trait Fleet: LeaseCalls {
     async fn cluster(&mut self) -> Result<SealingPublicKey, PatchDeployError>;
     async fn read(&mut self, namespace: &Namespace) -> Result<Base, RpcError>;
     async fn pin(&self, image: &str) -> Result<String, PinError>;
+    /// Every Server the last read listed: each could hold a Managed Volume's first copy.
+    fn every(&self) -> BTreeSet<MachineId>;
+    /// The Volume copies `machine` holds, read under `lease`.
+    async fn copies(
+        &self,
+        machine: MachineId,
+        lease: ployz_core::DeployLease,
+    ) -> Result<ployz_core::VolumeInventory, RpcError>;
     async fn plan(&mut self, intent: &DeployIntent) -> Result<Planned<Self::Plan>, DeployError>;
     async fn confirm(
         &self,
@@ -184,6 +284,30 @@ impl Fleet for Live<'_> {
         Ok(pin_public(image).await?.as_str().to_owned())
     }
 
+    fn every(&self) -> BTreeSet<MachineId> {
+        (self.machines.iter())
+            .map(|machine| machine.machine.id)
+            .collect()
+    }
+
+    async fn copies(
+        &self,
+        machine: MachineId,
+        lease: ployz_core::DeployLease,
+    ) -> Result<ployz_core::VolumeInventory, RpcError> {
+        self.client
+            .clone()
+            .call::<ployz_core::op::ListVolumes>(
+                ployz_core::ListVolumesRequest {
+                    observed: None,
+                    deploy_lease: Some(lease),
+                },
+                crate::cluster::Call::target_read(&ployz_core::MachineTarget::from(&machine)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)
+    }
+
     async fn plan(&mut self, intent: &DeployIntent) -> Result<Planned<Self::Plan>, DeployError> {
         let machines = self.machines.clone();
         let (plan, census) =
@@ -231,13 +355,45 @@ pub async fn deploy(
     signer: &Signer,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    first_copies: &FirstCopies,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let mut live = Live {
         client,
         machines: Vec::new(),
     };
-    run(&mut live, patch, signer, cancellation, progress).await
+    run(
+        &mut live,
+        patch,
+        signer,
+        cancellation,
+        progress,
+        first_copies,
+    )
+    .await
 }
+
+/// What deploying `patch` would do, without taking a lease or changing a Server: the
+/// overlay, and the plan's preview when it changes anything.
+///
+/// # Errors
+/// As [`deploy`] before its first lease.
+pub async fn preview(
+    client: &mut Client,
+    patch: &Patch,
+) -> Result<(Overlay, Option<ployz_core::DeployPreview>), PatchDeployError> {
+    let mut live = Live {
+        client,
+        machines: Vec::new(),
+    };
+    Ok(match plan(&mut live, patch, &FirstCopies::new()).await? {
+        Some((overlay, planned)) => (overlay, Some(planned.plan.0.preview().clone())),
+        None => (Overlay::default(), None),
+    })
+}
+
+/// The Managed Volumes a Deploy may make the first copy of, by name on the Server, each on
+/// the Server its birth names. A Deploy without any refuses every first copy.
+pub type FirstCopies = BTreeMap<DockerVolumeName, MachineId>;
 
 pub(crate) async fn run<F: Fleet>(
     fleet: &mut F,
@@ -245,6 +401,7 @@ pub(crate) async fn run<F: Fleet>(
     signer: &Signer,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    first_copies: &FirstCopies,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let namespace = patch.namespace();
     let cluster = fleet.cluster().await?;
@@ -259,7 +416,7 @@ pub(crate) async fn run<F: Fleet>(
     let mut leased = BTreeSet::new();
     let mut replans = 0;
     let (overlay, planned) = loop {
-        let (overlay, planned) = match plan(fleet, patch).await {
+        let (overlay, mut planned) = match plan(fleet, patch, first_copies).await {
             Ok(Some(planned)) => planned,
             Ok(None) => {
                 release(fleet, leases).await;
@@ -270,6 +427,10 @@ pub(crate) async fn run<F: Fleet>(
                 return Err(error);
             }
         };
+        // A first copy starts only under a lease on every Server that could hold one.
+        if !first_copies.is_empty() {
+            planned.touched.extend(fleet.every());
+        }
         if planned.touched.is_subset(&leased) {
             break (overlay, planned);
         }
@@ -285,6 +446,12 @@ pub(crate) async fn run<F: Fleet>(
     if planned.touched.is_empty() {
         leases.release(fleet).await;
         return Ok(None);
+    }
+    if !first_copies.is_empty()
+        && let Err(error) = no_copies(fleet, &leases, &fleet.every(), first_copies).await
+    {
+        leases.release(fleet).await;
+        return Err(error);
     }
     leases.renew(fleet).await;
     let versions = match versions(signer, cluster, namespace, &overlay.targets) {
@@ -323,6 +490,7 @@ pub(crate) async fn run<F: Fleet>(
 async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
+    first_copies: &FirstCopies,
 ) -> Result<Option<(Overlay, Planned<F::Plan>)>, PatchDeployError> {
     let namespace = patch.namespace();
     let base = fleet
@@ -333,11 +501,20 @@ async fn plan<F: Fleet>(
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));
     }
-    for target in &mut overlay.targets {
-        let image = &target.spec.container.image;
-        if !content_addressed(image) && !ployz_core::is_built_image(image) {
-            target.spec.container.image = fleet.pin(image).await?;
-        }
+    let pinning: Vec<&mut Target> = (overlay.targets.iter_mut())
+        .filter(|target| {
+            let image = &target.spec.container.image;
+            !content_addressed(image) && !ployz_core::is_built_image(image)
+        })
+        .collect();
+    // One registry round trip each, so they go at once.
+    let fleet_ref: &F = fleet;
+    let pinned = futures_util::future::join_all(
+        (pinning.iter()).map(|target| fleet_ref.pin(&target.spec.container.image)),
+    )
+    .await;
+    for (target, pinned) in pinning.into_iter().zip(pinned) {
+        target.spec.container.image = pinned?;
     }
     let options = PlanOptions {
         operator: Operator::Cli,
@@ -345,11 +522,14 @@ async fn plan<F: Fleet>(
         ..PlanOptions::default()
     };
     let intent = match overlay.intent(&base, namespace.clone(), options) {
-        Ok(Some(intent)) => intent,
+        Ok(Some(intent)) => intent.with_first_copies(first_copies.clone()),
         Ok(None) => return Ok(None),
         Err(conflicts) => return Err(PatchDeployError::Conflicts(conflicts.to_vec())),
     };
-    let planned = fleet.plan(&intent).await?;
+    let mut planned = fleet.plan(&intent).await?;
+    planned
+        .births
+        .retain(|volume| !first_copies.contains_key(volume));
     if !planned.births.is_empty() {
         return Err(PatchDeployError::Births {
             volumes: planned.births,
@@ -385,6 +565,60 @@ fn versions(
             Signed::sign(&body, signer)
         })
         .collect()
+}
+
+/// Refuse a first copy unless every Server in `every` is leased and listed its copies
+/// under the lease, and none but the copy's own Server holds one.
+async fn no_copies<F: Fleet>(
+    fleet: &F,
+    leases: &Leases,
+    every: &BTreeSet<MachineId>,
+    first_copies: &FirstCopies,
+) -> Result<(), PatchDeployError> {
+    let mut listed = BTreeSet::new();
+    let mut elsewhere = BTreeMap::<DockerVolumeName, Vec<MachineId>>::new();
+    for machine in every {
+        let Some(lease) = leases.lease(machine) else {
+            continue;
+        };
+        let Ok(inventory) = fleet.copies(*machine, lease).await else {
+            continue;
+        };
+        listed.insert(*machine);
+        let held = (inventory.volumes.iter().map(|volume| &volume.id.name))
+            .chain(inventory.failures.iter().map(|failure| &failure.id.name));
+        for name in held {
+            if first_copies.get(name).is_some_and(|home| home != machine) {
+                elsewhere.entry(name.clone()).or_default().push(*machine);
+            }
+        }
+    }
+    if let Some((volume, machines)) = elsewhere.into_iter().next() {
+        return Err(PatchDeployError::CopyElsewhere { volume, machines });
+    }
+    leases
+        .first_copy(every, &listed)
+        .map_err(|refused| PatchDeployError::FirstCopyUnread {
+            machines: refused.unleased.into_iter().collect(),
+        })
+}
+
+/// Managed Volume `name` of `maximum_bytes` born as `birth`, mounted at `target`, as a
+/// Service spec declares it.
+#[must_use]
+pub fn volume_mount(
+    name: &DockerVolumeName,
+    maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes,
+    birth: &ployz_core::VolumeBirth,
+    target: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "volumes": [{
+            "reference": name,
+            "source": {"kind": "provisioned", "name": name, "maximum_bytes": maximum_bytes, "birth": birth},
+        }],
+        "mounts": [{"volume": name, "target": target}],
+    })
 }
 
 async fn release(fleet: &impl LeaseCalls, leases: Option<Leases>) {
