@@ -374,6 +374,11 @@ async fn a_check_in_needs_the_branch_head_and_a_fresh_token() {
         "Commit",
         "a commit that is no longer the head"
     );
+    assert_eq!(
+        fixture.machine.record().held_rules(),
+        Vec::new(),
+        "a refused check-in holds the rule it brought"
+    );
     let read = RuleCheckIn {
         reader: Some(GithubToken::new("ghs_reader".to_owned())),
         ..first.clone()
@@ -402,6 +407,27 @@ async fn a_rule_whose_specs_outgrow_their_share_is_not_held() {
         .await;
     assert_eq!(why(result), "too large");
     assert_eq!(fixture.machine.record().held_rule(rule.rule), Ok(None));
+
+    let mut fits = fixture.runner_spec(&fixture.sealed("db"));
+    let (_, small) = fixture.runner_rule(&fits);
+    let room = MAX_RULE_BYTES - serde_json::to_vec(&small).unwrap().len() - 512;
+    fits["container"]["environment"]["BIG"] = json!("x".repeat(room));
+    let (rule, install) = fixture.runner_rule(&fits);
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "fits", |_| {}), Some(install)),
+            &counted(commit()),
+        )
+        .await
+        .unwrap();
+    assert!(
+        fixture
+            .machine
+            .record()
+            .held_rule(rule.rule)
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[tokio::test]
@@ -434,7 +460,7 @@ async fn an_older_or_untrusted_rule_is_not_held() {
     rule.generation += 2;
     let stranger = RuleInstall {
         rule: Signed::sign(&rule, &Signer::from_seed(&[9; 32])).unwrap(),
-        ..install
+        ..install.clone()
     };
     assert!(matches!(
         fixture
@@ -445,6 +471,49 @@ async fn an_older_or_untrusted_rule_is_not_held() {
             .await,
         Err(Error::RuleGrantRefused(_))
     ));
+    // Once the first signer is removed its rule stops counting, and a newer one by
+    // another trusted Device replaces it.
+    let successor = Signer::from_seed(&[8; 32]);
+    let (added, removed) = (
+        ployz_core::DeviceKey::from(successor.public()),
+        ployz_core::DeviceKey::from(fixture.signer.public()),
+    );
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| {
+            store.approve_device(added).unwrap();
+            store
+                .remove_key(
+                    &crate::machine::KeyChangeHeld::for_test(),
+                    ployz_core::authority::KeyRef::Signing { key: removed },
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    rule.signer = ployz_core::authority::SignerKey::Device(successor.public().into());
+    let newer = RuleInstall {
+        rule: Signed::sign(&rule, &successor).unwrap(),
+        ..install
+    };
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "successor", |_| {}), Some(newer.clone())),
+            &counted(commit()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .machine
+            .record()
+            .held_rule(rule.rule)
+            .unwrap()
+            .unwrap()
+            .signed,
+        newer.rule
+    );
 }
 
 #[tokio::test]

@@ -25,9 +25,9 @@ use crate::machine::LocalMachineRecord;
 
 const MAX_SETTINGS: usize = super::directory::MAX_ITEMS / 4;
 const MAX_SETTING_BYTES: usize = super::directory::MAX_BYTES / 16;
-/// One rule and its specs may take an eighth of the settings budget, so a large config
-/// file in one spec never crowds out every other setting.
-pub(crate) const MAX_RULE_BYTES: usize = MAX_SETTING_BYTES / 8;
+/// A rule and its specs ride in one Waypost fact, beside the setting's signature and
+/// the changes it replaces.
+pub(crate) const MAX_RULE_BYTES: usize = super::directory::MAX_ITEM - 8 * 1024;
 /// A witness part names at most this many changes, so it fits one fact.
 const WITNESS_PART: usize = 256;
 const WITNESS_PARTS: usize = MAX_SETTINGS.div_ceil(WITNESS_PART);
@@ -684,6 +684,22 @@ impl LocalMachineRecord {
                 | Value::Witness { .. },
             ) => Err(SettingConflict("automatic deploy rule")),
         }
+    }
+
+    /// Every head Servers hold for rule `id`, counted or not.
+    pub(crate) fn rule_heads(&self, id: RuleId) -> Vec<HeldRule> {
+        heads(&self.history, Subject::Rule(id))
+            .into_iter()
+            .filter_map(|(_, setting)| match &setting.value {
+                Value::Rule(held) => Some(HeldRule::clone(held)),
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Bucket(_)
+                | Value::Certificate { .. }
+                | Value::Ingress { .. }
+                | Value::Witness { .. } => None,
+            })
+            .collect()
     }
 
     /// Every rule this Cluster holds that counts, skipping one Servers disagree on.

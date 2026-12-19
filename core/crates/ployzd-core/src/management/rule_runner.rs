@@ -29,6 +29,8 @@ use crate::{
 pub(super) const MAX_RUNNERS: usize = 16;
 /// Requests one runner connection has in flight at once.
 const MAX_STREAMS: usize = 4;
+/// How long a runner's connection may sit with no request before its slot is freed.
+const IDLE: Duration = Duration::from_secs(15);
 /// How long a runner may take to send a whole request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Close code for a runner turned away while [`MAX_RUNNERS`] are served.
@@ -82,9 +84,11 @@ pub(super) async fn serve(
         let (send, recv) = tokio::select! {
             () = shutdown.cancelled() => break,
             _ = served.join_next(), if !served.is_empty() => continue,
-            accepted = connection.accept_bi() => match accepted {
-                Ok(stream) => stream,
-                Err(_) => break,
+            accepted = tokio::time::timeout(IDLE, connection.accept_bi()) => match accepted {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(_)) => break,
+                Err(_) if served.is_empty() => break,
+                Err(_) => continue,
             },
         };
         let Ok(permit) = Arc::clone(&streams).acquire_owned().await else {
@@ -105,10 +109,13 @@ async fn answer(mut send: SendStream, mut recv: RecvStream, local: &LocalMachine
         match tokio::time::timeout(REQUEST_TIMEOUT, recv.read_to_end(RULE_RUNNER_REQUEST_BYTES))
             .await
         {
-            Err(_) => refusal(RpcErrorCode::Unavailable, "the request took too long"),
+            Err(_) => refusal(
+                RpcErrorCode::Unavailable,
+                "The request took too long to arrive.",
+            ),
             Ok(Err(_)) => refusal(
                 RpcErrorCode::InvalidArgument,
-                "the request is unreadable or too large",
+                "The request is unreadable or too large.",
             ),
             Ok(Ok(bytes)) => match serde_json::from_slice::<RuleRunnerRequest>(&bytes) {
                 Err(error) => refusal(RpcErrorCode::InvalidArgument, &error.to_string()),
@@ -116,7 +123,7 @@ async fn answer(mut send: SendStream, mut recv: RecvStream, local: &LocalMachine
                     Some(github) => handle(request, local, builds, github, Timestamp::now()).await,
                     None => refusal(
                         RpcErrorCode::Unavailable,
-                        "This Server cannot reach GitHub to check a rule build",
+                        "This Server can't reach GitHub to check a rule build.",
                     ),
                 },
             },
@@ -164,7 +171,7 @@ async fn mint(
     let Some(ingest) = &builds.ingest else {
         return refusal(
             RpcErrorCode::Unavailable,
-            "This Server takes no image pushes",
+            "This Server takes no image pushes.",
         );
     };
     if let Err(error) = local.refuse_departing() {

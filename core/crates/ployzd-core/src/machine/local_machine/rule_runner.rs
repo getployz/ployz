@@ -86,15 +86,27 @@ impl LocalMachine {
         if claims.aud != check_in_audience(&cluster) {
             return Err(refused(RuleRunnerRefusal::Audience));
         }
-        if let Some(install) = &request.install {
-            let held = HeldRule::new(install.rule.clone(), install.templates.clone())
-                .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
-            self.hold_rule(held, claims.repository_id).await?;
-        }
-        let record = self.record();
+        let install = match &request.install {
+            Some(install) => {
+                let held = HeldRule::new(install.rule.clone(), install.templates.clone())
+                    .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
+                check_hold(&record, &held, claims.repository_id)?;
+                Some(held)
+            }
+            None => None,
+        };
+        let candidates = record
+            .held_rules()
+            .into_iter()
+            .filter(|held| {
+                install
+                    .as_ref()
+                    .is_none_or(|brought| brought.rule != held.rule)
+            })
+            .chain(install.clone());
         let mut first_refusal = None;
         let mut matched = Vec::new();
-        for held in record.held_rules() {
+        for held in candidates {
             let Some(rule) = trusted_body(&record, &held, cluster) else {
                 continue;
             };
@@ -154,6 +166,18 @@ impl LocalMachine {
                 now,
             )
             .await?;
+        // Held only once its run proved it builds the rule's branch at its head.
+        if let Some((held, body)) = matched.iter().find(|(held, _)| {
+            install
+                .as_ref()
+                .is_some_and(|brought| brought.rule == held.rule)
+        }) {
+            let (held, rule, generation) = (held.clone(), held.rule, body.generation);
+            self.owner
+                .mutate(move |store| store.write_setting(Value::Rule(Box::new(held))))
+                .await??;
+            tracing::info!(%rule, generation, "holding an automatic deploy rule");
+        }
         tracing::info!(
             repository = claims.repository_id,
             rules = matched.len(),
@@ -172,54 +196,6 @@ impl LocalMachine {
                 })
                 .collect(),
         })
-    }
-
-    /// Holding the same rule again changes nothing, and a different one of no newer
-    /// generation is refused.
-    async fn hold_rule(&self, held: HeldRule, repository: u64) -> Result<(), Error> {
-        let record = self.record();
-        let cluster = record
-            .membership_cluster
-            .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let body = held
-            .fits(cluster)
-            .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
-        if body
-            .source
-            .github()
-            .is_none_or(|source| source.repository_id != repository)
-        {
-            return Err(refused(RuleRunnerRefusal::InstallRepository));
-        }
-        let mut budget = Budget::default();
-        let trusted = record.trusted_keys();
-        let charged = budget
-            .charge(&held.signed, &trusted)
-            .map_err(Error::RuleGrantRefused)?;
-        verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
-        if let Some(current) = record
-            .held_rule(held.rule)
-            .map_err(|conflict| refused(RuleRunnerRefusal::Conflict(conflict)))?
-        {
-            if current == held {
-                return Ok(());
-            }
-            let current = current
-                .body()
-                .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
-            if current.generation >= body.generation {
-                return Err(refused(RuleRunnerRefusal::Install(RuleRefusal::Older {
-                    held: current.generation,
-                    offered: body.generation,
-                })));
-            }
-        }
-        let rule = held.rule;
-        self.owner
-            .mutate(move |store| store.write_setting(Value::Rule(Box::new(held))))
-            .await??;
-        tracing::info!(%rule, generation = body.generation, "holding an automatic deploy rule");
-        Ok(())
     }
 
     /// Admit a grant for a build of the held rule `request` names, as
@@ -327,6 +303,48 @@ impl LocalMachine {
             .held_rule(rule)
             .map_err(|conflict| refused(RuleRunnerRefusal::Conflict(conflict)))?
             .ok_or_else(|| refused(RuleRunnerRefusal::UnknownRule(rule)))
+    }
+}
+
+/// Refuse a rule a runner brings to hold unless a key trusted now signed it, it builds
+/// `repository`, it fits, and it is newer than any Servers hold. The same rule again passes.
+fn check_hold(record: &LocalMachineRecord, held: &HeldRule, repository: u64) -> Result<(), Error> {
+    let cluster = record
+        .membership_cluster
+        .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
+    let body = held
+        .fits(cluster)
+        .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
+    if body
+        .source
+        .github()
+        .is_none_or(|source| source.repository_id != repository)
+    {
+        return Err(refused(RuleRunnerRefusal::InstallRepository));
+    }
+    let mut budget = Budget::default();
+    let trusted = record.trusted_keys();
+    let charged = budget
+        .charge(&held.signed, &trusted)
+        .map_err(Error::RuleGrantRefused)?;
+    verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
+    // Every head counts here, so a removed signer or a conflict never blocks a newer rule.
+    match record.rule_heads(held.rule) {
+        heads if heads.iter().any(|head| head == held) => Ok(()),
+        heads => match heads
+            .iter()
+            .filter_map(|head| head.body().ok())
+            .map(|head| head.generation)
+            .max()
+        {
+            Some(newest) if newest >= body.generation => {
+                Err(refused(RuleRunnerRefusal::Install(RuleRefusal::Older {
+                    held: newest,
+                    offered: body.generation,
+                })))
+            }
+            _ => Ok(()),
+        },
     }
 }
 
