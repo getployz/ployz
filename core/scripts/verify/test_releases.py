@@ -50,6 +50,15 @@ class Channel(unittest.TestCase):
             with self.subTest(workspace=workspace, published=published), self.assertRaises(RuntimeError):
                 resolved(workspace, published)
 
+    def test_a_line_without_a_release_names_its_channel(self):
+        def commands(argv):
+            return subprocess.CompletedProcess(argv, 0, stdout=b"#!/bin/sh\n\nset -eu\n")
+
+        with tempfile.TemporaryDirectory() as core, mock.patch.dict(os.environ, {}, clear=True):
+            Path(core, "Cargo.toml").write_text('[workspace.package]\nversion = "0.5.0-beta.1"\n')
+            with self.assertRaisesRegex(RuntimeError, r"^ployz\.sh/v0\.5/stable names no release; pass an exact version$"):
+                releases.resolve("stable", commands, Path(core))
+
     def test_a_channel_resolves_where_ployz_channel_url_says(self):
         self.assertEqual(
             self.resolved_from({"PLOYZ_CHANNEL_URL": "https://channels.example.test/"}),

@@ -152,7 +152,7 @@ mounts it on another starts the new one after the old one's container is gone, s
 this way. If the old one can't deploy, the new one isn't started either. Two services can't swap
 volumes in one deploy: unmount both and deploy, then mount each on its new service and deploy
 again. A
-[pre-deploy command](settings.md#pre-deploy-command) runs beside the serving copy as before.
+[pre-deploy command](../reference/service-settings.md#pre-deploy-command) runs beside the serving copy as before.
 
 ## When its server goes down
 
@@ -232,7 +232,8 @@ Each server keeps snapshots of the volumes it writes:
 - **Before a deploy** of a service that writes the volume, and before each restart. The last 10
   are kept.
 - **Before another service starts**, when that service names this one in
-  [Snapshot before start](settings.md#snapshot-before-start). The last 10 are kept.
+  [Snapshot before start](../reference/service-settings.md#snapshot-before-start), such as the
+  database an app migrates. If it fails, the deploy warns and goes on. The last 10 are kept.
 - **Yours**, from `ployz volume snapshot`:
 
 ```bash
@@ -403,7 +404,7 @@ because your confirmation stays with the change. See
 When you clean a namespace, with `ployz server clean` or from Ployz Cloud, a server deletes only
 the copy of each volume you were shown. If a volume was made again under the same name since, the
 server keeps it. Volumes already deleted by then stay deleted, so run the command again to review
-what's left. A server on an older Ployz deletes by name.
+what's left.
 
 A volume that was never deployed holds no data, so it goes on your next deploy without asking.
 A mounted volume whose first deploy is still running counts as deployed, since that deploy may
@@ -425,8 +426,7 @@ belongs to, lets you free disk space with **Delete** after typing the server's n
 opens **Restore…** for every other deleted volume or mirror copy. Through Ployz Cloud (the
 dashboard and `ployz volume trash restore --server …`), restoring a trashed project's volume, a
 deleted project's volume, or a deleted volume in place without a live volume is refused. Your
-passkey approves only the entries you picked, on that server. A server on an older Ployz shows its
-trash only on the server.
+passkey approves only the entries you picked, on that server.
 
 From a terminal, run these on the server with `sudo`, or from your computer with
 `--connect ssh://USER@HOST`. A context that reaches several servers is refused. Pick one with
@@ -497,8 +497,8 @@ can read. It exits with code 4, or 3 while an entry it can't read remains.
 
 ### When a volume came back empty
 
-If a volume started empty while its earlier data waited in the trash, as a restored environment's
-deploy did before Ployz 0.4.0, put the data back in its place:
+If a volume started empty while its earlier data waited in the trash, put the data back in its
+place:
 
 ```sh
 ployz volume trash restore ID --server web-1 --replace

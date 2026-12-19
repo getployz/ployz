@@ -76,6 +76,4 @@ mod volume_delete;
 #[cfg(test)]
 mod volume_fence;
 #[cfg(test)]
-mod volume_keep;
-#[cfg(test)]
 mod watch_gap;

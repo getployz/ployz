@@ -33,7 +33,7 @@ request. See [Environments](../environments/environments.md).
 
 **Service.** One thing that runs: a web app, a worker or a database. It runs your GitHub
 repository, which Ployz builds, or a Docker image, as one or more replicas.
-[Service settings](../services/settings.md) lists what you can set on one.
+[Service settings](../reference/service-settings.md) lists every setting.
 
 **Volume.** A disk attached to one server, where a service keeps files across deploys and
 restarts, like a database's data. The service that uses it runs on that server. See
@@ -54,7 +54,7 @@ The bottom bar collects your staged changes and counts them, like **1 change**. 
 lets you review or discard each one, and **Deploy** ships them all. Each deploy becomes a
 deployment, with its own page and logs. See [Deployments](../deploy/deployments.md).
 
-![The bottom bar with one staged change](../images/bottom-bar-changes.png)
+![The bottom bar with staged changes](../images/bottom-bar-changes.png)
 
 A Git push deploys too, like **Deploy**: the services it builds get your latest commit, and every
 saved change goes along. To send staged changes with the next push, click **Save only** in
