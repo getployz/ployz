@@ -1,10 +1,10 @@
 import { ConfigProvider, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GITHUB_BUILD_WORKFLOW, GITHUB_BUILDER_COMMIT, GITHUB_RULE_WORKFLOW } from "./github-build-workflow";
+import { GITHUB_BUILD_WORKFLOW } from "./github-build-workflow";
 import { githubLacksPermission } from "./github-observation.api";
 import {
-  GITHUB_READ_SET, GithubAuthority, GithubAuthorityLive, githubBuildWorkflowDigest, type GithubAuthorityService,
+  GITHUB_READ_SET, GithubAuthority, GithubAuthorityLive, type GithubAuthorityService,
 } from "./github-authority.server";
 import { testConfigEnvironment, testConfigLayer } from "#/test/config-environment";
 import { AppConfig } from "#/server/config.server";
@@ -86,33 +86,34 @@ describe("the App's authority held in Cloud", () => {
   it("keeps an operation's token for its repository, and mints again for another need", async () => {
     const sent = acmeWeb(GITHUB_BUILD_WORKFLOW);
     await local((authority) => Effect.all([
-      authority.buildRun({ installationId: 7, repositoryId: 42, runId: 9001 }),
-      authority.buildRun({ installationId: 7, repositoryId: 42, runId: 9001 }),
       authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 }),
+      authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 }),
+      authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b" } }),
     ]));
-    expect(minted(sent)).toEqual([{ permissions: { actions: "read" }, repository_ids: [42] }, { permissions: { actions: "write" }, repository_ids: [42] }]);
+    expect(minted(sent)).toEqual([{ permissions: { actions: "write" }, repository_ids: [42] }, { permissions: { contents: "read", actions: "write" }, repository_ids: [42] }]);
   });
 
   it("mints an operation's token per repository, and again once the kept one nears expiry", async () => {
     const sent = serve(({ url }) => {
-      if (url.pathname.endsWith("/access_tokens")) return token({ actions: "read" });
+      if (url.pathname.endsWith("/access_tokens")) return token({ actions: "write" });
+      if (/^\/repositories\/\d+\/actions\/runs\/9001\/cancel$/.test(url.pathname)) return new Response(null, { status: 202 });
       const run = /^\/repositories\/(\d+)\/actions\/runs\/9001$/.exec(url.pathname);
       return run === null ? undefined : Response.json({
         id: 9001, html_url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, event: "push", path: ".github/workflows/ployz-build.yml", status: "completed", conclusion: "success",
       });
     });
     await local((authority) => Effect.gen(function* () {
-      yield* authority.buildRun({ installationId: 7, repositoryId: 42, runId: 9001 });
-      yield* authority.buildRun({ installationId: 7, repositoryId: 43, runId: 9001 });
+      yield* authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 });
+      yield* authority.cancelBuild({ installationId: 7, repositoryId: 43, runId: 9001 });
       yield* TestClock.adjust("49 minutes");
-      yield* authority.buildRun({ installationId: 7, repositoryId: 42, runId: 9001 });
+      yield* authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 });
       yield* TestClock.adjust("2 minutes");
-      yield* authority.buildRun({ installationId: 7, repositoryId: 42, runId: 9001 });
+      yield* authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 });
     }).pipe(Effect.provide(TestClock.layer())));
     expect(minted(sent)).toEqual([
-      { permissions: { actions: "read" }, repository_ids: [42] },
-      { permissions: { actions: "read" }, repository_ids: [43] },
-      { permissions: { actions: "read" }, repository_ids: [42] },
+      { permissions: { actions: "write" }, repository_ids: [42] },
+      { permissions: { actions: "write" }, repository_ids: [43] },
+      { permissions: { actions: "write" }, repository_ids: [42] },
     ]);
   });
 
@@ -134,31 +135,6 @@ describe("the App's authority held in Cloud", () => {
     await local((authority) => authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b" } }));
     expect(sent.some((request) => request.method === "POST" && request.url.pathname.endsWith("/dispatches"))).toBe(true);
     expect(sent.some((request) => request.url.pathname.includes("/contents/"))).toBe(false);
-    const workflow = await local((authority) => authority.buildWorkflow({ installationId: 7, repositoryId: 42 }));
-    expect(workflow.dispatchable).toBe(true);
-  });
-
-  it("reads whether the default branch holds a workflow Ployz offers, byte for byte up to line endings", async () => {
-    const workflow = (text: string) => {
-      const sent = serve(({ url }) => {
-        if (url.pathname === "/app/installations/7/access_tokens") return token({ contents: "read", actions: "read" });
-        if (url.pathname === "/repositories/42") return Response.json({ full_name: "acme/web", default_branch: "main" });
-        if (url.pathname === "/repositories/42/actions/workflows/ployz-build.yml") return Response.json({ path: ".github/workflows/ployz-build.yml", state: "active" });
-        // Without a ref, GitHub's contents API answers from the default branch.
-        if (url.pathname === "/repositories/42/contents/.github/workflows/ployz-build.yml" && !url.searchParams.has("ref")) return new Response(text);
-        return undefined;
-      });
-      return local((authority) => authority.buildWorkflow({ installationId: 7, repositoryId: 42 })).then((found) => ({ found, sent }));
-    };
-    const pinned = await workflow(GITHUB_BUILD_WORKFLOW);
-    expect(pinned.found).toEqual({ fullName: "acme/web", defaultBranch: "main", state: "active", template: "build", dispatchable: true });
-    expect(minted(pinned.sent)).toEqual([{ permissions: { contents: "read", actions: "read" }, repository_ids: [42] }]);
-    expect(pinned.sent.find((request) => request.url.pathname.includes("/contents/"))?.headers.get("accept")).toBe("application/vnd.github.raw");
-    expect((await workflow(GITHUB_BUILD_WORKFLOW.replaceAll("\n", "\r\n"))).found.template).toBe("build");
-    expect((await workflow(GITHUB_RULE_WORKFLOW)).found.template).toBe("rule");
-    const tagged = GITHUB_BUILD_WORKFLOW.replace(`getployz/build@${GITHUB_BUILDER_COMMIT}`, "getployz/build@v1");
-    expect((await workflow(tagged)).found).toMatchObject({ state: "active", template: null, dispatchable: true });
-    expect((await workflow(`\uFEFF${GITHUB_BUILD_WORKFLOW}`)).found.template).toBe(null);
   });
 
   it("dispatches a commit a person approved on the rule's branch, with a token that can only run Actions there", async () => {
@@ -292,18 +268,6 @@ describe("the App's authority held by the minter", () => {
     ]);
   });
 
-  it("reads a build workflow as dispatchable only when the minter found it canonical, and names its template by digest", async () => {
-    const workflow = (digest: string, canonical: boolean) => {
-      serve(() => Response.json({ full_name: "acme/web", default_branch: "main", state: "active", digest, canonical }));
-      return viaMinter((authority) => authority.buildWorkflow({ installationId: 7, repositoryId: 42 }));
-    };
-    const rule = githubBuildWorkflowDigest(Buffer.from(GITHUB_RULE_WORKFLOW));
-    expect(await workflow(rule, true)).toEqual({ fullName: "acme/web", defaultBranch: "main", state: "active", template: "rule", dispatchable: true });
-    expect(await workflow(githubBuildWorkflowDigest(Buffer.from(GITHUB_BUILD_WORKFLOW)), true)).toMatchObject({ template: "build" });
-    expect(await workflow(rule, false)).toMatchObject({ template: null, dispatchable: false });
-    expect(await workflow("d", true)).toMatchObject({ template: null, dispatchable: true });
-  });
-
   it("leaves the Cloud input of a dispatch to the minter", async () => {
     const sent = serve(() => Response.json({ run_id: 9001, run_url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, workflow_ref: "w" }));
     await viaMinter((authority) => authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b", runner: "ubuntu-latest" } }));
@@ -340,22 +304,6 @@ describe("the App's authority held by the minter", () => {
     serve(() => Response.json({ error: "github", operation: "installation_token", failure: "status", status: 422 }, { status: 502 }));
     const refused = await viaMinter((authority) => authority.postComment({ installationId: 7, repositoryId: 42, number: 3, line: "x" }).pipe(Effect.flip));
     expect(githubLacksPermission(refused)).toBe(true);
-  });
-
-  it("reads a run's attempt from the minter, so a completed push run is run again and followed", async () => {
-    const run = { id: 9001, url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, event: "push", status: "completed", attempt: 2 };
-    serve(({ url }) => Response.json(url.pathname === "/v1/runs" ? { runs: [run] } : { ...run, conclusion: "success" }));
-    expect((await viaMinter((authority) => authority.buildRuns({ installationId: 7, repositoryId: 42, headSha: HEAD, event: "push" })))[0]?.attempt).toBe(2);
-    expect((await viaMinter((authority) => authority.buildRun({ installationId: 7, repositoryId: 42, runId: 9001 }))).attempt).toBe(2);
-  });
-
-  it("asks the minter to run a build again, and reads its refusal as a refusal", async () => {
-    const sent = serve(() => Response.json({}));
-    await viaMinter((authority) => authority.rerunBuild({ installationId: 7, repositoryId: 42, runId: 9001 }));
-    expect(sent.map((request) => [request.url.pathname, request.body])).toEqual([["/v1/rerun", { installation_id: 7, repository_id: 42, run_id: 9001 }]]);
-    serve(() => Response.json({ error: "refused", reason: "the build workflow is not a canonical template" }, { status: 400 }));
-    await expect(viaMinter((authority) => authority.rerunBuild({ installationId: 7, repositoryId: 42, runId: 9001 })))
-      .rejects.toMatchObject({ code: "refused", operation: "rerun_run" });
   });
 
   it("asks the minter to dispatch an approved commit on the rule's branch with only the commit", async () => {
