@@ -21,7 +21,7 @@ def repo(files: dict[str, int]) -> Path:
 class DocsSizeTest(unittest.TestCase):
     def test_a_page_past_its_ceiling_or_a_ceiling_with_no_page_fails(self):
         root = repo({"docs/user/a.md": 101, "docs/user/b/c.md": 100, "docs/user/new.md": 16_001,
-                     "docs/user/STYLE.md": 20_000})
+                     "docs/user/STYLE.md": 20_000, "docs/user/reference/cli/server.md": 20_000})
         self.assertEqual(size["check"](root, {"a.md": 100, "b/c.md": 100, "gone.md": 5}), [
             "docs/user/a.md: 101 bytes, over its 100-byte ceiling; rewrite or delete instead of adding, see docs/user/STYLE.md",
             "docs/user/new.md: 16001 bytes, over its 16000-byte ceiling; rewrite or delete instead of adding, see docs/user/STYLE.md",
