@@ -46,18 +46,18 @@ pub(crate) struct EnvironmentRef {
     pub(crate) environment: Option<EnvironmentName>,
 }
 
-const NAME_RULE: &str =
-    "up to 63 lowercase letters, digits and -, starting and ending with a letter or digit";
+const PROJECT_RULE: &str = "3 to 63 lowercase letters, digits and single hyphens, starting and ending with a letter or digit";
+const ENVIRONMENT_RULE: &str = "up to 63 lowercase letters, digits and single hyphens, starting and ending with a letter or digit";
 
 /// A rejected name is never echoed.
 fn project_name(value: String) -> Result<ProjectName, RpcError> {
     ProjectName::parse(value)
-        .map_err(|_| RpcError::invalid_argument(format!("Expected a Project name: {NAME_RULE}")))
+        .map_err(|_| RpcError::invalid_argument(format!("Expected a Project name: {PROJECT_RULE}")))
 }
 
 fn environment_name(value: String) -> Result<EnvironmentName, RpcError> {
     EnvironmentName::parse(value).map_err(|_| {
-        RpcError::invalid_argument(format!("Expected an Environment name: {NAME_RULE}"))
+        RpcError::invalid_argument(format!("Expected an Environment name: {ENVIRONMENT_RULE}"))
     })
 }
 

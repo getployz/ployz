@@ -9,3 +9,6 @@ export const parseRegionName = value => request({ operation: 'parse_region_name'
 export const parseGenerator = value => request({ operation: 'parse_generator', value });
 export const makeKeypair = (value, seed) => request({ operation: 'make_keypair', value, seed: Array.from(seed) });
 export const templateTokens = text => request({ operation: 'template_tokens', text });
+export const namespaceForPlace = (project, environment) => request({ operation: 'namespace_for_place', project, environment });
+export const placeOf = namespace => request({ operation: 'place_of', namespace });
+export const environmentId = namespace => request({ operation: 'environment_id', namespace });

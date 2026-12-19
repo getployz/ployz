@@ -413,15 +413,16 @@ validated_string_newtype!(
 );
 
 validated_string_newtype!(
-    /// A Project's name, as a user gives it: one DNS label.
-    ProjectName, "Project name", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",
-    |value| is_dns_label(value)
+    /// A Project's name, as a user gives it: one DNS label of at least 3 characters with no
+    /// `--`, so its Environments' Namespaces split back and never start like `xn--`.
+    ProjectName, "Project name", "3 to 63 lowercase letters, digits and single hyphens, starting and ending with a letter or digit",
+    |value| is_dns_label(value) && value.len() >= 3 && !value.contains("--")
 );
 
 validated_string_newtype!(
-    /// An Environment's name, unique in its Project: one DNS label.
-    EnvironmentName, "Environment name", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",
-    |value| is_dns_label(value)
+    /// An Environment's name, unique in its Project: one DNS label with no `--`.
+    EnvironmentName, "Environment name", "up to 63 lowercase letters, digits and single hyphens, starting and ending with a letter or digit",
+    |value| is_dns_label(value) && !value.contains("--")
 );
 
 validated_string_newtype!(
