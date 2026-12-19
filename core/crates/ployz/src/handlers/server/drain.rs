@@ -38,13 +38,30 @@ pub(in crate::handlers) fn drain(
                 .await
                 .map_err(|error| refusal(matches, error))?;
             let servers = client.machines().await?;
+            let drained = crate::cluster::visible_machine(&target, &servers)?
+                .machine
+                .id;
+            // A Server that could take a moved copy checks each kept version, so a version
+            // its keys or the Service's floor refuse now stops the drain here.
+            let probe = servers
+                .iter()
+                .find(|server| {
+                    server.machine.id != drained
+                        && server.machine.accepts_services
+                        && server.invites_rpc()
+                })
+                .map(|server| server.machine.id);
             let kept = KeptVersions::new(
                 client.clone(),
                 servers.iter().map(|server| server.machine.id).collect(),
             );
             let mut unsigned: Vec<QualifiedService> = Vec::new();
             for (service, spec) in &moving {
-                if kept.of(&service.namespace, spec).await.is_none() && !unsigned.contains(service)
+                if !unsigned.contains(service)
+                    && kept
+                        .admitted(&service.namespace, spec, probe.as_ref())
+                        .await
+                        .is_none()
                 {
                     unsigned.push(service.clone());
                 }
@@ -156,11 +173,11 @@ fn signs_moves(client: &crate::connect::Client, device: bool) -> bool {
 }
 
 /// The refusal, before anything is turned off, for moves the caller can't sign and no Server
-/// keeps a signed version of.
+/// keeps a version of that a Server would still take.
 fn unsigned_moves(server: &str, services: &[QualifiedService]) -> Error {
     let named: Vec<String> = services.iter().map(ToString::to_string).collect();
     Error::from(RpcError::conflict(format!(
-        "{} can't move off {server}: no Server keeps a signed version of what runs there. Drain it as an approved Device, or deploy it again first.",
+        "{} can't move off {server}: no Server keeps a signed version of what runs there that your Servers still accept. Drain it from an approved Device.",
         named.join(", ")
     )))
 }

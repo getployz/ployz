@@ -7,11 +7,14 @@ use std::{
 
 use crate::cluster::{Call, Carried, Client};
 use ployz_core::{
-    ContainerLocator, ContainerWant, KeptServiceVersion, ListServiceVersionsRequest, MachineId,
-    MachineTarget, Namespace, NewContainer, ResolvedServiceSpec, RunTarget, ServiceName,
+    AnswerWhen, ContainerKind, ContainerLocator, ContainerWant, CreationKey, Gen,
+    KeptServiceVersion, ListServiceVersionsRequest, MachineId, MachineTarget, Namespace,
+    NewContainer, ResolvedServiceSpec, RunRotation, RunTarget, SIGNED_VERSION_CAPABILITY,
+    ServiceName, SlotKey,
     authority::{
         BuiltImageDigest, CommitAuthority, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion,
-        Signed, SourceBuilt, VerifiedBuild, version::MAX_PRESENTED,
+        Signed, SourceBuilt, VerifiedBuild,
+        version::{MAX_CHECKED, MAX_PRESENTED},
     },
     op,
 };
@@ -107,18 +110,46 @@ impl KeptVersions {
                 }
             }
         }
-        rows.sort_by_key(|kept| std::cmp::Reverse(kept.kept_at));
-        let mut rows = rows.into_iter();
-        let mut joined = rows.next()?;
-        for row in rows {
-            for signed in row.signed {
-                if !joined.signed.contains(&signed) {
-                    joined.signed.push(signed);
-                }
+        join(rows)
+    }
+
+    /// [`Self::of`], when `probe` admits it now: a Server checks the kept signatures
+    /// against the keys it trusts and the Service's floor, as a move's target will, and
+    /// creates nothing. Only that refusal counts; a probe that can't be read, or that
+    /// can't check, leaves the move to find out.
+    pub async fn admitted(
+        &self,
+        namespace: &Namespace,
+        spec: &ResolvedServiceSpec,
+        probe: Option<&MachineId>,
+    ) -> Option<KeptServiceVersion> {
+        let kept = self.of(namespace, spec).await?;
+        let Some(probe) = probe else {
+            return Some(kept);
+        };
+        let carried = Carried {
+            rule: None,
+            versions: kept.signed.clone(),
+            source_built: kept.source_built.clone(),
+        };
+        let checked = self
+            .client
+            .check_container(
+                probe,
+                probe_want(namespace, spec),
+                async |_: &ContainerWant| carried,
+            )
+            .await;
+        match checked {
+            Err(error)
+                if error
+                    .refusal()
+                    .is_some_and(|refusal| refusal.capability == SIGNED_VERSION_CAPABILITY) =>
+            {
+                None
             }
+            Ok(()) | Err(_) => Some(kept),
         }
-        joined.signed.truncate(MAX_PRESENTED);
-        (!joined.signed.is_empty()).then_some(joined)
     }
 
     async fn carried(
@@ -129,6 +160,55 @@ impl KeptVersions {
             Some(kept) => (kept.signed, kept.source_built),
             None => (Vec::new(), None),
         }
+    }
+}
+
+/// The rows kept of one spec as one: the newest row with every other row's signatures
+/// after its own. A Server checks at most [`MAX_CHECKED`] signatures, and refuses a
+/// creation whose unchecked statements hold a forget, so forgets go first and the rest
+/// stop at that many. `None` when no row holds a signature.
+fn join(mut rows: Vec<KeptServiceVersion>) -> Option<KeptServiceVersion> {
+    rows.sort_by_key(|kept| std::cmp::Reverse(kept.kept_at));
+    let mut rows = rows.into_iter();
+    let mut joined = rows.next()?;
+    for row in rows {
+        for signed in row.signed {
+            if !joined.signed.contains(&signed) {
+                joined.signed.push(signed);
+            }
+        }
+    }
+    joined
+        .signed
+        .sort_by_key(|signed| !signed.open().is_ok_and(|body| body.forget_older));
+    joined.signed.truncate(MAX_CHECKED);
+    (!joined.signed.is_empty()).then_some(joined)
+}
+
+/// A creation of `spec` a probe checks: a slot no move uses.
+fn probe_want(namespace: &Namespace, spec: &ResolvedServiceSpec) -> ContainerWant {
+    ContainerWant::Running {
+        container: RunTarget::New(NewContainer {
+            slot: SlotKey {
+                namespace: namespace.clone(),
+                service: spec.name.clone(),
+                kind: ContainerKind::ServiceContainer,
+                creation_key: CreationKey::try_from(format!("kept-check:{}", spec.service_id))
+                    .expect("a probe's slot key is short and nonempty"),
+            },
+            resolved_spec: spec.clone(),
+            r#gen: Gen::FIRST,
+            deployment_id: None,
+            registry_auth: None,
+            registry_login: None,
+            image_prepared: true,
+            answer: AnswerWhen::Started,
+            image_id: None,
+            replaces: None,
+            source_built: None,
+        }),
+        rotation: RunRotation::Pending,
+        run: None,
     }
 }
 

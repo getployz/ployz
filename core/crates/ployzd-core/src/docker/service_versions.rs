@@ -248,6 +248,30 @@ mod tests {
         )
     }
 
+    /// A statement of the admitted digest that no admitting key signed is never kept, even
+    /// one that verified: only an admitting key's signature stood behind the creation.
+    #[test]
+    fn only_an_admitting_keys_versions_are_kept() {
+        let spec = spec(1);
+        let admitting = kept(&spec).signed;
+        let other = Signer::from_seed(&[8; 32]);
+        let body = ServiceVersion {
+            signer: SignerKey::Device(other.public().into()),
+            ..admitting.first().unwrap().open().unwrap()
+        };
+        let mut verified = admitting.clone();
+        verified.push(Signed::sign(&body, &other).unwrap());
+        let signer = Signer::from_seed(&[7; 32]);
+        let digest = PayloadDigest::of(&spec.to_requested(), &app()).unwrap();
+        let kept = KeptVersion::of(
+            digest,
+            &verified,
+            &[Approver::Signing(signer.public())],
+            None,
+        );
+        assert_eq!(kept.signed, admitting);
+    }
+
     async fn store() -> MachineSpecStore {
         let root = std::env::temp_dir().join(format!(
             "ployzd-kept-versions-{}",

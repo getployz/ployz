@@ -333,3 +333,54 @@ async fn a_build_of_a_picked_commit_carries_its_proof_only_to_the_services_the_p
         "worker runs web's image, but the pick named only web"
     );
 }
+
+/// Twelve statements of one spec kept across two Servers, the forget in the older row's
+/// tail: a Server checks at most eight and refuses a creation whose unchecked statements
+/// hold a forget, so the joined row carries the forget among the eight it presents.
+#[test]
+fn a_joined_row_presents_its_forget_within_what_a_server_checks() {
+    use ployz_core::authority::version::MAX_CHECKED;
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let spec = requested(ServiceMode::Global)
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let digest = PayloadDigest::of(&spec.to_requested(), &namespace).unwrap();
+    let signed = |seed: u8, forget_older: bool| {
+        let signer = Signer::from_seed(&[seed; 32]);
+        let body = ServiceVersion {
+            forget_older,
+            parent: None,
+            from: None,
+            cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+            namespace: namespace.clone(),
+            service: spec.name.clone(),
+            digest,
+            signed_at: Timestamp::now(),
+            signer: SignerKey::Device(signer.public().into()),
+            proposal: None,
+        };
+        Signed::sign(&body, &signer).unwrap()
+    };
+    let row = |seeds: std::ops::Range<u8>, forget: Option<u8>, kept_at: u64| {
+        ployz_core::KeptServiceVersion {
+            digest,
+            namespace: namespace.clone(),
+            spec: spec.clone(),
+            signed: seeds
+                .map(|seed| signed(seed, Some(seed) == forget))
+                .collect(),
+            source_built: None,
+            source_tag: None,
+            kept_at: Timestamp::from_millis(kept_at).unwrap(),
+        }
+    };
+    let joined = super::join(vec![row(10..16, Some(15), 1), row(1..7, None, 2)]).unwrap();
+    assert!(joined.signed.len() <= MAX_CHECKED);
+    assert!(
+        joined
+            .signed
+            .iter()
+            .any(|signed| signed.open().unwrap().forget_older),
+        "the forget was cut from what a Server checks"
+    );
+}
