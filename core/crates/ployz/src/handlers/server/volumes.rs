@@ -147,7 +147,10 @@ async fn remove(
 ) -> Result<Vec<KeptVolumeRemoval>, Error> {
     client
         .call_shared::<op::RemoveKeptVolumes>(
-            RemoveKeptVolumesRequest { volumes },
+            RemoveKeptVolumesRequest {
+                volumes,
+                deploy_lease: None,
+            },
             Call::once().to(target),
         )
         .await

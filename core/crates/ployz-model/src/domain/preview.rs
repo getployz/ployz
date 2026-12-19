@@ -195,6 +195,9 @@ pub enum PreviewRefusal {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ClosePreviewRequest {
     pub namespace: Namespace,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// List the previews this Server holds open.

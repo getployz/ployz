@@ -499,6 +499,28 @@ impl Volumes {
         Ok(self.inspect_copy(machine_id, name).await?.0)
     }
 
+    /// The Environment `name` belongs to: its `ployz.namespace` label when Docker holds the
+    /// Volume, else the Namespace its name was scoped by, for a Volume a step is about to
+    /// make. `None` when neither says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Docker's inspection fails for any reason but an absent Volume.
+    pub async fn volume_environment(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Option<Namespace>, Error> {
+        match decode_volume(self.docker.client.inspect_volume(name.as_str()).await) {
+            Ok(volume) => Ok(volume
+                .labels
+                .as_ref()
+                .and_then(|marks| marks.get(labels::NAMESPACE))
+                .and_then(|namespace| Namespace::parse(namespace).ok())),
+            Err(error) if volume_not_found(&error) => Ok(Namespace::of_volume(name)),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn inspect_copy(
         &self,
         machine_id: &MachineId,

@@ -20,6 +20,7 @@ impl LocalMachine {
             run,
             service,
             service_id,
+            ..
         } = request;
         crate::progress::phase(ServerPhase::Rotating);
         let keys = match service_id {

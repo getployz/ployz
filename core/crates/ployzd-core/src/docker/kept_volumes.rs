@@ -157,6 +157,23 @@ impl Lifecycle {
     /// Returns when the record or the stored specs can't be read, the record can't be
     /// written, or Docker can't list who mounts a Volume. Results for the names before it
     /// stand.
+    /// The Environment of the Volume this Machine kept as `name`, or `None` when it kept
+    /// none: a Kept Volume is anonymous, and only its record says whose it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the record can't be read.
+    pub async fn kept_environment(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Option<ployz_core::Namespace>, Error> {
+        Ok(self
+            .specs
+            .kept_volume(name)
+            .await?
+            .map(|record| record.volume.namespace))
+    }
+
     pub async fn remove_kept_volumes(
         &self,
         names: Vec<DockerVolumeName>,

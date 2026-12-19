@@ -70,6 +70,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
         .mirror_volume(
             &hand_over.from,
             MirrorVolumeRequest {
+                deploy_lease: None,
                 name: hand_over.old_volume.clone(),
                 ask: MirrorAsk::List,
                 approval: None,
@@ -156,6 +157,7 @@ async fn landed<C: MachineOperations>(client: &C, hand_over: &HandOver, to: Mach
             .mirror_volume(
                 &to,
                 MirrorVolumeRequest {
+                    deploy_lease: None,
                     name: hand_over.new_volume.clone(),
                     ask: MirrorAsk::List,
                     approval: None,
@@ -202,6 +204,7 @@ async fn pull<C: MachineOperations>(
             .mirror_volume(
                 &hand_over.from,
                 MirrorVolumeRequest {
+                    deploy_lease: None,
                     name: hand_over.old_volume.clone(),
                     ask: MirrorAsk::Pull { to, slot },
                     approval: None,
@@ -421,6 +424,7 @@ async fn carry<C: MachineOperations>(
         .mirror_volume(
             &hand_over.from,
             MirrorVolumeRequest {
+                deploy_lease: None,
                 name: hand_over.old_volume.clone(),
                 ask: MirrorAsk::Fence { to },
                 approval: None,
@@ -457,6 +461,7 @@ async fn carry<C: MachineOperations>(
             }
         };
         let land = MirrorVolumeRequest {
+            deploy_lease: None,
             name: hand_over.old_volume.clone(),
             ask: MirrorAsk::Land {
                 slot,
@@ -464,6 +469,7 @@ async fn carry<C: MachineOperations>(
                 origin: new_origin,
                 point,
                 signed: Box::new(EnsureContainerRequest {
+                    deploy_lease: None,
                     want: super::start::new_want(run),
                     rule: None,
                     versions: Vec::new(),
@@ -501,6 +507,7 @@ async fn keep_mirror<C: MachineOperations>(
         .mirror_volume(
             &hand_over.from,
             MirrorVolumeRequest {
+                deploy_lease: None,
                 name: hand_over.new_volume.clone(),
                 ask: MirrorAsk::Start {
                     home: operation.machine_id,
@@ -522,6 +529,7 @@ async fn keep_mirror<C: MachineOperations>(
         .mirror_volume(
             &operation.machine_id,
             MirrorVolumeRequest {
+                deploy_lease: None,
                 name: hand_over.new_volume.clone(),
                 ask: MirrorAsk::Pull {
                     to: hand_over.from,

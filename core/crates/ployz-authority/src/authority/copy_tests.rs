@@ -39,6 +39,7 @@ fn volume(name: &str) -> DockerVolumeName {
 
 fn seed() -> SeedVolumeRequest {
     SeedVolumeRequest {
+        deploy_lease: None,
         name: volume("app_vol-data"),
         into: volume("app_vol-data2"),
         guid: SnapshotGuid::new(42),

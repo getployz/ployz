@@ -130,6 +130,7 @@ impl Session {
         let body = ployz_core::authority::trash::open_into(&approval)
             .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
         let request = RestoreTrashIntoRequest {
+            deploy_lease: None,
             id: body.id,
             into: body.into,
             birth: body.birth,
@@ -231,6 +232,7 @@ async fn restore_call(
     client
         .call_shared::<op::RestoreTrash>(
             RestoreTrashRequest {
+                deploy_lease: None,
                 id,
                 promote,
                 replace,

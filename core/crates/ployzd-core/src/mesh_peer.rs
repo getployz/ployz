@@ -79,7 +79,13 @@ pub(crate) async fn volumes_on(
     observed: Option<[u8; 32]>,
 ) -> Result<Vec<DockerVolume>, PeerError> {
     let inventory = client
-        .list_volumes(op::ListVolumes::into_request(ListVolumesRequest { observed }).encode()?)
+        .list_volumes(
+            op::ListVolumes::into_request(ListVolumesRequest {
+                observed,
+                deploy_lease: None,
+            })
+            .encode()?,
+        )
         .await?
         .into_inner()
         .decode_response()?

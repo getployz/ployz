@@ -21,6 +21,7 @@ use ployz_core::{
 use tonic::{Request, Response, Status};
 
 use super::provenance::Provenance;
+use ployzd_core::machine::local_machine::deploy_lease::{detached, under};
 use ployzd_core::{
     certificates::service::{Certificates, PublishError},
     docker::{ContainerRuntime, ImageIngest},
@@ -28,7 +29,7 @@ use ployzd_core::{
     logs::{RpcStream, open_journal_logs, serve_logs},
     machine::{
         AdmittedSpec, BackupError, Caller, LocalMachine, LocalMachineError, LocalMachineRecord,
-        RecoveryError, Scope, SealingError, StoreError,
+        RecoveryError, Scope, SealingError, StoreError, local_machine::deploy_lease::Touches,
     },
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice},
@@ -292,6 +293,21 @@ macro_rules! catalog_ops {
 }
 ployz_core::rpc_catalog!(catalog_ops);
 
+/// Runs `$work` under the Deploy fence `$touches` and `$lease` admit, in its own task so
+/// the fence lives as long as the work; or answers the refusal.
+macro_rules! fenced {
+    ($local:expr, $lease:expr, $touches:expr, $work:expr) => {{
+        let fence = $local.deploy_fence($lease, $touches).await;
+        match fence {
+            // Boxed so a large work future is not moved on the stack.
+            Ok(fence) => under(fence, Box::pin($work))
+                .await
+                .unwrap_or_else(|error| Err(internal_response(error))),
+            Err(error) => local_error(error),
+        }
+    }};
+}
+
 /// Handlers that decode the request, pass it to the [`LocalMachine`] method of the same
 /// name, and answer its result. Written as `async_trait` expands
 /// an `async fn`, because the attribute leaves a macro in the impl unexpanded.
@@ -353,10 +369,7 @@ impl MachineRpc for MachineService {
         forget,
         prune_images,
         list_kept_volumes,
-        remove_kept_volumes,
-        snapshot_volume,
         list_snapshots,
-        mirror_volume,
         set_ingress_doors,
         set_private_access,
         set_backup_bucket,
@@ -365,6 +378,10 @@ impl MachineRpc for MachineService {
         read_bucket_key_copy,
         read_bucket_record,
         list_bucket_backups,
+        acquire_deploy_lease,
+        renew_deploy_lease,
+        release_deploy_lease,
+        break_deploy_lease,
     }
 
     async fn describe_contract(&self, request: Request<OpaquePayload>) -> Answer {
@@ -554,29 +571,56 @@ impl MachineRpc for MachineService {
     async fn restore_handoff(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
         let asked = request.get_ref().asks_progress();
-        let request = expect::<op::RestoreHandoff>(request)?;
+        let mut request = expect::<op::RestoreHandoff>(request)?;
         Ok(served(&local.clone(), asked, async move {
-            finish(local.restore_handoff(request).await)
+            let lease = request.deploy_lease.take();
+            let service = request.service.clone();
+            fenced!(
+                local,
+                lease.as_ref(),
+                Touches::Environment(&service.namespace),
+                async move { finish(local.restore_handoff(request).await) }
+            )
         }))
     }
 
     async fn update_container_limits(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::UpdateContainerLimits>(request)?;
-        finish(
-            local
-                .update_container_limits(request.container_id, request.spec)
-                .await,
+        fenced!(
+            local,
+            request.deploy_lease.as_ref(),
+            Touches::Container(&request.container_id),
+            {
+                let local = local.clone();
+                async move {
+                    finish(
+                        local
+                            .update_container_limits(request.container_id, request.spec)
+                            .await,
+                    )
+                }
+            }
         )
     }
 
     async fn update_container_placement(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::UpdateContainerPlacement>(request)?;
-        finish(
-            local
-                .update_container_placement(request.container_id, request.spec)
-                .await,
+        fenced!(
+            local,
+            request.deploy_lease.as_ref(),
+            Touches::Container(&request.container_id),
+            {
+                let local = local.clone();
+                async move {
+                    finish(
+                        local
+                            .update_container_placement(request.container_id, request.spec)
+                            .await,
+                    )
+                }
+            }
         )
     }
 
@@ -601,31 +645,39 @@ impl MachineRpc for MachineService {
         let asked = request.get_ref().asks_progress();
         let request = expect::<op::PrepareVolumes>(request)?;
         Ok(served(&local.clone(), asked, async move {
-            ployzd_core::progress::phase(ployz_core::ServerPhase::PreparingVolumes);
-            finish(local.prepare_volumes(request.specs).await)
+            let names: Vec<_> = request
+                .specs
+                .iter()
+                .flat_map(|spec| spec.volume_graph().mounted_volumes())
+                .filter_map(|volume| volume.source.managed_docker_volume_name())
+                .cloned()
+                .collect();
+            let touched: Vec<_> = names.iter().collect();
+            fenced!(
+                local,
+                request.deploy_lease.as_ref(),
+                Touches::Volumes(&touched),
+                {
+                    let local = local.clone();
+                    async move {
+                        ployzd_core::progress::phase(ployz_core::ServerPhase::PreparingVolumes);
+                        finish(local.prepare_volumes(request.specs).await)
+                    }
+                }
+            )
         }))
     }
 
     async fn list_volumes(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
         let request = expect::<op::ListVolumes>(request)?;
-        let machine_id = self.local_record().id();
-        let containers = match self.containers() {
-            Ok(containers) => containers,
-            Err(error) => return respond(error),
-        };
-        if let Some(observed) = request.observed {
-            let rows = containers.scans().borrow().volumes.clone();
-            let rows = ployzd_core::owners::matching(rows, observed)
-                .ok_or_else(|| Status::unavailable("Volume inspection changed"))?;
-            return respond(ployz_core::VolumeInventory {
-                volumes: rows.as_ref().clone(),
-                ..Default::default()
-            });
-        }
-        match containers.volumes().list_volumes(&machine_id).await {
-            Ok(inventory) => respond(inventory),
-            Err(error) => respond(RpcError::from(&error)),
-        }
+        let service = self.clone();
+        fenced!(
+            local,
+            request.deploy_lease.as_ref(),
+            Touches::Listing,
+            async move { service.listed_volumes(request).await }
+        )
     }
 
     async fn remove_volume(&self, request: Request<OpaquePayload>) -> Progressed {
@@ -633,8 +685,19 @@ impl MachineRpc for MachineService {
         let asked = request.get_ref().asks_progress();
         let request = expect::<op::RemoveVolume>(request)?;
         Ok(served(&local.clone(), asked, async move {
-            ployzd_core::progress::phase(ployz_core::ServerPhase::Removing);
-            finish(local.remove_volume(request.name, request.force).await)
+            let name = request.name.clone();
+            fenced!(
+                local,
+                request.deploy_lease.as_ref(),
+                Touches::Volumes(&[&name]),
+                {
+                    let local = local.clone();
+                    async move {
+                        ployzd_core::progress::phase(ployz_core::ServerPhase::Removing);
+                        finish(local.remove_volume(request.name, request.force).await)
+                    }
+                }
+            )
         }))
     }
 
@@ -643,11 +706,26 @@ impl MachineRpc for MachineService {
         let asked = request.get_ref().asks_progress();
         let request = expect::<op::RemoveVolumeExact>(request)?;
         Ok(served(&local.clone(), asked, async move {
-            ployzd_core::progress::phase(ployz_core::ServerPhase::Removing);
-            finish(
-                local
-                    .remove_volume_exact(request.name, request.incarnation, request.force)
-                    .await,
+            let name = request.name.clone();
+            fenced!(
+                local,
+                request.deploy_lease.as_ref(),
+                Touches::Volumes(&[&name]),
+                {
+                    let local = local.clone();
+                    async move {
+                        ployzd_core::progress::phase(ployz_core::ServerPhase::Removing);
+                        finish(
+                            local
+                                .remove_volume_exact(
+                                    request.name,
+                                    request.incarnation,
+                                    request.force,
+                                )
+                                .await,
+                        )
+                    }
+                }
             )
         }))
     }
@@ -667,20 +745,90 @@ impl MachineRpc for MachineService {
 
     async fn seed_volume(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        let request = expect::<op::SeedVolume>(request)?;
-        finish(local.seed_volume(&request).await)
+        let mut request = expect::<op::SeedVolume>(request)?;
+        let lease = request.deploy_lease.take();
+        let names = [request.name.clone(), request.into.clone()];
+        let touched: Vec<_> = names.iter().collect();
+        fenced!(local, lease.as_ref(), Touches::Volumes(&touched), {
+            let local = local.clone();
+            async move { finish(local.seed_volume(&request).await) }
+        })
     }
 
     async fn seed_copy(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        let request = expect::<op::SeedCopy>(request)?;
-        finish(local.seed_copy(request).await)
+        let mut request = expect::<op::SeedCopy>(request)?;
+        let lease = request.seed.deploy_lease.take();
+        let names = [request.seed.name.clone(), request.seed.into.clone()];
+        let touched: Vec<_> = names.iter().collect();
+        let fence = match local
+            .deploy_fence(lease.as_ref(), Touches::Volumes(&touched))
+            .await
+        {
+            Ok(fence) => fence,
+            Err(error) => return local_error(error),
+        };
+        // The fence goes with the step, into a restore from a backup that outlives it.
+        detached(Box::pin(async move {
+            finish(local.seed_copy(request, fence).await)
+        }))
+        .await
+        .unwrap_or_else(|error| Err(internal_response(error)))
     }
 
     async fn set_volume_size(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        let request = expect::<op::SetVolumeSize>(request)?;
-        finish(local.set_volume_size(&request).await)
+        let mut request = expect::<op::SetVolumeSize>(request)?;
+        let lease = request.deploy_lease.take();
+        let names = [request.name.clone()];
+        let touched: Vec<_> = names.iter().collect();
+        fenced!(local, lease.as_ref(), Touches::Volumes(&touched), {
+            let local = local.clone();
+            async move { finish(local.set_volume_size(&request).await) }
+        })
+    }
+
+    async fn snapshot_volume(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let mut request = expect::<op::SnapshotVolume>(request)?;
+        let lease = request.deploy_lease.take();
+        let names = [request.name.clone()];
+        let touched: Vec<_> = names.iter().collect();
+        fenced!(local, lease.as_ref(), Touches::Volumes(&touched), {
+            let local = local.clone();
+            async move { finish(local.snapshot_volume(request).await) }
+        })
+    }
+
+    async fn mirror_volume(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let mut request = expect::<op::MirrorVolume>(request)?;
+        let lease = request.deploy_lease.take();
+        let names = match &request.ask {
+            ployz_core::MirrorAsk::Land { into, .. } => vec![request.name.clone(), into.clone()],
+            ployz_core::MirrorAsk::Start { .. }
+            | ployz_core::MirrorAsk::Stop { .. }
+            | ployz_core::MirrorAsk::Pull { .. }
+            | ployz_core::MirrorAsk::Forget { .. }
+            | ployz_core::MirrorAsk::List
+            | ployz_core::MirrorAsk::Fence { .. } => vec![request.name.clone()],
+        };
+        let touched: Vec<_> = names.iter().collect();
+        fenced!(local, lease.as_ref(), Touches::Volumes(&touched), {
+            let local = local.clone();
+            async move { finish(local.mirror_volume(request).await) }
+        })
+    }
+
+    async fn remove_kept_volumes(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let mut request = expect::<op::RemoveKeptVolumes>(request)?;
+        let lease = request.deploy_lease.take();
+        let names = request.volumes.clone();
+        fenced!(local, lease.as_ref(), Touches::KeptVolumes(&names), {
+            let local = local.clone();
+            async move { finish(local.remove_kept_volumes(request).await) }
+        })
     }
 
     async fn list_trash(&self, request: Request<OpaquePayload>) -> Answer {
@@ -698,14 +846,27 @@ impl MachineRpc for MachineService {
 
     async fn restore_trash(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        let request = expect::<op::RestoreTrash>(request)?;
-        finish(local.restore_trash(&request).await)
+        let mut request = expect::<op::RestoreTrash>(request)?;
+        let lease = request.deploy_lease.take();
+        // The restore fences the Volume its entry was once its approval passed and it read
+        // the entry, and holds the fence in the detached restore.
+        detached(Box::pin(async move {
+            finish(local.restore_trash(&request, lease.as_ref()).await)
+        }))
+        .await
+        .unwrap_or_else(|error| Err(internal_response(error)))
     }
 
     async fn restore_trash_into(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        let request = expect::<op::RestoreTrashInto>(request)?;
-        finish(local.restore_trash_into(&request).await)
+        let mut request = expect::<op::RestoreTrashInto>(request)?;
+        let lease = request.deploy_lease.take();
+        let names = [request.into.clone()];
+        let touched: Vec<_> = names.iter().collect();
+        fenced!(local, lease.as_ref(), Touches::Volumes(&touched), {
+            let local = local.clone();
+            async move { finish(local.restore_trash_into(&request).await) }
+        })
     }
 
     async fn empty_trash(&self, request: Request<OpaquePayload>) -> Answer {
@@ -717,7 +878,16 @@ impl MachineRpc for MachineService {
     async fn close_preview(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::ClosePreview>(request)?;
-        finish(local.close_preview(request.namespace).await)
+        let namespace = request.namespace.clone();
+        fenced!(
+            local,
+            request.deploy_lease.as_ref(),
+            Touches::Environment(&namespace),
+            {
+                let local = local.clone();
+                async move { finish(local.close_preview(request.namespace).await) }
+            }
+        )
     }
 
     async fn list_previews(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1156,10 +1326,47 @@ impl MachineRpc for MachineService {
 }
 
 impl MachineService {
+    async fn listed_volumes(&self, request: ployz_core::ListVolumesRequest) -> Answer {
+        let machine_id = self.local_record().id();
+        let containers = match self.containers() {
+            Ok(containers) => containers,
+            Err(error) => return respond(error),
+        };
+        if let Some(observed) = request.observed {
+            let rows = containers.scans().borrow().volumes.clone();
+            let rows = ployzd_core::owners::matching(rows, observed)
+                .ok_or_else(|| Status::unavailable("Volume inspection changed"))?;
+            return respond(ployz_core::VolumeInventory {
+                volumes: rows.as_ref().clone(),
+                ..Default::default()
+            });
+        }
+        match containers.volumes().list_volumes(&machine_id).await {
+            Ok(inventory) => respond(inventory),
+            Err(error) => respond(RpcError::from(&error)),
+        }
+    }
+
     /// Admit and converge one Container, for ensure.v1 and the pinned route alike. Admission
     /// reads the spec alone, never the pin.
     async fn ensure(
         &self,
+        local: LocalMachine,
+        request: ployz_core::EnsureContainerRequest,
+    ) -> Answer {
+        let want = request.want.clone();
+        fenced!(
+            local,
+            request.deploy_lease.as_ref(),
+            Touches::Want(&want),
+            {
+                let local = local.clone();
+                async move { Self::ensure_admitted(local, request).await }
+            }
+        )
+    }
+
+    async fn ensure_admitted(
         local: LocalMachine,
         request: ployz_core::EnsureContainerRequest,
     ) -> Answer {
@@ -1519,6 +1726,16 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         | LocalMachineError::RunRestored(_) => {
             Ok(RpcError::caused(RpcErrorCode::Conflict, &error))
         }
+        LocalMachineError::DeployLeaseLost => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)
+            .with_details(serde_json::json!({
+                "reason": ployz_core::DEPLOY_LEASE_LOST,
+                "capability": ployz_core::ACQUIRE_DEPLOY_LEASE_CAPABILITY,
+            }))),
+        LocalMachineError::DeployLeaseHeld => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)
+            .with_details(serde_json::json!({
+                "reason": ployz_core::DEPLOY_LEASE_HELD,
+                "capability": ployz_core::BREAK_DEPLOY_LEASE_CAPABILITY,
+            }))),
         LocalMachineError::JoinerCannotFollowDoors { ref joiner } => Ok(RpcError::unsupported(
             error.to_string(),
         )

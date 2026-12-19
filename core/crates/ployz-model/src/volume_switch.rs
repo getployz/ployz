@@ -385,6 +385,10 @@ pub struct SeedVolumeRequest {
     pub name: DockerVolumeName,
     pub into: DockerVolumeName,
     pub guid: SnapshotGuid,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// Which stream a mirror asks its writer Machine for over the mesh.

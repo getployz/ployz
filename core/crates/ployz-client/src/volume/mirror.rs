@@ -121,6 +121,7 @@ pub async fn asked(
     Ok(client
         .call_shared::<op::MirrorVolume>(
             MirrorVolumeRequest {
+                deploy_lease: None,
                 name: docker.clone(),
                 ask,
                 approval: approval.cloned(),

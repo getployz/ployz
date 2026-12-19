@@ -51,4 +51,7 @@ pub struct MirrorVolumeRequest {
     /// needs and a Full caller's doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<crate::authority::Signed<crate::authority::MirrorStopStep>>,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }

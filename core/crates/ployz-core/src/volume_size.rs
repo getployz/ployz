@@ -26,6 +26,10 @@ pub struct SetVolumeSizeRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub allow_shrink: bool,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// The smallest bound a shrink accepts for a Volume that references `referenced_bytes`:

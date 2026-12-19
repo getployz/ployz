@@ -586,6 +586,21 @@ impl ContainerRuntime {
         self.lifecycle.standing.subscribe()
     }
 
+    /// Record `volume` as a Volume this Machine kept, as a removal does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn keep_for_test(&self, volume: ployz_core::KeptVolume) {
+        self.specs
+            .remove_keeping(
+                &volume.container.clone(),
+                vec![spec_store::KeptRecord {
+                    volume,
+                    created: chrono::Utc::now(),
+                }],
+            )
+            .await
+            .expect("the kept record is written");
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn spec_store_path_for_test(&self) -> &std::path::Path {

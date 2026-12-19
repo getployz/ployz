@@ -523,12 +523,13 @@ async fn a_trash_restore_of_another_servers_preview_changes_nothing() {
     let (served, _server) = plugin.serve(&dir.0);
     let machine = fixture.machine.clone().with_plugin(served);
     let request = ployz_core::RestoreTrashRequest {
+        deploy_lease: None,
         id: ployz_core::TrashId::parse(&id).unwrap(),
         promote: false,
         replace: None,
         approval: None,
     };
-    let refused = machine.restore_trash(&request).await;
+    let refused = machine.restore_trash(&request, None).await;
     assert!(
         matches!(refused, Err(Error::PreviewRefused(_))),
         "{refused:?}"
@@ -563,12 +564,13 @@ async fn a_trash_restore_of_an_entry_not_listed_readable_changes_nothing() {
     let (served, _server) = plugin.serve(&dir.0);
     let machine = fixture.machine.clone().with_plugin(served);
     let request = ployz_core::RestoreTrashRequest {
+        deploy_lease: None,
         id: ployz_core::TrashId::parse(&id).unwrap(),
         promote: false,
         replace: None,
         approval: None,
     };
-    let refused = machine.restore_trash(&request).await;
+    let refused = machine.restore_trash(&request, None).await;
     assert!(
         matches!(
             refused,
@@ -888,6 +890,7 @@ async fn an_operators_restore_into_a_new_volume_takes_only_an_approval_of_that_v
         .at_operator_scope();
     let elsewhere = ployz_core::MachineId::parse("5".repeat(32)).unwrap();
     let restore = |approval| ployz_core::RestoreTrashIntoRequest {
+        deploy_lease: None,
         id,
         into: ployz_core::DockerVolumeName::parse("app_restore").unwrap(),
         birth: birth.clone(),

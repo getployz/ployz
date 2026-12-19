@@ -517,6 +517,7 @@ impl CopyLifecycle for Client {
     ) -> Result<HandoffsRestored, RpcError> {
         self.call_shared::<op::RestoreHandoff>(
             RestoreHandoffRequest {
+                deploy_lease: None,
                 run: run.clone(),
                 service: service.clone(),
                 service_id,
@@ -582,6 +583,7 @@ impl DeployOperations for Client {
     ) -> Result<ployz_core::PreparedVolumes, RpcError> {
         self.call_shared::<op::PrepareVolumes>(
             ployz_core::PrepareVolumesRequest {
+                deploy_lease: None,
                 specs: specs.to_vec(),
             },
             Call::once().to(&MachineTarget::from(machine_id)),
@@ -602,6 +604,7 @@ impl DeployOperations for Client {
     ) -> Result<ContainerLimitsUpdated, RpcError> {
         self.call_shared::<op::UpdateContainerLimits>(
             UpdateContainerLimitsRequest {
+                deploy_lease: None,
                 container_id: *container_id,
                 spec: spec.clone(),
             },
@@ -621,6 +624,7 @@ impl DeployOperations for Client {
     ) -> Result<ContainerPlacementUpdated, RpcError> {
         self.call_shared::<op::UpdateContainerPlacement>(
             UpdateContainerPlacementRequest {
+                deploy_lease: None,
                 container_id: *container_id,
                 spec: spec.clone(),
             },

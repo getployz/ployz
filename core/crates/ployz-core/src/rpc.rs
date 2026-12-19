@@ -20,6 +20,7 @@ mod catalog;
 #[cfg(test)]
 mod catalog_tests;
 mod container;
+mod deploy_lease;
 mod enrollment;
 mod image;
 mod ingress;
@@ -37,6 +38,7 @@ pub use backup::*;
 pub use build_grant::*;
 pub use catalog::*;
 pub use container::*;
+pub use deploy_lease::*;
 pub use enrollment::*;
 pub use image::*;
 pub use ingress::*;
@@ -519,6 +521,10 @@ define_responses! {
     ImagesRemoved(ImagesRemoved) => "images_removed";
     BuildGrantMinted(BuildGrantMinted) => "build_grant_minted";
     BuildGrantInspected(BuildGrantInspected) => "build_grant_inspected";
+    DeployLeaseAcquired(DeployLeaseAcquired) => "deploy_lease_acquired";
+    DeployLeaseRenewed(DeployLeaseRenewed) => "deploy_lease_renewed";
+    DeployLeaseReleased(DeployLeaseReleased) => "deploy_lease_released";
+    DeployLeaseBroken(DeployLeaseBroken) => "deploy_lease_broken";
     CertificateMaterialPublished(CertificateMaterialPublished) => "certificate_material_published";
     LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";

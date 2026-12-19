@@ -222,9 +222,21 @@ macro_rules! base64_newtype {
 pub(crate) use base64_newtype;
 
 macro_rules! hex_id_newtype {
+    ($(#[$attribute:meta])* $name:ident, $label:literal, $len:expr, $expected:literal, random, secret) => {
+        hex_id_newtype!(@body $(#[$attribute])* $name, $label, $len, $expected);
+        hex_id_newtype!(@random $name, $len);
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(concat!(stringify!($name), "([redacted])"))
+            }
+        }
+    };
     ($(#[$attribute:meta])* $name:ident, $label:literal, $len:expr, $expected:literal, random) => {
         hex_id_newtype!($(#[$attribute])* $name, $label, $len, $expected);
-
+        hex_id_newtype!(@random $name, $len);
+    };
+    (@random $name:ident, $len:expr) => {
         impl $name {
             /// A new ID from a random UUID.
             #[must_use]
@@ -240,6 +252,15 @@ macro_rules! hex_id_newtype {
         }
     };
     ($(#[$attribute:meta])* $name:ident, $label:literal, $len:expr, $expected:literal) => {
+        hex_id_newtype!(@body $(#[$attribute])* $name, $label, $len, $expected);
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.debug_tuple(stringify!($name)).field(&self.as_str()).finish()
+            }
+        }
+    };
+    (@body $(#[$attribute:meta])* $name:ident, $label:literal, $len:expr, $expected:literal) => {
         $(#[$attribute])*
         #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
         #[serde(try_from = "String", into = "String")]
@@ -258,12 +279,6 @@ macro_rules! hex_id_newtype {
 
             pub fn as_str(&self) -> &str {
                 str::from_utf8(&self.0).expect("hex IDs are ASCII")
-            }
-        }
-
-        impl fmt::Debug for $name {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.debug_tuple(stringify!($name)).field(&self.as_str()).finish()
             }
         }
 
@@ -507,6 +522,39 @@ hex_id_newtype!(
     "32 lowercase hexadecimal characters",
     random
 );
+hex_id_newtype!(
+    /// One Deploy lease a Machine granted for one Environment on itself. The Machine mints
+    /// a fresh one for each grant, so a lease a restart, a break or a lapse ended never
+    /// matches a later grant.
+    DeployLeaseId,
+    "Deploy lease ID",
+    32,
+    "32 lowercase hexadecimal characters",
+    random,
+    secret
+);
+hex_id_newtype!(
+    /// A key a run mints for its `AcquireDeployLease` and shows no one. A resend carrying it
+    /// gets the run's own grant back; knowing the run's name gets nothing.
+    DeployLeaseResendKey,
+    "Deploy lease resend key",
+    32,
+    "32 lowercase hexadecimal characters",
+    random,
+    secret
+);
+
+/// The Deploy lease a step carries: the Environment it was granted for on this Machine,
+/// and the grant. A Machine admits the step only while `lease_id` is its current live grant
+/// for `environment`, and everything the step touches lies in `environment`. A step with
+/// no lease passes from a Full caller; an Operator's waits out any run holding an
+/// Environment it touches.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, TS)]
+pub struct DeployLease {
+    pub environment: Namespace,
+    pub lease_id: DeployLeaseId,
+}
+
 hex_id_newtype!(
     /// One peer pull, as its caller names it, so a second call can ask about it.
     PeerPullId,
@@ -971,6 +1019,14 @@ impl Namespace {
     pub fn volume_name(&self, logical: &DockerVolumeName) -> DockerVolumeName {
         DockerVolumeName::parse(format!("{self}_{logical}"))
             .expect("a Namespace and Docker Volume name are each non-empty")
+    }
+
+    /// The Namespace whose `volume_name` built `physical`, or `None` for a name no
+    /// Namespace owns.
+    #[must_use]
+    pub fn of_volume(physical: &DockerVolumeName) -> Option<Self> {
+        let (namespace, _) = physical.as_str().split_once('_')?;
+        Self::parse(namespace).ok()
     }
 
     /// The declared name inside a physical name `volume_name` built; a Namespace holds no `_`.

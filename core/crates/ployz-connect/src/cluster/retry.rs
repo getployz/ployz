@@ -145,6 +145,7 @@ async fn a_keyed_mutation_is_sent_again_exactly_as_it_was() {
     let answer = client
         .call::<op::SnapshotVolume>(
             SnapshotVolumeRequest {
+                deploy_lease: None,
                 name: DockerVolumeName::parse("app_data").unwrap(),
                 ask: SnapshotAsk::Manual {
                     request: "r1".to_owned(),

@@ -46,6 +46,22 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
+        "ployz.deploy.lease.acquire.v1",
+        "refused legibly: nothing takes leases yet; a driver that does fails its run naming the Server whose older daemon refuses the unknown call",
+    ),
+    (
+        "ployz.deploy.lease.renew.v1",
+        "refused legibly: sent only under a lease that Server granted, so an older daemon never gets it",
+    ),
+    (
+        "ployz.deploy.lease.release.v1",
+        "refused legibly: sent only under a lease that Server granted, so an older daemon never gets it",
+    ),
+    (
+        "ployz.deploy.lease.break.v1",
+        "refused legibly: only a person breaks a lease, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.backup.bucket.v1",
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),

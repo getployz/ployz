@@ -62,12 +62,18 @@ impl LocalMachine {
     /// # Errors
     ///
     /// Returns [`Error::CopyRefused`] for a step that does not open here, or the plugin's error.
-    pub async fn seed_copy(&self, request: SeedCopyRequest) -> Result<VolumeCopyView, Error> {
+    /// Seed a Volume's copy under `fence`, which a copy from a backup hands to the restore it
+    /// starts in the background, so the fence holds until that restore ends.
+    pub async fn seed_copy(
+        &self,
+        request: SeedCopyRequest,
+        fence: Option<super::deploy_lease::DeployFence>,
+    ) -> Result<VolumeCopyView, Error> {
         let into = request.seed.into.clone();
         match self.admit_copy(request, CopySource::Point).await? {
             Admitted::Seeded(view) => Ok(*view),
             Admitted::Backup(request, step) => {
-                match self.keep_restore((*request).clone(), step).await? {
+                match self.keep_restore((*request).clone(), step, fence).await? {
                     super::backup_restore::Kept::Started | super::backup_restore::Kept::Running => {
                         Ok(VolumeCopyView::of(None))
                     }
@@ -185,12 +191,20 @@ impl LocalMachine {
             .map_err(Error::StoragePreparation)
     }
 
+    /// Restore a Trash entry, fenced by `lease` on the Volume the entry was, which only the
+    /// Trash listing names. The fence holds until the detached restore ends.
     pub async fn restore_trash(
         &self,
         request: &ployz_core::RestoreTrashRequest,
+        lease: Option<&ployz_core::DeployLease>,
     ) -> Result<ployz_core::TrashRestored, Error> {
         self.admit_trash(request.approval.as_ref(), request.into())
             .await?;
+        // A lease that is no live grant is refused before the Trash is read.
+        if lease.is_some() {
+            self.deploy_fence(lease, super::deploy_lease::Touches::Listing)
+                .await?;
+        }
         let switch = self.lock_switch().await?;
         let trash: ployz_core::TrashList = self
             .volume_verb(
@@ -209,9 +223,13 @@ impl LocalMachine {
                 })
             })?;
         let name = entry.name.clone();
+        let fence = self
+            .deploy_fence(lease, super::deploy_lease::Touches::Volumes(&[&name]))
+            .await?;
         let request = request.clone();
         switch
             .finish_detached(move |switch| async move {
+                let _fence = fence;
                 switch.open_preview_arrival(&name).await?;
                 switch
                     .volume_verb(
