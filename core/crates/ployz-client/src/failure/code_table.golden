@@ -211,6 +211,7 @@ staging/unreadable | conflict | {"path":"p.json"}
 staging/foreign | conflict | {"path":"p.json"}
 patch/conflicts | conflict | {"conflicts":[{"kind":{"conflict":"gone"},"service":"web","service_id":null}]}
 patch/births | conflict | {"volumes":["shop--production_data"]}
+patch/unbound-build | invalid_argument | {"image":"ployz-build/web:pending","service":"web"}
 patch/no-cluster | conflict | null
 patch/unsettled | unavailable | null
 patch/read | unavailable | null

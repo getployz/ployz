@@ -15,7 +15,7 @@ use ployz_core::{
     AcquireDeployLeaseRequest, DeployEvent, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
     EnvironmentValues, ExecutionError, MachineId, MachineObservation, Namespace, Operator,
-    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer,
+    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -44,6 +44,11 @@ pub enum PatchDeployError {
     Read(#[source] RpcError),
     #[error("The Server this client entered by holds no Sealing Key, which a version signs for.")]
     NoCluster,
+    /// A built image named by anything but its digest binds the signature to no content.
+    #[error(
+        "{service} names its built image {image} without a digest, so signing it would approve whatever later lands under that name. Build {service} again and deploy the image it names by digest."
+    )]
+    UnboundBuild { service: ServiceName, image: String },
     #[error(transparent)]
     Pin(#[from] PinError),
     #[error("A Service's spec has no form to sign.")]
@@ -76,6 +81,7 @@ impl crate::coded::Coded for PatchDeployError {
             Self::Conflicts(_) => Code::Conflict,
             Self::Read(error) => error.code.clone(),
             Self::NoCluster | Self::Births { .. } | Self::CopyElsewhere { .. } => Code::Conflict,
+            Self::UnboundBuild { .. } => Code::InvalidArgument,
             Self::Pin(_) | Self::Lease(_) | Self::Unsettled | Self::FirstCopyUnread { .. } => {
                 Code::Unavailable
             }
@@ -93,6 +99,9 @@ impl crate::coded::Coded for PatchDeployError {
                 Some(serde_json::json!({ "volume": volume, "machines": machines }))
             }
             Self::FirstCopyUnread { machines } => Some(serde_json::json!({ "machines": machines })),
+            Self::UnboundBuild { service, image } => {
+                Some(serde_json::json!({ "service": service, "image": image }))
+            }
             Self::Read(_)
             | Self::NoCluster
             | Self::Pin(_)
@@ -523,11 +532,18 @@ async fn plan<F: Fleet>(
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));
     }
+    // A built image has no tag to pin: only its digest ties the signature to content.
+    if let Some(target) = (overlay.targets.iter()).find(|target| {
+        let image = &target.spec.container.image;
+        ployz_core::is_built_image(image) && !content_addressed(image)
+    }) {
+        return Err(PatchDeployError::UnboundBuild {
+            service: target.spec.name.clone(),
+            image: target.spec.container.image.clone(),
+        });
+    }
     let pinning: Vec<&mut Target> = (overlay.targets.iter_mut())
-        .filter(|target| {
-            let image = &target.spec.container.image;
-            !content_addressed(image) && !ployz_core::is_built_image(image)
-        })
+        .filter(|target| !content_addressed(&target.spec.container.image))
         .collect();
     // One registry round trip each, so they go at once.
     let fleet_ref: &F = fleet;

@@ -209,23 +209,35 @@ fn machine(digit: char) -> MachineId {
 }
 
 fn bump() -> Patch {
+    image_to("ghcr.io/getployz/api:2")
+}
+
+/// The running Service's image changed to `to`.
+fn image_to(to: &str) -> Patch {
     let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
     patch.stage(
         service_id('a'),
         ServiceName::parse("api").unwrap(),
         Edit::Image(Change {
             from: "ghcr.io/getployz/api:1".into(),
-            to: "ghcr.io/getployz/api:2".into(),
+            to: to.into(),
         }),
     );
     patch
 }
 
 async fn deploy(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
+    deploy_patch(fake, &bump()).await
+}
+
+async fn deploy_patch(
+    fake: &mut Fake,
+    patch: &Patch,
+) -> Result<Option<super::Deployed>, PatchDeployError> {
     let signer = Signer::from_seed(&[7; 32]);
     run(
         fake,
-        &bump(),
+        patch,
         &signer,
         &CancellationToken::new(),
         None,
@@ -264,6 +276,32 @@ async fn a_run_plans_again_under_the_leases_it_took_before_any_step() {
             (machine('2'), Held::Throughout)
         ])
     );
+}
+
+/// A built image's name binds the signature to nothing until it names its digest: a
+/// staged `ployz-build/api:pending` would approve whatever later lands under that name.
+#[tokio::test]
+async fn a_built_image_is_signed_only_when_named_by_digest() {
+    let mut fake = Fake::with_plans(&[&[machine('1')], &[machine('1')]]);
+    let refused = deploy_patch(&mut fake, &image_to("ployz-build/api:pending")).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::UnboundBuild { image, .. }) if image == "ployz-build/api:pending"),
+        "{refused:?}"
+    );
+    assert_eq!(fake.count("acquire"), 0);
+    assert_eq!(fake.count("confirm"), 0);
+
+    let bound = format!("ployz-build/api@sha256:{}", "3".repeat(64));
+    let mut fake = Fake::with_plans(&[&[machine('1')], &[machine('1')]]);
+    let deployed = deploy_patch(&mut fake, &image_to(&bound))
+        .await
+        .unwrap()
+        .unwrap();
+    let images: Vec<&str> = (deployed.overlay.targets.iter())
+        .map(|target| target.spec.container.image.as_str())
+        .collect();
+    assert_eq!(images, [bound.as_str()]);
+    assert_eq!(fake.count("confirm"), 1);
 }
 
 #[tokio::test]
