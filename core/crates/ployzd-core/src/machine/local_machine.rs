@@ -175,6 +175,8 @@ pub enum Error {
     DeviceSlot,
     #[error("only an approved Device manages Devices")]
     NeedsFullScope,
+    #[error("This key may only read, so this Server changes nothing for it.")]
+    ReadOnly,
     #[error("passkey {0} has the same key as an approved Device")]
     PasskeyIsDevice(DeviceCode),
     #[error("device {0} has the same key as a trusted passkey")]

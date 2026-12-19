@@ -276,6 +276,8 @@ fn resetting_keeps_every_persisted_field_but_the_body() {
         removed_members,
         membership_cluster,
         enrollment,
+        clients,
+        removed_clients,
     } = before.clone();
 
     let LocalMachineRecord {
@@ -300,6 +302,8 @@ fn resetting_keeps_every_persisted_field_but_the_body() {
         removed_members: kept_removed_members,
         membership_cluster: kept_cluster,
         enrollment: kept_enrollment,
+        clients: kept_browsers,
+        removed_clients: kept_removed_browsers,
     } = before.into_resetting();
 
     assert_eq!(
@@ -324,6 +328,8 @@ fn resetting_keeps_every_persisted_field_but_the_body() {
     assert_eq!(kept_removed_members, removed_members);
     assert_eq!(kept_cluster, membership_cluster);
     assert_eq!(kept_enrollment, enrollment);
+    assert_eq!(kept_browsers, clients);
+    assert_eq!(kept_removed_browsers, removed_clients);
 }
 
 #[test]

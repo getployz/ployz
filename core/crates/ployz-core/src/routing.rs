@@ -13,6 +13,9 @@ pub const CLOUD_ROUTED_HEADER: &str = "ployz-cloud-routed";
 /// Marks a request from an `Operator` Management Client. The Machine's edge sets it from
 /// the caller's slot. Like [`CLOUD_ROUTED_HEADER`] it only ever narrows.
 pub const OPERATOR_SCOPE_HEADER: &str = "ployz-operator-scope";
+/// Marks a request from a `ReadOnly` Management Client, set and read as
+/// [`OPERATOR_SCOPE_HEADER`] is. It outranks that mark: a call carrying both is `ReadOnly`.
+pub const READ_ONLY_SCOPE_HEADER: &str = "ployz-read-only-scope";
 pub const CLIENT_USER_AGENT: &str = concat!("ployz/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone, Debug, Eq, PartialEq)]

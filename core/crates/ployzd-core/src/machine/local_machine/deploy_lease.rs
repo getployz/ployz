@@ -318,6 +318,7 @@ impl LocalMachine {
         &self,
         request: AcquireDeployLeaseRequest,
     ) -> Result<DeployLeaseAcquired, Error> {
+        self.refuse_read_only()?;
         Ok(self.deploy_leases.acquire(request, Instant::now()))
     }
 
@@ -326,6 +327,7 @@ impl LocalMachine {
         &self,
         request: RenewDeployLeaseRequest,
     ) -> Result<DeployLeaseRenewed, Error> {
+        self.refuse_read_only()?;
         Ok(self.deploy_leases.renew(&request, Instant::now()))
     }
 
@@ -334,6 +336,7 @@ impl LocalMachine {
         &self,
         request: ReleaseDeployLeaseRequest,
     ) -> Result<DeployLeaseReleased, Error> {
+        self.refuse_read_only()?;
         Ok(self.deploy_leases.release(&request, Instant::now()))
     }
 
@@ -341,6 +344,7 @@ impl LocalMachine {
         &self,
         request: BreakDeployLeaseRequest,
     ) -> Result<DeployLeaseBroken, Error> {
+        self.refuse_read_only()?;
         Ok(self.deploy_leases.break_lease(request).await)
     }
 
@@ -353,9 +357,9 @@ impl LocalMachine {
     /// # Errors
     ///
     /// [`Error::DeployLeaseLost`] when `lease` is not this Machine's current live grant for
-    /// its Environment, or the step touches anything outside that Environment, and
+    /// its Environment, or the step touches anything outside that Environment,
     /// [`Error::DeployLeaseHeld`] for an Operator's step with no lease in a leased
-    /// Environment.
+    /// Environment, and [`Error::ReadOnly`] for a read-only caller with a lease.
     pub async fn deploy_fence(
         &self,
         lease: Option<&DeployLease>,
@@ -374,6 +378,7 @@ impl LocalMachine {
                 .map(Some)
                 .ok_or(Error::DeployLeaseHeld);
         };
+        self.refuse_read_only()?;
         // A lapsed lease is refused as lost before a lookup of a Container the newer run
         // may have removed answers in its place.
         if self.deploy_leases.admit(lease, Instant::now()).is_none() {

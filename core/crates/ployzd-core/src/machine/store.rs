@@ -1028,7 +1028,7 @@ impl LocalMachineStore {
                 }
             }
             for key in &set.removed_keys {
-                if !record.removed_keys.contains(key) {
+                if !matches!(key, KeyRef::Client { .. }) && !record.removed_keys.contains(key) {
                     record.removed_keys.push(*key);
                 }
                 match *key {
@@ -1057,6 +1057,7 @@ impl LocalMachineStore {
                             .passkeys
                             .retain(|held| held.passkey.public_key != key);
                     }
+                    KeyRef::Client { key } => record.forget_client(key),
                 }
             }
             record.merge_removals(&set.removed_members);
@@ -1254,7 +1255,18 @@ impl LocalMachineStore {
             .map(|held| KeyRef::Signing {
                 key: held.grant.key.into(),
             });
-        let mut named: Vec<KeyRef> = device.into_iter().chain(passkeys).chain(grants).collect();
+        let clients = self
+            .record
+            .clients
+            .iter()
+            .map(|client| KeyRef::Client { key: client.key })
+            .filter(|client| client.code() == code);
+        let mut named: Vec<KeyRef> = device
+            .into_iter()
+            .chain(passkeys)
+            .chain(grants)
+            .chain(clients)
+            .collect();
         named.dedup();
         match named.as_slice() {
             [] => Ok(false),
@@ -1324,9 +1336,12 @@ impl LocalMachineStore {
             (KeyRef::Passkey { key }, ployz_core::authority::TrustedKey::Passkey(passkey)) => {
                 passkey.passkey.public_key == key
             }
-            (KeyRef::Passkey { .. }, _) => false,
+            (KeyRef::Passkey { .. } | KeyRef::Client { .. }, _) => false,
         };
-        let held = trusted.keys().any(holds);
+        let held = match key {
+            KeyRef::Client { key } => self.record.clients.iter().any(|client| client.key == key),
+            KeyRef::Signing { .. } | KeyRef::Passkey { .. } => trusted.keys().any(holds),
+        };
         let whole_cluster = |held: &&ployz_core::authority::TrustedKey| held.kind().whole_cluster();
         if trusted.keys().filter(whole_cluster).any(holds)
             && trusted.keys().filter(whole_cluster).count() == 1
@@ -1334,7 +1349,7 @@ impl LocalMachineStore {
             return Err(StoreError::LastKey(key.code()));
         }
         self.commit_if_changed(|record| {
-            if !record.removed_keys.contains(&key) {
+            if !matches!(key, KeyRef::Client { .. }) && !record.removed_keys.contains(&key) {
                 record.removed_keys.push(key);
             }
             match key {
@@ -1362,6 +1377,7 @@ impl LocalMachineStore {
                         .passkeys
                         .retain(|held| held.passkey.public_key != key);
                 }
+                KeyRef::Client { key } => record.forget_client(key),
             }
             Ok(held)
         })
@@ -1393,6 +1409,30 @@ impl LocalMachineStore {
                 record.passkeys.push(trusted);
             }
             Ok(!held)
+        })
+    }
+
+    /// Trust `trusted` as a browser's or visitor's key, in place of an approval it already
+    /// holds. Returns whether the record changed.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::KeyRemoved`] for a key this Machine removed, and a storage
+    /// error if the updated record cannot be saved atomically.
+    pub fn approve_client(
+        &mut self,
+        _held: &KeyChangeHeld,
+        trusted: ployz_core::authority::TrustedClient,
+    ) -> Result<bool, StoreError> {
+        if self.record.removed_clients.contains(&trusted.key) {
+            return Err(StoreError::KeyRemoved(KeyRef::Client { key: trusted.key }));
+        }
+        self.commit_if_changed(|record| {
+            if record.clients.contains(&trusted) {
+                return Ok(false);
+            }
+            record.clients.retain(|client| client.key != trusted.key);
+            record.clients.push(trusted);
+            Ok(true)
         })
     }
 
@@ -1939,6 +1979,10 @@ fn removed_key_text(key: &KeyRef) -> String {
         ),
         KeyRef::Passkey { key } => format!(
             "Passkey {} was removed from this Server for good. Add a new passkey instead.",
+            key.code()
+        ),
+        KeyRef::Client { .. } => format!(
+            "Key {} was removed from this Server for good. Make a new key instead.",
             key.code()
         ),
     }

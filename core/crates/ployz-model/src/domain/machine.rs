@@ -58,6 +58,16 @@ impl ClientKey {
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    /// Parse the 64-digit lowercase hex form it displays as.
+    ///
+    /// # Errors
+    /// Returns a [`ValueError`] when `value` is not 64 lowercase hex digits.
+    pub fn parse(value: &str) -> Result<Self, ValueError> {
+        DeviceKey::parse(value)
+            .map(|key| Self(*key.as_bytes()))
+            .map_err(|_| ValueError::new("Client key", value, "64 lowercase hex digits"))
+    }
 }
 
 impl fmt::Display for ClientKey {

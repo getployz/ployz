@@ -256,12 +256,15 @@ fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
-    let full = local && Provenance::of_headers(request.headers()).scope() == ManagementScope::Full;
-    let provenance = if full {
-        Provenance::new(ManagementScope::Full, false)
-    } else {
-        Provenance::new(ManagementScope::Operator, false)
-    };
+    let claimed = Provenance::of_headers(request.headers()).scope();
+    let provenance = Provenance::new(
+        if local {
+            claimed
+        } else {
+            claimed.min(ManagementScope::Operator)
+        },
+        false,
+    );
     if !local && request.uri().path() == op::SetManagementClient::PATH {
         return Some(
             ployz_core::hinted_status(
@@ -384,6 +387,12 @@ struct NeedsFullAccess {
 }
 
 #[derive(Debug, thiserror::Error)]
+#[error("This key may only read, so this Server refuses {capability}.")]
+struct ReadOnlyKey {
+    capability: &'static str,
+}
+
+#[derive(Debug, thiserror::Error)]
 #[error("Management slots require a local or authenticated management connection")]
 struct NeedsManagementConnection;
 
@@ -399,14 +408,19 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
         return None;
     }
     let capability = ployz_core::capability_of(path)?;
-    Some(
-        ployz_core::hinted_status(
+    let status = match scope {
+        ManagementScope::ReadOnly => ployz_core::hinted_status(
+            tonic::Code::PermissionDenied,
+            &ReadOnlyKey { capability },
+            serde_json::json!({ "capability": capability }),
+        ),
+        ManagementScope::Operator | ManagementScope::Full => ployz_core::hinted_status(
             tonic::Code::PermissionDenied,
             &NeedsFullAccess { capability },
             serde_json::json!({ "capability": capability, "next": "ployz login" }),
-        )
-        .into_http(),
-    )
+        ),
+    };
+    Some(status.into_http())
 }
 
 #[cfg(test)]

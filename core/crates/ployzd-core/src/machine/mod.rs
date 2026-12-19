@@ -245,6 +245,15 @@ pub struct LocalMachineRecord {
     /// withdrawal from a trusted Member.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     removed_members: Vec<RemovedMember>,
+    /// Browser and visitor keys a person approved here. Each connects at the scope its
+    /// access names until it expires, and signs nothing. A daemon from before them ignores
+    /// them, so it admits none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    clients: Vec<ployz_core::authority::TrustedClient>,
+    /// Browser and visitor keys this Machine stopped trusting, kept apart from
+    /// `removed_keys` so a daemon from before them still reads that list. Never shrinks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    removed_clients: Vec<ClientKey>,
 }
 
 pub(crate) use ployz_core::RemovedMember;
@@ -533,12 +542,57 @@ impl LocalMachineRecord {
             .and_then(|slot| slot.pending())
     }
 
-    /// Whether `remote` is any slot's accepted key, so it may run operational RPCs.
+    /// Whether `remote` is any slot's accepted key, or a browser or visitor key live on
+    /// this Machine's clock, so it may run operational RPCs.
     #[must_use]
     pub fn accepts_management_client(&self, remote: &ClientKey) -> bool {
         self.management_clients
             .values()
             .any(|slot| slot.accepted().as_ref() == Some(remote))
+            || self.live_client(remote).is_some()
+    }
+
+    #[must_use]
+    pub fn clients(&self) -> &[ployz_core::authority::TrustedClient] {
+        &self.clients
+    }
+
+    /// The browser or visitor key `remote`, while it is live on this Machine's clock.
+    #[must_use]
+    pub fn live_client(&self, remote: &ClientKey) -> Option<&ployz_core::authority::TrustedClient> {
+        self.clients
+            .iter()
+            .find(|client| client.key == *remote)
+            .filter(|client| client.live_at(ployz_core::authority::Timestamp::now()))
+    }
+
+    /// When the browser or visitor key `remote` stops connecting, or `None` for any other.
+    #[must_use]
+    pub fn client_expires_at(
+        &self,
+        remote: &ClientKey,
+    ) -> Option<ployz_core::authority::Timestamp> {
+        self.clients
+            .iter()
+            .find(|client| client.key == *remote)
+            .map(|client| client.expires_at)
+    }
+
+    /// Stop trusting the browser or visitor key `key` for good.
+    fn forget_client(&mut self, key: ClientKey) {
+        self.clients.retain(|client| client.key != key);
+        if !self.removed_clients.contains(&key) {
+            self.removed_clients.push(key);
+        }
+    }
+
+    /// Whether any Management Client slot holds `remote`, accepted, pending or cleared.
+    pub(crate) fn slot_holds(&self, remote: &ClientKey) -> bool {
+        self.management_clients.values().any(|slot| {
+            slot.accepted().as_ref() == Some(remote)
+                || slot.pending().as_ref() == Some(remote)
+                || slot.clears(remote)
+        })
     }
 
     #[must_use]
@@ -557,10 +611,16 @@ impl LocalMachineRecord {
             .map(|(label, _)| label)
     }
 
-    /// What `remote` may call: the widest scope of any slot holding it as its accepted
-    /// or pending key, or `None` when no slot holds it.
+    /// What `remote` may call: a browser or visitor key's scope while it is live, else the
+    /// widest scope of any slot holding it as its accepted or pending key, or `None` when
+    /// neither holds it.
     #[must_use]
     pub fn management_scope(&self, remote: &ClientKey) -> Option<ployz_core::ManagementScope> {
+        if self.clients.iter().any(|client| client.key == *remote) {
+            return self
+                .live_client(remote)
+                .map(|client| client.access.scope().into());
+        }
         let held = self.management_clients.values().any(|slot| {
             slot.accepted().as_ref() == Some(remote) || slot.pending().as_ref() == Some(remote)
         });
@@ -764,6 +824,8 @@ impl LocalMachineRecord {
             removed_keys: Vec::new(),
             removed_grants: Vec::new(),
             removed_members: Vec::new(),
+            clients: Vec::new(),
+            removed_clients: Vec::new(),
         })
     }
 

@@ -77,13 +77,25 @@ pub enum CapabilityAdvertisement {
 /// is a full CLI key the Machine trusts now: an accepted slot whose label is the
 /// [`DeviceCode`](crate::DeviceCode) label of the key it holds, and that no CI or agent
 /// grant holds. `cloud`, every `cli-*` slot Cloud minted, a pending key and any other label
-/// are `Operator`. The local socket is `Full`.
+/// are `Operator`. A browser or visitor key a person approved holds the scope its approval
+/// names until it expires. The local socket is `Full`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ManagementScope {
+    /// Reads state, logs masked as an Operator's, and changes nothing.
+    ReadOnly,
     /// Drives Deploys and reads state, but never execs into a container, opens a
     /// tunnel, or reads back an env value the Machine opened from Sealed ciphertext.
     Operator,
     Full,
+}
+
+impl From<crate::authority::ClientScope> for ManagementScope {
+    fn from(scope: crate::authority::ClientScope) -> Self {
+        match scope {
+            crate::authority::ClientScope::ReadOnly => Self::ReadOnly,
+            crate::authority::ClientScope::Operator => Self::Operator,
+        }
+    }
 }
 
 /// The only protobuf-shaped value understood by tonic and the transparent proxy.

@@ -526,7 +526,9 @@ fn holds_full(record: &LocalMachineRecord, key: &ClientKey) -> Result<(), Error>
     }
     match record.management_scope(key) {
         Some(ManagementScope::Full) => Ok(()),
-        Some(ManagementScope::Operator) | None => Err(Error::NeedsFullScope),
+        Some(ManagementScope::Operator | ManagementScope::ReadOnly) | None => {
+            Err(Error::NeedsFullScope)
+        }
     }
 }
 

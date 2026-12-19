@@ -467,12 +467,29 @@ where
     ended
 }
 
-/// Completes once a published record no longer admits `remote`.
+/// Completes once a published record no longer admits `remote`, or once its browser or
+/// visitor key expires on this Machine's clock.
 async fn revoked(mut records: watch::Receiver<Arc<LocalMachineRecord>>, remote: ClientKey) {
     loop {
-        if records.changed().await.is_err() {
-            // The record owner stopped; shutdown ends this connection.
-            return std::future::pending().await;
+        let now = ployz_core::authority::Timestamp::now().as_millis();
+        let left = records
+            .borrow()
+            .client_expires_at(&remote)
+            .map(|at| at.as_millis())
+            .filter(|at| *at > now)
+            .map(|at| Duration::from_millis(at - now));
+        let expiry = async {
+            match left {
+                Some(left) => tokio::time::sleep(left).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            changed = records.changed() => if changed.is_err() {
+                // The record owner stopped; shutdown ends this connection.
+                return std::future::pending().await;
+            },
+            () = expiry => {}
         }
         if !records
             .borrow_and_update()

@@ -4,7 +4,7 @@
 //! change to every Server over its own connection.
 //!
 //! `ployz key add pk1_…` instead trusts an install command's key on this Server only;
-//! see [`line`].
+//! see [`line`]. `--visitor` and `--browser` trust a key that only connects; see [`client`].
 
 use clap::{Arg, ArgGroup, ArgMatches, Command};
 use ployz_core::authority::{Grant, KeyKind, KeyName, KeyPlaces, SigningPublicKey};
@@ -22,6 +22,7 @@ use crate::cluster::Call;
 use crate::connect::Client;
 use crate::ui::{self, Cell, Gaps, Table, Tone};
 
+mod client;
 mod line;
 pub(in crate::handlers) mod login;
 pub(super) mod members;
@@ -52,6 +53,8 @@ pub(crate) fn add_command(command: Command) -> Command {
     .long_about(concat!(
         "With --ci, make a CI key on every server, and print its PLOYZ_KEY once. An agent ",
         "gets its key from ployz login --agent.\n\n",
+        "With --visitor or --browser, trust a key that only connects, on every server, until ",
+        "it expires. It signs nothing, so it never deploys on its own.\n\n",
         "With the key from an install command (pk1_…), trust it on this Server only. Run it ",
         "on each Server that should trust it. Before a Server joins a Cluster, it replaces ",
         "the key the Server trusts to join or found one, once you confirm at this Server's ",
@@ -69,7 +72,23 @@ pub(crate) fn add_command(command: Command) -> Command {
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
     .arg(switch("ci", None).help("A key for a CI pipeline"))
-    .group(ArgGroup::new("kind").args(["line", "ci"]).required(true))
+    .arg(
+        value("visitor", None)
+            .value_name("KEY")
+            .help("Let this key read your servers for 30 days, as Ployz Cloud's Remote MCP does. It changes nothing")
+            .conflicts_with_all(["env", "service", "volume", "name"]),
+    )
+    .arg(
+        value("browser", None)
+            .value_name("KEY")
+            .help("Let a browser with this key drive deploys you sign for 15 minutes. It never execs, tunnels or reads opened secrets")
+            .conflicts_with_all(["env", "service", "volume", "name"]),
+    )
+    .group(
+        ArgGroup::new("kind")
+            .args(["line", "ci", "visitor", "browser"])
+            .required(true),
+    )
 }
 
 pub(crate) fn scope_command(command: Command) -> Command {
@@ -104,12 +123,13 @@ pub(crate) fn remove_command(command: Command) -> Command {
         "Stop trusting a CI or agent key on every server, for good",
     )
     .after_help(concat!(
-        "It removes only CI and agent keys. Remove a device or passkey with ployz device rm.\n",
+        "It removes CI and agent keys, and browser and visitor keys typed in full. Remove a ",
+        "device or passkey with ployz device rm.\n",
         "If the key leaked, deploy on a Device afterwards, answering y.\n\n",
         "Examples:\n",
         "  ployz key rm mmg42klgyq",
     ))
-    .arg(code_arg())
+    .arg(code_arg().help("The key's code from ployz key ls, or a browser or visitor key in full"))
 }
 
 pub(crate) fn list_command(command: Command) -> Command {
@@ -200,6 +220,9 @@ pub(super) async fn revoke_ci_tokens(leaf: &ArgMatches, code: DeviceCode) -> Opt
 pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     person_makes_keys()?;
     let leaf = leaf_matches(root);
+    if let Some(typed) = client::typed(leaf) {
+        return client::add(leaf, typed?, out);
+    }
     match leaf.get_one::<String>("line") {
         Some(typed) => line::add(leaf, typed, out),
         None => Err(super::unavailable::feature("Making a CI key")),
@@ -393,11 +416,15 @@ fn typed_code(leaf: &ArgMatches) -> Result<DeviceCode, Error> {
     })
 }
 
-/// Stop trusting a CI or agent key on every Member, by its full key. A code that names a
-/// Device or passkey is refused: `ployz device rm` removes those. Each Member refuses
-/// the removal itself where the key is a Device.
+/// Stop trusting a CI or agent key on every Member, by its full key, or a browser or visitor
+/// key typed in full. A code that names a Device or passkey is refused: `ployz device rm`
+/// removes those. Each Member refuses the removal itself where the key is a Device.
 pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
+    let typed = leaf.get_one::<String>("code").expect("code is required");
+    if let Ok(key) = ployz_core::ClientKey::parse(typed) {
+        return client::remove(leaf, key, out);
+    }
     let code = typed_code(leaf)?;
     remove_key(leaf, code)?.answer(code, out)
 }

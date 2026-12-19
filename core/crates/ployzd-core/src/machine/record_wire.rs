@@ -47,6 +47,11 @@ pub(super) struct LocalMachineRecordWire {
     removed_grants: Vec<ployz_core::authority::SigningPublicKey>,
     #[serde(default)]
     removed_members: Vec<super::RemovedMember>,
+    /// Read one by one in [`readable`], as `grants` are.
+    #[serde(default)]
+    clients: Vec<serde_json::Value>,
+    #[serde(default)]
+    removed_clients: Vec<ployz_core::ClientKey>,
 }
 
 impl TryFrom<LocalMachineRecordWire> for LocalMachineRecord {
@@ -72,6 +77,8 @@ impl TryFrom<LocalMachineRecordWire> for LocalMachineRecord {
         record.removed_keys = wire.removed_keys;
         record.removed_grants = wire.removed_grants;
         record.removed_members = wire.removed_members;
+        record.clients = readable(wire.clients, "browser or visitor key");
+        record.removed_clients = wire.removed_clients;
         Ok(record)
     }
 }
