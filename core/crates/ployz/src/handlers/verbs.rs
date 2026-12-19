@@ -1789,10 +1789,11 @@ mod tests {
                         continue;
                     }
                     let takes = command.get_arguments().any(|arg| {
-                        arg.get_long() == Some(name)
-                            || arg
-                                .get_all_aliases()
-                                .is_some_and(|aliases| aliases.contains(&name))
+                        !arg.is_hide_set()
+                            && (arg.get_long() == Some(name)
+                                || arg
+                                    .get_all_aliases()
+                                    .is_some_and(|aliases| aliases.contains(&name)))
                     });
                     if !takes {
                         unknown.push(format!(

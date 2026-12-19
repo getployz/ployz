@@ -25,7 +25,7 @@ pub(super) fn diff_command(command: Command) -> Command {
 
 pub(super) fn history_command(command: Command) -> Command {
     // Global, so `--project`/`--env` reach the action before or after its name.
-    scoped(command.about("Show saved versions to undo or roll back to"))
+    scoped(command.about("Show earlier versions to undo or roll back to"))
         .mut_arg("project", |arg| arg.global(true))
         .mut_arg("env", |arg| arg.global(true))
         .subcommand_required(false)
@@ -39,14 +39,14 @@ pub(super) fn history_command(command: Command) -> Command {
 pub(super) fn restore_command(command: Command) -> Command {
     history_action(
         command,
-        "Roll back to a saved version's settings. Deploy to apply.",
+        "Roll back to an earlier version's settings. Deploy to apply.",
     )
 }
 
 pub(super) fn undo_command(command: Command) -> Command {
     history_action(
         command,
-        "Undo one saved version's changes. Deploy to apply.",
+        "Undo one earlier version's changes. Deploy to apply.",
     )
     .arg(
         value("change", None)

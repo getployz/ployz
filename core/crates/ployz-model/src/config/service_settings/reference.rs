@@ -84,11 +84,11 @@ fn place(one: ServiceSetting) -> Place {
         },
         ServiceSetting::Policy(PolicySetting::WaitForCi) => Place {
             section: Section::Source,
-            guide: "deploy/github.md#wait-for-ci",
+            guide: "deploy/github.md#deploy-on-push",
         },
         ServiceSetting::Policy(PolicySetting::WatchPaths) => Place {
             section: Section::Source,
-            guide: "deploy/github.md#deploy-only-when-certain-files-change",
+            guide: "deploy/github.md#deploy-on-push",
         },
         ServiceSetting::Image | ServiceSetting::Update => Place {
             section: Section::Source,
@@ -132,7 +132,7 @@ fn place(one: ServiceSetting) -> Place {
         },
         ServiceSetting::Policy(PolicySetting::PreferredBuilder) => Place {
             section: Section::Build,
-            guide: "builds/where-builds-run.md#prefer-a-builder-for-one-service",
+            guide: "builds/where-builds-run.md",
         },
         ServiceSetting::StartCommand | ServiceSetting::ReplaceEntrypoint => Place {
             section: Section::Deploy,

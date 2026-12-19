@@ -1,11 +1,11 @@
 ---
 title: ployz history
-description: "Show saved versions to undo or roll back to"
+description: "Show earlier versions to undo or roll back to"
 ---
 
 ## ployz history
 
-Show saved versions to undo or roll back to
+Show earlier versions to undo or roll back to
 
 ```sh
 ployz history [OPTIONS] [COMMAND]
@@ -19,7 +19,7 @@ See [cli/overview.md](../../cli/overview.md).
 
 ## ployz history restore
 
-Roll back to a saved version's settings. Deploy to apply.
+Roll back to an earlier version's settings. Deploy to apply.
 
 ```sh
 ployz history restore [OPTIONS] <revision>
@@ -35,7 +35,7 @@ See [cli/overview.md](../../cli/overview.md).
 
 ## ployz history undo
 
-Undo one saved version's changes. Deploy to apply.
+Undo one earlier version's changes. Deploy to apply.
 
 ```sh
 ployz history undo [OPTIONS] <revision>
