@@ -1433,7 +1433,7 @@ const COVERAGE: &[Coverage] = &[
         },
     },
     Coverage {
-        name: "after the Deployment left flight, a later github_stop fails the build its run holds, and Cloud cancels the run",
+        name: "after the Deployment left flight, a later github_stop fails the build its run holds",
         on: |model| model.stop_later,
         omit: None,
         reached: |_, state| {
