@@ -10,7 +10,6 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-bytes = "1.12.1"
 http = "1.4.0"
 hyper = { version = "1.11.0", default-features = false, features = ["client", "http2"] }
 iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
