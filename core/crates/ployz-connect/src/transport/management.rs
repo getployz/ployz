@@ -21,11 +21,14 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context as TaskContext, Poll},
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf},
+    sync::OnceCell,
+};
 use tonic::transport::Channel;
 
 /// Application close codes the daemon refuses an unadmitted key with: never admitted or
@@ -39,16 +42,62 @@ const TUNNEL_CLOSE_GRACE: Duration = Duration::from_secs(2);
 /// the embedded WebPKI roots and [`MANAGEMENT_PORT`]; tests point at an in-process relay
 /// and a Machine on an ephemeral port.
 ///
-/// Each dial binds its own endpoint under a key minted for it alone, so no other process
-/// holding the same capability can take its relay traffic, and no dial waits on another
-/// session's relay connection or path: a held session's relay connection can go silent,
-/// and iroh notices only at its next relay ping (#3309).
+/// Dials bind endpoints under keys minted for this process alone, so no other process
+/// holding the same capability can take its relay traffic. A dial that starts while another
+/// is still dialing, as a fan-out reaching several Servers at once does, shares its
+/// endpoints; once any of them has connected or failed, the next dial binds its own. So no
+/// dial waits on a held session's relay connection or path: one can go silent, and iroh
+/// notices only at its next relay ping (#3309).
 #[derive(Clone, Debug)]
 pub struct ManagementRelay {
     pub(super) url: RelayUrl,
     pub(super) tls: CaTlsConfig,
     relay_only: bool,
     port: u16,
+    batch: Arc<Mutex<Option<Arc<Shared>>>>,
+}
+
+/// One endpoint for every relay path and one for every first direct path, each bound by the
+/// first dial that needs it. A dial's own paths stay on separate endpoints, each its own
+/// handshake.
+#[derive(Debug, Default)]
+struct Shared {
+    relay: OnceCell<Arc<ManagementEndpoint>>,
+    direct: OnceCell<Arc<ManagementEndpoint>>,
+}
+
+/// A dial in the current batch. When it has connected or failed, the batch takes no more.
+struct Joined {
+    batch: Arc<Mutex<Option<Arc<Shared>>>>,
+    endpoints: Arc<Shared>,
+}
+
+impl Joined {
+    fn new(relay: &ManagementRelay) -> Self {
+        let endpoints = Arc::clone(lock(&relay.batch).get_or_insert_with(Arc::default));
+        Self {
+            batch: Arc::clone(&relay.batch),
+            endpoints,
+        }
+    }
+}
+
+impl Drop for Joined {
+    fn drop(&mut self) {
+        let mut batch = lock(&self.batch);
+        if batch
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &self.endpoints))
+        {
+            *batch = None;
+        }
+    }
+}
+
+fn lock(batch: &Mutex<Option<Arc<Shared>>>) -> std::sync::MutexGuard<'_, Option<Arc<Shared>>> {
+    batch
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Default for ManagementRelay {
@@ -60,6 +109,7 @@ impl Default for ManagementRelay {
             tls: CaTlsConfig::default(),
             relay_only: false,
             port: MANAGEMENT_PORT,
+            batch: Arc::default(),
         }
     }
 }
@@ -75,6 +125,7 @@ impl ManagementRelay {
             tls,
             relay_only: false,
             port: MANAGEMENT_PORT,
+            batch: Arc::default(),
         }
     }
 
@@ -83,6 +134,7 @@ impl ManagementRelay {
     #[must_use]
     pub fn relay_only(mut self) -> Self {
         self.relay_only = true;
+        self.batch = Arc::default();
         self
     }
 
@@ -152,19 +204,46 @@ pub(super) async fn dial(
         .await
 }
 
+type Paths = Vec<(EndpointAddr, Arc<ManagementEndpoint>)>;
+
 async fn bind_paths(
     machine: PublicKey,
     addresses: &[IpAddr],
     relay: &ManagementRelay,
-) -> Result<Vec<(EndpointAddr, Arc<ManagementEndpoint>)>, ConnectError> {
+) -> Result<(Paths, Joined), ConnectError> {
+    let joined = Joined::new(relay);
     let direct = if relay.relay_only { &[][..] } else { addresses };
-    let direct = direct.iter().map(|ip| {
-        EndpointAddr::new(machine).with_addrs([TransportAddr::Ip(SocketAddr::new(*ip, relay.port))])
+    let shared = &joined.endpoints;
+    let relayed = async {
+        let endpoint = shared
+            .relay
+            .get_or_try_init(|| management_endpoint(relay))
+            .await?;
+        Ok::<_, ConnectError>((
+            EndpointAddr::new(machine).with_relay_url(relay.url.clone()),
+            Arc::clone(endpoint),
+        ))
+    };
+    let direct = direct.iter().enumerate().map(|(index, ip)| async move {
+        let endpoint = if index == 0 {
+            Arc::clone(
+                shared
+                    .direct
+                    .get_or_try_init(|| management_endpoint(relay))
+                    .await?,
+            )
+        } else {
+            management_endpoint(relay).await?
+        };
+        Ok::<_, ConnectError>((
+            EndpointAddr::new(machine)
+                .with_addrs([TransportAddr::Ip(SocketAddr::new(*ip, relay.port))]),
+            endpoint,
+        ))
     });
-    let paths =
-        std::iter::once(EndpointAddr::new(machine).with_relay_url(relay.url.clone())).chain(direct);
-    try_join_all(paths.map(|path| async move { Ok((path, management_endpoint(relay).await?)) }))
-        .await
+    let (relayed, direct) = tokio::try_join!(relayed, try_join_all(direct))?;
+    let paths = std::iter::once(relayed).chain(direct).collect();
+    Ok((paths, joined))
 }
 
 async fn race(
@@ -247,9 +326,10 @@ pub(super) async fn connect_management(
     let mut stage = StageGuard::begin(Stage::EndpointBind);
     let paths = bind_paths(machine, addresses, relay).await;
     stage.finish(&paths);
-    let paths = paths?;
+    let (paths, joined) = paths?;
     let mut stage = StageGuard::begin(Stage::IrohConnect);
     let connection = race(paths, MANAGEMENT_ALPN, "management dial").await;
+    drop(joined);
     stage.finish(&connection);
     let (connection, endpoint) = connection?;
     diagnostics::record(|timings| timings.selected_connection = Some(connection.clone()));
@@ -323,8 +403,10 @@ pub(super) async fn dial_tunnel(
         .map_err(|_| ConnectError::Attempt(format!("tunnel target too long: {address}").into()))?;
     let machine = PublicKey::from_bytes(capability.machine().as_bytes())
         .map_err(|_| ConnectionError::ManagementCapability)?;
-    let paths = bind_paths(machine, addresses, relay).await?;
-    let (connection, endpoint) = race(paths, TUNNEL_ALPN, "tunnel dial").await?;
+    let (paths, joined) = bind_paths(machine, addresses, relay).await?;
+    let raced = race(paths, TUNNEL_ALPN, "tunnel dial").await;
+    drop(joined);
+    let (connection, endpoint) = raced?;
     let session = Arc::new(ManagementConnection {
         connection,
         _endpoint: endpoint,

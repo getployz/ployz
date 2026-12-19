@@ -115,6 +115,61 @@ async fn two_holders_of_one_capability_stay_independent_through_the_relay() {
     server.await.unwrap();
 }
 
+/// A fan-out dials several Servers at once, and those dials share their endpoints. Each
+/// must still reach the Server its capability names.
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_dials_to_two_servers_each_reach_their_own() {
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let shutdown = CancellationToken::new();
+    let mut served = Vec::new();
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let (dir, owner, local) = participating().await;
+        let capability = local
+            .set_management_client(SetManagementClientRequest::Set { label: cloud() })
+            .await
+            .unwrap()
+            .capability
+            .unwrap();
+        let endpoint = management::bind(
+            local.record().management_secret(),
+            &ManagementConfig {
+                relay: management::Relay::Only(relay_url.clone()),
+                port: 0,
+                relay_tls: CaTlsConfig::insecure_skip_verify(),
+            },
+        )
+        .await
+        .unwrap();
+        served.push(tokio::spawn(management::serve(
+            endpoint,
+            local.clone(),
+            MachineApi::builder(owner).build(),
+            Arc::default(),
+            shutdown.clone(),
+        )));
+        held.push((dir, capability, local.record().id()));
+    }
+    let connector = SystemConnector::default().with_management_relay(ManagementRelay::custom(
+        relay_url,
+        CaTlsConfig::insecure_skip_verify(),
+    ));
+    let channels = futures_util::future::try_join_all(held.iter().map(|(_, capability, _)| {
+        let connection = connection(capability);
+        let connector = &connector;
+        async move { connector.connect(&connection).await }
+    }))
+    .await
+    .unwrap();
+    for (channel, (_, _, machine)) in channels.into_iter().zip(&held) {
+        assert_eq!(describe(channel).await.unwrap(), *machine);
+    }
+    shutdown.cancel();
+    for server in served {
+        server.await.unwrap();
+    }
+}
+
 /// A session held open in one process, as Cloud holds a runtime watch, must not make that
 /// process's next dial wait on the held session's relay connection. Here that connection
 /// goes silent without closing, as a dropped NAT or load-balancer mapping leaves it, and
