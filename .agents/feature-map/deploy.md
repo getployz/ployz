@@ -324,7 +324,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: before 0.3.10 an unrecognized-membership Server printed its ID and exited 0
-- **Docs:** troubleshooting/deployments.md#following-a-deploy-in-the-cli
+- **Docs:** troubleshooting/deployments.md#my-deploy-exited-with-code-3
 
 ### DEP-37 Cancel a deployment
 - **Surface:** CLI
@@ -432,7 +432,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server (fault build for exact timing); verify-runner-standing
 - **Compat:** upgrade: a Server on an earlier release keeps the connection open and the deploy hangs on `still waiting:`
-- **Docs:** troubleshooting/deployments.md#ployz-restarted-on-a-server-during-my-deploy
+- **Docs:** troubleshooting/deployments.md#my-deploy-lost-its-connection-to-a-server
 
 ### DEP-49 Deploy a directory with ployz up
 - **Surface:** CLI, hidden: the `PLOYZ_STORE` test mode only. Anywhere else `ployz up` refuses with `ployz up isn't supported` before it creates anything

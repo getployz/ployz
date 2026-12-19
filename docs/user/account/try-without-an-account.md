@@ -119,7 +119,7 @@ server. It starts again each time the server answers, and when the server is pai
 server answers as soon as Ployz connects to it, even if the removal then fails there. A server
 that keeps answering is never forgotten, and the removal waits for it.
 
-A forgotten server keeps running its services, and its volume data stays on the disk. To clean
-it up, see [Forget a server that is gone](../servers/manage-servers.md#forget-a-server-that-is-gone).
+A forgotten server keeps running its services, and its volume data stays on disk. To clean
+it up, see [Forget a server that is gone](../servers/remove-a-server.md#forget-a-server-that-is-gone).
 
 **Next:** [connect an agent to Ployz Cloud](connect-an-agent.md) once you have an account.

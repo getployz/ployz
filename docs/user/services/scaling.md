@@ -150,7 +150,7 @@ not on.
 
 For a build server, also turn off **Run builds here** on your other servers. Running replicas
 move on your next deploy, or right away when you click **Drain** on the server's page (see
-[Change what a server does](../servers/manage-servers.md#change-what-a-server-does)). Keep services on for a server that holds a volume: the services that
+[Drain a server](../servers/manage-servers.md#drain-a-server)). Keep services on for a server that holds a volume: the services that
 use it can only run there. While its services are off, a deploy doesn't attempt those services,
 for example "db: Volume data is on db-1, which doesn't run services. Turn them back on with
 ployz server set db-1 --accepts-services=true". The rest of the deploy still goes
@@ -234,7 +234,7 @@ To bring services back:
    keeps answering until that server restarts. If it can't confirm the new replica, the old one
    answers beside it. See
    [Old and new versions answer at once](../troubleshooting/deployments.md#old-and-new-versions-answer-at-once).
-3. If it's gone for good, [forget it](../servers/manage-servers.md#forget-a-server-that-is-gone)
+3. If it's gone for good, [forget it](../servers/remove-a-server.md#forget-a-server-that-is-gone)
    with **Forget server** on its page or `ployz server forget web-2`. In the private
    0.5 preview, [restore a backup into a new volume](backups.md#restore-a-backup)
    and check for writes after the backup. On 0.4, `ployz volume failover` can recover a

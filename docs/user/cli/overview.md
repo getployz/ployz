@@ -170,8 +170,8 @@ trusts. Your computer's device signs the key, so run it from your own login:
 ployz login --agent --env staging --env production
 ```
 
-It shows where the key may deploy and asks before it makes it. `--env`, `--service`, `--volume`
-and `--name` work as they do for [CI keys](../servers/manage-servers.md). The token acts as you in
+It shows where the key may deploy and asks first. `--env`, `--service`, `--volume`
+and `--name` work as they do for [CI keys](../servers/devices-and-keys.md). The token acts as you in
 that organization, expires after 365 days, and shows under **Organization → Tokens** in the
 dashboard.
 
@@ -195,7 +195,7 @@ refuses `--yes` and never prompts, even in a terminal, except that `ployz env rm
 first, in any of a project's environments for `project rm`, each prints a link a person approves
 and exits 4, and `ployz approval wait <id>` waits for the decision. It has no access to your
 servers, so it removes one through `ployz mcp`. It never reads this computer's
-[device key](../servers/manage-servers.md#what-needs-an-approved-device); `ployz mcp` says so on its
+[device key](../servers/devices-and-keys.md#what-needs-an-approved-device); `ployz mcp` says so on its
 first line of stderr.
 
 Your own login still works beside it. An agent that runs commands in your terminal without
@@ -329,9 +329,9 @@ Through Ployz Cloud, commands that talk to your servers directly need an owner o
 `This token's grant doesn't include servers:shell.`
 
 `exec` and `service port-forward` also need an approved device. `ployz login` approves this
-computer with your passkey. See
-[Approve a device](../servers/manage-servers.md#approve-a-device). `deploy` signs with your
-device key. It prints every setting it signs and asks first; a script or CI job on an approved
+computer with your passkey; see
+[Approve a device](../servers/devices-and-keys.md#approve-a-device). `deploy` signs with your
+device key. It prints each setting it signs and asks first; a script or CI job on an approved
 device adds `--yes`. See
 [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
 
@@ -346,10 +346,10 @@ the server didn't say. A CONTAINER column appears when two rows would otherwise 
 shows each server's newest 200 lines at most, with sealed variables scrubbed, and can't use `--follow`,
 `--until`, `--machine` or a container name. Name the environment with `--project` and `--env`
 if the directory isn't linked. A server that doesn't answer Ployz Cloud is named, and the command
-exits 3, as it does when Ployz reads your servers itself. A `deploy` token reads only its own environment, so
+exits 3, as when Ployz reads your servers itself. A `deploy` token reads only its own environment, so
 `ployz logs --env production` with a staging token fails with `This token can deploy only to the Environment it was made for.`,
 even before anything is deployed to production. See
-[Reach a server from the CLI](../servers/manage-servers.md#reach-a-server-from-the-cli).
+[Reach your servers from the CLI](../servers/devices-and-keys.md#reach-your-servers-from-the-cli).
 
 Pick a member by email or by name. When two members share a name, the command refuses with
 `ambiguous`, lists both emails and exits 2, so name the one you mean by email.
@@ -465,7 +465,7 @@ Environment it names. A key with several `--env` reaches every Environment in Cl
 servers still take its deploys only in the ones it names. Its deploys don't wait for anyone's
 approval: making the key was the yes. See
 [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key) for what it may
-deploy, and [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key).
+deploy, and [Add a CI or agent key](../servers/devices-and-keys.md#add-a-ci-or-agent-key).
 
 Always pass `--project` in CI. Ployz ignores spaces and newlines around `PLOYZ_KEY`, as a paste
 into a secret or `.env` file often leaves. A value that isn't a key fails, and Ployz never prints

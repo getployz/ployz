@@ -136,7 +136,7 @@ deploy is refused, deletes nothing and names the server; try again once it answe
 ## Deploy from an approved device
 
 The dashboard can't sign with a device key. On an
-[approved device](../servers/manage-servers.md#what-needs-an-approved-device), `ployz deploy`
+[approved device](../servers/devices-and-keys.md#what-needs-an-approved-device), `ployz deploy`
 prints what changes for each service and asks before it signs with your device key. Your servers
 run a service that opens a sealed value, mounts a volume, pulls its image with a login or reaches
 its server only from a version an approved device, your passkey or an
@@ -172,7 +172,7 @@ Ployz Cloud refuses a deploy nothing signed before it queues, like
 
 A CI key ships a new image, variables and start command of a version a person approved. Make it
 on your approved device with `ployz key add --ci --env production`; see
-[Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key). Store the
+[Add a CI or agent key](../servers/devices-and-keys.md#add-a-ci-or-agent-key). Store the
 `PLOYZ_KEY=...` it prints once as a CI secret. The key also signs in to Ployz Cloud, so CI needs
 nothing else:
 

@@ -137,8 +137,8 @@ Agents do the same with the `deploy` tool's `latest` option.
 ### Approve a rule for deploys on push
 
 Your servers deploy a push only under an automatic deploy rule you approve from an
-[approved device](../servers/manage-servers.md#what-needs-an-approved-device), or with a
-[passkey](../servers/manage-servers.md#add-a-passkey) your servers trust. The rule stands for
+[approved device](../servers/devices-and-keys.md#what-needs-an-approved-device), or with a
+[passkey](../servers/devices-and-keys.md#add-a-passkey) your servers trust. The rule stands for
 every future push. In the 15 minutes after you use your passkey, the dashboard signs it without
 asking again; see [This browser](../account/security.md#this-browser).
 
@@ -350,7 +350,7 @@ An agent can't pick a version. It asks you to choose **Deploy a version…** her
   next push deploys the branch's newest commit again. Turn **Auto-deploy** off first to stay on
   the version.
 - **Every server needs a recent Ployz.** If one can't check a picked version, the deploy stops
-  before it asks, with `Upgrade {name} first.` [Upgrade the server](../servers/manage-servers.md#upgrade-ployz-on-a-server),
+  before it asks, with `Upgrade {name} first.` [Upgrade the server](../servers/upgrade-servers.md#upgrade-every-server),
   then deploy again.
 - **A picked version builds from scratch,** without the build cache. Deploying it again later
   reuses that build, until you approve the automatic deploy rule again.
