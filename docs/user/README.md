@@ -24,7 +24,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Deploy
 
-- [Deploy from GitHub](deploy/github.md): connect GitHub, deploy on push, wait for CI, monorepos
+- [Deploy from GitHub](deploy/github.md): connect GitHub, deploy on push, build on GitHub Actions, monorepos
 - [Deploy a Docker image](deploy/docker-image.md): public and private registries
 - [Deploy your changes](deploy/deployments.md): staged changes, Deploy, approving what runs, deploying from the CLI
 - [Follow a deployment](deploy/follow-a-deployment.md): its page, its status, old replicas left running

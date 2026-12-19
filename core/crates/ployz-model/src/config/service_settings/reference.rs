@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::{Apply, GitSetting, Needs, PolicySetting, ServiceSetting};
+use super::{Apply, GitSetting, Needs, ServiceSetting};
 use crate::ServiceName;
 
 const PAGE: &str = concat!(
@@ -41,7 +41,7 @@ impl Section {
     fn screenshot(self) -> &'static str {
         match self {
             Self::Source => {
-                "![Settings → Source for a repository: Repository, Branch, Root directory, Auto-deploy and Wait for CI](../images/service-settings-source.png)"
+                "![Settings → Source for a repository: Repository, Branch and Root directory](../images/service-settings-source.png)"
             }
             Self::Networking => {
                 "![Settings → Networking: a generated domain, Custom domain, and the Private address](../images/service-settings-networking.png)"
@@ -50,7 +50,7 @@ impl Section {
                 "![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)"
             }
             Self::Build => {
-                "![Settings → Build: Build method, Build command and Preferred Builder](../images/service-settings-build.png)"
+                "![Settings → Build: Build method and Build command](../images/service-settings-build.png)"
             }
             Self::Deploy => {
                 "![Settings → Deploy: Start command, Pre-deploy command, Healthcheck and Restart policy](../images/service-settings-deploy.png)"
@@ -77,18 +77,6 @@ fn place(one: ServiceSetting) -> Place {
         ServiceSetting::Git(GitSetting::RootDir) => Place {
             section: Section::Source,
             guide: "deploy/github.md#deploy-a-monorepo",
-        },
-        ServiceSetting::Policy(PolicySetting::AutoDeploy) => Place {
-            section: Section::Source,
-            guide: "deploy/github.md#deploy-on-push",
-        },
-        ServiceSetting::Policy(PolicySetting::WaitForCi) => Place {
-            section: Section::Source,
-            guide: "deploy/github.md#deploy-on-push",
-        },
-        ServiceSetting::Policy(PolicySetting::WatchPaths) => Place {
-            section: Section::Source,
-            guide: "deploy/github.md#deploy-on-push",
         },
         ServiceSetting::Image | ServiceSetting::Update => Place {
             section: Section::Source,
@@ -129,10 +117,6 @@ fn place(one: ServiceSetting) -> Place {
         ServiceSetting::Git(GitSetting::DockerfilePath) => Place {
             section: Section::Build,
             guide: "builds/railpack-and-dockerfiles.md#build-with-a-dockerfile",
-        },
-        ServiceSetting::Policy(PolicySetting::PreferredBuilder) => Place {
-            section: Section::Build,
-            guide: "builds/railpack-and-dockerfiles.md",
         },
         ServiceSetting::StartCommand | ServiceSetting::ReplaceEntrypoint => Place {
             section: Section::Deploy,

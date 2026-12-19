@@ -48,7 +48,7 @@ pub(super) fn org_use_command(command: Command) -> Command {
 pub(super) fn org_build_order_command(command: Command) -> Command {
     command
                 .about("Show or set which Builders build Git Services, in turn")
-                .long_about("Show or set the Organization's Build Order: which Builders a Git Service's build tries, in turn, after its Preferred Builder (SERVICE.preferredBuilder). A change applies to the next build. auto tries GitHub first, skipping it at once where the repository has no ployz-build.yml workflow.")
+                .long_about("Show or set the Organization's Build Order: which Builders a Git Service's build tries, in turn. A change applies to the next build. auto tries GitHub first, skipping it at once where the repository has no ployz-build.yml workflow.")
                 .arg(positional("order", false).value_parser(PossibleValuesParser::new([
                     "auto",
                     "servers-only",

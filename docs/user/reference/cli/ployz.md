@@ -45,7 +45,7 @@ Every command takes these flags:
 | [`ployz history`](history.md) | Show earlier versions to undo or roll back to |
 | [`ployz ingress`](ingress.md) | Show which Doors each Server opens for web traffic |
 | [`ployz init`](init.md) | Write ployz.ts from an Environment as it stands |
-| [`ployz key`](key.md) | Make and manage the keys CI and agents deploy with, or trust an install command's key |
+| [`ployz key`](key.md) | Manage the keys agents deploy with, or trust a browser, visitor or install command's key |
 | [`ployz link`](link.md) | Link this directory to a Project and Environment |
 | [`ployz login`](login.md) | Sign this device in to Ployz Cloud and approve it on your servers |
 | [`ployz logout`](logout.md) | End this device's Ployz Cloud sign-in |

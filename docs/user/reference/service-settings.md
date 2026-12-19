@@ -20,7 +20,7 @@ in `others_staged`. `ployz diff` shows what you staged, and `ployz discard` undo
 
 ## Source
 
-![Settings → Source for a repository: Repository, Branch, Root directory, Auto-deploy and Wait for CI](../images/service-settings-source.png)
+![Settings → Source for a repository: Repository, Branch and Root directory](../images/service-settings-source.png)
 
 ### Container image
 
@@ -70,24 +70,6 @@ The repository directory the build starts in. Unset means the repository root.
 
 `web.rootDir` · default **/** · repository services only. [More](../deploy/github.md#deploy-a-monorepo)
 
-### Auto-deploy
-
-Deploy on each push to its branch through the GitHub App, or each new image of its tag. Takes effect at once.
-
-`web.autoDeploy` · default `true` · repository and image services · **takes effect at once**. [More](../deploy/github.md#deploy-on-push)
-
-### Wait for CI
-
-Hold an auto-deploy until every GitHub check suite of the commit passes. Takes effect at once.
-
-`web.waitForCi` · default `false` · repository services only · **takes effect at once**. [More](../deploy/github.md#deploy-on-push)
-
-### Watch paths
-
-Gitignore-style patterns of repository paths a push must change to auto-deploy; the last matching pattern wins and ! excludes. Patterns start at the repository root, whatever the root directory. Empty means any change. Takes effect at once.
-
-`web.watchPaths` · default none · repository services only · **takes effect at once**. [More](../deploy/github.md#deploy-on-push)
-
 
 ## Networking
 
@@ -131,7 +113,7 @@ How many copies run: a number, counts by region like {"fsn":2}, or rows.
 
 ## Build
 
-![Settings → Build: Build method, Build command and Preferred Builder](../images/service-settings-build.png)
+![Settings → Build: Build method and Build command](../images/service-settings-build.png)
 
 ### Build method
 
@@ -150,12 +132,6 @@ The Dockerfile to build, relative to the root directory. Unset means Dockerfile.
 Overrides Railpack's build command. Unset keeps detection; Dockerfiles ignore it.
 
 `web.buildCommand` · unset by default · built services only. [More](../builds/railpack-and-dockerfiles.md#change-the-build-and-start-commands)
-
-### Preferred Builder
-
-Who builds this Service first: "github" for GitHub Actions, or a Server's Machine ID; then the Organization's Build Order, without it. Unset follows the Build Order. Applies to the next build.
-
-`web.preferredBuilder` · default **Auto** · repository services only · **takes effect at once**. [More](../builds/railpack-and-dockerfiles.md)
 
 
 ## Deploy

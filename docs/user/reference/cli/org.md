@@ -13,7 +13,7 @@ ployz org [OPTIONS] [COMMAND]
 
 ## ployz org build-order
 
-Show or set the Organization's Build Order: which Builders a Git Service's build tries, in turn, after its Preferred Builder (SERVICE.preferredBuilder). A change applies to the next build. auto tries GitHub first, skipping it at once where the repository has no ployz-build.yml workflow.
+Show or set the Organization's Build Order: which Builders a Git Service's build tries, in turn. A change applies to the next build. auto tries GitHub first, skipping it at once where the repository has no ployz-build.yml workflow.
 
 ```sh
 ployz org build-order [OPTIONS] [order]

@@ -12,10 +12,9 @@ that installs, builds and starts your app. If you'd rather use your own Dockerfi
 Every service you add from GitHub starts on Railpack, even when the repository has a
 Dockerfile. Railpack detects Node, Python, Ruby, PHP, Go, Rust, Java, Elixir and more;
 [its docs](https://railpack.com) list the files it looks for. Build settings are under the
-service's **Settings → Build**, and changes to them are staged until you deploy, except
-**Preferred Builder**, which applies at once.
+service's **Settings → Build**, and changes to them are staged until you deploy.
 
-![Settings → Build: Build method, Build command and Preferred Builder](../images/service-settings-build.png)
+![Settings → Build: Build method and Build command](../images/service-settings-build.png)
 
 ## Change the build and start commands
 
