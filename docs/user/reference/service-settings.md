@@ -80,13 +80,13 @@ Deploy on each push to its branch through the GitHub App, or each new image of i
 
 Hold an auto-deploy until every GitHub check suite of the commit passes. Takes effect at once.
 
-`web.waitForCi` · default `false` · repository services only · **takes effect at once**. [More](../deploy/github.md#wait-for-ci)
+`web.waitForCi` · default `false` · repository services only · **takes effect at once**. [More](../deploy/github.md#deploy-on-push)
 
 ### Watch paths
 
 Gitignore-style patterns of repository paths a push must change to auto-deploy; the last matching pattern wins and ! excludes. Patterns start at the repository root, whatever the root directory. Empty means any change. Takes effect at once.
 
-`web.watchPaths` · default none · repository services only · **takes effect at once**. [More](../deploy/github.md#deploy-only-when-certain-files-change)
+`web.watchPaths` · default none · repository services only · **takes effect at once**. [More](../deploy/github.md#deploy-on-push)
 
 
 ## Networking
@@ -155,7 +155,7 @@ Overrides Railpack's build command. Unset keeps detection; Dockerfiles ignore it
 
 Who builds this Service first: "github" for GitHub Actions, or a Server's Machine ID; then the Organization's Build Order, without it. Unset follows the Build Order. Applies to the next build.
 
-`web.preferredBuilder` · default **Auto** · repository services only · **takes effect at once**. [More](../builds/where-builds-run.md#prefer-a-builder-for-one-service)
+`web.preferredBuilder` · default **Auto** · repository services only · **takes effect at once**. [More](../builds/where-builds-run.md)
 
 
 ## Deploy

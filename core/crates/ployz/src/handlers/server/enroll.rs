@@ -118,7 +118,6 @@ pub(crate) fn command(command: Command) -> Command {
     )
     .arg(
         switch("standalone", None)
-            .hide(true)
             .help("Found or join a Cluster without Cloud"),
     )
     .arg(

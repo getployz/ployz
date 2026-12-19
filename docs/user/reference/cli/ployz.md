@@ -42,7 +42,7 @@ Every command takes these flags:
 | [`ployz explain`](explain.md) | Describe one Setting with an example |
 | [`ployz get`](get.md) | Show Services as the Servers run them, with staged changes on top |
 | [`ployz github`](github.md) | Connect GitHub so Services can build your repositories |
-| [`ployz history`](history.md) | Show saved versions to undo or roll back to |
+| [`ployz history`](history.md) | Show earlier versions to undo or roll back to |
 | [`ployz ingress`](ingress.md) | Show which Doors each Server opens for web traffic |
 | [`ployz init`](init.md) | Write ployz.ts from an Environment as it stands |
 | [`ployz key`](key.md) | Make and manage the keys CI and agents deploy with, or trust an install command's key |
