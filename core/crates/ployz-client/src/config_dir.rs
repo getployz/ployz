@@ -48,8 +48,7 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("recovery-copies.json")
     }
 
-    /// The Servers each context's entry last listed, which it enters by when its own don't
-    /// answer.
+    /// The Servers each context's entry last listed.
     #[must_use]
     pub fn peers(self) -> PathBuf {
         self.0.with_file_name("peers.json")

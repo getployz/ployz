@@ -124,10 +124,8 @@ pub(super) async fn connect_full(
 
 /// A client entering by `selected`, the connections the person chose, held as the routes to
 /// their Servers. With this computer's Device key it also routes to every Server the entry
-/// lists, each dialled directly as the Device when a call first goes to it, so one entry
-/// reaches the whole Cluster. A context remembers those Servers, and enters by them when none
-/// of its own connections answers. Without a Device key only the chosen routes are held: no
-/// other credential can enter a Server it has no connection to.
+/// lists, dialled as the Device when a call first goes to it, and a context also enters by the
+/// Servers it remembers: after its own SSH connections, or among its own Management ones.
 ///
 /// # Errors
 /// Fails when no connection answers.
@@ -137,9 +135,15 @@ pub(super) async fn enter_chosen(
     single: bool,
     connector: Arc<dyn Connector>,
 ) -> Result<Client, ConnectError> {
-    let device = crate::device::key::load(&crate::device::key::path(config))
-        .ok()
-        .flatten();
+    let device = match crate::device::key::load(&crate::device::key::path(config)) {
+        Ok(device) => device,
+        Err(error) => {
+            crate::ui::warn(format!(
+                "Only the chosen Servers are reachable: this computer's device key can't be read ({error})."
+            ));
+            None
+        }
+    };
     let context = match &selected.source {
         ConnectionSource::Context(name) => Some(name.clone()),
         ConnectionSource::Direct | ConnectionSource::LocalSocket | ConnectionSource::Cloud => None,
@@ -147,10 +151,12 @@ pub(super) async fn enter_chosen(
     let chosen = Routes::chosen(selected.connections.clone(), single);
     let remembered = context
         .as_deref()
-        .map(|context| remembered(config, context))
+        .map(|context| of_this_cluster(&selected.connections, remembered(config, context)))
         .unwrap_or_default();
     if let Some(device) = device {
-        let others: Vec<Connection> = fallback(&selected.connections, &remembered)
+        let others: Vec<Connection> = remembered
+            .iter()
+            .filter(|peer| !selected.connections.iter().any(|own| names(own, peer)))
             .map(|peer| peer.connection(device))
             .collect();
         selected.connections.extend(others);
@@ -176,26 +182,23 @@ pub(super) async fn enter_chosen(
     Ok(client.with_routes(chosen.from_directory(&peers, device)))
 }
 
-/// The remembered Servers to enter by after `connections`: none unless a connection names
-/// one of them, so a context that now reaches another Cluster never falls back into the old
-/// one, and only those no connection names.
-fn fallback<'a>(
-    connections: &'a [Connection],
-    remembered: &'a [Peer],
-) -> impl Iterator<Item = &'a Peer> {
-    let named = |peer: &Peer| {
-        connections
-            .iter()
-            .any(|connection| connection.machine_id() == Some(&peer.machine_id))
-    };
-    let same_cluster = remembered.iter().any(named);
-    remembered
+/// `remembered`, or none when no connection names one of them: a context that now reaches
+/// another Cluster must not fall back into the old one.
+fn of_this_cluster(connections: &[Connection], remembered: Vec<Peer>) -> Vec<Peer> {
+    let named = remembered
         .iter()
-        .filter(move |peer| same_cluster && !named(peer))
+        .any(|peer| connections.iter().any(|own| names(own, peer)));
+    if named { remembered } else { Vec::new() }
 }
 
-/// The Servers each context's entry last listed, beside the config. It holds no secret: a
-/// Server reached through it still checks this computer's Device key.
+fn names(connection: &Connection, peer: &Peer) -> bool {
+    connection.machine_id() == Some(&peer.machine_id)
+        || matches!(
+            connection.transport(),
+            crate::context::Transport::Management(capability) if *capability.machine() == peer.identity
+        )
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Remembered {
     #[serde(default)]
@@ -220,8 +223,7 @@ fn remembered(config: &Path, context: &str) -> Vec<Peer> {
         .unwrap_or_default()
 }
 
-/// Remember `peers` for `context`. A write that fails only loses the fallback, so it is
-/// dropped: the command it serves has already entered.
+/// A failed write only loses the fallback, so it is dropped: the command has already entered.
 fn remember(config: &Path, context: &str, peers: &[Peer]) {
     use ployz_core::private_fs::{Durability, Replace, TempName, replace_file};
     let mut file = read_remembered(config);
@@ -1168,27 +1170,26 @@ mod tests {
             identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
             addresses: Vec::new(),
         };
-        let remembered = [peer('a'), peer('b'), peer('c')];
-        let ssh = |hex: char| {
-            Connection::ssh(crate::context::SshDestination::parse("root@host").unwrap())
-                .with_machine_id(peer(hex).machine_id)
-        };
-        let ids = |connections: &[Connection]| {
-            fallback(connections, &remembered)
+        let remembered = vec![peer('a'), peer('b'), peer('c')];
+        let ssh = || Connection::ssh(crate::context::SshDestination::parse("root@host").unwrap());
+        let kept = |connections: &[Connection]| {
+            of_this_cluster(connections, remembered.clone())
+                .into_iter()
                 .map(|peer| peer.name.to_string())
                 .collect::<Vec<_>>()
         };
+        let all = ["machine-a", "machine-b", "machine-c"];
 
-        assert_eq!(ids(&[ssh('a')]), ["machine-b", "machine-c"]);
+        assert_eq!(kept(&[ssh().with_machine_id(peer('a').machine_id)]), all);
+        assert_eq!(
+            kept(&[Connection::device_to(peer('b').identity, [9; 32])]),
+            all,
+            "a Management connection names its Server by identity"
+        );
         assert!(
-            ids(&[ssh('d')]).is_empty(),
+            kept(&[ssh().with_machine_id(peer('d').machine_id)]).is_empty(),
             "a context now naming another Cluster's Server must not enter the old one"
         );
-        assert!(
-            ids(&[Connection::ssh(
-                crate::context::SshDestination::parse("root@host").unwrap()
-            )])
-            .is_empty()
-        );
+        assert!(kept(&[ssh()]).is_empty());
     }
 }

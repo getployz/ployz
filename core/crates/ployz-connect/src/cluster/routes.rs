@@ -45,8 +45,7 @@ enum Origin {
 }
 
 /// A Server as an entry's listing names it: enough to dial it directly as a Device, and no
-/// secret, so it can be remembered on disk. The Server's own report gives its Management
-/// Identity and public addresses, pinned to the key its signed membership names.
+/// secret, so it can be remembered on disk.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     pub machine_id: MachineId,
@@ -87,7 +86,6 @@ impl Peer {
     }
 
     /// A Management connection to this Server, proving the Device whose key is `device`.
-    /// The Server's management ALPN checks that key like any other caller's.
     #[must_use]
     pub fn connection(&self, device: [u8; 32]) -> Connection {
         Connection::device_to(self.identity, device)
