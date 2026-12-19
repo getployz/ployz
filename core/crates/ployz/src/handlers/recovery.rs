@@ -939,8 +939,7 @@ mod tests {
         let dir = config_dir(Some(&cloud.url), "");
         let daemon = daemon(dir.path(), key(1), true);
         let root = root(dir.path(), Some(&daemon.socket), ROTATE);
-        // A signed-out rotate stamps the bucket's copy with the time, so this one must outrank it.
-        let before = super::super::backup::now_secs();
+        let outranks_a_signed_out_rotate = super::super::backup::now_secs();
 
         let (result, printed) = rotate_json(&root);
 
@@ -957,9 +956,10 @@ mod tests {
         let kept = daemon.kept.lock().unwrap();
         assert!(
             !kept.is_empty()
-                && kept
-                    .iter()
-                    .all(|kept| kept.generation >= before && kept.backup == wrapped_backup()),
+                && kept.iter().all(|kept| {
+                    kept.generation >= outranks_a_signed_out_rotate
+                        && kept.backup == wrapped_backup()
+                }),
             "{kept:?}"
         );
         cloud.never_saw(&code);
@@ -1505,15 +1505,9 @@ mod tests {
         assert!(stderr.contains(KEEP_THE_CODE), "{stderr}");
     }
 
-    #[test]
-    fn a_computer_keeps_one_copy_however_often_it_reaches_the_cluster() {
-        let dir = config_dir(None, "");
-        let config = dir.path().join("config.yaml");
-        let seed = [5; 32];
-        crate::device::key::store(&crate::device::key::path(&config), &seed).unwrap();
-        let secret = [6; 32];
+    /// A Server holding `secret` that wraps a copy for any declaration, counting each.
+    fn copying(socket: &Path, secret: [u8; 32]) -> (tokio::runtime::Runtime, Arc<AtomicUsize>) {
         let held = SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret));
-        let socket = dir.path().join("ployzd.sock");
         let contract = ContractDescription {
             attest: None,
             machine_id: MachineId::random(),
@@ -1525,7 +1519,7 @@ mod tests {
         let machine_id = contract.machine_id;
         let wraps = Arc::new(AtomicUsize::new(0));
         let counted = wraps.clone();
-        let _daemon = unix_daemon_describing(&socket, contract, move |body| {
+        let runtime = unix_daemon_describing(socket, contract, move |body| {
             let counted = counted.clone();
             async move {
                 match body {
@@ -1548,25 +1542,42 @@ mod tests {
                 }
             }
         });
-        let matches = root(dir.path(), Some(&socket), &["status"]);
+        (runtime, wraps)
+    }
+
+    #[test]
+    fn a_computer_declares_its_copy_once_to_each_server() {
+        let dir = config_dir(None, "");
+        let config = dir.path().join("config.yaml");
+        let seed = [5; 32];
+        crate::device::key::store(&crate::device::key::path(&config), &seed).unwrap();
+        let secret = [6; 32];
+        let held = SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret));
+        let first = dir.path().join("first.sock");
+        let replaced = dir.path().join("replaced.sock");
+        let (_first, first_wraps) = copying(&first, secret);
+        let (_replaced, replaced_wraps) = copying(&replaced, secret);
         let runtime = runtime().unwrap();
 
-        for _ in 0..2 {
+        for socket in [&first, &first, &replaced, &replaced] {
+            let matches = root(dir.path(), Some(socket), &["status"]);
             let mut client = runtime
                 .block_on(dial(leaf_matches(&matches), "ployz status"))
                 .unwrap();
             runtime.block_on(crate::recovery_copy::offer(None, &mut client, &config));
         }
 
-        assert_eq!(wraps.load(Ordering::SeqCst), 1);
-        let kept: std::collections::BTreeMap<SealingPublicKey, ployz_core::RecoveryCopy> =
-            serde_json::from_slice(
-                &std::fs::read(crate::config_dir::ConfigDir::new(&config).sealing_key_copies())
-                    .unwrap(),
-            )
-            .unwrap();
+        assert_eq!(first_wraps.load(Ordering::SeqCst), 1);
+        assert_eq!(replaced_wraps.load(Ordering::SeqCst), 1);
+        let kept: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(crate::config_dir::ConfigDir::new(&config).sealing_key_copies())
+                .unwrap(),
+        )
+        .unwrap();
+        let copy: ployz_core::RecoveryCopy =
+            serde_json::from_value(kept[held.to_string()]["copy"].clone()).unwrap();
         let opened = ployz_core::recovery_copy::DeviceRecipient::derive(&seed, "", &held)
-            .open(&kept[&held], &held)
+            .open(&copy, &held)
             .unwrap();
         assert_eq!(*opened, secret);
     }

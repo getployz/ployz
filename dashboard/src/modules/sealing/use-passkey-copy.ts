@@ -19,7 +19,7 @@ export async function addPasskeyCopy(organizationSlug: string, setup: CopySetup,
   await wrapPasskeyCopyFn({ data: { organizationSlug, body, assertion: signed } });
 }
 
-/** Keep a copy of the Sealing Key on one of your passkeys: one prompt to unlock it, one to sign where it goes. */
+/** Two passkey prompts: one unlocks its PRF, one signs where the copy goes. */
 export function useKeepPasskeyCopy(organizationSlug: string) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);

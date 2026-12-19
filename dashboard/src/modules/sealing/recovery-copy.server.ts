@@ -71,7 +71,6 @@ export const readPasskeyCopySetup = Effect.fn("RecoveryCopy.readSetup")(function
   return passkeys.length === 0 ? null : { organizationId, sealingKey, passkeys };
 });
 
-/** How many Servers and copies hold the Cluster's Sealing Key, as the Servers trust them now. */
 export const readKeyHolders = Effect.fn("RecoveryCopy.readHolders")(function* (actor: Actor, organizationSlug: string) {
   const organizationId = yield* memberOf(actor, organizationSlug, "servers:read");
   if (organizationId === null) return null;

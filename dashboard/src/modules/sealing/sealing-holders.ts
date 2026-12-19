@@ -14,10 +14,7 @@ export function sealingHolders(rows: Pick<RuntimeView, "machines">) {
 /** Who holds the Sealing Key: Servers that keep it, and passkeys and Devices with a copy. */
 export type KeyHolders = { readonly servers: number; readonly copies: number; readonly serversOnly: boolean };
 
-/**
- * Count the copies a trusted passkey or Device holds, whether Cloud keeps it or a Server says it made it. Only Servers
- * hold the key when none do, unless a Server couldn't say (`reported` false), when no warning is earned.
- */
+/** A Server that couldn't say who holds a copy (`serverCopies` null) earns no warning. */
 export function keyHolders(input: {
   readonly servers: number;
   readonly cloudCopies: readonly { readonly kind: "passkey" | "device"; readonly code: string }[];

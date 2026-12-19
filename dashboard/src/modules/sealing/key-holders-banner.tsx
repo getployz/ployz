@@ -6,7 +6,6 @@ import { Spinner } from "#/components/ui/spinner";
 import { keyHoldersQueryOptions, passkeyCopySetupQueryOptions } from "#/modules/sealing/recovery-copy.queries";
 import { useKeepPasskeyCopy } from "#/modules/sealing/use-passkey-copy";
 
-/** On every page while only the Servers hold the Sealing Key, since losing them then loses every secret and backup. */
 export function KeyHoldersBanner({ organizationSlug }: { organizationSlug: string }) {
   const holders = useQuery(keyHoldersQueryOptions(organizationSlug)).data;
   const setup = useQuery({ ...passkeyCopySetupQueryOptions(organizationSlug), enabled: holders?.serversOnly === true }).data;

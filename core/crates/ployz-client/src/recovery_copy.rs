@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use ployz_core::{
-    DeviceCode, DeviceKey, InspectRequest, MachineDetails, MachineTarget, RecoverWithCopyRequest,
-    RecoveryCopy, Sealing, SealingPublicKey, WrapRecoveryCopyRequest,
+    DeviceCode, DeviceKey, InspectRequest, MachineDetails, MachineId, MachineTarget,
+    RecoverWithCopyRequest, RecoveryCopy, Sealing, SealingPublicKey, WrapRecoveryCopyRequest,
     authority::{
         CanonicalError, HolderRef, Recover, RecoveryDeclaration, Signed, Signer, Timestamp,
         UnixSeconds, recovery::MAX_LIFETIME_SECONDS,
@@ -36,7 +36,6 @@ use crate::device::key::{self, KeyError};
 
 const COPIES: &str = "recovery-copies";
 const OFFER_WITHIN: Duration = Duration::from_secs(10);
-/// A local copy's recipient names no Organization, so it opens with or without Cloud.
 const NO_ORGANIZATION: &str = "";
 
 #[derive(Debug, ThisError)]
@@ -59,15 +58,23 @@ pub enum CopyError {
     HandOff,
 }
 
-/// This computer's copies, by the Sealing public key each holds.
 struct LocalCopies(std::path::PathBuf);
+
+/// This computer's copy of one key, and the Servers it declared the copy to. A Server
+/// that never heard of it, such as one recovered onto new hardware, hears again.
+#[derive(Clone, Debug, serde::Serialize, Deserialize)]
+struct LocalCopy {
+    copy: RecoveryCopy,
+    #[serde(default)]
+    declared_to: BTreeSet<MachineId>,
+}
 
 impl LocalCopies {
     fn beside(config: &Path) -> Self {
         Self(ConfigDir::new(config).sealing_key_copies())
     }
 
-    fn read(&self) -> Result<BTreeMap<SealingPublicKey, RecoveryCopy>, CopyError> {
+    fn read(&self) -> Result<BTreeMap<SealingPublicKey, LocalCopy>, CopyError> {
         match std::fs::read(&self.0) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|_| CopyError::Damaged(self.0.display().to_string())),
@@ -76,9 +83,9 @@ impl LocalCopies {
         }
     }
 
-    fn keep(&self, sealing_key: SealingPublicKey, copy: &RecoveryCopy) -> Result<(), CopyError> {
+    fn keep(&self, sealing_key: SealingPublicKey, copy: LocalCopy) -> Result<(), CopyError> {
         let mut copies = self.read().unwrap_or_default();
-        copies.insert(sealing_key, copy.clone());
+        copies.insert(sealing_key, copy);
         let contents = serde_json::to_vec(&copies).map_err(|error| {
             CopyError::Unsaved(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
         })?;
@@ -87,9 +94,8 @@ impl LocalCopies {
     }
 }
 
-/// Keep a copy of the Cluster's Sealing Key on this computer when it has none, and
-/// signed in, hand it to Cloud once. Only a full-access Device makes one: a CI or agent
-/// key never does, and a Server refuses a declaration from any other key.
+/// Keep a copy of the Cluster's Sealing Key on this computer when it has none and, signed
+/// in, hand it to Cloud once.
 pub async fn offer(credential: Option<&Credential>, client: &mut Client, config: &Path) {
     if crate::ci_key::from_env().is_some() {
         return;
@@ -117,12 +123,21 @@ async fn keep(
         return Ok(());
     };
     let local = LocalCopies::beside(config);
+    let entry = client.entry_machine();
     let held = local.read().unwrap_or_default().remove(&sealing_key);
     let copy = match held {
-        Some(copy) => copy,
-        None => {
+        Some(held) if entry.is_none_or(|entry| held.declared_to.contains(&entry)) => held.copy,
+        held => {
             let copy = wrap(&seed, client, sealing_key).await?;
-            local.keep(sealing_key, &copy)?;
+            let mut declared_to = held.map(|held| held.declared_to).unwrap_or_default();
+            declared_to.extend(entry);
+            local.keep(
+                sealing_key,
+                LocalCopy {
+                    copy: copy.clone(),
+                    declared_to,
+                },
+            )?;
             copy
         }
     };
@@ -271,15 +286,14 @@ pub async fn recover(
     Ok(Some(recovered.public_key))
 }
 
-/// The awaited key from this computer's copy, else from its copy in Cloud. A copy made
-/// before copies were kept locally names the Organization it was made in.
+/// A copy made before copies were kept locally names the Organization it was made in.
 async fn opened_copy(
     seed: &[u8; 32],
     config: &Path,
     awaited: SealingPublicKey,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, CopyError> {
-    if let Some(copy) = LocalCopies::beside(config).read()?.remove(&awaited) {
-        return open(seed, &[NO_ORGANIZATION], &copy, awaited).map(Some);
+    if let Some(held) = LocalCopies::beside(config).read()?.remove(&awaited) {
+        return open(seed, &[NO_ORGANIZATION], &held.copy, awaited).map(Some);
     }
     let credential = match cloud::account::from_env(&CredentialStore::beside(config)).await {
         Ok(credential @ Credential::Device(_)) => credential,
@@ -345,8 +359,8 @@ async fn held_copy(
 pub struct Holders {
     pub servers: usize,
     pub copies: BTreeSet<DeviceCode>,
-    /// Servers that hold the key but whose daemon predates copy holders, so `copies` may
-    /// be short.
+    /// Servers that hold the key but didn't say who holds a copy (an older daemon, or one
+    /// that couldn't read its holders), so `copies` may be short.
     pub unreported: usize,
 }
 
@@ -358,7 +372,6 @@ impl Holders {
     }
 }
 
-/// Count the holders from each Server's own answer.
 #[must_use]
 pub fn holders<'a>(details: impl IntoIterator<Item = &'a MachineDetails>) -> Holders {
     let mut holders = Holders::default();

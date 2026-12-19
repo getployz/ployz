@@ -16,6 +16,13 @@ fn copy_for(device_seed: &[u8; 32], organization: &str, key: &[u8; 32]) -> Recov
     recovery_copy::copy(key, &sealing, &recipient).unwrap()
 }
 
+fn local(copy: RecoveryCopy) -> LocalCopy {
+    LocalCopy {
+        copy,
+        declared_to: BTreeSet::new(),
+    }
+}
+
 #[tokio::test]
 async fn a_kept_copy_opens_to_the_identical_key_with_no_cloud() {
     let config = tempfile::tempdir().unwrap();
@@ -23,11 +30,14 @@ async fn a_kept_copy_opens_to_the_identical_key_with_no_cloud() {
     let device = [3; 32];
     let (secret, sealing) = cluster(1);
     LocalCopies::beside(&config)
-        .keep(sealing, &copy_for(&device, NO_ORGANIZATION, &secret))
+        .keep(sealing, local(copy_for(&device, NO_ORGANIZATION, &secret)))
         .unwrap();
     let (other, other_sealing) = cluster(2);
     LocalCopies::beside(&config)
-        .keep(other_sealing, &copy_for(&device, NO_ORGANIZATION, &other))
+        .keep(
+            other_sealing,
+            local(copy_for(&device, NO_ORGANIZATION, &other)),
+        )
         .unwrap();
 
     let opened = opened_copy(&device, &config, sealing)
@@ -51,12 +61,12 @@ async fn a_copy_for_another_device_or_another_key_refuses() {
     let (secret, sealing) = cluster(1);
     let (_, awaited_elsewhere) = cluster(2);
     LocalCopies::beside(&config)
-        .keep(sealing, &copy_for(&[4; 32], NO_ORGANIZATION, &secret))
+        .keep(sealing, local(copy_for(&[4; 32], NO_ORGANIZATION, &secret)))
         .unwrap();
     LocalCopies::beside(&config)
         .keep(
             awaited_elsewhere,
-            &copy_for(&[3; 32], NO_ORGANIZATION, &secret),
+            local(copy_for(&[3; 32], NO_ORGANIZATION, &secret)),
         )
         .unwrap();
 

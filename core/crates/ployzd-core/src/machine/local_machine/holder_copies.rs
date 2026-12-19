@@ -24,8 +24,7 @@ pub(crate) struct BucketHolderCopy {
     pub(crate) copy: RecoveryCopy,
 }
 
-/// The declared holders this Machine still trusts as a Device or passkey. A CI or agent
-/// key never declares one, and a holder removed since is left out.
+/// The declared holders this Machine still trusts as a Device or passkey.
 pub(crate) fn still_trusted(
     declared: Vec<DeclaredHolder>,
     trusted: &[DeviceCode],
@@ -37,8 +36,6 @@ pub(crate) fn still_trusted(
 }
 
 impl LocalMachine {
-    /// The passkeys and Devices that hold a copy of this Cluster's Sealing Key, as this
-    /// Machine was told. Empty before the Machine joins a Cluster.
     pub(crate) async fn recovery_holders(&self) -> Result<Vec<DeclaredHolder>, Error> {
         let record = self.record();
         let Some(cluster) = record.membership_cluster() else {

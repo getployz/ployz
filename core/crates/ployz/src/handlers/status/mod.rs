@@ -41,12 +41,10 @@ struct Identity {
     organization: Option<Organization>,
 }
 
-/// Who holds the Cluster's Sealing Key.
 #[derive(Serialize)]
 struct KeyHolders {
     servers: usize,
     copies: usize,
-    /// Servers whose daemon is too old to say which passkeys and Devices hold a copy.
     unreported: usize,
     servers_only: bool,
 }
@@ -114,11 +112,9 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     Ok(done)
 }
 
-/// How long `status` waits for the Cluster to say who holds its Sealing Key.
 const HOLDERS_WITHIN: Duration = Duration::from_secs(10);
 
-/// Who holds the Sealing Key, or `None` when no Cluster answers in time. Reaching it
-/// first makes this computer's own copy when it lacks one.
+/// Who holds the Sealing Key, or `None` when no Cluster answers in time.
 async fn key_holders(matches: &ArgMatches) -> Option<crate::recovery_copy::Holders> {
     let read = async {
         let mut client = super::route::connect_or_none(matches, None).await.ok()??;

@@ -79,7 +79,6 @@ function RecoverButton({ organizationSlug, recovery }: { organizationSlug: strin
 
 const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** How many Servers and copies hold the Sealing Key, so a person sees a copy appear. */
 export function KeyHolderCount({ organizationSlug }: { organizationSlug: string }) {
   const holders = useQuery(keyHoldersQueryOptions(organizationSlug)).data;
   if (holders == null) return null;
