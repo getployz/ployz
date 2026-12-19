@@ -103,7 +103,7 @@ pub(crate) fn command(command: Command) -> Command {
     )
     .arg(
         switch("show-recovery-code", None)
-            .help("Print the recovery code under --json when founding a Cluster"),
+            .help("Print a recovery code when founding a Cluster; this computer keeps a copy of the key either way"),
     )
     .arg(
         repeated(passkey::TRUST_FLAG)

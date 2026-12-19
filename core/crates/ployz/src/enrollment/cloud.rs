@@ -750,10 +750,16 @@ where
                 None => partial = Some(error),
             }
         }
+        let prints_code =
+            plan.shows_recovery_code() || plan.shaping().abandons_sealing_key().is_some();
         let code = match recovery {
-            Some(Recovery::BackUp) if shows_code(plan) => Some(RecoveryCode::generate()),
+            Some(Recovery::BackUp) if prints_code && shows_code(plan) => {
+                Some(RecoveryCode::generate())
+            }
             Some(Recovery::BackUp) => {
-                ui::note("Run ployz recovery rotate to get a recovery code.");
+                ui::note(
+                    "This computer keeps a copy of your Sealing Key. To print a recovery code as well, run ployz recovery rotate.",
+                );
                 None
             }
             Some(Recovery::Seed(_)) => {
@@ -774,6 +780,10 @@ where
             None => None,
         };
         let sealing = sealing(&mut ready).await?;
+        if matches!(recovery, Some(Recovery::BackUp)) {
+            ready.confirmed_sealing(sealing);
+            crate::recovery_copy::offer(None, &mut ready, &plan.reach().config()).await;
+        }
         let backup = match &code {
             Some(code) => Some(wrap_sealing_key(&mut ready, code).await?),
             None => None,
