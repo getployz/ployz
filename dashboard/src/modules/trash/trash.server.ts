@@ -88,8 +88,9 @@ const supportsRestoreInto = (capabilities: readonly string[] | undefined) =>
 function ownershipOf(entries: readonly Pick<TrashEntry, "name">[]): TrashOwnershipContext {
   const namespaces = entries.flatMap((entry) => {
     const namespace = parseDockerVolumeName(entry.name)?.namespace;
-    const place = namespace === undefined ? null : environmentOf(namespace);
-    return place === null || namespace === undefined ? [] : [{ namespace, ...place }];
+    if (namespace === undefined) return [];
+    const place = environmentOf(namespace);
+    return place === null ? [] : [{ namespace, ...place }];
   });
   return { namespaces, trashed: [], volumesByNamespace: new Map() };
 }
