@@ -50,8 +50,10 @@ def resolve(source, commands, core):
     """The exact release a daemon source names: stable, beta or a version."""
     if source in ["stable", "beta"]:
         line = release_line(re.search(r'^version = "([^"]+)"', (core / "Cargo.toml").read_text(), re.M).group(1))
-        version = commands(["curl", "-fsSL", "--max-time", "30",
-                            f"{override('PLOYZ_CHANNEL_URL', 'https://ployz.sh')}/{line}/{source}"]).stdout.decode().strip().removeprefix("v")
+        channel = f"{override('PLOYZ_CHANNEL_URL', 'https://ployz.sh')}/{line}/{source}"
+        version = commands(["curl", "-fsSL", "--max-time", "30", channel]).stdout.decode().strip().removeprefix("v")
+        if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", version):
+            raise RuntimeError(f"{channel.removeprefix('https://')} names no release; pass an exact version")
         if release_line(version) != line:
             raise RuntimeError(f"The release channel returned a version off the {line} line")
         if source == "stable" and "-" in version:
