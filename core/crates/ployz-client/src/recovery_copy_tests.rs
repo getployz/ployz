@@ -176,3 +176,36 @@ fn only_servers_hold_the_key_unless_an_old_server_cant_say() {
     assert!(!holders(&[server(held(), Some(Vec::new())), server(held(), None)]).servers_only());
     assert!(!holders(&[server(Some(Sealing::NeedsAccess), Some(Vec::new()))]).servers_only());
 }
+
+#[test]
+fn a_server_that_lost_its_key_gets_only_the_copy_declared_to_it() {
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path().join("config.json");
+    let (secret, sealing) = cluster(1);
+    let (other, other_sealing) = cluster(2);
+    let machine = |hex: &str| MachineId::parse(hex.repeat(32)).unwrap();
+    let declared = |copy, to: &str| LocalCopy {
+        copy,
+        declared_to: [machine(to)].into_iter().collect(),
+    };
+    let copies = LocalCopies::beside(&config);
+    copies
+        .keep(
+            sealing,
+            declared(copy_for(&[3; 32], NO_ORGANIZATION, &secret), "a"),
+        )
+        .unwrap();
+    copies
+        .keep(
+            other_sealing,
+            declared(copy_for(&[3; 32], NO_ORGANIZATION, &other), "b"),
+        )
+        .unwrap();
+
+    assert_eq!(declared_to(&config, machine("a")).unwrap(), Some(sealing));
+    assert_eq!(
+        declared_to(&config, machine("b")).unwrap(),
+        Some(other_sealing)
+    );
+    assert_eq!(declared_to(&config, machine("c")).unwrap(), None);
+}

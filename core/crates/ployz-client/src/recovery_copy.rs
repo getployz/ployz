@@ -254,11 +254,13 @@ pub async fn recover(
             Call::read().waiting(Wait::standard()),
         )
         .await?;
-    let Some(Sealing::AwaitsRecovery {
-        public_key: awaited,
-    }) = details.sealing
-    else {
-        return Ok(None);
+    let awaited = match details.sealing {
+        Some(Sealing::AwaitsRecovery { public_key }) => public_key,
+        Some(Sealing::NeedsAccess) => match declared_to(config, details.id)? {
+            Some(public_key) => public_key,
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
     };
     let Some(secret) = opened_copy(&seed, config, awaited).await? else {
         return Ok(None);
@@ -284,6 +286,16 @@ pub async fn recover(
         )
         .await?;
     Ok(Some(recovered.public_key))
+}
+
+/// The key of this computer's copy that it declared to `machine`, which lost its key file
+/// and says only that it needs access.
+fn declared_to(config: &Path, machine: MachineId) -> Result<Option<SealingPublicKey>, CopyError> {
+    Ok(LocalCopies::beside(config)
+        .read()?
+        .into_iter()
+        .find(|(_, held)| held.declared_to.contains(&machine))
+        .map(|(public_key, _)| public_key))
 }
 
 /// A copy made before copies were kept locally names the Organization it was made in.
