@@ -11,8 +11,6 @@ covers:
   - dashboard/src/components/shell/dashboard-navigation-model.ts
   - dashboard/src/components/shell/environment-breadcrumbs.tsx
   - dashboard/src/modules/config-store/store-sync.ts
-  - dashboard/src/modules/deploy-approval/deploy-link.server.ts
-  - dashboard/src/modules/deploy-approval/deploy-tap.server.ts
   - dashboard/src/modules/machines/add-server/pending-joins.verify-fixture.ts
   - dashboard/src/modules/metrics/metrics.verify-fixture.ts
   - dashboard/src/modules/runtime/runtime-rows.verify-fixture.ts

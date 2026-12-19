@@ -25,16 +25,9 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs
   - dashboard/src/modules/agent/call-cloud.server.ts
   - dashboard/src/modules/config-store/store-asks.ts
-  - dashboard/src/modules/machines/server-drain-volumes.server.ts
-  - dashboard/src/modules/machines/server-drain.server.ts
-  - dashboard/src/modules/machines/server-operations.server.ts
   - dashboard/src/modules/operations/gate.server.ts
-  - dashboard/src/modules/operations/operations.server.ts
   - dashboard/src/modules/organization/permissions.ts
   - dashboard/src/modules/policy/decide.ts
-  - dashboard/src/modules/proposals/proposals.server.ts
-  - dashboard/src/modules/service-act/service-act.server.ts
-  - dashboard/src/routes/api/config/-config.handler.ts
 sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
 ---
 
@@ -46,7 +39,7 @@ One fault has been fixed again and again across Engine and Cloud: a yes checked 
 
 A yes reaches a write three ways, the model's `Signer`:
 
-- **A person's**, in an approved Proposal's step: `runCall` in `dashboard/src/modules/proposals/proposals.server.ts` sends it in one Store call (`writeCall`, `asks: "every_deploy"`), or to `drainServer` through `callCloud`'s `act`. Nothing reaches the Drain's carried-digest path today: `decide` gives `server.drain` no ask (`NEVER_CONFIRMED` keeps it from `you:destroys`, and `agent:destroys` needs `place.destroys`, which `drainServer`'s `holding` passes none of), so no Proposal carries a Drain. The model keeps it because the code still binds it.
+- **A person's**, in an approved Proposal's step: `runCall` in dashboard/src/modules/proposals/proposals.server.ts sends it in one Store call (`writeCall`, `asks: "every_deploy"`), or to `drainServer` through `callCloud`'s `act`. Nothing reaches the Drain's carried-digest path today: `decide` gives `server.drain` no ask (`NEVER_CONFIRMED` keeps it from `you:destroys`, and `agent:destroys` needs `place.destroys`, which `drainServer`'s `holding` passes none of), so no Proposal carries a Drain. The model keeps it because the code still binds it.
 - **An agent's**: `decideProposal` takes `approvals:answer`, which `PERSON_ONLY` keeps from an agent. The Config API reads no `x-ployz-approval` at all (bbde8c6334).
 - **Cloud's own**: `writeDecided` in `dashboard/src/modules/config-store/store-asks.ts`. When the Organization's rules ask about an agent's write only if it destroys something (`decide`'s `agent:destroys`), and the Store asks about a plan Cloud's `destroys` reads as destroying nothing, Cloud calls again with the digest the Store named and `asks: "destroys"`. Its first call carries no yes (`Wrote::yes`), so the property asks only that what it writes is a plan that needs no yes: one destroying nothing, or only forgetting (`Plan::runs_unasked`). `approve_skips_destroys` breaks that.
 
@@ -102,7 +95,7 @@ Each failing path prints as a numbered story, one step per row in the code's wor
 
 A counterexample is a lead. Check each row against the function it names (the `Write`, `Route` and `Action` doc comments give file and function) before calling it a bug.
 
-- If a step does what the code cannot, fix the model and say so. The usual suspects are `store_gate`'s per-write shortcuts, `Facts::every` (which carrier asks on every Deploy), `Write::cloud_resends` (which writes Cloud says its own yes to), `ApprovalBinding::edits` (which plans the editor can reach, and when), `server_changes` (when the drained Server changes), `Plan::digest` (which changes the code's digest binds), and the Store write being one atomic step: it runs under the Environment's lock, which the editor's write takes too. A Drain destroys nothing in its digest's terms (`drainPlan` names no effects), so its edits move the preview, the Services it moves and leaves, or drop the Server from the frame. It is not one step: Cloud compares, the Engine lists the Server, turns its services off, lists it again, then drains and answers. It moves no Volume: a stateful Service stays, and `noteDrainStays` only words why on the report. A retry runs the compare again, so a change made during the dead attempt counts as before the retry's compare.
+- If a step does what the code cannot, fix the model and say so. The usual suspects are `store_gate`'s per-write shortcuts, `Facts::every` (which carrier asks on every Deploy), `Write::cloud_resends` (which writes Cloud says its own yes to), `ApprovalBinding::edits` (which plans the editor can reach, and when), `server_changes` (when the drained Server changes), `Plan::digest` (which changes the code's digest binds), and the Store write being one atomic step: it runs under the Environment's lock, which the editor's write takes too. A Drain destroys nothing in its digest's terms (`drainPlan` names no effects), so its edits move the preview, the Services it moves and leaves, or drop the Server from the frame. It is not one step: Cloud compares, the Engine lists the Server, turns its services off, lists it again, then drains and answers. It moves no Volume: a stateful Service stays, and noteDrainStays only words why on the report. A retry runs the compare again, so a change made during the dead attempt counts as before the retry's compare.
 - If every step matches, it is a finding. Report it with the story, scored per AGENTS.md. Keep the property: weakening it to go green hides the bug.
 
 ## The open paths
@@ -135,7 +128,7 @@ When a change alters a gate on purpose, change the model in the same PR:
 
 Bounds: one request carrying one yes to `Plan::Asked`; one edit of the plan, at any step before the request ends (for a Drain, only before Cloud's last compare); for a Drain, one user Global lands on the drained Server until the Engine's second read, the Server stops answering Cloud once until Cloud's last compare and stops answering the Engine once until that second read, and none comes back; one revocation of the caller's key; one Inngest retry of a Drain's step before the Engine is asked. A plan is one of eight kinds (`Plan`), so digests are equal exactly when plans are, except where `forget_unbound` restores the old collision and for `Started`, which the code's digest doesn't bind. The Organization has an approver, so Cloud sends `required` or a yes, never `not_required`. Cloud says its own yes only to the writes `agent:destroys` covers, when the Store's ask names the plan it first read.
 
-Out of scope: a late change that narrows a Drain; what a request carrying no yes may do, including a forgetting shutdown, which asks nothing by design; a dashboard confirm; a Deploy that waits at an approval link and the proposal decision behind it; which commit a Deploy latest's `resolve_picks` finds (`approve_latest` binds the Services and the review version, not the commit); a Project-wide removal; a cancel of a removal Deployment; Cloud's other planned operations (`cleanNamespace`, `setServer`'s ingress-off); a Container creation's signed version, which `AdmittedSpec::still_holds` checks under the exclusive turn; and an Environment's ask settings changed mid-request. Cover those with the Store suites in `core/crates/ployz-store/tests/` (`review.rs`, `asks.rs`, `removal.rs`, `deployment.rs`), the dashboard's Postgres tests, and `ployzd-api`'s `machine_api/authorization_tests.rs`.
+Out of scope: a late change that narrows a Drain; what a request carrying no yes may do, including a forgetting shutdown, which asks nothing by design; a dashboard confirm; a Deploy that waits at an approval link and the proposal decision behind it; which commit a Deploy latest's `resolve_picks` finds (`approve_latest` binds the Services and the review version, not the commit); a Project-wide removal; a cancel of a removal Deployment; a Container creation's signed version, which `AdmittedSpec::still_holds` checks under the exclusive turn; and an Environment's ask settings changed mid-request. Cover those with the Store suites in `core/crates/ployz-store/tests/` (`review.rs`, `asks.rs`, `removal.rs`, `deployment.rs`), the dashboard's Postgres tests, and `ployzd-api`'s `machine_api/authorization_tests.rs`.
 
 ## Paths that weigh a yes
 
@@ -160,20 +153,13 @@ Reread these when a diff touches them:
 - `core/crates/ployz-store/src/deployment/lifecycle.rs`: `forgettable`, `cancel`.
 - `core/crates/ployz-store/src/deployment/history.rs`: `head`'s token.
 - `core/crates/ployz-store/src/branch/sync.rs`: the Sync's `move_asks` and `approve_move` in one transaction.
-- `dashboard/src/routes/api/config/-config.handler.ts`: `handleConfigRequest`, which reads no yes and writes through `writeDecided`.
 - `dashboard/src/modules/config-store/store-asks.ts`: `writeDecided`, `approvalAsks`.
-- `dashboard/src/modules/proposals/proposals.server.ts`: `decideProposal`, `runCall`, `writeCall`, `askerCaller`.
 - `dashboard/src/modules/organization/permissions.ts`: `PERSON_ONLY` holding `approvals:answer`.
 - `dashboard/src/modules/policy/decide.ts`: `decide`, `destroys`, `agent:destroys`, `you:destroys`, `NEVER_CONFIRMED`.
 - `dashboard/src/modules/operations/gate.server.ts`: `gateOperation`, `operationDigest`.
 - `dashboard/src/modules/agent/call-cloud.server.ts`: `act`'s `approved` into `drainServer`.
-- `dashboard/src/modules/operations/operations.server.ts`: `drainServer`.
-- `dashboard/src/modules/machines/server-drain.server.ts`: `stillCovered`, `executeDrainOnce`, `requestCliServerDrain`, `requestServerDrain`, `previewServerDrain`.
-- `dashboard/src/modules/machines/server-operations.server.ts`: `drainPlan` (no effects), `drainRefusal`, `unseenDrain`.
-- `dashboard/src/modules/machines/server-drain-volumes.server.ts`: `noteDrainStays`, which runs after the Engine's answer and moves nothing.
 - `core/crates/ployz-client/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not; `DrainScope::includes`.
 - `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd-core/src/machine/local_machine/admission.rs`: the `Scope::Full` arm (how a user's Global reaches a Drain).
-- `dashboard/src/modules/service-act/service-act.server.ts`: `claimServiceAct` (the table row above).
 - `core/crates/ployzd-core/src/machine/local_machine/turns.rs`: `admit_installation`, `finish_mutation`, `finish_shared`, `finish_members`, `finish_keys`, `finish_volume_delete`, `finish_service`, `finish_create`, `finish_admitted`, `finish_installed`, and `Installed`'s `exclusive_turn`, `service_turn`, `free_turn` and `stop_turn`.
 - `core/crates/ployzd-core/src/machine/local_machine.rs`: `require_management_access`; `local_machine/call.rs`: `checked_under`.
 - `core/crates/ployzd-core/src/machine/local_machine/container.rs`: the turns `ContainerStep::StopThenRemove`, `ContainerStep::Remove` and `stop_out_of_rotation` take inside `finish_installed` work; `private_access.rs` and `ingress_doors.rs`: their `exclusive_turn` calls.
