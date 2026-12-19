@@ -9,6 +9,6 @@ Each file covers one area of the dashboard: what is in it, how a user reaches it
 | [Environments: New environment, Copied from and Sync](environments.md) | the `button "Environment: production"` menu → **New environment**; `/cloud/ada/shop/fix-api` |
 | [Organization: projects, servers and settings](organization.md) | `/cloud/ada/~` |
 
-Not mapped yet: an Environment's Logs, Analytics, History and Settings pages (`ENV/logs.tsx`, `ENV/analytics.tsx`, `ENV/history.tsx`, `ENV/settings.tsx`), Previews (`ENV/previews/`), Server detail (`~/servers/$serverId`) and the **Agent** panel. Read their source before driving them.
+Not mapped yet: an Environment's Logs, Analytics and History pages (`ENV/logs.tsx`, `ENV/analytics.tsx`, `ENV/history.tsx`), the Project Settings page beyond its Environments sheet (`ENV/settings/`), Previews (`ENV/previews/`), Server detail (`~/servers/$serverId`), the Servers sub-pages (`~/servers/public-networking/`, `private-networking.tsx`, `builds.tsx`), Activity (`~/activity`), proposal approval (`approve.$proposalId`) and the **Agent** panel. Read their source before driving them.
 
 Paths below shorten `dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/` to `ENV/`.

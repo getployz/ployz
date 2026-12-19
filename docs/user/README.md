@@ -33,7 +33,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 ## Services
 
 - [Services](services/services.md): add, rename, restart or delete a service
-- [Service settings](services/settings.md): what each field does
+- [Service settings](reference/service-settings.md): what each field does
 - [Variables](services/variables.md): variables, secrets, references between services
 - [Databases](services/databases.md): PostgreSQL, MySQL, Redis and MongoDB, connecting, backups
 - [Volumes](services/volumes.md): files that survive deploys
@@ -90,6 +90,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [The Ployz agent](account/agent-sidebar.md): ask the dashboard's agent to look around or deploy, and deploy what it staged
 - [Connect an agent to Ployz Cloud](account/connect-an-agent.md): add Ployz to claude.ai, ChatGPT or another MCP app through Remote MCP
 - [CLI and coding agents](cli/overview.md): install the CLI, set up your coding agent, MCP tools, tokens for CI
+- [CLI reference](reference/cli/ployz.md): every command and flag
 - [Self-host Ployz Cloud](self-hosting.md): run the dashboard on your own infrastructure
 
 ## Troubleshooting

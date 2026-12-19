@@ -24,7 +24,7 @@ them as the server's private gateway, such as `10.210.0.1`, and the service can'
 addresses.
 
 A service that was running before the server's upgrade to 0.3.6 gets its IPv6 address the next
-time Ployz replaces its container, such as at a deploy that changes its image or a variable. The
+time Ployz replaces its container. The
 upgrade itself restarts nothing.
 
 ```mermaid
@@ -249,7 +249,7 @@ and running `off` again finishes the removal.
   `postgres.internal` the same way. A container that has just started may wait up to 3 seconds
   for its first answer while its server learns which environment it belongs to.
 - **A name finds only ready replicas.** A replica is ready once it runs, or once it passes its
-  [healthcheck](settings.md#healthcheck) if it has one. One that passed stays even if its check
+  [healthcheck](../reference/service-settings.md#healthcheck) if it has one. One that passed stays even if its check
   fails later, and its service card shows an amber **⚠**. While no replica is ready, the name
   doesn't resolve. Check that service's **Logs**.
 - **In the private 0.5 preview, every service needs a signature from its first deploy.**

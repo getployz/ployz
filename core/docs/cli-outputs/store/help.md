@@ -339,7 +339,7 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-Docs: ployz docs services/settings.md
+Docs: ployz docs reference/service-settings.md
 ```
 
 ### env --help
@@ -522,7 +522,7 @@ Options:
       --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
 
-Docs: ployz docs services/settings.md
+Docs: ployz docs reference/service-settings.md
 ```
 
 ### help service add

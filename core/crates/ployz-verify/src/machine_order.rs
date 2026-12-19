@@ -1,4 +1,4 @@
-//! The claims work takes on one Machine (`ployzd`'s `machine::local_machine::turns`), and
+//! The claims work takes on one Machine (`ployzd_core::machine::local_machine::turns`), and
 //! what they order: a create of Service A, rotation writes and a removal of A's copies, an
 //! In-write and a stop of Service B's copy, a key change that removes the caller's key, work
 //! that runs alone, and membership work: a Register and a Forget of the Member it admits.
@@ -57,8 +57,9 @@
 //! round trips of `LastIn`, a listing's adoption (`adopt_unrotated`, which the
 //! compare-and-set covers), the installation guard and `close_when_idle`, the switch held
 //! by a Volume step across a create, a crash, stops of A1, whose withdraw takes A's claim
-//! shared as Stop B1's does B's, and `Fence::withdraw`, which takes the same claim for a
-//! Volume holder's cut.
+//! shared as Stop B1's does B's, a Volume delete by its copy (`Work::VolumeDelete`), whose
+//! claims are the key change's, and an in-place update's `update_turn` (spec_store.rs),
+//! taken last under the gate shared.
 
 use std::fmt::{self, Write as _};
 

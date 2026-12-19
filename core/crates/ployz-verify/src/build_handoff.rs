@@ -9,18 +9,20 @@
 //!   `checkStoreGithubBuild`. Its `store.githubFinish` (`store-github-builds.server.ts::checkStoreGithubBuild::finish`) calls the Store through
 //!   the native SDK in the worker's own process (`ployz_sdk::config_store::ConfigStore::github_finish`),
 //!   so `github_finish` and `inspect_grant` run there too
-//!   (`ployz::sdk::github_build::github_finish`, `ployz::sdk::github_build::inspect_grant`).
+//!   (`ployz_client::sdk::github_build::github_finish`, `ployz_client::sdk::github_build::inspect_grant`).
 //! - **The runner.** A GitHub Actions job. Its check-in and its Build Steps reports are HTTP
 //!   requests that Cloud web serves (`store-github-builds.server.ts::checkInStoreGithubBuild`, `store-github-builds.server.ts::recordStoreGithubBuildSteps`), and each calls the Store through the
-//!   native SDK in Cloud web's process: `ployz::sdk::github_build::github_check_in`
-//!   and `ployz::sdk::github_build::github_report`. The report
+//!   native SDK in Cloud web's process: `ployz_client::sdk::github_build::github_check_in`
+//!   and `ployz_client::sdk::github_build::github_report`. The report
 //!   handler then calls `githubFinish` itself.
-//! - **A user** who cancels the Deployment. Cloud web commits the Store's cancel, and its
-//!   `afterWrite` stops the GitHub builds (`config-store.server.ts::afterWrite`).
+//! - **A user** who cancels the Deployment. Cloud web commits the Store's cancel, which ends
+//!   its GitHub builds in the same write and owes each dispatched run a cancel
+//!   (`ployz_store::deployment::lifecycle::cancel`, `ployz_store::build::end_github_builds`),
+//!   and its `afterWrite` cancels what that write owed (`config-store.server.ts::afterWrite`).
 //! - **GitHub**, which ends the run once its job exits or Cloud cancelled it, and sends the
 //!   `workflow_run` webhook (`dashboard/src/routes/api/github/-webhook.handler.ts::handleGithubWebhookRequest`).
 //! - **The Deployment runner** on the Deployment's Servers, which reports a build it runs
-//!   through `deployment::record::record` (core/crates/ployz-store/src/deployment/record.rs). Its
+//!   through `ployz_store::deployment::record::record`. Its
 //!   `run-deployment` step runs once every walk returned
 //!   (`store-deployment.inngest.ts::createRunStoreDeployment`).
 //! - **The Store**, Postgres. Each write runs in one transaction that first locks the
@@ -34,9 +36,7 @@
 //! re-reads the build. At the start limit
 //! `github_finish` issues only `GithubEnd::Unstarted`, whose guard
 //! (`ployz_store::build::github_end`) refuses it once a check-in committed, and
-//! `github_finish` then answers Waiting.
-//! Cloud cancels the run only on `"done"`, so a run that checked in keeps its build and
-//! the walk goes on to its next look. `Broken::start_limit_reads_the_grant` is the code before
+//! `github_finish` then answers Waiting. `Broken::start_limit_reads_the_grant` is the code before
 //! the look was passed, `github_finish(timed_out=true)`: it settled such a run Skipped "the run
 //! ran out of time", or Failed when the grant's Machine couldn't be reached, and Cloud cancelled
 //! it after it got its Build Grant and build secrets.
@@ -46,16 +46,9 @@
 //! On the retry, the first try's `githubDispatched` timed out, so the start handed its record
 //! to a step of its own, which Inngest runs again: GitHub may have taken the run, so it is never
 //! asked for again, and Cloud keeps the run (`store-deployment.inngest.ts::startGithubBuilds`).
-//! The timed-out call keeps running (`ployz::sdk::store_call::bounded`), so its write
+//! The timed-out call keeps running (`ployz_client::sdk::store_call::bounded`), so its write
 //! (`Who::Delayed`) can commit at any step after: before the retry's own write of the same run,
-//! or never in time. A refused write means the build is no longer waiting, and the retry reads
-//! it again (`store-github-builds.server.ts::recordStoreGithubBuild`): it follows the run when
-//! the run holds it, and otherwise cancels the run and returns. Either write committing hands
-//! the build to the one run, so the walk follows it whichever commits first. A start step whose
-//! answer Inngest lost records each build before asking for the next, so its re-run's first read
-//! follows every run it asked for: the first try's state.
-//! `Broken::start_leaves_held_run` answers `done` for a refused write without the second
-//! read, so the walk returns while the run holds the build.
+//! or never in time.
 //!
 //! The Deployment runner's report on the build goes through `record`
 //! (`ployz_store::build::record`), which refuses a build a GitHub run holds or
@@ -161,7 +154,7 @@ impl Row {
     }
 }
 
-/// The Deployment's status, as the walk (`ployz::sdk::github_build::github_check_in`) and `github_check_in`'s guard
+/// The Deployment's status, as the walk (`store-github-builds.server.ts::checkStoreGithubBuild`'s `store.read`) and `github_check_in`'s guard
 /// (`ployz_store::build::github_check_in`) read it. The walk runs before the runner claims
 /// the Deployment (`store-deployment.inngest.ts::createRunStoreDeployment`), so it is queued until a user cancels it.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -191,7 +184,7 @@ enum Why {
     Unreachable,
     /// `Why::Refused` in `ployz-decide`: the Machine's refusal.
     Refused,
-    /// `CANCELLED` in `ployz-decide` (`ployz::sdk::github_build::github_cancel`).
+    /// `CANCELLED` in `ployz-decide` (`ployz_store::build::end_github_builds`).
     Cancelled,
 }
 
@@ -262,29 +255,29 @@ fn code(look: GithubLook) -> &'static str {
 enum GrantRead {
     /// `Pushed`: what the Machine received, read from the model's `pushed` while the Machine
     /// still holds the grant. Once it lost the grant (`lost`), `inspect` answers NotFound
-    /// whatever was pushed (`ployzd::management::build_grant::BuildGrants::inspect`), which
-    /// reads as nothing pushed (`ployz::sdk::github_build::grant_read`).
+    /// whatever was pushed (`ployzd_core::management::build_grant::BuildGrants::inspect`), which
+    /// reads as nothing pushed (`ployz_client::sdk::github_build::grant_read`).
     Pushed,
-    /// `Refused`: the Machine belongs to another Cluster or refused the read (`ployz::sdk::github_build::inspect_grant`, `ployz::sdk::github_build::grant_read`).
+    /// `Refused`: the Machine belongs to another Cluster or refused the read (`ployz_client::sdk::github_build::inspect_grant`, `ployz_client::sdk::github_build::grant_read`).
     Refused,
     /// `Unreachable`: no connection names the Machine, the dial failed, or the read failed
-    /// without a refusal (`ployz::sdk::github_build::inspect_grant`, `ployz::sdk::github_build::grant_read`).
+    /// without a refusal (`ployz_client::sdk::github_build::inspect_grant`, `ployz_client::sdk::github_build::grant_read`).
     Unreachable,
 }
 
-/// What the Machine's mint answered (`ployz::sdk::github_build::mint`).
+/// What the Machine's mint answered (`ployz_client::sdk::github_build::mint`).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Mint {
     /// `Ok(Some(..))`: a grant, held on the Machine.
     Minted,
-    /// `Ok(None)`: an old Action or Machine with a sealed value (`ployz::sdk::github_build::mint`).
+    /// `Ok(None)`: an old Action or Machine with a sealed value (`ployz_client::sdk::github_build::mint`).
     Old,
     /// `Err` from an enforcing Machine, which takes no build Cloud starts without a rule:
     /// the check-in ends the build Unstarted with the refusal, ignores whether that end
-    /// was refused, and returns the error (`ployz::sdk::github_build::github_check_in`).
+    /// was refused, and returns the error (`ployz_client::sdk::github_build::github_check_in`).
     Enforced,
     /// Any other `Err`: the Machine refused or couldn't be reached
-    /// (`ployz::sdk::github_build::github_check_in`).
+    /// (`ployz_client::sdk::github_build::github_check_in`).
     Fails,
     Departing,
 }
@@ -295,7 +288,7 @@ fn digest() -> ployz_core::ImageDigest {
         .expect("a digest is sha256 and 64 hex")
 }
 
-/// A `github_finish` statement next (`github_finish` in core/crates/ployz/src/sdk/github_build.rs).
+/// A `github_finish` statement next (`github_finish` in core/crates/ployz-client/src/sdk/github_build.rs).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Finish {
     /// The re-read of the build, then `first` in `ployz-decide`.
@@ -309,24 +302,14 @@ enum Finish {
 /// How `github_finish` returned.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Finished {
-    /// `GithubFinish::Ended`.
-    Ended(Status),
+    /// `GithubFinish::Ended`, with `GithubSettled.owed`: the settle owed the run a cancel in
+    /// its own write (`ployz_store::build::github_settle`), which only the budget's and the
+    /// start limit's settles do.
+    Ended { status: Status, owed: bool },
     /// `GithubFinish::Waiting`.
     Waiting,
     /// The Store's `conflict` from a settle that is not Unstarted, which `storeTry` fails with.
     Conflict,
-}
-
-/// `config-store.server.ts::cancelStoreGithubBuilds`:
-/// `ployz::sdk::github_build::github_cancel`, then each run cancelled.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Stop {
-    /// `github_outstanding`'s read (`ployz::sdk::github_build::github_cancel`).
-    Outstanding,
-    /// The build it found: its `github_end` Failed "cancelled" (`ployz::sdk::github_build::github_cancel`).
-    Ending,
-    /// The cancel of the run its write owes (`store-github-builds.server.ts::cancelStoreGithubBuilds`).
-    Cancelling,
 }
 
 /// Where a `github-check` step is in `checkStoreGithubBuild`.
@@ -336,16 +319,20 @@ enum At {
     Read,
     /// The Deployment's read is next (`store-github-builds.server.ts::checkStoreGithubBuild`). `grant` and `ended` are what that step read.
     Deployment { grant: bool, ended: bool },
-    /// `cancelStoreGithubBuilds` (`store-github-builds.server.ts::checkStoreGithubBuild`).
-    Stopping(Stop),
-    /// The cancel the budget's settle owes (`store-github-builds.server.ts::checkStoreGithubBuild`).
+    /// `cancelStoreGithubBuilds`'s `githubStop`: one locked write
+    /// (`ployz_store::build::github_stop`, `ployz_store::build::end_github_builds`).
+    Stopping,
+    /// `cancelStoreGithubBuilds`'s `cancelOwed`, for the runs the Deployment still owes
+    /// (`store-github-builds.server.ts::cancelStoreGithubBuilds`).
+    StopCancel,
+    /// The cancel the budget's settle owed (`store-github-builds.server.ts::checkStoreGithubBuild`).
     BudgetCancel,
     /// `runEnded` is next: at `store-github-builds.server.ts::checkStoreGithubBuild` without a grant, and at its later call with one.
     AskingGithub { grant: bool },
     /// `store-github-builds.server.ts::checkStoreGithubBuild::finish`, called with `look`.
     Finishing { look: GithubLook, at: Finish },
-    /// The cancel the start limit's settle owes (`store-github-builds.server.ts::checkStoreGithubBuild`). `waiting` is what
-    /// the finish answered, which that step returns.
+    /// The cancel the start limit's settle owed (`store-github-builds.server.ts::checkStoreGithubBuild`). `waiting` is what
+    /// the finish answered, which that step returns: only under `Broken::cancel_ignores_done`.
     LimitCancel { waiting: bool },
 }
 
@@ -397,26 +384,40 @@ struct Seen {
 /// The retried record step's next statement (`store-github-builds.server.ts::recordStoreGithubBuild`).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Start {
-    /// `githubDispatched` for the same run the first try recorded, which `github_dispatched`
-    /// (`ployz_store::build::github_dispatched`) commits only for a waiting build of a
-    /// Deployment in flight.
+    /// `recordRun`'s `githubDispatched` for the same run the first try recorded
+    /// (`ployz_store::build::github_dispatched`).
     HandOff,
     /// `heldRun`'s read after a refused write: follow the run that holds the build, else
-    /// cancel the run and return.
+    /// return done.
     Reread,
 }
 
-/// A check-in request's next statement (`ployz::sdk::github_build::github_check_in`).
+/// What `github_dispatched` answered a write of `RUN`.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Recorded {
+    /// The build was waiting: it now holds `RUN`.
+    Wrote,
+    /// `RUN` already held the build: nothing changed.
+    Held,
+    /// The build no longer waits for `RUN`: refused, and the run owed its cancel. The
+    /// retry's step sets `cancelled` in the same step as the write, where `recordRun`'s
+    /// `cancelOwed` is a later call; the delayed write's debt is left to the unmodelled
+    /// sweep (`cancelOwedGithubRuns`). With one `RUN`, a refused run never holds the build
+    /// afterwards, so neither splits a property.
+    Refused,
+}
+
+/// A check-in request's next statement (`ployz_client::sdk::github_build::github_check_in`).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum CheckIn {
-    /// The pre-check passed; `mint` is next (`ployz::sdk::github_build::github_check_in`).
+    /// The pre-check passed; `mint` is next (`ployz_client::sdk::github_build::github_check_in`).
     Minting,
     MovingOn,
     /// The check-in's own `github_end` Unstarted is next: `OldMint` once `mint` answered
-    /// None (`ployz::sdk::github_build::github_check_in`), or `Refused` once an
+    /// None (`ployz_client::sdk::github_build::github_check_in`), or `Refused` once an
     /// enforcing Machine refused it.
     Unstarted(Why),
-    /// A grant was minted; the Store's `github_check_in` is next (`ployz::sdk::github_build::github_check_in`).
+    /// A grant was minted; the Store's `github_check_in` is next (`ployz_client::sdk::github_build::github_check_in`).
     Committing,
 }
 
@@ -424,7 +425,7 @@ enum CheckIn {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Job {
     /// It has not checked in: its check-in's pre-check is next (`store-github-builds.server.ts::checkInStoreGithubBuild`,
-    /// `ployz::sdk::github_build::github_check_in`).
+    /// `ployz_client::sdk::github_build::github_check_in`).
     Queued,
     /// Inside its check-in request, which Cloud web serves.
     CheckingIn(CheckIn),
@@ -472,10 +473,15 @@ enum Again {
 /// Where the user's cancel is.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum User {
-    /// The Store's `cancel` is next.
+    /// The Store's `cancel` is next: one write that turns the Deployment Cancelled and ends
+    /// its GitHub builds (`ployz_store::deployment::lifecycle::cancel`,
+    /// `ployz_store::build::end_github_builds`).
     Idle,
-    /// `afterWrite`'s `cancelStoreGithubBuilds` (`config-store.server.ts::afterWrite`).
-    Stopping(Stop),
+    /// Under `stop_later`: the later `github_stop` write is next.
+    Stopping,
+    /// `afterWrite`'s `cancelDeploymentOwedRuns` cancels the run that write owed
+    /// (`config-store.server.ts::afterWrite`, `store-github-builds.server.ts::cancelDeploymentOwedRuns`).
+    Cancelling,
     Done,
 }
 
@@ -505,7 +511,7 @@ enum Canceller {
     Budget,
     /// After the start limit's finish (`store-github-builds.server.ts::checkStoreGithubBuild`).
     StartLimit,
-    /// `config-store.server.ts::cancelStoreGithubBuilds`.
+    /// `store-github-builds.server.ts::cancelStoreGithubBuilds`.
     Stop(Stopper),
 }
 
@@ -519,9 +525,9 @@ enum Finisher {
 /// What one `github_finish` statement did.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum FinishStep {
-    /// The re-read found the build passed on, and it returned `Ended(Pending)` (`ployz::sdk::github_build::github_finish`).
+    /// The re-read found the build passed on, and it returned `Ended(Pending)` (`ployz_client::sdk::github_build::github_finish`).
     PassedOn,
-    /// The re-read found the build no longer building, and it returned it (`ployz::sdk::github_build::github_finish`).
+    /// The re-read found the build no longer building, and it returned it (`ployz_client::sdk::github_build::github_finish`).
     NotBuilding(Status),
     /// The re-read found it building; `grant` is whether it found the grant.
     Reread { grant: bool },
@@ -529,10 +535,10 @@ enum FinishStep {
     Inspected(GrantRead),
     /// `inspect_grant` read nothing pushed for a grant that received the push, because its
     /// Machine lost the grant, and the re-read found a Built report: Pushed(None)
-    /// (`ployzd::management::build_grant::BuildGrants::inspect`,
-    /// `ployz::sdk::github_build::grant_read`).
+    /// (`ployzd_core::management::build_grant::BuildGrants::inspect`,
+    /// `ployz_client::sdk::github_build::grant_read`).
     LostPush,
-    /// An unreachable Machine at an Ended look: Waiting (`ployz::sdk::github_build::github_finish`).
+    /// An unreachable Machine at an Ended look: Waiting (`ployz_client::sdk::github_build::github_finish`).
     WaitsForMachine,
     /// `github_end` accepted this end.
     Settled(End),
@@ -584,14 +590,14 @@ enum Branch {
         crash: bool,
         retried: bool,
     },
-    Outstanding {
+    /// The walk's `github_stop`: `found` when a run held the build, which it failed
+    /// "cancelled", owing the run its cancel.
+    Stopped {
         by: Stopper,
         found: bool,
     },
-    CancelEnded {
-        by: Stopper,
-        ok: bool,
-    },
+    /// Under `stop_later`: the Deployment leaves flight, its builds untouched.
+    LeftFlight,
     PreCheck {
         request: Request,
         pass: bool,
@@ -621,7 +627,11 @@ enum Branch {
         waiting: bool,
         dropped: bool,
     },
-    UserCancelled,
+    /// A user's cancel: `found` when a run held the build, which the same write failed
+    /// "cancelled", owing the run its cancel.
+    UserCancelled {
+        found: bool,
+    },
     RunCompleted {
         killed: bool,
     },
@@ -634,14 +644,10 @@ enum Branch {
     StartRead {
         follows: bool,
     },
-    /// The retried record's write: `won` when it committed.
-    HandOff {
-        won: bool,
-    },
-    /// The first try's timed-out hand-off: `ok` when it committed.
-    DelayedHandOff {
-        ok: bool,
-    },
+    /// The retried record's write.
+    HandOff(Recorded),
+    /// The first try's timed-out hand-off.
+    DelayedHandOff(Recorded),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -655,7 +661,7 @@ struct State {
     /// The grant's Machine received the push.
     pushed: bool,
     /// The grant's Machine no longer holds the grant: it expired, or the daemon restarted
-    /// (`ployzd::management::build_grant`, `ployzd::management::build_grant::BuildGrants::inspect`).
+    /// (`ployzd_core::management::build_grant`, `ployzd_core::management::build_grant::BuildGrants::inspect`).
     lost: bool,
     /// Cloud asked GitHub to cancel the run.
     cancelled: bool,
@@ -730,6 +736,12 @@ impl State {
         Ok(status)
     }
 
+    /// A user's cancel owed the run a cancel that `cancelDeploymentOwedRuns` has not made yet,
+    /// which `cancelOwed` also makes.
+    fn user_cancel_owed(self) -> bool {
+        self.user == User::Cancelling
+    }
+
     /// The run's one end event (`sendEventAtMostOnce`): it reaches the walk only while it waits
     /// (`step.waitForEvent`), and a wait whose window ended has already timed out.
     fn wake(&mut self) -> bool {
@@ -767,16 +779,20 @@ struct Broken {
     /// `github_check_in` commits for a Deployment no longer in flight, and over a grant: its
     /// guard (`ployz_store::build::github_check_in`) is gone.
     check_in_unguarded: bool,
-    /// The start limit cancels the run whatever its finish answered: the `found === "done"`
-    /// gate (`store-github-builds.server.ts::checkStoreGithubBuild`) is gone.
+    /// The start limit cancels the run whatever its finish answered: the `"waiting"` return
+    /// and the `ended.owed` gate before `cancelOwed`
+    /// (`store-github-builds.server.ts::checkStoreGithubBuild::finish`) are gone, as before
+    /// the Store decided each cancel.
     cancel_ignores_done: bool,
     /// The start limit settles by the grant, as `github_finish(timed_out=true)` did before
     /// the code passed its look: the finding.
     start_limit_reads_the_grant: bool,
     /// `record` takes a Server's report on a build a GitHub run holds: its guard is gone.
     record_ignores_github: bool,
-    /// A retried `github-start` whose hand-off is refused answers `done`, without reading the
-    /// build again to follow the run that won (`store-github-builds.server.ts::startStoreGithubBuild`): the walk returns while that run holds it.
+    /// The retried record step answers `done` when its write of the run is not taken:
+    /// `github_dispatched` refuses the run that already holds the build, and
+    /// `recordStoreGithubBuild` returns without `heldRun`'s read: the walk returns while that
+    /// run holds it.
     start_leaves_held_run: bool,
     retry_reads_head: bool,
     key_before_commit: bool,
@@ -1091,13 +1107,13 @@ const COVERAGE: &[Coverage] = &[
         },
     },
     Coverage {
-        name: "the budget cancels the run",
+        name: "the budget's settle owes the run its cancel, and Cloud cancels it",
         on: everywhere,
         omit: None,
         reached: |_, state| took(state.took, Branch::Cancelled(Canceller::Budget)),
     },
     Coverage {
-        name: "the start limit cancels the run its finish ended",
+        name: "the start limit's settle owes the run its cancel, and Cloud cancels it",
         on: everywhere,
         omit: None,
         reached: |_, state| took(state.took, Branch::Cancelled(Canceller::StartLimit)),
@@ -1124,7 +1140,6 @@ const COVERAGE: &[Coverage] = &[
             )
         },
     },
-    // github_finish (`ployz::sdk::github_build::github_finish`).
     Coverage {
         name: "github_finish's re-read finds the build passed on",
         on: everywhere,
@@ -1377,15 +1392,40 @@ const COVERAGE: &[Coverage] = &[
             )
         },
     },
-    // cancelStoreGithubBuilds (`config-store.server.ts::cancelStoreGithubBuilds`).
     Coverage {
-        name: "the walk's github_cancel finds the build still on GitHub",
+        name: "the walk's github_stop finds no run holding the build: a user's cancel already ended it",
         on: everywhere,
         omit: None,
         reached: |_, state| {
             took(
                 state.took,
-                Branch::Outstanding {
+                Branch::Stopped {
+                    by: Stopper::Walk,
+                    found: false,
+                },
+            )
+        },
+    },
+    Coverage {
+        name: "a user's cancel fails the build \"cancelled\" in its own write, owing its run a cancel",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| took(state.took, Branch::UserCancelled { found: true }),
+    },
+    Coverage {
+        name: "a user's cancel finds no run holding the build",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| took(state.took, Branch::UserCancelled { found: false }),
+    },
+    Coverage {
+        name: "after the Deployment left flight, the walk's github_stop fails the build its run holds",
+        on: |model| model.stop_later,
+        omit: None,
+        reached: |_, state| {
+            took(
+                state.took,
+                Branch::Stopped {
                     by: Stopper::Walk,
                     found: true,
                 },
@@ -1393,13 +1433,13 @@ const COVERAGE: &[Coverage] = &[
         },
     },
     Coverage {
-        name: "the user's github_cancel finds the build still on GitHub",
-        on: everywhere,
+        name: "after the Deployment left flight, a later github_stop fails the build its run holds",
+        on: |model| model.stop_later,
         omit: None,
         reached: |_, state| {
             took(
                 state.took,
-                Branch::Outstanding {
+                Branch::Stopped {
                     by: Stopper::User,
                     found: true,
                 },
@@ -1407,38 +1447,15 @@ const COVERAGE: &[Coverage] = &[
         },
     },
     Coverage {
-        name: "the user's github_cancel finds nothing on GitHub",
-        on: everywhere,
+        name: "a check-in whose pre-check passed before the Deployment left flight is refused by the Store's guard, the run still holding the build",
+        on: |model| model.stop_later,
         omit: None,
         reached: |_, state| {
-            took(
-                state.took,
-                Branch::Outstanding {
-                    by: Stopper::User,
-                    found: false,
-                },
-            )
+            matches!(state.took, Some(Branch::CheckedIn { ok: false, .. }))
+                && state.deployment == Deployment::Cancelled
+                && state.row.building_on(RUN).is_some()
         },
     },
-    Coverage {
-        name: "github_cancel fails the build \"cancelled\"",
-        on: everywhere,
-        omit: None,
-        reached: |_, state| matches!(state.took, Some(Branch::CancelEnded { ok: true, .. })),
-    },
-    Coverage {
-        name: "github_cancel's end is refused, another step having ended the build",
-        on: everywhere,
-        omit: None,
-        reached: |_, state| matches!(state.took, Some(Branch::CancelEnded { ok: false, .. })),
-    },
-    Coverage {
-        name: "a user cancels the queued Deployment",
-        on: everywhere,
-        omit: None,
-        reached: |_, state| took(state.took, Branch::UserCancelled),
-    },
-    // The runner (`ployz::sdk::github_build::github_check_in`, `ployz::sdk::github_build::github_report`).
     Coverage {
         name: "the check-in's pre-check passes",
         on: everywhere,
@@ -1701,13 +1718,13 @@ const COVERAGE: &[Coverage] = &[
     },
     // The retried start.
     Coverage {
-        name: "the first try's hand-off commits first: the retry's write is refused, and its second read follows the run",
+        name: "the first try's hand-off commits first: the retry's write of the same run finds it holding the build, and the walk follows it",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::StartRead { follows: true }),
+        reached: |_, state| took(state.took, Branch::HandOff(Recorded::Held)),
     },
     Coverage {
-        name: "the retry's second read finds the run no longer holding the build: Cloud cancels it, and the walk returns",
+        name: "the retry's write is refused and owes the run its cancel: its second read finds no run holding the build, and the walk returns",
         on: everywhere,
         omit: None,
         reached: |_, state| took(state.took, Branch::StartRead { follows: false }),
@@ -1716,13 +1733,19 @@ const COVERAGE: &[Coverage] = &[
         name: "the retry's write commits, and the walk follows the run",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::HandOff { won: true }),
+        reached: |_, state| took(state.took, Branch::HandOff(Recorded::Wrote)),
+    },
+    Coverage {
+        name: "the first try's late hand-off finds the retry's write of the same run holding the build, and changes nothing",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| took(state.took, Branch::DelayedHandOff(Recorded::Held)),
     },
     Coverage {
         name: "the first try's late hand-off is refused, since the build is no longer waiting",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::DelayedHandOff { ok: false }),
+        reached: |_, state| took(state.took, Branch::DelayedHandOff(Recorded::Refused)),
     },
     Coverage {
         name: "after a retried record, a look passes on the run, and the Servers take the build",
@@ -1795,7 +1818,7 @@ enum Pick {
     ReportFailed,
     Quit,
     /// The step's process dies here, or a Store call times out after its work committed
-    /// (`ployz::sdk::store_call::bounded`), and Inngest runs the step again.
+    /// (`ployz_client::sdk::store_call::bounded`), and Inngest runs the step again.
     Crash,
 }
 
@@ -1812,6 +1835,12 @@ struct BuildHandoff {
     /// How many times a step may crash.
     crashes: u8,
     broken: Broken,
+    /// The Deployment leaves flight in one write and its builds stop in a later one, as the
+    /// walk's `github-failed` step (`failStoreDeploymentUnrun`) and then its `github-stop`
+    /// step (`cancelStoreGithubBuilds`) do, and `onFailure`'s `stopRun`
+    /// (`store-deployment.inngest.ts::createRunStoreDeployment`). The user's step stands for
+    /// that exit; without it, the user's cancel ends the builds in its own write.
+    stop_later: bool,
 }
 
 /// Where one `github_finish` statement leads.
@@ -1839,19 +1868,24 @@ impl BuildHandoff {
         let step = |step| Some(Branch::Finish { by, look, step });
         match at {
             Finish::Read => {
-                // `ployz::sdk::github_build::github_finish`: `github_build` reads the hand-off.
+                // `ployz_client::sdk::github_build::github_finish`: `github_build` reads the hand-off.
                 let Some(github) = state.row.github else {
                     state.took = step(FinishStep::PassedOn);
-                    return Next::Returned(Finished::Ended(Status::Pending));
+                    return Next::Returned(Finished::Ended {
+                        status: Status::Pending,
+                        owed: false,
+                    });
                 };
                 if state.row.status != Status::Building {
                     state.took = step(FinishStep::NotBuilding(state.row.status));
-                    return Next::Returned(Finished::Ended(state.row.status));
+                    return Next::Returned(Finished::Ended {
+                        status: state.row.status,
+                        owed: false,
+                    });
                 }
                 state.took = step(FinishStep::Reread {
                     grant: github.grant.is_some(),
                 });
-                // core/crates/ployz/src/sdk/github_build.rs: `github_finish` asks `first`.
                 Next::At(
                     match real::first(
                         github
@@ -1872,7 +1906,7 @@ impl BuildHandoff {
                 let Pick::Grant(read) = pick else {
                     unreachable!("an inspect is offered only grant reads")
                 };
-                // What the Machine answers for the push (`ployz::sdk::github_build::github_finish`).
+                // What the Machine answers for the push (`ployz_client::sdk::github_build::github_finish`).
                 let read_push = state.pushed && !state.lost;
                 state.took = step(
                     if read == GrantRead::Pushed
@@ -1908,7 +1942,7 @@ impl BuildHandoff {
                 }
             }
             Finish::Settle(end) => {
-                // `ployz::sdk::github_build::github_finish` takes the run from the re-read; the model has one.
+                // `ployz_client::sdk::github_build::github_finish` takes the run from the re-read; the model has one.
                 let started = state.row.started_on(RUN);
                 let limit = by == Finisher::Walk && look == GithubLook::StartLimit;
                 match state.github_end(self.broken, RUN, end) {
@@ -1917,12 +1951,15 @@ impl BuildHandoff {
                         if limit && started {
                             state.limit_took = true;
                         }
-                        Next::Returned(Finished::Ended(status))
+                        // `owe` in `github_finish`.
+                        Next::Returned(Finished::Ended {
+                            status,
+                            owed: look != GithubLook::Ended,
+                        })
                     }
                     Err(()) => {
                         state.took = step(FinishStep::Refused(end));
                         match end {
-                            // `ployz::sdk::github_build::github_finish`.
                             End::Unstarted(_) => {
                                 if limit && started {
                                     state.limit_waited = true;
@@ -1939,33 +1976,19 @@ impl BuildHandoff {
         }
     }
 
-    /// One `cancelStoreGithubBuilds` statement (`config-store.server.ts::cancelStoreGithubBuilds`), or None once it
-    /// returned.
-    fn stop(state: &mut State, by: Stopper, at: Stop) -> Option<Stop> {
-        match at {
-            Stop::Outstanding => {
-                // `ployz_store::build::github_outstanding`.
-                let found = state.row.status == Status::Building && state.row.github.is_some();
-                state.took = Some(Branch::Outstanding { by, found });
-                found.then_some(Stop::Ending)
-            }
-            Stop::Ending => {
-                // Its end is ignored: another step may have ended it (`ployz::sdk::github_build::github_cancel`).
-                let ok = state
-                    .github_end(Broken::default(), RUN, End::Failed(Why::Cancelled))
-                    .is_ok();
-                state.took = Some(Branch::CancelEnded { by, ok });
-                Some(Stop::Cancelling)
-            }
-            Stop::Cancelling => {
-                state.cancelled = true;
-                state.took = Some(Branch::Cancelled(Canceller::Stop(by)));
-                None
-            }
+    /// `end_github_builds` in the write of `github_stop` or of a user's cancel
+    /// (`ployz_store::build::end_github_builds`): a build a run holds fails "cancelled", and
+    /// the run is owed its cancel. Returns whether a run held it.
+    fn end_github_builds(state: &mut State) -> bool {
+        let found = state.row.building_on(RUN).is_some();
+        if found {
+            state
+                .github_end(Broken::default(), RUN, End::Failed(Why::Cancelled))
+                .expect("a build its run holds takes Failed from that run");
         }
+        found
     }
 
-    /// The walk's steps.
     /// The retried record step's steps (`store-github-builds.server.ts::recordStoreGithubBuild`).
     fn start(&self, state: &mut State, at: Start) {
         state.walk = match at {
@@ -1976,48 +1999,52 @@ impl BuildHandoff {
                     Commit::Frozen
                 };
                 state.swapped |= commit != Commit::Frozen;
-                let won = Self::hand_off(state, commit);
-                state.took = Some(Branch::HandOff { won });
-                if won {
-                    Walk::Open(0)
-                } else if self.broken.start_leaves_held_run {
-                    Walk::Done
-                } else {
-                    Walk::Start(Start::Reread)
+                let recorded = Self::hand_off(state, commit, self.broken.start_leaves_held_run);
+                state.took = Some(Branch::HandOff(recorded));
+                match recorded {
+                    Recorded::Wrote | Recorded::Held => Walk::Open(0),
+                    // `recordRun` cancels the run the refusal owed.
+                    Recorded::Refused => {
+                        state.cancelled = true;
+                        if self.broken.start_leaves_held_run {
+                            Walk::Done
+                        } else {
+                            Walk::Start(Start::Reread)
+                        }
+                    }
                 }
             }
             Start::Reread => {
                 // `heldRun`: the run holds the build while it is building on GitHub.
                 let follows = state.row.status == Status::Building && state.row.github.is_some();
                 state.took = Some(Branch::StartRead { follows });
-                if follows {
-                    Walk::Open(0)
-                } else {
-                    // The build started or ended without the run: Cloud cancels it.
-                    state.cancelled = true;
-                    Walk::Done
-                }
+                if follows { Walk::Open(0) } else { Walk::Done }
             }
         };
     }
 
-    /// `ployz_store::build::github_dispatched` for a run that
-    /// never held the build: it commits only for a waiting build of a Deployment in flight.
-    fn hand_off(state: &mut State, commit: Commit) -> bool {
+    /// `ployz_store::build::github_dispatched` for `RUN`: Held when `RUN` already holds the
+    /// build (unless `refuses_held`, the broken record), committed only for a waiting build
+    /// of a Deployment in flight, else refused.
+    fn hand_off(state: &mut State, commit: Commit, refuses_held: bool) -> Recorded {
+        if !refuses_held && state.row.building_on(RUN).is_some() {
+            return Recorded::Held;
+        }
         let waiting = state.deployment == Deployment::Queued
             && state.row.status == Status::Pending
             && state.row.github.is_none()
             && !state.row.skipped;
-        if waiting {
-            state.recorded = commit;
-            state.row.status = Status::Building;
-            state.row.github = Some(Github {
-                run: RUN,
-                grant: None,
-                ended: None,
-            });
+        if !waiting {
+            return Recorded::Refused;
         }
-        waiting
+        state.recorded = commit;
+        state.row.status = Status::Building;
+        state.row.github = Some(Github {
+            run: RUN,
+            grant: None,
+            ended: None,
+        });
+        Recorded::Wrote
     }
 
     fn walk(&self, state: &mut State, pick: Pick) {
@@ -2148,12 +2175,12 @@ impl BuildHandoff {
                 // `store-github-builds.server.ts::checkStoreGithubBuild`. An installation the Organization can use.
                 if state.deployment == Deployment::Cancelled {
                     state.took = Some(Branch::DeploymentCancelled);
-                    return Some(At::Stopping(Stop::Outstanding));
+                    return Some(At::Stopping);
                 }
                 // `store-github-builds.server.ts::checkStoreGithubBuild`.
                 if pick == Pick::PastBudget {
                     state.took = Some(Branch::PastBudget);
-                    return Some(At::BudgetCancel);
+                    return finishing(GithubLook::Budget);
                 }
                 if grant && reported {
                     state.took = Some(Branch::ReportedEnded);
@@ -2162,17 +2189,30 @@ impl BuildHandoff {
                 state.took = Some(Branch::StillQueued { grant });
                 Some(At::AskingGithub { grant })
             }
-            At::Stopping(stop) => {
-                let next = Self::stop(state, Stopper::Walk, stop);
-                if next.is_none() {
+            At::Stopping => {
+                let found = Self::end_github_builds(state);
+                state.took = Some(Branch::Stopped {
+                    by: Stopper::Walk,
+                    found,
+                });
+                if found || state.user_cancel_owed() {
+                    Some(At::StopCancel)
+                } else {
                     state.walk = Walk::Done;
+                    None
                 }
-                next.map(At::Stopping)
+            }
+            At::StopCancel => {
+                state.cancelled = true;
+                state.took = Some(Branch::Cancelled(Canceller::Stop(Stopper::Walk)));
+                state.walk = Walk::Done;
+                None
             }
             At::BudgetCancel => {
                 state.cancelled = true;
                 state.took = Some(Branch::Cancelled(Canceller::Budget));
-                finishing(GithubLook::Budget)
+                state.walk = Walk::Done;
+                None
             }
             At::AskingGithub { grant } => {
                 // `runEnded`.
@@ -2204,10 +2244,13 @@ impl BuildHandoff {
                     }
                     Next::Returned(found) => {
                         let waiting = found == Finished::Waiting;
-                        if look == GithubLook::StartLimit
-                            && (!waiting || self.broken.cancel_ignores_done)
-                        {
-                            return Some(At::LimitCancel { waiting });
+                        let owed = matches!(found, Finished::Ended { owed: true, .. });
+                        match look {
+                            GithubLook::StartLimit if owed || self.broken.cancel_ignores_done => {
+                                return Some(At::LimitCancel { waiting });
+                            }
+                            GithubLook::Budget if owed => return Some(At::BudgetCancel),
+                            GithubLook::StartLimit | GithubLook::Budget | GithubLook::Ended => {}
                         }
                         if waiting {
                             waits(state);
@@ -2262,8 +2305,7 @@ impl BuildHandoff {
                 }
             }
             CheckIn::Unstarted(why) => {
-                // `ployz::sdk::github_build::github_check_in`: it ends the build Unstarted,
-                // then returns an error whatever the end answered.
+                // `ployz_client::sdk::github_build::github_check_in`.
                 let ok = state
                     .github_end(self.broken, RUN, End::Unstarted(why))
                     .is_ok();
@@ -2300,7 +2342,7 @@ impl BuildHandoff {
     }
 
     /// The check-in's pre-check: Cloud web's `heldGithubBuild` (`store-github-builds.server.ts::checkInStoreGithubBuild`), then
-    /// `github_authorize` and the SDK's check (`ployz::sdk::github_build::github_check_in`).
+    /// `github_authorize` and the SDK's check (`ployz_client::sdk::github_build::github_check_in`).
     fn pre_check(state: &mut State, request: Request) -> bool {
         let pass = state
             .row
@@ -2400,16 +2442,32 @@ impl BuildHandoff {
         };
     }
 
-    fn user(state: &mut State) {
+    fn user(&self, state: &mut State) {
         state.user = match state.user {
-            User::Idle => {
-                // `deployment::cancel` (core/crates/ployz-store/src/deployment/lifecycle.rs).
+            User::Idle if self.stop_later => {
                 state.deployment = Deployment::Cancelled;
-                state.took = Some(Branch::UserCancelled);
-                User::Stopping(Stop::Outstanding)
+                state.took = Some(Branch::LeftFlight);
+                User::Stopping
             }
-            User::Stopping(stop) => {
-                Self::stop(state, Stopper::User, stop).map_or(User::Done, User::Stopping)
+            User::Idle => {
+                // `ployz_store::deployment::lifecycle::cancel`, one locked write.
+                state.deployment = Deployment::Cancelled;
+                let found = Self::end_github_builds(state);
+                state.took = Some(Branch::UserCancelled { found });
+                if found { User::Cancelling } else { User::Done }
+            }
+            User::Stopping => {
+                let found = Self::end_github_builds(state);
+                state.took = Some(Branch::Stopped {
+                    by: Stopper::User,
+                    found,
+                });
+                if found { User::Cancelling } else { User::Done }
+            }
+            User::Cancelling => {
+                state.cancelled = true;
+                state.took = Some(Branch::Cancelled(Canceller::Stop(Stopper::User)));
+                User::Done
             }
             User::Done => unreachable!("a user who cancelled takes no step"),
         };
@@ -2486,7 +2544,8 @@ impl BuildHandoff {
                         } => grant_reads(),
                         At::Read
                         | At::Deployment { .. }
-                        | At::Stopping(_)
+                        | At::Stopping
+                        | At::StopCancel
                         | At::BudgetCancel
                         | At::AskingGithub { .. }
                         | At::Finishing { .. }
@@ -2505,7 +2564,7 @@ impl BuildHandoff {
                 | Job::Finishing(Finish::Read | Finish::Settle(_))
                 | Job::Waking => vec![Pick::Go],
                 Job::CheckingIn(at @ (CheckIn::Minting | CheckIn::MovingOn)) => mints(at),
-                // A lost grant admits no push (`ployzd::management::build_grant::BuildGrants::admit`).
+                // A lost grant admits no push (`ployzd_core::management::build_grant::BuildGrants::admit`).
                 Job::Building if state.lost => vec![Pick::ReportFailed, Pick::Quit],
                 Job::Building => vec![Pick::Push, Pick::ReportFailed, Pick::Quit],
                 Job::Pushed => vec![Pick::ReportBuilt, Pick::Quit],
@@ -2519,7 +2578,7 @@ impl BuildHandoff {
                 Again::Unsent | Again::Absent | Again::Returned => Vec::new(),
             },
             Who::User => match state.user {
-                User::Idle | User::Stopping(_) => vec![Pick::Go],
+                User::Idle | User::Stopping | User::Cancelling => vec![Pick::Go],
                 User::Done => Vec::new(),
             },
             Who::Github => {
@@ -2578,7 +2637,7 @@ impl Model for BuildHandoff {
     type State = State;
     type Action = Action;
 
-    /// The run was dispatched and `githubDispatched` committed it (`store-github-builds.server.ts::startStoreGithubBuild`,
+    /// The run was dispatched and `githubDispatched` committed it (`store-github-builds.server.ts::prepareStoreGithubBuild`,
     /// `ployz_store::build::github_dispatched`); the walk's first `github-open` is next.
     /// The other state is the retried record: the build is still waiting, the first try's
     /// hand-off of `RUN` is still running, and the record step's own write of `RUN` is next. The
@@ -2669,7 +2728,7 @@ impl Model for BuildHandoff {
             Who::Walk => self.walk(&mut state, action.pick),
             Who::Job => self.job(&mut state, action.pick),
             Who::Again => self.again(&mut state, action.pick),
-            Who::User => Self::user(&mut state),
+            Who::User => self.user(&mut state),
             Who::Github => Self::github(&mut state),
             Who::Machine => {
                 state.lost = true;
@@ -2677,9 +2736,9 @@ impl Model for BuildHandoff {
             }
             Who::Servers => self.servers(&mut state),
             Who::Delayed => {
-                let ok = Self::hand_off(&mut state, Commit::Frozen);
+                let recorded = Self::hand_off(&mut state, Commit::Frozen, false);
                 state.delayed = false;
-                state.took = Some(Branch::DelayedHandOff { ok });
+                state.took = Some(Branch::DelayedHandOff(recorded));
             }
             Who::Clock => {
                 state.window_over = true;
@@ -2780,7 +2839,7 @@ fn row(row: Row) -> String {
 /// The start state in the code's words.
 fn start(state: &State) -> String {
     if state.retried {
-        "start: a retried record: the start's githubDispatched timed out with its write still running (`ployz::sdk::store_call::bounded`), so the record runs in a step of its own, never asking GitHub again (`store-deployment.inngest.ts::startGithubBuilds`); its write of the same run is next".to_owned()
+        "start: a retried record: the start's githubDispatched timed out with its write still running (`ployz_client::sdk::store_call::bounded`), so the record runs in a step of its own, never asking GitHub again (`store-deployment.inngest.ts::startGithubBuilds`); its write of the same run is next".to_owned()
     } else {
         "start: the run was dispatched, and the walk's github-open-0 is next".to_owned()
     }
@@ -2909,15 +2968,17 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
             };
             format!("github-check: {read}; {then}")
         }
-        Branch::Cancelled(Canceller::Budget) => format!("github-check: cancelDispatchedGithubRun cancels the run on GitHub (`store-github-builds.server.ts::checkStoreGithubBuild`); {} is next", call(GithubLook::Budget)),
+        Branch::Cancelled(Canceller::Budget) => "github-check: the budget's settle owed the run its cancel, and cancelOwed cancels it on GitHub (`store-github-builds.server.ts::checkStoreGithubBuild::finish`)".to_owned(),
         Branch::Cancelled(Canceller::StartLimit) => {
             let waiting = matches!(after.walk, Walk::Open(_));
             format!(
-                "github-check: {} cancelDispatchedGithubRun cancels the run on GitHub (`store-github-builds.server.ts::checkStoreGithubBuild`){}",
+                "github-check: {} cancelOwed cancels the run on GitHub (`store-github-builds.server.ts::checkStoreGithubBuild::finish`){}",
                 if waiting {
-                    "finish answered waiting, and (under Broken) with no done-gate"
+                    "finish answered waiting, and (under Broken) with no waiting return or owed gate"
+                } else if model.broken.cancel_ignores_done {
+                    "finish answered done, and (under Broken) with no owed gate"
                 } else {
-                    "finish answered done, so"
+                    "the start limit's settle owed the run its cancel, so"
                 },
                 if before.row.started_on(RUN) {
                     ", though the run holds the build with its check-in committed"
@@ -2926,7 +2987,8 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
                 }
             )
         }
-        Branch::Cancelled(Canceller::Stop(_)) => "cancelStoreGithubBuilds: cancelDispatchedGithubRun cancels the run on GitHub".to_owned(),
+        Branch::Cancelled(Canceller::Stop(Stopper::Walk)) => "cancelStoreGithubBuilds: cancelOwed cancels the run the Deployment owes (`store-github-builds.server.ts::cancelStoreGithubBuilds`)".to_owned(),
+        Branch::Cancelled(Canceller::Stop(Stopper::User)) => "afterWrite: cancelDeploymentOwedRuns cancels the run the cancel's write owed (`config-store.server.ts::afterWrite`, `store-github-builds.server.ts::cancelDeploymentOwedRuns`)".to_owned(),
         Branch::Finish { by, look, step } => {
             let finisher = match (by, look) {
                 (Finisher::Report, _) => "the report handler's github_finish(\"ended\") (`store-github-builds.server.ts::recordStoreGithubBuildSteps`)".to_owned(),
@@ -2934,29 +2996,29 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
                 (Finisher::Walk, look) => format!("github_finish(\"{}\")", code(look)),
             };
             let what = match step {
-                FinishStep::PassedOn => "re-reads the build: GitHub passed it on, so it returns Ended(Pending) (`ployz::sdk::github_build::github_finish`)".to_owned(),
-                FinishStep::NotBuilding(found) => format!("re-reads the build: it is {}, so it returns it (`ployz::sdk::github_build::github_finish`)", status(found)),
+                FinishStep::PassedOn => "re-reads the build: GitHub passed it on, so it returns Ended(Pending) (`ployz_client::sdk::github_build::github_finish`)".to_owned(),
+                FinishStep::NotBuilding(found) => format!("re-reads the build: it is {}, so it returns it (`ployz_client::sdk::github_build::github_finish`)", status(found)),
                 FinishStep::Reread { grant: true } => format!(
-                    "re-reads the build and finds the grant (`ployz::sdk::github_build::github_finish`); {}",
+                    "re-reads the build and finds the grant (`ployz_client::sdk::github_build::github_finish`); {}",
                     if look == GithubLook::StartLimit && by == Finisher::Walk && !model.broken.start_limit_reads_the_grant {
                         "the start limit settles Unstarted whatever it found"
                     } else {
-                        "inspect_grant is next (`ployz::sdk::github_build::github_finish`)"
+                        "inspect_grant is next (`ployz_client::sdk::github_build::github_finish`)"
                     }
                 ),
-                FinishStep::Reread { grant: false } => "re-reads the build and finds no grant (`ployz::sdk::github_build::github_finish`); it settles Unstarted".to_owned(),
+                FinishStep::Reread { grant: false } => "re-reads the build and finds no grant (`ployz_client::sdk::github_build::github_finish`); it settles Unstarted".to_owned(),
                 FinishStep::Inspected(GrantRead::Pushed) => format!(
-                    "inspect_grant reads the grant on its Machine: Pushed({}) (`ployz::sdk::github_build::grant_read`)",
+                    "inspect_grant reads the grant on its Machine: Pushed({}) (`ployz_client::sdk::github_build::grant_read`)",
                     if before.pushed && !before.lost {
                         "Some"
                     } else {
                         "None"
                     }
                 ),
-                FinishStep::LostPush => "inspect_grant reads the grant on its Machine, which no longer holds it, so the push reads as none: Pushed(None) (`ployzd::management::build_grant::BuildGrants::inspect`, `ployz::sdk::github_build::grant_read`)".to_owned(),
-                FinishStep::Inspected(GrantRead::Refused) => "inspect_grant: the Machine refuses the read (`ployz::sdk::github_build::github_finish`)".to_owned(),
+                FinishStep::LostPush => "inspect_grant reads the grant on its Machine, which no longer holds it, so the push reads as none: Pushed(None) (`ployzd_core::management::build_grant::BuildGrants::inspect`, `ployz_client::sdk::github_build::grant_read`)".to_owned(),
+                FinishStep::Inspected(GrantRead::Refused) => "inspect_grant: the Machine refuses the read (`ployz_client::sdk::github_build::github_finish`)".to_owned(),
                 FinishStep::Inspected(GrantRead::Unreachable) => "inspect_grant: the grant's Machine can't be reached".to_owned(),
-                FinishStep::WaitsForMachine => "inspect_grant: the grant's Machine can't be reached, and at an Ended look it answers Waiting (`ployz::sdk::github_build::github_finish`)".to_owned(),
+                FinishStep::WaitsForMachine => "inspect_grant: the grant's Machine can't be reached, and at an Ended look it answers Waiting (`ployz_client::sdk::github_build::github_finish`)".to_owned(),
                 FinishStep::Settled(end) => format!(
                     "settle: github_end accepts {end} from the run that holds the build, and writes it {}",
                     status(after.row.status)
@@ -2985,38 +3047,31 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
                 "no retry is left, so the function fails and onFailure runs (`store-deployment.inngest.ts::createRunStoreDeployment`)"
             }
         ),
-        Branch::Outstanding { found, .. } => format!(
-            "cancelStoreGithubBuilds: github_cancel's github_outstanding {}",
+        Branch::LeftFlight => "the Deployment leaves flight (under stop_later: failStoreDeploymentUnrun's write), its GitHub builds untouched until a later github_stop (`store-deployment.inngest.ts::createRunStoreDeployment`)".to_owned(),
+        Branch::Stopped { found, .. } => format!(
+            "cancelStoreGithubBuilds: github_stop, in one locked write, {} (`ployz_store::build::github_stop`, `ployz_store::build::end_github_builds`)",
             if found {
-                "finds the build building on GitHub"
+                "fails the build \"cancelled\" and owes its run a cancel"
             } else {
-                "finds nothing building on GitHub"
+                "finds no run holding the build"
             }
         ),
-        Branch::CancelEnded { ok, .. } => format!(
-            "cancelStoreGithubBuilds: github_end Failed \"cancelled\" {} (`ployz::sdk::github_build::github_cancel`)",
-            if ok {
-                "fails the build"
-            } else {
-                "is refused, and the refusal is ignored"
-            }
-        ),
-        Branch::PreCheck { pass: true, .. } => "check-in: heldGithubBuild and github_authorize read it building with no grant, so the pre-check passes (`store-github-builds.server.ts::checkInStoreGithubBuild`, `ployz::sdk::github_build::github_check_in`)".to_owned(),
-        Branch::PreCheck { pass: false, .. } => "check-in: the pre-check finds it passed on, settled or checked in, and returns conflict (`store-github-builds.server.ts::checkInStoreGithubBuild`, `ployz::sdk::github_build::github_check_in`)".to_owned(),
+        Branch::PreCheck { pass: true, .. } => "check-in: heldGithubBuild and github_authorize read it building with no grant, so the pre-check passes (`store-github-builds.server.ts::checkInStoreGithubBuild`, `ployz_client::sdk::github_build::github_check_in`)".to_owned(),
+        Branch::PreCheck { pass: false, .. } => "check-in: the pre-check finds it passed on, settled or checked in, and returns conflict (`store-github-builds.server.ts::checkInStoreGithubBuild`, `ployz_client::sdk::github_build::github_check_in`)".to_owned(),
         Branch::Minted { mint: Mint::Minted, .. } => format!(
-            "check-in: the Machine mints a Build Grant (`ployz::sdk::github_build::github_check_in`){}",
+            "check-in: the Machine mints a Build Grant (`ployz_client::sdk::github_build::github_check_in`){}",
             if model.broken.key_before_commit {
                 ", and the runner gets its key now, before the Store commits (under Broken)"
             } else {
                 ""
             }
         ),
-        Branch::Minted { mint: Mint::Old, .. } => "check-in: mint answers None for an old Action or Machine and a sealed value (`ployz::sdk::github_build::github_check_in`, `minting`)".to_owned(),
-        Branch::Minted { mint: Mint::Enforced, .. } => "check-in: an enforcing Machine refuses the mint of a build Cloud starts (`ployz::sdk::github_build::github_check_in`)".to_owned(),
-        Branch::Minted { mint: Mint::Fails, .. } => "check-in: the mint fails, and the check-in returns the error (`ployz::sdk::github_build::github_check_in`)".to_owned(),
-        Branch::Minted { mint: Mint::Departing, .. } => "check-in: a leaving Machine refuses the mint, which moves on once to another Server (`ployz::sdk::github_build::mint_off_departing`)".to_owned(),
+        Branch::Minted { mint: Mint::Old, .. } => "check-in: mint answers None for an old Action or Machine and a sealed value (`ployz_client::sdk::github_build::github_check_in`, `minting`)".to_owned(),
+        Branch::Minted { mint: Mint::Enforced, .. } => "check-in: an enforcing Machine refuses the mint of a build Cloud starts (`ployz_client::sdk::github_build::github_check_in`)".to_owned(),
+        Branch::Minted { mint: Mint::Fails, .. } => "check-in: the mint fails, and the check-in returns the error (`ployz_client::sdk::github_build::github_check_in`)".to_owned(),
+        Branch::Minted { mint: Mint::Departing, .. } => "check-in: a leaving Machine refuses the mint, which moves on once to another Server (`ployz_client::sdk::github_build::mint_off_departing`)".to_owned(),
         Branch::CheckInEnded { why, ok, .. } => format!(
-            "check-in: {}'s github_end Unstarted {} (`ployz::sdk::github_build::github_check_in`)",
+            "check-in: {}'s github_end Unstarted {} (`ployz_client::sdk::github_build::github_check_in`)",
             if why == Why::OldMint {
                 "the old-mint skip"
             } else {
@@ -3029,16 +3084,16 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
             },
         ),
         Branch::CheckedIn { ok: true, .. } => format!(
-            "check-in: the Store's github_check_in finds the run holding the build{}, and sets the grant and checked_in_at (`ployz_store::build::github_check_in`); the runner gets its grant and build secrets (`ployz::sdk::github_build::github_check_in`)",
+            "check-in: the Store's github_check_in finds the run holding the build{}, and sets the grant and checked_in_at (`ployz_store::build::github_check_in`); the runner gets its grant and build secrets (`ployz_client::sdk::github_build::github_check_in`)",
             if model.broken.check_in_unguarded {
                 " and, its guard gone (under Broken), commits"
             } else {
                 ", in flight with no grant"
             }
         ),
-        Branch::CheckedIn { ok: false, .. } => "check-in: the Store's github_check_in refuses \"no longer wanted\", and the minted grant goes unrecorded (`ployz_store::build::github_check_in`, `ployz::sdk::github_build::github_check_in`)".to_owned(),
+        Branch::CheckedIn { ok: false, .. } => "check-in: the Store's github_check_in refuses \"no longer wanted\", and the minted grant goes unrecorded (`ployz_store::build::github_check_in`, `ployz_client::sdk::github_build::github_check_in`)".to_owned(),
         Branch::Pushed => "the runner pushes its image into the grant's Machine".to_owned(),
-        Branch::GrantLost => "the Machine no longer holds the grant: it expired after GRANT_LIFETIME, or the daemon restarted (`ployzd::management::build_grant`, `ployzd::management::build_grant::BuildGrants::inspect`)".to_owned(),
+        Branch::GrantLost => "the Machine no longer holds the grant: it expired after GRANT_LIFETIME, the daemon restarted, or a key change ended a Full caller's grant (`ployzd_core::management::build_grant`, `ployzd_core::management::build_grant::BuildGrants::inspect`)".to_owned(),
         Branch::Reported { end, ok } => format!(
             "the final Build Steps report, {end:?}: github_report {} (`store-github-builds.server.ts::recordStoreGithubBuildSteps`, `ployz_store::build::github_report`)",
             if ok {
@@ -3058,7 +3113,14 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
                 ", which no wait receives"
             }
         ),
-        Branch::UserCancelled => "cancel turns the queued Deployment Cancelled (`deployment::cancel`, core/crates/ployz-store/src/deployment/lifecycle.rs); afterWrite's cancelStoreGithubBuilds is next".to_owned(),
+        Branch::UserCancelled { found } => format!(
+            "cancel turns the queued Deployment Cancelled and, in the same write, {} (`ployz_store::deployment::lifecycle::cancel`, `ployz_store::build::end_github_builds`)",
+            if found {
+                "fails the build \"cancelled\", owing its run a cancel; afterWrite's cancelDeploymentOwedRuns is next"
+            } else {
+                "finds no run holding the build"
+            }
+        ),
         Branch::ServersReported { ok: true } => format!(
             "run-deployment: record takes the Servers' Building report (`ployz_store::build::record`){}",
             if before.row.github.is_some() {
@@ -3069,25 +3131,32 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
         ),
         Branch::ServersReported { ok: false } => "run-deployment: record refuses the Servers' Building report, since a GitHub run holds the build (`ployz_store::build::record`)".to_owned(),
         Branch::StartRead { follows: true } => "github-record: after the refused write, heldRun reads the build again and finds the run holding it, so the walk follows it (`store-github-builds.server.ts::recordStoreGithubBuild`)".to_owned(),
-        Branch::StartRead { follows: false } => "github-record: after the refused write, heldRun finds no run holding the build, so Cloud cancels the run and the step answers done (`store-github-builds.server.ts::recordStoreGithubBuild`); walkGithub returns".to_owned(),
-        Branch::HandOff { won: true } => format!(
-            "github-record: github_dispatched hands the waiting build to the run{}, and the walk follows it",
+        Branch::StartRead { follows: false } => "github-record: after the refused write, heldRun finds no run holding the build, so the step answers done (`store-github-builds.server.ts::recordStoreGithubBuild`); walkGithub returns".to_owned(),
+        Branch::HandOff(Recorded::Wrote) => format!(
+            "github-record: github_dispatched hands the waiting build to the run{}, and the walk follows it (`ployz_store::build::github_dispatched`)",
             if model.broken.retry_reads_head {
                 ", recording the branch head read again, not the Deployment's commit (under Broken)"
             } else {
                 ", recording the commit the Deployment froze"
             }
         ),
-        Branch::HandOff { won: false } => format!(
-            "github-record: github_dispatched refuses the run, since the build is no longer waiting (`ployz_store::build::github_dispatched`){}",
-            if model.broken.start_leaves_held_run {
-                ", and the step answers done without reading the build again (under Broken), so walkGithub returns"
+        Branch::HandOff(Recorded::Held) => "github-record: github_dispatched finds the first try's write of the same run holding the build and answers held, so the walk follows it (`ployz_store::build::github_dispatched`)".to_owned(),
+        Branch::HandOff(Recorded::Refused) => format!(
+            "github-record: github_dispatched refuses the run{} and owes it a cancel, which recordRun makes (`ployz_store::build::github_dispatched`, `store-github-builds.server.ts::recordStoreGithubBuild`){}",
+            if model.broken.start_leaves_held_run && before.row.building_on(RUN).is_some() {
+                ", though it holds the build (under Broken),"
             } else {
-                ", and heldRun reads the build again (`store-github-builds.server.ts::recordStoreGithubBuild`)"
+                ", since the build is no longer waiting,"
+            },
+            if model.broken.start_leaves_held_run {
+                "; the step answers done without reading the build again (under Broken), so walkGithub returns"
+            } else {
+                "; heldRun reads the build again"
             }
         ),
-        Branch::DelayedHandOff { ok: true } => "the first try's githubDispatched commits: github_dispatched hands the waiting build to the first try's run".to_owned(),
-        Branch::DelayedHandOff { ok: false } => "the first try's githubDispatched is refused, since the build is no longer waiting (`ployz_store::build::github_dispatched`)".to_owned(),
+        Branch::DelayedHandOff(Recorded::Wrote) => "the first try's githubDispatched commits: github_dispatched hands the waiting build to the first try's run".to_owned(),
+        Branch::DelayedHandOff(Recorded::Held) => "the first try's githubDispatched finds the retry's write of the same run holding the build, and changes nothing (`ployz_store::build::github_dispatched`)".to_owned(),
+        Branch::DelayedHandOff(Recorded::Refused) => "the first try's githubDispatched is refused, since the build is no longer waiting, and owes the run a cancel (`ployz_store::build::github_dispatched`)".to_owned(),
         Branch::RunCompleted { killed } => format!(
             "the run completes{}; its workflow_run webhook sends the run's event (`dashboard/src/routes/api/github/-webhook.handler.ts::handleGithubWebhookRequest`)",
             if killed { " and its job ends" } else { "" }
@@ -3129,6 +3198,14 @@ mod tests {
             requests: 1,
             crashes: 1,
             broken: Broken::default(),
+            stop_later: false,
+        }
+    }
+
+    fn stops_later(model: BuildHandoff) -> BuildHandoff {
+        BuildHandoff {
+            stop_later: true,
+            ..model
         }
     }
 
@@ -3407,7 +3484,10 @@ mod tests {
             (
                 "no grant",
                 building(None, None),
-                Finished::Ended(Status::Pending),
+                Finished::Ended {
+                    status: Status::Pending,
+                    owed: true,
+                },
             ),
             (
                 "a grant without an end",
@@ -3426,7 +3506,10 @@ mod tests {
                     github: None,
                     skipped: true,
                 },
-                Finished::Ended(Status::Pending),
+                Finished::Ended {
+                    status: Status::Pending,
+                    owed: false,
+                },
             ),
             (
                 "built",
@@ -3434,7 +3517,10 @@ mod tests {
                     status: Status::Built,
                     ..building(Some(Request::Job), Some(RunEnd::Built))
                 },
-                Finished::Ended(Status::Built),
+                Finished::Ended {
+                    status: Status::Built,
+                    owed: false,
+                },
             ),
             (
                 "failed",
@@ -3442,7 +3528,10 @@ mod tests {
                     status: Status::Failed,
                     ..building(Some(Request::Job), None)
                 },
-                Finished::Ended(Status::Failed),
+                Finished::Ended {
+                    status: Status::Failed,
+                    owed: false,
+                },
             ),
         ];
         for (what, found, expect) in cases {
@@ -3540,22 +3629,55 @@ mod tests {
         ));
     }
 
-    /// Without its guard, `github_check_in` commits a check-in for a Deployment the user
-    /// cancelled.
     #[test]
     fn the_check_in_guard_refuses_a_cancelled_deployment() {
-        let path = breaks(
-            code_without(Broken {
-                check_in_unguarded: true,
-                ..Broken::default()
-            }),
-            NO_GRANT_AFTER_CANCEL,
+        let unguarded = code_without(Broken {
+            check_in_unguarded: true,
+            ..Broken::default()
+        });
+        assert!(
+            first_break(unguarded, NO_GRANT_AFTER_CANCEL, |_| true, true).is_none(),
+            "a user's cancel ends the build in its own write"
         );
+        let path = breaks(stops_later(unguarded), NO_GRANT_AFTER_CANCEL);
         assert!(before(
             &path,
-            |branch| branch == Branch::UserCancelled,
+            |branch| branch == Branch::LeftFlight,
             the_check_in_committed,
         ));
+    }
+
+    #[test]
+    fn a_deployment_whose_builds_stop_later_keeps_every_promise() {
+        let model = stops_later(code());
+        let checker = check(model);
+        println!("stops later: {} states", checker.unique_state_count());
+        for row in COVERAGE
+            .iter()
+            .filter(|row| (row.on)(&model) && !(row.on)(&code()))
+        {
+            assert!(
+                checker.discovery(row.name).is_some(),
+                "{} is never reached",
+                row.name
+            );
+        }
+        assert!(
+            checker
+                .discovery("the user's cancelStoreGithubBuilds cancels the run")
+                .is_some()
+        );
+        for property in [
+            STARTED_RUN_KEPT,
+            NO_GRANT_AFTER_CANCEL,
+            ONE_GRANT_PER_RUN,
+            NO_SERVER_ON_GITHUB_BUILD,
+            SERVERS_REPORT_LANDS,
+            FROZEN_COMMIT_KEPT,
+            NO_KEY_FOR_CANCELLED,
+        ] {
+            assert!(checker.discovery(property).is_none(), "{property} breaks");
+        }
     }
 
     #[test]
@@ -3569,7 +3691,7 @@ mod tests {
         );
         assert!(before(
             &path,
-            |branch| branch == Branch::UserCancelled,
+            |branch| matches!(branch, Branch::UserCancelled { .. }),
             |branch| matches!(
                 branch,
                 Branch::Minted {
@@ -3579,10 +3701,10 @@ mod tests {
             ),
         ));
         breaks(
-            code_without(Broken {
+            stops_later(code_without(Broken {
                 check_in_unguarded: true,
                 ..Broken::default()
-            }),
+            })),
             NO_KEY_FOR_CANCELLED,
         );
     }
@@ -3599,7 +3721,7 @@ mod tests {
         let after = last(&path);
         assert!(after.retried);
         assert_eq!(after.recorded, Commit::Moved);
-        assert!(branches(&path).contains(&Branch::HandOff { won: true }));
+        assert!(branches(&path).contains(&Branch::HandOff(Recorded::Wrote)));
     }
 
     /// With a second check-in request of the same run, the guard keeps the first grant;
@@ -3688,21 +3810,18 @@ mod tests {
         assert!(path.first().expect("a start state").0.retried);
     }
 
-    /// The first try's hand-off can commit before the retry's own write of the same run. That
-    /// write is then refused, and its second read follows the run.
     #[test]
-    fn a_retried_start_follows_a_hand_off_that_commits_after_its_read() {
+    fn a_retried_start_follows_a_hand_off_that_committed_first() {
         let path = breaks(
             code(),
-            "the first try's hand-off commits first: the retry's write is refused, and its second read follows the run",
+            "the first try's hand-off commits first: the retry's write of the same run finds it holding the build, and the walk follows it",
         );
         let taken = branches(&path);
         assert_eq!(
             taken,
             [
-                Branch::DelayedHandOff { ok: true },
-                Branch::HandOff { won: false },
-                Branch::StartRead { follows: true },
+                Branch::DelayedHandOff(Recorded::Wrote),
+                Branch::HandOff(Recorded::Held),
             ]
         );
         assert_eq!(last(&path).walk, Walk::Open(0));
@@ -3727,9 +3846,6 @@ mod tests {
         assert!(!last(&path).limit_took);
     }
 
-    /// A retried record that answers `done` for a refused write, without its second read,
-    /// returns the walk while the first try's late hand-off holds the build: `record` refuses
-    /// the Servers' report, and the Deployment lapses Unknown.
     #[test]
     fn a_retried_start_needs_its_second_read() {
         let path = breaks(
@@ -3745,8 +3861,8 @@ mod tests {
         assert!(after.row.building_on(RUN).is_some());
         assert!(before(
             &path,
-            |branch| branch == Branch::DelayedHandOff { ok: true },
-            |branch| branch == Branch::HandOff { won: false },
+            |branch| branch == Branch::DelayedHandOff(Recorded::Wrote),
+            |branch| branch == Branch::HandOff(Recorded::Refused),
         ));
     }
 

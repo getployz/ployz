@@ -3,6 +3,8 @@ use ployz_store::ReviewVersion;
 
 use crate::{env, handlers, operator::input::TIME_FORMATS};
 
+#[cfg(test)]
+mod reference;
 mod rerun;
 pub(crate) mod shown;
 
