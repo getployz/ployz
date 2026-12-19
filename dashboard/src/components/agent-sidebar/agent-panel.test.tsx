@@ -14,7 +14,6 @@ import { agentThreadsOptions } from "./threads.queries";
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
-const scope = { queryClient: new QueryClient(), sessionId: "s", userId: "u" };
 const page = { page: "architecture", project: "web", environment: "production", service: "api" };
 
 it("switching Organization with the panel open talks to the new Organization's thread", async () => {
@@ -26,7 +25,7 @@ it("switching Organization with the panel open talks to the new Organization's t
   localStorage.setItem("ployz.agent.thread.other", "thread-other");
   const panel = (organizationSlug: string) => (
     <QueryClientProvider client={client}>
-      <AgentPanel organizationSlug={organizationSlug} scope={scope} page={page} threadId={`thread-${organizationSlug}`}
+      <AgentPanel organizationSlug={organizationSlug} page={page} threadId={`thread-${organizationSlug}`}
         onChat={() => {}} />
     </QueryClientProvider>
   );
@@ -41,7 +40,7 @@ it("sends on Enter, keeps Shift+Enter and composing input as a draft", async () 
   const fetched = vi.fn((_url: string, _init?: RequestInit) => Promise.resolve(Response.json({ messages: [] })));
   vi.stubGlobal("fetch", fetched);
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={() => {}} /></QueryClientProvider>);
   const posted = () => fetched.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => String(init?.body));
   const box = screen.getByRole("textbox", { name: "Message the agent" });
@@ -69,7 +68,7 @@ it("keeps a draft in the box and sends nothing while the chat waits on an answer
   const rejected = vi.fn();
   window.addEventListener("unhandledrejection", rejected);
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={() => {}} /></QueryClientProvider>);
   const posted = () => fetched.mock.calls.filter(([, init]) => init?.method === "POST").length;
   const box = screen.getByRole("textbox", { name: "Message the agent" });
@@ -97,7 +96,7 @@ it("shows a member message without the page block it opens with", () => {
       { type: "text", content: "restart this service" },
     ],
   });
-  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><Turn message={message} /></QueryClientProvider>);
   expect(screen.getByText("restart this service").textContent).toBe("restart this service");
   expect(screen.queryByText(/dashboard-page/)).toBeNull();
 });
@@ -109,7 +108,7 @@ it("shows an image the model wrote as a link to its full URL and never loads it"
     role: "assistant",
     parts: [{ type: "text", content: `Here you go ![chart](${src})` }],
   });
-  const { container } = render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
+  const { container } = render(<QueryClientProvider client={new QueryClient()}><Turn message={message} /></QueryClientProvider>);
   expect(container.querySelector(`img[src="${src}"]`)).toBeNull();
   expect(container.querySelectorAll("img")).toHaveLength(0);
   expect(screen.getByRole("link", { name: src }).getAttribute("href")).toBe(src);
@@ -127,7 +126,7 @@ it("stops a streaming reply from the composer, and the request it stops is cut",
   });
   vi.stubGlobal("fetch", fetched);
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={() => {}} /></QueryClientProvider>);
   const box = screen.getByRole("textbox", { name: "Message the agent" });
   fireEvent.change(box, { target: { value: "explain" } });
@@ -158,7 +157,7 @@ it("retries a failed reply once the wait the model's provider asked for has pass
     return Promise.resolve(replies[posts.length - 1]?.() ?? Response.json({}, { status: 500 }));
   }));
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={() => {}} /></QueryClientProvider>);
   const box = screen.getByRole("textbox", { name: "Message the agent" });
   fireEvent.change(box, { target: { value: "list services" } });
@@ -180,7 +179,7 @@ it("offers a new chat instead of a retry when the chat grew too long for the mod
     : Response.json({ messages: [] }))));
   const onChat = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={onChat} /></QueryClientProvider>);
   const box = screen.getByRole("textbox", { name: "Message the agent" });
   fireEvent.change(box, { target: { value: "one more thing" } });
@@ -199,7 +198,7 @@ it("keeps a reply's thinking folded under Thought until the member opens it", ()
     role: "assistant",
     parts: [{ type: "thinking", content: "The thread names two services." }, { type: "thinking", content: " " }, { type: "text", content: "Two services." }],
   });
-  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><Turn message={message} /></QueryClientProvider>);
   expect(screen.getAllByRole("button", { name: "Thought" })).toHaveLength(1);
   expect(screen.queryByText("The thread names two services.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Thought" }));
@@ -213,32 +212,32 @@ it("counts a cancelled call as cancelled, not as one that ran", () => {
     role: "assistant",
     parts: [{ type: "tool-call", id: "c1", name: "service_rm", arguments: "{}", state: "complete", output: { ok: false, cancelled: true } }],
   });
-  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><Turn message={message} /></QueryClientProvider>);
   expect(screen.getByRole("button", { name: "Cancelled 1 command" })).toBeDefined();
 });
 
-it("folds thinking and calls under one summary, leaving the Deployment card and a refusal's colour outside", () => {
-  const deployed = { written: "deployment", id: "d3", number: 3, status: "running", services: [], remove: false, started_at: null, ended_at: null };
+it("folds thinking and calls under one summary, leaving an operation's card and a refusal's colour outside", () => {
+  const ran = { at: "fra-1", run: "drain web", state: "running" };
   const message = asTestDouble<UIMessage>()({
     id: "m1",
     role: "assistant",
     parts: [
-      { type: "thinking", content: "Deploy, then clean up." },
-      { type: "tool-call", id: "c1", name: "deploy", arguments: "{}", state: "complete", output: { ok: true, value: deployed, nothing_destroyed: true } },
+      { type: "thinking", content: "Drain, then clean up." },
+      { type: "tool-call", id: "c1", name: "drain", arguments: "{}", state: "complete", output: { ok: true, value: ran } },
       { type: "tool-call", id: "c2", name: "service_rm", arguments: "{}", state: "complete", output: { ok: false, refusal: { code: "not_found", message: "No service named api.", details: null } } },
-      { type: "text", content: "Deployed; api was already gone." },
+      { type: "text", content: "Draining; api was already gone." },
     ],
   });
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><Turn message={message} /></QueryClientProvider>);
   const summary = screen.getByRole("button", { name: "Thought, ran 1 command, 1 refused" });
   expect(summary.querySelector("[data-status=error]")).not.toBeNull();
-  expect(screen.getByText("Didn't ask. Nothing destroyed.")).toBeDefined();
+  expect(screen.getByText("drain web")).toBeDefined();
   expect(screen.queryByText("No service named api.")).toBeNull();
   fireEvent.click(summary);
-  expect(screen.getByText("ployz deploy")).toBeDefined();
+  expect(screen.getByText("ployz drain")).toBeDefined();
   expect(screen.getByText("No service named api.")).toBeDefined();
-  expect(screen.getByText("Deploy, then clean up.")).toBeDefined();
+  expect(screen.getByText("Drain, then clean up.")).toBeDefined();
 });
 
 /** Opens the panel and sends a message whose reply streams only what `send` pushes. */
@@ -258,7 +257,7 @@ const ask = async (text: string) => {
     return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
   }));
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={() => {}} /></QueryClientProvider>);
   const box = screen.getByRole("textbox", { name: "Message the agent" });
   fireEvent.change(box, { target: { value: text } });
@@ -302,7 +301,7 @@ it("titles the open chat from history and opens a past chat picked from it", asy
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   client.setQueryData(agentThreadsOptions("acme").queryKey, history);
   const onChat = vi.fn();
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-2"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-2"
     onChat={onChat} /></QueryClientProvider>);
   expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Clean up pg-data-old");
 
@@ -322,7 +321,7 @@ it("titles a new chat from the member's first words, then asks history again onc
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   const threads = agentThreadsOptions("acme").queryKey;
   client.setQueryData(threads, []);
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={() => {}} /></QueryClientProvider>);
   expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("New chat");
   expect(client.getQueryState(threads)?.isInvalidated).toBe(false);
@@ -347,7 +346,7 @@ it("asks history again when the member stops a reply", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   const threads = agentThreadsOptions("acme").queryKey;
   client.setQueryData(threads, []);
-  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" scope={scope} page={page} threadId="thread-acme"
+  render(<QueryClientProvider client={client}><AgentPanel organizationSlug="acme" page={page} threadId="thread-acme"
     onChat={() => {}} /></QueryClientProvider>);
   const box = screen.getByRole("textbox", { name: "Message the agent" });
   fireEvent.change(box, { target: { value: "count services" } });

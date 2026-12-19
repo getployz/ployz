@@ -8,6 +8,7 @@ import { getDbClient } from "#/collections/scope";
 import { hashKey, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { LiveClusterProvider } from "#/modules/live-cluster/live-cluster-provider";
 import { DashboardShell } from "./dashboard-shell";
 import type { DashboardScope } from "./dashboard-navigation-model";
 import { ThemeProvider } from "../theme-provider";
@@ -92,24 +93,24 @@ async function show({ orgStore = "ready", scope = "environment", billingEnabled 
   const protectedRoute = createRoute({ getParentRoute: () => root, id: "_protected", beforeLoad: () => ({ session: savedSession }) });
   const cloud = createRoute({ getParentRoute: () => protectedRoute, path: "cloud" });
   const organization = createRoute({ getParentRoute: () => cloud, path: "$organizationSlug", component: () => (
-    <DashboardShell scope={scope === "all"
+    <LiveClusterProvider organizationSlug="acme"><DashboardShell scope={scope === "all"
       ? { kind: "all", organizationSlug: "acme" }
-      : { kind: "environment", organizationSlug: "acme", projectSlug: "store", environmentSlug: "production" }} chat={undefined} onChat={() => {}}><Outlet /></DashboardShell>
+      : { kind: "environment", organizationSlug: "acme", projectSlug: "store", environmentSlug: "production" }} chat={undefined} onChat={() => {}}><Outlet /></DashboardShell></LiveClusterProvider>
   ) });
   const projectLayout = createRoute({ getParentRoute: () => organization, id: "_project" });
   const project = createRoute({ getParentRoute: () => projectLayout, path: "$projectSlug" });
   const environment = createRoute({ getParentRoute: () => project, path: "$environmentSlug" });
   const logs = createRoute({ getParentRoute: () => environment, path: "logs", staticData: { section: "logs" }, component: () => <div>Log entries</div> });
   const analytics = createRoute({ getParentRoute: () => environment, path: "analytics", staticData: { section: "analytics" }, component: () => <div>Environment preferences</div> });
-  const deployments = createRoute({ getParentRoute: () => environment, path: "deployments", staticData: { section: "deployments" }, component: () => <div>Deployment runs</div> });
-  const versions = createRoute({ getParentRoute: () => environment, path: "deployments/versions", staticData: { section: "deployments" }, component: () => <div>Deployment runs</div> });
   const canvasLayout = createRoute({ getParentRoute: () => environment, id: "_canvas", component: Outlet });
   const canvas = createRoute({ getParentRoute: () => canvasLayout, path: "/", component: () => <div>Canvas nodes</div> });
   const orgLayout = createRoute({ getParentRoute: () => organization, id: "_org" });
   const account = createRoute({ getParentRoute: () => orgLayout, path: "~/account", staticData: { section: "account" }, component: () => <div>Account sections</div> });
+  const servers = createRoute({ getParentRoute: () => orgLayout, path: "~/servers", staticData: { section: "servers" }, component: () => <div>Server list</div> });
+  const builds = createRoute({ getParentRoute: () => orgLayout, path: "~/servers/builds", staticData: { section: "servers" }, component: () => <div>Server list</div> });
   const router = createRouter({
     context: { queryClient: client, dbClient: getDbClient(client) },
-    routeTree: root.addChildren([protectedRoute.addChildren([cloud.addChildren([organization.addChildren([projectLayout.addChildren([project.addChildren([environment.addChildren([logs, analytics, deployments, versions, canvasLayout.addChildren([canvas])])])]), orgLayout.addChildren([account])])])])]),
+    routeTree: root.addChildren([protectedRoute.addChildren([cloud.addChildren([organization.addChildren([projectLayout.addChildren([project.addChildren([environment.addChildren([logs, analytics, canvasLayout.addChildren([canvas])])])]), orgLayout.addChildren([account, servers, builds])])])])]),
     history: createMemoryHistory({ initialEntries: [path] }),
     scrollRestoration: true, scrollToTopSelectors: [scrollSelector],
   });
@@ -168,7 +169,7 @@ it("puts the logo, the four places, the way back to the organization and the acc
   const { rail } = await show();
   const links = within(rail).getAllByRole("link");
   expect(links.map((link) => link.getAttribute("aria-label") ?? link.textContent)).toEqual(
-    ["Projects", "Architecture", "Deployments", "Logs", "Analytics", "Projects", "Servers", "Drafts", "Activity", "Organization"],
+    ["Projects", "Architecture", "Logs", "Analytics", "Projects", "Servers", "Drafts", "Activity", "Organization"],
   );
   expect(links[0]?.getAttribute("href")).toBe("/cloud/acme/~");
   expect(links[0]?.getAttribute("title")).toBe("Projects");
@@ -198,26 +199,23 @@ it("narrows the rail to named icons wherever the canvas shows", async () => {
 it("keeps the four places as tabs on phones", async () => {
   const { router } = await show();
   const tabs = screen.getByRole("navigation", { name: "Places" });
-  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Architecture", "Deployments", "Logs", "Analytics"]);
+  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Architecture", "Logs", "Analytics"]);
   expect(within(tabs).queryByRole("button", { name: "More" })).toBeNull();
   fireEvent.click(within(tabs).getByRole("link", { name: "Analytics" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/store/production/analytics"));
   await waitFor(() => expect(within(tabs).getByRole("link", { name: "Analytics" }).getAttribute("aria-current")).toBe("page"));
 });
 
-it("lists Deployments' sections under it in the rail, and on phones under the top bar", async () => {
-  const { rail, router } = await show({ path: "/cloud/acme/store/production/deployments" });
-  await screen.findByText("Deployment runs");
-  expect(within(rail).queryByRole("link", { name: "Deployments" })).toBeNull();
-  const strip = screen.getByRole("navigation", { name: "Deployments sections" });
+it("lists Servers' sections under it in the rail, and on phones under the top bar", async () => {
+  const { rail, router } = await show({ scope: "all", path: "/cloud/acme/~/servers" });
+  await screen.findByText("Server list");
+  const strip = screen.getByRole("navigation", { name: "Servers sections" });
   for (const nav of [rail, strip]) {
-    expect(within(nav).getByRole("link", { name: "Runs" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("link", { name: "Versions" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("link", { name: "Builds" }).getAttribute("aria-current")).toBeNull();
   }
-  fireEvent.click(within(rail).getByRole("link", { name: "Versions" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/store/production/deployments/versions"));
-  await waitFor(() => expect(within(strip).getByRole("link", { name: "Versions" }).getAttribute("aria-current")).toBe("page"));
-  expect(within(rail).getByRole("link", { name: "Runs" }).getAttribute("aria-current")).toBeNull();
+  fireEvent.click(within(rail).getByRole("link", { name: "Builds" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/~/servers/builds"));
+  await waitFor(() => expect(within(strip).getByRole("link", { name: "Builds" }).getAttribute("aria-current")).toBe("page"));
 });
 
 /** A phone strip 100px wide holding 300px of sections, the last one starting at 250px. */
@@ -226,7 +224,7 @@ function stubPhoneStrip() {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return scroller(this) ? 100 : 0; });
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return scroller(this) ? 300 : 0; });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const offset = scroller(this) ? 0 : this.textContent === "Versions" ? 250 - (this.parentElement?.scrollLeft ?? 0) : 0 - (this.parentElement?.scrollLeft ?? 0);
+    const offset = scroller(this) ? 0 : this.textContent === "Builds" ? 250 - (this.parentElement?.scrollLeft ?? 0) : 0 - (this.parentElement?.scrollLeft ?? 0);
     const width = scroller(this) ? 100 : 50;
     return { left: offset, right: offset + width, width, top: 0, bottom: 0, height: 0, x: offset, y: 0, toJSON() {} };
   });
@@ -234,18 +232,18 @@ function stubPhoneStrip() {
 
 it("signals on a phone that the sections run past the strip's end", async () => {
   stubPhoneStrip();
-  await show({ path: "/cloud/acme/store/production/deployments" });
-  await screen.findByText("Deployment runs");
-  const scroller = screen.getByRole("navigation", { name: "Deployments sections" }).firstElementChild;
+  await show({ scope: "all", path: "/cloud/acme/~/servers" });
+  await screen.findByText("Server list");
+  const scroller = screen.getByRole("navigation", { name: "Servers sections" }).firstElementChild;
   expect(scroller?.getAttribute("data-overflow")).toBe("end");
 });
 
 it("scrolls a phone's current section into view and signals the sections before it", async () => {
   stubPhoneStrip();
-  await show({ path: "/cloud/acme/store/production/deployments/versions" });
-  await screen.findByText("Deployment runs");
-  const strip = screen.getByRole("navigation", { name: "Deployments sections" });
-  const current = within(strip).getByRole("link", { name: "Versions" });
+  await show({ scope: "all", path: "/cloud/acme/~/servers/builds" });
+  await screen.findByText("Server list");
+  const strip = screen.getByRole("navigation", { name: "Servers sections" });
+  const current = within(strip).getByRole("link", { name: "Builds" });
   expect(current.getAttribute("aria-current")).toBe("page");
   const { left, right } = current.getBoundingClientRect();
   expect(left).toBeGreaterThanOrEqual(0);
@@ -261,15 +259,15 @@ it("reveals a phone's current section again after the strip resizes", async () =
     observe() {}
     disconnect() {}
   });
-  await show({ path: "/cloud/acme/store/production/deployments/versions" });
-  await screen.findByText("Deployment runs");
-  const strip = screen.getByRole("navigation", { name: "Deployments sections" });
+  await show({ scope: "all", path: "/cloud/acme/~/servers/builds" });
+  await screen.findByText("Server list");
+  const strip = screen.getByRole("navigation", { name: "Servers sections" });
   const scroller = strip.firstElementChild as HTMLElement;
   // The browser clamps the scroll position to zero while the sections fit, as when a phone rotates to landscape and back.
   scroller.scrollLeft = 0;
-  expect(within(strip).getByRole("link", { name: "Versions" }).getBoundingClientRect().right).toBeGreaterThan(100);
+  expect(within(strip).getByRole("link", { name: "Builds" }).getBoundingClientRect().right).toBeGreaterThan(100);
   await act(async () => { for (const callback of resized) callback(); });
-  const { left, right } = within(strip).getByRole("link", { name: "Versions" }).getBoundingClientRect();
+  const { left, right } = within(strip).getByRole("link", { name: "Builds" }).getBoundingClientRect();
   expect(left).toBeGreaterThanOrEqual(0);
   expect(right).toBeLessThanOrEqual(100);
 });

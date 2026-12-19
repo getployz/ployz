@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeletionDialog, type DeletionCallbacks } from "./deletion-dialog";
-import type { DeletionItem } from "#/modules/config-store/deletion";
+import type { DeletionItem } from "#/components/deletion-items";
 
 afterEach(() => {
   cleanup();

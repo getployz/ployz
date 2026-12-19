@@ -1,0 +1,86 @@
+/**
+ * What the canvas draws: each Service the Servers run in the Environment, read by this browser, with what is staged
+ * on it in Cloud's inbox, and each Service staged to start.
+ */
+import type { ContainerObservation, DockerVolume, Patch, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec } from "@ployz/sdk";
+import type { LiveNamespace } from "./live-cluster";
+
+export type Copy = {
+  readonly machine: string;
+  readonly state: ContainerObservation["runtime"]["state"];
+  readonly health: string | null;
+};
+
+export type CanvasService = {
+  /** The Service ID, or `new:NAME` for a Service staged to start. */
+  readonly key: string;
+  readonly id: string | null;
+  readonly name: string;
+  /** Its spec as one copy runs it, or as staged for a new Service. */
+  readonly spec: ResolvedServiceSpec | RequestedServiceSpec;
+  readonly copies: ReadonlyArray<Copy>;
+  /** Its staged edits, as the inbox holds them. */
+  readonly edits: ReadonlyArray<PatchEdit>;
+  readonly removing: boolean;
+  readonly isNew: boolean;
+  /** Whether its copies run different specs, so no one spec is the Service's to edit. */
+  readonly mixed: boolean;
+};
+
+const healthOf = (copy: ContainerObservation) => copy.runtime.state === "running" ? copy.runtime.health : null;
+
+/** The newest copy's spec: what the Service runs now when its copies agree. */
+const newest = (copies: ReadonlyArray<ContainerObservation>) =>
+  [...copies].sort((left, right) => right.created_at_unix_nanos - left.created_at_unix_nanos)[0];
+
+export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (id: string) => string): CanvasService[] {
+  const running = live.services.flatMap((service): CanvasService[] => {
+    const change = Object.entries(patch.services ?? {}).find(([id]) => id === service.id)?.[1];
+    const specs = new Set(live.installed.filter((spec) => spec.service_id === service.id).map((spec) => JSON.stringify(spec)));
+    const current = newest(service.copies.filter((copy) => live.installed.some((spec) => spec === copy.resolved_spec))) ?? newest(service.copies);
+    if (current === undefined) return [];
+    return [{
+      key: service.id,
+      id: service.id,
+      name: service.name,
+      spec: current.resolved_spec,
+      copies: service.copies.map((copy) => ({ machine: serverName(copy.machine_id), state: copy.runtime.state, health: healthOf(copy) })),
+      edits: change !== undefined && "edit" in change ? change.edit.edits : [],
+      removing: change !== undefined && "remove" in change,
+      isNew: false,
+      mixed: specs.size > 1,
+    }];
+  });
+  const staged = (patch.new ?? []).map((spec): CanvasService => ({
+    key: `new:${spec.name}`, id: null, name: spec.name, spec, copies: [], edits: [], removing: false, isNew: true, mixed: false,
+  }));
+  return [...running, ...staged];
+}
+
+/** How many changes the next Deploy makes: each staged edit, removal and new Service. */
+export function stagedCount(patch: Patch) {
+  return Object.values(patch.services ?? {}).reduce((sum, change) => sum + ("edit" in change ? change.edit.edits.length : 1), 0)
+    + (patch.new ?? []).length;
+}
+
+/** The value `edits` stages for a field, when one of them changes it. */
+export function stagedValue<K extends keyof PatchEditMap>(edits: ReadonlyArray<PatchEdit>, field: K): PatchEditMap[K] | undefined {
+  for (const edit of edits) {
+    if (!(field in edit)) continue;
+    // SAFETY: a PatchEdit holds exactly one field, so one that holds `field` holds that field's change.
+    return (edit as Record<K, PatchEditMap[K]>)[field];
+  }
+  return undefined;
+}
+
+type PatchEditMap = { [Edit in PatchEdit as keyof Edit & string]: Edit[keyof Edit] };
+
+/** Each staged variable edit, by key. */
+export const stagedVars = (edits: ReadonlyArray<PatchEdit>) =>
+  new Map(edits.flatMap((edit) => "var" in edit ? [[edit.var.key, edit.var] as const] : []));
+
+/** A Volume copy by its name on its Server, less the Namespace every Volume of the Environment starts with. */
+export const volumeName = (volume: DockerVolume) => {
+  const namespace = volume.labels["ployz.namespace"];
+  return namespace !== undefined && volume.id.name.startsWith(`${namespace}_`) ? volume.id.name.slice(namespace.length + 1) : volume.id.name;
+};

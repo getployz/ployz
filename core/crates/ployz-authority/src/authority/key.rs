@@ -373,6 +373,34 @@ impl KeyStep {
         )
     }
 
+    /// Trusting a browser's or visitor's `key` with `access` on each of `members` until
+    /// `key_expires_at`, as [`Self::passkey_device`] trusts a Device: the person's passkey
+    /// answers the bundle, and the key only connects, at the scope `access` names.
+    ///
+    /// # Errors
+    /// Returns a body that has no canonical form.
+    pub fn passkey_client(
+        cluster: SealingPublicKey,
+        (key, access, key_expires_at): (ClientKey, ClientAccess, Timestamp),
+        members: Vec<KeyMember>,
+        operation: crate::OperationId,
+        window: (Timestamp, Timestamp),
+    ) -> Result<PasskeyDeviceDraft, super::canonical::CanonicalError> {
+        let code = DeviceKey::from_bytes(*key.as_bytes()).check_code();
+        Self::passkey_trust(
+            cluster,
+            NewKey::Client {
+                key,
+                access,
+                expires_at: key_expires_at,
+            },
+            code,
+            members,
+            operation,
+            window,
+        )
+    }
+
     fn passkey_trust(
         cluster: SealingPublicKey,
         key: NewKey,

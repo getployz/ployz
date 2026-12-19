@@ -3,14 +3,13 @@
 
 use clap::{ArgMatches, Command};
 use ployz_core::patch::{
-    Base, Conflict, ConflictKind, Edit, Overlay, Patch, ServiceChange, overlay,
+    Base, Conflict, ConflictKind, Edit, Overlay, Patch, ServiceChange, confirm, overlay,
 };
 use ployz_core::{EnvValue, Hint, ServiceId, ServiceName};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::authoring::Authoring;
-use super::hosts;
 use super::place::scoped;
 use super::{Error, leaf_matches, runtime, setting};
 use crate::cli::{base, positional, value};
@@ -108,91 +107,7 @@ pub(super) struct Side {
     pub(super) shown: Vec<(String, String, String)>,
 }
 
-/// Renders a variable's value as a person reads it.
-pub(super) type Secret<'a> = &'a dyn Fn(&EnvValue) -> String;
-
-/// Each leaf of `value` under `path` as a person reads it: a variable of an `environment`
-/// map through `secret` as its typed value, any other string as itself, a list of strings
-/// as one shell line, and nothing as JSON text.
-pub(super) fn leaves(
-    path: &str,
-    value: &Value,
-    secret: Secret<'_>,
-    into: &mut std::collections::BTreeMap<String, String>,
-) {
-    let child = |key: &str| match path.is_empty() {
-        true => key.to_owned(),
-        false => format!("{path}.{key}"),
-    };
-    match value {
-        Value::Null => {
-            into.insert(path.to_owned(), "-".to_owned());
-        }
-        Value::Bool(_) | Value::Number(_) => {
-            into.insert(path.to_owned(), value.to_string());
-        }
-        Value::String(text) => {
-            into.insert(path.to_owned(), format!("{text}{}", hosts::note(text)));
-        }
-        Value::Array(items) if items.iter().all(Value::is_string) => {
-            let words: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
-            // Each host from its element as an app gets it, never from the quoted line.
-            let notes: String = words.iter().map(|word| hosts::note(word)).collect();
-            into.insert(
-                path.to_owned(),
-                format!("{}{notes}", shell_words::join(&words)),
-            );
-        }
-        Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                leaves(&child(&index.to_string()), item, secret, into);
-            }
-        }
-        Value::Object(fields) => {
-            let environment = path == "environment" || path.ends_with(".environment");
-            for (key, value) in fields {
-                match serde_json::from_value::<EnvValue>(value.clone()) {
-                    Ok(variable) if environment => {
-                        into.insert(child(key), said(&variable, secret));
-                    }
-                    _ => leaves(&child(key), value, secret, into),
-                }
-            }
-        }
-    }
-}
-
-/// A variable as `secret` renders it, with the host of each URL in its raw text named.
-pub(super) fn said(value: &EnvValue, secret: Secret<'_>) -> String {
-    let raw = setting::rendered(value, &|_| "\u{E000}".to_owned());
-    format!("{}{}", secret(value), hosts::note(&raw))
-}
-
-/// Each leaf of `field` that differs between `from` and `to`, as `(path, from, to)`.
-pub(super) fn changed(
-    field: &str,
-    from: &Value,
-    to: &Value,
-    secret: Secret<'_>,
-) -> Vec<(String, String, String)> {
-    let (mut was, mut now) = (
-        std::collections::BTreeMap::new(),
-        std::collections::BTreeMap::new(),
-    );
-    leaves(field, from, secret, &mut was);
-    leaves(field, to, secret, &mut now);
-    let paths: std::collections::BTreeSet<&String> = was.keys().chain(now.keys()).collect();
-    paths
-        .into_iter()
-        .filter(|path| was.get(*path) != now.get(*path))
-        .map(|path| {
-            let said = |leaves: &std::collections::BTreeMap<String, String>| {
-                leaves.get(path).cloned().unwrap_or_else(|| "-".to_owned())
-            };
-            (path.clone(), said(&was), said(&now))
-        })
-        .collect()
-}
+pub(super) use ployz_core::patch::confirm::{Secret, leaves, said};
 
 pub(super) fn diff(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     runtime()?.block_on(async {
@@ -345,48 +260,8 @@ pub(super) fn side(edit: &Edit, secret: Secret<'_>) -> Side {
         Edit::PreDeploy(change) => pair(json!(change.from), json!(change.to)),
         Edit::Update(change) => pair(json!(change.from), json!(change.to)),
     };
-    let setting = match edit {
-        Edit::Var { key, .. } => format!("env.{key}"),
-        Edit::Image(_)
-        | Edit::Command(_)
-        | Edit::Entrypoint(_)
-        | Edit::SealedIdentity(_)
-        | Edit::Healthcheck(_)
-        | Edit::Resources(_)
-        | Edit::Restart(_)
-        | Edit::StopTimeout(_)
-        | Edit::StopSignal(_)
-        | Edit::Replicas(_)
-        | Edit::Placement(_)
-        | Edit::Ports(_)
-        | Edit::PreDeploy(_)
-        | Edit::Update(_) => edit.field().to_string(),
-    };
-    let shown = match edit {
-        Edit::Var {
-            from: was, to: now, ..
-        } => vec![(
-            setting.clone(),
-            was.as_ref()
-                .map_or_else(|| "-".to_owned(), |value| said(value, secret)),
-            now.as_ref()
-                .map_or_else(|| "-".to_owned(), |value| said(value, secret)),
-        )],
-        Edit::Image(_)
-        | Edit::Command(_)
-        | Edit::Entrypoint(_)
-        | Edit::SealedIdentity(_)
-        | Edit::Healthcheck(_)
-        | Edit::Resources(_)
-        | Edit::Restart(_)
-        | Edit::StopTimeout(_)
-        | Edit::StopSignal(_)
-        | Edit::Replicas(_)
-        | Edit::Placement(_)
-        | Edit::Ports(_)
-        | Edit::PreDeploy(_)
-        | Edit::Update(_) => changed(&setting, &from, &to, secret),
-    };
+    let setting = confirm::setting_of(edit);
+    let shown = confirm::edit_shown(edit, secret);
     Side {
         setting,
         from,
@@ -397,7 +272,7 @@ pub(super) fn side(edit: &Edit, secret: Secret<'_>) -> Side {
 
 /// A variable's value as `diff` shows it: its text, each Sealed part masked.
 fn masked(value: &EnvValue) -> String {
-    setting::rendered(value, &|_| "(secret)".to_owned())
+    confirm::rendered(value, &|_| "(secret)".to_owned())
 }
 
 fn var(value: Option<&EnvValue>) -> Value {

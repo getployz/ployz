@@ -29,7 +29,6 @@ pub(crate) mod env;
 mod events;
 pub(crate) mod github;
 mod github_rule;
-mod hosts;
 pub(crate) mod ingress;
 pub(crate) mod key;
 pub(crate) mod link;

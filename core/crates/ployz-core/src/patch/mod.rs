@@ -7,6 +7,7 @@
 //! Patch staged against one version of a Service lands only on that version or on what the
 //! edit already made of it. A Server's newer value is a [`Conflict`], never overwritten.
 
+pub mod confirm;
 mod overlay;
 
 pub use overlay::*;
@@ -597,3 +598,19 @@ impl Patch {
 #[cfg(test)]
 #[path = "patch_tests.rs"]
 mod tests;
+
+/// Take out of `patch`, staging as it is now, each change `staged` held that `shipped`
+/// deployed, unless someone staged more on that Service since.
+pub fn drop_shipped(patch: &mut Patch, staged: &Patch, shipped: &Patch) {
+    for (id, change) in staged.services() {
+        if shipped.services().contains_key(id) && patch.services().get(id) == Some(change) {
+            patch.unstage(id);
+        }
+    }
+    for draft in staged.new_services() {
+        let went = (shipped.new_services().iter()).any(|shipped| shipped.name == draft.name);
+        if went && patch.new_services().contains(draft) {
+            patch.drop_new(&draft.name);
+        }
+    }
+}

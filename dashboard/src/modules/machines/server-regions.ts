@@ -1,4 +1,5 @@
-import { type NamedRegion } from "#/modules/config-store/store-view-types";
+/** A region by its key, with the name it was given or its built-in one. */
+export type NamedRegion = { key: string; name: string };
 
 export const DEFAULT_REGION = "default";
 

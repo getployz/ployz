@@ -79,7 +79,7 @@ const stagedWith = (patch: Patch, action: StageAction): { patch: Patch } | { why
   try {
     return { patch: stagePatch(patch, action) };
   } catch (error) {
-    return { why: `ployz can't read what the Config Store kept: ${error instanceof Error ? error.message : String(error)}` };
+    return { why: `ployz can't read what was staged before 0.5: ${error instanceof Error ? error.message : String(error)}` };
   }
 };
 

@@ -1,7 +1,7 @@
 import { firstServerRegion as firstRegion, parseRegion, parseRegionName } from "@ployz/sdk/config";
 import { Schema } from "effect";
 import { DEFAULT_REGION, regionName, type RegionOption } from "#/modules/machines/server-regions";
-import { type NamedRegion } from "#/modules/config-store/store-view-types";
+import { type NamedRegion } from "#/modules/machines/server-regions";
 
 export const REGION_RULE = "A region is up to 63 letters, digits, hyphens, underscores and dots.";
 

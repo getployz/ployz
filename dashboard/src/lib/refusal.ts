@@ -27,3 +27,17 @@ export const SERVERS_UNANSWERED_MESSAGE = `${SERVERS_UNANSWERED_START}. Try agai
 
 /** The refusal for Servers that don't answer. Each caller keeps its own `code`: the CLI and the agent read it. */
 export const serversUnanswered = (code: "unavailable" | "unanswered") => refusal(code, SERVERS_UNANSWERED_MESSAGE);
+
+/**
+ * A Cloud command's refusal: the input `field` it names and the JSON Schema that fits there, and whether the call wrote
+ * anything (`unknown` once a write's `run` started). An agent hears it with `retry`.
+ */
+export type CommandRefusal = StoreRefusal & {
+  readonly field?: string;
+  readonly expected?: import("@ployz/sdk").JsonValue;
+  readonly writes: "none" | "unknown";
+  readonly retry?: { readonly tool: string; readonly input: import("@ployz/sdk").JsonValue };
+};
+
+/** What a read or write returns across the server-function boundary: a refusal is an outcome, not a failure. */
+export type StoreResult<T> = { ok: true; value: T } | { ok: false; refusal: StoreRefusal };

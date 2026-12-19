@@ -10,7 +10,7 @@ covers:
   - dashboard/src/components/shell/create-environment-dialog.tsx
   - dashboard/src/components/shell/dashboard-navigation-model.ts
   - dashboard/src/components/shell/environment-breadcrumbs.tsx
-  - dashboard/src/modules/config-store/store-sync.ts
+  - dashboard/src/modules/live-cluster/
   - dashboard/src/modules/machines/add-server/pending-joins.verify-fixture.ts
   - dashboard/src/modules/metrics/metrics.verify-fixture.ts
   - dashboard/src/modules/runtime/runtime-rows.verify-fixture.ts
@@ -18,12 +18,7 @@ covers:
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorOverlay.tsx
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/DeploymentsList.tsx
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/create-menu-items.ts
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/
   - dashboard/src/server/config.server.ts
 sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
