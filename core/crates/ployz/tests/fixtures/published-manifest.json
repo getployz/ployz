@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "0312da43a5f3",
+  "revision": "0ff47c2cd75f",
   "permissions": [
     "org:read",
     "org:settings",
@@ -1069,7 +1069,7 @@
           "environment": {
             "type": "string",
             "minLength": 1,
-            "description": "The Service's Environment, by name, e.g. staging. Defaults to the Project's Default Environment"
+            "description": "The Service's Environment, by name, e.g. staging. Leave it out when the Project has only one"
           },
           "check": {
             "type": "boolean",
@@ -1550,7 +1550,7 @@
           "environment": {
             "type": "string",
             "minLength": 1,
-            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+            "description": "The Environment, by name, e.g. production. Leave it out when the Project has only one"
           },
           "range": {
             "type": "string",
@@ -2254,7 +2254,7 @@
           "environment": {
             "type": "string",
             "minLength": 1,
-            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+            "description": "The Environment, by name, e.g. production. Leave it out when the Project has only one"
           },
           "timezone": {
             "type": "string",
@@ -2328,7 +2328,7 @@
           "environment": {
             "type": "string",
             "minLength": 1,
-            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+            "description": "The Environment, by name, e.g. production. Leave it out when the Project has only one"
           }
         },
         "required": [
@@ -2402,7 +2402,7 @@
           "environment": {
             "type": "string",
             "minLength": 1,
-            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+            "description": "The Environment, by name, e.g. production. Leave it out when the Project has only one"
           }
         },
         "required": [

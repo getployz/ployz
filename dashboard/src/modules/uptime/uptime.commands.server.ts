@@ -19,14 +19,14 @@ const Name = (description: string) => Schema.NonEmptyString.annotate({ descripti
 
 const EnvironmentScope = {
   project: Schema.optionalKey(Name("The Project, by name, e.g. shop. Leave it out when the Organization has only one Project")),
-  environment: Schema.optionalKey(Name("The Environment, by name, e.g. staging. Defaults to the Project's Default Environment")),
+  environment: Schema.optionalKey(Name("The Environment, by name, e.g. staging. Leave it out when the Project has only one")),
 };
 type EnvironmentScope = { readonly project?: string; readonly environment?: string };
 
 const ServiceScope = {
   service: Name("The Service's name, e.g. web. Fails if it has no public address, since nothing checks it"),
   project: Schema.optionalKey(Name("The Service's Project, by name, e.g. shop. Leave it out when the Organization has only one Project")),
-  environment: Schema.optionalKey(Name("The Service's Environment, by name, e.g. staging. Defaults to the Project's Default Environment")),
+  environment: Schema.optionalKey(Name("The Service's Environment, by name, e.g. staging. Leave it out when the Project has only one")),
 };
 type ServiceScope = EnvironmentScope & { readonly service: string };
 

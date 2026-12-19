@@ -178,8 +178,8 @@ pub(crate) async fn check(admin: &Client, org: Uuid, url: &str) -> Uuid {
 pub(crate) async fn check_with_id(admin: &Client, org: Uuid, url: &str, id: Uuid) -> Uuid {
     admin
         .execute(
-            "INSERT INTO uptime_check (id, organization_id, name, url, environment_id, service_id) \
-             VALUES ($1, $2, 'Check', $3, gen_random_uuid()::text, gen_random_uuid()::text)",
+            "INSERT INTO uptime_check (id, organization_id, name, url, namespace, service_id) \
+             VALUES ($1, $2, 'Check', $3, 'shop--production', gen_random_uuid()::text)",
             &[&id, &org, &url],
         )
         .await
