@@ -77,14 +77,14 @@ test("each row names its Environment by Namespace, per Organization, and a token
     await withClient(url.href, seed);
     await migrate(url.href, migrations);
     await withClient(url.href, async (client) => {
-      const placed = [acme, other].sort((a, b) => a.localeCompare(b)).map((organization) => [organization, "shop--production"]);
+      const placed = [acme, other].sort((a, b) => a.localeCompare(b)).map((organization) => [organization, "shop-production"]);
       const byOrganization = (found: ReadonlyArray<{ organization_id: string; namespace: string }>) =>
         found.map((row) => [row.organization_id, row.namespace]).sort(([a = ""], [b = ""]) => a.localeCompare(b));
       for (const table of ["uptime_check", "analytics_site", "analytics_salt", "analytics_goal", "environment_canvas_group", "environment_canvas_node_position"]) {
         expect(byOrganization(await rows(client, table, "organization_id::text, namespace")), table).toEqual(placed);
       }
       expect(await rows(client, "organization_token", "name, namespace")).toEqual([
-        { name: "scoped", namespace: "shop--production" },
+        { name: "scoped", namespace: "shop-production" },
         { name: "unscoped", namespace: null },
       ]);
       const { rows: [left] } = await client.query("select to_regclass('public.environment_place') as place");

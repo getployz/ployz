@@ -77,6 +77,7 @@ assert.equal(api.namespaceForPlace('shop', 'production'), 'shop--production');
 assert.throws(() => api.namespaceForPlace('ab', 'production'), /Project name/);
 assert.throws(() => api.namespaceForPlace('shop', 'pr--1'), /Environment name/);
 assert.deepEqual(api.placeOf('shop--production'), { kind: 'environment', project: 'shop', environment: 'production' });
-assert.deepEqual(api.placeOf('shop-production'), { kind: 'bare', namespace: 'shop-production' });
+assert.deepEqual(api.placeOf('shop-production'), { kind: 'environment', project: 'shop', environment: 'production', legacy: true });
+assert.deepEqual(api.placeOf('shop-staging'), { kind: 'bare', namespace: 'shop-staging' });
 assert.deepEqual(api.placeOf('ployz-system'), { kind: 'system' });
 assert.equal(api.environmentId('shop--production'), '314faa12-065b-5eb4-bfe7-e8cb8a6d3bea');

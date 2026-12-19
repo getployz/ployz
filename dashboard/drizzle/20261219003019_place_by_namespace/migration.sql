@@ -6,20 +6,20 @@ ALTER TABLE "analytics_goal" ADD COLUMN "organization_id" text;--> statement-bre
 ALTER TABLE "analytics_goal" ADD COLUMN "namespace" text;--> statement-breakpoint
 ALTER TABLE "analytics_salt" ADD COLUMN "namespace" text;--> statement-breakpoint
 ALTER TABLE "analytics_site" ADD COLUMN "namespace" text;--> statement-breakpoint
-UPDATE "organization_token" t SET "namespace" = p."project" || '--' || p."environment" FROM "environment_place" p
+UPDATE "organization_token" t SET "namespace" = p."namespace" FROM "environment_place" p
   WHERE p."organization_id" = t."organization_id" AND p."environment_id" = t."environment_id"::text;--> statement-breakpoint
-UPDATE "environment_canvas_group" t SET "namespace" = p."project" || '--' || p."environment" FROM "environment_place" p
+UPDATE "environment_canvas_group" t SET "namespace" = p."namespace" FROM "environment_place" p
   WHERE p."organization_id" = t."organization_id" AND p."environment_id" = t."environment_id"::text;--> statement-breakpoint
-UPDATE "environment_canvas_node_position" t SET "namespace" = p."project" || '--' || p."environment" FROM "environment_place" p
+UPDATE "environment_canvas_node_position" t SET "namespace" = p."namespace" FROM "environment_place" p
   WHERE p."organization_id" = t."organization_id" AND p."environment_id" = t."environment_id"::text;--> statement-breakpoint
-UPDATE "uptime_check" t SET "namespace" = p."project" || '--' || p."environment" FROM "environment_place" p
+UPDATE "uptime_check" t SET "namespace" = p."namespace" FROM "environment_place" p
   WHERE p."organization_id" = t."organization_id" AND p."environment_id" = t."environment_id";--> statement-breakpoint
-UPDATE "analytics_site" t SET "namespace" = p."project" || '--' || p."environment" FROM "environment_place" p
+UPDATE "analytics_site" t SET "namespace" = p."namespace" FROM "environment_place" p
   WHERE p."organization_id"::text = t."organization_id" AND p."environment_id" = t."environment_id";--> statement-breakpoint
-UPDATE "analytics_salt" t SET "namespace" = p."project" || '--' || p."environment" FROM "environment_place" p
+UPDATE "analytics_salt" t SET "namespace" = p."namespace" FROM "environment_place" p
   WHERE p."organization_id"::text = t."organization_id" AND p."environment_id" = t."environment_id";--> statement-breakpoint
 -- A goal named no Organization; the Config Store's Environment IDs were unique across them.
-UPDATE "analytics_goal" t SET "organization_id" = p."organization_id"::text, "namespace" = p."project" || '--' || p."environment"
+UPDATE "analytics_goal" t SET "organization_id" = p."organization_id"::text, "namespace" = p."namespace"
   FROM "environment_place" p WHERE p."environment_id" = t."environment_id";--> statement-breakpoint
 -- A row whose Environment Cloud never placed can't be named or found again. A Deploy token held to such an Environment
 -- is revoked, never widened to every Environment.

@@ -17,17 +17,19 @@ const ENVIRONMENT_IDS: Uuid = Uuid::from_u128(0x3d62_b0a1_4372_4ebb_b2f4_af8d_30
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Place {
-    /// `{project}--{environment}`.
+    /// `{project}--{environment}`, or a `legacy` `{project}-production` made before 0.5.
     Environment {
         project: ProjectName,
         environment: EnvironmentName,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        legacy: bool,
     },
     /// A pull request's preview, `pv-…`.
     Preview { namespace: Namespace },
     /// Ployz's own infrastructure.
     System,
-    /// Any other Namespace, such as one made before Projects joined by two hyphens. It is
-    /// shown by its name, never split.
+    /// Any other Namespace. It is shown by its name, never split.
     Bare { namespace: Namespace },
 }
 
@@ -54,17 +56,19 @@ impl Namespace {
                 namespace: self.clone(),
             };
         }
-        self.as_str()
-            .split_once(PLACE_SEPARATOR)
-            .and_then(|(project, environment)| {
-                Some(Place::Environment {
-                    project: ProjectName::parse(project).ok()?,
-                    environment: EnvironmentName::parse(environment).ok()?,
-                })
-            })
-            .unwrap_or_else(|| Place::Bare {
-                namespace: self.clone(),
-            })
+        match self.as_str().split_once(PLACE_SEPARATOR) {
+            Some((project, environment)) => joined(project, environment, false),
+            None => self.legacy_production(),
+        }
+        .unwrap_or_else(|| Place::Bare {
+            namespace: self.clone(),
+        })
+    }
+
+    /// Every Environment made before 0.5 was a Project's `production`, joined by one hyphen.
+    fn legacy_production(&self) -> Option<Place> {
+        let project = self.as_str().strip_suffix("-production")?;
+        joined(project, "production", true)
     }
 
     /// The ID a Sealed value and a key's place name this Namespace's Environment by:
@@ -73,6 +77,14 @@ impl Namespace {
     pub fn environment_id(&self) -> Uuid {
         Uuid::new_v5(&ENVIRONMENT_IDS, self.as_str().as_bytes())
     }
+}
+
+fn joined(project: &str, environment: &str, legacy: bool) -> Option<Place> {
+    Some(Place::Environment {
+        project: ProjectName::parse(project).ok()?,
+        environment: EnvironmentName::parse(environment).ok()?,
+        legacy,
+    })
 }
 
 #[cfg(test)]
@@ -94,7 +106,8 @@ mod tests {
             joined.place(),
             Place::Environment {
                 project,
-                environment
+                environment,
+                legacy: false
             }
         );
     }
@@ -134,7 +147,13 @@ mod tests {
                 namespace: preview.namespace().clone()
             }
         );
-        for bare in ["shop-production", "ab--prod", "a--b--c", "pv-shop"] {
+        for bare in [
+            "shop-staging",
+            "ab--prod",
+            "ab-production",
+            "a--b--c",
+            "pv-shop",
+        ] {
             let Ok(bare) = Namespace::parse(bare) else {
                 continue;
             };
@@ -149,6 +168,26 @@ mod tests {
     }
 
     #[test]
+    fn a_namespace_reads_as_its_project_and_environment() {
+        for (namespace_name, project, environment, legacy) in [
+            ("shop--staging", "shop", "staging", false),
+            ("shop--production", "shop", "production", false),
+            ("shop-production", "shop", "production", true),
+            ("my-app-production", "my-app", "production", true),
+        ] {
+            assert_eq!(
+                namespace(namespace_name).place(),
+                Place::Environment {
+                    project: ProjectName::parse(project).unwrap(),
+                    environment: EnvironmentName::parse(environment).unwrap(),
+                    legacy
+                },
+                "{namespace_name}"
+            );
+        }
+    }
+
+    #[test]
     fn an_environment_id_never_changes_because_sealed_values_name_it() {
         assert_eq!(
             namespace("shop--production").environment_id().to_string(),
@@ -157,6 +196,10 @@ mod tests {
         assert_ne!(
             namespace("shop--production").environment_id(),
             namespace("shop--staging").environment_id()
+        );
+        assert_eq!(
+            namespace("shop-production").environment_id().to_string(),
+            "94a70df1-7bd7-5310-bd5b-68cf7de5dd9f"
         );
     }
 }
