@@ -347,7 +347,7 @@ fn what_a_move_would_lose_refuses_it() {
 }
 
 #[test]
-fn a_name_two_services_share_refuses_the_move_even_by_id() {
+fn a_move_by_id_takes_only_that_services_copy_from_a_shared_name() {
     let mut other = replicated(1);
     other.service_id = ployz_core::ServiceId::parse("b".repeat(32)).unwrap();
     let snapshot = cluster(vec![
@@ -355,21 +355,15 @@ fn a_name_two_services_share_refuses_the_move_even_by_id() {
         copy('b', '1', 2, &other),
     ]);
 
-    let refused = plan(
+    let planned = plan(
         &snapshot,
         &ServiceSelector::from(&replicated(1).service_id),
         &target("s2"),
         None,
     )
-    .unwrap_err();
+    .unwrap();
 
-    assert!(
-        matches!(
-            refused,
-            MoveRefusal::Service(ployz_core::ServiceSelectorError::NameAmbiguity { .. })
-        ),
-        "{refused}"
-    );
+    assert_eq!(planned.copy.service_id(), replicated(1).service_id);
 }
 
 #[test]
