@@ -1,14 +1,25 @@
-//! One receiver, one live stream to C and one surviving publisher B. A has
+//! One receiver, C's live connections to it and one surviving publisher B. A has
 //! stopped after B committed C's denial. The assignment model checks that
 //! prefix, B's republication and the effect of knowing different keys.
 //!
-//! Forget, Register, denial import and directory review share the membership
-//! turn. A notification only prompts a pull. Each read stages an independently
-//! verified denial, subject to a fresh publisher check at commit.
-//! A profile can enrich an assignment but cannot supply one. ApplyPeer models
-//! selection from the current record, excluding kernel and watch latency.
-//! Original grants remain in members.json even after Forget.
-//! Approval and owner authentication are inputs.
+//! LocalMachine::forget (departure.rs), LocalMachine::register (register.rs) and
+//! LocalMachine::receive_facts with LocalMachineRecord::review (directory.rs) share
+//! finish_members (turns.rs). PeerUpdates::notice (waypost.rs) only prompts
+//! Embedded::refresh to run visit::pull (waypost/visit.rs). Each read stages a
+//! denial that Withdrawal::verified and Withdrawal::confirmed_by check
+//! (waypost/directory.rs), and Apply calls the `import` that receive_facts calls
+//! with LocalMachineRecord::contact as the fresh publisher check.
+//! A profile can enrich an assignment but cannot supply one (accepts_machine in
+//! machine/mod.rs, assigned_peers in network/linux/wireguard.rs). ApplyPeer models
+//! NetworkPlane::rebuild_latest selecting from the last record it saw, excluding
+//! kernel and watch latency, and the endpoint writes poll_endpoints and
+//! apply_choice make to peers of the previous plan. Closing the stream stands for
+//! the record watchers that drop C (MeshIo::incoming through
+//! RecordOwner::peer_disconnect, visit::Server::serve, Embedded::follow, mirror
+//! admission), with the same latency excluded.
+//! Original grants remain in members.json even after Forget. ReadGrant's filter stands for
+//! review's and resume_membership's removes_member checks.
+//! Approval (admit_removal, removal::verify) and owner authentication are inputs.
 //!
 //! Explore to a fixed point with one pending read, grant and peer plan each,
 //! up to two approved Forgets, one disconnect and one receiver restart.
@@ -17,7 +28,9 @@
 //! remains eligible. No progress is promised during an indefinite partition.
 
 use ployz_core::RemovedMember;
-use ployz_decide::member_removal::{Standing, merge, permits_grant, removes_member, standings};
+use ployz_decide::member_removal::{
+    Import, Standing, import, merge, permits_grant, removes_member, standings,
+};
 use stateright::{Checker, Model, Property};
 
 use crate::assignment::{C, ENTRY};
@@ -258,7 +271,7 @@ impl Model for Removal {
                 };
                 let sender =
                     (authenticated || fault == Some(TrustForgedOwner)) && (current || cached);
-                commit = sender && fault != Some(skip);
+                commit = import(0, 0, sender, snapshot) != Import::Refuse && fault != Some(skip);
                 s.repaired |= snapshot && commit && !last.committed;
                 s.rejected_delayed |= !snapshot && authenticated && !current && !commit;
             }
@@ -433,15 +446,19 @@ fn broken_guards_have_counterexamples() {
 }
 
 mod volume_source {
-    //! LocalMachineStore::volume_source_disconnect watches the Machine record
-    //! and signed history. Read abstracts their combined membership view.
+    //! LocalMachineStore::volume_source_disconnect (record_watch.rs) watches
+    //! machine.json and members.json. Read abstracts load_membership's combined
+    //! view. DropPin is the source turning Disputed or this Server losing its own
+    //! assignment, either of which makes mesh_member_at answer none.
     //! One permanent withdrawal and at most one unrelated edit can share a
     //! wake. Assume a wake after commit.
     //!
-    //! Stop::watch_source polls the watch first. The pull can stall in open_stream
-    //! or in receive_opened with a child. Assume pending wakes are delivered, local
-    //! work runs and the child exits on cancellation. No network progress, timeout
-    //! or restart helps. Successful transfers and retries belong to volume_marks.
+    //! Stop::watch_source (transfer.rs) polls the watch first. The pull can stall in
+    //! open_stream or in receive_opened with a child, from VolumeStorage::pull_stream
+    //! and its full-stream fallback (mirror.rs). Assume pending wakes are delivered,
+    //! local work runs and the child exits on cancellation. No network progress,
+    //! timeout or restart helps. Successful transfers and retries belong to
+    //! volume_fence.
 
     use super::{Checker, Model, Narrated, Property, Record, Variant, harness};
 

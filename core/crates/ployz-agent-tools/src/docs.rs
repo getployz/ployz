@@ -243,8 +243,8 @@ mod tests {
         (
             "upgrade ployz on my server",
             &[
-                "servers/manage-servers.md#upgrade-ployz-on-a-server",
-                "servers/manage-servers.md#upgrade-one-server",
+                "servers/upgrade-servers.md#upgrade-every-server",
+                "servers/upgrade-servers.md#upgrade-one-server",
             ],
         ),
         (

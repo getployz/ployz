@@ -42,7 +42,7 @@ ployz device approve 3dcgu-crdnx-p3w7d-xa5re
 If you don't have that device, choose **Don't have that device? Add it on each server instead** for
 the `sudo ployz key add pk1_…` command to run on each server. When Security knows no trusted device
 of yours, it shows both `sudo ployz key add pk1_…` and `ployz device approve` directly. See
-[Add a passkey](../servers/manage-servers.md#add-a-passkey).
+[Add a passkey](../servers/devices-and-keys.md#add-a-passkey).
 
 When an owner or admin has a passkey your servers already trust, you can also choose **Ask to be
 trusted**. Your organization's owners and admins see your passkey on their Security page under
@@ -71,7 +71,7 @@ code, with which servers trust it, as for passkeys. A trusted device has full ac
 A computer shows here once its `ployz` has told Ployz Cloud its device, which a signed-in `ployz`
 command does. To trust one, run `ployz login` on it and approve it with your passkey on the page
 that opens. Or, from a device your servers already trust, run `ployz device approve` with the
-full code that computer prints. See [Approve a device](../servers/manage-servers.md#approve-a-device).
+full code it prints. See [Approve a device](../servers/devices-and-keys.md#approve-a-device).
 
 Removing a passkey or a device from your servers takes `ployz device rm <code>` from a trusted
 device or a server's own terminal. Ployz Cloud can't remove one.

@@ -145,7 +145,7 @@ The server answered, but this computer's access doesn't cover the command, so no
 CLI prints the server's next step under the reason, when it gives one.
 
 - If the reason says the command needs Full access,
-  [approve this computer as a device](../servers/manage-servers.md#approve-a-device).
+  [approve this computer as a device](../servers/devices-and-keys.md#approve-a-device).
 - If it says only Cloud manages slots, make the change from the dashboard.
 - Otherwise the server is running, so don't forget it. Its logs say why:
   `sudo journalctl -u ployz -n 200`.
@@ -176,8 +176,8 @@ You'll see `This Server is already initialised`, or
 
 If the second message follows an add that just stopped partway, run the same command again in a
 minute. Otherwise the server is in a cluster, or partway through joining or leaving one, as a server you
-[removed](../servers/manage-servers.md#remove-a-server) or
-[forgot](../servers/manage-servers.md#forget-a-server-that-is-gone) is when it kept running. The
+[removed](../servers/remove-a-server.md#remove-a-server) or
+[forgot](../servers/remove-a-server.md#forget-a-server-that-is-gone) is when it kept running. The
 token that add used now belongs to the server's old identity, so add it again with `--reset` and a
 new token. Signed in, either:
 
@@ -188,7 +188,7 @@ The reset removes every container Ployz runs on the server, so its apps go down,
 its mirrors. Don't use it while a mirror there may be the last copy of a volume.
 
 When the server would start your organization's cluster again, as the first server after
-[Forget servers you deleted](../servers/manage-servers.md#forget-servers-you-deleted), SSH says
+[Forget servers you deleted](../servers/remove-a-server.md#forget-servers-you-deleted), SSH says
 `This Server already used its First Key`. Use the line instead: run
 `ployz server add --command --reset`, run its line at a terminal on the server, and type the code
 it asks for.
@@ -216,7 +216,7 @@ To make this server your first instead, once the message says
 
 You'll see `Server web-2 belongs to another Cluster`, and the add stops before changing it.
 
-[Remove it](../servers/manage-servers.md#remove-a-server) from that cluster first, then run
+[Remove it](../servers/remove-a-server.md#remove-a-server) from that cluster first, then run
 `ployz server add --command` for a new token and run its line on the server. If you can't manage
 that cluster, run `ployz server add --command --reset` and its line instead, minding the reset's
 [warning](#the-server-is-already-initialised).
@@ -277,7 +277,7 @@ older than web-1. Otherwise it names the servers that didn't answer: check that 
 each other on UDP 51820.
 
 1. Update `ployz` where the join ran to the release your other servers run. For the new server,
-   [upgrade Ployz on it](../servers/manage-servers.md#upgrade-ployz-on-a-server).
+   [upgrade Ployz on it](../servers/upgrade-servers.md#upgrade-every-server).
 2. Redeploy, so the web proxy starts on it.
 
 If the join says `web-3 won't run` a service, see the next section.
@@ -341,7 +341,7 @@ The containers on the network are the apps and web proxy the server ran before. 
 them, and their volume data stays on the disk.
 
 If you deleted `/var/lib/ployz`, your server list shows the old identity as a second row with the
-same name. [Forget it](../servers/manage-servers.md#forget-a-server-that-is-gone) by the ID
+same name. [Forget it](../servers/remove-a-server.md#forget-a-server-that-is-gone) by the ID
 `ployz --json server ls` shows, then redeploy. Keep nothing of your own in `/var/lib/ployz`:
 `--reset` empties it.
 
@@ -362,7 +362,7 @@ No other server can join until the first one finishes.
 3. Add a server again.
 
 If the reset says `Use Forget Servers`, or your first server did join and you want to start over,
-stop or erase your servers and [forget them](../servers/manage-servers.md#forget-servers-you-deleted)
+stop or erase your servers and [forget them](../servers/remove-a-server.md#forget-servers-you-deleted)
 instead. That voids every token, so make new ones.
 
 ## Two servers show `conflict`
@@ -375,7 +375,7 @@ new server to keep, check both for running services and volume data: losing a ro
 database. If you can't account for both copies, leave the conflict in place.
 
 Once the data is safe and the server you're retiring is stopped,
-[forget it by the ID](../servers/manage-servers.md#forget-a-server-that-is-gone) that
+[forget it by the ID](../servers/remove-a-server.md#forget-a-server-that-is-gone) that
 `ployz --json server ls` shows on an unaffected server. Keep your other servers reachable so the
 one you keep recovers, and check the server list again before you deploy.
 
@@ -395,7 +395,7 @@ minute, so try again then.
    if you host it yourself. Adding your first server fails the same way with
    `Cloud can't reach this Server through the relay or directly`.
 4. If you deleted the servers,
-   [forget them](../servers/manage-servers.md#forget-servers-you-deleted).
+   [forget them](../servers/remove-a-server.md#forget-servers-you-deleted).
 
 The page can show two other states:
 
@@ -414,7 +414,7 @@ You'll see `This Server runs Ployz 0.5.0. Use a CLI from the same release line.`
 Your `ployz` and your servers are on different release lines, such as 0.4 and 0.5, which can't
 talk to each other. With the first message, install the CLI of the version it names. With the
 second, your servers run an older line: `ployz --version` on a server says which, so install that
-release. Then run the command again. See [New release lines](../servers/manage-servers.md#new-release-lines).
+release. Then run the command again. See [New release lines](../servers/upgrade-servers.md#new-release-lines).
 
 ```sh
 curl -fsSL https://ployz.sh | sh -s -- 0.4.6
@@ -434,7 +434,7 @@ Your other servers can't reach it: it's powered off or unreachable, or Ployz sto
 1. Check at your provider that the server is running, then run `sudo systemctl status ployz` on
    it. Start Ployz with `sudo systemctl start ployz.socket ployz`, and it reads online again.
 2. Make sure UDP 51820 is open between your servers.
-3. If the server is gone for good, [forget it](../servers/manage-servers.md#forget-a-server-that-is-gone)
+3. If the server is gone for good, [forget it](../servers/remove-a-server.md#forget-a-server-that-is-gone)
    with **Forget server** on its page, then deploy again. See
    [When a server goes down](../services/scaling.md#when-a-server-goes-down) and, for volumes,
    [When its server goes down](../services/volumes.md#when-its-server-goes-down).

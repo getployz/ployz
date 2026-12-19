@@ -97,13 +97,13 @@ service still gets the real value when it deploys.
   joins, but can't start your services there. See
   [A new server joined, but Global catch-up can't read another server](../troubleshooting/servers.md#a-new-server-joined-but-global-catch-up-cant-read-another-server).
 - A deploy signed from your
-  [approved device](../servers/manage-servers.md#what-needs-an-approved-device) opens any of
+  [approved device](../servers/devices-and-keys.md#what-needs-an-approved-device) opens any of
   your sealed values.
 - A value you seal in the dashboard trusts the dashboard: a compromised Ployz Cloud could
   change the page or the key it seals to, and read the value. The CLI doesn't trust Ployz Cloud
   for the key. It seals only to your cluster's key as
-  [pinned on your computer](../servers/manage-servers.md#pin-your-clusters-key), so run
-  `ployz device pin` once before you seal with the CLI.
+  [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key), so run
+  `ployz device pin` before you seal with the CLI.
 - Your sealed values open only on your servers. Keep your organization's
   [recovery code](../servers/recovery-code.md): if you lose every server, it's the only way to
   open them again.
@@ -227,7 +227,7 @@ variables, the [variables Ployz provides](#variables-ployz-provides), and other 
 exported variables. Tick **Exported** on a variable to add it to the suggestions; you can type a
 reference to any variable either way.
 
-![The New Variable dialog suggesting postgres.DATABASE_URL as you type a reference](../images/variable-reference.png)
+![The New Variable dialog suggesting postgres.PORT as you type a reference](../images/variable-reference.png)
 
 - A reference reads the service of that name in the same environment. In staging,
   `${{ postgres.DATABASE_URL }}` is staging's database.

@@ -87,8 +87,8 @@ An accepted deployment and its redeploys keep their original snapshot while you 
 ## Roll back a service a rule built
 
 A redeploy or rollback starts new containers. For a service that
-[reaches your data](deployments.md#deploy-from-an-approved-device), a server takes it only when an
-[approved device](../servers/manage-servers.md#what-needs-an-approved-device) or your passkey
+[reaches your data](deployments.md#deploy-from-an-approved-device), a server takes it only if an
+[approved device](../servers/devices-and-keys.md#what-needs-an-approved-device) or your passkey
 signed that version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) covers it.
 
 - **A service that runs from an image:** **Redeploy** and **Roll back** run the digest that

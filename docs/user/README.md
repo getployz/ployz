@@ -63,7 +63,10 @@ New to Ployz? Follow these steps from a first deploy to real users.
 ## Servers
 
 - [Add a server](servers/add-a-server.md): requirements, the install command, the ports to open
-- [Manage servers](servers/manage-servers.md): status, upgrades, removing a server
+- [Manage servers](servers/manage-servers.md): status, what runs where, draining, web traffic, regions
+- [Devices and keys](servers/devices-and-keys.md): approve a device, add a passkey, pin your cluster's key, CI and agent keys
+- [Upgrade servers](servers/upgrade-servers.md): by hand or automatically, Stable or Beta, from the CLI
+- [Remove a server](servers/remove-a-server.md): remove or forget a server, and clean up after a deleted environment
 - [Recovery code](servers/recovery-code.md): get the code that opens your sealed values after you lose every server, and recover with it
 
 ## Observe

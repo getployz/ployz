@@ -15,8 +15,7 @@ reason and what to do about it. There's nothing in between.
 ## Set up previews
 
 Previews work for services that [deploy from GitHub](../deploy/github.md) through the Ployz
-GitHub App, and they need a [passkey](../servers/manage-servers.md#add-a-passkey) your servers
-trust.
+GitHub App, and need a [passkey](../servers/devices-and-keys.md#add-a-passkey) your servers trust.
 
 1. Open **Settings** from any environment of the project, and click **Pull requests** under
    **Environments**. Preview settings open beside the page. If the project's services deploy from
@@ -77,9 +76,10 @@ If someone pushed after you opened the page, Deploy is refused with
 
 ### Who can deploy
 
-Any member of your Ployz organization can deploy a pull request that a member opened from a
-branch of the repository itself. Ployz knows a member by the GitHub account they signed in with,
-so [invite a contributor](../account/organizations.md#invite-people) to deploy their pull requests.
+Any member of your organization can deploy a pull request that a member opened from a
+branch of the repository itself. Ployz knows a member by the GitHub account they sign in with,
+so to let a contributor's pull requests deploy,
+[invite them to your organization](../account/organizations.md#invite-people).
 
 A pull request from a fork, or from someone outside your organization, deploys one commit at a
 time. Its page shows the commit, and **Deploy** approves exactly that commit for
@@ -135,8 +135,8 @@ starts with empty databases.
 
 ## From the CLI
 
-Everything above works from `ployz` too. Turning previews on or off signs with this computer's
-device key instead of a passkey, so [approve the device](../servers/manage-servers.md#approve-a-device)
+All of this works from `ployz`. Turning previews on or off signs with this computer's
+device key, not a passkey, so [approve the device](../servers/devices-and-keys.md#approve-a-device)
 first.
 
 ```sh

@@ -16,7 +16,7 @@ Several services can share the same config.
 3. In **Files**, click **Add file**, enter a **File name**, such as `app.conf`, and click **Add**.
 4. Write the file's text and click **Save**.
 
-![A saved app.conf file with Edit and Preview controls](../images/config-editor.png)
+![A saved config file with Edit and Preview controls](../images/config-editor.png)
 
 **Save** stages your file changes. Your running services keep their current files until you deploy.
 **Save** writes every edited file together. Each file's options menu shows its size and permissions;
@@ -32,7 +32,7 @@ Use relative paths without `..`.
 3. Repeat for another service that needs the same files.
 4. Click **Deploy** in the bottom bar.
 
-![The same config mounted on web and worker at /etc/app](../images/config-mounts.png)
+![The same config mounted on web and worker](../images/config-mounts.png)
 
 The service reads `app.conf` at `/etc/app/app.conf`. Each directory holds one config or volume,
 so choose another directory if one is already mounted there. A config can't mount under `/proc`,
