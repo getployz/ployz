@@ -28,8 +28,9 @@ list. Each item links to the page that does it.
 - **Keep agents asking in production.** An agent's deploys, and anything destructive it does, ask
   a person first until someone changes that. In **Settings**, click production and check
   **Approvals** reads **Ask first**. See [Permissions](account/permissions.md#choose-what-asks-first).
-- **Wait for CI.** A push deploys at once, even when your tests fail. See
-  [Wait for CI](deploy/github.md#wait-for-ci).
+- **Protect the branch.** A push to a branch a rule covers deploys at once, even when your tests
+  fail. Require passing checks before a merge with GitHub branch protection. See
+  [Who can merge](deploy/github.md#who-can-merge).
 - **Use your own domain.** Generated addresses are for getting started. See
   [Add a custom domain](services/domains.md#add-a-custom-domain).
 - **Look after your servers.** Ployz doesn't install OS updates or harden your servers. Log in
@@ -49,13 +50,10 @@ list. Each item links to the page that does it.
 - **No automatic failover.** If a server dies, the services that ran only there stop, and a
   database on it is down until the server is back or you fail it over to its mirror. See
   [When a server goes down](services/scaling.md#when-a-server-goes-down).
-- **No automatic rollbacks.** A failed deploy doesn't undo itself. To go back, click **Redeploy**
-  on an earlier deployment; it ships that deployment's commit and settings. See
-  [Redeploy or cancel a deployment](deploy/history-and-rollback.md#redeploy-or-cancel-a-deployment).
-  The rollback lasts until your next push or deploy, so to keep it, revert the commit in Git and
-  change the settings back. To roll back settings only, use **Roll back to #N** in
-  **Deployments** > **Versions**, which stages them, then click **Deploy**; see
-  [Undo or roll back a saved version](deploy/history-and-rollback.md#undo-or-roll-back-a-saved-version).
+- **No automatic rollbacks.** A failed deploy doesn't undo itself. Your servers keep the last 10
+  versions of each service: roll one back from its **Versions**; see
+  [History and rollback](deploy/history-and-rollback.md). A rollback lasts until your next push or
+  deploy changes that service, so to keep it, revert the commit in Git too.
 - **No Docker Compose files.** Add each container as its own service.
 - **No autoscaling.** You choose the number of replicas.
 - **Three roles.** An organization has owners, admins and members, with no finer permissions. See

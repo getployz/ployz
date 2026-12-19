@@ -122,7 +122,7 @@ again, even when the service has no rows or `placement`.
    ployz deploy
    ```
 
-   A replica the deploy restarts, for a new image or `--recreate`, starts wherever a new
+   A replica the deploy restarts, for a new image, starts wherever a new
    replica of that service would go, which may be another server. The deploy names each move,
    as in `web: switched 1/1 (moved copy from s001 to s017)`, and the old replica stops once the
    new ones serve. Replicas with a volume or a host port, replicas that a placement constraint
@@ -131,9 +131,8 @@ again, even when the service has no rows or `placement`.
 
    A deploy spreads each service's replicas over its servers and balances the services it
    starts across them, so no server takes far more than its share. It balances only the
-   services it includes: `ployz deploy web --recreate` balances `web` and what it depends on,
-   so its replicas can land elsewhere than a full deploy would put them, and a later full
-   `--recreate` can place them differently again.
+   services it includes, so `ployz deploy web` can place web's replicas elsewhere than a full
+   deploy would.
 
 To see what runs where, open a server on the **Servers** page. **Running here** lists its
 services.

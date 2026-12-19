@@ -125,10 +125,8 @@ A CI key's token acts as the person who made it, narrowed to one job: it reads w
 read, and stages and deploys changes. When the key names one environment, it deploys only
 there. What it ships on its own is in [Deploy with AI agents](deploy-with-ai-agents.md).
 
-`ployz env shutdown` needs a person, and so does a deploy that
-[prunes](../deploy/deployments.md#when-a-deploy-removes-services) a service running in the environment that it
-doesn't hold. Use `ployz deploy --no-prune` to keep it. Tokens made before CI keys keep their
-preset until they expire or you revoke them.
+A deploy that [removes a service](../deploy/deployments.md#when-a-deploy-removes-services) needs
+a person. Tokens made before CI keys keep their preset until they expire or you revoke them.
 
 Give CI a key for the environment it ships to, with `ployz key add --ci --env ENV`. See
 [Deploy from CI](../cli/overview.md#deploy-from-ci). An agent you connect with

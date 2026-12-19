@@ -89,8 +89,3 @@ domain gets its service's `public.login` unless it sets its own `login`: `true`,
 
 Umami starts with one account, `admin` with password `umami`. Sign in and change the password in
 Settings right away.
-
-## Single-service database shorthand
-
-`ployz service add db --template postgres` installs a single-Service template from the catalog, such
-as `postgres`, `redis`, `mongodb` or `mysql`, as the Service `db`.

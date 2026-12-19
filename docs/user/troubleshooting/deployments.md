@@ -51,7 +51,7 @@ that doesn't exist and for a private image you have no access to.
 - Check the name and tag under **Settings → Source**, and that the tag is published.
 - For a private image, add **Registry credentials**, or replace an expired token. See
   [Use a private image](../deploy/docker-image.md#use-a-private-image).
-- To go back to the version before, run the CLI's `undo: ployz history undo N`.
+- To go back to the version before, [roll back](../deploy/history-and-rollback.md#roll-back-a-service).
 
 **Failed at pull**, with `this Server won't pull the image with its registry login`, and why:
 
@@ -249,37 +249,13 @@ computer that runs them, so set that clock right first.
 
 ## My deploy exited with code 3
 
-`applied, 1 waiting`, `rmme: removed 2/3; web-2 didn't answer, the next full deploy removes its copy once it is back` or `Server machine-2: deployment observations are incomplete`
+`Another run reached some Servers during this deploy; run ployz deploy again to finish there.`
 
-The deploy applied, but part of it didn't happen or couldn't be checked. The lines before the exit
-say what:
-
-- **A service is waiting**, as `db is waiting:` with what it waits on, such as a volume with no
-  writer. See [Follow a deployment](../deploy/follow-a-deployment.md), fix the cause and
-  deploy again.
-- **An old replica was left running.** See
-  [Old and new versions answer at once](#old-and-new-versions-answer-at-once).
-- **A removal couldn't reach a server**, or `couldn't check web-2`. Once that server is back, your
-  next `ployz deploy` of the whole environment removes its replica.
-- **A server couldn't be checked**, as `deployment observations are incomplete` or
-  `this Entry doesn't recognize its membership, so it wasn't asked`. A deploy of a service with a
-  domain then also warns that hostname conflicts were not fully checked. Bring the server back,
-  see [Troubleshooting servers](servers.md), then deploy again.
+Another deploy of the same environment, yours, a teammate's or a push, took its turn on some
+servers while yours ran, so those servers may run a mix. Run `ployz deploy` again: it finishes
+what's left and leaves what already landed.
 
 For every exit code, see [Deploy from CI](../cli/overview.md#deploy-from-ci).
-
-## The CLI stopped following my deploy
-
-`Stopped following Deployment #3; it keeps running in Ployz Cloud.`
-
-Ployz Cloud stopped answering while the CLI followed the deployment, so it exits 1. Ctrl-C on a
-Ployz Cloud deployment also stops only the following, and exits 130. Pick it up again with
-`ployz deployment follow 3`.
-
-`Deployment #3 was superseded by #4 (push bbe4f9e).` or
-`Deployment #3 was replaced by #4 before it finished.` means a newer deployment replaced it.
-See it with `ployz deployment show 4`. For the rest, see
-[Follow and inspect deployments](../cli/overview.md#follow-and-inspect-deployments).
 
 ## Old and new versions answer at once
 
@@ -310,29 +286,15 @@ Restart each service that runs on web-2: open the service, click **⋮**, then *
 `ployz service restart web`. A **Redeploy** with nothing changed doesn't help. If some requests
 still reach old replicas a minute later, restart again.
 
-## My deployment stays Queued
-
-- Another deployment of the environment is running. Yours runs after it; cancel that one from
-  **Deployments** if it's stuck.
-- It's building on GitHub Actions, and the run hasn't started or finished. The service's build
-  card on the deployment's page shows where it is.
-- The bottom bar shows **Add server**: see
-  [The bottom bar shows Add server instead of Deploy](servers.md#the-bottom-bar-shows-add-server-instead-of-deploy).
-- Nothing else is running: click **Deploy now** on the deployment's page.
-
 ## My push didn't deploy
 
-- **Auto-deploy** is off under **Settings → Source**, or the push went to another Git branch.
-  **Deploy** still builds the branch's newest commit.
-- `Automatic deploys from this branch were revoked, so this push deploys nothing. Your next deploy signs a new rule.`
-- **Watch paths** are set and the push changed none of those files.
-- **Wait for CI** is on: the deployment reads **Waiting for CI** until the checks pass, or **CI
-  failed**. If no checks ran, it waits for your next push. See
-  [Wait for CI](../deploy/github.md#wait-for-ci).
-- The repository is public and connected without the Ployz GitHub App. See
-  [Deploy a public repository without the app](../deploy/github.md#deploy-a-public-repository-without-the-app).
-- `This Organization has no servers yet, so nothing deployed. Add one, then deploy again.`
-  [Add a server](../servers/add-a-server.md).
+- No automatic deploy rule covers the branch, or the push went to another branch. Deploy a
+  service from the branch once to sign its rule. See
+  [Deploy on push](../deploy/github.md#deploy-on-push).
+- The repository has Ployz's workflow and its run failed: the run on GitHub says why. See
+  [Build on GitHub Actions](../builds/where-builds-run.md#build-on-github-actions).
+- The Ployz GitHub App isn't installed on the repository, so your servers can't build it. Install
+  it, or add the workflow to build on GitHub Actions.
 
 ## Deploy says a service has nothing to run
 
@@ -340,14 +302,6 @@ still reach old replicas a minute later, restart again.
 
 The service has no source, and its card shows **No source**. Open its **Settings → Source** and
 click **GitHub repository** or **Container image**, or delete the service.
-
-## Deploy asks me to confirm it deletes data
-
-**Deletes data**, **Data loss** or **Next deploy deletes data**
-
-This deploy would delete a volume's data. If you meant it, type your `project/environment` and
-click **Deploy**. If not, cancel and discard the change in **Details**. See
-[Confirm a deploy that deletes data](../deploy/deployments.md#confirm-a-deploy-that-deletes-data).
 
 ## A deploy says deleting a volume's data failed
 

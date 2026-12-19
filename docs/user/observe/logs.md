@@ -45,31 +45,17 @@ reaches you. A container Docker still has reads in full, including a replica tha
 `--tail 50` prints the newest 50 lines of everything it reads, not 50 per replica. Servers that
 don't answer are named, and partial results exit with code 3.
 
-A removed service has no container left on your servers. When your CLI is signed in to Ployz
-Cloud, `ployz logs` reads its lines from Cloud's log history instead, newest 30 days at most,
-and prints them oldest first. Without Cloud, it says the service's logs are not kept and exits
-with code 1. Connect the servers to Cloud to keep them; see
+A removed service has no container left on your servers, so `ployz logs` has nothing to read for
+it. Its lines stay in Ployz Cloud's history, on the **Logs** page; see
 [Logs sent to Ployz Cloud](#logs-sent-to-ployz-cloud).
-
-`ployz logs --history` reads Cloud's log history instead of your servers, for a service that's
-running or removed, or the whole environment when you name none. Add `--grep TEXT` to keep only
-lines holding TEXT, ignoring case; Cloud searches every line it kept, up to 30 days, so the
-match doesn't depend on what Docker still has on disk. `--machine`, `--since`, `--until`,
-`--tail` and `--json` work as they do for live logs, and lines print oldest first. It needs
-your CLI signed in to Ployz Cloud, and it refuses `--follow`, `--deployment` and a container.
-`--machine` takes a server's name, which Cloud looks up on your servers, or its ID, which works
-even while every server is down.
-`ployz logs web --history --grep timeout --since 2d` finds every timeout in two days. When
-nothing matches, it says so on stderr and exits with code 0.
 
 Read from your servers, `ployz logs` prints each line on the stream your app wrote it to, as
 `docker logs` does: what it wrote to stdout goes to stdout, and what it wrote to stderr goes to
 stderr. Many images, nginx among them, log to stderr, so add `2>&1` to pipe or save every line, as
 in `ployz logs web 2>&1 | grep error`. With `--json`, every line goes to stdout, and its `stream`
-says which one your app wrote it to. Logs Ployz Cloud reads for a token without server access,
-and `--build` output, print every line on stdout, and their `--json` has no `stream`.
+says which one your app wrote it to.
 
-A name the environment doesn't have now, and that Cloud's history has no line for, fails with
+A name the environment doesn't have now fails with
 `No Service named nosvc in Environment production` and lists the services you can name. It exits
 with code 1, or with code 3 when lines for another name you gave already printed. When a
 server doesn't answer, Ployz says so instead, since the missing lines may be on that server.
@@ -87,21 +73,14 @@ It ends once none still answers, and exits with code 3. It doesn't pick the serv
 it comes back; run the command again.
 
 `--level error,warn` prints only lines at those levels, as the Logs page's level buttons do, read
-from each line the same way (see [Good to know](#good-to-know)). It works live, with `--history`
-and with `--follow`. Applied after Docker's `--tail`, it can print fewer lines than you asked for.
+from each line the same way (see [Good to know](#good-to-know)). It works live and with
+`--follow`. Applied after Docker's `--tail`, it can print fewer lines than you asked for.
 
 ## Ask an agent
 
-The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read logs through the `logs` tool:
-
-- A service's newest lines from each server, or every service's when it names none, narrowed with
-  `server`, `deployment`, `since_minutes` and `levels`.
-- With `history`, the lines Ployz Cloud kept, up to 30 days, removed services included, searched
-  with `grep` and windowed with `since_minutes` and `until_minutes`.
-- With `build` and a `deployment`, that deployment's build output.
-- With `process`, a server's own `ployz` or `docker` log.
-
-Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
+The [Ployz agent](../account/agent-sidebar.md) and [Remote MCP](../account/connect-an-agent.md)
+read a service's newest lines from each server through the `logs` tool, every variable value
+scrubbed. Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
 
 ## Logs sent to Ployz Cloud
 

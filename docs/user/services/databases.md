@@ -22,17 +22,6 @@ it's an ordinary service you can change like any other.
 
 ![Create → Database, searched for PostgreSQL](../images/database-preset-menu.png)
 
-From the CLI, add the same database with `--template`:
-
-```bash
-ployz service add postgres --template postgres
-```
-
-It takes `postgres`, `mysql`, `redis` or `mongodb`, and an agent's `service_add` takes the same
-`template`. From the CLI, `ployz` generates the password on your computer and seals it to your
-pinned server key before submitting the batch, so Ployz Cloud never sees it. An agent's `service_add`
-has Ployz Cloud generate and seal it to your servers straight away. Both wait for a server.
-
 You get a service named after the database. Its connection variables are exported for your
 other services to reference. They use Railway's names, like `PGHOST` and `PGPASSWORD`, so an
 app moving from Railway can keep reading them.

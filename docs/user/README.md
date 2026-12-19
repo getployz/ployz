@@ -26,9 +26,9 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 - [Deploy from GitHub](deploy/github.md): connect GitHub, deploy on push, wait for CI, monorepos
 - [Deploy a Docker image](deploy/docker-image.md): public and private registries
-- [Deploy your changes](deploy/deployments.md): staged changes, Deploy, approving what runs, confirming data loss
+- [Deploy your changes](deploy/deployments.md): staged changes, Deploy, approving what runs, deploying from the CLI
 - [Follow a deployment](deploy/follow-a-deployment.md): its page, its status, old replicas left running
-- [History and rollback](deploy/history-and-rollback.md): saved versions, undo, roll back, redeploy or cancel
+- [History and rollback](deploy/history-and-rollback.md): the versions your servers keep, and rolling back to one
 - [Deploy without downtime](deploy/zero-downtime.md): health checks, update order, servers cut off mid-deploy
 
 ## Services

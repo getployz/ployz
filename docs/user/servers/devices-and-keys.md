@@ -107,7 +107,7 @@ admin removes them; see [Invite people](../account/organizations.md#invite-peopl
 ## Add a passkey
 
 A passkey approves from your browser: a deploy, an
-[automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push), Private Access,
+[automatic deploy rule](../deploy/github.md#deploy-on-push), Private Access,
 a new server's [join](add-a-server.md#approve-a-join), a server's
 [removal](remove-a-server.md), and the [trash](../services/volumes.md#get-deleted-data-back). It
 can't open a connection, run `exec` or approve a device.
@@ -175,7 +175,7 @@ A key deploys only to the environments you name, and `--service` and `--volume` 
 what it can ship; see [`ployz key add`](../reference/cli/key.md#ployz-key-add). The command shows
 what the key can reach and which servers will trust it, then asks. Every server must answer. It
 prints `PLOYZ_KEY=...` once: store it as a secret in your CI, as in
-[Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key).
+[Deploy from CI with a key](../cli/overview.md#deploy-from-ci).
 
 A CI key made before keys had to name their environments deploys nowhere and can't be rotated.
 Make a new one, put its `PLOYZ_KEY` in your CI, then remove the old one.
@@ -213,10 +213,10 @@ the key's Ployz Cloud token: revoke it under **Organization → Tokens**.
 Each server checks these itself, whoever asks:
 
 - **Deploys.** A server runs a service only from a spec an approved device or your passkey signed,
-  or under an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push). See
-  [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
+  or under an [automatic deploy rule](../deploy/github.md#deploy-on-push). See
+  [Deploy from an approved device](../deploy/deployments.md#deploy-from-the-cli).
 - **Builds.** A server runs a build only when an approved device started it or a rule covers it.
-  See [Which builds need an approved device or a rule](../builds/where-builds-run.md#which-builds-need-an-approved-device-or-a-rule).
+  See [Where builds run](../builds/where-builds-run.md).
 - **Joins.** See [Approve a join](add-a-server.md#approve-a-join).
 - **`exec`, `service port-forward`, and approving or removing devices.** These need a direct
   connection from an approved device, or SSH to the server. Whoever can SSH into one server as root

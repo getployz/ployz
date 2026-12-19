@@ -72,9 +72,7 @@ See
 
 The build ran out of memory.
 
-- Build on a bigger server, set as the service's
-  [Preferred Builder](../builds/where-builds-run.md#prefer-a-builder-for-one-service), or on
-  [GitHub Actions](../builds/where-builds-run.md#build-on-github-actions).
+- Build on [GitHub Actions](../builds/where-builds-run.md#build-on-github-actions).
 - Lower the server's **Builds at once**, so fewer builds share its memory.
 - If the server caps build memory, raise `memory_bytes`. See
   [Build resources and cache](../builds/build-resources-and-cache.md#cap-cpu-memory-and-cache).
@@ -116,15 +114,13 @@ server was turned down, such as `Server m1 (…): builds are turned off`.
     servers don't say why.
 - If your servers mix x86 and ARM, see
   [When your servers mix x86 and ARM](../builds/railpack-and-dockerfiles.md#when-your-servers-mix-x86-and-arm).
-- Or pick a [build order](../builds/where-builds-run.md#choose-the-build-order) that ends with
-  GitHub.
+- Or build on [GitHub Actions](../builds/where-builds-run.md#build-on-github-actions).
 
 ## The build log says "GitHub skipped"
 
 You'll see `GitHub skipped: …`, and the next builder in your build order takes the build. If
 GitHub was last, the deployment fails with `…No other Builder in your Build Order can take it`.
-Pick a [build order](../builds/where-builds-run.md#choose-the-build-order) that includes your
-servers, or fix the reason after the colon:
+Remove the workflow to build on your servers, or fix the reason after the colon:
 
 - `GitHub builds need the Ployz GitHub App on acme/web`:
   [connect GitHub](../deploy/github.md#add-a-service-from-a-repository) and give the app the repository.

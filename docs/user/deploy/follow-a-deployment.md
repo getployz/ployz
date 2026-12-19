@@ -33,17 +33,13 @@ header. Below are cards for each build, service, volume and config it touched, l
 the order they deploy. A build's card shows the build output, and a service's card what its new
 containers printed. A failed deployment opens on the card that failed.
 
-To cancel a running deployment, or ship one again, see
-[Redeploy or cancel a deployment](history-and-rollback.md#redeploy-or-cancel-a-deployment). To
-follow deployments from the CLI, see
-[Follow and inspect deployments](../cli/overview.md#follow-and-inspect-deployments).
+To go back to an earlier version, see [History and rollback](history-and-rollback.md). To follow a
+deploy from the CLI, see [Follow a deploy](../cli/overview.md#follow-a-deploy).
 
 ## What each status means
 
 | Status | What it means |
 | --- | --- |
-| **Waiting for CI** | Held until the push's checks pass. See [Wait for CI](github.md#wait-for-ci). |
-| **CI failed** | A check failed, so the commit doesn't deploy. |
 | **Queued** | Waiting for another deployment, or for GitHub Actions to build it. |
 | **Preparing** | Started: Ployz builds and plans it. |
 | **Deploying** | Rolling out. |

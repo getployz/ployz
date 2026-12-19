@@ -4,6 +4,13 @@ Ployz Cloud is the dashboard at ployz.dev. This guide runs your own copy with Do
 [`compose.yml`](compose.yml) and [`.env.example`](.env.example). Your apps run on your servers
 either way: self-hosting moves only the dashboard.
 
+Your servers hold what they run, the versions they ran and your automatic deploy rules. Ployz
+Cloud keeps sign-ins, organizations and members, each environment's staged changes, and
+connections to GitHub and your servers in Postgres, and, with the `observe` profile, log and
+metric history in ClickHouse. Its worker deploys only what a person signed: a deploy handed off
+from the dashboard, a push your servers build under a rule, and new images of a tag a rule
+follows.
+
 ```mermaid
 flowchart LR
   people["Browsers, the ployz CLI, GitHub webhooks, your servers"] -- https --> proxy["Your TLS proxy or tunnel"]
@@ -67,16 +74,14 @@ GitHub organization:
 | Request user authorization (OAuth) during installation | Checked |
 | Webhook URL | `https://cloud.example.com/api/github/webhook`, with **Active** checked |
 | Webhook secret | The output of `openssl rand -hex 32` |
-| Repository permissions | Contents: Read-only. Metadata: Read-only. Actions: Read and write. Checks: Read and write. Pull requests: Read and write. |
+| Repository permissions | Contents: Read-only. Metadata: Read-only. |
 | Organization permissions | Members: Read-only |
-| Subscribe to events | Push, Check suite, Workflow run, Pull request |
+| Subscribe to events | Push |
 
-Actions and Workflow run let services
-[build on GitHub Actions](../../docs/user/builds/where-builds-run.md#build-on-github-actions).
-Checks, Pull requests and the Pull request event run
-[preview environments](../../docs/user/environments/preview-environments.md). With Pull requests:
-Read-only, the preview link goes in a check instead of a comment on the pull request. Members lets
-Ployz Cloud check that the person connecting a GitHub organization owns it.
+Push lets your servers [build each push](../../docs/user/builds/where-builds-run.md#build-on-your-servers)
+under an automatic deploy rule. Builds on GitHub Actions run in your repository and deploy
+straight to your servers, so they need nothing from this app. Members lets Ployz Cloud check that
+the person connecting a GitHub organization owns it.
 
 Then generate a private key and a client secret on the app's page, and note its **App ID**, its
 **Client ID**, and its slug, the name in its URL `github.com/apps/<slug>`.
@@ -279,7 +284,7 @@ fi
 
 `docker compose up -d` runs `migrate` first, which applies the release's database changes; if it
 fails, `docker compose logs migrate` says why. It can take up to 30 minutes, since `worker` finishes
-the work it's running before it stops.
+the deploys it's running before it stops.
 
 To roll back, download the older release's `compose.yml` by hand. An image older than the database
 refuses to start and names its version. Set `PLOYZ_ALLOW_OLDER_IMAGE=1` in `.env` to start it
@@ -288,9 +293,9 @@ once you run a newer image again.
 
 ## Good to know
 
-- **Back up one volume.** Everything Ployz Cloud stores, organizations, projects and settings
+- **Back up one volume.** Everything Ployz Cloud stores, organizations and staged changes
   included, is in `ployz-cloud-self-host_postgres-data`, which needs the same
-  `APP_ENCRYPTION_SECRET`.
+  `APP_ENCRYPTION_SECRET`. Your services' settings live on your servers, not here.
 - **Keep Ployz Cloud upgraded.** When your servers run a newer release than your Ployz Cloud,
   **Add server** refuses. Upgrade Ployz Cloud, or add the server with `ployz server add` from an
   up-to-date CLI.
@@ -310,6 +315,6 @@ once you run a newer image again.
   unless you set `OTEL_EXPORTER_OTLP_ENDPOINT`.
 - **Restarting Postgres.** While it's down, pages say **This page couldn't load**, and they come
   back by themselves within seconds of Postgres starting.
-- **Warnings in the logs.** `web` and `worker` print Config Store and deploy warnings as one JSON
-  line each, with values shown as `[redacted]`. `PLOYZ_SDK_LOG` replaces the default filter,
-  `ployz_store=warn,ployz=warn,ployz_core=warn,ployz_sdk=warn`, in `tracing` syntax.
+- **Warnings in the logs.** `web` and `worker` print deploy warnings as one JSON line each, with
+  values shown as `[redacted]`. `PLOYZ_SDK_LOG` replaces the default filter,
+  `ployz=warn,ployz_core=warn,ployz_sdk=warn`, in `tracing` syntax.

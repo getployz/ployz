@@ -249,11 +249,11 @@ and running `off` again finishes the removal.
 - **In the private 0.5 preview, every service needs a signature from its first deploy.**
   Private DNS lists only replicas from an approved deployment. Use a
   [passkey](../deploy/deployments.md#deploy-your-changes), an
-  [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or an
-  [approved deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push).
+  [approved device](../deploy/deployments.md#deploy-from-the-cli) or an
+  [approved deploy rule](../deploy/github.md#deploy-on-push).
   Connecting over SSH or running the CLI on the server doesn't sign a deployment.
 - **On 0.4, a name that ran signed stays signed.** Once a service runs from a deploy an
-  [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or your
+  [approved device](../deploy/deployments.md#deploy-from-the-cli) or your
   [passkey](../deploy/deployments.md#deploy-your-changes) signed, or from an
   automatic deploy rule, its name answers only with replicas deployed that way, even after
   you delete the service. A container started any other way under that name gets no answers,

@@ -79,7 +79,7 @@ ployz set web.image=nginx:1.27 web.buildMethod=dockerfile   # refused: an image 
 
 Right-click the service on the canvas, or open its **Settings**, and click **Delete service**.
 Then deploy. Until you do, it keeps running, and discarding the change brings it back. A
-service still marked **New** was never saved, so it's deleted at once, after asking.
+service still marked **New** was never deployed, so it's deleted at once, after asking.
 
 Variables and config files that reference a deleted service don't stop you. Each shows
 **Broken reference** in red, like **redis was removed**, and so do **Details**, `ployz diff` and
@@ -87,9 +87,7 @@ Variables and config files that reference a deleted service don't stop you. Each
 a broken variable out, with any variable that references it, and warn, as for a
 [Not set](../deploy/deployments.md#what-a-deploy-ships) secret.
 
-Deleting a database's service also deletes its volume and data, unless another service mounts
-it. The deploy asks first: see
-[Confirm a deploy that deletes data](../deploy/deployments.md#confirm-a-deploy-that-deletes-data).
+Deleting a service keeps its volumes and their data.
 Anonymous volumes the service's image created, which no volume in Ployz names, are deleted only
 when a new container takes the old one's place on the same server and stays: the server deletes the
 old container's anonymous volumes once the new container runs and is routed in its place. That

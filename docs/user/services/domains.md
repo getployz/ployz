@@ -244,7 +244,7 @@ down between the two deploys.
 ## Good to know
 
 - **A signed service keeps its domains.** While a service deployed from a
-  [signed deploy](../deploy/deployments.md#deploy-from-an-approved-device) or an automatic
+  [signed deploy](../deploy/deployments.md#deploy-from-the-cli) or an automatic
   deploy rule serves a domain, no container started any other way gets
   its traffic, even one that claims the domain first. A signed deploy can claim a domain that
   only such containers serve. Once no signed service serves it, the domain is free again.
