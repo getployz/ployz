@@ -820,12 +820,8 @@ impl Lifecycle {
             Err(error) => return Err(error),
         };
         let labels = inspected.labels().ok_or(Error::NotManaged)?;
-        // The name too, not the ID alone: a removal weighs this claim under the Service
-        // claim, which is keyed by name, so a renamed copy would sit under another one.
         let same_service = labels::service_pair(labels).is_some_and(|(id, identity)| {
-            id == creating.spec.service_id
-                && identity.namespace == *creating.namespace
-                && identity.name == creating.spec.name
+            id == creating.spec.service_id && identity.namespace == *creating.namespace
         });
         if !same_service || ServiceLabels::parse(labels)?.kind != creating.kind {
             return Err(Error::ReplacedOther(replaced));
@@ -1362,8 +1358,9 @@ impl Lifecycle {
     /// Container it relies on, this Machine recorded when it made that Container that it
     /// takes `retiree`'s place (see [`Self::checked_replaces`]), and that Container runs, In or
     /// Held, and no stop is taking it out of routing. That Container is a copy of the same
-    /// Service, whose claim the caller holds exclusive and every rotation write, removal
-    /// and stopping mark of it takes, so none lands between this read and the removal. A
+    /// Service, whose claim, under its own name after a rename, the caller holds exclusive
+    /// and every rotation write, removal and stopping mark of it takes, so none lands
+    /// between this read and the removal. A
     /// system Container's, whose spec is the daemon's own, go when the daemon asks.
     async fn replaced(
         &self,

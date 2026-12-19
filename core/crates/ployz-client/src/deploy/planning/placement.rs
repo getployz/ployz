@@ -61,7 +61,7 @@ impl<'unasked> PlacementReservations<'unasked> {
             .map(|spec| {
                 let observed = observed
                     .iter()
-                    .find(|service| service.identity.name == spec.name);
+                    .find(|service| service.holds_name(&spec.name));
                 reserve_replicated_service_demand(
                     &mut budget,
                     spec,

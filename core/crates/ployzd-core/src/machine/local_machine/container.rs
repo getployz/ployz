@@ -1982,7 +1982,9 @@ impl LocalMachine {
                         Err(error) => return Err(error),
                     }
                     crate::progress::phase(ServerPhase::Removing);
-                    let turn = local.service_turn(&service).await?;
+                    let turn = local
+                        .removal_turn(&service, anonymous_volumes.replaced_by().as_ref())
+                        .await?;
                     let containers = local.docker()?;
                     removed(
                         remove_out_of_rotation(
@@ -2007,7 +2009,11 @@ impl LocalMachine {
                 self.finish_installed(move |local| async move {
                     local.await_log_read(&id, logs_to_read).await;
                     let turn = match &service {
-                        Some(service) => local.service_turn(service).await?,
+                        Some(service) => {
+                            local
+                                .removal_turn(service, anonymous_volumes.replaced_by().as_ref())
+                                .await?
+                        }
                         // Docker no longer has it, so only its records go.
                         None => local.free_turn().await?,
                     };

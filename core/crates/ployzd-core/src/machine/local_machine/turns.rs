@@ -52,7 +52,7 @@ impl std::ops::Deref for Admission {
 /// This Machine inside work that holds the installation guard and no claim, which only
 /// [`LocalMachine::finish_installed`] makes. The work takes the claims it needs for each
 /// effect itself, so a drain inside it holds none, and takes each through
-/// [`Installed::exclusive_turn`] or [`Installed::service_turn`]. It reads no scope until
+/// [`Installed::exclusive_turn`] or [`Installed::removal_turn`]. It reads no scope until
 /// then.
 pub(crate) struct Installed(LocalMachine);
 
@@ -75,7 +75,7 @@ pub(crate) struct ExclusiveTurn {
 
 /// One Service's claim and the gate shared, held for one effect on a copy of that
 /// Service (or the gate alone, for a Container Docker no longer has), and this Machine serving the call at the access its caller holds under them.
-/// Only [`Installed::service_turn`], [`Admission::service_turn`] and
+/// Only [`Installed::removal_turn`], [`Admission::service_turn`] and
 /// [`LocalMachine::finish_service`] make one.
 pub(crate) struct ServiceTurn {
     local: Checked,
@@ -120,16 +120,34 @@ impl Installed {
         })
     }
 
-    /// `service`'s claim and the gate shared, with the caller's access checked under them.
+    /// `service`'s claim, for removing one of its copies, and the claim of the copy that
+    /// replaced it when that copy runs under another name since a rename: the removal reads
+    /// whether the replacement still runs and routes, which its own rotation writes and
+    /// stops change under its own name's claim.
     ///
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn service_turn(
+    pub(crate) async fn removal_turn(
         &self,
         service: &QualifiedService,
+        replacement: Option<&ployz_core::ContainerId>,
     ) -> Result<ServiceTurn, Error> {
-        self.0.service_turn(service).await
+        let renamed = match replacement {
+            Some(id) => self.0.service_of(id).await.ok(),
+            None => None,
+        };
+        match renamed {
+            Some(replacement) => {
+                self.0
+                    .commit_turn(&Work::Retire {
+                        copy: service.clone(),
+                        replacement,
+                    })
+                    .await
+            }
+            None => self.0.service_turn(service).await,
+        }
     }
 
     /// The gate shared alone, for an effect on records of a Container Docker no longer

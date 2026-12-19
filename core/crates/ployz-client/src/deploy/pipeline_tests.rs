@@ -1218,40 +1218,75 @@ mod picks {
             .collect()
     }
 
-    #[test]
-    fn a_deploy_of_a_name_two_services_hold_is_refused_naming_both() {
+    /// A copy of `web` on Server 1 under Service ID `id`, created at `at`, named `name`.
+    fn named(n: u64, id: char, at: i64, name: &str) -> ContainerObservation {
         let home = MachineObservation::new(machine('1', "server-1"), MembershipObservation::Up);
-        let web = service("web", 1, false);
-        let older = copy(1, &home, "app", &web);
-        let mut newer = copy(2, &home, "app", &web);
-        newer
-            .try_update(|parts| {
-                parts.created_at_unix_nanos = 1;
-                parts.resolved_spec.service_id = service_id('c');
-            })
-            .unwrap();
+        let mut copy = copy(n, &home, "app", &service("web", 1, false));
+        copy.try_update(|parts| {
+            parts.created_at_unix_nanos = at;
+            parts.resolved_spec.service_id = service_id(id);
+            parts.resolved_spec.name = ServiceName::parse(name).unwrap();
+        })
+        .unwrap();
+        copy
+    }
+
+    fn deploy_web(
+        containers: Vec<ContainerObservation>,
+    ) -> Result<DeployPlan, crate::deploy::PlanError> {
         let snapshot = DeploySnapshot {
-            machines: vec![home],
-            containers: vec![older, newer],
+            machines: vec![MachineObservation::new(
+                machine('1', "server-1"),
+                MembershipObservation::Up,
+            )],
+            containers,
             ..DeploySnapshot::default()
         };
-        let mut changed = web;
-        changed.container.image = "web:2".into();
+        let mut web = service("web", 1, false);
+        web.container.image = "web:2".into();
         let intent = DeployIntent::apply_all(
             Namespace::parse("app").unwrap(),
-            &[changed],
+            &[web],
             PlanOptions::default(),
         );
+        plan_deploy(&intent, &snapshot)
+    }
 
-        let refused = plan_deploy(&intent, &snapshot).unwrap_err();
+    #[test]
+    fn a_deploy_of_a_name_two_services_hold_is_refused_naming_both() {
+        // Two Services named web, and one mid-rename whose older copy still holds web.
+        for containers in [
+            vec![named(1, 'b', 0, "web"), named(2, 'c', 1, "web")],
+            vec![
+                named(1, 'b', 0, "web"),
+                named(2, 'b', 1, "api"),
+                named(3, 'c', 0, "web"),
+            ],
+        ] {
+            let refused = deploy_web(containers).unwrap_err();
+            assert!(
+                matches!(
+                    &refused,
+                    crate::deploy::PlanError::NameHeldTwice { first, second, .. }
+                        if [*first, *second] == [service_id('b'), service_id('c')]
+                ),
+                "{refused:?}"
+            );
+        }
+    }
 
+    #[test]
+    fn a_name_an_older_copy_holds_deploys_that_service() {
+        let plan = deploy_web(vec![named(1, 'b', 0, "web"), named(2, 'b', 1, "api")]).unwrap();
+        let ids = plan
+            .operations()
+            .iter()
+            .filter_map(|operation| operation.spec().map(|spec| spec.service_id))
+            .collect::<Vec<_>>();
         assert!(
-            matches!(
-                &refused,
-                crate::deploy::PlanError::NameHeldTwice { first, second, .. }
-                    if [*first, *second] == [service_id('b'), service_id('c')]
-            ),
-            "{refused:?}"
+            !ids.is_empty() && ids.iter().all(|id| *id == service_id('b')),
+            "{:?}",
+            plan.operations()
         );
     }
 

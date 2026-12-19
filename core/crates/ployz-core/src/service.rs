@@ -41,6 +41,14 @@ impl ServiceObservation {
         self.identity.name.as_str() == selector
     }
 
+    /// True when any copy of this Service carries `name`, the newest or an older one left
+    /// under the name a rename replaced.
+    #[must_use]
+    pub fn holds_name(&self, name: &crate::ServiceName) -> bool {
+        self.members()
+            .any(|container| container.as_observation().service_name() == name)
+    }
+
     /// Every role-proven member of this Service.
     pub fn members(&self) -> impl Iterator<Item = ContainerRef<'_>> {
         self.containers
@@ -240,18 +248,29 @@ pub enum ServiceSelectorError {
     NotFound { selector: ServiceSelector },
     #[error(
         "Service Name \"{selector}\" matches multiple Services: {}",
-        slash_list(.matches)
+        slash_list(.matches, .service_ids)
     )]
     NameAmbiguity {
         selector: ServiceSelector,
         matches: Vec<QualifiedService>,
+        /// Each match's Service ID, in the order of `matches`.
+        #[serde(default)]
+        service_ids: Vec<ServiceId>,
     },
 }
 
-fn slash_list(matches: &[QualifiedService]) -> String {
+/// The matches by name, each with its Service ID when another match shares its name.
+fn slash_list(matches: &[QualifiedService], service_ids: &[ServiceId]) -> String {
     matches
         .iter()
-        .map(ToString::to_string)
+        .enumerate()
+        .map(|(index, identity)| {
+            let shared = matches.iter().filter(|other| *other == identity).count() > 1;
+            match service_ids.get(index) {
+                Some(id) if shared => format!("{identity} ({id})"),
+                _ => identity.to_string(),
+            }
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -282,7 +301,9 @@ pub fn select_service<'a>(
             None => service.has_name(selector.as_str()),
         })
         .collect::<Vec<_>>();
-    matches.sort_by(|left, right| left.identity.cmp(&right.identity));
+    matches.sort_by(|left, right| {
+        (&left.identity, left.service_id).cmp(&(&right.identity, right.service_id))
+    });
     match matches.as_slice() {
         [] => Err(ServiceSelectorError::NotFound {
             selector: selector.clone(),
@@ -291,9 +312,10 @@ pub fn select_service<'a>(
         _ => Err(ServiceSelectorError::NameAmbiguity {
             selector: selector.clone(),
             matches: matches
-                .into_iter()
+                .iter()
                 .map(|service| service.identity.clone())
                 .collect(),
+            service_ids: matches.iter().map(|service| service.service_id).collect(),
         }),
     }
 }
@@ -528,11 +550,13 @@ mod tests {
             .expect_err("short name web is ambiguous");
         assert_eq!(
             error.to_string(),
-            "Service Name \"web\" matches multiple Services: shop-prod/web, shop-staging/web, shop-staging/web"
+            format!(
+                "Service Name \"web\" matches multiple Services: shop-prod/web, shop-staging/web ({staging_id}), shop-staging/web ({leftover_id})"
+            )
         );
         assert!(matches!(
             error,
-            super::ServiceSelectorError::NameAmbiguity { selector, matches }
+            super::ServiceSelectorError::NameAmbiguity { selector, matches, .. }
                 if selector.as_str() == "web"
                     && matches
                         == [

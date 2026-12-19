@@ -3360,6 +3360,17 @@ mod anonymous_volumes {
     }
 
     #[tokio::test]
+    async fn a_renamed_copy_replaces_its_old_name_and_takes_them() {
+        let machine = Machine::new().await;
+        // One Service ID across a rename: the new name's copy replaces the old name's.
+        let old = machine.run(("api", Copy), "old", None).await;
+        let renamed = machine.run(("api-renamed", Copy), "new", Some(old)).await;
+
+        assert!(machine.remove(old, Some(renamed)).await);
+        machine.finish();
+    }
+
+    #[tokio::test]
     async fn a_replacement_naming_a_copy_it_cannot_take_is_refused_and_makes_nothing() {
         let (machine, there) = (Machine::new().await, Machine::new().await);
         let old = machine.run(("api", Copy), "old", None).await;
@@ -3368,7 +3379,6 @@ mod anonymous_volumes {
         let elsewhere = there.run(("api", Copy), "elsewhere", None).await;
         for (replacement, key, replaces) in [
             (("web", Copy), "web", old),
-            (("api-renamed", Copy), "renamed", old),
             (("api", Hook), "hook", old),
             (("api", Copy), "after-removal", removed),
             (("api", Copy), "moved", elsewhere),

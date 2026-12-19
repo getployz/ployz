@@ -2735,7 +2735,7 @@ fn refuse_name_held_twice(
 ) -> Result<(), PlanError> {
     let mut holders = services
         .iter()
-        .filter(|service| service.identity.name == spec.name);
+        .filter(|service| service.holds_name(&spec.name));
     if let (Some(first), Some(second)) = (holders.next(), holders.next()) {
         return Err(PlanError::NameHeldTwice {
             service: spec.name.clone(),
@@ -2772,8 +2772,9 @@ fn plan_one_service<'snapshot>(
     };
     let (machines, away) = spread_machines(&spread, namespace, snapshot, options, order)?;
     spread.wait_for(&away);
-    let identity = QualifiedService::new(namespace.clone(), requested.name.clone());
-    let existing = services.iter().find(|service| service.identity == identity);
+    let existing = services.iter().find(|service| {
+        service.identity.namespace == *namespace && service.holds_name(&requested.name)
+    });
     let (service_id, current, hooks) = match existing {
         None => (ServiceId::random(), &[][..], &[][..]),
         Some(service) => {

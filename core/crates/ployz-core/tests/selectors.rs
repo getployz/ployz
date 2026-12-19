@@ -247,7 +247,8 @@ fn service_selector_resolution_prefers_ids_then_qualified_then_unique_short_name
         json!({
             "error": "name_ambiguity",
             "selector": "web",
-            "matches": ["shop-prod/web", "shop-staging/web"]
+            "matches": ["shop-prod/web", "shop-staging/web"],
+            "service_ids": ["b".repeat(32), "a".repeat(32)]
         })
     );
     assert!(matches!(
