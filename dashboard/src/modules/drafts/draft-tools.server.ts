@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { Patch } from "@ployz/sdk";
 import { overlayPatch, patchFragment, stagePatch } from "@ployz/sdk/config";
-import { Effect, Schema, SchemaIssue } from "effect";
+import { Effect, Schema } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, projectJsonValue } from "#/lib/json";
 import { NO_VISITOR_KEY } from "#/modules/agent/call-cloud.server";
@@ -12,7 +12,7 @@ import type { AgentCaller } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { landsIn } from "#/modules/policy/decide";
 import { sdkFailureMessage } from "#/modules/runtime/ployz.server";
-import { Forbidden, Validation } from "#/server/public-error";
+import { decodeInput, NAMESPACE, type Outcome, refuse, remoteTool, settle } from "#/modules/agent/remote-tool.server";
 
 /** A link longer than this won't survive a chat or an email; the proposal waits in the inbox instead. */
 const MAX_LINK_CHARS = 8000;
@@ -27,36 +27,8 @@ export const draftLinks = (appUrl: URL, organizationSlug: string, patch: Patch, 
   return { review_at: inbox.href, link: link.href.length <= MAX_LINK_CHARS ? link.href : null };
 };
 
-type Outcome = { readonly ok: true; readonly value: JsonObject } | { readonly ok: false; readonly refusal: { readonly code: string; readonly message: string; readonly details?: JsonObject } };
-
-const refuse = (code: string, message: string, details?: JsonObject): Outcome =>
-  ({ ok: false, refusal: details === undefined ? { code, message } : { code, message, details } });
-
-const NAMESPACE = { type: "string", description: "The Environment, by its Namespace as ployz names it, such as shop--production." } as const;
-
-export type DraftTool = {
-  readonly name: string;
-  readonly title: string;
-  readonly description: string;
-  readonly inputSchema: JsonObject;
-  readonly readOnly: boolean;
-  readonly run: (caller: AgentCaller, input: JsonObject, appUrl: URL) => Effect.Effect<Outcome, never, Effect.Services<ReturnType<typeof runPropose>> | Effect.Services<ReturnType<typeof runShow>>>;
-};
-
 const ShowInput = Schema.Struct({ namespace: Schema.String });
 const ProposeInput = Schema.Struct({ namespace: Schema.String, title: Schema.String.check(Schema.isMaxLength(200)), changes: Changes });
-
-const issues = SchemaIssue.makeFormatterStandardSchemaV1();
-
-/** `input` as `schema` reads it, or a Validation naming the first field that doesn't fit. */
-const decodeInput = <S extends Schema.Decoder<unknown>>(schema: S, input: JsonObject) =>
-  Schema.decodeUnknownEffect(schema)(input, { onExcessProperty: "error" }).pipe(
-    Effect.mapError((error) => {
-      const [first] = issues(error.issue).issues;
-      const at = (first?.path ?? []).map(String).join(".");
-      return new Validation({ message: `${at === "" ? "" : `${at}: `}${first?.message ?? "This input doesn't fit"}. Nothing changed.`, userFacing: true });
-    }),
-  );
 
 const environment = (caller: AgentCaller, namespaceName: string, permission: "project:read" | "changes:stage") =>
   Effect.gen(function* () {
@@ -108,27 +80,20 @@ const runPropose = Effect.fn("DraftTools.propose")(function* (caller: AgentCalle
   } satisfies Outcome;
 }, Effect.scoped);
 
-/** A draft tool's answer when it fails: a refusal's own words, or nothing of an internal failure. */
-const settle = <E, R>(effect: Effect.Effect<Outcome, E, R>) => effect.pipe(
-  Effect.catchIf((error) => error instanceof Validation, (error) => Effect.succeed(refuse("invalid_argument", error.message))),
-  Effect.catchIf((error) => error instanceof Forbidden, (error) => Effect.succeed(refuse("forbidden", error.message))),
-  Effect.catch(() => Effect.succeed(refuse("unavailable", "Cloud couldn't answer this. Try again."))),
-);
-
 /**
  * The tools Remote MCP adds for drafts. An agent reads staging and proposes changes; it never stages, deploys or signs:
  * a proposal waits for a person, who takes it into staging and signs the deploy on their own device.
  */
-export const DRAFT_TOOLS: ReadonlyArray<DraftTool> = [
-  {
+export const DRAFT_TOOLS = [
+  remoteTool({
     name: "draft_show",
     title: "Show an Environment's drafts",
     description: "The changes staged for an Environment and the proposals waiting for a person, as Patches. Nothing here is deployed.",
     inputSchema: { type: "object", additionalProperties: false, properties: { namespace: NAMESPACE }, required: ["namespace"] },
     readOnly: true,
     run: (caller, input) => settle(runShow(caller, input)),
-  },
-  {
+  }),
+  remoteTool({
     name: "draft_propose",
     title: "Propose changes for a person to review",
     description: "Propose changes to an Environment's Services. Cloud reads what the Servers run, saves the changes as a proposal and answers a review link. Nothing deploys: a person stages it and signs. Variables take plain text only; ask a person to set secrets.",
@@ -158,5 +123,5 @@ export const DRAFT_TOOLS: ReadonlyArray<DraftTool> = [
     },
     readOnly: false,
     run: (caller, input, appUrl) => settle(runPropose(caller, input, appUrl)),
-  },
+  }),
 ];
