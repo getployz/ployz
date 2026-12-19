@@ -72,7 +72,7 @@ pub struct DeployRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deployment_id: Option<DeploymentLogId>,
-    /// `None` for a spec with no digest.
+    /// `None` when the spec couldn't be hashed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub digest: Option<PayloadDigest>,

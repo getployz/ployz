@@ -1144,7 +1144,7 @@ async fn a_trash_restore_is_fenced_on_the_volume_its_entry_was() {
 
 /// What a drain hands another Server for a copy a CI edit admitted: the edit and the
 /// version a person signed that it edits, never a version of another spec the Deploy
-/// carried beside them.
+/// carried beside them, or one of this spec no key this Server trusts signed.
 #[tokio::test]
 async fn a_ci_edits_kept_versions_carry_its_parent_and_admit_the_spec_again_alone() {
     let fixture = fixture().await;
@@ -1168,12 +1168,14 @@ async fn a_ci_edits_kept_versions_carry_its_parent_and_admit_the_spec_again_alon
     };
     let edit = Signed::sign(&edit, &ci()).unwrap();
     let other = version(&fixture, &mounting_data(), &fixture.signer, now, false);
+    let untrusted = ployz_core::authority::Signer::from_seed(&[9; 32]);
+    let forged = version(&fixture, &spec, &untrusted, now, false);
     let operator = fixture.machine.clone().at_operator_scope();
     let admitted = operator
         .admit_spec(
             &want(&spec),
             None,
-            &[other, edit.clone(), root.clone()],
+            &[other, forged, edit.clone(), root.clone()],
             Admit::Check,
         )
         .await

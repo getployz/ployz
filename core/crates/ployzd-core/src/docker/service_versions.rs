@@ -1,12 +1,10 @@
-//! What `machine.db` keeps of each Service this Machine ran, by [`ServiceId`]: the signed
-//! versions its copies were created under, and how its recent creations ended. Neither
-//! is keyed by a Container, so both outlive the Service's last copy here. Each keeps the
-//! newest [`KEPT_PER_SERVICE`] rows per Service.
+//! The `machine.db` tables behind each Service's kept versions and deploy history. Both are
+//! keyed by [`ServiceId`], not by a Container, so they outlive the Service's last copy here.
 
 use ployz_core::{
     CreationOutcome, DeployRecord, KEPT_PER_SERVICE, KeptServiceVersion, Namespace,
     ResolvedServiceSpec, ServiceId,
-    authority::{PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp},
+    authority::{Approver, PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp},
     image_name::{ImageRef, image_repository},
 };
 use rusqlite::{Connection, Transaction, params};
@@ -38,17 +36,23 @@ pub struct KeptVersion {
 }
 
 impl KeptVersion {
-    /// Of `presented`, the versions that sign `digest` and the parentless ones they edit:
-    /// what a creation of the same spec carries on another Server.
+    /// Of `presented`, the versions of `digest` one of `signers` signed, the keys that
+    /// admitted it, and the parentless ones they edit: what a creation of the same spec
+    /// carries on another Server. A statement no admitting key signed is never kept, so a
+    /// caller can't fill a Service's versions with ones that fail every later check.
     #[must_use]
     pub fn of(
         digest: PayloadDigest,
         presented: &[Signed<ServiceVersion>],
+        signers: &[Approver],
         source_built: Option<SourceBuilt>,
     ) -> Self {
         let opened: Vec<_> = presented
             .iter()
             .filter_map(|signed| Some((signed, signed.open().ok()?)))
+            .filter(|(_, body)| {
+                body.digest != digest || signers.iter().any(|by| by.signs_as(body.signer))
+            })
             .collect();
         let parents: Vec<PayloadDigest> = opened
             .iter()
@@ -77,8 +81,7 @@ fn source_tag(image: &str) -> Option<String> {
     (image_repository(reference.name) != reference.name).then(|| reference.name.to_owned())
 }
 
-/// Keep `kept` as the newest version of `spec`'s Service, replacing an older row of the
-/// same digest, and drop the Service's rows past [`KEPT_PER_SERVICE`].
+/// Keep `kept` as the newest version of `spec`'s Service.
 pub(super) fn keep(
     transaction: &Transaction<'_>,
     namespace: &Namespace,
@@ -193,7 +196,9 @@ mod tests {
     use ployz_core::{
         ContainerId, ContainerKind, KEPT_PER_SERVICE, Namespace, QualifiedService,
         ResolvedServiceSpec, SealingPublicKey, ServiceName,
-        authority::{PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp},
+        authority::{
+            Approver, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
+        },
     };
     use serde_json::json;
 
@@ -234,7 +239,12 @@ mod tests {
             parent: None,
             from: None,
         };
-        KeptVersion::of(digest, &[Signed::sign(&body, &signer).unwrap()], None)
+        KeptVersion::of(
+            digest,
+            &[Signed::sign(&body, &signer).unwrap()],
+            &[Approver::Signing(signer.public())],
+            None,
+        )
     }
 
     async fn store() -> MachineSpecStore {
@@ -247,7 +257,6 @@ mod tests {
             .unwrap()
     }
 
-    /// Create a copy of `spec` in its own slot, admitted by its signed version.
     async fn create(store: &MachineSpecStore, spec: &ResolvedServiceSpec, copy: u8) -> ContainerId {
         let id = ContainerId::parse(format!("{copy:02x}").repeat(32)).unwrap();
         let slot = CreationSlot::new(&app(), ContainerKind::ServiceContainer, &format!("{copy}"));

@@ -553,7 +553,16 @@ impl LocalMachine {
                 .await?
             {
                 Ok((by, digest)) => {
-                    let kept = KeptVersion::of(digest, versions, new.source_built.clone());
+                    let signers: Vec<Approver> = match &by {
+                        AdmittedBy::Keys { keys, .. } => {
+                            keys.iter().map(|(key, _)| key.approver()).collect()
+                        }
+                        AdmittedBy::Rule { .. } | AdmittedBy::Local { .. } | AdmittedBy::Legacy => {
+                            Vec::new()
+                        }
+                    };
+                    let kept =
+                        KeptVersion::of(digest, versions, &signers, new.source_built.clone());
                     return admitted(by, None, None, None, Some(kept));
                 }
                 // A creation at Full access would hide that the forget failed.

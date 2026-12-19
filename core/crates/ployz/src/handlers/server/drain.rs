@@ -31,7 +31,6 @@ pub(in crate::handlers) fn drain(
     crate::handlers::runtime()?.block_on(async {
         let mut client = route::connect_full(matches, context).await?;
         // As the SDK's drain does, each Server takes a copy this Device moves as its own.
-        // Any other caller hands on the versions the Servers kept of what it moves.
         let approvals = if signs_moves(&client, device) {
             Approvals::default()
         } else {
@@ -156,9 +155,8 @@ fn signs_moves(client: &crate::connect::Client, device: bool) -> bool {
     }
 }
 
-/// The refusal, before anything is turned off, for a drain whose `services` would move to
-/// a Server that refuses them unsigned, from a caller that can't sign them, when no Server
-/// keeps a signed version of what runs.
+/// The refusal, before anything is turned off, for moves the caller can't sign and no Server
+/// keeps a signed version of.
 fn unsigned_moves(server: &str, services: &[QualifiedService]) -> Error {
     let named: Vec<String> = services.iter().map(ToString::to_string).collect();
     Error::from(RpcError::conflict(format!(

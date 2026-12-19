@@ -1459,8 +1459,7 @@ impl Creation {
         })
     }
 
-    /// History is a record, not a step: a write that fails leaves the ensure's answer as
-    /// it was.
+    /// A failed write only warns: the ensure's answer stands.
     async fn record(self, local: &LocalMachine, outcome: ployz_core::CreationOutcome) {
         let Some(containers) = local.containers() else {
             return;
