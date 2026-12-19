@@ -150,17 +150,6 @@ CLI prints the server's next step under the reason, when it gives one.
 - Otherwise the server is running, so don't forget it. Its logs say why:
   `sudo journalctl -u ployz -n 200`.
 
-## Removing a server says Ployz Cloud can't read an environment
-
-You'll see `Ployz Cloud can't read shop/production from the Config Store` from `ployz server rm`,
-**Remove server**, or a move of volumes off a server. The **Remove server** list shows that
-environment's volumes as **Unreadable volume**.
-
-A self-hosted Cloud rolled back below the release that wrote those settings can't read them, and
-Ployz removes nothing rather than risk a volume's only copy.
-[Roll Cloud forward](https://github.com/getployz/ployz/blob/main/dashboard/self-host/README.md#upgrade)
-and try again. Otherwise, contact support.
-
 ## The server's name is invalid
 
 You'll see `invalid Machine Name: a 1-63 character lowercase DNS label`, with the closest valid

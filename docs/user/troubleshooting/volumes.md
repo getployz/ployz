@@ -31,7 +31,7 @@ ployz volume mirror data --to web-2 --wait
 ployz service move db --to web-2
 ```
 
-Reapply any other edits you saved and run `ployz deploy`. The new move
+Stage any other edits again and run `ployz deploy`. The new move
 uses a separate volume beside the copy left on `web-2`.
 
 ## A move failed partway
@@ -142,7 +142,7 @@ your service keeps running on `web-1`. What to do depends on the reason:
 - **`web-2` can't pull the image**, as in "image pull failed". The registry refused the service's
   login. Fix the service's registry credential, deploy, then move again.
 - **The deploy rule that built it doesn't list `web-2`.** Add `web-2` to the
-  [rule](../deploy/github.md#approve-a-rule-for-deploys-on-push), or deploy the service again, then move again.
+  [rule](../deploy/github.md#deploy-on-push), or deploy the service again, then move again.
 - **Another container uses the volume**, as in "web and worker all use data on web-1". Stop the
   others, then move again.
 - **The service mounts other data**, as in "web also mounts uploads, which can't move with data".

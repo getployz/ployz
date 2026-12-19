@@ -20,8 +20,7 @@ organization.
 An upgrade also brings a `ployz` CLI installed on the server up to the server's new release. A
 replica whose volume couldn't mount while the upgrade ran starts again once it's over; if one still
 won't start, the upgrade reports it as failed and names the `ployz service start` command for each
-service still down. After an upgrade from a release that didn't sign deploys,
-[deploy each unsigned service once](../deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once).
+service still down.
 
 ## Upgrade one server
 

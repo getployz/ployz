@@ -104,7 +104,7 @@ Until someone keeps the sandbox, these wait for a claim.
 
 Each one stops with **Claim this Organization** and the claim link. Open it, sign in, and try
 again. Generated addresses work before a claim. Once a person owns the organization, a deploy
-with the sandbox key asks them first, as any agent's does, until the agent signs in as them. See [Deploy what the agent staged](connect-an-agent.md#deploy-what-the-agent-staged).
+with the sandbox key asks them first, as any agent's does, until the agent signs in as them. See [Review what it proposes](connect-an-agent.md#review-what-the-agent-proposes).
 
 ## When nobody claims it
 

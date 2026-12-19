@@ -10,7 +10,7 @@ draft until you deploy it.
 ```mermaid
 flowchart TD
   org["Organization"] --> servers["Servers"] & project["Project: my-app"]
-  project --> prod["Environment: production"] & preview["Environment: a pull request's preview"]
+  project --> prod["Environment: production"] & staging["Environment: staging"]
   prod --> web["Service: web"] & pg["Service: postgres, with a volume"]
 ```
 
@@ -27,9 +27,8 @@ cloud: they share a private network, and Ployz spreads your services over them. 
 database.
 
 **Environment.** One complete copy of a project, with its own services, variables, volumes and
-addresses. Every project starts with `production`. Copy it into `staging` to change things
-without touching production, and turn on preview environments to get a copy for every pull
-request. See [Environments](../environments/environments.md).
+addresses. Every project starts with `production`. Add `staging` to try changes without touching
+production. See [Environments](../environments/environments.md).
 
 **Service.** One thing that runs: a web app, a worker or a database. It runs your GitHub
 repository, which Ployz builds, or a Docker image, as one or more replicas.
@@ -45,18 +44,15 @@ An environment opens on its canvas. Each service is a card, with its volume unde
 
 ## How a change ships
 
-Settings save as you change them, and config files when you click **Save**. Both turn pink, like
-a draft. Your servers keep running what they ran until you click **Deploy**; then Ployz makes them
-match. A few settings,
-like **Auto-deploy**, say "Takes effect at once" and skip the draft.
+<!-- TODO(PR-19): reconcile labels and the screenshot with the browser-direct dashboard. -->
 
-The bottom bar collects your staged changes and counts them, like **1 change**. **Details**
-lets you review or discard each one, and **Deploy** ships them all. Each deploy becomes a
-deployment with its own page. See [Deploy your changes](../deploy/deployments.md).
+Every change you make is staged, like a draft, and turns pink. Your servers keep running what
+they ran until you click **Deploy**: you approve with your passkey, and Ployz makes your servers
+match. The dashboard and the `ployz` CLI share one draft per environment, so a change staged in
+one shows in the other. See [Deploy your changes](../deploy/deployments.md).
 
 ![The bottom bar with staged changes](../images/bottom-bar-changes.png)
 
-A Git push deploys too, like **Deploy**: the services it builds get your latest commit, and every
-saved change goes along. To send staged changes with the next push, click **Save only** in
-**Details**, or Alt-click **Deploy**; changes you only staged stay behind. See
+Your servers keep the last 10 versions of each service, so you can roll back without Ployz Cloud.
+A Git push can deploy too, once you sign a rule for it. See
 [Deploy on push](../deploy/github.md#deploy-on-push).

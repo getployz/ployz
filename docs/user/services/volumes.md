@@ -25,8 +25,7 @@ runs on that server. To copy it to a second server, move it or restore it, see
 
 The volume shows as a tray under the service's card, and your app reads and writes files at
 that directory. To change it, open the menu at the end of the mount's row and choose **Edit
-directory**. From the CLI, `ployz volume add uploads --size 10 --mount web:/app/uploads` does the
-same.
+directory**.
 
 Each directory holds one volume or config, so pick another if the service already mounts one
 there; `/data/` and `/data` are the same directory. A volume can't mount under `/proc`, `/sys` or
@@ -156,8 +155,7 @@ any copy on another server that may hold writes no other server has.
 
 From the CLI, `ployz volume rm uploads` stages the same, and your next deploy asks you to confirm. If deleting
 fails, the deployment says why, like `uploads: deleting its data failed: it is still in use on
-Server web-1`, and deploying again deletes it without asking again. See
-[Confirm a deploy that deletes data](../deploy/deployments.md#confirm-a-deploy-that-deletes-data).
+Server web-1`, and deploying again deletes it without asking again.
 A volume that was never deployed holds no data, so it goes on your next deploy without asking.
 
 When you clean a namespace, with `ployz server clean` or from Ployz Cloud, a server deletes only
@@ -196,14 +194,7 @@ volume.
   restoring, and each try keeps it 7 more days. If two servers restore the same volume, keep one
   and `trash empty` the other.
 - **If it stops without an answer, it may have happened.** Run the same command again.
-- **It comes back unused.** Redeploy a deployment from before the removal, and also discard the
-  removal and save it before any automatic deploy runs, or that deploy deletes the volume again:
-
-```sh
-ployz deployment redeploy 12 --project shop --env production
-ployz discard volumes.data --project shop --env production
-ployz deploy --skip-deploy --project shop --env production
-```
+- **It comes back unused.** Deploy the service that mounts it to use it again.
 
 A mirror comes back as a copy not in use. A deploy of a volume whose data is in its server's
 trash, as after you restore an environment, puts that data back instead of starting empty. If the

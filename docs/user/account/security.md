@@ -78,11 +78,13 @@ device or a server's own terminal. Ployz Cloud can't remove one.
 
 ### Your passkey signs each change
 
-Every change you make in the dashboard asks for your passkey: deploys, automatic deploy rules and
-picked commits, preview approvals, removing or forgetting a server, signing in behind a Ployz
-login, the Trash, volume restores, mirrors and starts, and every change to who and what your
-servers trust. Your servers check each signature themselves. Ployz Cloud keeps no key that signs
-for you.
+<!-- TODO(PR-19): reconcile which dashboard changes ask for the passkey and how the browser key is approved. -->
+
+Every deploy you make in the dashboard asks for your passkey, and so does every change to who and
+what your servers trust. To reach your servers, your browser also holds a key of its own, which
+your servers trust for 13 minutes at a time and only to carry out what you signed: it never runs
+a command in a container, opens a tunnel or reads a secret. Your servers check each signature
+themselves. Ployz Cloud keeps no key that signs for you.
 
 ## Sessions
 
@@ -102,7 +104,7 @@ out. To sign out the computer you're on, run `ployz logout`.
 
 The agents you [connected](connect-an-agent.md) to Ployz Cloud that can still use it, newest first,
 each with the organization you picked and when you allowed it. With none, it says **No agents
-connected**. An agent holds no key, so a deploy it asks for waits for your passkey.
+connected**. An agent holds no key that signs, so it only proposes changes for you to deploy.
 
 To disconnect an agent, click **Disconnect** on its row. It stops at once, and the row goes away.
 

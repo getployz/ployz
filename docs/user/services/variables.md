@@ -43,16 +43,10 @@ puts a setting back to its default.
 
 ## Rename a variable
 
-From the CLI, `ployz set web.env.API_URL --rename PUBLIC_API_URL` renames a variable. Its value
-moves with it, and a sealed variable stays sealed. Deploy to give your service the new name.
-A rename can change only the case, such as `HTTP_PROXY` to `http_proxy`.
-
-`ployz set` and agents print each variable as the service spells it, with a note when that isn't
-what you typed, so `ployz set web.env.database_url=…` on a service with `DATABASE_URL` says it
-changed `DATABASE_URL`.
-
-In Ployz Cloud, open the variable's menu in the service's Variables tab and choose Rename. If
-Ployz refuses the new name, the dashboard shows why.
+Open the variable's menu in the service's Variables tab and choose Rename. Its value moves with
+it, and a sealed variable stays sealed. Deploy to give your service the new name. A rename can
+change only the case, such as `HTTP_PROXY` to `http_proxy`. If Ployz refuses the new name, the
+dashboard shows why.
 
 - Ployz refuses a new name another variable of the service already has, and leaves both as
   they are. Rename or remove that one first.
@@ -63,20 +57,8 @@ When other variables reference the one you rename, such as `${{ API_URL }}` in t
 or `${{ web.API_URL }}` in another, they switch to the new name in the same change.
 
 In Ployz Cloud, the Rename variable dialog lists them under **Also updates 2 references**.
-Choose Rename to rename the variable and update them.
-
-From the CLI, add `--update-references`:
-
-```sh
-ployz set web.env.API_URL --rename PUBLIC_API_URL --update-references
-```
-
-Without it, Ployz refuses to rename a referenced variable, lists the variables that use it, and
-prints the command to run with `--update-references`. Nothing changes until you run it.
-
-The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` can rename a referenced variable
-too. Ask them to rename it, and they update its references in the same change. Like any rename,
-it's staged until you deploy.
+Choose Rename to rename the variable and update them. Like any rename, it's staged until you
+deploy.
 
 Only references in this environment's variables switch. Text that only looks like a reference,
 such as an escaped `$${{ web.API_URL }}` or a sealed value, stays as it is. A Config file that
@@ -141,10 +123,6 @@ service still gets the real value when it deploys.
 - Asking for a new random value for a variable that's already sealed keeps the sealed value, so
   a retried change never swaps the password a database already uses. To get a new value, delete
   the variable first. A plain variable gets a new sealed value.
-- Rotate a secret you saved before this change. Older backups of Ployz Cloud's database still
-  hold it. Change the secret where it comes from, then delete the variable and add it again
-  with the new value. A version saved before this change deploys without its sealed values, so
-  deploy the current version instead.
 
 ## Generate a value
 
@@ -164,7 +142,7 @@ PIN=${{ secret(8, "0-9") }}
 - Each environment makes its own value. A [copy](../environments/environments.md) or a
   [preview](../environments/preview-environments.md) gets a new one, so its new, empty database
   starts with a password of its own.
-- A value stays until you change it. Deploys, History and Discard never make a new one, and
+- A value stays until you change it. Deploys, rollbacks and Discard never make a new one, and
   neither does writing `${{ secret() }}` again, or setting the value it shows back.
 - [Sync](../environments/environments.md) never carries a generated value.
   A new generated variable, or a new length or set of characters, arrives as `${{ secret(…) }}`,
@@ -173,8 +151,6 @@ PIN=${{ secret(8, "0-9") }}
   database reads its password only when it first starts with an empty volume, so change it in
   the database too.
 - `${{ secret() }}` must be the whole value. Write `$${{ secret() }}` for that text itself.
-- Before Ployz 0.3.6, a value typed as `${{ secret(32) }}` was saved as that text. Values saved
-  then stay as they are; typing it now makes a value.
 
 ### Generate a UUID
 

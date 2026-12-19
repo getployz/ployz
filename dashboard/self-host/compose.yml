@@ -1,4 +1,8 @@
 # Self-hosted Ployz Cloud. Setup and upgrades: https://github.com/getployz/ployz/blob/main/dashboard/self-host/README.md
+# web serves the dashboard, the CLI's API and Remote MCP. worker runs the deploys a person signed and
+# the pushes and tag follows a signed rule covers; Inngest and Redis queue its jobs. Postgres keeps
+# accounts, organizations and staged changes; your servers keep what they run. The observe profile
+# adds ClickHouse for log and metric history.
 # Release assets pin the image tag; from a checkout, set PLOYZ_CLOUD_VERSION.
 # Keep the default name for existing volumes. Set COMPOSE_PROJECT_NAME for another install.
 name: ployz-cloud-self-host

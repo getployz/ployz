@@ -163,9 +163,7 @@ To deploy a Dockerfile service, switch it to Railpack, or run it on one kind of 
    turn off **Run services here**. This applies to every service on that server, and your next
    deploy moves this one off it.
 
-2. Build on the kind that's left: make a server of that kind the service's
-   [Preferred Builder](where-builds-run.md#prefer-a-builder-for-one-service), or build on
-   GitHub Actions.
+2. Build on [GitHub Actions](where-builds-run.md#build-on-github-actions).
 
 ## Good to know
 

@@ -92,7 +92,7 @@ comment on GitHub. Read the new commits, then approve the latest one with your p
 
 ## What each preview gets
 
-A preview is a copy of the environment you picked, as it was last saved:
+A preview copies the environment you picked, as it was last deployed:
 
 - **Your repository's services run the pull request's code.** Every other service runs as the
   environment you copied does, from the same image. An image named by a tag, like `postgres:18`,

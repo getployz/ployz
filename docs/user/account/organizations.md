@@ -156,10 +156,8 @@ How you say yes depends on where the change starts:
 
 Which commands ask:
 
-- `ployz deploy`, `ployz deploy --skip-deploy` and `ployz deployment redeploy` ask
-  only when the change deletes a volume's data. Rolling out a new image, changing variables, or
-  removing a service or a domain never asks. A redeploy that rolls back later deploys asks about
-  that too.
+- `ployz deploy` asks when it removes a service, and before it signs changes staged in Ployz
+  Cloud. Rolling out a new image or changing variables you staged on this computer never asks.
 - `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
   off the servers. `ployz org rm` and `ployz server forget` with no server named always ask. So
   do removing a member and changing a member's role.
