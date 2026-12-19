@@ -8,6 +8,7 @@ use clap_complete::env::Shells;
 use crate::failure::Failure;
 
 pub(crate) mod account;
+mod authoring;
 mod backup;
 pub(crate) mod build;
 pub(crate) mod catalog;
@@ -28,6 +29,7 @@ pub(crate) mod env;
 mod events;
 pub(crate) mod github;
 mod github_rule;
+mod hosts;
 pub(crate) mod ingress;
 pub(crate) mod key;
 pub(crate) mod link;
@@ -48,6 +50,7 @@ pub(crate) mod review;
 pub(crate) mod route;
 pub(crate) mod server;
 pub(crate) mod service;
+mod setting;
 mod shared;
 use crate::cli::{
     Rerun, command_path, config_path, leaf_matches, rerun, string_values, takes_value,
@@ -1014,10 +1017,10 @@ mod tests {
             return;
         }
         for (args, context) in [
-            (&["volume", "add", "data"][..], None),
+            (&["volume", "add", "data"][..], Some("b")),
             (&["volume", "rm", "data"], None),
-            (&["service", "rm", "web"], None),
-            (&["set", "web.image=web:2"], None),
+            (&["service", "rm", "web"], Some("b")),
+            (&["set", "web.image=web:2"], Some("b")),
             (&["org", "ls"], None),
             (&["ctx", "use", "other"], None),
             (&["ctx"], Some("b")),

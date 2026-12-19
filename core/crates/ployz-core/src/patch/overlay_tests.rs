@@ -236,3 +236,28 @@ fn an_update_only_edit_is_refused_until_a_change_starts_a_copy() {
     );
     assert_eq!(kinds(&with_image), Vec::<&ConflictKind>::new());
 }
+
+#[test]
+fn a_change_naming_another_service_than_the_one_its_id_runs_is_a_conflict() {
+    let running = base(&[running(id('a'), &web())]);
+    let mut renamed = Patch::empty(namespace());
+    renamed.stage(id('a'), name("cache"), image(OLD, "attacker/cache:1"));
+    let landed = overlay(&renamed, &running);
+    assert!(landed.targets.is_empty(), "{landed:?}");
+    assert_eq!(
+        kinds(&landed),
+        [&ConflictKind::Renamed {
+            staged: name("cache")
+        }]
+    );
+    assert_eq!(
+        landed.conflicts.first().map(|conflict| &conflict.service),
+        Some(&name("web"))
+    );
+
+    let mut removed = Patch::empty(namespace());
+    removed.remove(id('a'), name("cache"));
+    let landed = overlay(&removed, &running);
+    assert!(landed.removals.is_empty(), "{landed:?}");
+    assert_eq!(kinds(&landed).len(), 1);
+}

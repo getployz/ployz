@@ -1193,18 +1193,6 @@ fn machine_policy_flags_are_independent_boolean_values_and_legacy_ingress_is_rej
 }
 
 #[test]
-fn a_patch_excludes_a_secret_or_an_env_file() {
-    let parse = |args: &[&str]| {
-        ployz::cli::command()
-            .try_get_matches_from([&["ployz", "set", "web"][..], args].concat())
-            .is_ok()
-    };
-    assert!(!parse(&["--patch", "{}", "--from-env-file", ".env"]));
-    assert!(!parse(&["--patch", "{}", "--secret"]));
-    assert!(parse(&["--from-env-file", ".env", "--secret"]));
-}
-
-#[test]
 fn up_resets_only_a_server_it_adds() {
     let parse = |args: &[&str]| {
         ployz::cli::command()
@@ -1364,6 +1352,22 @@ fn no_error_derive_interpolates_its_source() {
 const KEY: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
 
 const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
+    (
+        "StagingError::Cloud.namespace",
+        "a Namespace this CLI parsed, or the words `the Organization`",
+    ),
+    (
+        "StagingError::Foreign.path",
+        "a Patch file's path this CLI built under its config directory",
+    ),
+    (
+        "StagingError::Io.path",
+        "a Patch file's path this CLI built under its config directory",
+    ),
+    (
+        "StagingError::Unreadable.path",
+        "a Patch file's path this CLI built under its config directory",
+    ),
     (
         "BuildCommandError::Docker.command",
         "text the build runner composes from the Build Grant Cloud signed",

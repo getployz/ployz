@@ -64,6 +64,19 @@ impl Base {
             .map(|(id, installed)| (*id, installed))
             .collect()
     }
+
+    /// Each Service by ID, with its name and the distinct specs its copies run.
+    pub fn services(
+        &self,
+    ) -> impl Iterator<Item = (ServiceId, &ServiceName, &[ResolvedServiceSpec])> {
+        (self.services.iter())
+            .map(|(id, installed)| (*id, &installed.name, installed.specs.as_slice()))
+    }
+
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
 }
 
 /// What a Patch makes of the Servers' specs: the spec each changed Service deploys, the
@@ -114,6 +127,9 @@ pub enum ConflictKind {
     /// The Service's only edits are its update settings, which a Server takes only with a
     /// new copy: stage them with a change that starts one.
     UpdateOnly,
+    /// The change names the Service `staged`, but the Servers run another Service under
+    /// its ID: it would land on a Service its reader never saw named.
+    Renamed { staged: ServiceName },
 }
 
 /// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
@@ -135,6 +151,16 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             });
             continue;
         };
+        if installed.name != *change.name() {
+            overlay.conflicts.push(Conflict {
+                service: installed.name.clone(),
+                service_id: Some(*id),
+                kind: ConflictKind::Renamed {
+                    staged: change.name().clone(),
+                },
+            });
+            continue;
+        }
         let edits = match change {
             ServiceChange::Remove { .. } => {
                 overlay.removals.push(installed.name.clone());

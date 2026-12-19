@@ -25,8 +25,8 @@ ployz config add [OPTIONS] <name>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<name>` | Config name, unique in the Environment. |
 | `--mount <SERVICE:/DIR>` | Mount it into a Service at an absolute directory; repeatable. |
 
@@ -40,8 +40,8 @@ ployz config inspect [OPTIONS] <config>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<config>` | Config name. |
 
 ## ployz config ls
@@ -54,8 +54,8 @@ ployz config ls [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 
 ## ployz config mount
 
@@ -67,8 +67,8 @@ ployz config mount [OPTIONS] <SERVICE> <CONFIG> <DIR>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `<config>` | Config name. |
 | `<dir>` | Absolute directory, like /etc/nginx/conf.d. |
@@ -83,8 +83,8 @@ ployz config put [OPTIONS] <config> <file>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<config>` | Config name. |
 | `<file>` | Path inside the Config, like nginx.conf or conf.d/site.conf. |
 | `--from <PATH>` | Read the file from PATH instead of stdin; - is stdin. |
@@ -105,8 +105,8 @@ ployz config rename [OPTIONS] <config> <name>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<config>` | Config name. |
 | `<name>` | Its new name, unique in the Environment. |
 
@@ -120,8 +120,8 @@ ployz config rm [OPTIONS] <config>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<config>` | Config name. |
 
 ## ployz config rm-file
@@ -134,8 +134,8 @@ ployz config rm-file [OPTIONS] <config> <file>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<config>` | Config name. |
 | `<file>` | Path of the file inside the Config. |
 
@@ -149,7 +149,7 @@ ployz config unmount [OPTIONS] <service> <config>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `<config>` | Config name. |

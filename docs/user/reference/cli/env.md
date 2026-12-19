@@ -22,7 +22,7 @@ ployz env asks [OPTIONS] [name]
 | Argument | What it does |
 | --- | --- |
 | `<name>` | The Environment [default: the Project's Default Environment]. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--agent-deploys <ask\|allow\|organization>` | Whether an agent's deploys ask a person first. One of `ask`, `allow`, `organization`. |
 | `--destructive-deploys <ask\|allow\|organization>` | Whether an agent's deploys that destroy something ask a person first. One of `ask`, `allow`, `organization`. |
 
@@ -39,13 +39,13 @@ ployz env default [OPTIONS] <name>
 | Argument | What it does |
 | --- | --- |
 | `<name>` | The Environment to make the Default. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 
 Needs `project:edit`.
 
 ## ployz env ls
 
-List the Project's Environments
+List the Environments the Servers run or this computer stages
 
 ```sh
 ployz env ls [OPTIONS]
@@ -53,7 +53,8 @@ ployz env ls [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `--project <project>` | Only this Project's. Reads `PLOYZ_PROJECT`. |
 
 See [cli/overview.md](../../cli/overview.md).
 
@@ -68,7 +69,7 @@ ployz env new [OPTIONS] <name>
 | Argument | What it does |
 | --- | --- |
 | `<name>` | The new Environment's name, unique in the Project. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--from <ENV>` | Copy this Environment of the Project [default: start empty]. |
 
 Needs `environment:create`. See [environments/environments.md](../../environments/environments.md).
@@ -84,7 +85,7 @@ ployz env pr [OPTIONS] [repository]
 | Argument | What it does |
 | --- | --- |
 | `<repository>` | The repository, like acme/app [default: the Project's only one]. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--from <ENV>` | The Environment its previews copy. |
 | `--servers <SERVER>` | The Servers previews may run on, by name [default: those they run on now, else every Server that can hold one]. |
 | `--limit <N>` | How many previews may be live at once, from 2 to 12. |
@@ -102,10 +103,9 @@ ployz env region [OPTIONS] <REGION>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<region>` | Run its Services on the Servers in this region, for example fsn or default. |
-| `--expect <REVISION>` | Refuse unless Working State is still at this revision. |
 
 See [services/regions.md](../../services/regions.md).
 
@@ -120,7 +120,7 @@ ployz env restore [OPTIONS] <name>
 | Argument | What it does |
 | --- | --- |
 | `<name>` | The Environment to restore. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 
 Needs `changes:deploy`. See [environments/environments.md](../../environments/environments.md).
 
@@ -136,7 +136,7 @@ ployz env rm [OPTIONS] <name>
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `<name>` | The Environment to remove. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `-y, --yes` | Remove without asking. |
 | `--expect-version <VERSION>` | Refuse unless this is still the reviewed version; a data-loss refusal names it. |
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
@@ -156,7 +156,7 @@ ployz env shutdown [OPTIONS] <name>
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `<name>` | The Environment to take off the Servers. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `-y, --yes` | Delete its Volumes' data without asking. |
 | `--expect-version <VERSION>` | Refuse unless this is still the reviewed version; a data-loss refusal names it. |
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
@@ -174,8 +174,8 @@ ployz env sync [OPTIONS] --from <ENV>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--from <ENV>` | The Environment whose changes come in. |
 | `--only <ROW>` | Sync only this change (web.image), or every change under a prefix (web, web.env); repeatable. |
 | `--skip <ROW>` | Leave out this change, or every change under a prefix; repeatable. |

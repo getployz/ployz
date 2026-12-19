@@ -17,7 +17,7 @@ ployz volume [OPTIONS] [COMMAND]
 
 ## ployz volume add
 
-Add a Managed volume (or --docker); staged until you deploy
+Make a new Managed Volume that a staged Service mounts, as ployz service add SERVICE --volume NAME:/PATH staged it, on the Server you name, and start what mounts it there. Run it again to finish one that stopped.
 
 ```sh
 ployz volume add [OPTIONS] <name>
@@ -25,13 +25,12 @@ ployz volume add [OPTIONS] <name>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
-| `--size <GB>` | Managed volume size limit in GB, such as 10GB; new Volumes default to 5GB. |
-| `--docker` | Use a plain Docker volume, with no size limit (not recommended). |
-| `<name>` | Volume name, unique in the Environment. |
-| `--mount <SERVICE:/PATH>` | Mount it into a Service at an absolute path; repeatable. |
-| `--shared-writes <shared-writes>` | Let more than one container write it: replicas of one Service, or several Services. =false refuses a second writer. One of `true`, `false`. |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
+| `<name>` | Volume name, as the staged Service mounts it. |
+| `--server <SERVER>` | The Server that holds it [default: the only Server]. |
+| `--size <GB>` | Size limit in GB, such as 10GB [default: what the Service declares]. |
 
 See [services/volumes.md](../../services/volumes.md).
 
@@ -45,8 +44,8 @@ ployz volume inspect [OPTIONS] <volume>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
 See [services/volumes.md](../../services/volumes.md).
@@ -61,8 +60,8 @@ ployz volume ls [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 
 See [services/volumes.md](../../services/volumes.md).
 
@@ -77,8 +76,8 @@ ployz volume mirror [OPTIONS] --to <SERVER> <volume>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 | `--to <SERVER>` | The Server that gets the Mirror; it shows as VOLUME-SERVER. |
 | `--wait` | Wait until the Mirror holds its first copy. |
@@ -95,8 +94,8 @@ ployz volume mirror ls [OPTIONS] <volume>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
 See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
@@ -111,8 +110,8 @@ ployz volume mirror rm [OPTIONS] <VOLUME-SERVER>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<VOLUME-SERVER>` | The Mirror, named by its Volume and Server, like data-web-2; or the Volume, with --on. |
 | `--on <SERVER>` | The Server that holds the Mirror. |
 | `-y, --yes` | Delete without asking. |
@@ -129,8 +128,8 @@ ployz volume rename [OPTIONS] <volume> <name>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 | `<name>` | Its new name. |
 
@@ -144,8 +143,8 @@ ployz volume restore [OPTIONS] --backup <DIGEST> --into <NAME>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--backup <DIGEST>` | Restore this backup into a new Volume, Not in use, by the digest `ployz backup list` prints. |
 | `--into <NAME>` | The new Volume's name. |
 
@@ -161,8 +160,8 @@ ployz volume rm [OPTIONS] <volume>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
 See [services/volumes.md](../../services/volumes.md).
@@ -177,8 +176,8 @@ ployz volume rollback [OPTIONS] --to <SNAPSHOT> <volume>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 | `--to <SNAPSHOT>` | The snapshot, as `ployz volume snapshot` prints it. |
 | `-y, --yes` | Roll back without asking. |
@@ -195,8 +194,8 @@ ployz volume set [OPTIONS] <--size <GB>|--docker|--shared-writes[=<shared-writes
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--size <GB>` | Managed volume size limit in GB, such as 10GB; new Volumes default to 5GB. |
 | `--docker` | Use a plain Docker volume, with no size limit (not recommended). |
 | `<volume>` | Volume name. |
@@ -214,8 +213,8 @@ ployz volume snapshot [OPTIONS] <volume>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
 See [services/volumes.md](../../services/volumes.md).
@@ -230,8 +229,8 @@ ployz volume snapshots [OPTIONS] <volume>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
 See [services/volumes.md](../../services/volumes.md).

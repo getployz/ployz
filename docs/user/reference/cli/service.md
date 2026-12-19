@@ -17,7 +17,7 @@ ployz service [OPTIONS] [COMMAND]
 
 ## ployz service add
 
-Add a Service; it is staged until a Deploy
+Stage a new Service; ployz deploy starts it
 
 ```sh
 ployz service add [OPTIONS] <name>
@@ -25,12 +25,15 @@ ployz service add [OPTIONS] <name>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<name>` | Service name, also its Private DNS name. |
-| `--image <REF>` | Container image to run [default: none, an empty Service]. |
-| `--repo <OWNER/REPO[@BRANCH]>` | GitHub repository to build; Ployz checks it and the branch (default: its default branch). |
-| `--template <DATABASE>` | Template to add as this Service, such as postgres or redis. |
+| `--image <REF>` | Container image to run, such as nginx:1.29-alpine. |
+| `--replicas <COUNT>` | How many copies run, or global for one on every Server [default: 1]. |
+| `--command <COMMAND>` | Start command, split as a shell would [default: the image's]. |
+| `--var <NAME=VALUE>` | Set a variable; repeatable. |
+| `--volume <VOLUME:/PATH>` | Mount a new Managed Volume; ployz volume add then makes it on a Server. Repeatable. |
 
 See [account/try-without-an-account.md](../../account/try-without-an-account.md).
 
@@ -44,8 +47,8 @@ ployz service inspect [OPTIONS] <service>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 
 ## ployz service ls
@@ -58,8 +61,8 @@ ployz service ls [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 
 See [cli/overview.md](../../cli/overview.md).
 
@@ -74,8 +77,8 @@ ployz service move [OPTIONS] --to <to> <service>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `--to <to>` | Server to move the copy to. |
 | `--from <from>` | Server to take the copy from, when the Service runs on several. |
@@ -95,8 +98,8 @@ ployz service port-forward [OPTIONS] <service> <port>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `<port>` | REMOTE, or LOCAL:REMOTE; LOCAL 0 picks a free port. |
 
@@ -112,8 +115,8 @@ ployz service rename [OPTIONS] <service> <name>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `<name>` | The new name. |
 
@@ -130,8 +133,8 @@ ployz service restart [OPTIONS] <service>...
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service names. |
 | `--signal <signal>` | Signal sent to stop each container [default: the Service's stopSignal]. |
 | `-t, --timeout <timeout>` | Seconds to wait after the signal before killing it [default: the Service's stopGracePeriod]. |
@@ -140,7 +143,7 @@ See [services/services.md](../../services/services.md).
 
 ## ployz service rm
 
-Remove a Service; it keeps running until a Deploy removes it
+Stage removing a Service; it keeps running until ployz deploy removes it
 
 ```sh
 ployz service rm [OPTIONS] <service>
@@ -148,9 +151,10 @@ ployz service rm [OPTIONS] <service>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
-| `<service>` | Service name. |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
+| `<service>` | Service name, or its Service ID when more than one Service has the name. |
 
 See [services/services.md](../../services/services.md).
 
@@ -165,8 +169,8 @@ ployz service start [OPTIONS] <service>...
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service names. |
 
 See [services/services.md](../../services/services.md).
@@ -182,8 +186,8 @@ ployz service stop [OPTIONS] <service>...
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service names. |
 | `--signal <signal>` | Signal sent to stop each container [default: the Service's stopSignal]. |
 | `-t, --timeout <timeout>` | Seconds to wait after the signal before killing it [default: the Service's stopGracePeriod]. |

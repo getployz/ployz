@@ -21,8 +21,8 @@ ployz domain add [OPTIONS] <service> [host]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `<host>` | Custom hostname, like app.example.com. |
 | `--prefix <prefix>` | Generated domain's prefix [default: a free one when the Service has no generated domain]. |
@@ -44,8 +44,8 @@ ployz domain check [OPTIONS] <domain>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<domain>` | Hostname, or a generated domain's prefix. |
 
 See [services/domains.md](../../services/domains.md).
@@ -60,8 +60,8 @@ ployz domain ls [OPTIONS] [service]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Only this Service's domains. |
 
 See [services/domains.md](../../services/domains.md).
@@ -76,8 +76,8 @@ ployz domain rm [OPTIONS] <domain>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<domain>` | Hostname, or a generated domain's prefix. |
 
 ## ployz domain set
@@ -90,8 +90,8 @@ ployz domain set [OPTIONS] <service> <prefix>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `<prefix>` | The domain to change, or a new prefix for its generated domain: one DNS label, unique among the Organization's generated domains. |
 | `--domain <domain>` | Which generated domain, by hostname or prefix, when it has several. |

@@ -8,9 +8,10 @@ pub(super) mod sync;
 
 use super::place;
 use super::place::project_arg;
-use clap::Command;
+use clap::{ArgMatches, Command};
 
-use super::config::expect;
+use super::Error;
+
 use super::deploy;
 use crate::cli::{base, positional, repeated, switch, value};
 
@@ -38,9 +39,52 @@ pub(super) fn new_command(command: Command) -> Command {
 }
 
 pub(super) fn ls_command(command: Command) -> Command {
-    command
-        .about("List the Project's Environments")
-        .arg(project_arg())
+    base(
+        command,
+        "List the Environments the Servers run or this computer stages",
+    )
+    .arg(project_arg().help("Only this Project's"))
+}
+
+/// Every Environment, by Project.
+pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    let only = crate::scope::Scope::flags(super::leaf_matches(root))?
+        .at()
+        .project;
+    super::runtime()?.block_on(async {
+        let (listed, gaps) = super::authoring::environments(root).await?;
+        let listed: Vec<_> = (listed.into_iter())
+            .filter(|listed| match (&listed.place, &only) {
+                (ployz_core::Place::Environment { project, .. }, Some(only)) => project == only,
+                (_, Some(_)) => false,
+                (_, None) => true,
+            })
+            .collect();
+        let mut table = crate::ui::Table::new(
+            ["PROJECT", "ENVIRONMENT", "NAMESPACE", "STATE"],
+            "No Environment runs or is staged yet.",
+        );
+        for listed in &listed {
+            let (project, environment) = match &listed.place {
+                ployz_core::Place::Environment {
+                    project,
+                    environment,
+                    ..
+                } => (project.to_string(), environment.to_string()),
+                ployz_core::Place::Preview { .. }
+                | ployz_core::Place::System
+                | ployz_core::Place::Bare { .. } => ("-".into(), "-".into()),
+            };
+            let state = if listed.running { "running" } else { "staged" };
+            table.row([
+                project,
+                environment,
+                listed.namespace.to_string(),
+                state.into(),
+            ]);
+        }
+        Ok(out.fanout("environments", &listed, &gaps, || crate::ui::rows(&table))?)
+    })
 }
 
 pub(super) fn default_command(command: Command) -> Command {
@@ -91,7 +135,6 @@ pub(super) fn region_command(command: Command) -> Command {
         positional("region", true)
             .help("Run its Services on the Servers in this region, for example fsn or default"),
     )
-    .arg(expect())
 }
 
 pub(super) fn rm_command(command: Command) -> Command {

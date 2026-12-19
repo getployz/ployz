@@ -1,31 +1,49 @@
-//! Authored Services in the Config Store: add, list, inspect, rename and remove.
-//! Every change is staged in Working State until a Deploy ships it.
+//! Staging Services: add a new one, or remove one. Nothing reaches a Server until
+//! `ployz deploy`.
 
-use clap::Command;
+use clap::{ArgMatches, Command};
+use ployz_core::{
+    DockerVolumeName, Hint, ProvisionedVolumeMaximumBytes, RequestedServiceSpec, ServiceName,
+    VolumeBirth,
+};
+use serde_json::{Value, json};
 
-use super::super::place;
-use crate::cli::{positional, value};
+use super::super::authoring::{Authoring, Named};
+use super::super::setting::{Setting, To};
+use super::super::{Error, leaf_matches, place, runtime};
+use crate::cli::{base, positional, value};
+use crate::ui::{Answer, Done};
 
 pub(crate) fn add_command(command: Command) -> Command {
-    place::scoped(command.about("Add a Service; it is staged until a Deploy"))
+    place::scoped(base(command, "Stage a new Service; ployz deploy starts it"))
         .arg(positional("name", true).help("Service name, also its Private DNS name"))
         .arg(
             value("image", None)
                 .value_name("REF")
-                .help("Container image to run [default: none, an empty Service]"),
+                .help("Container image to run, such as nginx:1.29-alpine"),
         )
         .arg(
-            value("repo", None)
-                .value_name("OWNER/REPO[@BRANCH]")
-                .conflicts_with("image")
-                .help("GitHub repository to build; Ployz checks it and the branch (default: its default branch)"),
+            value("replicas", None)
+                .value_name("COUNT")
+                .help("How many copies run, or global for one on every Server [default: 1]"),
         )
         .arg(
-            value("template", None)
-                .value_name("DATABASE")
-                .conflicts_with_all(["image", "repo"])
-                .help("Template to add as this Service, such as postgres or redis"),
+            value("command", None)
+                .value_name("COMMAND")
+                .help("Start command, split as a shell would [default: the image's]"),
         )
+        .arg(
+            crate::cli::repeated("var")
+                .value_name("NAME=VALUE")
+                .help("Set a variable; repeatable"),
+        )
+        .arg(
+            crate::cli::repeated("volume")
+                .value_name("VOLUME:/PATH")
+                .help("Mount a new Managed Volume; ployz volume add then makes it on a Server. Repeatable"),
+        )
+        .arg(super::super::unavailable::unbuilt_value("repo", "OWNER/REPO[@BRANCH]"))
+        .arg(super::super::unavailable::unbuilt_value("template", "DATABASE"))
 }
 
 pub(crate) fn list_command(command: Command) -> Command {
@@ -46,6 +64,187 @@ pub(crate) fn rename_command(command: Command) -> Command {
 }
 
 pub(crate) fn remove_command(command: Command) -> Command {
-    place::scoped(command.about("Remove a Service; it keeps running until a Deploy removes it"))
-        .arg(positional("service", true).help("Service name"))
+    place::scoped(base(
+        command,
+        "Stage removing a Service; it keeps running until ployz deploy removes it",
+    ))
+    .arg(
+        positional("service", true)
+            .help("Service name, or its Service ID when more than one Service has the name"),
+    )
+}
+
+/// Stage a draft Service from its flags.
+pub(crate) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
+    super::super::unavailable::refuse_unbuilt(root, &["repo", "template"])?;
+    let matches = leaf_matches(root);
+    let typed = matches
+        .get_one::<String>("name")
+        .cloned()
+        .unwrap_or_default();
+    let name = ServiceName::parse(&typed)?;
+    let image = matches
+        .get_one::<String>("image")
+        .cloned()
+        .unwrap_or_default();
+    let mut spec: RequestedServiceSpec = serde_json::from_value(json!({
+        "name": name,
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "", "pull_policy": "missing", "restart": {"name": "unless-stopped"}},
+    }))
+    .expect("a minimal Service spec");
+    let mut edits = vec![(Setting::Image, image)];
+    if let Some(replicas) = matches.get_one::<String>("replicas") {
+        edits.push((Setting::Replicas, replicas.clone()));
+    }
+    if let Some(command) = matches.get_one::<String>("command") {
+        edits.push((Setting::Command, command.clone()));
+    }
+    for var in matches.get_many::<String>("var").into_iter().flatten() {
+        let (key, value) = var.split_once('=').ok_or_else(|| {
+            Error::usage(format!("--var {var} needs a value, as in {var}=VALUE."))
+        })?;
+        edits.push((Setting::Var(key.to_owned()), value.to_owned()));
+    }
+    for (setting, value) in edits {
+        let edit = setting.edit(&spec, To::Text(value))?;
+        edit.land(&mut spec)
+            .expect("an edit made from the draft lands on it");
+    }
+    let mounts = matches
+        .get_many::<String>("volume")
+        .into_iter()
+        .flatten()
+        .map(|given| {
+            let (volume, path) = given
+                .split_once(':')
+                .filter(|(_, path)| path.starts_with('/'))
+                .ok_or_else(|| Error::usage(format!("--volume {given} needs VOLUME:/PATH.")))?;
+            Ok((DockerVolumeName::parse(volume)?, path.to_owned()))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    runtime()?.block_on(async {
+        let authoring = Authoring::open(root).await?;
+        mount(&authoring, &mut spec, &mounts).await?;
+        let base = authoring.base();
+        if base.services().any(|(_, running, _)| *running == name) {
+            return Err(Error::conflict(format!(
+                "A Service named {name} already runs in {}.",
+                authoring.namespace
+            ))
+            .hint(Hint::Next(format!("ployz set {name}.image=IMAGE"))));
+        }
+        authoring
+            .staging
+            .update(&authoring.namespace, |patch| {
+                patch.put_new(spec.clone());
+                Ok::<_, Error>(())
+            })
+            .await?;
+        let namespace = &authoring.namespace;
+        Ok(out.done(
+            &json!({ "namespace": namespace, "service": name, "staged": "new", "proposed": authoring.staging.proposes() }),
+            authoring.said_staged(name.as_str()),
+        )?)
+    })
+}
+
+/// Mount a new Managed Volume at each of `mounts` in `spec`, 5GB unless `volume add` says
+/// otherwise, each with a new birth that `volume add` places on a Server. A Volume that
+/// already holds data in the Environment is refused: its birth is the one that made it.
+async fn mount(
+    authoring: &Authoring,
+    spec: &mut RequestedServiceSpec,
+    mounts: &[(DockerVolumeName, String)],
+) -> Result<(), Error> {
+    if mounts.is_empty() {
+        return Ok(());
+    }
+    let listed = authoring
+        .client
+        .list_volumes(&authoring.live.machines)
+        .await;
+    let mut graph = json!({ "volumes": [], "mounts": [] });
+    for (name, path) in mounts {
+        let physical = authoring.namespace.volume_name(name);
+        let held = (listed.successes.iter())
+            .flat_map(|listed| listed.value.volumes.iter())
+            .any(|volume| volume.id.name == physical);
+        if held {
+            return Err(Error::conflict(format!(
+                "Volume {name} already holds data in {}; a new Service can't mount it yet.",
+                authoring.namespace
+            )));
+        }
+        let birth = VolumeBirth {
+            namespace: authoring.namespace.clone(),
+            name: name.to_string(),
+            made_at: ployz_core::authority::Timestamp::now(),
+            nonce: ployz_core::BirthNonce::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
+            adopts: None,
+            first_on: None,
+            restored: false,
+        };
+        let size = ProvisionedVolumeMaximumBytes::parse_gb("5GB").expect("a valid size");
+        let one = ployz_client::patch::volume_mount(name, size, &birth, path);
+        for key in ["volumes", "mounts"] {
+            let more = one.get(key).and_then(Value::as_array);
+            if let (Some(all), Some(more)) =
+                (graph.get_mut(key).and_then(Value::as_array_mut), more)
+            {
+                all.extend(more.iter().cloned());
+            }
+        }
+    }
+    let mut with = serde_json::to_value(&*spec).expect("a spec is JSON");
+    if let (Some(with), serde_json::Value::Object(graph)) = (with.as_object_mut(), graph) {
+        with.extend(graph);
+    }
+    *spec = serde_json::from_value(with).map_err(|error| {
+        Error::caused(
+            ployz_core::RpcErrorCode::InvalidArgument,
+            "These mounts don't fit together.",
+            error,
+        )
+    })?;
+    Ok(())
+}
+
+/// Stage removing a running Service, or drop a draft.
+pub(crate) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
+    let typed = leaf_matches(root)
+        .get_one::<String>("service")
+        .cloned()
+        .unwrap_or_default();
+    runtime()?.block_on(async {
+        let authoring = Authoring::open(root).await?;
+        let base = authoring.base();
+        let mut removed = None;
+        authoring
+            .staging
+            .update(&authoring.namespace, |patch| {
+                match authoring.named(&base, patch, &typed)? {
+                    Named::Running { id, name, .. } => {
+                        patch.remove(id, name.clone());
+                        removed = Some((name, Some(id)));
+                    }
+                    Named::Draft(spec) => {
+                        patch.drop_new(&spec.name);
+                        removed = Some((spec.name, None));
+                    }
+                }
+                Ok::<_, Error>(())
+            })
+            .await?;
+        let (name, id) = removed.expect("staged above");
+        let namespace = &authoring.namespace;
+        let sentence = match id {
+            Some(_) => authoring.said_staged(&format!("removing {name}")),
+            None => format!("Dropped {name} from {namespace}."),
+        };
+        Ok(out.done(
+            &json!({ "namespace": namespace, "service": name, "service_id": id, "staged": "remove" }),
+            sentence,
+        )?)
+    })
 }

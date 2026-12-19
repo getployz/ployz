@@ -21,8 +21,8 @@ ployz deployment cancel [OPTIONS] <id>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<id>` | The Deployment's ID, or its number in the Environment. |
 
 Needs `changes:deploy`.
@@ -37,8 +37,8 @@ ployz deployment follow [OPTIONS] [id]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<id>` | The Deployment's ID, or its number in the Environment. |
 | `--commit <SHA>` | Wait for the Deployment a push of this commit starts, by its full SHA, then follow it. |
 
@@ -54,8 +54,8 @@ ployz deployment ls [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--limit <limit>` | At most this many, 1-100 [default: 20]. |
 | `--cursor <cursor>` | The next_cursor of the previous page. |
 | `--service <SERVICE>` | Only Deployments that ship this Service. |
@@ -73,8 +73,8 @@ ployz deployment redeploy [OPTIONS] <id>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
 | `--detach` | Return the queued Deployment at once instead of following it. |
 | `<id>` | The Deployment's ID, or its number in the Environment. |
@@ -94,8 +94,8 @@ ployz deployment show [OPTIONS] <id>
 
 | Argument | What it does |
 | --- | --- |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<id>` | The Deployment's ID, or its number in the Environment. |
 
 See [troubleshooting/deployments.md](../../troubleshooting/deployments.md).
@@ -111,8 +111,8 @@ ployz deployment start [OPTIONS] <id>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
 | `--detach` | Return the queued Deployment at once instead of following it. |
 | `<id>` | The Deployment's ID, or its number in the Environment. |

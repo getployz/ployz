@@ -30,6 +30,10 @@ struct Fake {
     /// Each Server a confirmed step went to, and whether the run sent it.
     steps: Mutex<Vec<(MachineId, bool)>>,
     touched: Mutex<BTreeSet<MachineId>>,
+    /// Every Server the Cluster lists.
+    servers: BTreeSet<MachineId>,
+    /// The Volume copies each Server holds; a Server missing here fails its listing.
+    copies: BTreeMap<MachineId, Vec<DockerVolumeName>>,
 }
 
 impl Fake {
@@ -126,6 +130,41 @@ impl Fleet for Fake {
         Ok(format!("{image}@sha256:{}", "2".repeat(64)))
     }
 
+    fn every(&self) -> BTreeSet<MachineId> {
+        self.servers.clone()
+    }
+
+    async fn copies(
+        &self,
+        machine: MachineId,
+        _lease: ployz_core::DeployLease,
+    ) -> Result<ployz_core::VolumeInventory, RpcError> {
+        let Some(names) = self.copies.get(&machine) else {
+            return Err(RpcError::unanswered_target(
+                ployz_core::RpcErrorCode::Unavailable,
+                "Server did not list its Volumes".to_owned(),
+            ));
+        };
+        // A copy listed by name alone, as a Server lists one it couldn't inspect.
+        let failures = (names.iter())
+            .map(|name| ployz_core::VolumeObservationFailure {
+                id: ployz_core::DockerVolumeId {
+                    machine_id: machine,
+                    name: name.clone(),
+                },
+                error: RpcError::unanswered_target(
+                    ployz_core::RpcErrorCode::Unavailable,
+                    "inspect failed".to_owned(),
+                ),
+            })
+            .collect();
+        Ok(ployz_core::VolumeInventory {
+            volumes: Vec::new(),
+            failures,
+            incarnations: Vec::new(),
+        })
+    }
+
     async fn plan(
         &mut self,
         _intent: &DeployIntent,
@@ -184,7 +223,15 @@ fn bump() -> Patch {
 
 async fn deploy(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
     let signer = Signer::from_seed(&[7; 32]);
-    run(fake, &bump(), &signer, &CancellationToken::new(), None).await
+    run(
+        fake,
+        &bump(),
+        &signer,
+        &CancellationToken::new(),
+        None,
+        &super::FirstCopies::new(),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -364,4 +411,72 @@ fn a_run_leases_the_server_a_pre_start_snapshot_is_taken_on() {
     assert_eq!(operated, BTreeSet::from([edge.id]));
     let planned = super::planned(plan, crate::deploy::pipeline::CensusTail::default());
     assert_eq!(planned.touched, BTreeSet::from([edge.id, data.id]));
+}
+
+fn data() -> DockerVolumeName {
+    DockerVolumeName::parse("shop--production_data").unwrap()
+}
+
+/// Two Servers, the plan touching only the first and making `data`'s first copy there,
+/// each holding the copies `copies` gives it.
+fn first_copy_on_one_of_two(copies: &[(char, &[DockerVolumeName])]) -> Fake {
+    Fake {
+        births: true,
+        servers: BTreeSet::from([machine('1'), machine('2')]),
+        copies: (copies.iter())
+            .map(|(server, names)| (machine(*server), names.to_vec()))
+            .collect(),
+        ..Fake::with_plans(&[&[machine('1')], &[machine('1')]])
+    }
+}
+
+async fn deploy_first_copy(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
+    let signer = Signer::from_seed(&[7; 32]);
+    let first = super::FirstCopies::from([(data(), machine('1'))]);
+    run(
+        fake,
+        &bump(),
+        &signer,
+        &CancellationToken::new(),
+        None,
+        &first,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_first_copy_leases_every_server_though_the_plan_touches_one() {
+    let mut fake = first_copy_on_one_of_two(&[('1', &[]), ('2', &[])]);
+    let deployed = deploy_first_copy(&mut fake).await.unwrap().unwrap();
+    assert_eq!(
+        deployed.held.keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([machine('1'), machine('2')])
+    );
+    assert_eq!(fake.count("confirm"), 1);
+}
+
+#[tokio::test]
+async fn a_first_copy_is_refused_when_another_server_already_holds_the_volume() {
+    let mut fake = first_copy_on_one_of_two(&[('1', &[]), ('2', &[data()])]);
+    let refused = deploy_first_copy(&mut fake).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::CopyElsewhere { volume, machines })
+            if *volume == data() && *machines == [machine('2')]),
+        "{refused:?}"
+    );
+    assert_eq!(fake.count("confirm"), 0);
+    assert_eq!(fake.count("release"), fake.count("acquire"));
+}
+
+#[tokio::test]
+async fn a_first_copy_is_refused_when_a_server_that_could_hold_it_lists_nothing() {
+    let mut fake = first_copy_on_one_of_two(&[('1', &[])]);
+    let refused = deploy_first_copy(&mut fake).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::FirstCopyUnread { machines })
+            if *machines == [machine('2')]),
+        "{refused:?}"
+    );
+    assert_eq!(fake.count("confirm"), 0);
+    assert_eq!(fake.count("release"), fake.count("acquire"));
 }
