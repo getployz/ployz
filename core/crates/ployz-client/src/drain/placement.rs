@@ -631,20 +631,22 @@ pub fn destination(
     }
 }
 
-/// Whether converging `service` on `snapshot` could start a copy on another Server: some
-/// Server is among the ones a move of it may pick. A signed-out drain, which can't read
-/// signed versions, refuses such a Service before it turns anything off. That is wider than
-/// the Server's own rule: one can admit an unsigned copy that reaches no data, running it
-/// from an image it pulled itself by the digest the move names, as the copy's pull policy
-/// allows. A copy that only waits Out, is held, or has nowhere
-/// to go starts nothing.
+/// The specs of `service`'s copies that converging it on `snapshot` could start on another
+/// Server: some Server is among the ones a move of each may pick. A drain that can't sign
+/// needs a kept version of each before it turns anything off. That is wider than the
+/// Server's own rule: one can admit an unsigned copy that reaches no data, running it from
+/// an image it pulled itself by the digest the move names, as the copy's pull policy
+/// allows. A copy that only waits Out, is held, or has nowhere to go starts nothing.
 #[must_use]
-pub fn needs_version(snapshot: &DeploySnapshot, service: &ServiceKey) -> bool {
-    let stranded = movable(snapshot, service);
+pub fn needing_version<'a>(
+    snapshot: &'a DeploySnapshot,
+    service: &ServiceKey,
+) -> Vec<&'a ResolvedServiceSpec> {
+    let mut stranded = movable(snapshot, service);
     if refusal(snapshot, service, &stranded).is_some() {
-        return false;
+        return Vec::new();
     }
-    stranded.iter().any(|container| {
+    stranded.retain(|container| {
         shares(&container.resolved_spec, snapshot, container)
             .iter()
             .any(|held| {
@@ -656,7 +658,14 @@ pub fn needs_version(snapshot: &DeploySnapshot, service: &ServiceKey) -> bool {
                 )
                 .is_ok_and(|machines| !machines.is_empty())
             })
-    })
+    });
+    let mut specs: Vec<&ResolvedServiceSpec> = Vec::new();
+    for container in stranded {
+        if !specs.contains(&&container.resolved_spec) {
+            specs.push(&container.resolved_spec);
+        }
+    }
+    specs
 }
 
 fn shares(

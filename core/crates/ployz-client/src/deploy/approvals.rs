@@ -5,13 +5,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::cluster::Carried;
+use crate::cluster::{Call, Carried, Client};
 use ployz_core::{
-    ContainerLocator, ContainerWant, Namespace, ResolvedServiceSpec, RunTarget, ServiceName,
+    AnswerWhen, ContainerKind, ContainerLocator, ContainerWant, CreationKey, FORBIDDEN_CODE, Gen,
+    KeptServiceVersion, ListServiceVersionsRequest, MachineId, MachineTarget, Namespace,
+    NewContainer, ResolvedServiceSpec, RpcErrorCode, RunRotation, RunTarget,
+    SIGNED_VERSION_CAPABILITY, ServiceName, SlotKey,
     authority::{
         BuiltImageDigest, CommitAuthority, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion,
-        Signed, SourceBuilt, VerifiedBuild, version::MAX_PRESENTED,
+        Signed, SourceBuilt, VerifiedBuild,
+        version::{MAX_CHECKED, MAX_PRESENTED},
     },
+    op,
 };
 
 /// The signatures a client hands each Server with a Container change.
@@ -41,6 +46,180 @@ enum Versions {
     /// A Deploy's: the versions of each Service it creates, by the digest each signs. A
     /// copy carries those of its own spec's digest and the parentless ones they edit.
     ByService(BTreeMap<ServiceName, Vec<Kept>>),
+    /// A drain's: each moved copy runs its own spec, so its versions are read from the
+    /// Servers when the drain reaches it.
+    Kept(KeptVersions),
+}
+
+/// The signed versions the Servers keep of what they ran. A Server can withhold a version
+/// but not forge one: each Server a copy moves to checks every signature against the keys
+/// it trusts.
+#[derive(Clone)]
+pub struct KeptVersions {
+    client: Client,
+    /// The Servers asked, in order, until one keeps a version of the spec.
+    servers: Vec<MachineId>,
+}
+
+impl std::fmt::Debug for KeptVersions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("KeptVersions")
+            .field("servers", &self.servers)
+            .finish_non_exhaustive()
+    }
+}
+
+impl KeptVersions {
+    #[must_use]
+    pub fn new(client: Client, servers: Vec<MachineId>) -> Self {
+        Self { client, servers }
+    }
+
+    /// What the Servers keep of exactly `spec` in `namespace`: every Server that answers is
+    /// asked, and the signatures of each row it keeps for the spec are joined, the newest
+    /// row's first, so a row one Server kept under a key since removed doesn't hide another
+    /// Server's. A Server that can't be read is passed over. `None` when none keeps a
+    /// signature.
+    pub async fn of(
+        &self,
+        namespace: &Namespace,
+        spec: &ResolvedServiceSpec,
+    ) -> Option<KeptServiceVersion> {
+        let mut rows = Vec::new();
+        for server in &self.servers {
+            let request = ListServiceVersionsRequest {
+                service_id: spec.service_id,
+            };
+            let read = self
+                .client
+                .clone()
+                .call::<op::ListServiceVersions>(
+                    request,
+                    Call::read().to(&MachineTarget::from(server)),
+                )
+                .await;
+            match read {
+                Ok(kept) => rows.extend(
+                    kept.versions
+                        .into_iter()
+                        .filter(|kept| keeps(kept, namespace, spec)),
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, %server, service = %spec.name, "could not read a Server's kept versions");
+                }
+            }
+        }
+        join(rows)
+    }
+
+    /// [`Self::of`], when `probe` admits it now: a Server checks the kept signatures
+    /// against the keys it trusts and the Service's floor, as a move's target will, and
+    /// creates nothing. Only that refusal counts; a probe that can't be read, or that
+    /// can't check, leaves the move to find out.
+    pub async fn admitted(
+        &self,
+        namespace: &Namespace,
+        spec: &ResolvedServiceSpec,
+        probe: Option<&MachineId>,
+    ) -> Option<KeptServiceVersion> {
+        let kept = self.of(namespace, spec).await?;
+        let Some(probe) = probe else {
+            return Some(kept);
+        };
+        let carried = Carried {
+            rule: None,
+            versions: kept.signed.clone(),
+            source_built: kept.source_built.clone(),
+        };
+        let checked = self
+            .client
+            .check_container(
+                probe,
+                probe_want(namespace, spec),
+                async |_: &ContainerWant| carried,
+            )
+            .await;
+        match checked {
+            Err(error)
+                if error.code == RpcErrorCode::from(FORBIDDEN_CODE)
+                    && error
+                        .details
+                        .get("capability")
+                        .and_then(|named| named.as_str())
+                        == Some(SIGNED_VERSION_CAPABILITY) =>
+            {
+                None
+            }
+            Ok(()) | Err(_) => Some(kept),
+        }
+    }
+
+    async fn carried(
+        &self,
+        new: &NewContainer,
+    ) -> (Vec<Signed<ServiceVersion>>, Option<SourceBuilt>) {
+        match self.of(&new.slot.namespace, &new.resolved_spec).await {
+            Some(kept) => (kept.signed, kept.source_built),
+            None => (Vec::new(), None),
+        }
+    }
+}
+
+/// The rows kept of one spec as one: the newest row with every other row's signatures
+/// after its own. A Server checks at most [`MAX_CHECKED`] signatures, and refuses a
+/// creation whose unchecked statements hold a forget, so forgets go first and the rest
+/// stop at that many. `None` when no row holds a signature.
+fn join(mut rows: Vec<KeptServiceVersion>) -> Option<KeptServiceVersion> {
+    rows.sort_by_key(|kept| std::cmp::Reverse(kept.kept_at));
+    let mut rows = rows.into_iter();
+    let mut joined = rows.next()?;
+    for row in rows {
+        for signed in row.signed {
+            if !joined.signed.contains(&signed) {
+                joined.signed.push(signed);
+            }
+        }
+    }
+    joined
+        .signed
+        .sort_by_key(|signed| !signed.open().is_ok_and(|body| body.forget_older));
+    joined.signed.truncate(MAX_CHECKED);
+    (!joined.signed.is_empty()).then_some(joined)
+}
+
+/// A creation of `spec` a probe checks: a slot no move uses.
+fn probe_want(namespace: &Namespace, spec: &ResolvedServiceSpec) -> ContainerWant {
+    ContainerWant::Running {
+        container: RunTarget::New(NewContainer {
+            slot: SlotKey {
+                namespace: namespace.clone(),
+                service: spec.name.clone(),
+                kind: ContainerKind::ServiceContainer,
+                creation_key: CreationKey::try_from(format!("kept-check:{}", spec.service_id))
+                    .expect("a probe's slot key is short and nonempty"),
+            },
+            resolved_spec: spec.clone(),
+            r#gen: Gen::FIRST,
+            deployment_id: None,
+            registry_auth: None,
+            registry_login: None,
+            image_prepared: true,
+            answer: AnswerWhen::Started,
+            image_id: None,
+            replaces: None,
+            source_built: None,
+        }),
+        rotation: RunRotation::Pending,
+        run: None,
+    }
+}
+
+/// Whether `kept` signs `spec` in `namespace`, by the digest its Server checks: the
+/// spec's own, or its source's when the versions sign the source its image was built from.
+fn keeps(kept: &KeptServiceVersion, namespace: &Namespace, spec: &ResolvedServiceSpec) -> bool {
+    let built = (kept.source_built.as_ref()).filter(|built| runs_built(built, spec));
+    kept.namespace == *namespace && digest(namespace, spec, built) == Some(kept.digest)
 }
 
 fn digest(
@@ -173,6 +352,16 @@ impl Approvals {
         }
     }
 
+    /// Read each new creation's versions from the Servers, by the digest of its own spec.
+    #[must_use]
+    pub fn kept(kept: KeptVersions) -> Self {
+        Self {
+            proofs: RuleProofs::default(),
+            versions: Versions::Kept(kept),
+            built: BTreeMap::new(),
+        }
+    }
+
     pub fn note_source_built(&mut self, service: ServiceName, built: SourceBuilt) {
         self.built.insert(service, built);
     }
@@ -222,6 +411,13 @@ impl Approvals {
                     .collect();
                 (versions, built.cloned())
             }
+            (
+                ContainerWant::Running {
+                    container: RunTarget::New(new),
+                    ..
+                },
+                Versions::Kept(kept),
+            ) => kept.carried(new).await,
             (
                 ContainerWant::Running { .. }
                 | ContainerWant::Held { .. }

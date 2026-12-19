@@ -9,7 +9,7 @@ use ployz_core::{Hint, MachineName, MachineTarget, QualifiedService, RpcError};
 use serde_json::Value;
 
 use super::target;
-use crate::deploy::Approvals;
+use crate::deploy::{Approvals, KeptVersions};
 use crate::drain::{
     DrainError, DrainOutcome, DrainReport, DrainScope, DrainStep, Move, MoveFailure, OldCopyEnd,
     Remaining, ServiceDrain, ServicesRole, StayReason, Stop, Unconfirmed,
@@ -30,17 +30,47 @@ pub(in crate::handlers) fn drain(
     let device = super::holds_device_key(matches)?;
     crate::handlers::runtime()?.block_on(async {
         let mut client = route::connect_full(matches, context).await?;
-        if !signs_moves(&client, device) {
-            let unsigned = crate::drain::needing_versions(&mut client, &target, &scope)
+        // As the SDK's drain does, each Server takes a copy this Device moves as its own.
+        let approvals = if signs_moves(&client, device) {
+            Approvals::default()
+        } else {
+            let moving = crate::drain::needing_versions(&mut client, &target, &scope)
                 .await
                 .map_err(|error| refusal(matches, error))?;
+            let servers = client.machines().await?;
+            let drained = crate::cluster::visible_machine(&target, &servers)?
+                .machine
+                .id;
+            // A Server that could take a moved copy checks each kept version, so a version
+            // its keys or the Service's floor refuse now stops the drain here.
+            let probe = servers
+                .iter()
+                .find(|server| {
+                    server.machine.id != drained
+                        && server.machine.accepts_services
+                        && server.invites_rpc()
+                })
+                .map(|server| server.machine.id);
+            let kept = KeptVersions::new(
+                client.clone(),
+                servers.iter().map(|server| server.machine.id).collect(),
+            );
+            let mut unsigned: Vec<QualifiedService> = Vec::new();
+            for (service, spec) in &moving {
+                if !unsigned.contains(service)
+                    && kept
+                        .admitted(&service.namespace, spec, probe.as_ref())
+                        .await
+                        .is_none()
+                {
+                    unsigned.push(service.clone());
+                }
+            }
             if !unsigned.is_empty() {
                 return Err(unsigned_moves(selector, &unsigned));
             }
-        }
-        // As the SDK's drain does: each Server takes a moved copy as this Device's, so
-        // the drain carries no signed versions.
-        let approvals = Approvals::default();
+            Approvals::kept(kept)
+        };
         let cancellation = crate::cancellation::on_ctrl_c();
         let report = client
             .drain(&target, &scope, approvals, &cancellation, &mut show)
@@ -142,14 +172,14 @@ fn signs_moves(client: &crate::connect::Client, device: bool) -> bool {
     }
 }
 
-/// The refusal, before anything is turned off, for a drain whose `services` would move to
-/// a Server that refuses them unsigned, from a caller that can't sign them.
+/// The refusal, before anything is turned off, for moves the caller can't sign and no Server
+/// keeps a version of that a Server would still take.
 fn unsigned_moves(server: &str, services: &[QualifiedService]) -> Error {
     let named: Vec<String> = services.iter().map(ToString::to_string).collect();
-    crate::handlers::unavailable::feature(&format!(
-        "Moving {} off {server} other than as an approved Device",
+    Error::from(RpcError::conflict(format!(
+        "{} can't move off {server}: no Server keeps a signed version of what runs there that your Servers still accept. Drain it from an approved Device.",
         named.join(", ")
-    ))
+    )))
 }
 
 /// A Drain's error as the CLI reports it. One that left services off names the command

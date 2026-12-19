@@ -24,8 +24,8 @@ use futures_util::stream::FuturesUnordered;
 use futures_util::{FutureExt, StreamExt};
 use ployz_core::{
     ContainerKind, CopyRotation, EnvironmentValues, LiveServices, Machine, MachineId, MachineName,
-    MachineTarget, MachineUpdate, Namespace, QualifiedService, RpcError, RpcErrorCode, ServiceMode,
-    UpdateMachineRequest, op,
+    MachineTarget, MachineUpdate, Namespace, QualifiedService, ResolvedServiceSpec, RpcError,
+    RpcErrorCode, ServiceMode, UpdateMachineRequest, op,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -446,9 +446,9 @@ impl DrainClientExt for Client {
     }
 }
 
-/// The Services a Drain of `target` within `scope` could move onto another Server, where a
-/// new copy may need a signed version. Reads only, so a signed-out caller can refuse before
-/// the Drain changes anything.
+/// The copies on `target` a Drain within `scope` could move onto another Server, where
+/// each new copy may need a signed version for its spec, one per Service and spec. Reads
+/// only, so a caller that can't sign refuses before the Drain changes anything.
 ///
 /// # Errors
 ///
@@ -457,7 +457,7 @@ pub async fn needing_versions(
     client: &mut Client,
     target: &MachineTarget,
     scope: &DrainScope,
-) -> Result<Vec<QualifiedService>, DrainError> {
+) -> Result<Vec<(QualifiedService, ResolvedServiceSpec)>, DrainError> {
     let machines = client.machines().await?;
     let server = visible_machine(target, &machines)
         .map_err(|error| DrainError::Unchanged(Stop::Refused(error)))?
@@ -479,7 +479,7 @@ fn unsigned_moves(
     mut snapshot: DeploySnapshot,
     server: &MachineId,
     scope: &DrainScope,
-) -> Result<Vec<QualifiedService>, String> {
+) -> Result<Vec<(QualifiedService, ResolvedServiceSpec)>, String> {
     if let Some(failure) = snapshot
         .container_failures
         .iter()
@@ -510,23 +510,26 @@ fn unsigned_moves(
         .collect();
     services.sort();
     services.dedup();
-    services.retain(|service| placement::needs_version(&snapshot, service));
     // Named as a person reads them, by the name each routes under on `server`.
-    let mut names = services
-        .iter()
-        .filter_map(|key| {
-            snapshot
-                .containers
-                .iter()
-                .find(|container| {
-                    container.machine_id == *server && container.service_key() == *key
-                })
-                .map(ployz_core::ContainerObservation::identity)
-        })
-        .collect::<Vec<_>>();
-    names.sort();
-    names.dedup();
-    Ok(names)
+    let mut moving: Vec<(QualifiedService, ResolvedServiceSpec)> = Vec::new();
+    for key in &services {
+        let Some(name) = snapshot
+            .containers
+            .iter()
+            .find(|container| container.machine_id == *server && container.service_key() == *key)
+            .map(ployz_core::ContainerObservation::identity)
+        else {
+            continue;
+        };
+        for spec in placement::needing_version(&snapshot, key) {
+            let copy = (name.clone(), spec.clone());
+            if !moving.contains(&copy) {
+                moving.push(copy);
+            }
+        }
+    }
+    moving.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(moving)
 }
 
 /// A Service a Drain moves: its key, which every move reads its copies by, and the name it

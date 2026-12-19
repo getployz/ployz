@@ -62,6 +62,14 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: only a person breaks a lease, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.service.versions.v1",
+        "skipped: a drain reads kept versions from each Server that answers, and refuses before it turns anything off when none keeps one",
+    ),
+    (
+        "ployz.service.deploy-history.v1",
+        "refused legibly: nothing reads deploy history yet, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.backup.bucket.v1",
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),

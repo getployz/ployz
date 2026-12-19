@@ -12,13 +12,16 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use hex::encode as hex_encode;
 use ployz_core::{
     Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun, CopyRotation,
-    DeploymentLogId, DockerVolumeName, KeptVolume, Namespace, ResolvedServiceSpec, SlotKey,
+    DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume, Namespace,
+    ResolvedServiceSpec, ServiceId, SlotKey,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
+
+use super::service_versions::{self, KeptVersion};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS containers (
@@ -913,14 +916,19 @@ impl MachineSpecStore {
         spec: &ResolvedServiceSpec,
         admitted_by: &crate::machine::AdmittedBy,
         replaced: Option<&ContainerId>,
+        kept: Option<(&Namespace, &KeptVersion)>,
     ) -> Result<(), Error> {
         let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
         let replaced = replaced.map(ContainerId::to_string);
+        let kept = kept.map(|(namespace, kept)| (namespace.clone(), spec.clone(), kept.clone()));
         self
             .write(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 row.put(&transaction)?;
+                if let Some((namespace, spec, kept)) = &kept {
+                    service_versions::keep(&transaction, namespace, spec, kept)?;
+                }
                 if let Some(replaced) = replaced {
                     let rotation: Option<String> = transaction
                         .query_row(
@@ -943,6 +951,35 @@ impl MachineSpecStore {
                 Ok(())
             })
             .await
+    }
+
+    /// The versions this Machine kept for `service_id`, newest first.
+    pub async fn kept_versions(
+        &self,
+        service_id: ServiceId,
+    ) -> Result<Vec<KeptServiceVersion>, Error> {
+        self.run(move |connection| service_versions::versions(connection, service_id))
+            .await
+    }
+
+    /// How this Machine's recent creations of `service_id`'s copies ended, newest first.
+    pub async fn deploy_history(&self, service_id: ServiceId) -> Result<Vec<DeployRecord>, Error> {
+        self.run(move |connection| service_versions::history(connection, service_id))
+            .await
+    }
+
+    pub async fn record_deploy(
+        &self,
+        service_id: ServiceId,
+        record: DeployRecord,
+    ) -> Result<(), Error> {
+        self.write(move |connection| {
+            let transaction = connection.transaction()?;
+            service_versions::record(&transaction, service_id, &record)?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
     }
 
     /// Point each listed slot with no holder at the listed Container holding its spec.
@@ -1498,6 +1535,7 @@ fn initialize(path: &Path) -> Result<Connection, Error> {
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     connection.execute_batch(SCHEMA)?;
     connection.execute_batch(KEY_NAMED_SERVICES)?;
+    connection.execute_batch(service_versions::SCHEMA)?;
     Ok(connection)
 }
 

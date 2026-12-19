@@ -34,6 +34,7 @@ mod rule_runner;
 mod sealing;
 mod sealing_recovery;
 mod upgrade;
+mod versions;
 mod volume;
 pub use backup::*;
 pub use build_grant::*;
@@ -53,6 +54,7 @@ pub use rule_runner::*;
 pub use sealing::*;
 pub use sealing_recovery::*;
 pub use upgrade::*;
+pub use versions::*;
 pub use volume::*;
 
 use prost::Message;
@@ -550,6 +552,8 @@ define_responses! {
     DeployLeaseRenewed(DeployLeaseRenewed) => "deploy_lease_renewed";
     DeployLeaseReleased(DeployLeaseReleased) => "deploy_lease_released";
     DeployLeaseBroken(DeployLeaseBroken) => "deploy_lease_broken";
+    ServiceVersions(ServiceVersions) => "service_versions";
+    DeployHistory(DeployHistory) => "deploy_history";
     CertificateMaterialPublished(CertificateMaterialPublished) => "certificate_material_published";
     LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";

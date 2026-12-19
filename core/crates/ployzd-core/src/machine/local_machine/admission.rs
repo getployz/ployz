@@ -4,7 +4,7 @@ use ployz_core::{
     ClientKey, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerWant,
     DeviceCode, Namespace, NewContainer, QualifiedService, ResolvedServiceSpec, RunTarget, Sealing,
     authority::{
-        Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
+        Approver, AuthorityRefusal, Budget, MismatchField, PayloadDigest, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
         VerifiedBuild, VersionFacts, deploy::Creation, version,
     },
@@ -17,7 +17,7 @@ use super::{
     Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, LogUnavailable, RecordOwner,
     Scope,
 };
-use crate::docker::ContainerRuntime;
+use crate::docker::{ContainerRuntime, KeptVersion};
 
 /// Who admitted a Container, and when, kept with it for as long as it exists.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -292,6 +292,8 @@ pub struct AdmittedSpec {
     /// The image a registry rule's pull placed here, which every Container this admission
     /// makes, adopts or starts must run.
     pin: Option<ployz_core::ImageDigest>,
+    /// The signed versions that admitted it, which its create keeps.
+    kept: Option<KeptVersion>,
 }
 
 impl std::fmt::Debug for AdmittedSpec {
@@ -331,6 +333,7 @@ impl AdmittedSpec {
             hook: None,
             preview_image: None,
             pin: None,
+            kept: None,
         })
     }
 
@@ -367,6 +370,11 @@ impl AdmittedSpec {
     /// registry rule.
     pub(crate) fn pin(&self) -> Option<&ployz_core::ImageDigest> {
         self.pin.as_ref()
+    }
+
+    /// The signed versions that admitted the spec, which its create keeps.
+    pub(crate) fn kept(&self) -> Option<&KeptVersion> {
+        self.kept.as_ref()
     }
 
     /// Whether the admission covers opening `value`: a version's signers covered the
@@ -444,6 +452,7 @@ impl AdmittedSpec {
             hook: None,
             preview_image: None,
             pin: None,
+            kept: None,
         }
     }
 
@@ -466,6 +475,7 @@ impl AdmittedSpec {
             hook: None,
             preview_image: None,
             pin: None,
+            kept: None,
         }
     }
 }
@@ -519,7 +529,7 @@ impl LocalMachine {
             Error::DeployRefused(refusal.naming_volume(&new.resolved_spec))
         };
         let spec = AdmittedSpec::hash(&new.slot.namespace, &new.resolved_spec).map_err(refused)?;
-        let admitted = |by, verified, hook, pin| {
+        let admitted = |by, verified, hook, pin, kept| {
             Ok(Some(AdmittedSpec {
                 spec,
                 by,
@@ -528,6 +538,7 @@ impl LocalMachine {
                 hook,
                 preview_image: None,
                 pin,
+                kept,
             }))
         };
         // One budget for every signature this attempt opens, whichever proof carries it.
@@ -541,7 +552,19 @@ impl LocalMachine {
                 .approved_versions(new, &service, versions, &mut budget, admit)
                 .await?
             {
-                Ok(by) => return admitted(by, None, None, None),
+                Ok((by, digest, verified)) => {
+                    let signers: Vec<Approver> = match &by {
+                        AdmittedBy::Keys { keys, .. } => {
+                            keys.iter().map(|(key, _)| key.approver()).collect()
+                        }
+                        AdmittedBy::Rule { .. } | AdmittedBy::Local { .. } | AdmittedBy::Legacy => {
+                            Vec::new()
+                        }
+                    };
+                    let kept =
+                        KeptVersion::of(digest, &verified, &signers, new.source_built.clone());
+                    return admitted(by, None, None, None, Some(kept));
+                }
                 // A creation at Full access would hide that the forget failed.
                 Err(refusal) if asks_to_forget(versions, &self.record().trusted_keys()) => {
                     return Err(refused(refusal));
@@ -562,6 +585,7 @@ impl LocalMachine {
                         admitted_rule.verified,
                         admitted_rule.hook,
                         admitted_rule.pin,
+                        None,
                     );
                 }
                 Err(Error::RuleDeployRefused(_)) if matches!(scope, Scope::Full(_)) => {}
@@ -584,7 +608,7 @@ impl LocalMachine {
                 unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
             ));
         }
-        admitted(by, None, None, None)
+        admitted(by, None, None, None, None)
     }
 
     /// The admission of `new`'s spec under `versions`: every key that signed one of them,
@@ -604,7 +628,10 @@ impl LocalMachine {
         versions: &[Signed<ServiceVersion>],
         budget: &mut Budget,
         admit: Admit,
-    ) -> Result<Result<AdmittedBy, AuthorityRefusal>, Error> {
+    ) -> Result<
+        Result<(AdmittedBy, PayloadDigest, Vec<Signed<ServiceVersion>>), AuthorityRefusal>,
+        Error,
+    > {
         self.versions_admit(
             (
                 &new.slot.namespace,
@@ -650,7 +677,10 @@ impl LocalMachine {
         versions: &[Signed<ServiceVersion>],
         budget: &mut Budget,
         admit: Admit,
-    ) -> Result<Result<AdmittedBy, AuthorityRefusal>, Error> {
+    ) -> Result<
+        Result<(AdmittedBy, PayloadDigest, Vec<Signed<ServiceVersion>>), AuthorityRefusal>,
+        Error,
+    > {
         let record = self.record();
         let cluster = self.cluster_key(record.phase());
         if let Some(built) = built
@@ -714,11 +744,15 @@ impl LocalMachine {
             keys,
             approved.digest.short(),
         );
-        Ok(Ok(AdmittedBy::Keys {
-            service: service.clone(),
-            keys,
-            reach: Some(approved.reach),
-        }))
+        Ok(Ok((
+            AdmittedBy::Keys {
+                service: service.clone(),
+                keys,
+                reach: Some(approved.reach),
+            },
+            approved.digest,
+            approved.verified,
+        )))
     }
 
     /// What a kept admission is checked against when it is used.

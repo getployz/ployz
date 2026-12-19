@@ -34,6 +34,7 @@ pub(crate) use peer_pull::ImageProxy;
 pub(crate) use refused::RefusedStarts;
 mod private_access;
 mod processes;
+mod service_versions;
 mod spec_store;
 mod standing;
 use standing::Standing;
@@ -92,6 +93,7 @@ pub use limits::UnappliedLimits;
 pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
+pub use service_versions::{KeptVersion, outcome_of};
 pub use spec_store::{Error as SpecStoreError, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
@@ -549,6 +551,11 @@ impl ContainerRuntime {
     #[must_use]
     pub fn lifecycle(&self) -> &Lifecycle {
         &self.lifecycle
+    }
+
+    #[must_use]
+    pub fn specs(&self) -> &MachineSpecStore {
+        &self.specs
     }
 
     /// Opens Sealed env values with the Sealing Key kept in `data_dir`.
