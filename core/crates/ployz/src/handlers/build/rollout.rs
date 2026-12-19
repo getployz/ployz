@@ -184,10 +184,7 @@ pub(super) async fn roll_out(
     let leases = match Leases::acquire(&calls, &ask, &signed).await {
         Ok(leases) => leases,
         Err(LeaseError::Held { machine, .. }) => {
-            return Err(BuildCommandError::Leased(format!(
-                "Another Deploy still holds this Environment on Server {machine}"
-            ))
-            .into());
+            return Err(BuildCommandError::Leased { machine }.into());
         }
         Err(LeaseError::Refused { machine, source }) => {
             return Err(Error::from(source)

@@ -56,8 +56,8 @@ enum BuildCommandError {
     Cancelled,
     #[error("{0}")]
     Rule(&'static str),
-    #[error("{0}")]
-    Leased(String),
+    #[error("Another Deploy still holds this Environment on Server {machine}")]
+    Leased { machine: ployz_core::MachineId },
     #[error("the rollout did not finish on every Server: {0}")]
     Unfinished(String),
 }
@@ -643,6 +643,7 @@ pub(super) fn command(command: clap::Command) -> clap::Command {
         .arg(
             value("cluster", None)
                 .env(env::CLUSTER)
+                .hide_env_values(true)
                 .help("On a GitHub Actions run, build under the Cluster's automatic deploy rules and roll out to their Servers: <Sealing public key>:<Server identity>@<ip>[,<ip>...]"),
         )
         .arg(
