@@ -150,7 +150,9 @@ impl HeldRule {
             return Err(RuleRefusal::Services);
         }
         for service in &body.services {
-            let spec = &self.templates[&service.name];
+            let Some(spec) = self.templates.get(&service.name) else {
+                return Err(RuleRefusal::Services);
+            };
             if template(spec, &body.namespace).ok() != Some(service.template) {
                 return Err(RuleRefusal::Template(service.name.clone()));
             }
@@ -689,7 +691,12 @@ impl LocalMachineRecord {
         let ids: BTreeSet<RuleId> = settings(&self.history)
             .filter_map(|(_, item)| match &item.value {
                 Value::Rule(held) => Some(held.rule),
-                _ => None,
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Bucket(_)
+                | Value::Certificate { .. }
+                | Value::Ingress { .. }
+                | Value::Witness { .. } => None,
             })
             .collect();
         ids.into_iter()

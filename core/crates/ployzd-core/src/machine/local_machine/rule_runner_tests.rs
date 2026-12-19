@@ -243,25 +243,29 @@ fn stale() -> CommitSha {
 
 /// What refused a request, short enough to table.
 fn why<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
-    match result.expect_err("the request is refused") {
-        Error::RuleDeployRefused(RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch { field }))
-        | Error::RuleGrantRefused(AuthorityRefusal::Mismatch { field }) => format!("{field:?}"),
-        Error::RuleDeployRefused(RuleDeployRefusal::Proof(ProofRefusal::Claim(
-            AuthorityRefusal::Mismatch { field },
-        )))
-        | Error::RuleProofRefused(ProofRefusal::Claim(AuthorityRefusal::Mismatch { field })) => {
-            format!("claim {field:?}")
-        }
-        Error::RuleDeployRefused(RuleDeployRefusal::Proof(ProofRefusal::Token(_)))
-        | Error::RuleProofRefused(ProofRefusal::Token(_)) => "token".to_owned(),
-        Error::RuleGrantRefused(AuthorityRefusal::ProofReplayed) => "replayed".to_owned(),
-        Error::RuleHeadUnread(_) | Error::RuleDeployRefused(RuleDeployRefusal::Head(_)) => {
+    match result {
+        Err(
+            Error::RuleDeployRefused(RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch { field }))
+            | Error::RuleGrantRefused(AuthorityRefusal::Mismatch { field }),
+        ) => format!("{field:?}"),
+        Err(
+            Error::RuleDeployRefused(RuleDeployRefusal::Proof(ProofRefusal::Claim(
+                AuthorityRefusal::Mismatch { field },
+            )))
+            | Error::RuleProofRefused(ProofRefusal::Claim(AuthorityRefusal::Mismatch { field })),
+        ) => format!("claim {field:?}"),
+        Err(
+            Error::RuleDeployRefused(RuleDeployRefusal::Proof(ProofRefusal::Token(_)))
+            | Error::RuleProofRefused(ProofRefusal::Token(_)),
+        ) => "token".to_owned(),
+        Err(Error::RuleGrantRefused(AuthorityRefusal::ProofReplayed)) => "replayed".to_owned(),
+        Err(Error::RuleHeadUnread(_) | Error::RuleDeployRefused(RuleDeployRefusal::Head(_))) => {
             "head unread".to_owned()
         }
-        Error::RuleRunnerRefused(RuleRunnerRefusal::Install(RuleRefusal::TooLarge(_))) => {
+        Err(Error::RuleRunnerRefused(RuleRunnerRefusal::Install(RuleRefusal::TooLarge(_)))) => {
             "too large".to_owned()
         }
-        Error::RuleRunnerRefused(refusal) => format!("runner {refusal:?}"),
+        Err(Error::RuleRunnerRefused(refusal)) => format!("runner {refusal:?}"),
         other => panic!("not a rule refusal: {other:?}"),
     }
 }

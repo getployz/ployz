@@ -363,7 +363,7 @@ fn rule_machines(record: &LocalMachineRecord, rule: &AutoDeployRule) -> Vec<Rule
                 .collect();
             ips.dedup();
             RuleMachine {
-                id: machine.id.clone(),
+                id: machine.id,
                 management_identity: machine.runtime.management_identity,
                 addresses: ips
                     .into_iter()

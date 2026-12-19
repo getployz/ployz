@@ -204,6 +204,10 @@ fn refusal(code: RpcErrorCode, message: &str) -> RuleRunnerReply {
 
 /// What a runner reads of a refusal: its text, which names no secret, and a code.
 fn refused(error: &Error) -> RpcError {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "only a refusal or an absence is the runner's to act on"
+    )]
     let code = match error {
         Error::RuleGrantRefused(_)
         | Error::RuleProofRefused(_)
