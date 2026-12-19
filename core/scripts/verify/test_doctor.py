@@ -54,7 +54,7 @@ class OverdueDrains(unittest.TestCase):
     def test_a_retirement_on_a_second_ssh_target_is_checked_at_its_owner(self):
         self.run_["machines"].append({"name": "machine-2", "machine_id": "m2", "ssh": "root@machine-2"})
         unrouted = {"route": "none", "reached": False}
-        relay_blocked = {"reason": "target_unanswered", "timed_out": True}
+        relay_blocked = {"reason": "target_unanswered", "reached": False}
         for details in (unrouted, relay_blocked):
             def direct(run, commands, args, **kwargs):
                 owner, peer = ("m1", "m2") if "ssh://root@machine-1" in args else ("m2", "m1")

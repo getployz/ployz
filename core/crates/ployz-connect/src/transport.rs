@@ -845,8 +845,15 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
             error_chain::rpc_error(RpcErrorCode::Internal, &error)
                 .with_details(json!({ "answer": UNREADABLE_ANSWER }))
         }
+        // The route may be blocked rather than the daemon stopped, so it isn't called
+        // undialed, which reads as a daemon that stopped.
+        error @ ConnectError::ListedUnanswered => {
+            let failure = error_chain::rpc_error(RpcErrorCode::Unavailable, &error);
+            RpcError::unanswered_target(failure.code, failure.message)
+                .with_causes(failure.cause)
+                .unreached()
+        }
         error @ (ConnectError::EntryNotReady
-        | ConnectError::ListedUnanswered
         | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
         | ConnectError::Dial(_)) => {

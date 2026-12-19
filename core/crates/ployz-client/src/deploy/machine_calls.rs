@@ -407,9 +407,16 @@ impl CopyLifecycle for Client {
                 },
                 Call::target_read(&MachineTarget::from(machine_id)),
             )
-            .await
-            .map_err(crate::cluster::unanswered_kept);
-        let listed = match listed {
+            .await;
+        // A listed Server that missed its dial cap fails every call at once for a while, so
+        // asking the entry to name it on each retry would flood the entry.
+        if let Err(error @ crate::connect::ConnectError::ListedUnanswered) = listed {
+            return Err(naming_machine(
+                crate::cluster::unanswered_kept(error),
+                machine_id,
+            ));
+        }
+        let listed = match listed.map_err(crate::cluster::unanswered_kept) {
             Ok(listed) => listed.containers,
             // The Server's name and id ride on the error, as they did when every Machine was listed.
             Err(error) if error.target_unanswered() => {

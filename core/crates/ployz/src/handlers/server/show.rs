@@ -318,7 +318,9 @@ async fn inspect(
     let details = match details {
         Ok(details) => details,
         Err(error) => {
-            let (message, linked, reported_full) = if error.target_unanswered() {
+            let unanswered =
+                error.target_unanswered() || matches!(error, ConnectError::ListedUnanswered);
+            let (message, linked, reported_full) = if unanswered {
                 // One listing from the entry explains a silent target both ways.
                 let machines =
                     tokio::time::timeout(crate::deploy::DIAGNOSIS_WAIT, client.machines())
@@ -964,6 +966,23 @@ mod tests {
     fn a_silent_server_the_entry_sees_up_keeps_the_plain_failure() {
         let selector = MachineTarget::parse("machine-2").unwrap();
         assert_eq!(unshown(&selector, None), "Could not show Server machine-2.");
+        let reason = |error| {
+            unshown_reason(
+                &selector,
+                &crate::cluster::unanswered_kept(error),
+                false,
+                false,
+            )
+        };
+        assert_eq!(
+            reason(ConnectError::ListedUnanswered),
+            None,
+            "a listed route that didn't connect may be blocked, not a stopped ployzd"
+        );
+        assert!(
+            reason(ConnectError::EntryNotReady)
+                .is_some_and(|reason| reason.contains("its ployzd isn't answering"))
+        );
         let entry = on("machine-1", None);
         let mut peer = on("machine-2", None);
         peer.wireguard = Some(ployz_core::WireGuardObservation::Down {
