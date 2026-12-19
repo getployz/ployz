@@ -79,8 +79,7 @@ If someone pushed after you opened the page, Deploy is refused with
 
 Any member of your Ployz organization can deploy a pull request that a member opened from a
 branch of the repository itself. Ployz knows a member by the GitHub account they signed in with,
-so to let a contributor's pull requests deploy, [invite them](../account/members.md) to your
-organization.
+so [invite a contributor](../account/organizations.md#invite-people) to deploy their pull requests.
 
 A pull request from a fork, or from someone outside your organization, deploys one commit at a
 time. Its page shows the commit, and **Deploy** approves exactly that commit for

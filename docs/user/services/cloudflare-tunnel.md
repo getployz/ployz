@@ -188,8 +188,8 @@ runs, or **closed** when its web server isn't running. `--json` returns the same
 ployz ingress use public
 ```
 
-The ports open on every server, and the tunnel stops. Point your DNS records at your servers
-again, as [Domains](domains.md#use-your-own-domain) shows, and Ployz orders certificates for
+The ports open on every server, and the tunnel stops. Point your DNS at your servers
+again, as [Domains](domains.md#point-dns-at-your-servers) shows, and Ployz orders certificates for
 the domains that need them. Delete the tunnel in Cloudflare when you're done with it.
 
 ## Replace the token
