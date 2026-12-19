@@ -488,12 +488,12 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 
 ### SRV-64 Get and rotate the recovery code
 - **Surface:** CLI
-- **Reach:** first `ployz server add` of an Organization in a terminal (or `--json --show-recovery-code`); later `ployz recovery rotate --connect ssh://root@HOST [--show-recovery-code]`
-- **Proof:** the founding add prints **Recovery code** once and `Keep the recovery code safe; ployz recover needs it.`; later adds print none; rotate prints a new code and the old one stops opening the backup; with no terminal it refuses and changes nothing; a member is refused
+- **Reach:** first `ployz server add` of an Organization with `--show-recovery-code`; any time `ployz recovery rotate --connect ssh://root@HOST [--show-recovery-code]`, signed out too when the Cluster has a backup bucket
+- **Proof:** the founding add prints **Recovery code** once only when asked, else says this computer keeps a copy; rotate prints a new code and the old one stops opening the backup; with no terminal it refuses and changes nothing; a member is refused
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server `--cloud`
 - **Compat:** CLI→daemon, CLI→Cloud: rotate exists in 0.3.19
-- **Docs:** servers/recovery-code.md#get-your-recovery-code
+- **Docs:** servers/recovery-code.md#print-a-recovery-code
 
 ### SRV-65 Recover the Sealing Key on a server that needs recovery
 - **Surface:** CLI
@@ -503,6 +503,15 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Drive:** verify-server `--cloud`
 - **Compat:** CLI→daemon: `recover` exists in 0.3.19
 - **Docs:** servers/recovery-code.md#when-a-server-shows-needs-recovery
+
+### SRV-77 Every holder keeps a copy of the Sealing Key
+- **Surface:** CLI, daemon, dashboard
+- **Reach:** any command from a trusted computer (writes `~/.config/ployz/sealing-key-copies.json`); `ployz status`; **Keep a copy on your passkey**; after wiping `sealing.key`, `ployz recover --connect ssh://root@HOST`
+- **Proof:** the copy appears once and a second command writes none; `ployz status` reads `held by N servers and M copies` and warns while M is 0; `ployz recover` with no code restores a `sealing.key` with the same sha256; a CI or agent key gets no copy; with a bucket, backups write `ployz/sealing-key-copies/<code>`
+- **Needs:** 1 Machine · Volumes: none · Cloud: no for the CLI, local Cloud for passkeys
+- **Drive:** verify-server `up --machines 1`; verify-dashboard `SERVERS=1`
+- **Compat:** CLI→daemon: Inspect's `recovery_holders` is absent from older daemons, which suppresses the warning
+- **Docs:** servers/recovery-code.md#keep-a-copy-on-your-computer
 
 ### SRV-66 A stopped or powered-off server shows Offline
 - **Surface:** daemon
