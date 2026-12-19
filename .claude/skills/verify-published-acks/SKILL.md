@@ -11,13 +11,14 @@ covers:
   - core/crates/ployz-core/src/service/serving.rs
   - core/crates/ployz-decide/src/caddy_load.rs
   - core/crates/ployz-decide/src/fenced_skip.rs
+  - core/crates/ployz-decide/src/route_acks.rs
   - core/crates/ployz-model/src/domain/spec.rs
   - core/crates/ployzd-api/src/machine_api/local.rs
   - core/crates/ployzd-core/src/boot_pass.rs
   - core/crates/ployzd-core/src/live_routes.rs
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
   - core/crates/ployzd-core/src/route_acks.rs
-sync:
+sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
 
 # Verify published acknowledgements
@@ -29,7 +30,7 @@ cd core
 cargo test --locked --release -p ployz-verify --lib -- published_acks:: --nocapture --test-threads=1
 ```
 
-The membership and read decisions were checked against `fe1dc06363`. Compare changes since that revision to the assumptions below before relying on a passing run.
+The membership and read decisions were checked against the `sync` commit above. Compare changes since that revision to the assumptions below before relying on a passing run.
 
 ## What a reader can know
 
@@ -37,7 +38,7 @@ The entry E and the owner P1 ask the proxies P1 and P2 for live answers. A remot
 
 The model calls `RouteEvidence::settled`, `widened` and `answer`. A settled load describes what Caddy and its restart file route. An uncertain load includes both possible configurations. A restarted daemon knows nothing until it checks again, even if Caddy keeps serving.
 
-Each reader's Machine list can be complete, missing one proxy, or unread. The model calls the production `Ackers::listed`, `complete` and `unacked` decisions. The wire's `down` list stays empty. A missing entry cannot confirm or excuse a route. Both the entry wait and its decision to give up need a complete list. LastIn and boot cleanup also require every required answer. A disabled proxy must answer for itself.
+Each reader's Machine list can be complete, missing one proxy, or unread. The model calls the production `Ackers::listed`, `complete` and `unacked` decisions. The wire's `down` list stays empty. A missing entry cannot confirm or excuse a route. Both the entry wait and its decision to give up need a complete list. LastIn and boot cleanup also require every required answer. A disabled proxy must answer for itself. The boot pass looks again while its view is still settling, for at most `SETTLE`. `BootPass` can fire at any point while due, so a pass that waits and then judges is one of the explored schedules, and one that gives up keeps C0 In.
 
 ## Trace the rollout
 
