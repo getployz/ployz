@@ -1,7 +1,9 @@
 //! The environment variables Ployz reads, and the one parser of a test-mode duration.
 
 pub use ployz_connect::env::seconds;
-pub use ployz_connect::env::{BUILD_GRANT, CONFIG, CONNECT, CONTEXT, TARGET_READ_TIMEOUT_SECONDS};
+pub use ployz_connect::env::{
+    BUILD_GRANT, CLUSTER, CONFIG, CONNECT, CONTEXT, GITHUB_READER, TARGET_READ_TIMEOUT_SECONDS,
+};
 
 /// `deploy --approve`: `link` waits on a link a person approves when the deploy needs their yes.
 pub const APPROVE: &str = "PLOYZ_APPROVE";

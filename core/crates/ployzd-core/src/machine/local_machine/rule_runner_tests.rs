@@ -183,6 +183,14 @@ impl Fixture {
     }
 }
 
+/// A lease no Server granted: checks that refuse before the fence never read it.
+fn unheld_lease() -> ployz_core::DeployLease {
+    ployz_core::DeployLease {
+        environment: Namespace::parse("app").unwrap(),
+        lease_id: ployz_core::DeployLeaseId::parse("0".repeat(32)).unwrap(),
+    }
+}
+
 fn requested(spec: &Value) -> ployz_core::RequestedServiceSpec {
     serde_json::from_value(spec.clone()).unwrap()
 }
@@ -599,11 +607,14 @@ async fn a_runner_deploys_only_what_the_held_rule_approves() {
     let built = fixture.runner_built(&rule);
     let built_aud = built.audience().unwrap();
     let request = |token: GithubToken, spec: &Value, kind: &str| RuleRunnerDeploy {
-        rule: rule.rule,
-        token,
-        claim: built.clone(),
+        built: RuleBuilt {
+            rule: rule.rule,
+            token,
+            claim: built.clone(),
+            reader: None,
+        },
+        deploy_lease: unheld_lease(),
         want: want(kind, spec),
-        reader: None,
     };
     let valid = request(
         token(&built_aud, "built", |_| {}),
@@ -700,7 +711,10 @@ async fn a_runner_deploys_only_what_the_held_rule_approves() {
         (
             "a rule no Server holds",
             RuleRunnerDeploy {
-                rule: ployz_core::RuleId::from_bytes([0x22; 16]),
+                built: RuleBuilt {
+                    rule: ployz_core::RuleId::from_bytes([0x22; 16]),
+                    ..valid.built.clone()
+                },
                 ..valid.clone()
             },
             ContainerKind::ServiceContainer,
@@ -820,11 +834,14 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
         (ContainerKind::PreDeployHook, "pre_deploy_hook"),
     ] {
         let deploy = RuleRunnerDeploy {
-            rule: rule.rule,
-            token: forged.clone(),
-            claim: built.clone(),
+            built: RuleBuilt {
+                rule: rule.rule,
+                token: forged.clone(),
+                claim: built.clone(),
+                reader: None,
+            },
+            deploy_lease: unheld_lease(),
             want: want(slot, &spec),
-            reader: None,
         };
         assert_eq!(
             why(fixture
@@ -836,11 +853,14 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
     }
     // A check-in token is GitHub's, but names no build: refused before any record too.
     let check_in_token = RuleRunnerDeploy {
-        rule: rule.rule,
-        token: token(&aud, "as-deploy", |_| {}),
-        claim: built,
+        built: RuleBuilt {
+            rule: rule.rule,
+            token: token(&aud, "as-deploy", |_| {}),
+            claim: built,
+            reader: None,
+        },
+        deploy_lease: unheld_lease(),
         want: want("service_container", &spec),
-        reader: None,
     };
     assert_eq!(
         why(fixture
@@ -857,11 +877,14 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
     // A grant's token names a grant's claim: no deploy takes it, before any record.
     let grant_claim = claim_for(fixture.cluster, &rule);
     let grant_as_deploy = RuleRunnerDeploy {
-        rule: rule.rule,
-        token: token(&grant_claim.audience().unwrap(), "grant-as-deploy", |_| {}),
-        claim: grant_claim,
+        built: RuleBuilt {
+            rule: rule.rule,
+            token: token(&grant_claim.audience().unwrap(), "grant-as-deploy", |_| {}),
+            claim: grant_claim,
+            reader: None,
+        },
+        deploy_lease: unheld_lease(),
         want: want("service_container", &spec),
-        reader: None,
     };
     assert_eq!(
         why(fixture

@@ -160,6 +160,10 @@ async fn answer(
                             RuleRunnerReply::Refused(_)
                             | RuleRunnerReply::CheckedIn(_)
                             | RuleRunnerReply::Granted(_)
+                            | RuleRunnerReply::LeaseAcquired(_)
+                            | RuleRunnerReply::LeaseRenewed(_)
+                            | RuleRunnerReply::LeaseReleased(_)
+                            | RuleRunnerReply::Copies(_)
                             | RuleRunnerReply::Ensured(_) => Answered::Served,
                         };
                         (reply, answered)
@@ -205,6 +209,15 @@ pub(crate) async fn handle(
             .await
             .map(RuleRunnerReply::CheckedIn),
         RuleRunnerRequest::Grant(grant) => return mint(&grant, local, builds, github, now).await,
+        RuleRunnerRequest::Lease(lease) => local.rule_runner_lease(*lease, github, now).await,
+        RuleRunnerRequest::Copies(copies) => local
+            .rule_runner_copies(&copies, github, now)
+            .await
+            .map(RuleRunnerReply::Copies),
+        RuleRunnerRequest::Retire(retire) => local
+            .rule_runner_retire(&retire, github, now)
+            .await
+            .map(|ensured| RuleRunnerReply::Ensured(Box::new(ensured))),
         RuleRunnerRequest::Deploy(deploy) => local
             .rule_runner_deploy(*deploy, ContainerKind::ServiceContainer, github, now)
             .await

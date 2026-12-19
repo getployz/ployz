@@ -18,6 +18,9 @@ use ployz_core::{
 use serde_json::{Value, json};
 
 use super::{Error, leaf_matches, required, runtime};
+
+mod rollout;
+mod rule;
 use crate::{
     build::LocalImage,
     connect::{ManagementRelay, open_grant_registry},
@@ -51,6 +54,12 @@ enum BuildCommandError {
     Sealed(String),
     #[error("the build was cancelled")]
     Cancelled,
+    #[error("{0}")]
+    Rule(&'static str),
+    #[error("{0}")]
+    Leased(String),
+    #[error("the rollout did not finish on every Server: {0}")]
+    Unfinished(String),
 }
 
 impl From<BuildCommandError> for Failure {
@@ -61,10 +70,8 @@ impl From<BuildCommandError> for Failure {
 
 pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    if matches.get_one::<String>("cloud").is_some() {
-        return Err(super::unavailable::through_cloud(
-            "A build under an automatic deploy rule (ployz build --cloud)",
-        ));
+    if let Some(cluster) = matches.get_one::<String>("cluster") {
+        return build_under_rule(matches, cluster, out);
     }
     let grant = BuildGrant::parse(required(matches, "grant")?)?;
     let expected = required(matches, "fingerprint")?;
@@ -123,6 +130,103 @@ pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
     Ok(out.end())
 }
 
+/// A build under each automatic deploy rule this run's repository holds on the Cluster,
+/// rolled out to the rule's Servers. See [`rule`] and [`rollout`].
+fn build_under_rule(
+    matches: &ArgMatches,
+    cluster: &str,
+    out: crate::ui::Raw,
+) -> Result<crate::ui::Done, Error> {
+    let commit = ployz_core::authority::CommitSha::parse(&required(matches, "commit")?)
+        .map_err(|_| Error::usage("--commit must be a full lowercase Git SHA"))?;
+    let source = Path::new(
+        matches
+            .get_one::<String>("source")
+            .expect("source has a default"),
+    )
+    .canonicalize()?;
+    let runner = rule::Runner {
+        cluster: rule::Cluster::parse(cluster)?,
+        oidc: rule::Oidc::from_env()?,
+        reader: std::env::var(env::GITHUB_READER)
+            .ok()
+            .filter(|token| !token.is_empty())
+            .map(ployz_core::GithubToken::new),
+        relay: ManagementRelay::default(),
+    };
+    check_out(&source, &commit.to_string())?;
+    let events = Arc::new(Events::to(matches.get_one::<String>("events"))?);
+    let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
+    let grace = CancellationToken::new();
+    let runtime = runtime()?;
+    let checked_in = runtime.block_on(until_cancelled(&cancellation, runner.check_in()))?;
+    let run = rule_run();
+    let mut unfinished = Vec::new();
+    for rule in &checked_in.rules {
+        let body = rule
+            .rule
+            .open()
+            .map_err(|_| BuildCommandError::Rule("the Server named an unreadable rule"))?;
+        let machines: BTreeMap<_, _> = rule
+            .machines
+            .iter()
+            .map(|machine| (machine.id, machine.clone()))
+            .collect();
+        let mut built = Vec::new();
+        for service in body.services.iter().filter(|service| service.policy.is_some()) {
+            built.push(runtime.block_on(rule::build_service(
+                &runner,
+                (&checked_in, rule, &body),
+                &service.name,
+                commit,
+                &source,
+                &events,
+                (&cancellation, &grace),
+                &machines,
+            ))?);
+        }
+        let rolled = runtime.block_on(until_cancelled(
+            &cancellation,
+            rollout::roll_out(&runner, &body, &machines, &built, &run),
+        ))?;
+        for (machine, held) in &rolled.held {
+            crate::ui::Json::stdout().write(
+                &json!({"rule": body.rule, "machine": machine, "lease": match held {
+                    ployz_client::deploy::lease::Held::Throughout => "held_throughout",
+                    ployz_client::deploy::lease::Held::Partial => "partial",
+                }}),
+                false,
+            )?;
+        }
+        if !rolled.complete() {
+            unfinished.extend(rolled.failures.iter().cloned());
+            unfinished.extend(rolled.unreached.iter().map(|machine| format!("Server {machine} didn't answer")));
+            unfinished.extend(
+                rolled
+                    .held
+                    .iter()
+                    .filter(|(_, held)| **held == ployz_client::deploy::lease::Held::Partial)
+                    .map(|(machine, _)| format!("the lease on Server {machine} lapsed or passed to another run")),
+            );
+        }
+    }
+    if !unfinished.is_empty() {
+        return Err(BuildCommandError::Unfinished(unfinished.join("; ")).into());
+    }
+    Ok(out.end())
+}
+
+/// This run's name on each Server's lease: GitHub's run and attempt, when it has them.
+fn rule_run() -> ployz_core::DeploymentLogId {
+    let read = |name| std::env::var(name).ok().filter(|value: &String| !value.is_empty());
+    let named = match (read("GITHUB_RUN_ID"), read("GITHUB_RUN_ATTEMPT")) {
+        (Some(id), Some(attempt)) => format!("github-{id}-{attempt}"),
+        _ => format!("rule-{}", ployz_core::DeployLeaseResendKey::random()),
+    };
+    ployz_core::DeploymentLogId::parse(named)
+        .unwrap_or_else(|_| ployz_core::DeploymentLogId::parse("rule-run").expect("a valid name"))
+}
+
 async fn run(
     build: CapturedBuild,
     grant: &BuildGrant,
@@ -140,7 +244,7 @@ async fn run(
     .map_err(std::io::Error::other)?;
     let built = built.map_err(BuildCommandError::from)?;
     until_cancelled(cancellation, wanted).await?;
-    let pushed = push(grant, &built, &events, (cancellation, grace)).await?;
+    let pushed = push((grant, &[]), &built, &events, (cancellation, grace)).await?;
     Ok((pushed, build))
 }
 
@@ -235,7 +339,7 @@ async fn sealed(
         return Ok(None);
     };
     let fetched = async {
-        let registry = open_grant_registry(grant, &ManagementRelay::default()).await?;
+        let registry = open_grant_registry(grant, &[], &ManagementRelay::default()).await?;
         Ok(registry.sealed().await?)
     }
     .await;
@@ -355,7 +459,7 @@ fn git(source: &Path, args: &[&str]) -> Result<String, Error> {
 /// lacks, and print what the Machine verified it received. Each layer's progress line
 /// goes to the events file as the push's output.
 async fn push(
-    grant: &BuildGrant,
+    (grant, addresses): (&BuildGrant, &[std::net::IpAddr]),
     built: &LocalImage,
     events: &Events,
     (cancellation, grace): (&CancellationToken, &CancellationToken),
@@ -364,7 +468,7 @@ async fn push(
     let tag = retained_tag(&built.repository, digest)?;
     events.write(&ployz_build::Progress::Stage(ployz_build::Stage::Push));
     let registry = until_cancelled(cancellation, async {
-        Ok(open_grant_registry(grant, &ManagementRelay::default()).await?)
+        Ok(open_grant_registry(grant, addresses, &ManagementRelay::default()).await?)
     })
     .await?;
     let local = format!("{}/{tag}", registry.address());
@@ -470,22 +574,22 @@ pub(super) fn command(command: clap::Command) -> clap::Command {
             value("grant", None)
                 .env(env::BUILD_GRANT)
                 .hide_env_values(true)
-                .required_unless_present("cloud")
-                .conflicts_with("cloud")
+                .required_unless_present("cluster")
+                .conflicts_with("cluster")
                 .help("Build Grant naming the receiving Server; prefer the environment variable"),
         )
         .arg(
             value("deployment", None)
-                .required_unless_present("cloud")
-                .conflicts_with("cloud")
+                .required_unless_present("cluster")
+                .conflicts_with("cluster")
                 .value_hint(ValueHint::FilePath)
                 .help("Frozen deployment JSON holding exactly one Git-sourced Service"),
         )
         .arg(value("commit", None).required(true).help("Commit to build"))
         .arg(
             value("fingerprint", None)
-                .required_unless_present("cloud")
-                .conflicts_with("cloud")
+                .required_unless_present("cluster")
+                .conflicts_with("cluster")
                 .help("Expected build-input fingerprint; the build is refused on mismatch"),
         )
         .arg(
@@ -495,9 +599,9 @@ pub(super) fn command(command: clap::Command) -> clap::Command {
                 .help("Repository working tree of the Service"),
         )
         .arg(
-            value("cloud", None)
-                .value_hint(ValueHint::Url)
-                .help("Build under the automatic deploy rule this Ployz Cloud origin relays, on a GitHub Actions run"),
+            value("cluster", None)
+                .env(env::CLUSTER)
+                .help("On a GitHub Actions run, build under the Cluster's automatic deploy rules and roll out to their Servers: <Sealing public key>:<Server identity>@<ip>[,<ip>...]"),
         )
         .arg(
             value("events", None)
