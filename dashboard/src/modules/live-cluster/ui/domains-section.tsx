@@ -1,5 +1,6 @@
 import type { PatchEdit, PortPublication } from "@ployz/sdk";
 import { useLiveQuery } from "@tanstack/react-db";
+import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -7,6 +8,9 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { getClusterDomainCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
+import { Spinner } from "#/components/ui/spinner";
+import { toErrorMessage } from "#/lib/error-message";
+import { reserveClusterDomainServerFn } from "#/modules/cluster-domain/cluster-domain.functions";
 import { type CanvasService, stagedValue } from "../environment-model";
 
 type Ingress = Extract<PortPublication, { mode: "ingress" | "ingress_login" }>;
@@ -23,7 +27,8 @@ export function generatedLabel(service: string, environment: string, project: st
 
 /**
  * A Service's domains: the hostnames its ingress answers, each to a container port. Adding or removing one stages the
- * Service's ports, which a Deploy signs; a generated one lives under the Organization's cluster domain.
+ * Service's ports, which a Deploy signs; a generated one lives under the Organization's cluster domain, which the first
+ * one reserves.
  */
 export function DomainsSection({ service, place, taken, disabled, onStage }: {
   service: CanvasService;
@@ -53,6 +58,10 @@ export function DomainsSection({ service, place, taken, disabled, onStage }: {
     setHostname("");
     onStage({ ports: { from, to: [...ports, { mode: "ingress", hostname: host, load_balancer_port: 443, container_port: containerPort, http_protocol: "http" }] } });
   };
+  const reserve = useMutation({
+    mutationFn: () => clusterDomain !== null ? Promise.resolve({ name: clusterDomain }) : reserveClusterDomainServerFn({ data: { organizationSlug: place.organizationSlug } }),
+    onSuccess: ({ name }) => add(`${generatedLabel(service.name, place.environmentSlug, place.projectSlug)}.${name}`),
+  });
   const remove = (host: string) =>
     onStage({ ports: { from, to: ports.filter((existing) => !(isIngress(existing) && existing.hostname === host)) } });
 
@@ -80,14 +89,14 @@ export function DomainsSection({ service, place, taken, disabled, onStage }: {
             onChange={(event) => setPort(event.target.value)} />
         </div>
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="sm" disabled={disabled || clusterDomain === null}
-            title={clusterDomain === null ? "Your organization has no cluster domain yet." : undefined}
-            onClick={() => clusterDomain !== null && add(`${generatedLabel(service.name, place.environmentSlug, place.projectSlug)}.${clusterDomain}`)}>
+          <Button variant="ghost" size="sm" disabled={disabled || reserve.isPending} onClick={() => reserve.mutate()}>
+            {reserve.isPending ? <Spinner data-icon="inline-start" /> : null}
             Generate domain
           </Button>
           <Button variant="outline" size="sm" disabled={disabled || hostname.trim() === ""} onClick={() => add(hostname)}>Add domain</Button>
         </div>
         {problem !== null ? <p role="alert" className="text-sm text-destructive">{problem}</p> : null}
+        {reserve.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(reserve.error, "No domain could be reserved.")}</p> : null}
       </div>
     </section>
   );

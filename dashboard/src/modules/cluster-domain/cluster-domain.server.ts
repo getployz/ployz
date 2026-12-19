@@ -70,6 +70,23 @@ export const releaseClusterDomain = Effect.fn("ClusterDomain.release")(function*
   );
 });
 
+/**
+ * The Organization's Cluster Domain name, reserving one first, for a person generating a domain for a Service. Only
+ * someone who may stage changes reserves one.
+ */
+export const reserveClusterDomainFor = Effect.fn("ClusterDomain.reserveFor")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string },
+) {
+  const { organization: { id } } = yield* requireAccess(actor, input.organizationSlug, "changes:stage");
+  const row = yield* reserveClusterDomain(id).pipe(
+    Effect.catchTag("HostedDnsError", (error) => Effect.logWarning("Cluster Domain reservation failed.", error).pipe(
+      Effect.andThen(Effect.fail(new Conflict({ message: "No domain could be reserved for your organization. Try again shortly." }))),
+    )),
+  );
+  return { name: row.name };
+});
+
 /** Organization's Check again: requests a sync of the Organization's reserved name; the sync skips one with none. */
 export const checkClusterDomainNow = Effect.fn("ClusterDomain.checkNow")(function* (
   actor: Actor,
