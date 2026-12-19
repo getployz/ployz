@@ -103,29 +103,6 @@ ployz org use [OPTIONS] <organization>
 
 See [cli/overview.md](../../cli/overview.md).
 
-## ployz org asks
-
-Show or change what an agent asks a person first across the Organization. An Environment's own setting, from ployz env asks, comes before these
-
-```sh
-ployz org asks [OPTIONS]
-```
-
-| Argument | What it does |
-| --- | --- |
-| `--agent-deploys <AGENT_DEPLOYS>` | Whether every deploy an agent makes asks a person first: ask or allow. Leave it out to keep it as it is. One of `ask`, `allow`. |
-| `--destructive-deploys <DESTRUCTIVE_DEPLOYS>` | Whether an agent's deploy that removes a Service or deletes Volume data asks a person first: ask or allow. Leave it out to keep it as it is. One of `ask`, `allow`. |
-| `--server-removals <SERVER_REMOVALS>` | Whether an agent's Server removal asks a person first: ask or allow. Leave it out to keep it as it is. One of `ask`, `allow`. |
-
-```text
-Examples:
-  ployz org asks
-  ployz org asks --agent-deploys allow
-  ployz org asks --server-removals ask
-```
-
-Needs `environments:approvals`.
-
 ## ployz org rename
 
 Change the Organization's display name. Its slug, and so its URL, stays the same

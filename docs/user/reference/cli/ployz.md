@@ -21,7 +21,7 @@ Every command takes these flags:
 | [`ployz account`](account.md) | Commands: notifications, session, agent |
 | [`ployz analytics`](analytics.md) | Commands: show, on, goal |
 | [`ployz apply`](apply.md) | Stage what ployz.ts changes in an Environment |
-| [`ployz approval`](approval.md) | List, approve, deny and follow requests waiting for a person's approval |
+| [`ployz approval`](approval.md) | Follow requests waiting for a person's approval |
 | [`ployz backup`](backup.md) | Back up Volumes to an S3 bucket |
 | [`ployz build`](build.md) | Build one Git Service and push it to a Server that granted the build |
 | [`ployz cloud`](cloud.md) | Manage Cloud |
