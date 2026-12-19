@@ -102,6 +102,57 @@ async fn worker_rejects_nonstandard_paths_before_reading_local_state() {
     assert!(!run_dir.exists());
 }
 
+/// NIC-980: a resend's readiness record raced the next upgrade's acceptance and overwrote
+/// its receipt, leaving `.upgrade-active` naming an attempt nothing would clear.
+#[test]
+fn a_readiness_record_waits_for_the_installation_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let run_dir = root.path().join("run");
+    let version = MachineVersion::parse("0.5.0").unwrap();
+    let stored = StoredAttempt {
+        requested: MachineRelease::Exact(version.clone()),
+        attempt: MachineUpgradeAttempt {
+            attempt_id: MachineUpgradeAttemptId::random(),
+            target: version.clone(),
+            outcome: MachineUpgradeOutcome::Succeeded { version },
+        },
+    };
+    write(&data_dir, &stored).unwrap();
+    let admission = mutation::MutationGate::new(&run_dir, &data_dir);
+    let record = || {
+        record_services_down(
+            &data_dir,
+            &run_dir,
+            stored.attempt.clone(),
+            "web did not start".to_owned(),
+        )
+        .unwrap()
+    };
+
+    let held = admission.try_installation().unwrap();
+    let busy = record();
+    assert_eq!(
+        busy.outcome,
+        MachineUpgradeOutcome::Running {
+            stage: MachineUpgradeStage::Readiness
+        }
+    );
+    assert_eq!(read(&data_dir).unwrap(), stored);
+
+    drop(held);
+    let recorded = record();
+    assert_eq!(
+        recorded.outcome,
+        MachineUpgradeOutcome::Failed {
+            stage: MachineUpgradeStage::Readiness,
+            error: "web did not start".to_owned(),
+        }
+    );
+    assert_eq!(read(&data_dir).unwrap().attempt, recorded);
+    assert!(admission.try_installation().is_ok());
+}
+
 #[test]
 fn upgrade_attempt_contract() {
     if let Ok(case) = env::var(CONTRACT_CASE) {

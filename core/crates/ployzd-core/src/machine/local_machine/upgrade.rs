@@ -103,6 +103,7 @@ impl LocalMachine {
         );
         Ok(crate::installer::upgrade::record_services_down(
             self.owner.data_dir(),
+            self.owner.run_dir(),
             attempt,
             error,
         )?)
