@@ -91,22 +91,26 @@ pub struct OpaquePayload {
     pub json: Vec<u8>,
 }
 
-/// Generated tonic client and server for the shared Machine service.
-#[cfg(not(target_arch = "wasm32"))]
+/// Generated tonic client and server for the shared Machine service. On `wasm32` it holds
+/// only the client.
 #[expect(
-    clippy::allow_attributes,
     clippy::allow_attributes_without_reason,
     reason = "tonic writes its own allows"
+)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        clippy::allow_attributes,
+        reason = "tonic's server writes its own allows"
+    )
 )]
 pub mod transport {
     include!(concat!(env!("OUT_DIR"), "/ployz.rpc.v2.MachineRpc.rs"));
 }
 
+pub use transport::machine_rpc_client::MachineRpcClient;
 #[cfg(not(target_arch = "wasm32"))]
-pub use transport::{
-    machine_rpc_client::MachineRpcClient, machine_rpc_server::MachineRpc,
-    machine_rpc_server::MachineRpcServer,
-};
+pub use transport::{machine_rpc_server::MachineRpc, machine_rpc_server::MachineRpcServer};
 
 /// The HTTP/2 window each Machine RPC call advertises, at both ends. A keepalive ping
 /// or its answer waits behind a call's unread bytes on a slow link, so one call survives
@@ -329,6 +333,18 @@ macro_rules! define_request_body {
             }
         )+
 
+        /// Where a request command is dispatched, read from its name alone, for a client
+        /// that passes payloads through without decoding them.
+        #[must_use]
+        pub fn command_path(command: &str) -> Option<CommandPath> {
+            match command {
+                $(stringify!($unary_method) => Some(CommandPath::AnsweredOnce(<op::$unary_variant as Rpc>::PATH)),)+
+                $(stringify!($progress_method) => Some(CommandPath::AnsweredOnce(<op::$progress_variant as Rpc>::PATH)),)+
+                $(stringify!($stream_method) => Some(CommandPath::Streamed(op::$stream_variant::PATH)),)+
+                _ => None,
+            }
+        }
+
         impl RpcRequestBody {
             #[must_use]
             pub fn command(&self) -> &'static str {
@@ -349,6 +365,13 @@ macro_rules! define_request_body {
             }
         }
     };
+}
+
+/// The gRPC path of a request command, by how the Machine answers it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandPath {
+    AnsweredOnce(&'static str),
+    Streamed(&'static str),
 }
 
 /// One Machine RPC answered once, unary or progress, generated from the catalog. The associated `Response` is the

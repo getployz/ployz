@@ -149,7 +149,7 @@ def sdk_and_config_wasm_crates():
         }
         for package in metadata["packages"]
     }
-    shipped, pending = set(), ["ployz-sdk", "ployz-config-wasm"]
+    shipped, pending = set(), ["ployz-sdk", "ployz-config-wasm", "ployz-connect-wasm"]
     while pending:
         name = pending.pop()
         if name in path_deps and name not in shipped:

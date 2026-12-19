@@ -303,9 +303,10 @@ class Main(Scratch):
         patch = mock.patch.object(artifacts, "CORE", self.core)
         patch.start()
         self.addCleanup(patch.stop)
-        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/ployz-sdk", "crates/ployz-wire", "crates/ployz-config-wasm", "crates/ployz-core"]\n')
+        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/ployz-sdk", "crates/ployz-wire", "crates/ployz-config-wasm", "crates/ployz-connect-wasm", "crates/ployz-core"]\n')
         for name, dependencies in [("ployz-sdk", ["ployz-wire", "ployz-core"]), ("ployz-wire", []),
-                                   ("ployz-config-wasm", ["ployz-core"]), ("ployz-core", [])]:
+                                   ("ployz-config-wasm", ["ployz-core"]), ("ployz-connect-wasm", ["ployz-core"]),
+                                   ("ployz-core", [])]:
             self.write(f"crates/{name}/Cargo.toml", f'[package]\nname = "{name}"\n[dependencies]\n' +
                        "".join(f'{dependency} = {{ path = "../{dependency}" }}\n' for dependency in dependencies))
             self.write(f"crates/{name}/src/lib.rs", "// one\n")
