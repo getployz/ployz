@@ -47,6 +47,9 @@ pub const UNARY_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(4),
 ];
 
+/// How long a dial to a Server only an entry's listing named may take.
+pub(crate) const LISTED_DIAL_CAP: Duration = Duration::from_secs(3);
+
 pub const TARGET_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 pub const PROGRESS_IDLE_WINDOW: Duration = Duration::from_secs(10);
 
@@ -1160,7 +1163,7 @@ pub enum ConnectError {
     /// window, not one per retry.
     #[error(
         "the Server didn't connect within {:?} on the route its entry listed",
-        crate::cluster::routes::LISTED_DIAL_CAP
+        LISTED_DIAL_CAP
     )]
     ListedUnanswered,
     #[error("Couldn't open a connection to the Server.")]

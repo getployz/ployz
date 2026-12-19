@@ -20,8 +20,7 @@ use crate::context::{Connection, Transport};
 /// drops it.
 pub(super) type Held = Arc<tokio::sync::Mutex<Option<Client>>>;
 
-/// How long a dial to a Server only an entry's listing named may take.
-pub(crate) const LISTED_DIAL_CAP: Duration = Duration::from_secs(3);
+pub(super) use crate::transport::LISTED_DIAL_CAP;
 
 /// How long a listed Server that missed [`LISTED_DIAL_CAP`] fails calls at once before the
 /// next call dials it again, so a fan-out pays the cap once and a long wait still sees the
