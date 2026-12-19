@@ -891,6 +891,13 @@ export async function run() {
       const checked = checkRunRoute(who, found.repository, rest, url, method, body);
       if (checked) return checked;
       let c: RegExpExecArray | null;
+      // A user of the installation reads its repositories; an admin administers them; anyone else reads nothing.
+      if ((c = /^\/collaborators\/([^/]+)\/permission$/.exec(rest))) {
+        const login = decodeURIComponent(c[1] ?? "");
+        const i = found.installation;
+        const permission = i.admins?.includes(login) ? "admin" : i.users?.includes(login) ? "read" : "none";
+        return { status: 200, json: { permission, user: { login } } };
+      }
       if ((c = /^\/issues\/(\d+)\/comments$/.exec(rest))) return pullComments(who, found.repository, Number(c[1]), method, body);
       if ((c = /^\/issues\/comments\/(\d+)$/.exec(rest))) return editComment(who, found.repository, Number(c[1]), method, body);
       return repositoryRoute(found, rest, url, method, body, request.headers.accept ?? "");

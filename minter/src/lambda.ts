@@ -1,6 +1,5 @@
 import { stdoutAudit, type AuditSink } from "./audit.js";
 import { Github } from "./github.js";
-import { CANONICAL_DIGESTS } from "./policy.js";
 import { createMinter, type MinterConfig } from "./routes.js";
 import { KmsSigner, type Signer } from "./signer.js";
 
@@ -19,19 +18,18 @@ export interface FunctionUrlResult {
 }
 
 /**
- * The deployed minter, behind a Function URL with `AWS_IAM` auth. It signs only through KMS and dispatches only the
- * canonical templates built into it. A request that IAM authenticated no one for is refused, so a Function URL left
- * on `NONE` serves nothing.
+ * The deployed minter, behind a Function URL with `AWS_IAM` auth. It signs only through KMS. A request that IAM
+ * authenticated no one for is refused, so a Function URL left on `NONE` serves nothing.
  */
 export function createLambdaHandler(options: {
   signer: Signer;
-  config: Omit<MinterConfig, "canonical">;
+  config: MinterConfig;
   audit?: AuditSink;
   fetch?: typeof fetch;
 }) {
   if (!(options.signer instanceof KmsSigner)) throw new Error("The Lambda minter signs only with KMS.");
   const github = new Github(options.signer, options.config.appId, { api: "https://api.github.com", web: "https://github.com" }, options.fetch);
-  const handle = createMinter({ github, config: { ...options.config, canonical: CANONICAL_DIGESTS }, audit: options.audit ?? stdoutAudit });
+  const handle = createMinter({ github, config: options.config, audit: options.audit ?? stdoutAudit });
   return async (event: FunctionUrlEvent): Promise<FunctionUrlResult> => {
     const response = await handle({
       method: event.requestContext.http.method,

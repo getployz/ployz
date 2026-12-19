@@ -146,6 +146,18 @@ pub async fn drive(
     Ok(DriveReport { deploys })
 }
 
+/// The rules the Servers hold that deploy each push to `branch` of `repository_id`.
+///
+/// # Errors
+/// Returns when no Server lists its rules.
+pub async fn pushed_by(
+    client: &mut Client,
+    repository_id: u64,
+    branch: &str,
+) -> Result<Vec<RuleId>, RpcError> {
+    rules::pushed_by(client, repository_id, branch).await
+}
+
 /// Deploy `specs` in `namespace` and nothing else, carrying `approvals`, under a Deploy
 /// lease on every Server the plan touches. Leases are taken in `MachineId` order; when the
 /// Servers the plan touches grow while they are taken, it plans again.

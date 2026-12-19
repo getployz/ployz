@@ -92,6 +92,28 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
         .collect())
 }
 
+/// Whether `rule` deploys each push to `branch` of `repository_id`.
+fn covers(rule: &Listed, repository_id: u64, branch: &str) -> bool {
+    rule.body.source.github().is_some_and(|source| {
+        source.repository_id == repository_id
+            && source.branch == branch
+            && source.events.contains(&RuleEvent::Push)
+    })
+}
+
+/// The rules the Servers hold that deploy a push to `branch` of `repository_id`, so a caller
+/// hands a token for the repository only to Servers whose rule a key they trust signed.
+pub(super) async fn pushed_by(
+    client: &mut Client,
+    repository_id: u64,
+    branch: &str,
+) -> Result<Vec<RuleId>, RpcError> {
+    Ok((listed(client).await?.into_iter())
+        .filter(|rule| covers(rule, repository_id, branch))
+        .map(|rule| rule.body.rule)
+        .collect())
+}
+
 /// Build and deploy `push` under each rule the Servers hold for its branch.
 pub(super) async fn push(
     client: &mut Client,
@@ -100,12 +122,7 @@ pub(super) async fn push(
 ) -> Result<Vec<DriveDeploy>, RpcError> {
     let mut runs = Vec::new();
     for rule in listed(client).await? {
-        let covers = rule.body.source.github().is_some_and(|source| {
-            source.repository_id == push.repository_id
-                && source.branch == push.branch
-                && source.events.contains(&RuleEvent::Push)
-        });
-        if !covers {
+        if !covers(&rule, push.repository_id, &push.branch) {
             continue;
         }
         let ended = built(client, &rule, push, cancellation).await;

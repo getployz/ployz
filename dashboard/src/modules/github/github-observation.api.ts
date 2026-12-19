@@ -42,8 +42,6 @@ export type GithubObservationOperation =
   | "resolve_commit"
   | "installation_token"
   | "download_source"
-  | "dispatch_workflow"
-  | "cancel_run"
   | "fetch_installation"
   | "fetch_pull_request"
   | "list_check_runs"
@@ -55,7 +53,8 @@ export type GithubObservationOperation =
   | "delete_comment"
   | "exchange_user_code"
   | "list_user_installations"
-  | "read_user_membership";
+  | "read_user_membership"
+  | "read_collaborator_permission";
 
 export type GithubObservationErrorCode =
   | "invalid_argument"

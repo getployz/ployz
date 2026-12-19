@@ -750,6 +750,24 @@ impl Client {
         to_json(&report)
     }
 
+    /// The rules the Servers hold that deploy each push to `branch` of `repository_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when the session is closed or no
+    /// Server lists its rules.
+    #[napi(ts_return_type = "Promise<string[]>")]
+    pub async fn pushed_by(&self, repository_id: i64, branch: String) -> Result<serde_json::Value> {
+        let repository_id = u64::try_from(repository_id)
+            .map_err(|_| invalid_argument("repositoryId is not a GitHub ID"))?;
+        let rules = self
+            .inner
+            .pushed_by(repository_id, &branch)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&rules)
+    }
+
     /// Start the Ingress Proxy on `machine` once its ingress role is on.
     #[napi(ts_return_type = "Promise<IngressCheck>")]
     pub async fn start_ingress(&self, machine: String) -> Result<serde_json::Value> {

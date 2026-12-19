@@ -1,7 +1,6 @@
 import { ConfigProvider, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GITHUB_BUILD_WORKFLOW } from "./github-build-workflow";
 import { githubLacksPermission } from "./github-observation.api";
 import {
   GITHUB_READ_SET, GithubAuthority, GithubAuthorityLive, type GithubAuthorityService,
@@ -45,25 +44,20 @@ const viaMinter = <A>(use: (authority: GithubAuthorityService) => Effect.Effect<
 const token = (permissions: Record<string, string>) => Response.json({ token: "minted", expires_at: "2099-01-01T00:00:00Z", permissions });
 const minted = (sent: Sent[]) => sent.filter((request) => request.url.pathname.endsWith("/access_tokens")).map((request) => request.body);
 const HEAD = "c".repeat(40);
-const file = (text: string) => Response.json({ type: "file", encoding: "base64", content: Buffer.from(text).toString("base64") });
 
-/** `acme/web` (42) with `ployz-build.yml` on main's head holding `workflow`, and the build workflow's run 9001. */
-function acmeWeb(workflow: string, runPath = ".github/workflows/ployz-build.yml") {
+/** Repositories whose pull request 3 has no comment yet, where the App's one comment is created. */
+function commentable() {
   return serve(({ url, method }) => {
-    if (url.pathname === "/app/installations/7/access_tokens") return token({ contents: "read" });
-    if (url.pathname === "/repositories/42") return Response.json({ full_name: "acme/web", default_branch: "main" });
-    if (url.pathname === "/repositories/42/git/ref/heads/main") return Response.json({ object: { type: "commit", sha: HEAD } });
-    if (url.pathname === "/repositories/42/contents/.github/workflows/ployz-build.yml" && url.searchParams.get("ref") === HEAD) return file(workflow);
-    if (url.pathname === "/repositories/42/actions/workflows/ployz-build.yml/dispatches" && method === "POST") {
-      return Response.json({ workflow_run_id: 9001, html_url: "https://github.com/acme/web/actions/runs/9001" });
-    }
-    if (url.pathname === "/repositories/42/actions/runs/9001") {
-      return Response.json({ id: 9001, html_url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, event: "push", path: runPath, status: "completed", conclusion: "success" });
-    }
-    if (url.pathname === "/repositories/42/actions/runs/9001/cancel") return new Response(null, { status: 202 });
+    if (url.pathname.endsWith("/access_tokens")) return token({ pull_requests: "write", checks: "write" });
+    if (/^\/repositories\/\d+\/issues\/3\/comments$/.test(url.pathname)) return method === "GET" ? Response.json([]) : Response.json({ id: 5 });
+    if (/^\/repositories\/\d+\/commits\/[0-9a-f]+\/check-runs$/.test(url.pathname)) return Response.json({ check_runs: [] });
+    if (/^\/repositories\/\d+\/check-runs$/.test(url.pathname)) return Response.json({ id: 9 });
     return undefined;
   });
 }
+
+const comment = (repositoryId: number) => ({ installationId: 7, repositoryId, number: 3, line: "x" });
+const check = { installationId: 7, repositoryId: 42, headSha: HEAD, name: "Ployz · ready to merge", externalId: "e", conclusion: "success", detailsUrl: "https://cloud.ployz.test/x", title: "t", summary: "s" } as const;
 
 describe("the App's authority held in Cloud", () => {
   it("asks GitHub for read tokens no wider than the read set, and narrower when told", async () => {
@@ -84,89 +78,35 @@ describe("the App's authority held in Cloud", () => {
   });
 
   it("keeps an operation's token for its repository, and mints again for another need", async () => {
-    const sent = acmeWeb(GITHUB_BUILD_WORKFLOW);
+    const sent = commentable();
     await local((authority) => Effect.all([
-      authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 }),
-      authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 }),
-      authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b" } }),
+      authority.postComment(comment(42)),
+      authority.postComment(comment(42)),
+      authority.postCheck(check),
     ]));
-    expect(minted(sent)).toEqual([{ permissions: { actions: "write" }, repository_ids: [42] }, { permissions: { contents: "read", actions: "write" }, repository_ids: [42] }]);
+    expect(minted(sent)).toEqual([{ permissions: { pull_requests: "write" }, repository_ids: [42] }, { permissions: { checks: "write" }, repository_ids: [42] }]);
   });
 
   it("mints an operation's token per repository, and again once the kept one nears expiry", async () => {
-    const sent = serve(({ url }) => {
-      if (url.pathname.endsWith("/access_tokens")) return token({ actions: "write" });
-      if (/^\/repositories\/\d+\/actions\/runs\/9001\/cancel$/.test(url.pathname)) return new Response(null, { status: 202 });
-      const run = /^\/repositories\/(\d+)\/actions\/runs\/9001$/.exec(url.pathname);
-      return run === null ? undefined : Response.json({
-        id: 9001, html_url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, event: "push", path: ".github/workflows/ployz-build.yml", status: "completed", conclusion: "success",
-      });
-    });
+    const sent = commentable();
     await local((authority) => Effect.gen(function* () {
-      yield* authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 });
-      yield* authority.cancelBuild({ installationId: 7, repositoryId: 43, runId: 9001 });
+      yield* authority.postComment(comment(42));
+      yield* authority.postComment(comment(43));
       yield* TestClock.adjust("49 minutes");
-      yield* authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 });
+      yield* authority.postComment(comment(42));
       yield* TestClock.adjust("2 minutes");
-      yield* authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 });
+      yield* authority.postComment(comment(42));
     }).pipe(Effect.provide(TestClock.layer())));
     expect(minted(sent)).toEqual([
-      { permissions: { actions: "write" }, repository_ids: [42] },
-      { permissions: { actions: "write" }, repository_ids: [43] },
-      { permissions: { actions: "write" }, repository_ids: [42] },
+      { permissions: { pull_requests: "write" }, repository_ids: [42] },
+      { permissions: { pull_requests: "write" }, repository_ids: [43] },
+      { permissions: { pull_requests: "write" }, repository_ids: [42] },
     ]);
   });
 
   it("refuses a read token GitHub granted more than reading", async () => {
     serve(({ url }) => url.pathname === "/app/installations/7/access_tokens" ? token({ contents: "read", actions: "write" }) : undefined);
     await expect(local((authority) => authority.readToken(7))).rejects.toMatchObject({ code: "invalid_response", operation: "installation_token" });
-  });
-
-  it("dispatches the build workflow with a token for that one repository and only the inputs Cloud set", async () => {
-    const sent = acmeWeb(GITHUB_BUILD_WORKFLOW);
-    const run = await local((authority) => authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b", runner: "ubuntu-latest" } }));
-    expect(run).toEqual({ runId: 9001, runUrl: "https://github.com/acme/web/actions/runs/9001", headSha: HEAD, workflowRef: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main" });
-    expect(minted(sent)).toEqual([{ permissions: { contents: "read", actions: "write" }, repository_ids: [42] }]);
-    expect(sent.at(-1)?.body).toEqual({ ref: "refs/heads/main", inputs: { build: "b", runner: "ubuntu-latest" }, return_run_details: true });
-  });
-
-  it("dispatches a repository's own edit of the build workflow, and reads no file to decide", async () => {
-    const sent = acmeWeb(`${GITHUB_BUILD_WORKFLOW}\n      - run: echo customized\n`);
-    await local((authority) => authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b" } }));
-    expect(sent.some((request) => request.method === "POST" && request.url.pathname.endsWith("/dispatches"))).toBe(true);
-    expect(sent.some((request) => request.url.pathname.includes("/contents/"))).toBe(false);
-  });
-
-  it("dispatches a commit a person approved on the rule's branch, with a token that can only run Actions there", async () => {
-    // The rule's own template on its branch, which names its Cloud and builder: no digest of Ployz's applies.
-    const sent = acmeWeb("name: Ployz build\non: { push: { branches: [main] } }\n");
-    const run = await local((authority) => authority.dispatchApprovedBuild({ installationId: 7, repositoryId: 42, branch: "main", commit: HEAD }));
-    expect(run).toEqual({ runId: 9001, runUrl: "https://github.com/acme/web/actions/runs/9001" });
-    expect(minted(sent)).toEqual([{ permissions: { actions: "write" }, repository_ids: [42] }]);
-    expect(sent.at(-1)?.body).toEqual({ ref: "refs/heads/main", inputs: { commit: HEAD }, return_run_details: true });
-  });
-
-  it("cancels only a run of the build workflow", async () => {
-    const sent = acmeWeb(GITHUB_BUILD_WORKFLOW, ".github/workflows/release.yml");
-    await expect(local((authority) => authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 })))
-      .rejects.toMatchObject({ code: "refused", operation: "cancel_run" });
-    expect(sent.some((request) => request.url.pathname.endsWith("/cancel"))).toBe(false);
-    expect(minted(sent)).toEqual([{ permissions: { actions: "write" }, repository_ids: [42] }]);
-  });
-
-  it("keeps a run owed when GitHub answers 409 to its cancel and a read shows it still in progress, and takes a completed one as done", async () => {
-    const cancelOn409 = (status: string) => serve(({ url }) => {
-      if (url.pathname.endsWith("/access_tokens")) return token({ actions: "write" });
-      if (url.pathname === "/repositories/42/actions/runs/9001") {
-        return Response.json({ id: 9001, html_url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, event: "workflow_dispatch", path: ".github/workflows/ployz-build.yml", status, conclusion: null });
-      }
-      if (url.pathname === "/repositories/42/actions/runs/9001/cancel") return Response.json({ message: "Conflict" }, { status: 409 });
-      return undefined;
-    });
-    cancelOn409("in_progress");
-    await expect(local((authority) => authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 }))).rejects.toMatchObject({ operation: "cancel_run" });
-    cancelOn409("completed");
-    await expect(local((authority) => authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 }))).resolves.toBeUndefined();
   });
 
   it("reads every page of a person's installations and whether they own each account", async () => {
@@ -268,32 +208,26 @@ describe("the App's authority held by the minter", () => {
     ]);
   });
 
-  it("leaves the Cloud input of a dispatch to the minter", async () => {
-    const sent = serve(() => Response.json({ run_id: 9001, run_url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, workflow_ref: "w" }));
-    await viaMinter((authority) => authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b", runner: "ubuntu-latest" } }));
-    expect(sent[0]?.body).toEqual({ installation_id: 7, repository_id: 42, branch: "main", inputs: { build: "b", runner: "ubuntu-latest" } });
-  });
-
   it("reads the minter's answers as the errors GitHub itself would have given", async () => {
     const cancel = (status: number, body: MinterAnswer) => {
       serve(() => Response.json(body, { status }));
-      return viaMinter((authority) => authority.cancelBuild({ installationId: 7, repositoryId: 42, runId: 9001 }));
+      return viaMinter((authority) => authority.postComment(comment(42)));
     };
-    await expect(cancel(400, { error: "refused", reason: "not a build workflow run" }))
-      .rejects.toMatchObject({ code: "refused", operation: "cancel_run", retriable: false, message: expect.stringContaining("not a build workflow run") });
-    await expect(cancel(502, { error: "github", operation: "cancel_run", failure: "status", status: 404 })).rejects.toMatchObject({ code: "not_found", status: 404, retriable: false });
-    await expect(cancel(502, { error: "github", operation: "cancel_run", failure: "status", status: 503 })).rejects.toMatchObject({ code: "request_failed", retriable: true });
-    await expect(cancel(502, { error: "github", operation: "cancel_run", failure: "status", status: 403, retry_after: 60 }))
+    await expect(cancel(400, { error: "refused", reason: "not the App's comment" }))
+      .rejects.toMatchObject({ code: "refused", operation: "create_comment", retriable: false, message: expect.stringContaining("not the App's comment") });
+    await expect(cancel(502, { error: "github", operation: "create_comment", failure: "status", status: 404 })).rejects.toMatchObject({ code: "not_found", status: 404, retriable: false });
+    await expect(cancel(502, { error: "github", operation: "create_comment", failure: "status", status: 503 })).rejects.toMatchObject({ code: "request_failed", retriable: true });
+    await expect(cancel(502, { error: "github", operation: "create_comment", failure: "status", status: 403, retry_after: 60 }))
       .rejects.toMatchObject({ retriable: true, retryAfterSeconds: 60 });
-    await expect(cancel(502, { error: "github", operation: "cancel_run", failure: "status", status: 403 })).rejects.toMatchObject({ retriable: false });
+    await expect(cancel(502, { error: "github", operation: "create_comment", failure: "status", status: 403 })).rejects.toMatchObject({ retriable: false });
     await expect(cancel(502, { error: "github", operation: "installation_token", failure: "status", status: 403 }))
       .rejects.toMatchObject({ operation: "installation_token", retriable: true });
     await expect(cancel(502, { error: "github", operation: "installation_token", failure: "unreachable" }))
       .rejects.toMatchObject({ code: "request_failed", operation: "installation_token", retriable: true });
-    await expect(cancel(502, { error: "github", operation: "cancel_run", failure: "unreachable" }))
-      .rejects.toMatchObject({ code: "request_failed", operation: "cancel_run", retriable: true });
-    await expect(cancel(502, { error: "github", operation: "cancel_run", failure: "unreadable" }))
-      .rejects.toMatchObject({ code: "invalid_response", operation: "cancel_run", retriable: false });
+    await expect(cancel(502, { error: "github", operation: "create_comment", failure: "unreachable" }))
+      .rejects.toMatchObject({ code: "request_failed", operation: "create_comment", retriable: true });
+    await expect(cancel(502, { error: "github", operation: "create_comment", failure: "unreadable" }))
+      .rejects.toMatchObject({ code: "invalid_response", operation: "create_comment", retriable: false });
     await expect(cancel(502, { error: "github", operation: "installation_token_granted_more", failure: "overbroad" }))
       .rejects.toMatchObject({ code: "invalid_response", retriable: false });
     await expect(cancel(500, { error: "internal" })).rejects.toMatchObject({ code: "request_failed", retriable: true });
@@ -306,12 +240,4 @@ describe("the App's authority held by the minter", () => {
     expect(githubLacksPermission(refused)).toBe(true);
   });
 
-  it("asks the minter to dispatch an approved commit on the rule's branch with only the commit", async () => {
-    const sent = serve(() => Response.json({ run_id: 9001, run_url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, workflow_ref: "w" }));
-    const run = await viaMinter((authority) => authority.dispatchApprovedBuild({ installationId: 7, repositoryId: 42, branch: "main", commit: HEAD }));
-    expect(run).toEqual({ runId: 9001, runUrl: "https://github.com/acme/web/actions/runs/9001" });
-    expect(sent.map((request) => [request.url.pathname, request.body])).toEqual([
-      ["/v1/dispatch", { installation_id: 7, repository_id: 42, branch: "main", inputs: { commit: HEAD } }],
-    ]);
-  });
 });

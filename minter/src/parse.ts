@@ -75,17 +75,3 @@ export const httpsUrl = required((value, name) => {
   return value;
 });
 
-/**
- * A branch name as `git check-ref-format --branch` takes it, minus the forms the dispatch route refuses outright: a
- * full ref such as `refs/tags/v1`, and a 40-hex name GitHub could read as a commit.
- */
-export const branch = required((value, name) => {
-  if (typeof value !== "string" || value.length === 0 || value.length > 255) throw new Refusal(`${name} is not a branch`);
-  if (value.startsWith("refs/")) throw new Refusal(`${name} must be a branch name, not a ref`);
-  if (HEX40.test(value)) throw new Refusal(`${name} must be a branch name, not a commit`);
-  const invalid = /[\x00-\x20\x7f~^:?*[\\]/.test(value) || value.includes("..") || value.includes("@{") || value.includes("//")
-    || value.startsWith("/") || value.startsWith("-") || value.endsWith("/") || value.endsWith(".") || value.endsWith(".lock")
-    || value === "@" || value.split("/").some((part) => part.startsWith("."));
-  if (invalid) throw new Refusal(`${name} is not a branch`);
-  return value;
-});

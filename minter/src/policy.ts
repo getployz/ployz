@@ -1,6 +1,3 @@
-import { createHash } from "node:crypto";
-import canonicalWorkflows from "./canonical-workflows.json" with { type: "json" };
-
 /**
  * The only permissions Cloud may hold in a token. A request outside them is refused, never trimmed: Cloud's code
  * never asks for more, so a request that does is the signal worth an alarm.
@@ -9,10 +6,6 @@ export const READ_SET = { contents: "read", metadata: "read", pull_requests: "re
 
 export type ReadPermission = keyof typeof READ_SET;
 export type ReadPermissions = Partial<Record<ReadPermission, "read">>;
-
-/** The one workflow the minter dispatches and cancels runs of. */
-export const BUILD_WORKFLOW_FILE = "ployz-build.yml";
-export const BUILD_WORKFLOW_PATH = `.github/workflows/${BUILD_WORKFLOW_FILE}`;
 
 /** Copied from `PR_CHECK_NAME` in `dashboard/src/modules/config-store/store-pull-requests.ts`, never imported. */
 export const PLOYZ_CHECK_NAMES: ReadonlySet<string> = new Set(["Ployz · ready to merge"]);
@@ -27,15 +20,6 @@ export const PREVIEW_COMMENT_MARKER = "<!-- ployz-preview -->";
 /** What Cloud may write after the marker: one line, so a comment holds a link or two and never a page. */
 export const PREVIEW_COMMENT_LINE = /^[^\r\n\u2028\u2029]+$/;
 export const PREVIEW_COMMENT_MAX = 2000;
-
-/** The canonical `ployz-build.yml` digests the deployed minter dispatches. Lanes may swap in their own set. */
-export const CANONICAL_DIGESTS: ReadonlySet<string> = new Set([...canonicalWorkflows.digests, ...canonicalWorkflows.stillDispatched]);
-
-/** SHA-256 of a workflow file after CRLF becomes LF, as hex. */
-export function workflowDigest(bytes: Uint8Array): string {
-  const text = Buffer.from(bytes).toString("latin1").replaceAll("\r\n", "\n");
-  return createHash("sha256").update(Buffer.from(text, "latin1")).digest("hex");
-}
 
 /**
  * The permissions to send GitHub for a Cloud token request, or the reason it is refused. No permissions means the

@@ -2,46 +2,81 @@ import "@tanstack/react-start/server-only";
 import type { Drive, DriveReport } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { organizationAccess } from "#/modules/github/github-access";
-import { GithubAuthority, githubBuildWorkflowDigest, githubWorkflowTemplates } from "#/modules/github/github-authority.server";
-import { GITHUB_BUILD_WORKFLOW_PATH } from "#/modules/github/github-build-workflow";
-import { readGithubRepositoryContents } from "#/modules/github/github-observation.api";
-import { listLinkedOrganizationIds } from "#/modules/github/github.repository";
+import { createHash } from "node:crypto";
+import { GithubAuthority } from "#/modules/github/github-authority.server";
+import { GITHUB_BUILD_WORKFLOW_PATH, GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
+import { GithubApi, readGithubRepositoryContents } from "#/modules/github/github-observation.api";
+import { findLinkedGithubLogin, listLinkedOrganizationIds } from "#/modules/github/github.repository";
 import type { Caller } from "#/modules/identity/actor";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { organizationMachine } from "#/modules/machines/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
-import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { type DriveAsk, driveRequested } from "./driver.events";
 
 /** The report stays in the Inngest run's history and its log line (see `runDrive`); Cloud stores no row. */
-export type DriveResult = { readonly skipped: "actions" | "unreachable" } | { readonly report: DriveReport };
+export type DriveResult = { readonly skipped: "actions" | "unreachable" | "no_rule" | "unlinked" } | { readonly report: DriveReport };
+
+type PushAsk = Extract<DriveAsk, { kind: "push" }>;
+
+/** A workflow file's digest with CRLF read as LF, as GitHub's editors may save either. */
+const workflowDigest = (text: string) => createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
+const RULE_WORKFLOW_DIGEST = workflowDigest(GITHUB_RULE_WORKFLOW);
 
 /** Whether a commit's `ployz-build.yml`, as GitHub's contents API encodes it, is the rule workflow a push runs. */
 export function actionsBuilds(base64: string | undefined) {
-  return base64 !== undefined && githubWorkflowTemplates().get(githubBuildWorkflowDigest(Buffer.from(base64, "base64"))) === "rule";
+  return base64 !== undefined && workflowDigest(Buffer.from(base64, "base64").toString("latin1")) === RULE_WORKFLOW_DIGEST;
 }
 
-/**
- * The Drive a push becomes, or null when GitHub Actions builds it: a commit whose `ployz-build.yml` is Ployz's rule
- * workflow runs it on every push and deploys straight to its Servers. Any other file, such as the dispatch-only build
- * workflow, runs nothing on a push, so a rule Server builds the commit, reading it with a token for that one
- * repository's contents.
- */
-const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: Extract<DriveAsk, { kind: "push" }>) {
+/** Whether the commit's `ployz-build.yml` is the rule workflow, which GitHub Actions runs on every push. */
+const actionsBuildsPush = Effect.fn("Driver.actionsBuildsPush")(function* (organizationId: string, ask: PushAsk) {
   const access = organizationAccess(organizationId, ask.installationId);
   const file = yield* readGithubRepositoryContents(access, ask.repository, GITHUB_BUILD_WORKFLOW_PATH, ask.commit).pipe(
     Effect.map((found) => ("content" in found && found.encoding === "base64" ? found.content : undefined)),
     Effect.catchIf((error) => error._tag === "GithubObservationError" && error.code === "not_found", () => Effect.succeed(undefined)),
   );
-  if (actionsBuilds(file)) return null;
-  const reader = yield* (yield* GithubAuthority).readToken(ask.installationId, {
+  return actionsBuilds(file);
+});
+
+const collaboratorPermission = Schema.Struct({ permission: Schema.String });
+
+/**
+ * A token that reads the push's one repository, or null when the GitHub account that linked the installation can no
+ * longer read it, as when it left the GitHub organization: the link then grants the Organization's Servers nothing.
+ */
+const linkedReader = Effect.fn("Driver.linkedReader")(function* (organizationId: string, ask: PushAsk) {
+  const login = yield* findLinkedGithubLogin(organizationId, ask.installationId);
+  if (login === null) return null;
+  const permission = yield* (yield* GithubApi).json({
+    access: organizationAccess(organizationId, ask.installationId),
+    path: `/repositories/${ask.repositoryId}/collaborators/${encodeURIComponent(login)}/permission`,
+    operation: "read_collaborator_permission",
+    schema: collaboratorPermission,
+  }).pipe(
+    Effect.map((answer) => answer.permission),
+    Effect.catchIf((error) => error._tag === "GithubObservationError" && error.code === "not_found", () => Effect.succeed("none")),
+  );
+  if (permission === "none") return null;
+  return yield* (yield* GithubAuthority).readToken(ask.installationId, {
     repositoryIds: [ask.repositoryId],
     permissions: { contents: "read" },
   });
-  return { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit: ask.commit, reader } satisfies Drive;
+});
+
+/**
+ * The Drive a push becomes, or why nothing builds it. A token to read the repository is minted only once a rule the
+ * Servers hold, signed by a key they trust now, covers the push's branch, and only while the linking GitHub account
+ * can still read the repository.
+ */
+const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: PushAsk, session: ConnectedRuntimeClient) {
+  const rules = yield* session.pushedBy(ask.repositoryId, ask.branch);
+  if (rules.length === 0) return { skipped: "no_rule" } as const;
+  const reader = yield* linkedReader(organizationId, ask);
+  if (reader === null) return { skipped: "unlinked" } as const;
+  return { drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit: ask.commit, reader } satisfies Drive };
 });
 
 function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
@@ -62,21 +97,24 @@ function endedOf(run: DriveReport["deploys"][number]) {
 }
 
 export const runDrive = Effect.fn("Driver.run")(function* (organizationId: string, ask: DriveAsk) {
-  const drive: Drive | null = ask.kind === "push"
-    ? yield* pushDrive(organizationId, ask)
-    : ask.kind === "follow"
-      ? { kind: "follow" }
-      : signedDrive(ask);
-  if (drive === null) {
-    yield* Effect.logInfo("Drive left to GitHub Actions.", { organizationId, repository: ask.kind === "push" ? ask.repository : null });
+  if (ask.kind === "push" && (yield* actionsBuildsPush(organizationId, ask))) {
+    yield* Effect.logInfo("Drive left to GitHub Actions.", { organizationId, repository: ask.repository });
     return { skipped: "actions" } satisfies DriveResult;
   }
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") {
     // The next follow reads the tags again, so a follow doesn't retry; a push or a plan does.
-    if (drive.kind === "follow") return { skipped: "unreachable" } satisfies DriveResult;
+    if (ask.kind === "follow") return { skipped: "unreachable" } satisfies DriveResult;
     return yield* new Unavailable({ message: "Your servers didn't answer. Ployz tries again.", userFacing: true });
   }
+  const asked = ask.kind === "push"
+    ? yield* pushDrive(organizationId, ask, opened.connected)
+    : { drive: ask.kind === "follow" ? { kind: "follow" } satisfies Drive : signedDrive(ask) };
+  if ("skipped" in asked) {
+    yield* Effect.logInfo("Push not built.", { organizationId, repository: ask.kind === "push" ? ask.repository : null, why: asked.skipped });
+    return asked;
+  }
+  const { drive } = asked;
   const report = yield* opened.connected.drive(drive).pipe(
     Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error) =>
       Effect.fail(new Validation({ message: `This drive can't run: ${error.message}`, userFacing: true }))),

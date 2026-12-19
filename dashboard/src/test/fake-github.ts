@@ -40,18 +40,6 @@ export function fakeGithubAuthority(answers: Partial<GithubAuthorityService> = {
       calls.push({ operation: "installation", input });
       return answers.installation?.(input) ?? unanswered("installation");
     },
-    dispatchBuild: (input) => {
-      calls.push({ operation: "dispatchBuild", input });
-      return answers.dispatchBuild?.(input) ?? unanswered("dispatchBuild");
-    },
-    dispatchApprovedBuild: (input) => {
-      calls.push({ operation: "dispatchApprovedBuild", input });
-      return answers.dispatchApprovedBuild?.(input) ?? unanswered("dispatchApprovedBuild");
-    },
-    cancelBuild: (input) => {
-      calls.push({ operation: "cancelBuild", input });
-      return answers.cancelBuild?.(input) ?? unanswered("cancelBuild");
-    },
     postCheck: (input) => {
       calls.push({ operation: "postCheck", input });
       return answers.postCheck?.(input) ?? unanswered("postCheck");
