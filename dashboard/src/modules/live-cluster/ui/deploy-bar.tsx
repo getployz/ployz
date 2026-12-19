@@ -16,6 +16,7 @@ import { stagedCount } from "../environment-model";
 import type { LiveNamespace } from "../live-cluster";
 import { handOffDeployServerFn, pinTagsServerFn } from "../live-cluster.functions";
 import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
+import { ConfigContents } from "./config-contents";
 import { SignedLines } from "./signed-lines";
 
 /** An Environment as a person names it, `project/environment`, or its Namespace when it is no Project's. */
@@ -25,13 +26,15 @@ const placeName = (namespace: string) => {
 };
 
 const isVarField = Schema.is(Schema.Struct({ var: Schema.Struct({ key: Schema.String }) }));
+const isConfigField = Schema.is(Schema.Struct({ config: Schema.Struct({ name: Schema.String }) }));
 
 /** Why a staged change can't deploy, as `ployz diff` words it. */
 export function conflictWords(conflict: PatchConflict): string {
   switch (conflict.kind.conflict) {
     case "moved": {
       const { field } = conflict.kind;
-      const named = isVarField(field) ? `variable ${field.var.key}` : field.replaceAll("_", " ");
+      const named = isVarField(field) ? `variable ${field.var.key}`
+        : isConfigField(field) ? `config file ${field.config.name}` : field.replaceAll("_", " ");
       return `Its ${named} changed on the servers since this was staged.`;
     }
     case "mixed": return `Its copies run ${conflict.kind.versions} different specs.`;
@@ -39,6 +42,7 @@ export function conflictWords(conflict: PatchConflict): string {
     case "unread": return "A server that may run it didn't answer.";
     case "taken": return "A running service already has this name.";
     case "update_only": return "Its update settings deploy only with a change that starts a new copy.";
+    case "invalid_configs": return `Its config files and mounts don't agree: ${conflict.kind.why}`;
     case "renamed": return `The servers run it under this name, but the change was staged for ${conflict.kind.staged}. Discard it and stage it again.`;
   }
 }
@@ -91,7 +95,7 @@ function DeployDialog({ namespace, live, onClose }: { namespace: string; live: L
       );
       await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""),
-        plan: JSON.stringify({ specs: pinned.specs, versions }), removals: [...prepared.removals], shipped: JSON.stringify(shown),
+        plan: JSON.stringify({ specs: pinned.specs, versions }), removals: [...prepared.removals], firstCopies: {}, shipped: JSON.stringify(shown),
       } });
     },
     onSuccess: () => {
@@ -123,6 +127,7 @@ function DeployDialog({ namespace, live, onClose }: { namespace: string; live: L
           {prepared.kind === "ready" ? <>
             {!live.complete ? <p className="text-sm text-warning">{live.unanswered.map((server) => server.name).join(", ")} didn't answer. A service there may change too.</p> : null}
             <SignedLines lines={prepared.lines} />
+            <ConfigContents patch={shown} />
             {pins.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(pins.error, "Couldn't read each image's digest.")}</p> : null}
             {pinned !== null && !pinned.ok ? <p role="alert" className="text-sm text-destructive">{pinned.why}</p> : null}
             {pinned?.ok && pinned.specs.length > 0 ? (

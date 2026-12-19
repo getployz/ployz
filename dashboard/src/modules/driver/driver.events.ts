@@ -13,6 +13,8 @@ export const DriveAsk = Schema.Union([
     specs: Schema.Array(Schema.Unknown),
     versions: Schema.Array(Schema.Unknown),
     removals: Schema.optional(Schema.Array(githubNonEmptyStringSchema)),
+    /** Each new Volume's first copy, by its name on the Server, on the Server its signed birth names. */
+    firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
     shipped: Schema.optional(Schema.String),
   }),

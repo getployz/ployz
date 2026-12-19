@@ -15,6 +15,8 @@ import { type CanvasService, stagedValue, stagedVars } from "../environment-mode
 import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
 import { serviceVersionsQuery } from "../live-cluster.queries";
 import type { StageAction } from "#/modules/drafts/drafts.server";
+import { ConfigFilesSection } from "./config-files-section";
+import { DomainsSection } from "./domains-section";
 import { copiesState } from "./environment-canvas";
 
 type Params = { organizationSlug: string; projectSlug: string; environmentSlug: string };
@@ -32,7 +34,13 @@ export function shownValue(value: EnvValue | null | undefined): string {
 const isSecret = (value: EnvValue | null | undefined) => value !== null && value !== undefined && !isText(value);
 
 /** One Service in the inspector: what its copies run, read from the Servers, and what is staged on it. */
-export function ServiceInspector({ params, namespace, service }: { params: Params; namespace: string; service: CanvasService }) {
+export function ServiceInspector({ params, namespace, service, takenHosts }: {
+  params: Params;
+  namespace: string;
+  service: CanvasService;
+  /** Hostnames other Services here answer. */
+  takenHosts: ReadonlySet<string>;
+}) {
   const { patch, stage } = useStaging(namespace);
   const state = copiesState(service);
 
@@ -63,6 +71,8 @@ export function ServiceInspector({ params, namespace, service }: { params: Param
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <Variables namespace={namespace} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         {service.isNew ? null : (
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold">Copies</h3>
@@ -108,7 +118,7 @@ export function ServiceInspector({ params, namespace, service }: { params: Param
 /** A new Service's draft with `edits` landed on it, the way a running Service's staged edits land. */
 function landNew(draft: RequestedServiceSpec, edits: PatchEdit[]): RequestedServiceSpec {
   let container = { ...draft.container };
-  let mode = draft.mode;
+  let { mode, ports, configs } = draft;
   for (const change of edits) {
     if ("image" in change) container = { ...container, image: change.image.to };
     if ("command" in change) container = { ...container, command: change.command.to };
@@ -120,8 +130,15 @@ function landNew(draft: RequestedServiceSpec, edits: PatchEdit[]): RequestedServ
       else environment[change.var.key] = change.var.to;
       container = { ...container, environment };
     }
+    if ("ports" in change) ports = change.ports.to;
+    if ("config_mounts" in change) container = { ...container, config_mounts: change.config_mounts.to };
+    if ("config" in change) {
+      const { name, to } = change.config;
+      const others = configs.filter((config) => config.name !== name);
+      configs = to === null ? others : [...others, { name, content: to }];
+    }
   }
-  return { ...draft, mode, container };
+  return { ...draft, mode, ports, configs, container };
 }
 
 type FieldProps = { service: CanvasService; disabled: boolean; onStage: (edit: PatchEdit, also?: PatchEdit[]) => void };

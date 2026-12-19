@@ -94,7 +94,8 @@ const SignedPlan = Schema.Struct({ specs: Schema.Array(Schema.Unknown), versions
 export const handOffDeploy = Effect.fn("LiveCluster.handOff")(function* (
   actor: Actor,
   input: Org & {
-    readonly key: string; readonly namespace: string; readonly plan: string; readonly removals: ReadonlyArray<string>; readonly shipped: string;
+    readonly key: string; readonly namespace: string; readonly plan: string; readonly removals: ReadonlyArray<string>;
+    readonly firstCopies: Readonly<Record<string, string>>; readonly shipped: string;
   },
 ) {
   const namespace = yield* parseNamespace(input.namespace);
@@ -104,6 +105,6 @@ export const handOffDeploy = Effect.fn("LiveCluster.handOff")(function* (
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "changes:deploy", landsIn(namespace));
   return yield* handOffSignedPlan(actor, {
     organizationId: organization.id, key: input.key, namespace, specs, versions,
-    removals: input.removals, shipped: input.shipped,
+    removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
   });
 });

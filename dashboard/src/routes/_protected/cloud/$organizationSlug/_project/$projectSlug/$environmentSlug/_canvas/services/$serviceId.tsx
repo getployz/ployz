@@ -20,5 +20,7 @@ function RouteComponent() {
   const service = services.find((candidate) => candidate.key === params.serviceId);
   if (service === undefined) return <CanvasInspectorError noun="Service" />;
   // Each Service keeps its own fields, so a staged edit on one never shows on another.
-  return <ServiceInspector key={`${service.key}:${JSON.stringify(service.edits)}`} params={params} namespace={namespace} service={service} />;
+  const takenHosts = new Set(services.filter((other) => other.key !== service.key)
+    .flatMap((other) => other.spec.ports.flatMap((port) => "hostname" in port ? [port.hostname] : [])));
+  return <ServiceInspector key={`${service.key}:${JSON.stringify(service.edits)}`} params={params} namespace={namespace} service={service} takenHosts={takenHosts} />;
 }

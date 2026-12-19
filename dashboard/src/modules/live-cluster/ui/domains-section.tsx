@@ -1,0 +1,94 @@
+import type { PatchEdit, PortPublication } from "@ployz/sdk";
+import { useLiveQuery } from "@tanstack/react-db";
+import { useState } from "react";
+import { Badge } from "#/components/ui/badge";
+import { Button } from "#/components/ui/button";
+import { Input } from "#/components/ui/input";
+import { Label } from "#/components/ui/label";
+import { getClusterDomainCollection } from "#/collections/collections";
+import { useCollectionScope } from "#/collections/use-collection-scope";
+import { type CanvasService, stagedValue } from "../environment-model";
+
+type Ingress = Extract<PortPublication, { mode: "ingress" | "ingress_login" }>;
+const isIngress = (port: PortPublication): port is Ingress => port.mode === "ingress" || port.mode === "ingress_login";
+
+/** A hostname as a browser reaches it: lowercase, its labels letters, digits and hyphens, with a dot between them. */
+const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/u;
+
+/** The label a generated domain starts with: the Service, its Environment and its Project, as one DNS label. */
+export function generatedLabel(service: string, environment: string, project: string) {
+  return `${service}-${environment}-${project}`.toLowerCase().replace(/[^a-z0-9-]+/gu, "-").replace(/-+/gu, "-")
+    .replace(/^-|-$/gu, "").slice(0, 63).replace(/-$/u, "");
+}
+
+/**
+ * A Service's domains: the hostnames its ingress answers, each to a container port. Adding or removing one stages the
+ * Service's ports, which a Deploy signs; a generated one lives under the Organization's cluster domain.
+ */
+export function DomainsSection({ service, place, taken, disabled, onStage }: {
+  service: CanvasService;
+  place: { readonly organizationSlug: string; readonly projectSlug: string; readonly environmentSlug: string };
+  /** Hostnames another Service here already answers. */
+  taken: ReadonlySet<string>;
+  disabled: boolean;
+  onStage: (edit: PatchEdit) => void;
+}) {
+  const scope = useCollectionScope();
+  const { data: domains } = useLiveQuery(getClusterDomainCollection(place.organizationSlug, scope));
+  const clusterDomain = domains?.[0]?.name ?? null;
+  const staged = stagedValue(service.edits, "ports");
+  const ports = staged?.to ?? service.spec.ports;
+  const from = staged?.from ?? service.spec.ports;
+  const [hostname, setHostname] = useState("");
+  const [port, setPort] = useState("80");
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const add = (name: string) => {
+    const host = name.trim().toLowerCase();
+    const containerPort = Number(port);
+    if (!HOSTNAME.test(host)) return setProblem("A domain is lowercase letters, digits and hyphens, with a dot between labels.");
+    if (!Number.isInteger(containerPort) || containerPort < 1 || containerPort > 65535) return setProblem("A port is a number from 1 to 65535.");
+    if (taken.has(host) || ports.some((existing) => isIngress(existing) && existing.hostname === host)) return setProblem(`${host} is already in use here.`);
+    setProblem(null);
+    setHostname("");
+    onStage({ ports: { from, to: [...ports, { mode: "ingress", hostname: host, load_balancer_port: 443, container_port: containerPort, http_protocol: "http" }] } });
+  };
+  const remove = (host: string) =>
+    onStage({ ports: { from, to: ports.filter((existing) => !(isIngress(existing) && existing.hostname === host)) } });
+
+  const ingress = ports.filter(isIngress);
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="flex items-center gap-2 text-sm font-semibold">Domains {staged !== undefined ? <Badge variant="changed">Staged</Badge> : null}</h3>
+      {ingress.length === 0 ? <p className="text-sm text-muted-foreground">No domain reaches {service.name}.</p> : (
+        <ul className="flex flex-col gap-1">
+          {ingress.map((entry) => (
+            <li key={entry.hostname} className="flex items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.hostname}</span>
+              <span className="font-mono text-xs text-muted-foreground">→ {entry.container_port}</span>
+              <Button variant="ghost" size="xs" disabled={disabled} onClick={() => remove(entry.hostname)}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-col gap-2 rounded-md border p-2">
+        <div className="flex gap-2">
+          <Input aria-label="Domain" className="font-mono" placeholder="shop.example.com" value={hostname} disabled={disabled}
+            onChange={(event) => { setHostname(event.target.value); setProblem(null); }} />
+          <Label className="sr-only" htmlFor="domain-port">Container port</Label>
+          <Input id="domain-port" aria-label="Container port" className="w-24 font-mono" inputMode="numeric" value={port} disabled={disabled}
+            onChange={(event) => setPort(event.target.value)} />
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" size="sm" disabled={disabled || clusterDomain === null}
+            title={clusterDomain === null ? "Your organization has no cluster domain yet." : undefined}
+            onClick={() => clusterDomain !== null && add(`${generatedLabel(service.name, place.environmentSlug, place.projectSlug)}.${clusterDomain}`)}>
+            Generate domain
+          </Button>
+          <Button variant="outline" size="sm" disabled={disabled || hostname.trim() === ""} onClick={() => add(hostname)}>Add domain</Button>
+        </div>
+        {problem !== null ? <p role="alert" className="text-sm text-destructive">{problem}</p> : null}
+      </div>
+    </section>
+  );
+}

@@ -82,7 +82,10 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
 
 function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
   // SAFETY: `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
-  return { kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [] } as Drive;
+  return {
+    kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
+    first_copies: ask.firstCopies ?? {},
+  } as Drive;
 }
 
 /** Whether a Deploy ran every step and held each Server's lease throughout, so what it shipped can leave staging. */
@@ -183,6 +186,7 @@ export const HandOffInput = Schema.Struct({
   specs: Schema.Array(Schema.Unknown),
   versions: Schema.Array(Schema.Unknown),
   removals: Schema.optional(Schema.Array(Schema.String)),
+  firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   shipped: Schema.optional(Schema.String),
 });
 
@@ -196,7 +200,10 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     organizationId: input.organizationId,
     key: `signed:${input.key}`,
     lane: `${input.organizationId}:signed:${input.key}`,
-    ask: { kind: "signed", namespace: input.namespace, specs: input.specs, versions: input.versions, removals: input.removals, shipped: input.shipped },
+    ask: {
+      kind: "signed", namespace: input.namespace, specs: input.specs, versions: input.versions,
+      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
+    },
   }));
   return { handedOff: true } as const;
 });

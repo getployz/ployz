@@ -35,6 +35,8 @@ export const handOffDeployServerFn = createServerFn({ method: "POST" })
     /** `{ specs, versions }` as JSON: each Server reads it in full and checks every signature. */
     plan: JsonText,
     removals: Schema.Array(Schema.String.check(Schema.isMaxLength(63))),
+    /** Each new Volume's first copy: its name on the Server, and the Server its signed birth names. */
+    firstCopies: Schema.Record(Schema.String.check(Schema.isMaxLength(255)), Schema.String.check(Schema.isMaxLength(64))),
     shipped: JsonText,
   })))
   .handler(({ context, data }) => runActor(context, handOffDeploy(context.actor, data)));
