@@ -285,7 +285,7 @@ async fn a_built_image_is_signed_only_when_named_by_digest() {
     let mut fake = Fake::with_plans(&[&[machine('1')], &[machine('1')]]);
     let refused = deploy_patch(&mut fake, &image_to("ployz-build/api:pending")).await;
     assert!(
-        matches!(&refused, Err(PatchDeployError::UnboundBuild { image, .. }) if image == "ployz-build/api:pending"),
+        matches!(&refused, Err(PatchDeployError::UnboundBuild { image, .. }) if image.to_string() == "ployz-build/api:pending"),
         "{refused:?}"
     );
     assert_eq!(fake.count("acquire"), 0);

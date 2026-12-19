@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ployz_core::authority::deploy::content_addressed;
+use ployz_core::authority::shown::Shown;
 use ployz_core::authority::{
     CanonicalError, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
 };
@@ -48,7 +49,7 @@ pub enum PatchDeployError {
     #[error(
         "{service} names its built image {image} without a digest, so signing it would approve whatever later lands under that name. Build {service} again and deploy the image it names by digest."
     )]
-    UnboundBuild { service: ServiceName, image: String },
+    UnboundBuild { service: ServiceName, image: Shown },
     #[error(transparent)]
     Pin(#[from] PinError),
     #[error("A Service's spec has no form to sign.")]
@@ -100,7 +101,7 @@ impl crate::coded::Coded for PatchDeployError {
             }
             Self::FirstCopyUnread { machines } => Some(serde_json::json!({ "machines": machines })),
             Self::UnboundBuild { service, image } => {
-                Some(serde_json::json!({ "service": service, "image": image }))
+                Some(serde_json::json!({ "service": service, "image": image.to_string() }))
             }
             Self::Read(_)
             | Self::NoCluster
@@ -539,7 +540,7 @@ async fn plan<F: Fleet>(
     }) {
         return Err(PatchDeployError::UnboundBuild {
             service: target.spec.name.clone(),
-            image: target.spec.container.image.clone(),
+            image: Shown::text(&target.spec.container.image),
         });
     }
     let pinning: Vec<&mut Target> = (overlay.targets.iter_mut())

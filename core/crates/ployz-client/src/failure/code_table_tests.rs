@@ -1001,7 +1001,7 @@ fn staging_and_patch_rows() -> Vec<Row> {
             "patch/unbound-build",
             PatchDeployError::UnboundBuild {
                 service: ServiceName::parse("web").unwrap(),
-                image: "ployz-build/web:pending".into(),
+                image: ployz_core::authority::shown::Shown::text("ployz-build/web:pending"),
             },
         ),
         row("patch/no-cluster", PatchDeployError::NoCluster),
