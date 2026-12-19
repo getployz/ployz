@@ -12,10 +12,7 @@ export interface AuditLine {
   repository_ids?: number[];
   permissions_asked?: Record<string, unknown>;
   permissions_granted?: Record<string, string>;
-  ref?: string;
   head_sha?: string;
-  workflow_digest?: string;
-  run_id?: number;
   check_name?: string;
   pull_request?: number;
   comment_id?: number;

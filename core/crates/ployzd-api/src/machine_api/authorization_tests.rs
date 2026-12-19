@@ -665,10 +665,60 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::SET_CLUSTER_DOORS_CAPABILITY, _) => {
             unary::<op::SetClusterDoors>(json!({"doors": ["public"]}))
         }
+        (ployz_core::HOLD_RULE_CAPABILITY, branch) => {
+            let signer = Signer::from_seed(if branch == "signed" {
+                &[7; 32]
+            } else {
+                &[42; 32]
+            });
+            unary::<op::HoldRule>(json!({"install": registry_rule(machine, &signer)}))
+        }
         (ployz_core::EXEC_CONTAINER_CAPABILITY, _) => Sample::Exec,
         (ployz_core::BUILD_CAPABILITY, _) => Sample::Build,
         (capability, branch) => panic!("{capability} has no sample for branch {branch:?}"),
     }
+}
+
+/// A registry rule for `web` in `app` on this Machine, signed by `signer`, with its spec.
+fn registry_rule(machine: &Enforcing, signer: &Signer) -> Value {
+    use ployz_core::authority::{
+        AutoDeployRule, SignerKey, Timestamp,
+        rule::{RegistrySource, RuleService, RuleSource, template},
+    };
+    let app = ployz_core::Namespace::parse("app").unwrap();
+    let spec: ployz_core::RequestedServiceSpec = serde_json::from_value(json!({
+        "name": "web", "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "docker.io/library/nginx:1.29-alpine", "pull_policy": "missing"},
+    }))
+    .unwrap();
+    let rule = AutoDeployRule {
+        cluster: held_key(machine),
+        rule: ployz_core::RuleId::from_bytes([0x51; 16]),
+        generation: 1,
+        namespace: app.clone(),
+        machines: vec![machine.machine.id],
+        source: RuleSource::Registry(RegistrySource {
+            host: "docker.io".into(),
+            repository: "library/nginx".into(),
+        }),
+        services: vec![RuleService {
+            name: spec.name.clone(),
+            template: template(&spec, &app).unwrap(),
+            policy: None,
+            secrets: None,
+            seeded: None,
+            image_from: None,
+        }],
+        issued_at: Timestamp::now(),
+        ended: false,
+        signer: SignerKey::Device(signer.public().into()),
+        proposal: None,
+        preview: None,
+    };
+    json!({
+        "rule": Signed::sign(&rule, signer).unwrap(),
+        "templates": {"web": spec},
+    })
 }
 
 fn held_key(machine: &Enforcing) -> ployz_core::SealingPublicKey {

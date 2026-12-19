@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { Data, Effect, Option, Redacted, Result as EffectResult, Schema } from "effect";
-import { decodeGithubInstallationPayload, decodeGithubInstallationRepositoriesPayload } from "#/modules/github/github-webhook-contracts";
+import { decodeGithubBranchPush, decodeGithubInstallationPayload, decodeGithubInstallationRepositoriesPayload } from "#/modules/github/github-webhook-contracts";
+import { drivePush } from "#/modules/driver/drive.server";
 import { githubInstallationReceived, githubInstallationRepositoriesReceived } from "#/modules/github/github.events";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { readCappedBody } from "#/server/capped-body";
@@ -61,7 +62,27 @@ export const handleGithubWebhookRequest = Effect.fn(
   if (Option.isNone(payload)) return new Response("Malformed webhook", { status: 400 });
   if (event === "ping") return new Response("OK", { status: 200 });
   // Cloud acts on none of these; it answers 200 so GitHub records the delivery as received.
-  if (event === "workflow_run" || event === "push" || event === "check_suite" || event === "pull_request") {
+  if (event === "workflow_run" || event === "check_suite" || event === "pull_request") {
+    return new Response("OK", { status: 200 });
+  }
+
+  // A push only asks each linked Organization's Servers what their rules deploy.
+  if (event === "push") {
+    const decoded = decodeGithubBranchPush(payload.value);
+    if (EffectResult.isFailure(decoded)) {
+      return yield* rejectDelivery({ deliveryId, eventKind: "push", rejection: "malformed" });
+    }
+    if (decoded.success !== null) {
+      const { branch, push } = decoded.success;
+      yield* drivePush({
+        deliveryId,
+        installationId: push.installation.id,
+        repositoryId: push.repository.id,
+        repository: push.repository.full_name,
+        branch,
+        commit: push.after,
+      });
+    }
     return new Response("OK", { status: 200 });
   }
 

@@ -38,6 +38,7 @@ import { Route as ApiAgentSignupRouteImport } from './routes/api/agent/signup'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiCheckinIndexRouteImport } from './routes/api/checkin/index'
 import { Route as ApiCliSplatRouteImport } from './routes/api/cli/$'
+import { Route as ApiCliDriveRouteImport } from './routes/api/cli/drive'
 import { Route as ApiCliKeyRemovalsRouteImport } from './routes/api/cli/key-removals'
 import { Route as ApiCliManifestRouteImport } from './routes/api/cli/manifest'
 import { Route as ApiCliPasskeysRouteImport } from './routes/api/cli/passkeys'
@@ -247,6 +248,11 @@ const ApiCheckinIndexRoute = ApiCheckinIndexRouteImport.update({
 const ApiCliSplatRoute = ApiCliSplatRouteImport.update({
   id: '/api/cli/$',
   path: '/api/cli/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCliDriveRoute = ApiCliDriveRouteImport.update({
+  id: '/api/cli/drive',
+  path: '/api/cli/drive',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiCliKeyRemovalsRoute = ApiCliKeyRemovalsRouteImport.update({
@@ -660,6 +666,7 @@ export interface FileRoutesByFullPath {
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
+  '/api/cli/drive': typeof ApiCliDriveRoute
   '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
@@ -746,6 +753,7 @@ export interface FileRoutesByTo {
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
+  '/api/cli/drive': typeof ApiCliDriveRoute
   '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
@@ -834,6 +842,7 @@ export interface FileRoutesById {
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cli/$': typeof ApiCliSplatRoute
+  '/api/cli/drive': typeof ApiCliDriveRoute
   '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
@@ -927,6 +936,7 @@ export interface FileRouteTypes {
     | '/api/agent/signup'
     | '/api/auth/$'
     | '/api/cli/$'
+    | '/api/cli/drive'
     | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
@@ -1013,6 +1023,7 @@ export interface FileRouteTypes {
     | '/api/agent/signup'
     | '/api/auth/$'
     | '/api/cli/$'
+    | '/api/cli/drive'
     | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
@@ -1100,6 +1111,7 @@ export interface FileRouteTypes {
     | '/api/agent/signup'
     | '/api/auth/$'
     | '/api/cli/$'
+    | '/api/cli/drive'
     | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
@@ -1188,6 +1200,7 @@ export interface RootRouteChildren {
   ApiAgentSignupRoute: typeof ApiAgentSignupRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCliSplatRoute: typeof ApiCliSplatRoute
+  ApiCliDriveRoute: typeof ApiCliDriveRoute
   ApiCliKeyRemovalsRoute: typeof ApiCliKeyRemovalsRoute
   ApiCliManifestRoute: typeof ApiCliManifestRoute
   ApiCliPasskeysRoute: typeof ApiCliPasskeysRoute
@@ -1424,6 +1437,13 @@ declare module '@tanstack/react-router' {
       path: '/api/cli/$'
       fullPath: '/api/cli/$'
       preLoaderRoute: typeof ApiCliSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cli/drive': {
+      id: '/api/cli/drive'
+      path: '/api/cli/drive'
+      fullPath: '/api/cli/drive'
+      preLoaderRoute: typeof ApiCliDriveRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/cli/key-removals': {
@@ -2113,6 +2133,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAgentSignupRoute: ApiAgentSignupRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCliSplatRoute: ApiCliSplatRoute,
+  ApiCliDriveRoute: ApiCliDriveRoute,
   ApiCliKeyRemovalsRoute: ApiCliKeyRemovalsRoute,
   ApiCliManifestRoute: ApiCliManifestRoute,
   ApiCliPasskeysRoute: ApiCliPasskeysRoute,

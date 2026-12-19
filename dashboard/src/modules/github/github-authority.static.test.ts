@@ -25,8 +25,8 @@ it("mints tokens and exchanges sign-in codes only through the App's authority", 
   expect(matching(/\/access_tokens\b|\/login\/oauth\/access_token\b/)).toEqual([AUTHORITY]);
 });
 
-it("names GitHub Actions only in the App's authority", () => {
-  expect(matching(/\/actions\//)).toEqual([AUTHORITY]);
+it("names no GitHub Actions path: Cloud dispatches, reads and cancels no run", () => {
+  expect(matching(/\/actions\//)).toEqual([]);
 });
 
 it("writes to GitHub only through the App's authority", () => {

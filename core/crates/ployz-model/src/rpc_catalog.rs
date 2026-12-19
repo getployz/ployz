@@ -126,6 +126,8 @@ macro_rules! rpc_catalog {
                 BreakDeployLease: (break_deploy_lease, BreakDeployLeaseRequest, DeployLeaseBroken, BREAK_DEPLOY_LEASE_CAPABILITY, "ployz.deploy.lease.break.v1", Container, Full, WantedState),
                 ListServiceVersions: (list_service_versions, ListServiceVersionsRequest, ServiceVersions, LIST_SERVICE_VERSIONS_CAPABILITY, "ployz.service.versions.v1", Container, Operator, Read),
                 ListDeployHistory: (list_deploy_history, ListDeployHistoryRequest, DeployHistory, LIST_DEPLOY_HISTORY_CAPABILITY, "ployz.service.deploy-history.v1", Container, ReadOnly, Read),
+                ListRules: (list_rules, ListRulesRequest, HeldRules, LIST_RULES_CAPABILITY, "ployz.rule.list.v1", Always, Operator, Read),
+                HoldRule: (hold_rule, HoldRuleRequest, RuleHeld, HOLD_RULE_CAPABILITY, "ployz.rule.hold.v1", Always, Operator, WantedState),
                 PublishCertificateMaterial: (publish_certificate_material, PublishCertificateMaterialRequest, CertificateMaterialPublished, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, "ployz.certificates.publish.v1", Cluster, Operator, WantedState),
                 ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, ReadOnly, Read),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, ReadOnly, Read),
@@ -228,6 +230,8 @@ macro_rules! rpc_catalog {
                 INGRESS_LOGIN_CAPABILITY: ("ployz.ingress.login.v1", Always),
                 /// A source Build reads a Service's `after`, `replaceEntrypoint`, and commands given as a list of arguments.
                 SERVICE_COMMAND_MODES_CAPABILITY: ("ployz.service.command-modes.v1", Always),
+                /// `BuildSource` under an automatic deploy rule takes no deployment, and the Server builds the spec it holds for the rule's Service.
+                BUILD_SOURCE_HELD_RULE_CAPABILITY: ("ployz.build.source.held-rule.v1", Always),
             }
         }
     };

@@ -507,6 +507,37 @@ fn freeze(
     })
 }
 
+/// The build settings an automatic deploy rule's `policy` names, or `None` unless `spec`
+/// derives exactly that policy: a person signed both, so a build that differs from
+/// either is refused before it starts.
+#[must_use]
+pub fn rule_settings(
+    policy: &ployz_core::authority::BuildPolicy,
+    spec: &ployz_core::RequestedServiceSpec,
+) -> Option<ServiceBuildConfig> {
+    use ployz_core::authority::{BuildPolicy, rule::PolicyMethod};
+    let settings = match &policy.method {
+        PolicyMethod::Dockerfile { path } => ServiceBuildConfig {
+            build_method: BuildMethod::Dockerfile,
+            dockerfile_path: Some(path.clone()),
+            command: None,
+        },
+        PolicyMethod::Railpack { command } => ServiceBuildConfig {
+            build_method: BuildMethod::Railpack,
+            dockerfile_path: None,
+            command: command.clone(),
+        },
+    };
+    let derived = BuildPolicy::derive(
+        &policy.context,
+        &settings,
+        spec,
+        policy.platforms.clone(),
+        policy.cache,
+    );
+    (derived == *policy).then_some(settings)
+}
+
 /// Capture `service` from the checkout at `repository`, built the way `settings` says
 /// from its context `root_dir`: the inputs an automatic deploy rule's policy names, with
 /// no Deploy to lower.

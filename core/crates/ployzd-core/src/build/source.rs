@@ -4,14 +4,15 @@ use std::time::Duration;
 
 use ployz_build::{
     Progress, Stage,
-    checkout::Submission,
-    preparation::{PreparationInput, prepare},
+    checkout::{CapturedBuild, Submission},
+    preparation::{PreparationInput, capture_service, prepare, rule_settings},
     remote::{self, Event, Input, Outcome, RuleBuildTerms, SourceAuthority, SourceBuild},
 };
 use ployz_core::{
-    OpaquePayload, ResolvedUpdateConfig, ServiceId, UpdateOrder,
+    Namespace, OpaquePayload, ResolvedUpdateConfig, ServiceId, ServiceName, UpdateOrder,
     authority::{
-        BuildPolicy, CommitAuthority, PolicyDigest, SealedDigest, Timestamp,
+        AutoDeployRule, BuildPolicy, CommitAuthority, CommitSha, PolicyDigest, SealedDigest,
+        Timestamp,
         rule::{PolicyCache, preview_template, template},
     },
     error_chain,
@@ -30,6 +31,7 @@ use crate::sealed_env::SealingKeyStore;
 pub(super) const UNSIGNED: &str =
     "The deployment Ployz Cloud sent doesn't build what you signed, so this server won't build it.";
 const UNRULED: &str = "The deployment Ployz Cloud sent doesn't build what your automatic deploy rule approves, so this server won't build it.";
+const UNHELD: &str = "This server doesn't hold the automatic deploy rule's spec for this service, so it won't build it.";
 
 pub fn start(
     local: LocalMachine,
@@ -217,6 +219,110 @@ async fn captured(
     let checkout = tokio::task::spawn_blocking(move || unpack(tarball, &into))
         .await
         .map_err(|_| "unpacking the commit's files stopped".to_owned())??;
+    let (mut build, caller) = if deployment.is_null() {
+        held_rule_build(
+            local,
+            (&namespace, &service, commit),
+            &checkout,
+            authority,
+            ruled,
+        )?
+    } else {
+        deployment_build(
+            (deployment, &namespace, &service, commit),
+            checkout,
+            authority,
+            ruled,
+        )?
+    };
+    build.retain_targets(|target| target.name() == &service);
+    build.pin_local(platforms, None);
+    let target = build
+        .into_targets()
+        .into_iter()
+        .next()
+        .ok_or("The deployment doesn't build this service from Git.")?;
+    let submission = target.submission();
+    submission
+        .check()
+        .map_err(|error| error_chain::inline(&error))?;
+    Ok((submission, directory, caller))
+}
+
+type Ruled = Option<(AutoDeployRule, BuildPolicy, CommitAuthority)>;
+
+/// Build `service` from the spec the Server holds for it under the rule, with no
+/// deployment to lower. The rule's template digest binds the spec, so it is the spec a
+/// person signed whoever holds it.
+fn held_rule_build(
+    local: &LocalMachine,
+    (namespace, service, commit): (&Namespace, &ServiceName, CommitSha),
+    checkout: &std::path::Path,
+    authority: SourceAuthority,
+    ruled: Ruled,
+) -> Result<(CapturedBuild, Caller), String> {
+    let (SourceAuthority::Rule { rule: signed, .. }, Some((rule, policy, authority))) =
+        (authority, ruled)
+    else {
+        return Err(UNRULED.into());
+    };
+    let spec = local
+        .record()
+        .held_rule(rule.rule)
+        .ok()
+        .flatten()
+        .and_then(|held| held.templates.get(service).cloned())
+        .ok_or(UNHELD)?;
+    let approved = rule.service(service).map(|approved| approved.template);
+    if template(&spec, namespace).ok() != approved {
+        return Err(UNRULED.into());
+    }
+    let source = rule
+        .github()
+        .map_err(|refusal| format!("{UNRULED} {refusal}"))?;
+    if actions_builds(checkout, &source.workflow) {
+        return Err(format!(
+            "This commit holds {}, the workflow your automatic deploy rule builds with on GitHub Actions, so this server won't build it.",
+            source.workflow
+        ));
+    }
+    let settings = rule_settings(&policy, &spec).ok_or(UNRULED)?;
+    let build = capture_service(checkout, (&policy.context, &settings), &spec, None)
+        .map_err(|error| error.message)?;
+    let caller = Caller::Rule(Box::new(super::CheckedRuleBuild {
+        namespace: namespace.clone(),
+        policy: PolicyDigest::of(&policy).map_err(|_| UNRULED.to_owned())?,
+        rule: *signed,
+        service: service.clone(),
+        commit,
+        authority,
+    }));
+    Ok((build, caller))
+}
+
+/// Whether the commit at `checkout` holds `workflow`, the file a rule names as the one that
+/// builds it: the rule's builder on GitHub Actions then builds that commit, never a Server.
+fn actions_builds(checkout: &std::path::Path, workflow: &str) -> bool {
+    let workflow = std::path::Path::new(workflow);
+    workflow
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        && checkout.join(workflow).symlink_metadata().is_ok()
+}
+
+/// Build `service` from the frozen `deployment` the caller lowered, checking it against
+/// what the signed source or the rule approves.
+fn deployment_build(
+    (deployment, namespace, service, commit): (
+        serde_json::Value,
+        &Namespace,
+        &ServiceName,
+        CommitSha,
+    ),
+    checkout: std::path::PathBuf,
+    authority: SourceAuthority,
+    ruled: Ruled,
+) -> Result<(CapturedBuild, Caller), String> {
     let prepared = prepare(PreparationInput {
         deployment,
         sources: BTreeMap::from([(service.clone(), checkout)]),
@@ -225,7 +331,7 @@ async fn captured(
     })
     .map_err(|error| error.message)?;
     let input = prepared
-        .input_of(&service)
+        .input_of(service)
         .ok_or("The deployment doesn't build this service from Git.")?;
     let caller = match (authority, ruled) {
         (SourceAuthority::Signed { source, versions }, _) => {
@@ -243,7 +349,7 @@ async fn captured(
             signed.container.image = source.image().map_err(|_| UNSIGNED.to_owned())?;
             signed.mount_graph = signed
                 .mount_graph
-                .scope_to_namespace(&namespace)
+                .scope_to_namespace(namespace)
                 .map_err(|_| UNSIGNED.to_owned())?;
             let update = ResolvedUpdateConfig {
                 order: signed.update.order.unwrap_or(UpdateOrder::StartFirst),
@@ -282,7 +388,7 @@ async fn captured(
                     input.service,
                     policy.platforms.clone(),
                     policy.cache,
-                    &namespace,
+                    namespace,
                 )
                 .ok(),
                 None => Some(BuildPolicy::derive(
@@ -293,10 +399,10 @@ async fn captured(
                     policy.cache,
                 )),
             };
-            let approved = rule.service(&service).map(|approved| approved.template);
+            let approved = rule.service(service).map(|approved| approved.template);
             let template = match rule.preview {
-                Some(_) => preview_template(input.service, &namespace, false),
-                None => template(input.service, &namespace),
+                Some(_) => preview_template(input.service, namespace, false),
+                None => template(input.service, namespace),
             };
             if derived.as_ref() != Some(&policy) || template.ok() != approved {
                 return Err(UNRULED.into());
@@ -314,22 +420,11 @@ async fn captured(
             return Err(UNRULED.into());
         }
     };
-    let mut build = prepared
+    let build = prepared
         .capture(None)
         .map_err(|_| "This server couldn't capture the commit's build.".to_owned())?
         .build;
-    build.retain_targets(|target| target.name() == &service);
-    build.pin_local(platforms, None);
-    let target = build
-        .into_targets()
-        .into_iter()
-        .next()
-        .ok_or("The deployment doesn't build this service from Git.")?;
-    let submission = target.submission();
-    submission
-        .check()
-        .map_err(|error| error_chain::inline(&error))?;
-    Ok((submission, directory, caller))
+    Ok((build, caller))
 }
 
 fn unpack(tarball: std::fs::File, into: &std::path::Path) -> Result<std::path::PathBuf, String> {

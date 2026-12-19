@@ -19,10 +19,8 @@ use ployz_core::{
     ServiceName, X25519Secret,
     authority::{
         AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
-        CommitAuthority, CommitSha, PolicyDigest,
-        rule::{PolicyCache, PolicyMethod},
+        CommitAuthority, CommitSha, PolicyDigest, rule::PolicyCache,
     },
-    config::{BuildMethod, ServiceBuildConfig},
     separation,
 };
 use serde::Deserialize;
@@ -192,7 +190,11 @@ pub(super) async fn build_service(
             .ok_or(BuildCommandError::Rule(
                 "the rule does not build this Service",
             ))?;
-    let settings = settings_of(&policy, template)?;
+    let settings = ployz_build::preparation::rule_settings(&policy, template).ok_or(
+        BuildCommandError::Rule(
+            "the rule's build policy doesn't match its spec; refusing to build",
+        ),
+    )?;
     let keys = Keys::generate();
     let grant_claim = BuildClaim {
         cluster: checked_in.cluster,
@@ -298,40 +300,6 @@ pub(super) async fn build_service(
             ..grant_claim
         },
     })
-}
-
-/// The build settings `policy` names, once the template derives exactly that policy: the
-/// person signed both, so a build that differs from either is refused before any token.
-fn settings_of(
-    policy: &BuildPolicy,
-    template: &RequestedServiceSpec,
-) -> Result<ServiceBuildConfig, Error> {
-    let settings = match &policy.method {
-        PolicyMethod::Dockerfile { path } => ServiceBuildConfig {
-            build_method: BuildMethod::Dockerfile,
-            dockerfile_path: Some(path.clone()),
-            command: None,
-        },
-        PolicyMethod::Railpack { command } => ServiceBuildConfig {
-            build_method: BuildMethod::Railpack,
-            dockerfile_path: None,
-            command: command.clone(),
-        },
-    };
-    let derived = BuildPolicy::derive(
-        &policy.context,
-        &settings,
-        template,
-        policy.platforms.clone(),
-        policy.cache,
-    );
-    if derived != *policy {
-        return Err(BuildCommandError::Rule(
-            "the rule's build policy doesn't match its spec; refusing to build",
-        )
-        .into());
-    }
-    Ok(settings)
 }
 
 /// The Actions cache scope of a rule build: a digest of its policy and of `attest`, the

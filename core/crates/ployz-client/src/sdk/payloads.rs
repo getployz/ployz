@@ -96,6 +96,8 @@ fn typescript_declarations() -> String {
     declarations.add::<DeployIntent>();
     declarations.add::<DeployOutcome<ExecutionError>>();
     declarations.add::<DeployPreview>();
+    declarations.add::<crate::drive::Drive>();
+    declarations.add::<crate::drive::DriveReport>();
     declarations.add::<crate::connect::diagnostics::DialRecord>();
     declarations.add::<crate::drain::DrainReport>();
     declarations.add::<crate::service_move::ServiceMoveReport>();

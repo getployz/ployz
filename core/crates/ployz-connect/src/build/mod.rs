@@ -187,6 +187,54 @@ pub fn with_runners(runners: &ImageRunners, mut images: Vec<BuiltService>) -> Ve
 ///
 /// # Errors
 /// Reports failed, unknown, or withdrawn work and leaves the remaining targets unattempted.
+/// A push a Server built under an automatic deploy rule, from the spec it holds.
+pub struct HeldRuleBuild {
+    pub image: BuiltImage,
+    pub built: ployz_build::remote::RuleBuilt,
+    /// Keeps the Build Machine's temporary image retention alive.
+    pub retention: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
+}
+
+/// Have `machine_id` build the push `request` names from the spec it holds for the rule's
+/// Service. `request.deployment` is null: the Server captures the commit itself.
+///
+/// # Errors
+/// Reports a refused, failed, unknown or withdrawn build.
+pub async fn build_held_rule(
+    request: ployz_build::remote::SourceBuild,
+    client: &crate::connect::Client,
+    machine_id: MachineId,
+    cancellation: tokio_util::sync::CancellationToken,
+    progress: impl Fn(Progress),
+) -> Result<HeldRuleBuild, Error> {
+    match remote::execute_source(
+        request,
+        WorkEvidence::default(),
+        client,
+        machine_id,
+        None,
+        cancellation,
+        &progress,
+    )
+    .await
+    {
+        remote::SourceCompletion::Built {
+            image,
+            built: remote::SourceProof::Rule(built),
+            retention,
+        } => Ok(HeldRuleBuild {
+            image,
+            built: *built,
+            retention,
+        }),
+        remote::SourceCompletion::Built { .. } => Err(Error::Invalid(
+            "the Server answered a rule's build with a signed source's".into(),
+        )),
+        remote::SourceCompletion::Failed(failure) => Err(failure.into()),
+        remote::SourceCompletion::Withdrawn => Err(Error::Withdrawn),
+    }
+}
+
 pub async fn execute_remote_images(
     build: CapturedBuild,
     client: &crate::connect::Client,
@@ -219,7 +267,7 @@ pub async fn execute_remote_images(
             };
             match remote::execute_source(
                 request,
-                captured.target().clone(),
+                WorkEvidence::new(std::slice::from_ref(captured.target())),
                 client,
                 machine_id,
                 admit_by,

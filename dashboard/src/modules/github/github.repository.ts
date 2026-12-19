@@ -367,6 +367,15 @@ export const findInstallationLink = Effect.fn("Github.findInstallationLink")(fun
   };
 });
 
+/** The GitHub login that linked the installation to the Organization, or null when it isn't linked. */
+export const findLinkedGithubLogin = Effect.fn("Github.findLinkedGithubLogin")(function* (organizationId: string, installationId: number) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ login: schemaLink.connectedGithubLogin }).from(schemaLink)
+    .where(and(eq(schemaLink.organizationId, organizationId), eq(schemaLink.installationId, installationId)))
+    .limit(1);
+  return rows[0]?.login ?? null;
+});
+
 export const installationUsable = Effect.fn("Github.installationUsable")(function* (installationId: number) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select({ suspendedAt: schemaGithubInstallation.suspendedAt }).from(schemaGithubInstallation)

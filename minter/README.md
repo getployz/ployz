@@ -12,15 +12,11 @@ Every route is `POST` with a JSON body. A body with an unknown field is refused.
 | --- | --- |
 | `/v1/token` | Mints an installation token in the read set, for the whole installation or up to 100 repositories |
 | `/v1/installation` | Returns an installation's URL and permissions |
-| `/v1/dispatch` | Dispatches `ployz-build.yml` on a branch, only when the file at the branch head is canonical |
-| `/v1/cancel` | Cancels a build workflow run |
 | `/v1/check` | Creates or updates the Ployz check on a commit |
 | `/v1/comment` | Writes the App's one comment on a pull request, a single line after a marker the minter adds, or deletes it |
 | `/v1/connect` | Exchanges a connect code and returns the person's login and installations, never their token |
 
 `src/policy.ts` and `src/routes.ts` are the whole security argument. Read them before you change either.
-
-A canonical template is a `ployz-build.yml` whose SHA-256, after CRLF becomes LF, is in `src/canonical-workflows.json`. The dashboard generates the templates, and the file holds their digests. Until the dashboard offers a template that pins the builder by commit, the file is empty and every dispatch is refused.
 
 Each request writes one JSON audit line to stdout: who asked, what they asked for, what GitHub granted, and why a request was refused. It never holds a token, a code, a secret or a request header.
 
@@ -36,11 +32,10 @@ MINTER_APP_KEY_FILE=<pem file, mode 600> \
 MINTER_APP_CLIENT_ID=<client id> \
 MINTER_APP_CLIENT_SECRET_FILE=<file, mode 600> \
 MINTER_BEARER_FILE=<file, mode 600> \
-MINTER_CLOUD_ORIGIN=<Cloud origin> \
 node dist/local.js
 ```
 
-`MINTER_PORT` defaults to 8787. `MINTER_CANONICAL_FILE` points at a `{ "digests": [...] }` file, so a lane can dispatch a template that pins a lab builder fork. `MINTER_GITHUB_API` and `MINTER_GITHUB_WEB` point at a stub GitHub.
+`MINTER_PORT` defaults to 8787. `MINTER_GITHUB_API` and `MINTER_GITHUB_WEB` point at a stub GitHub.
 
 ## Deploy
 
@@ -52,9 +47,8 @@ The operator deploys the minter. No CI job does. It runs as an AWS Lambda behind
 | `GITHUB_APP_ID` | The App ID |
 | `GITHUB_APP_CLIENT_ID` | The App's client ID |
 | `GITHUB_APP_CLIENT_SECRET` | The App's client secret |
-| `MINTER_CLOUD_ORIGIN` | Cloud's origin, which the minter puts in every dispatch's `cloud` input |
 
-The Lambda role may call `kms:Sign` on that key and write its own log group, and nothing else. Cloud's IAM user may call `lambda:InvokeFunctionUrl` on the function, and `lambda:InvokeFunction` on it only with `lambda:InvokedViaFunctionUrl` true, and nothing else: AWS requires both for a Function URL with `AWS_IAM` auth. The Lambda entry signs only with KMS, dispatches only the templates in `src/canonical-workflows.json`, and refuses any request that IAM did not authenticate.
+The Lambda role may call `kms:Sign` on that key and write its own log group, and nothing else. Cloud's IAM user may call `lambda:InvokeFunctionUrl` on the function, and `lambda:InvokeFunction` on it only with `lambda:InvokedViaFunctionUrl` true, and nothing else: AWS requires both for a Function URL with `AWS_IAM` auth. The Lambda entry signs only with KMS and refuses any request that IAM did not authenticate.
 
 ## Test
 

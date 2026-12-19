@@ -5,7 +5,6 @@ import { pathToFileURL } from "node:url";
 import { stdoutAudit } from "./audit.js";
 import { Github } from "./github.js";
 import { parseBody } from "./lambda.js";
-import { CANONICAL_DIGESTS } from "./policy.js";
 import { createMinter } from "./routes.js";
 import { PemSigner } from "./signer.js";
 
@@ -53,18 +52,6 @@ function secretFile(name: string): string {
   return readFileSync(env(name), "utf8").trim();
 }
 
-/** A lane's own canonical set, as `{ "digests": [...] }`, for a lab builder fork the deployed set never names. */
-function canonical(): ReadonlySet<string> {
-  const path = process.env["MINTER_CANONICAL_FILE"];
-  if (!path) return CANONICAL_DIGESTS;
-  const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-  const digests = typeof parsed === "object" && parsed !== null ? (parsed as { digests?: unknown }).digests : undefined;
-  if (!Array.isArray(digests) || !digests.every((digest) => typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest))) {
-    throw new Error("MINTER_CANONICAL_FILE must hold { \"digests\": [<sha256 hex>, ...] }.");
-  }
-  return new Set(digests);
-}
-
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const appId = env("MINTER_APP_ID");
   const github = new Github(PemSigner.fromFile(env("MINTER_APP_KEY_FILE")), appId, {
@@ -78,8 +65,6 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
       appId,
       clientId: env("MINTER_APP_CLIENT_ID"),
       clientSecret: secretFile("MINTER_APP_CLIENT_SECRET_FILE"),
-      cloud: new URL(env("MINTER_CLOUD_ORIGIN")).origin,
-      canonical: canonical(),
     },
   });
   const port = Number(env("MINTER_PORT", "8787"));

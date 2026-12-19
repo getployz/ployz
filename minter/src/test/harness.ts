@@ -2,7 +2,6 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterAll, expect } from "vitest";
 import type { AuditLine } from "../audit.js";
 import { Github } from "../github.js";
-import { workflowDigest } from "../policy.js";
 import { createMinter, type MinterConfig } from "../routes.js";
 import { PemSigner } from "../signer.js";
 
@@ -14,34 +13,10 @@ export const BUILDER = "b".repeat(40);
 export const CLIENT_SECRET = `stub-client-secret-${randomBytes(8).toString("hex")}`;
 export const CODE = `stub-code-${randomBytes(8).toString("hex")}`;
 export const USER_TOKEN = `ghu_${randomBytes(12).toString("hex")}`;
-export const CLOUD = "https://cloud.ployz.test";
 export const API = "https://api.github.test";
 
 export const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-
-/** A stand-in for a canonical template: the builder pinned by commit, and a read-only `GITHUB_TOKEN`. */
-export const CANONICAL_WORKFLOW = `name: Ployz build
-on:
-  workflow_dispatch:
-    inputs:
-      build: { required: true, type: string }
-      cloud: { required: true, type: string }
-      runner: { required: false, type: string, default: ubuntu-latest }
-      commit: { required: false, type: string }
-permissions:
-  contents: read
-  id-token: write
-jobs:
-  build:
-    runs-on: \${{ inputs.runner }}
-    steps:
-      - uses: getployz/build@${BUILDER}
-        with:
-          build: \${{ inputs.build }}
-          cloud: \${{ inputs.cloud }}
-          commit: \${{ inputs.commit }}
-`;
 
 export interface Call {
   method: string;
@@ -114,8 +89,6 @@ export function harness(routes: StubRoutes = {}, config: Partial<MinterConfig> =
       appId: APP_ID,
       clientId: "Iv1.stub",
       clientSecret: CLIENT_SECRET,
-      cloud: CLOUD,
-      canonical: new Set([workflowDigest(Buffer.from(CANONICAL_WORKFLOW))]),
       ...config,
     },
   });

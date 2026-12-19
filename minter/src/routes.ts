@@ -1,26 +1,19 @@
 import type { AuditFacts, AuditLine, AuditSink } from "./audit.js";
 import { field, Github, GithubError, isRecord, nullable, readJson, type MintedToken, type TokenPermissions } from "./github.js";
-import { branch, httpsUrl, id, ids, object, oneOf, optional, Refusal, sha, strict, text, type Parsed, type Shape } from "./parse.js";
+import { httpsUrl, id, ids, object, oneOf, optional, Refusal, sha, strict, text, type Parsed, type Shape } from "./parse.js";
 import {
-  BUILD_WORKFLOW_FILE,
-  BUILD_WORKFLOW_PATH,
   PLOYZ_CHECK_NAMES,
   PREVIEW_COMMENT_LINE,
   PREVIEW_COMMENT_MARKER,
   PREVIEW_COMMENT_MAX,
   READ_SET,
   readTokenPermissions,
-  workflowDigest,
 } from "./policy.js";
 
 export interface MinterConfig {
   appId: string;
   clientId: string;
   clientSecret: string;
-  /** Cloud's origin, the `cloud` input of every dispatch. Cloud never sets it. */
-  cloud: string;
-  /** Digests of the `ployz-build.yml` files the minter dispatches. */
-  canonical: ReadonlySet<string>;
 }
 
 export interface MinterRequest {
@@ -53,8 +46,6 @@ interface Route<S extends Shape> {
 type AnyRoute = Route<Shape>;
 const route = <S extends Shape>(row: Route<S>) => row as unknown as AnyRoute;
 
-const BUILD_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
-const RUNNER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const CONNECT_CODE = /^[A-Za-z0-9_-]+$/;
 const CHECK_CONCLUSIONS = ["success", "neutral", "failure", "cancelled", "skipped", "timed_out", "action_required"] as const;
 const CHECK_PAGES = 10;
@@ -94,68 +85,6 @@ export const ROUTES: Readonly<Record<string, AnyRoute>> = {
     },
   }),
 
-  "/v1/dispatch": route({
-    body: { installation_id: id, repository_id: id, branch, inputs: object },
-    own: { contents: "read", actions: "write" },
-    async handle(body, { github, config, facts, own }) {
-      facts.ref = body.branch;
-      // The build template takes `build` and `runner`, the rule template only `commit`. GitHub refuses inputs a file
-      // doesn't declare.
-      const inputs = strict(body.inputs, {
-        build: optional(text(256, BUILD_ID)), runner: optional(text(100, RUNNER)), commit: optional(sha),
-      }, "inputs");
-      const token = await own();
-      const repository = await github.json("resolve_repository", token, "GET", `/repositories/${body.repository_id}`);
-      const fullName = field(repository, "full_name", "string", "resolve_repository");
-      const ref = await github.send("read_branch", token, "GET", `/repositories/${body.repository_id}/git/ref/heads/${encodeBranch(body.branch)}`, { allow: [404] });
-      if (ref.status === 404) {
-        await ref.body?.cancel();
-        throw new Refusal("branch not found");
-      }
-      const target = field(await readJson(ref, "read_branch"), "object", "object", "read_branch");
-      if (field(target, "type", "string", "read_branch") !== "commit") throw new Refusal("branch does not point at a commit");
-      const head = field(target, "sha", "string", "read_branch");
-      facts.head_sha = head;
-      const file = await github.file(token, `/repositories/${body.repository_id}/contents/${BUILD_WORKFLOW_PATH}?ref=${head}`);
-      if (file === null) throw new Refusal("the branch has no build workflow");
-      const digest = workflowDigest(file);
-      facts.workflow_digest = digest;
-      if (!config.canonical.has(digest)) throw new Refusal("the build workflow is not a canonical template");
-      const run = await github.json("dispatch_workflow", token, "POST", `/repositories/${body.repository_id}/actions/workflows/${BUILD_WORKFLOW_FILE}/dispatches`, {
-        ref: `refs/heads/${body.branch}`,
-        inputs: { ...definedInputs(inputs), cloud: config.cloud },
-        return_run_details: true,
-      });
-      const runId = field(run, "workflow_run_id", "number", "dispatch_workflow");
-      facts.run_id = runId;
-      return {
-        run_id: runId,
-        run_url: field(run, "html_url", "string", "dispatch_workflow"),
-        head_sha: head,
-        workflow_ref: `${fullName}/${BUILD_WORKFLOW_PATH}@refs/heads/${body.branch}`,
-      };
-    },
-  }),
-
-  "/v1/cancel": route({
-    body: { installation_id: id, repository_id: id, run_id: id },
-    own: { actions: "write" },
-    async handle(body, { github, facts, own }) {
-      facts.run_id = body.run_id;
-      const token = await own();
-      await buildRun(github, token, body.repository_id, body.run_id);
-      const cancelled = await github.send("cancel_run", token, "POST", `/repositories/${body.repository_id}/actions/runs/${body.run_id}/cancel`, { allow: [409] });
-      await cancelled.body?.cancel();
-      facts.github_status = cancelled.status;
-      // A 409 says only that GitHub didn't cancel it now. The run counts as stopped once a read shows it completed, and
-      // a run still queued or in progress fails the cancel, so Cloud keeps owing it.
-      if (cancelled.status === 409) {
-        const status = nullable(await buildRun(github, token, body.repository_id, body.run_id), "status", "string", "fetch_run");
-        if (status !== "completed") throw new GithubError("cancel_run", { kind: "status", status: 409, retryAfter: null });
-      }
-      return {};
-    },
-  }),
 
   "/v1/check": route({
     body: {
@@ -291,16 +220,6 @@ function askedForAudit(asked: Record<string, unknown>): Record<string, string> {
   return Object.fromEntries(Object.entries(asked).slice(0, 20).map(([name, level]) => [name.slice(0, 64), String(level).slice(0, 16)]));
 }
 
-function isBuildRun(run: unknown): boolean {
-  return isRecord(run) && run["path"] === BUILD_WORKFLOW_PATH;
-}
-
-async function buildRun(github: Github, token: string, repositoryId: number, runId: number): Promise<unknown> {
-  const run = await github.json("fetch_run", token, "GET", `/repositories/${repositoryId}/actions/runs/${runId}`);
-  if (!isBuildRun(run)) throw new Refusal("the run is not of the build workflow");
-  return run;
-}
-
 function ownCheckRun(run: unknown, appId: string): boolean {
   const app = isRecord(run) ? run["app"] : undefined;
   return isRecord(app) && String(app["id"]) === appId;
@@ -311,14 +230,6 @@ function ownComment(comment: unknown, appId: string): boolean {
   const app = isRecord(comment) ? comment["performed_via_github_app"] : undefined;
   const text = isRecord(comment) ? comment["body"] : undefined;
   return isRecord(app) && String(app["id"]) === appId && typeof text === "string" && text.startsWith(`${PREVIEW_COMMENT_MARKER}\n`);
-}
-
-function encodeBranch(name: string): string {
-  return name.split("/").map(encodeURIComponent).join("/");
-}
-
-function definedInputs(inputs: Record<string, string | undefined>): Record<string, string> {
-  return Object.fromEntries(Object.entries(inputs).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
 
 /** An own token is reused until this long before GitHub expires it, so none expires mid-route. */
