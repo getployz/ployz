@@ -188,9 +188,9 @@ pub(super) async fn enter_chosen(
     Ok(client.with_routes(chosen.from_directory(&peers, device)))
 }
 
-/// `connections`, the one the client entered by naming the Machine ID the entry confirmed
-/// when it named none, as `--connect ssh://…` doesn't: its Server is then reached on the
-/// route the person chose, never on one the entry's listing gives it.
+/// `connections`, with the one the client entered by given the Machine ID the entry
+/// confirmed when it names none, as a `--connect ssh://…` entry doesn't. Directory
+/// discovery then keeps the entry on the route the person chose instead of adding a listed one.
 fn naming_entry(
     connections: Vec<Connection>,
     entered: &Connection,

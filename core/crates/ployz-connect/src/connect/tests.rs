@@ -486,7 +486,6 @@ fn only_a_spent_budget_reports_the_target_unanswered() {
             false,
         ),
         (ConnectError::EntryNotReady, false),
-        // A listed route that didn't connect says nothing of whether its Server lives.
         (ConnectError::ListedUnanswered, false),
     ] {
         assert_eq!(error.target_unanswered(), unanswered, "{error}");
