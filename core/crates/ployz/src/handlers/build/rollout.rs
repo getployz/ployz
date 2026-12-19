@@ -396,8 +396,9 @@ async fn replace_everywhere(
                                 && copy.rotation == Some(CopyRotation::In)
                         })
                         .collect();
-                    let rolled =
-                        !routed.is_empty() && routed.iter().all(|copy| copy.image == service.image);
+                    let rolled = !routed.is_empty()
+                        && placed.is_empty()
+                        && routed.iter().all(|copy| copy.image == service.image);
                     if !rolled {
                         failures.push(format!(
                             "{}: an earlier run of this build already ran its pre-deploy command and didn't finish rolling it out. Push a new commit to deploy again.",
