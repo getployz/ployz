@@ -5,7 +5,8 @@ use ployz_core::{
     SetDeviceRequest, SetKeyRequest, SetManagementClientRequest, SetManagementClientResponse,
     authority::{
         Approver, AuthorityRefusal, KeyFacts, KeyKind, KeyMember, KeyVerified, MismatchField,
-        NewKey, PasskeyApprover, Prior, Timestamp, TrustedGrant, TrustedPasskey, key,
+        NewKey, PasskeyApprover, Prior, Timestamp, TrustedClient, TrustedGrant, TrustedPasskey,
+        key,
     },
 };
 
@@ -200,7 +201,7 @@ impl LocalMachine {
                         key::verify(&request.step, &facts).map_err(Error::KeyRefused)?;
                     let by = match by {
                         Approver::Signing(key) => PasskeyApprover::Device { code: key.code() },
-                        Approver::Passkey(_) => PasskeyApprover::Unknown,
+                        Approver::Passkey(code) => PasskeyApprover::Passkey { code },
                     };
                     match change {
                         KeyVerified::Trust {
@@ -279,6 +280,32 @@ impl LocalMachine {
     }
 }
 
+impl LocalMachine {
+    /// Refuse `remote` when it is a browser's or visitor's key that expired on this
+    /// Machine's floored clock, so a clock turned back never revives one. A refusal keeps
+    /// the floor at the time it saw.
+    ///
+    /// # Errors
+    /// Returns [`Error::ManagementRevoked`] for a lapsed key, and [`Error::ApprovalRecord`]
+    /// when the clock floor cannot be read or kept.
+    pub async fn refuse_lapsed_client(&self, remote: &ClientKey) -> Result<(), Error> {
+        let Some(expires_at) = self.record().client_expires_at(remote) else {
+            return Ok(());
+        };
+        self.approvals
+            .pass_or_keep_refusal(move |now| {
+                if now < expires_at {
+                    Ok(())
+                } else {
+                    Err(AuthorityRefusal::Expired)
+                }
+            })
+            .await?
+            .map(drop)
+            .map_err(|_| Error::ManagementRevoked)
+    }
+}
+
 /// The answer to a removal of the key `code` names, which `by` asked for.
 fn removal(code: DeviceCode, removed: bool, by: PasskeyApprover) -> DeviceSet {
     if removed {
@@ -287,6 +314,11 @@ fn removal(code: DeviceCode, removed: bool, by: PasskeyApprover) -> DeviceSet {
     } else {
         DeviceSet::NotPresent { code }
     }
+}
+
+/// Whether `key` is a browser's or visitor's here, live or expired.
+fn holds_client(record: &crate::machine::LocalMachineRecord, key: ClientKey) -> bool {
+    record.clients().iter().any(|client| client.key == key)
 }
 
 /// Trust `key` here over the grant `prior` names, approved by `by` under a bundle issued at
@@ -321,6 +353,9 @@ fn trust(
     }
     match key {
         NewKey::Device { key } => {
+            if holds_client(record, ClientKey::from(key)) {
+                return Err(Error::KeyIsClient(code));
+            }
             if record
                 .passkeys()
                 .iter()
@@ -373,7 +408,7 @@ fn trust(
             }
             // A key any other slot holds keeps its connection, so it never becomes a grant
             // that removing it later would leave connected.
-            if record.admits_management_client(&client) {
+            if record.admits_management_client(&client) || holds_client(record, client) {
                 return Err(Error::KeyIsClient(code));
             }
             if record
@@ -400,6 +435,41 @@ fn trust(
                     prior,
                 )?,
                 &kind.to_string(),
+            ))
+        }
+        NewKey::Client {
+            key: client,
+            access,
+            expires_at,
+        } => {
+            // A Device removed for good never comes back as a browser's or visitor's key.
+            let as_device = ployz_core::authority::KeyRef::Signing {
+                key: DeviceKey::from_bytes(*client.as_bytes()),
+            };
+            if record.removes_key(&as_device) {
+                return Err(crate::machine::StoreError::KeyRemoved(as_device).into());
+            }
+            // A key that signs, or connects through a slot, keeps that standing; it is never
+            // narrowed or expired by also being a browser's or visitor's.
+            let signs = record
+                .trusted_keys()
+                .signing_keys()
+                .any(|signing| ClientKey::from(DeviceKey::from(signing)) == client);
+            if signs || record.slot_holds(&client) {
+                return Err(Error::KeyIsClient(code));
+            }
+            Ok(approved(
+                store.approve_client(
+                    held,
+                    TrustedClient {
+                        key: client,
+                        access,
+                        issued_at,
+                        expires_at,
+                        approved_by: by,
+                    },
+                )?,
+                access.name(),
             ))
         }
     }
@@ -954,7 +1024,9 @@ mod tests {
     fn scope(key: &NewKey) -> ployz_core::authority::KeyScope {
         match key {
             NewKey::Ci { scope, .. } | NewKey::Agent { scope, .. } => scope.clone(),
-            NewKey::Device { .. } | NewKey::Passkey { .. } => unreachable!("a grant"),
+            NewKey::Device { .. } | NewKey::Passkey { .. } | NewKey::Client { .. } => {
+                unreachable!("a grant")
+            }
         }
     }
 
@@ -1642,6 +1714,198 @@ mod tests {
         assert_eq!(local.record().passkeys().len(), 1);
     }
 
+    fn client(
+        access: ployz_core::authority::ClientAccess,
+        expires_at: Timestamp,
+    ) -> (ClientKey, NewKey) {
+        let key = ClientKey::from_bytes(*iroh::SecretKey::generate().public().as_bytes());
+        (
+            key,
+            NewKey::Client {
+                key,
+                access,
+                expires_at,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn a_browser_or_visitor_key_connects_at_its_approved_scope_and_signs_nothing() {
+        use ployz_core::authority::{ClientAccess, ClientScope};
+        let dir = tempfile::tempdir().unwrap();
+        let local = keyed(dir.path()).await;
+        let soon = Timestamp::now().plus(10 * 60 * 1000);
+        let (visitor, visitor_key) = client(ClientAccess::Visitor, soon);
+        let (browser, browser_key) = client(
+            ClientAccess::Browser {
+                scope: ClientScope::Operator,
+            },
+            soon,
+        );
+        for key in [visitor_key, browser_key] {
+            assert!(matches!(
+                local.key_step(trust_step(&local, key)).await.unwrap(),
+                DeviceSet::Approved { .. }
+            ));
+        }
+        let record = local.record();
+        assert_eq!(
+            record.management_scope(&visitor),
+            Some(ManagementScope::ReadOnly)
+        );
+        assert_eq!(
+            record.management_scope(&browser),
+            Some(ManagementScope::Operator)
+        );
+        assert_eq!(record.trusted_keys().keys().count(), 1);
+
+        let reading = local.clone().with_management_client(visitor);
+        let key = *iroh::SecretKey::generate().public().as_bytes();
+        assert!(matches!(
+            reading.key_step(trust_passkey(&local, passkey(key))).await,
+            Err(Error::ReadOnly)
+        ));
+        assert!(local.record().passkeys().is_empty());
+
+        let (_, signs) = client(ClientAccess::Visitor, soon);
+        let NewKey::Client {
+            access, expires_at, ..
+        } = signs
+        else {
+            unreachable!()
+        };
+        let device = NewKey::Client {
+            key: ClientKey::from(DeviceKey::from(signer().public())),
+            access,
+            expires_at,
+        };
+        assert!(matches!(
+            local.key_step(trust_step(&local, device)).await,
+            Err(Error::KeyIsClient(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_older_approval_never_replaces_a_newer_one_and_a_device_never_shares_a_browser_key()
+    {
+        use ployz_core::authority::{ClientAccess, ClientScope};
+        let dir = tempfile::tempdir().unwrap();
+        let local = keyed(dir.path()).await;
+        let browser = |scope| ClientAccess::Browser { scope };
+        let soon = Timestamp::now().plus(10 * 60 * 1000);
+        let (key, wide) = client(browser(ClientScope::Operator), soon);
+        let narrow = NewKey::Client {
+            key,
+            access: browser(ClientScope::ReadOnly),
+            expires_at: soon,
+        };
+        let older = trust_step_at(&local, (wide, None), minutes_ago(2));
+        local
+            .key_step(trust_step_at(&local, (narrow, None), minutes_ago(1)))
+            .await
+            .unwrap();
+        assert_eq!(
+            local.key_step(older).await.unwrap(),
+            DeviceSet::AlreadyApproved {
+                code: KeyRef::Client { key }.code()
+            }
+        );
+        assert_eq!(
+            local.record().management_scope(&key),
+            Some(ManagementScope::ReadOnly)
+        );
+        assert!(matches!(
+            local
+                .set_device(SetDeviceRequest::Approve {
+                    key: DeviceKey::from_bytes(*key.as_bytes()),
+                })
+                .await,
+            Err(Error::KeyIsClient(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_server_clock_turned_back_never_revives_an_expired_browser_key() {
+        use ployz_core::authority::ClientAccess;
+        let dir = tempfile::tempdir().unwrap();
+        let local = keyed(dir.path()).await;
+        let (key, trust) = client(ClientAccess::Visitor, Timestamp::now().plus(10 * 60 * 1000));
+        local.key_step(trust_step(&local, trust)).await.unwrap();
+        local.refuse_lapsed_client(&key).await.unwrap();
+        local
+            .approvals
+            .observed_now(|| Timestamp::now().plus(20 * 60 * 1000))
+            .await
+            .unwrap();
+        assert!(matches!(
+            local.refuse_lapsed_client(&key).await,
+            Err(Error::ManagementRevoked)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_device_removed_for_good_never_returns_as_a_browser_key() {
+        use ployz_core::authority::ClientAccess;
+        let dir = tempfile::tempdir().unwrap();
+        let local = keyed(dir.path()).await;
+        let removed = device();
+        local
+            .set_device(SetDeviceRequest::Approve { key: removed })
+            .await
+            .unwrap();
+        local
+            .set_device(SetDeviceRequest::Remove {
+                code: removed.code(),
+            })
+            .await
+            .unwrap();
+        let comeback = NewKey::Client {
+            key: ClientKey::from(removed),
+            access: ClientAccess::Visitor,
+            expires_at: Timestamp::now().plus(10 * 60 * 1000),
+        };
+        let answer = local.key_step(trust_step(&local, comeback)).await;
+        assert!(
+            matches!(answer, Err(Error::Store(StoreError::KeyRemoved(_)))),
+            "{answer:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_expired_or_removed_browser_key_never_connects_again() {
+        use ployz_core::authority::ClientAccess;
+        let dir = tempfile::tempdir().unwrap();
+        let local = keyed(dir.path()).await;
+        let (key, trust) = client(ClientAccess::Visitor, Timestamp::now().plus(10 * 60 * 1000));
+        local
+            .key_step(trust_step(&local, trust.clone()))
+            .await
+            .unwrap();
+
+        let mut lapsed = serde_json::to_value(&*local.record()).unwrap();
+        *lapsed.pointer_mut("/clients/0/expires_at").unwrap() =
+            serde_json::to_value(minutes_ago(1)).unwrap();
+        let lapsed: crate::machine::LocalMachineRecord = serde_json::from_value(lapsed).unwrap();
+        assert!(!lapsed.admits_management_client(&key));
+        assert_eq!(lapsed.management_scope(&key), None);
+
+        let code = KeyRef::Client { key }.code();
+        assert_eq!(
+            local
+                .key_step(removal_step(&local, KeyRef::Client { key }, &signer()))
+                .await
+                .unwrap(),
+            DeviceSet::Removed { code }
+        );
+        assert!(!local.record().admits_management_client(&key));
+        assert!(matches!(
+            local.key_step(trust_step(&local, trust)).await,
+            Err(Error::Store(StoreError::KeyRemoved(_)))
+        ));
+        let written = serde_json::to_value(&*local.record()).unwrap();
+        assert!(written.get("removed_keys").is_none(), "{written}");
+    }
+
     #[tokio::test]
     async fn a_record_with_passkey_fields_from_a_newer_daemon_still_loads() {
         let dir = tempfile::tempdir().unwrap();
@@ -1660,7 +1924,7 @@ mod tests {
         set_field(
             &mut newer,
             &["approved_by"],
-            serde_json::json!({ "by": "passkey", "code": "aaaaaaaaaa" }),
+            serde_json::json!({ "by": "a-future-kind", "code": "aaaaaaaaaa" }),
         );
         set_field(
             &mut newer,

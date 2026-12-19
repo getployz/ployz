@@ -61,10 +61,12 @@ impl Call {
         self.cloud_routed
     }
 
+    /// A read-only caller reads as an Operator does, so what an Operator is shown masked it
+    /// is too. No turn admits it, so it never acts.
     fn scope(self) -> Scope {
         match self.scope {
             ManagementScope::Full => Scope::Full(FullCaller(self)),
-            ManagementScope::Operator => Scope::Operator,
+            ManagementScope::Operator | ManagementScope::ReadOnly => Scope::Operator,
         }
     }
 }
@@ -155,8 +157,9 @@ impl LocalMachine {
     }
 
     /// The scope the caller holds as the keys stand now: a management key no slot accepts
-    /// any more is refused, and one that lost its Device slot but keeps another holds
-    /// Operator scope. A call never widens past the scope it claims.
+    /// any more, or whose browser or visitor approval expired, is refused, and one that lost
+    /// its Device slot but keeps another holds Operator scope. A call never widens past the
+    /// scope it claims.
     fn scope_as_it_stands(&self) -> Result<ManagementScope, Error> {
         let Caller::Management(remote) = self.call.caller else {
             return Ok(self.call.scope);
@@ -165,10 +168,10 @@ impl LocalMachine {
         if !record.accepts_management_client(&remote) {
             return Err(Error::ManagementRevoked);
         }
-        Ok(match (self.call.scope, record.management_scope(&remote)) {
-            (ManagementScope::Full, Some(ManagementScope::Full)) => ManagementScope::Full,
-            _ => ManagementScope::Operator,
-        })
+        let held = record
+            .management_scope(&remote)
+            .ok_or(Error::ManagementRevoked)?;
+        Ok(self.call.scope.min(held))
     }
 
     /// The scope the caller holds now, bound to no lock, so a key change may land right
@@ -188,14 +191,29 @@ impl LocalMachine {
 
     /// This Machine serving its call at the scope the caller holds now, checked while
     /// `_held` is held, so a key change lands only before the check or after the lock drops.
+    /// A read-only caller is refused: every turn may act.
     ///
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
-    /// caller's key.
+    /// caller's key, and [`Error::ReadOnly`] for a read-only caller.
     pub(super) fn checked_under(self, _held: &impl Held) -> Result<Checked, Error> {
         let scope = self.scope_as_it_stands()?;
+        if scope == ManagementScope::ReadOnly {
+            return Err(Error::ReadOnly);
+        }
         let call = Call { scope, ..self.call };
         Ok(Checked(self.at(call)))
+    }
+
+    /// Refuse a read-only caller before work that acts outside a turn.
+    ///
+    /// # Errors
+    /// As [`Self::scope_now`], and [`Error::ReadOnly`] for a read-only caller.
+    pub(crate) fn refuse_read_only(&self) -> Result<(), Error> {
+        if self.scope_as_it_stands()? == ManagementScope::ReadOnly {
+            return Err(Error::ReadOnly);
+        }
+        Ok(())
     }
 
     /// Mark subsequent calls as from the authenticated management client `remote`.

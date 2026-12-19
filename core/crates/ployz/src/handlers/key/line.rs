@@ -137,12 +137,20 @@ async fn add_here(
     out.reply(&added, || {
         crate::ui::stream(match added.set {
             DeviceSet::AlreadyApproved { .. } => {
-                format!("This Server already trusts {}.", line.describe())
+                format!(
+                    "This Server already trusts {}, with {}.",
+                    line.describe(),
+                    line.grants()
+                )
             }
             DeviceSet::Approved { .. }
             | DeviceSet::Removed { .. }
             | DeviceSet::NotPresent { .. } => {
-                format!("This Server now trusts {}.", line.describe())
+                format!(
+                    "This Server now trusts {}, with {}.",
+                    line.describe(),
+                    line.grants()
+                )
             }
         });
         if !added.still_without.is_empty() {

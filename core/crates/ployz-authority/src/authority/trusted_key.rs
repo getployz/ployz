@@ -440,6 +440,8 @@ pub enum PasskeyApprover {
     /// A Full call that reached this Machine over the mesh, routed from another Machine
     /// that checked its caller. This Machine can't name that caller.
     Routed,
+    /// A trusted passkey's own prompt for the step.
+    Passkey { code: DeviceCode },
     /// An approver a newer daemon recorded, which this one can't name.
     #[serde(other)]
     Unknown,
@@ -451,6 +453,7 @@ impl fmt::Display for PasskeyApprover {
             Self::Device { code } => write!(formatter, "device {code}"),
             Self::Server => formatter.write_str("server"),
             Self::Routed => formatter.write_str("routed"),
+            Self::Passkey { code } => write!(formatter, "passkey {code}"),
             Self::Unknown => formatter.write_str("unknown"),
         }
     }

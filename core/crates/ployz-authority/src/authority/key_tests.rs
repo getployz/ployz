@@ -121,6 +121,76 @@ fn a_trust_applies_only_inside_its_bundles_window() {
 }
 
 #[test]
+fn a_browser_or_visitor_key_lives_no_longer_than_its_kind_allows_past_the_bundle() {
+    const MINUTE: u64 = 60 * 1000;
+    let browser = ClientAccess::Browser {
+        scope: ClientScope::Operator,
+    };
+    let cases = [
+        (browser, ISSUED + 15 * MINUTE, ISSUED + MINUTE, Ok(())),
+        (
+            browser,
+            ISSUED + 15 * MINUTE + 1,
+            ISSUED + MINUTE,
+            Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Lifetime,
+            }),
+        ),
+        (
+            browser,
+            ISSUED + 15 * MINUTE,
+            ISSUED - MINUTE,
+            Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Lifetime,
+            }),
+        ),
+        (
+            browser,
+            ISSUED,
+            ISSUED,
+            Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Lifetime,
+            }),
+        ),
+        (
+            browser,
+            ISSUED + MINUTE,
+            ISSUED + 2 * MINUTE,
+            Err(AuthorityRefusal::Expired),
+        ),
+        (
+            ClientAccess::Visitor,
+            ISSUED + 30 * 24 * 60 * MINUTE,
+            ISSUED + MINUTE,
+            Ok(()),
+        ),
+        (
+            ClientAccess::Visitor,
+            ISSUED + 30 * 24 * 60 * MINUTE + 1,
+            ISSUED + MINUTE,
+            Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Lifetime,
+            }),
+        ),
+    ];
+    let trusted = trusted();
+    for (access, expires_at, now, expected) in cases {
+        let mut step = trust(vec![here()], by_device());
+        step.change = KeyChange::Trust {
+            key: Box::new(NewKey::Client {
+                key: ClientKey::from_bytes([4; 32]),
+                access,
+                expires_at: at(expires_at),
+            }),
+            members: vec![here()],
+            prior: None,
+        };
+        let verified = verify(&device_bundle(step), &facts(&trusted, now)).map(|_| ());
+        assert_eq!(verified, expected, "{access:?} until {expires_at} at {now}");
+    }
+}
+
+#[test]
 fn a_trust_signed_alone_is_refused_since_it_has_no_window() {
     let alone = Signed::sign(&trust(vec![here()], by_device()), &device()).unwrap();
     assert_eq!(

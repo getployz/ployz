@@ -27,6 +27,7 @@ use ployz_connect::{
     },
     context::Connection,
 };
+use ployz_core::authority::{ClientAccess, ClientScope, PasskeyApprover, Timestamp, TrustedClient};
 use ployz_core::{
     AdvertisedEndpoint, ClientKey, ContainerId, DescribeContractRequest, DeviceKey, DeviceSet,
     EnrollAs, EnrollRequest, ExecConfig, ExecOptions, ExecRequestFrame, MANAGEMENT_ALPN, MachineId,
@@ -947,6 +948,18 @@ async fn only_a_device_execs_or_tunnels() {
         .unwrap();
     let device_capability =
         ManagementCapability::new(*cloud_capability.machine(), device.to_bytes());
+    let machine_identity = *cloud_capability.machine();
+    let visitor_capability =
+        approve_client(&owner, machine_identity, ClientAccess::Visitor, 600_000).await;
+    let browser_capability = approve_client(
+        &owner,
+        machine_identity,
+        ClientAccess::Browser {
+            scope: ClientScope::Operator,
+        },
+        600_000,
+    )
+    .await;
     let endpoint = management::bind(
         local.record().management_secret(),
         &ManagementConfig {
@@ -982,9 +995,57 @@ async fn only_a_device_execs_or_tunnels() {
         .connect(&connection(&device_capability))
         .await
         .unwrap();
+    let visitor_channel = connector
+        .connect(&connection(&visitor_capability))
+        .await
+        .unwrap();
+    let browser_channel = connector
+        .connect(&connection(&browser_capability))
+        .await
+        .unwrap();
+
+    activate(visitor_channel.clone()).await;
+    let refused = rename(visitor_channel.clone()).await.unwrap_err();
+    assert_eq!(refused.code(), tonic::Code::PermissionDenied, "{refused:?}");
+    assert_eq!(
+        refused.message(),
+        "This key may only read, so this Server refuses ployz.cluster.name.v1.",
+    );
+    // A visitor reads how deploys ended, but never the signed versions that would admit a
+    // creation again.
+    let service_id = ployz_core::ServiceId::random();
+    MachineRpcClient::new(visitor_channel.clone())
+        .list_deploy_history(
+            op::ListDeployHistory::into_request(ployz_core::ListDeployHistoryRequest {
+                service_id,
+            })
+            .encode()
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let refused = MachineRpcClient::new(visitor_channel.clone())
+        .list_service_versions(
+            op::ListServiceVersions::into_request(ployz_core::ListServiceVersionsRequest {
+                service_id,
+            })
+            .encode()
+            .unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        ployz_core::status_details(refused.details()),
+        Some(serde_json::json!({ "capability": "ployz.service.versions.v1" })),
+    );
+    let refused = exec(visitor_channel).await.unwrap_err();
+    assert_eq!(
+        ployz_core::status_details(refused.details()),
+        Some(serde_json::json!({ "capability": "ployz.container.exec.v1" })),
+    );
 
     activate(cloud_channel.clone()).await;
-    for channel in [cloud_channel, cli_channel] {
+    for channel in [cloud_channel, cli_channel, browser_channel] {
         let refused = exec(channel).await.unwrap_err();
         assert_eq!(refused.code(), tonic::Code::PermissionDenied, "{refused:?}");
         // A v0.3.4 CLI drops the details and prints only the message.
@@ -1005,7 +1066,12 @@ async fn only_a_device_execs_or_tunnels() {
 
     let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = echo.local_addr().unwrap().to_string();
-    for capability in [&cloud_capability, &cli_capability] {
+    for capability in [
+        &cloud_capability,
+        &cli_capability,
+        &visitor_capability,
+        &browser_capability,
+    ] {
         match connector
             .dial_proxy(&connection(capability), "tcp", &target)
             .await
@@ -1031,6 +1097,100 @@ async fn only_a_device_execs_or_tunnels() {
 
     shutdown.cancel();
     server.await.unwrap();
+}
+
+/// A browser's key connects until its approval ends on the Server's clock, and not after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_key_stops_connecting_when_its_approval_ends() {
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let (_dir, owner, local) = participating_in("127.0.0.0/16").await;
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner.clone()).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let connector = SystemConnector::default().with_management_relay(ManagementRelay::custom(
+        relay_url.clone(),
+        CaTlsConfig::insecure_skip_verify(),
+    ));
+    let lifetime = Duration::from_secs(5);
+    let browser = approve_client(
+        &owner,
+        local.record().management_secret().public_key(),
+        ClientAccess::Browser {
+            scope: ClientScope::Operator,
+        },
+        u64::try_from(lifetime.as_millis()).unwrap(),
+    )
+    .await;
+    let approved = Instant::now();
+    let channel = connector.connect(&connection(&browser)).await.unwrap();
+    describe(channel.clone()).await.unwrap();
+    // real-wait: the approval ends on the Server's wall clock, which no test clock moves
+    tokio::time::sleep((approved + lifetime + Duration::from_millis(500)) - Instant::now()).await;
+    assert!(describe(channel).await.is_err());
+    assert!(matches!(
+        connector.connect(&connection(&browser)).await,
+        Err(ConnectError::ClientRefused)
+    ));
+    shutdown.cancel();
+    server.await.unwrap();
+}
+
+/// Trust a fresh key on `owner` with `access` for `lifetime` milliseconds, as a person's
+/// approval would, and the capability that dials `machine` with it.
+async fn approve_client(
+    owner: &RecordOwner,
+    machine: ployz_core::ManagementIdentity,
+    access: ClientAccess,
+    lifetime: u64,
+) -> ManagementCapability {
+    let secret = SecretKey::generate();
+    let key = ClientKey::from_bytes(*secret.public().as_bytes());
+    owner
+        .mutate(move |store| {
+            store
+                .approve_client(
+                    &ployzd::machine::KeyChangeHeld::for_test(),
+                    TrustedClient {
+                        key,
+                        access,
+                        issued_at: Timestamp::now(),
+                        expires_at: Timestamp::now().plus(lifetime),
+                        approved_by: PasskeyApprover::Server,
+                    },
+                )
+                .unwrap()
+        })
+        .await
+        .unwrap();
+    ManagementCapability::new(machine, secret.to_bytes())
+}
+
+async fn rename(channel: Channel) -> Result<(), tonic::Status> {
+    MachineRpcClient::new(channel)
+        .set_cluster_name(
+            op::SetClusterName::into_request(ployz_core::SetClusterNameRequest {
+                name: ployz_core::ClusterName::parse("renamed").unwrap(),
+            })
+            .encode()
+            .unwrap(),
+        )
+        .await
+        .map(|_| ())
 }
 
 /// A Device that removes itself revokes the connection it asked on, yet still receives

@@ -344,7 +344,10 @@ async fn serve_connection<S>(
     };
     drop(permit);
     // Marking this version seen before serving means any later change wakes `revoked`.
-    let refused = refusal(&records.borrow_and_update(), &remote);
+    let refused = match local.refuse_lapsed_client(&remote).await {
+        Ok(()) => refusal(&records.borrow_and_update(), &remote),
+        Err(_) => Some(CLIENT_REFUSED),
+    };
     if let Some(code) = refused {
         connection.close(code, b"management access refused");
         return;
@@ -467,18 +470,47 @@ where
     ended
 }
 
-/// Completes once a published record no longer admits `remote`.
+/// Completes once a published record no longer admits `remote`, or once its browser or
+/// visitor key expires. Each expiry is timed once on the monotonic clock, so a wall clock
+/// turned back never extends an open connection.
 async fn revoked(mut records: watch::Receiver<Arc<LocalMachineRecord>>, remote: ClientKey) {
+    let mut deadline: Option<(ployz_core::authority::Timestamp, tokio::time::Instant)> = None;
     loop {
-        if records.changed().await.is_err() {
-            // The record owner stopped; shutdown ends this connection.
-            return std::future::pending().await;
-        }
-        if !records
-            .borrow_and_update()
-            .admits_management_client(&remote)
-        {
+        let (admitted, expires_at) = {
+            let record = records.borrow_and_update();
+            (
+                record.admits_management_client(&remote),
+                record.client_expires_at(&remote),
+            )
+        };
+        if !admitted {
             return;
+        }
+        deadline = expires_at.map(|at| match deadline {
+            Some((held, instant)) if held == at => (held, instant),
+            _ => {
+                let left = at
+                    .as_millis()
+                    .saturating_sub(ployz_core::authority::Timestamp::now().as_millis());
+                (
+                    at,
+                    tokio::time::Instant::now() + Duration::from_millis(left),
+                )
+            }
+        });
+        let expiry = async {
+            match deadline {
+                Some((_, instant)) => tokio::time::sleep_until(instant).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            changed = records.changed() => if changed.is_err() {
+                // The record owner stopped; shutdown ends this connection.
+                return std::future::pending().await;
+            },
+            // A renewal lands as a record change, so an expiry that fires first is final.
+            () = expiry => return,
         }
     }
 }
@@ -563,6 +595,36 @@ impl http_body::Body for Drained {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An open connection of a browser's or visitor's key ends when its approval does,
+    /// though no record changes then, and not a moment before.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_connection_is_revoked_at_its_expiry_without_a_record_change() {
+        use ployz_core::authority::{ClientAccess, PasskeyApprover, Timestamp, TrustedClient};
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::machine::LocalMachineStore::open(dir.path()).unwrap();
+        let remote = ClientKey::from_bytes([4; 32]);
+        store
+            .approve_client(
+                &crate::machine::KeyChangeHeld::for_test(),
+                TrustedClient {
+                    key: remote,
+                    access: ClientAccess::Visitor,
+                    issued_at: Timestamp::now(),
+                    expires_at: Timestamp::now().plus(60_000),
+                    approved_by: PasskeyApprover::Server,
+                },
+            )
+            .unwrap();
+        let (_records, watched) = watch::channel(Arc::new(store.record().clone()));
+        let connection = tokio::spawn(revoked(watched, remote));
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(58)).await;
+        assert!(!connection.is_finished());
+        tokio::time::advance(Duration::from_secs(3)).await;
+        tokio::task::yield_now().await;
+        assert!(connection.is_finished());
+    }
 
     #[derive(Debug, Clone, Default)]
     struct Unanswered(Arc<std::sync::atomic::AtomicUsize>);

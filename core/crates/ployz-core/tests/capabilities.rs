@@ -122,6 +122,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: `ployz device rm` calls set-device.v1 Remove on an older daemon, which can hold no passkey",
     ),
     (
+        "ployz.authority.client-keys.v1",
+        "refused legibly: an older daemon can't read a Key step that trusts a browser or visitor key and refuses it, so it trusts none",
+    ),
+    (
         "ployz.machine.forget-versions.v1",
         "gated: nothing sends a forget yet; the client that does must send it only to a Machine that advertises it and list the rest as missed",
     ),
@@ -485,6 +489,22 @@ mod coverage {
                 class == Authorization::Full,
                 scope == ManagementScope::Full,
                 "{capability} is classed {class:?} but its catalog scope is {scope:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_only_key_reaches_only_routes_that_change_nothing() {
+        for route in ployz_core::rpc::ROUTES {
+            if route.scope != ManagementScope::ReadOnly {
+                continue;
+            }
+            let class = ployz_core::authority::coverage::authorization(route.capability);
+            assert_eq!(
+                (class, route.resend),
+                (Some(Authorization::Read), ployz_core::rpc::Resend::Read),
+                "{} is open to a read-only key but changes the Machine",
+                route.capability
             );
         }
     }

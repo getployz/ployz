@@ -25,25 +25,38 @@ const GOLDEN: &str = concat!(
 struct Caller {
     name: &'static str,
     local_socket: bool,
-    operator_header: bool,
+    scope_header: Option<&'static str>,
     cloud_routed_header: bool,
 }
 
-const fn caller(name: &'static str, local_socket: bool, operator: bool, routed: bool) -> Caller {
+const OPERATOR: Option<&str> = Some(ployz_core::OPERATOR_SCOPE_HEADER);
+
+const fn caller(
+    name: &'static str,
+    local_socket: bool,
+    scope_header: Option<&'static str>,
+    routed: bool,
+) -> Caller {
     Caller {
         name,
         local_socket,
-        operator_header: operator,
+        scope_header,
         cloud_routed_header: routed,
     }
 }
 
 const CALLERS: &[Caller] = &[
-    caller("mesh", false, false, false),
-    caller("mesh with operator header", false, true, false),
-    caller("mesh with cloud-routed header", false, false, true),
-    caller("local socket", true, false, false),
-    caller("local socket with operator header", true, true, false),
+    caller("mesh", false, None, false),
+    caller("mesh with operator header", false, OPERATOR, false),
+    caller("mesh with cloud-routed header", false, None, true),
+    caller("local socket", true, None, false),
+    caller("local socket with operator header", true, OPERATOR, false),
+    caller(
+        "local socket with read-only header",
+        true,
+        Some(ployz_core::READ_ONLY_SCOPE_HEADER),
+        false,
+    ),
 ];
 
 #[derive(Clone, Copy)]
@@ -179,10 +192,8 @@ async fn connect(machine: &Enforcing, caller: Caller) -> (Channel, Option<Server
 
 fn marked<T>(mut request: Request<T>, caller: Caller) -> Request<T> {
     let mark = tonic::metadata::MetadataValue::from_static("1");
-    if caller.operator_header {
-        request
-            .metadata_mut()
-            .insert(ployz_core::OPERATOR_SCOPE_HEADER, mark.clone());
+    if let Some(header) = caller.scope_header {
+        request.metadata_mut().insert(header, mark.clone());
     }
     if caller.cloud_routed_header {
         request

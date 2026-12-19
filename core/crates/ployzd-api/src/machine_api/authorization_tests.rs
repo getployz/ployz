@@ -2194,6 +2194,25 @@ async fn every_fenced_route_refuses_a_lease_that_is_not_the_grant_for_what_it_to
             );
         }
     }
+    // A read-only key never holds a step under a lease, even the run's own live one.
+    let mut reading = Request::new(
+        RpcRequest::from(ployz_core::RpcRequestBody::ListVolumes(
+            ployz_core::ListVolumesRequest {
+                observed: None,
+                deploy_lease: Some(app.clone()),
+            },
+        ))
+        .encode()
+        .unwrap(),
+    );
+    reading.metadata_mut().insert(
+        ployz_core::READ_ONLY_SCOPE_HEADER,
+        tonic::metadata::MetadataValue::from_static("1"),
+    );
+    assert_eq!(
+        service.list_volumes(reading).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied,
+    );
     // Under app's own live lease, a step still reaching into web is refused: a Move landing
     // into a web Volume, and a new app Container mounting a web Volume.
     let mut into_web = serde_json::to_value(ployz_core::MirrorVolumeRequest {

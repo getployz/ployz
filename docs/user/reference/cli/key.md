@@ -19,10 +19,12 @@ If a key leaks, run ployz key rm <code>, then deploy on a Device, answering y. D
 
 With --ci, make a CI key on every server, and print its PLOYZ_KEY once. An agent gets its key from ployz login --agent.
 
+With --visitor or --browser, trust a key that only connects, on every server, until it expires. It signs nothing, so it never deploys on its own.
+
 With the key from an install command (pk1_…), trust it on this Server only. Run it on each Server that should trust it. Before a Server joins a Cluster, it replaces the key the Server trusts to join or found one, once you confirm at this Server's terminal.
 
 ```sh
-ployz key add [OPTIONS] <line|--ci>
+ployz key add [OPTIONS] <line|--ci|--visitor <KEY>|--browser <KEY>>
 ```
 
 | Argument | What it does |
@@ -35,6 +37,9 @@ ployz key add [OPTIONS] <line|--ci>
 | `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
 | `<line>` | The key from your install command (pk1_…), to trust on this Server. |
 | `--ci` | A key for a CI pipeline. |
+| `--visitor <KEY>` | Let this key read your servers for 29 days, as Ployz Cloud's Remote MCP does. It changes nothing. |
+| `--browser <KEY>` | Let a browser with this key drive deploys you sign for 13 minutes. It never execs, tunnels or reads opened secrets. |
+| `-y, --yes` | Trust a browser or visitor key without asking. |
 
 ```text
 Examples:
@@ -70,10 +75,10 @@ ployz key rm [OPTIONS] <code>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `<code>` | The key's code from ployz key ls. |
+| `<code>` | The key's code from ployz key ls, or a browser or visitor key in full. |
 
 ```text
-It removes only CI and agent keys. Remove a device or passkey with ployz device rm.
+It removes CI and agent keys, and browser and visitor keys typed in full. Remove a device or passkey with ployz device rm.
 If the key leaked, deploy on a Device afterwards, answering y.
 
 Examples:

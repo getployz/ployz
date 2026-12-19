@@ -54,8 +54,8 @@ pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWind
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
 pub use key::{
-    GRANT_MOVED, KeyChange, KeyFacts, KeyMember, KeyRef, KeyStep, KeyVerified, NewKey,
-    PasskeyDeviceDraft, PasskeyRemovalDraft, Prior,
+    ClientAccess, ClientScope, GRANT_MOVED, KeyChange, KeyFacts, KeyMember, KeyRef, KeyStep,
+    KeyVerified, NewKey, PasskeyDeviceDraft, PasskeyRemovalDraft, Prior, TrustedClient,
 };
 pub use keys::{
     Approver, KeySignature, OwnPrompt, Purpose, Signed, Signer, SignerKey, SigningPublicKey,

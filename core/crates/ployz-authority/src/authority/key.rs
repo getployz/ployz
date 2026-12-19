@@ -23,7 +23,8 @@ use super::{
     trusted_key::{Passkey, PasskeyPublicKey, TrustedKeys},
 };
 use crate::{
-    CheckCode, DeviceCode, DeviceKey, MachineId, Namespace, SealingPublicKey, WireGuardPublicKey,
+    CheckCode, ClientKey, DeviceCode, DeviceKey, MachineId, Namespace, SealingPublicKey,
+    WireGuardPublicKey,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -102,7 +103,8 @@ pub enum Prior {
 }
 
 /// A key to trust. A Device and a passkey carry no scope: they hold their kind's ceiling
-/// over the whole Cluster, so no step can narrow them.
+/// over the whole Cluster, so no step can narrow them. A browser's or visitor's key only
+/// connects, at the scope its access names, until it expires, and signs nothing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NewKey {
@@ -132,6 +134,80 @@ pub enum NewKey {
         #[ts(optional)]
         name: Option<KeyName>,
     },
+    Client {
+        #[ts(type = "Array<number>")]
+        key: ClientKey,
+        access: ClientAccess,
+        expires_at: Timestamp,
+    },
+}
+
+/// What a browser's or visitor's key may call on each Member that trusts it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ClientAccess {
+    /// A person's browser, for one dashboard visit.
+    Browser { scope: ClientScope },
+    /// Cloud's Remote MCP, which only reads.
+    Visitor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientScope {
+    ReadOnly,
+    Operator,
+}
+
+impl ClientAccess {
+    /// A dashboard visit holds its person's authority no longer than the approval that
+    /// trusts its key may itself live.
+    pub const BROWSER_LIFETIME_MILLIS: u64 = super::validity::MAX_LIFETIME_MILLIS;
+    pub const VISITOR_LIFETIME_MILLIS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+    #[must_use]
+    pub const fn scope(self) -> ClientScope {
+        match self {
+            Self::Browser { scope } => scope,
+            Self::Visitor => ClientScope::ReadOnly,
+        }
+    }
+
+    #[must_use]
+    pub const fn max_lifetime_millis(self) -> u64 {
+        match self {
+            Self::Browser { .. } => Self::BROWSER_LIFETIME_MILLIS,
+            Self::Visitor => Self::VISITOR_LIFETIME_MILLIS,
+        }
+    }
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Browser { .. } => "browser",
+            Self::Visitor => "visitor",
+        }
+    }
+}
+
+/// A browser's or visitor's key a person approved on this Machine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrustedClient {
+    pub key: ClientKey,
+    pub access: ClientAccess,
+    /// When the bundle that trusted it was issued, so an older approval never replaces a
+    /// newer one.
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub approved_by: super::trusted_key::PasskeyApprover,
+}
+
+impl TrustedClient {
+    #[must_use]
+    pub fn live_at(&self, now: Timestamp) -> bool {
+        now < self.expires_at
+    }
 }
 
 impl NewKey {
@@ -145,6 +221,7 @@ impl NewKey {
             Self::Ci { key, .. } | Self::Agent { key, .. } => {
                 KeyRef::Signing { key: (*key).into() }
             }
+            Self::Client { key, .. } => KeyRef::Client { key: *key },
         }
     }
 
@@ -165,7 +242,7 @@ impl NewKey {
                 volumes,
                 name,
             } => (key, GrantKind::Agent, scope, volumes, name),
-            Self::Device { .. } | Self::Passkey { .. } => return None,
+            Self::Device { .. } | Self::Passkey { .. } | Self::Client { .. } => return None,
         };
         Some(Grant {
             key,
@@ -182,7 +259,7 @@ impl NewKey {
         match self {
             Self::Ci { scope, .. } => scope.fits(KeyKind::Ci),
             Self::Agent { scope, .. } => scope.fits(KeyKind::Agent),
-            Self::Device { .. } | Self::Passkey { .. } => true,
+            Self::Device { .. } | Self::Passkey { .. } | Self::Client { .. } => true,
         }
     }
 }
@@ -200,6 +277,10 @@ pub enum KeyRef {
     Passkey {
         key: PasskeyPublicKey,
     },
+    Client {
+        #[ts(type = "Array<number>")]
+        key: ClientKey,
+    },
 }
 
 impl KeyRef {
@@ -208,6 +289,7 @@ impl KeyRef {
         match self {
             Self::Signing { key } => key.code(),
             Self::Passkey { key } => key.code(),
+            Self::Client { key } => DeviceCode::hashing(key.as_bytes()),
         }
     }
 }
@@ -457,15 +539,46 @@ pub fn verify(
             let bundle = step.proposal.as_deref().ok_or(AuthorityRefusal::Mismatch {
                 field: MismatchField::Proposal,
             })?;
+            let issued_at = bundle.open()?.issued_at;
+            if let NewKey::Client {
+                access, expires_at, ..
+            } = *key
+            {
+                client_lifetime(access, issued_at, expires_at, facts.now)?;
+            }
             KeyVerified::Trust {
                 key,
-                issued_at: bundle.open()?.issued_at,
+                issued_at,
                 prior,
             }
         }
         KeyChange::Remove { key } => KeyVerified::Remove { key },
     };
     Ok((verified, by))
+}
+
+/// Refuse a browser's or visitor's key that has expired at `now`, or that would outlive its
+/// kind's lifetime past `issued_at` or past `now` on this Machine's clock, so a signer's clock
+/// running ahead never stretches it.
+fn client_lifetime(
+    access: ClientAccess,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+    now: Timestamp,
+) -> Result<(), AuthorityRefusal> {
+    let max = access.max_lifetime_millis();
+    if expires_at <= issued_at
+        || expires_at.as_millis() - issued_at.as_millis() > max
+        || expires_at > now.plus(max)
+    {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Lifetime,
+        });
+    }
+    if now >= expires_at {
+        return Err(AuthorityRefusal::Expired);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
