@@ -371,15 +371,19 @@ async fn replace_everywhere(
                 // The command runs once per build, so this run can't deploy past it: the
                 // build is done only if an earlier run already rolled it out everywhere.
                 Ok(Hooked::Earlier) => {
-                    let rolled = listed.values().all(|(_, copies)| {
-                        let routed = copies.iter().filter(|copy| {
+                    // A Server may rightly hold none, so the build counts as rolled out
+                    // when something routes it and nothing routed runs another image.
+                    let routed: Vec<&RuleCopy> = listed
+                        .values()
+                        .flat_map(|(_, copies)| copies.iter())
+                        .filter(|copy| {
                             copy.service == service.service
                                 && copy.kind == ContainerKind::ServiceContainer
                                 && copy.rotation == Some(CopyRotation::In)
-                        });
-                        routed.clone().count() > 0
-                            && routed.into_iter().all(|copy| copy.image == service.image)
-                    });
+                        })
+                        .collect();
+                    let rolled =
+                        !routed.is_empty() && routed.iter().all(|copy| copy.image == service.image);
                     if !rolled {
                         failures.push(format!(
                             "{}: an earlier run of this build already ran its pre-deploy command and didn't finish rolling it out. Push a new commit to deploy again.",
