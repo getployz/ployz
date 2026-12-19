@@ -44,7 +44,7 @@ An environment opens on its canvas. Each service is a card, with its volume unde
 
 ## How a change ships
 
-<!-- TODO(PR-19): reconcile labels and the screenshot with the browser-direct dashboard. -->
+<!-- TODO(PR-19): reconcile labels and the screenshot with the browser-direct dashboard; nothing on main signs a push rule yet. -->
 
 Every change you make is staged, like a draft, and turns pink. Your servers keep running what
 they ran until you click **Deploy**: you approve with your passkey, and Ployz makes your servers

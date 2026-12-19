@@ -288,6 +288,8 @@ still reach old replicas a minute later, restart again.
 
 ## My push didn't deploy
 
+<!-- TODO(PR-19): nothing on main signs an automatic deploy rule yet; the dashboard's deploy does once PR-19 lands. -->
+
 - No automatic deploy rule covers the branch, or the push went to another branch. Deploy a
   service from the branch once to sign its rule. See
   [Deploy on push](../deploy/github.md#deploy-on-push).

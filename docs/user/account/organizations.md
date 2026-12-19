@@ -11,9 +11,8 @@ before anyone signs in, named Agent sandbox. Open its claim link within 24 hours
 ## Your organization
 
 You can invite people to work in your organization with you. See
-[Invite people](#invite-people). To let a CI job act for you, make a
-[CI key](../cli/overview.md#deploy-from-ci) with `ployz key add --ci --env ENV`. Its token shows under
-**Organization → Tokens**, where you can revoke it.
+[Invite people](#invite-people). To build and deploy from CI, see
+[Deploy from CI](../cli/overview.md#deploy-from-ci).
 
 To make another organization, open the account menu and click **Switch organization → New
 organization**. Name it, change its URL if you like, and click **Create**. You land in the new

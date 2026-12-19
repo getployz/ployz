@@ -159,26 +159,12 @@ Ployz Cloud. If Ployz Cloud later sends another key, the CLI refuses, and the se
 your computer. If your cluster's key changes, as after you
 [start fresh](recovery-code.md#start-fresh), run `pin` again.
 
-## Add a CI or agent key
+## Add an agent key
 
-A CI or agent key ships a new image, variables and start command of services a person approved,
-with no device. Volumes, domains, ports, registry logins, removals and anything outside its
-environments still need a person. An agent gets its key from
-[`ployz login --agent`](../cli/overview.md#log-an-agent-in). Make a CI key on your approved device,
-signed in to Ployz Cloud:
-
-```sh
-ployz key add --ci --env production --name github-actions
-```
-
-A key deploys only to the environments you name, and `--service` and `--volume` narrow or widen
-what it can ship; see [`ployz key add`](../reference/cli/key.md#ployz-key-add). The command shows
-what the key can reach and which servers will trust it, then asks. Every server must answer. It
-prints `PLOYZ_KEY=...` once: store it as a secret in your CI, as in
-[Deploy from CI with a key](../cli/overview.md#deploy-from-ci).
-
-A CI key made before keys had to name their environments deploys nowhere and can't be rotated.
-Make a new one, put its `PLOYZ_KEY` in your CI, then remove the old one.
+An agent key lets a coding agent act for you without your device key. An agent gets its key from
+[`ployz login --agent`](../cli/overview.md#log-an-agent-in), which names the environments it may
+deploy to with `--env`, and `--service` and `--volume` to narrow or widen what it can ship. CI
+deploys through [Deploy on push](../deploy/github.md#deploy-on-push) and needs no key.
 
 ### Change, rotate or remove a key
 
