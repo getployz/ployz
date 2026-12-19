@@ -42,6 +42,18 @@ function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
   return { kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions } as Drive;
 }
 
+/** How one Deploy of a drive ended, for its run's log: specs and versions stay out of it. */
+function endedOf(run: DriveReport["runs"][number]) {
+  const where = { namespace: run.namespace, rule: run.rule ?? null };
+  switch (run.ended.status) {
+    case "unchanged": return { ...where, status: run.ended.status };
+    case "refused": return { ...where, status: run.ended.status, message: run.ended.message };
+    case "deployed": return {
+      ...where, status: run.ended.status, outcome: run.ended.outcome.type, partial: run.ended.partial, unreached: run.ended.unreached,
+    };
+  }
+}
+
 /** Run one drive in `organizationId` to its end. Its Servers check every change it carries against what a person signed. */
 export const runDrive = Effect.fn("Driver.run")(function* (organizationId: string, ask: DriveAsk) {
   const drive: Drive | null = ask.kind === "push"
@@ -49,12 +61,18 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
     : ask.kind === "follow"
       ? { kind: "follow" }
       : signedDrive(ask);
-  if (drive === null) return { skipped: "actions" } satisfies DriveResult;
+  if (drive === null) {
+    yield* Effect.logInfo("Drive left to GitHub Actions.", { organizationId, repository: ask.kind === "push" ? ask.repository : null });
+    return { skipped: "actions" } satisfies DriveResult;
+  }
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") {
     return yield* new Unavailable({ message: "Your servers didn't answer. Ployz tries again.", userFacing: true });
   }
-  return { report: yield* opened.connected.drive(drive) } satisfies DriveResult;
+  const report = yield* opened.connected.drive(drive);
+  // The run's log is the only place Cloud says how a drive ended.
+  yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, runs: report.runs.map(endedOf) });
+  return { report } satisfies DriveResult;
 }, Effect.scoped);
 
 /** A push to a branch, as GitHub sends it. Tags and deleted branches deploy nothing. */
