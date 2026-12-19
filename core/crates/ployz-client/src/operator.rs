@@ -380,7 +380,7 @@ impl ExecOutput {
 /// The container an exec session runs in.
 #[derive(Clone, Debug)]
 pub struct ExecTarget {
-    pub identity: QualifiedService,
+    pub service: ployz_core::ServiceKey,
     pub machine_id: MachineId,
     pub container_id: ContainerId,
 }
@@ -491,7 +491,7 @@ pub async fn open_exec(
             refused: client.refusal(),
         },
         target: ExecTarget {
-            identity: service.identity.clone(),
+            service: service.key(),
             machine_id,
             container_id: container.container_id,
         },
@@ -535,7 +535,7 @@ pub async fn exec_container_stopped(
     let another_runs = live
         .services()
         .iter()
-        .filter(|service| service.identity == target.identity)
+        .filter(|service| service.key() == target.service)
         .flat_map(|service| &service.containers)
         .map(ServiceContainer::as_observation)
         .any(|container| {

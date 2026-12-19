@@ -195,29 +195,6 @@ fn from_flags(servers: &[MachineTarget]) -> String {
         .join(" or ")
 }
 
-/// `selected`'s name, which a move reads its copies under, refused while copies of another
-/// Service ID run under it too: the move would carry them along.
-fn only_under_its_name(
-    services: &[ployz_core::ServiceObservation],
-    selected: &ployz_core::ServiceObservation,
-) -> Result<QualifiedService, MoveRefusal> {
-    let sharing = services
-        .iter()
-        .filter(|service| service.identity == selected.identity)
-        .collect::<Vec<_>>();
-    if sharing.len() > 1 {
-        return Err(MoveRefusal::Service(ServiceSelectorError::NameAmbiguity {
-            selector: ServiceSelector::from(&selected.identity),
-            matches: sharing
-                .iter()
-                .map(|service| service.identity.clone())
-                .collect(),
-            service_ids: sharing.iter().map(|service| service.service_id).collect(),
-        }));
-    }
-    Ok(selected.identity.clone())
-}
-
 impl From<MoveRefusal> for RpcError {
     fn from(refusal: MoveRefusal) -> Self {
         let code = match &refusal {
@@ -271,7 +248,9 @@ pub fn plan(
         .transpose()
         .map_err(MoveRefusal::Server)?;
     let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
-    let service = only_under_its_name(&services, select_service(&services, service)?)?;
+    let selected = select_service(&services, service)?;
+    let key = selected.key();
+    let service = selected.identity.clone();
     if service.namespace.is_system() {
         return Err(MoveRefusal::System { service });
     }
@@ -281,7 +260,7 @@ pub fn plan(
             reason: Box::new(reason),
         });
     }
-    let Some(newest) = placement::newest(snapshot, &service).cloned() else {
+    let Some(newest) = placement::newest(snapshot, &key).cloned() else {
         return Err(ServiceSelectorError::NotFound {
             selector: ServiceSelector::parse(service.to_string())
                 .expect("a Qualified Service is a selector"),
@@ -291,7 +270,7 @@ pub fn plan(
     if newest.mode == ServiceMode::Global {
         return Err(MoveRefusal::Global { service });
     }
-    let copies = placement::in_rotation(snapshot, &service)
+    let copies = placement::in_rotation(snapshot, &key)
         .filter(|copy| *copy.rotation() == CopyRotation::In)
         .collect::<Vec<_>>();
     let holding = snapshot
@@ -319,7 +298,7 @@ pub fn plan(
         .iter()
         .filter(|old| {
             old.kind == ContainerKind::ServiceContainer
-                && old.identity() == service
+                && old.service_key() == key
                 && match old.rotation() {
                     CopyRotation::In => is_active_runtime(&old.runtime),
                     CopyRotation::Out => true,
@@ -328,7 +307,7 @@ pub fn plan(
         })
         .filter(|old| from.as_ref().is_none_or(|from| old.machine_id == from.id))
         .filter(|old| {
-            placement::promoted(snapshot, &service, old)
+            placement::promoted(snapshot, &key, old)
                 .is_some_and(|new| new.machine_id == to.machine.id)
         })
         .max_by_key(|old| (old.copy_gen(), old.recency_key()))
@@ -387,9 +366,9 @@ pub fn plan(
         });
     }
     let shape = newest.serving_shape();
-    if placement::in_rotation(snapshot, &service).any(|copy| {
+    if placement::in_rotation(snapshot, &key).any(|copy| {
         copy.resolved_spec.serving_shape() != shape
-            && !placement::left_behind(snapshot, &service, &newest, copy)
+            && !placement::left_behind(snapshot, &key, &newest, copy)
     }) {
         return Err(MoveRefusal::Stays {
             service,
@@ -456,7 +435,7 @@ pub fn plan(
             }
         }
     };
-    let already_in_on_to = placement::promoted(snapshot, &service, &copy)
+    let already_in_on_to = placement::promoted(snapshot, &key, &copy)
         .filter(|new| new.machine_id == to.machine.id)
         .cloned();
     let avoids = requested
@@ -690,22 +669,22 @@ fn move_sources(
     service: &ServiceSelector,
 ) -> Result<Vec<ployz_core::MachineId>, MoveRefusal> {
     let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
-    let identity = only_under_its_name(&services, select_service(&services, service)?)?;
+    let key = select_service(&services, service)?.key();
     let serves_in_rotation = |id: &ployz_core::MachineId| {
-        placement::in_rotation(snapshot, &identity)
+        placement::in_rotation(snapshot, &key)
             .any(|copy| copy.machine_id == *id && *copy.rotation() == CopyRotation::In)
     };
     let replaced_old_copy = |id: &ployz_core::MachineId| {
         snapshot.containers.iter().any(|old| {
             old.machine_id == *id
                 && old.kind == ContainerKind::ServiceContainer
-                && old.identity() == identity
+                && old.service_key() == key
                 && match old.rotation() {
                     CopyRotation::In => is_active_runtime(&old.runtime),
                     CopyRotation::Out => true,
                     CopyRotation::Pending | CopyRotation::Held(_) => false,
                 }
-                && placement::promoted(snapshot, &identity, old).is_some()
+                && placement::promoted(snapshot, &key, old).is_some()
         })
     };
     Ok(snapshot

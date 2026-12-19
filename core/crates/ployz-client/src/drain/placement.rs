@@ -11,6 +11,7 @@
 
 use crate::cluster::{Call, Deadline};
 use crate::cluster::{ClientExt as _, ClientInternalExt as _};
+use ployz_core::ServiceKey;
 use ployz_core::error_chain;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -23,9 +24,8 @@ use ployz_core::{
     AnonymousVolumes, Claim, ContainerId, ContainerKind, ContainerObservation,
     ContainerRefusalReason, ContainerRuntimeObservation, CopyRotation, CreationKey,
     ENSURE_PINNED_CONTAINER_CAPABILITY, HealthObservation, ImageDigest, InspectContainerRequest,
-    Machine, MachineId, MachineName, MachineTarget, Namespace, QualifiedService, RawVolumeSource,
-    ReplicaRowSpec, RequestedServiceSpec, ResolvedServiceSpec, ServiceMode,
-    ServicePlacementEligibility, op,
+    Machine, MachineId, MachineName, MachineTarget, Namespace, RawVolumeSource, ReplicaRowSpec,
+    RequestedServiceSpec, ResolvedServiceSpec, ServiceMode, ServicePlacementEligibility, op,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -440,7 +440,7 @@ impl ConvergenceClient for Approved {
 
 pub async fn converge<C: ConvergenceClient>(
     client: &mut C,
-    service: &QualifiedService,
+    service: &ServiceKey,
     cancellation: &CancellationToken,
 ) -> Converged<C::Moved> {
     let entry_lost = |moves: Vec<C::Moved>, error: &ConnectError| Converged::Stopped {
@@ -513,7 +513,7 @@ pub async fn converge<C: ConvergenceClient>(
 /// vouch for, and refuses before anything is removed when no Server can take a Container.
 fn refusal(
     snapshot: &DeploySnapshot,
-    service: &QualifiedService,
+    service: &ServiceKey,
     stranded: &[&ContainerObservation],
 ) -> Option<StayReason> {
     if let Some(reason) = unobserved(snapshot) {
@@ -561,7 +561,7 @@ fn refusal(
 #[must_use]
 pub fn promoted<'a>(
     snapshot: &'a DeploySnapshot,
-    service: &'a QualifiedService,
+    service: &'a ServiceKey,
     old: &ContainerObservation,
 ) -> Option<&'a ContainerObservation> {
     let stranded = stranded(snapshot, service);
@@ -639,7 +639,7 @@ pub fn destination(
 /// allows. A copy that only waits Out, is held, or has nowhere
 /// to go starts nothing.
 #[must_use]
-pub fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedService) -> bool {
+pub fn needs_version(snapshot: &DeploySnapshot, service: &ServiceKey) -> bool {
     let stranded = movable(snapshot, service);
     if refusal(snapshot, service, &stranded).is_some() {
         return false;
@@ -678,7 +678,7 @@ fn shares(
     };
     let mut narrowest = (0..requested.rows.len()).collect::<Vec<_>>();
     narrowest.sort_by_key(|row| requested.rows.get(*row).map_or(0, matched));
-    let service = QualifiedService::new(copy.namespace.clone(), copy.resolved_spec.name.clone());
+    let service = copy.service_key();
     let fits = in_rotation(snapshot, &service)
         .filter(|other| other.container_id != copy.container_id)
         .filter_map(|other| snapshot.machine(other.machine_id))
@@ -745,7 +745,7 @@ fn destination_in(
 
 pub fn in_rotation<'a>(
     snapshot: &'a DeploySnapshot,
-    service: &'a QualifiedService,
+    service: &'a ServiceKey,
 ) -> impl Iterator<Item = &'a ContainerObservation> {
     snapshot.containers.iter().filter(|container| {
         is_service_container(container, service) && *container.rotation() != CopyRotation::Out
@@ -756,7 +756,7 @@ pub fn in_rotation<'a>(
 #[must_use]
 pub fn newest<'a>(
     snapshot: &'a DeploySnapshot,
-    service: &'a QualifiedService,
+    service: &'a ServiceKey,
 ) -> Option<&'a ResolvedServiceSpec> {
     in_rotation(snapshot, service)
         .min_by_key(|container| Reverse(container.copy_gen()))
@@ -769,7 +769,7 @@ pub fn newest<'a>(
 #[must_use]
 pub fn left_behind(
     snapshot: &DeploySnapshot,
-    service: &QualifiedService,
+    service: &ServiceKey,
     newest: &ResolvedServiceSpec,
     copy: &ContainerObservation,
 ) -> bool {
@@ -796,10 +796,9 @@ pub fn unobserved(snapshot: &DeploySnapshot) -> Option<StayReason> {
         })
 }
 
-fn is_service_container(container: &ContainerObservation, service: &QualifiedService) -> bool {
+fn is_service_container(container: &ContainerObservation, service: &ServiceKey) -> bool {
     container.kind == ContainerKind::ServiceContainer
-        && container.namespace == service.namespace
-        && container.resolved_spec.name == service.name
+        && container.service_key() == *service
         && is_active_runtime(&container.runtime)
 }
 
@@ -848,7 +847,7 @@ fn pin(spec: &ResolvedServiceSpec) -> Option<Pin> {
 /// The Service's active Containers on Machines its own spec definitely rules out.
 fn stranded<'a>(
     snapshot: &'a DeploySnapshot,
-    service: &QualifiedService,
+    service: &ServiceKey,
 ) -> Vec<&'a ContainerObservation> {
     snapshot
         .containers
@@ -876,7 +875,7 @@ fn stranded<'a>(
 
 fn movable<'a>(
     snapshot: &'a DeploySnapshot,
-    service: &QualifiedService,
+    service: &ServiceKey,
 ) -> Vec<&'a ContainerObservation> {
     let newest = newest(snapshot, service);
     let mut movable = stranded(snapshot, service);
@@ -1263,7 +1262,7 @@ mod tests {
         ContainerId, ContainerKind, ContainerObservation, ContainerObservationParts,
         ContainerRuntimeObservation, CopyRotation, DeploymentLogId, Gen, HealthObservation,
         Machine, MachineId, MachineName, MachineObservation, MembershipObservation, Namespace,
-        QualifiedService, ResolvedServiceSpec, WireGuardPublicKey,
+        ResolvedServiceSpec, WireGuardPublicKey,
     };
     use serde_json::json;
 
@@ -1315,7 +1314,7 @@ mod tests {
     fn what_the_snapshot_cannot_vouch_for_is_held() {
         let replicated = json!({ "mode": "replicated", "replicas": 2 });
         let stateless = spec(replicated.clone(), json!({ "kind": "tmpfs" }));
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let refused = |snapshot: &DeploySnapshot| {
             let stranded = super::stranded(snapshot, &service);
             refusal(snapshot, &service, &stranded).map(|reason| reason.to_string())
@@ -1429,7 +1428,7 @@ mod tests {
     /// the copy holds, yet the old copy retires behind it and nothing is started.
     #[tokio::test]
     async fn a_rerun_retires_the_old_copy_behind_the_copy_an_earlier_move_brought_in() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let in_with_key = |hex, server, key: Option<String>| {
             let parts = ContainerObservationParts::from(container(hex, server, stateless()));
             let mut labels = parts.labels.clone();
@@ -1497,7 +1496,7 @@ mod tests {
 
     #[test]
     fn a_drain_counts_the_whole_bridge() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         for (free_endpoints, refused) in [(5, false), (0, true)] {
             let snapshot = DeploySnapshot {
                 capacity: Some(
@@ -1519,7 +1518,7 @@ mod tests {
 
     #[test]
     fn held_and_out_copies_are_not_moved() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let run = DeploymentLogId::parse("run").unwrap();
         let mut snapshot = two_on_a();
         snapshot
@@ -1536,7 +1535,7 @@ mod tests {
 
     #[test]
     fn only_a_serving_copy_of_another_shape_holds_a_move() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let mut older = serde_json::to_value(stateless()).unwrap();
         *older.pointer_mut("/container/image").unwrap() = json!("alpine:3.22.0");
         let older: ResolvedServiceSpec = serde_json::from_value(older).unwrap();
@@ -1563,7 +1562,7 @@ mod tests {
 
     #[test]
     fn a_replica_counted_by_region_moves_only_to_a_server_in_its_region() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let mut by_region = stateless();
         by_region.regions = serde_json::from_value(json!({ "fsn": 1, "syd": 1 })).unwrap();
         let refused = |recorded: &ResolvedServiceSpec, free_server_region| {
@@ -1591,7 +1590,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_old_copy_no_deploy_can_reach_does_not_hold_the_others_moves() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let mut newer = stateless();
         newer.regions = serde_json::from_value(json!({ "fsn": 2, "syd": 1 })).unwrap();
         let mut older = newer.clone();
@@ -1674,7 +1673,7 @@ mod tests {
 
     #[tokio::test]
     async fn losing_the_entry_stops_and_keeps_the_moves_already_made() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let mut client = Scripted::new([
             Ok(two_on_a()),
             Err(ConnectError::Attempt("entry went away".into())),
@@ -1704,7 +1703,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_fresh_snapshot_that_refuses_keeps_the_moves_already_made() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let mut unobserved = two_on_a();
         unobserved
             .container_omissions
@@ -1720,7 +1719,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_container_gone_since_the_first_snapshot_is_skipped_before_any_refusal() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         // The moved Container now sits on machine-b, which takes nothing more: a refusal
         // would read "no eligible Server", but the one left to move is gone.
         let after = DeploySnapshot {
@@ -1737,7 +1736,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cancelled_convergence_stops_before_moving() {
-        let service = QualifiedService::parse("app/api").unwrap();
+        let service = api();
         let mut client = Scripted::new([Ok(two_on_a())]);
         let cancelled = CancellationToken::new();
         cancelled.cancel();
@@ -1771,6 +1770,14 @@ mod tests {
                 build_concurrency: None,
             },
             MembershipObservation::Up,
+        )
+    }
+
+    /// The Service every `spec` here belongs to.
+    fn api() -> ployz_core::ServiceKey {
+        ployz_core::ServiceKey::new(
+            Namespace::parse("app").unwrap(),
+            ployz_core::ServiceId::parse("a".repeat(32)).unwrap(),
         )
     }
 
