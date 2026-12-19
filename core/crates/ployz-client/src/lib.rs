@@ -19,6 +19,7 @@ pub mod deploy;
 pub mod device;
 pub mod dns;
 pub mod drain;
+pub mod drive;
 pub mod enrollment;
 pub mod env;
 pub mod failure;

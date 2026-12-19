@@ -1354,6 +1354,19 @@ impl Session {
             .await
     }
 
+    /// Run one ask of the deploy driver to its end: a signed plan, a push, or a tag follow.
+    /// It runs even when the caller that asked is gone, and signs nothing.
+    ///
+    /// # Errors
+    /// Returns when the session is closed or no Server lists its rules.
+    pub async fn drive(
+        &self,
+        drive: crate::drive::Drive,
+    ) -> Result<crate::drive::DriveReport, RpcError> {
+        let mut client = self.client()?;
+        crate::drive::drive(&mut client, drive, &self.inner.cancel).await
+    }
+
     /// Drain `machine` within `scope`: turn its services role off, retire its chosen
     /// Globals there, and move each chosen replicated Service off it, one at a time and
     /// start-first.

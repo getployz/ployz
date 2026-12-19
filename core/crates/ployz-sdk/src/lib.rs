@@ -734,6 +734,23 @@ impl Client {
         to_json(&report)
     }
 
+    /// Run one ask of the deploy driver to its end. Every Server checks what it carries
+    /// against the signatures and rules a person signed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `drive` is not a Drive, the
+    /// session is closed, or no Server lists its rules.
+    #[napi(ts_return_type = "Promise<DriveReport>")]
+    pub async fn drive(
+        &self,
+        #[napi(ts_arg_type = "Drive")] drive: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let drive = from_js(drive).map_err(invalid_argument)?;
+        let report = self.inner.drive(drive).await.map_err(rpc_to_napi)?;
+        to_json(&report)
+    }
+
     /// Start the Ingress Proxy on `machine` once its ingress role is on.
     #[napi(ts_return_type = "Promise<IngressCheck>")]
     pub async fn start_ingress(&self, machine: String) -> Result<serde_json::Value> {

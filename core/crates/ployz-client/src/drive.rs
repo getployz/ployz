@@ -1,0 +1,253 @@
+//! The deploy driver for a client that signs nothing, such as Cloud's `drive-deploy`. It
+//! deploys only what a person signed, each change under a Deploy lease on every Server it
+//! touches, and keeps nothing once it returns.
+//!
+//! A signed plan is specs with the versions a person signed for them. A push names a
+//! commit of a branch: for each rule the Servers hold for that branch, a rule Server builds
+//! the commit from the spec the rule carries. A tag follow deploys, for each Service a
+//! registry rule covers and a Server runs, the digest its tag names now. Every Server checks
+//! each signature and rule again, so the driver can withhold or reorder a change, never
+//! widen one.
+//!
+//! ```text
+//!   Signed ──────────────────────────────────┐
+//!   Push ───▶ list rules ─▶ a Server builds ─┼─▶ plan ─▶ leases ─▶ confirm ─▶ release
+//!   Follow ─▶ list rules ─▶ pin each tag ────┘
+//! ```
+
+mod rules;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+
+use ployz_core::{
+    DeployIntent, DeployOutcome, ExecutionError, GithubToken, MachineId, Namespace, PlanOptions,
+    RequestedServiceSpec, RpcError, RuleId, ServiceAttempt,
+    authority::{CommitSha, ServiceVersion, Signed},
+};
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
+
+use crate::connect::Client;
+use crate::deploy::lease::{Held, LeaseAsk, Leases};
+use crate::deploy::{Approvals, Approved, RuleProofs, cleanup::fresh_run, pipeline};
+
+/// How long a Server keeps this run's lease without a renewal.
+const LEASE_TTL: Duration = Duration::from_secs(30);
+/// How long a run waits for another run, a person's or a runner's, to finish on a Server.
+const LEASE_PATIENCE: Duration = Duration::from_secs(10 * 60);
+/// How many times a run plans again when the Servers it touches grow while it takes leases.
+const PLAN_ATTEMPTS: usize = 3;
+
+/// What one run of the driver is asked to deploy.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Drive {
+    /// Specs a person signed, and the versions they signed for them.
+    Signed {
+        namespace: Namespace,
+        specs: Vec<RequestedServiceSpec>,
+        versions: Vec<Signed<ServiceVersion>>,
+    },
+    /// A push of `commit` to `branch`.
+    Push {
+        repository_id: u64,
+        branch: String,
+        commit: CommitSha,
+        /// A token that may read the repository, for a Server to read the commit with.
+        /// `None` reads a public repository.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reader: Option<GithubToken>,
+    },
+    /// The digest each tag of a registry rule's running Services names now.
+    Follow,
+}
+
+/// What each Deploy of one run did.
+#[derive(Debug, Serialize, TS)]
+pub struct DriveReport {
+    pub runs: Vec<DriveRun>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct DriveRun {
+    pub namespace: Namespace,
+    /// The rule a push or a tag follow deployed under; `None` for a signed plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rule: Option<RuleId>,
+    pub ended: Ended,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Ended {
+    /// The Servers already run what it would deploy.
+    Unchanged,
+    Deployed {
+        outcome: Box<DeployOutcome<ExecutionError>>,
+        /// Servers where another run's steps may have run inside this one: its lease
+        /// lapsed or passed on before the release.
+        partial: BTreeSet<MachineId>,
+        /// Servers the plan touched that didn't answer the lease request.
+        unreached: BTreeSet<MachineId>,
+    },
+    /// Nothing changed. Users read the message.
+    Refused { message: String },
+}
+
+impl Ended {
+    fn refused(message: impl Into<String>) -> Self {
+        Self::Refused {
+            message: message.into(),
+        }
+    }
+}
+
+/// Run `drive` to its end.
+///
+/// # Errors
+/// Returns only when the Servers can't be listed; every later failure is a run's outcome.
+pub async fn drive(
+    client: &mut Client,
+    drive: Drive,
+    cancellation: &CancellationToken,
+) -> Result<DriveReport, RpcError> {
+    let runs = match drive {
+        Drive::Signed {
+            namespace,
+            specs,
+            versions,
+        } => {
+            let approvals = Approvals::signed(versions, RuleProofs::default());
+            let ended = deploy(client, &namespace, specs, approvals, cancellation).await;
+            vec![DriveRun {
+                namespace,
+                rule: None,
+                ended,
+            }]
+        }
+        Drive::Push {
+            repository_id,
+            branch,
+            commit,
+            reader,
+        } => {
+            let push = rules::Push {
+                repository_id,
+                branch,
+                commit,
+                reader,
+            };
+            rules::push(client, &push, cancellation).await?
+        }
+        Drive::Follow => rules::follow(client, cancellation).await?,
+    };
+    Ok(DriveReport { runs })
+}
+
+/// Deploy `specs` in `namespace` and nothing else, carrying `approvals`, under a Deploy
+/// lease on every Server the plan touches. Leases are taken in `MachineId` order; when the
+/// Servers the plan touches grow while they are taken, it plans again.
+async fn deploy(
+    client: &mut Client,
+    namespace: &Namespace,
+    specs: Vec<RequestedServiceSpec>,
+    approvals: Approvals,
+    cancellation: &CancellationToken,
+) -> Ended {
+    let options = PlanOptions {
+        selected: (specs.iter())
+            .map(|spec| ServiceAttempt {
+                name: spec.name.clone(),
+            })
+            .collect(),
+        placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
+        ..PlanOptions::default()
+    };
+    let intent = DeployIntent::new(namespace.clone(), specs, options);
+    let run = fresh_run();
+    let ask = LeaseAsk {
+        environment: namespace.clone(),
+        holder_run: run.clone(),
+        ttl: LEASE_TTL,
+        patience: LEASE_PATIENCE,
+    };
+    let mut leases: Option<Leases> = None;
+    let mut leased = BTreeSet::new();
+    for _ in 0..PLAN_ATTEMPTS {
+        let planned = match client.machines().await {
+            Ok(machines) => pipeline::plan_namespace(client, &intent, machines)
+                .await
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(ployz_core::error_chain::row(&error)),
+        };
+        let (plan, census) = match planned {
+            Ok(planned) => planned,
+            Err(message) => {
+                release(client, leases).await;
+                return Ended::refused(message);
+            }
+        };
+        if plan.preview().noop() {
+            release(client, leases).await;
+            return Ended::Unchanged;
+        }
+        if (plan.preview().volumes_to_create.iter()).any(|volume| volume.first_copy.is_some()) {
+            release(client, leases).await;
+            return Ended::refused(
+                "This deploy would make a new Managed Volume, which needs every Server that \
+                 could hold it. Add the Volume to a Server first.",
+            );
+        }
+        let touched: BTreeSet<MachineId> = (plan.preview().operations.iter())
+            .map(|row| row.machine_id)
+            .collect();
+        if !touched.is_subset(&leased) {
+            release(client, leases.take()).await;
+            leased.extend(touched);
+            match Leases::acquire(client, &ask, &leased).await {
+                Ok(taken) => leases = Some(taken),
+                Err(error) => return Ended::refused(error.to_string()),
+            }
+            continue;
+        }
+        let mut leases = leases.unwrap_or_else(|| Leases::none(namespace.clone()));
+        let held: BTreeMap<_, _> = (leased.iter())
+            .filter_map(|machine| Some((*machine, leases.lease(machine)?)))
+            .collect();
+        let approved = Approved::new(client.clone(), approvals.clone().leased(held));
+        let confirm = approved.confirm(&plan, Some(run), cancellation, None, None, census);
+        tokio::pin!(confirm);
+        let mut renewals = tokio::time::interval(LEASE_TTL / 3);
+        renewals.tick().await;
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut confirm => break outcome,
+                _ = renewals.tick() => leases.renew(client).await,
+            }
+        };
+        let unreached = leases.unreached().clone();
+        let partial = (leases.release(client).await.into_iter())
+            .filter(|(_, held)| *held == Held::Partial)
+            .map(|(machine, _)| machine)
+            .collect();
+        return Ended::Deployed {
+            outcome: Box::new(outcome),
+            partial,
+            unreached,
+        };
+    }
+    release(client, leases).await;
+    Ended::refused("The Servers this deploy touches kept changing while it took their leases.")
+}
+
+async fn release(client: &Client, leases: Option<Leases>) {
+    if let Some(leases) = leases {
+        leases.release(client).await;
+    }
+}

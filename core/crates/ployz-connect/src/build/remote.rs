@@ -435,14 +435,13 @@ pub(super) enum SourceProof {
 
 pub(super) async fn execute_source(
     request: SourceBuild,
-    target: ployz_build::Target,
+    mut evidence: ployz_build::WorkEvidence,
     client: &Client,
     machine_id: MachineId,
     admit_by: Option<tokio::time::Instant>,
     cancellation: CancellationToken,
     mut progress: impl FnMut(Progress),
 ) -> SourceCompletion {
-    let mut evidence = ployz_build::WorkEvidence::new(std::slice::from_ref(&target));
     let (authority, service) = (request.authority.clone(), request.service.clone());
     let admission = open_and_admit(
         client,
