@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::device::Reach;
 use super::{Error, config_path, leaf_matches, route, runtime};
-use crate::cli::{base, many, positional, switch, value, yes};
+use crate::cli::{base, many, positional, value, yes};
 use crate::cluster::Call;
 use crate::connect::Client;
 use crate::ui::{self, Cell, Gaps, Table, Tone};
@@ -40,7 +40,7 @@ const LEAKED: &str = "If a key leaks, run ployz key rm <code>, then deploy on a 
 pub(crate) fn group(command: Command) -> Command {
     command
         .about(
-            "Make and manage the keys CI and agents deploy with, or trust an install command's key",
+            "Manage the keys agents deploy with, or trust a browser, visitor or install command's key",
         )
         .after_help(LEAKED)
 }
@@ -48,11 +48,10 @@ pub(crate) fn group(command: Command) -> Command {
 pub(crate) fn add_command(command: Command) -> Command {
     scope_args(base(
         command,
-        "Make a CI key, or trust the key from an install command on this Server",
+        "Trust a browser or visitor key, or the key from an install command on this Server",
     ))
     .long_about(concat!(
-        "With --ci, make a CI key on every server, and print its PLOYZ_KEY once. An agent ",
-        "gets its key from ployz login --agent.\n\n",
+        "An agent gets its key from ployz login --agent.\n\n",
         "With --visitor or --browser, trust a key that only connects, on every server, until ",
         "it expires. It signs nothing, so it never deploys on its own.\n\n",
         "With the key from an install command (pk1_…), trust it on this Server only. Run it ",
@@ -62,8 +61,6 @@ pub(crate) fn add_command(command: Command) -> Command {
     ))
     .after_help(concat!(
         "Examples:\n",
-        "  ployz key add --ci --env production --name github-actions\n",
-        "  ployz key add --ci --env production --volume db/data\n",
         "  sudo ployz key add pk1_eyJraW5kIjoi…",
     ))
     .arg(
@@ -71,7 +68,7 @@ pub(crate) fn add_command(command: Command) -> Command {
             .help("The key from your install command (pk1_…), to trust on this Server")
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
-    .arg(switch("ci", None).help("A key for a CI pipeline"))
+    .arg(super::unavailable::unbuilt_switch("ci"))
     .arg(
         value("visitor", None)
             .value_name("KEY")
@@ -85,9 +82,7 @@ pub(crate) fn add_command(command: Command) -> Command {
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
     .group(
-        ArgGroup::new("kind")
-            .args(["line", "ci", "visitor", "browser"])
-            .required(true),
+        ArgGroup::new("kind").args(["line", "visitor", "browser"]),
     )
     .arg(yes("Trust a browser or visitor key without asking").requires("client"))
     .group(ArgGroup::new("client").args(["visitor", "browser"]))
@@ -227,7 +222,10 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     }
     match leaf.get_one::<String>("line") {
         Some(typed) => line::add(leaf, typed, out),
-        None => Err(super::unavailable::feature("Making a CI key")),
+        None if leaf.get_flag("ci") => Err(super::unavailable::feature("Making a CI key")),
+        None => Err(Error::usage(
+            "Name the key to trust: a pk1_… line, --visitor KEY or --browser KEY.",
+        )),
     }
 }
 
