@@ -143,8 +143,8 @@ them in the same deploy.
 ## Name your cluster
 
 A cluster's name gives every service a second private name that says which cluster it lives
-in, `NAME.NAMESPACE.CLUSTER.ployz.internal`, such as `postgres.shop-production.acme.ployz.internal`.
-The namespace is the project and environment, joined by a hyphen. It answers the same addresses as
+in, `NAME.NAMESPACE.CLUSTER.ployz.internal`, such as `postgres.shop--production.acme.ployz.internal`.
+The namespace is the project and environment, joined by two hyphens. It answers the same addresses as
 `postgres.internal`, so the long name still works when a lookup reaches the cluster from outside it.
 
 A cluster you add through Ployz Cloud is named after your organization's slug, cut to 63

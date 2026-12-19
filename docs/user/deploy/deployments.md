@@ -146,7 +146,7 @@ its server only from a version an approved device, your passkey or an
 ! web     Variables  sealed ~SENTRY_DSN  ~LOG_LEVEL
   web     Image  nginx:1.27-alpine → nginx:1.29-alpine  65645c7
 Add --show-signed to see every detail and the exact text your key signs.
-Deploy web to shop-production? [y/N]
+Deploy web to shop--production? [y/N]
 ```
 
 Lines marked `!` can lose data or open up access, and come first. Variables show by name, never

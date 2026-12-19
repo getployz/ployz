@@ -84,11 +84,11 @@ use the volume start again on their own once the pool is back, unless their [res
 start those with `ployz service start`. To check the pool by hand, run
 `sudo zpool status` on `web-2`.
 
-`ployz status` says the same for a service that can't start there, and `ployz service start` on
+`ployz status` says the same for a service that can't start, and `ployz service start` on
 `web-2` stops with:
 
 ```
-! Could not start shop-production/db on web-2: This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk, then start it again
+! Could not start shop--production/db on web-2: This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk, then start it again
 ```
 
 ## A deploy says the volume holds another volume's data

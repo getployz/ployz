@@ -237,7 +237,7 @@ a CI runner.
 
 ## A newer deploy is already serving
 
-`error: web: A newer deploy is already serving my-app-production/web.`
+`error: web: A newer deploy is already serving my-app--production/web.`
 
 A deploy that started after yours brought its version of `web` online first. Yours fails, exits 1
 and removes the replicas it started, and the newer version keeps serving. Under **Stop first** it
@@ -277,14 +277,14 @@ Ployz Cloud deployment also stops only the following, and exits 130. Pick it up 
 `ployz deployment follow 3`.
 
 `Deployment #3 was superseded by #4 (push bbe4f9e).` or
-`Deployment #3 was replaced by #4 before it finished.` means a newer deployment took its place.
+`Deployment #3 was replaced by #4 before it finished.` means a newer deployment replaced it.
 See it with `ployz deployment show 4`. For the rest, see
 [Follow and inspect deployments](../cli/overview.md#follow-and-inspect-deployments).
 
 ## Old and new versions answer at once
 
 `If web-2 restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy.`
-or `my-app-production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.`
+or `my-app--production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.`
 
 The deployment's page says `The next full deploy cleans it up` instead.
 
