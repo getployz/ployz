@@ -25,6 +25,26 @@ export const draftLinks = (appUrl: URL, organizationSlug: string, patch: Patch, 
   return { review_at: inbox.href, link: link.href.length <= MAX_LINK_CHARS ? link.href : null };
 };
 
+/** Marks a variable's value an agent is not shown. */
+const HIDDEN = "(a value; read it with ployz)";
+
+/** `patch` as an agent reads it: which variables change, never their values, as logs and service_ls keep them back. */
+const withoutValues = (patch: Patch): Patch => ({
+  ...patch,
+  services: Object.fromEntries(Object.entries(patch.services ?? {}).map(([id, change]) => [id, "remove" in change ? change : {
+    edit: {
+      ...change.edit,
+      edits: change.edit.edits.map((edit) => "var" in edit
+        ? { var: { key: edit.var.key, from: edit.var.from === null ? null : HIDDEN, to: edit.var.to === null ? null : HIDDEN } }
+        : edit),
+    },
+  }])),
+  new: (patch.new ?? []).map((spec) => ({
+    ...spec,
+    container: { ...spec.container, environment: Object.fromEntries(Object.keys(spec.container.environment).map((key) => [key, HIDDEN])) },
+  })),
+});
+
 const ShowInput = Schema.Struct({ namespace: Schema.String });
 const ProposeInput = Schema.Struct({ namespace: Schema.String, title: Schema.String.check(Schema.isMaxLength(200)), changes: Changes });
 
@@ -44,8 +64,8 @@ const runShow = Effect.fn("DraftTools.show")(function* (caller: AgentCaller, raw
     ok: true,
     value: asRecord(projectJsonValue({
       namespace,
-      staged: { patch: staging.patch, revision: staging.revision, updated_at: staging.updatedAt },
-      proposals: proposals.map(({ id, title, author, patch, createdAt }) => ({ id, title, author: author.kind, patch, created_at: createdAt })),
+      staged: { patch: withoutValues(staging.patch), revision: staging.revision, updated_at: staging.updatedAt },
+      proposals: proposals.map(({ id, title, author, patch, createdAt }) => ({ id, title, author: author.kind, patch: withoutValues(patch), created_at: createdAt })),
     })) ?? {},
   } satisfies Outcome;
 });
@@ -70,7 +90,8 @@ const runPropose = Effect.fn("DraftTools.propose")(function* (caller: AgentCalle
     ok: true,
     value: asRecord(projectJsonValue({
       proposal: proposal.id,
-      ...draftLinks(appUrl, caller.organization.slug, patch, proposal.id),
+      // Not the link: its Patch carries each variable's live value, which an agent never reads.
+      review_at: draftLinks(appUrl, caller.organization.slug, patch, proposal.id).review_at,
       conflicts,
       message: "Proposed. Nothing changed on your servers: a person reviews it, stages it and signs the deploy.",
     })) ?? {},

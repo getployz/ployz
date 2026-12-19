@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import dns from "node:dns";
 import { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import type { ServiceId } from "@ployz/sdk";
 import { it } from "@effect/vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { and, desc, eq, sql, type Table } from "drizzle-orm";
@@ -30,6 +31,8 @@ import { ClientMetadataFetch } from "#/modules/agent/mcp-auth.server";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { BetterAuthDatabase, Database } from "#/server/database.server";
 import { enrollStoreServer, seedStoreOrganization, type StoreCloud, storeTestCloudWith } from "#/test/store-cloud";
+import { NO_VISITOR_KEY } from "#/modules/agent/call-cloud.server";
+import { saveStaging } from "#/modules/drafts/drafts.server";
 
 const origin = "http://localhost:3000";
 const REDIRECT = "http://127.0.0.1:9999/callback";
@@ -437,6 +440,32 @@ it.live("a remote agent's secret is refused and nothing is proposed", () =>
     });
     const shown = yield* Effect.promise(() => agent.client.callTool({ name: "draft_show", arguments: { namespace: "shop-production" } }));
     expect(shown).toMatchObject({ isError: false, structuredContent: { ok: true, value: { proposals: [] } } });
+  }).pipe(Effect.scoped), 30_000);
+
+// Catches a Remote MCP read of the Servers that falls back to Cloud's own pairing key when no visitor key reads them.
+it.live("a remote agent reads servers only through the visitor key", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    for (const [name, args] of [["server_ls", {}], ["service_ls", { namespace: "shop-production" }], ["logs", { namespace: "shop-production", service: "web" }]] as const) {
+      const read = yield* Effect.promise(() => agent.client.callTool({ name, arguments: args }));
+      expect(read, name).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { message: NO_VISITOR_KEY } } });
+    }
+  }).pipe(Effect.scoped), 30_000);
+
+// Catches a live variable's value handed to an agent through a draft, when logs and service_ls keep every value back.
+it.live("a remote agent reads drafts without any variable's value", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    yield* shop.provided(saveStaging(ORGANIZATION, "shop-production", {
+      namespace: "shop-production",
+      services: { ["0123456789abcdef0123456789abcdef" as ServiceId]: { edit: { name: "web", edits: [{ var: { key: "DATABASE_URL", from: "postgres://live-secret", to: "postgres://staged-secret" } }] } } },
+    }, 0, { kind: "person", userId: shop.boId }));
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    const shown = yield* Effect.promise(() => agent.client.callTool({ name: "draft_show", arguments: { namespace: "shop-production" } }));
+    expect(shown).toMatchObject({ isError: false, structuredContent: { ok: true } });
+    expect(JSON.stringify(shown)).toContain("DATABASE_URL");
+    expect(JSON.stringify(shown)).not.toContain("secret");
   }).pipe(Effect.scoped), 30_000);
 
 // Catches a member tool, or any tool that changes something, reachable through Remote MCP.

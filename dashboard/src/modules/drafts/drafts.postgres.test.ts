@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { Patch, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
+import type { Patch, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
 import { Effect } from "effect";
 import { describe, expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
@@ -103,6 +103,14 @@ describe("an offered Patch", () => {
       };
       expect((yield* offered(retargeted).pipe(Effect.flip))._tag).toBe("Validation");
       expect(yield* offered(imageTo("nginx:1.29"))).toEqual(imageTo("nginx:1.29"));
+    }));
+
+  // Catches a link or agent that adds a Service of its own image, sealed for another Service, with that Service's
+  // ciphertext: signed, it would open the other Service's secrets.
+  it.effect("may not add a Service", () =>
+    Effect.gen(function* () {
+      const added: Patch = { namespace: NAMESPACE, new: [asTestDouble<RequestedServiceSpec>()({ name: "debug" })] };
+      expect((yield* offered(added).pipe(Effect.flip))._tag).toBe("Validation");
     }));
 });
 

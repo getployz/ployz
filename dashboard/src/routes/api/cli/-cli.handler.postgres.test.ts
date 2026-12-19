@@ -1,3 +1,4 @@
+import type { ServiceId } from "@ployz/sdk";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vitest";
@@ -35,6 +36,12 @@ import { deviceRequest } from "#/modules/devices/tables";
 import { userDevice } from "#/modules/key-removal/tables";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
 import { cliReply } from "#/routes/api/cli/-cli.handler";
+import { saveStaging } from "#/modules/drafts/drafts.server";
+
+const imageDraft = (namespace: string) => ({
+  namespace,
+  services: { ["0123456789abcdef0123456789abcdef" as ServiceId]: { edit: { name: "web", edits: [{ image: { from: "nginx:1.28", to: "nginx:1.29" } }] } } },
+});
 import { handleOrganizationCliRequest } from "#/routes/api/cli/-handlers";
 import { CliMintMachineEnrollmentInput } from "#/modules/machines/enrollment";
 import { mintCliMachineEnrollment } from "#/modules/machines/enrollment.server";
@@ -2240,6 +2247,15 @@ it.live(
         yield* drizzle.update(organizationToken)
           .set({ permissions: [...permissionsOf("owner").filter((held) => held.endsWith(":read")), "changes:stage", "changes:deploy", "services:control"], namespace: "shop--production" })
           .where(eq(organizationToken.id, deployer.id));
+        // Catches a token held to one Environment reading every Environment's drafts through the list.
+        for (const namespace of ["shop--production", "shop--staging"]) {
+          yield* saveStaging(alice.organization.id, namespace, { namespace }, 0, { kind: "person", userId: "alice" });
+          yield* saveStaging(alice.organization.id, namespace, imageDraft(namespace), 1, { kind: "person", userId: "alice" });
+        }
+        const listed = (bearer: string) => Effect.map(cli("GET", "drafts", { bearer }), ({ text }) =>
+          Schema.decodeUnknownSync(Schema.Struct({ staged: Schema.Array(Schema.Struct({ namespace: Schema.String })) }))(JSON.parse(text), { onExcessProperty: "ignore" }).staged.map(({ namespace }) => namespace));
+        assert.deepStrictEqual(yield* listed(deployer.secret), ["shop--production"]);
+        assert.deepStrictEqual(yield* listed(reader), ["shop--production", "shop--staging"]);
         // Holds each Organization-wide write below, but only for staging: none of them lands in an Environment.
         const scoped = yield* mint();
         yield* drizzle.update(organizationToken)
