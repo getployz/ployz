@@ -353,7 +353,7 @@ fn rotate_for(
             .call::<op::KeepKeyCopy>(
                 KeepKeyCopyRequest {
                     backup: wrapped.backup.clone(),
-                    generation: rotated.generation,
+                    generation: rotated.generation.max(super::backup::now_secs()),
                 },
                 Call::converging().waiting(Wait::standard()),
             )
@@ -1103,6 +1103,8 @@ mod tests {
         let dir = config_dir(Some(&cloud.url), "");
         let daemon = daemon(dir.path(), key(1), true);
         let root = root(dir.path(), Some(&daemon.socket), ROTATE);
+        // A signed-out rotate stamps the bucket's copy with the time, so this one must outrank it.
+        let before = super::super::backup::now_secs();
 
         let (result, printed) = rotate_json(&root);
 
@@ -1116,6 +1118,14 @@ mod tests {
         assert_eq!(rotate.get("currentDigest"), Some(&json!("current-digest")));
         assert_eq!(rotate.get("publicKey"), Some(&json!(key(1))));
         assert_eq!(rotate.get("backup"), Some(&json!(wrapped_backup())));
+        let kept = daemon.kept.lock().unwrap();
+        assert!(
+            !kept.is_empty()
+                && kept
+                    .iter()
+                    .all(|kept| kept.generation >= before && kept.backup == wrapped_backup()),
+            "{kept:?}"
+        );
         cloud.never_saw(&code);
     }
 
@@ -1125,6 +1135,17 @@ mod tests {
         for (json, terminal, tail) in [
             (false, false, ROTATE),
             (true, true, &["recovery", "rotate"][..]),
+            (
+                false,
+                false,
+                &[
+                    "recovery",
+                    "export",
+                    "sealing.backup",
+                    "--show-recovery-code",
+                ][..],
+            ),
+            (true, true, &["recovery", "export", "sealing.backup"][..]),
         ] {
             let cloud = cloud(|route, _| panic!("unexpected {route}"));
             let dir = config_dir(Some(&cloud.url), "");
@@ -1132,8 +1153,13 @@ mod tests {
             let root = root(dir.path(), Some(&daemon.socket), tail);
             let _mode = ui::test_mode(json);
 
-            let (result, printed) =
-                ui::captured(|| rotate_for(&root, terminal, ui::Answer::granted()));
+            let (result, printed) = ui::captured(|| {
+                if tail.contains(&"export") {
+                    export_for(&root, terminal, ui::Answer::granted())
+                } else {
+                    rotate_for(&root, terminal, ui::Answer::granted())
+                }
+            });
 
             let error = result.unwrap_err();
             assert!(printed.is_none());
