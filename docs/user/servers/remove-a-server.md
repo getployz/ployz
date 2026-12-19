@@ -74,8 +74,8 @@ so the next deploy names each one with a `ployz volume restore` line to run befo
 ## Forget a server that is gone
 
 If a server is gone for good, forget it. Forgetting takes it out of your cluster even when it can't
-answer. The volumes it held come back only where they have a
-[mirror](../services/volumes.md#when-its-server-goes-down); the rest are lost with it.
+answer. For its volumes, see
+[When a volume's server goes down](../services/move-copy-or-restore-a-volume.md#when-a-volumes-server-goes-down).
 
 1. Open the server. While it shows as **Offline**, **Danger** offers **Forget server**.
 2. Click **Forget server**, type its name, then click **Forget** and verify with your passkey, as

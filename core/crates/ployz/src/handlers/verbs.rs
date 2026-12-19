@@ -1159,21 +1159,21 @@ pub(crate) const VOLUME_MIRROR: Verb = Verb::cloud(
     Run::Result(volume::mirror::add_verb),
 )
 .keeps_running(KeepsRunning::With("--wait"))
-.docs("services/mirror-a-volume.md");
+.docs("services/move-copy-or-restore-a-volume.md");
 pub(crate) const VOLUME_MIRROR_LS: Verb = Verb::cloud(
     "volume mirror ls",
     Never,
     volume::mirror::list_command,
     Run::Result(volume::mirror::list),
 )
-.docs("services/mirror-a-volume.md");
+.docs("services/move-copy-or-restore-a-volume.md");
 pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
     "volume mirror rm",
     Always,
     volume::mirror::remove_command,
     Run::Result(volume::mirror::remove_verb),
 )
-.docs("services/mirror-a-volume.md");
+.docs("services/move-copy-or-restore-a-volume.md");
 pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
     "volume rename",
     Never,
@@ -1186,7 +1186,7 @@ pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
     volume::backup::restore_command,
     Run::Result(volume::backup::restore),
 )
-.docs("services/restore-a-volume.md");
+.docs("services/move-copy-or-restore-a-volume.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Never,
@@ -1251,7 +1251,7 @@ pub(crate) const VOLUME_ROLLBACK: Verb = Verb::cloud(
     volume::snapshot::rollback_command,
     Run::Result(volume::snapshot::rollback),
 )
-.docs("services/volumes.md");
+.docs("services/move-copy-or-restore-a-volume.md");
 pub(crate) const VOLUME_SNAPSHOT: Verb = Verb::cloud(
     "volume snapshot",
     Never,

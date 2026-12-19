@@ -56,8 +56,8 @@ follow deployments from the CLI, see
 | **Superseded** | A newer deployment took its place while it was queued. |
 | **Unknown** | Ployz can't tell what applied. Redeploy it. |
 
-The deployment says what each waiting service waits on. A whole service waits when it mounts a
-[volume with no writer](../services/volumes.md#when-a-volume-has-no-writer), when its servers
+The deployment names what each waits on. A whole service waits when its
+[volume has no writer](../services/move-copy-or-restore-a-volume.md#when-a-volume-has-no-writer), when its servers
 [don't run services](../services/scaling.md#give-servers-different-jobs) or are
 [down](../services/scaling.md#when-a-server-goes-down), when its [region](../services/regions.md)
 has no server or doesn't hold its volume, or when a service it depends on waits. A service with

@@ -7,15 +7,14 @@ Ployz is young and changing quickly. Before you move real users to your app, wor
 list. Each item links to the page that does it.
 
 > [!WARNING]
-> A volume lives on one server. Without a [mirror](services/mirror-a-volume.md), if
-> that server's disk is lost, so is the data.
+> A volume lives on one server. If its disk is lost, so is every write since your
+> last [backup](services/backups.md).
 
 ## Before you move real users
 
-- **Back up your data.** Add a [mirror](services/mirror-a-volume.md) to each volume
-  you can't lose, so it has a backup on another of your servers that you can
-  [restore](services/restore-a-volume.md). A mirror isn't offsite, so also
-  [back up your volumes](services/backups.md) to your own bucket.
+- **Back up your data.** [Back up your volumes](services/backups.md) to your own
+  bucket, and add a [mirror](services/move-copy-or-restore-a-volume.md) to each one you can't lose,
+  so you can move it to another server.
   Or keep your hosted database and [point your app at it](services/databases.md#use-a-managed-database-instead).
 - **Add a health check.** Without one, a new replica gets traffic about a second after it starts,
   ready or not. A crash after that second doesn't fail the deploy, and `ployz status` names the

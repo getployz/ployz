@@ -229,8 +229,8 @@
             "value": {
               "projects": [
                 {
-                  "active_at": 1797656335,
-                  "created_at": 1797656335,
+                  "active_at": 1797658176,
+                  "created_at": 1797658176,
                   "default_environment": "production",
                   "environments": [
                     "production"
@@ -478,8 +478,8 @@
             "value": {
               "projects": [
                 {
-                  "active_at": 1797656335,
-                  "created_at": 1797656335,
+                  "active_at": 1797658176,
+                  "created_at": 1797658176,
                   "default_environment": "production",
                   "environments": [
                     "production"
@@ -3560,7 +3560,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "baf25e46-91f0-459e-b777-80f01c159752",
+                    "id": "fea3e7f7-637b-4287-8750-02d575efb880",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
@@ -3575,7 +3575,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "44fa4314-5fe4-44a5-9225-6f79e2dbfaaa",
+                    "id": "8dfa0f7b-3fdb-4ade-b497-3e8cd7d46181",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -3589,7 +3589,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "5c1211c5-1f5f-4a6f-8e98-95fe0da00258",
+                    "id": "aab04f4d-f056-4905-98f2-3c43f048f467",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -3610,7 +3610,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "cfd5e021-4593-45f2-8ce5-32b30ea1d2ba",
+                    "id": "0d2b039f-df88-4f2c-9617-87c0cfc77d14",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -3753,8 +3753,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "baf25e46-91f0-459e-b777-80f01c159752",
-                    "44fa4314-5fe4-44a5-9225-6f79e2dbfaaa"
+                    "fea3e7f7-637b-4287-8750-02d575efb880",
+                    "8dfa0f7b-3fdb-4ade-b497-3e8cd7d46181"
                   ],
                   "volumeIds": []
                 }
@@ -3769,7 +3769,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "baf25e46-91f0-459e-b777-80f01c159752",
+                  "serviceId": "fea3e7f7-637b-4287-8750-02d575efb880",
                   "serviceName": "n8n"
                 },
                 {
@@ -3779,7 +3779,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "44fa4314-5fe4-44a5-9225-6f79e2dbfaaa",
+                  "serviceId": "8dfa0f7b-3fdb-4ade-b497-3e8cd7d46181",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -3810,7 +3810,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "baf25e46-91f0-459e-b777-80f01c159752",
+                  "id": "fea3e7f7-637b-4287-8750-02d575efb880",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3825,7 +3825,7 @@
                 },
                 {
                   "command": "create_service",
-                  "id": "44fa4314-5fe4-44a5-9225-6f79e2dbfaaa",
+                  "id": "8dfa0f7b-3fdb-4ade-b497-3e8cd7d46181",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3839,7 +3839,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "5c1211c5-1f5f-4a6f-8e98-95fe0da00258",
+                  "id": "aab04f4d-f056-4905-98f2-3c43f048f467",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3860,7 +3860,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "cfd5e021-4593-45f2-8ce5-32b30ea1d2ba",
+                  "id": "0d2b039f-df88-4f2c-9617-87c0cfc77d14",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4429,7 +4429,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "eec9ab6e-388f-4bf6-9297-5c1db59aa653",
+                    "id": "4c9b9620-e845-48a1-be26-edd3f641a382",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
@@ -4444,7 +4444,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "d2fa5228-f524-4426-988b-f5e96ac55008",
+                    "id": "de3ac7ed-fed1-4392-aa2a-1d028a12f49d",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -4458,7 +4458,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "84fc90c2-9587-4dcb-a329-39bf72f7273b",
+                    "id": "df04df28-24bb-40e2-8693-d8b10e1b50de",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -4479,7 +4479,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "9a2a64de-2f24-470c-b6ee-4657be1c2eb3",
+                    "id": "74de66d6-aa98-4f15-8de2-c59630ea3f72",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -4622,8 +4622,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "eec9ab6e-388f-4bf6-9297-5c1db59aa653",
-                    "d2fa5228-f524-4426-988b-f5e96ac55008"
+                    "4c9b9620-e845-48a1-be26-edd3f641a382",
+                    "de3ac7ed-fed1-4392-aa2a-1d028a12f49d"
                   ],
                   "volumeIds": []
                 }
@@ -4638,7 +4638,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "eec9ab6e-388f-4bf6-9297-5c1db59aa653",
+                  "serviceId": "4c9b9620-e845-48a1-be26-edd3f641a382",
                   "serviceName": "n8n"
                 },
                 {
@@ -4648,7 +4648,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "d2fa5228-f524-4426-988b-f5e96ac55008",
+                  "serviceId": "de3ac7ed-fed1-4392-aa2a-1d028a12f49d",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -4679,7 +4679,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "eec9ab6e-388f-4bf6-9297-5c1db59aa653",
+                  "id": "4c9b9620-e845-48a1-be26-edd3f641a382",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4694,7 +4694,7 @@
                 },
                 {
                   "command": "create_service",
-                  "id": "d2fa5228-f524-4426-988b-f5e96ac55008",
+                  "id": "de3ac7ed-fed1-4392-aa2a-1d028a12f49d",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4708,7 +4708,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "84fc90c2-9587-4dcb-a329-39bf72f7273b",
+                  "id": "df04df28-24bb-40e2-8693-d8b10e1b50de",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4729,7 +4729,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "9a2a64de-2f24-470c-b6ee-4657be1c2eb3",
+                  "id": "74de66d6-aa98-4f15-8de2-c59630ea3f72",
                   "environment": {
                     "project": "shop",
                     "environment": null
