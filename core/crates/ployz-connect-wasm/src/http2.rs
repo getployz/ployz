@@ -31,6 +31,15 @@ struct Io<T> {
     chunk: Box<[u8; READ_CHUNK]>,
 }
 
+impl<T> Io<T> {
+    fn new(inner: T) -> Self {
+        Self {
+            inner,
+            chunk: Box::new([0; READ_CHUNK]),
+        }
+    }
+}
+
 impl<T: AsyncRead + Unpin> hyper::rt::Read for Io<T> {
     fn poll_read(
         self: Pin<&mut Self>,
@@ -84,13 +93,9 @@ impl tower_service::Service<http::Request<Body>> for Http2 {
     }
 }
 
-pub(crate) async fn handshake<T>(
-    io: T,
-) -> Result<(Http2, tokio::sync::oneshot::Receiver<()>), hyper::Error>
-where
-    T: AsyncRead + AsyncWrite + Unpin + 'static,
-{
-    let (sender, connection) = http2::Builder::new(Local)
+fn builder<E: Clone>(executor: E) -> http2::Builder<E> {
+    let mut builder = http2::Builder::new(executor);
+    builder
         .initial_stream_window_size(RPC_STREAM_WINDOW_BYTES)
         .initial_connection_window_size(RPC_CONNECTION_WINDOW_BYTES)
         // h2 times each stream it reset with `Instant::now()`, which panics in the
@@ -98,12 +103,17 @@ where
         .max_concurrent_reset_streams(0)
         // Each late frame on such a stream counts as one more reset of h2's own, and h2
         // drops the connection at its cap, though the peer is our own Machine.
-        .max_local_error_reset_streams(None)
-        .handshake(Io {
-            inner: io,
-            chunk: Box::new([0; READ_CHUNK]),
-        })
-        .await?;
+        .max_local_error_reset_streams(None);
+    builder
+}
+
+pub(crate) async fn handshake<T>(
+    io: T,
+) -> Result<(Http2, tokio::sync::oneshot::Receiver<()>), hyper::Error>
+where
+    T: AsyncRead + AsyncWrite + Unpin + 'static,
+{
+    let (sender, connection) = builder(Local).handshake(Io::new(io)).await?;
     let (finished, ended) = tokio::sync::oneshot::channel();
     wasm_bindgen_futures::spawn_local(async move {
         let _ended = connection.await;
@@ -111,3 +121,7 @@ where
     });
     Ok((Http2(sender), ended))
 }
+
+#[cfg(test)]
+#[path = "http2_tests.rs"]
+mod tests;

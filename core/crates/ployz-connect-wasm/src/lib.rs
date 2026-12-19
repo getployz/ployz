@@ -100,11 +100,14 @@ async fn open(
         .map_err(Failure::unreachable)?;
     let origin = Uri::from_static(ORIGIN);
     admitted(&service, &origin).await?;
-    let grpc = Grpc::with_origin(service, origin)
+    Ok((grpc(service, origin), h2_ended))
+}
+
+fn grpc<S>(service: S, origin: Uri) -> Grpc<S> {
+    Grpc::with_origin(service, origin)
         .accept_compressed(CompressionEncoding::Gzip)
         .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
-        .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT);
-    Ok((grpc, h2_ended))
+        .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
 }
 
 /// The Machine refuses a key right after the handshake, which shows only once the client reads.
@@ -224,27 +227,28 @@ impl FrameKind {
     fn decode(self, frame: &OpaquePayload) -> Result<Option<JsValue>, Failure> {
         let value = match self {
             Self::Json => frame.decode_json().map_err(Failure::Answer)?,
-            Self::Log => {
-                let entry = LogEntry::decode(frame).map_err(Failure::Log)?;
-                let (key, text) = match entry.body {
-                    LogBody::Heartbeat => return Ok(None),
-                    LogBody::Stdout(bytes) => {
-                        ("stdout", String::from_utf8_lossy(&bytes).into_owned())
-                    }
-                    LogBody::Stderr(bytes) => {
-                        ("stderr", String::from_utf8_lossy(&bytes).into_owned())
-                    }
-                    LogBody::Error(message) => ("error", message),
-                };
-                serde_json::json!({
-                    "metadata": entry.metadata,
-                    "timestamp_unix_nanos": entry.timestamp_unix_nanos.to_string(),
-                    key: text,
-                })
-            }
+            Self::Log => match log_frame(LogEntry::decode(frame).map_err(Failure::Log)?) {
+                Some(value) => value,
+                None => return Ok(None),
+            },
         };
         Ok(Some(to_js(&value)))
     }
+}
+
+/// A log entry as JavaScript reads it, or `None` for a heartbeat.
+fn log_frame(entry: LogEntry) -> Option<Value> {
+    let (key, text) = match entry.body {
+        LogBody::Heartbeat => return None,
+        LogBody::Stdout(bytes) => ("stdout", String::from_utf8_lossy(&bytes).into_owned()),
+        LogBody::Stderr(bytes) => ("stderr", String::from_utf8_lossy(&bytes).into_owned()),
+        LogBody::Error(message) => ("error", message),
+    };
+    Some(serde_json::json!({
+        "metadata": entry.metadata,
+        "timestamp_unix_nanos": entry.timestamp_unix_nanos.to_string(),
+        key: text,
+    }))
 }
 
 /// The frames of a streaming Machine RPC.
@@ -364,3 +368,7 @@ fn answer_payload(answer: &OpaquePayload) -> Result<JsValue, Failure> {
 fn to_js(value: &Value) -> JsValue {
     js_sys::JSON::parse(&value.to_string()).unwrap_or(JsValue::NULL)
 }
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;
