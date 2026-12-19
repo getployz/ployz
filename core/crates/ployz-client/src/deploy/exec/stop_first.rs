@@ -379,7 +379,12 @@ pub(super) async fn remove_container<C: MachineOperations>(
             .leave_running(progress, &copy, Left::NotConfirmed(gaps));
         return Ok(Ran::default());
     }
-    let empty = EmptyPolicy::from(purpose);
+    // A copy left under the name a rename replaced empties that name: no copy serves it
+    // after the rename.
+    let empty = match shared.plan.removals.get(&index) {
+        Some(service) if **service != copy.service.name => EmptyPolicy::MayEmpty,
+        _ => EmptyPolicy::from(purpose),
+    };
     let proxy_wait = shared
         .plan
         .proxy_wait(

@@ -1789,6 +1789,26 @@ async fn a_start_first_replace_stops_its_old_copy_once_traffic_switched() {
 }
 
 #[tokio::test]
+async fn a_rename_retires_the_copy_left_under_the_old_name() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Remove(machine, old)),
+    ]);
+    let client = client.with_copy(&machine, &old, CopyRotation::In);
+    let mut renamed = swap(&machine, &old, UpdateOrder::StartFirst);
+    if let DeployOperation::ReplaceContainer(replacement) = &mut renamed {
+        replacement.spec.name = ployz_core::ServiceName::parse("renamed").unwrap();
+    }
+
+    steps_of(vec![renamed], &client).await;
+
+    client.assert_done();
+}
+
+#[tokio::test]
 async fn a_stop_first_replace_stops_its_old_copy_before_it_starts_the_new_one() {
     let machine = machine('1');
     let (old, new) = (container('a'), container('b'));

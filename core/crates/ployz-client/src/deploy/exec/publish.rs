@@ -458,10 +458,23 @@ pub(super) async fn publish_group<C: MachineOperations>(
         return Published::Listed;
     }
     let deadline = Instant::now() + cleanup::ACK_WAIT;
-    let sent = join_all(
-        outs.iter()
-            .map(|copy| cleanup::send_out_retrying_last_in(client, copy, cancellation, deadline)),
-    )
+    // A copy left under the name a rename replaced empties that name: no copy serves it
+    // after the rename, so its Out may leave none In.
+    let empty = |copy: &cleanup::Copy| {
+        if copy.service == *service {
+            EmptyPolicy::RequireOtherIn
+        } else {
+            EmptyPolicy::MayEmpty
+        }
+    };
+    let sent = join_all(outs.iter().map(|copy| async move {
+        match empty(copy) {
+            EmptyPolicy::RequireOtherIn => {
+                cleanup::send_out_retrying_last_in(client, copy, cancellation, deadline).await
+            }
+            EmptyPolicy::MayEmpty => cleanup::send_out(client, copy, EmptyPolicy::MayEmpty).await,
+        }
+    }))
     .await;
     // An Out that may have landed but was never seen unlisted admits no
     // later rotation change, so the group does not publish.
@@ -474,7 +487,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
         .await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
+            Ok(Ok(sent)) if proxy_wait.skips(&copy, empty(&copy), sent) => {
                 fenced.push(copy);
             }
             Ok(Ok(_)) => unlisting.push(copy),

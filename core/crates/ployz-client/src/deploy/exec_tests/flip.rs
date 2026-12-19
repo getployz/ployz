@@ -4708,6 +4708,56 @@ async fn an_entry_that_restarts_through_one_route_read_warns_once_and_the_deploy
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_rename_removes_the_last_copy_left_under_the_old_name() {
+    use crate::deploy::{GroupRole, ServiceGroup, Stage};
+
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    // The old copy runs under the spec's default name; the rollout renamed the Service.
+    let renamed = ServiceName::parse("renamed").unwrap();
+    let mut renamed_spec = spec(None, None, None);
+    renamed_spec.name = renamed.clone();
+    let plan = vec![
+        run(&machine, renamed_spec, true),
+        DeployOperation::RemoveContainer {
+            machine_id: machine,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    let groups = vec![
+        ServiceGroup {
+            role: GroupRole::Service {
+                service: renamed.clone(),
+                dependencies: Vec::new(),
+                drained: Vec::new(),
+                publish: true,
+            },
+            steps: vec![Stage::Parallel(vec![0])],
+        },
+        ServiceGroup {
+            role: GroupRole::Removals(renamed),
+            steps: vec![Stage::Serial(1)],
+        },
+    ];
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Remove(machine, old)),
+    ])
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let (outcome, _) = execute_groups_reported(&plan, groups, &[machine], &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_entry_restart_warns_once_though_the_entry_reads_for_itself_and_as_an_owner() {
     use crate::deploy::{GroupRole, ServiceGroup, Stage};
 
