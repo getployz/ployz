@@ -4,10 +4,10 @@ description: How every holder keeps a copy of the key that opens your sealed val
 ---
 
 Your [sealed values](../services/variables.md#seal-a-secret) and backups open only with a key
-your servers keep. Every computer you run `ployz` on and every passkey you trust keeps its own
-copy of that key, made without asking, and any one copy brings it back after you lose every
-server. Each copy opens only with that computer's device key or that passkey, so Ployz can't
-open it for you. You lose the key only if every server, computer and passkey is gone at once.
+your servers keep. Every computer you run `ployz` on keeps its own copy of that key without
+asking, each passkey you trust keeps one once you answer its prompts, and any one copy brings it
+back after you lose every server. Only that computer's device key or that passkey opens its
+copy; Ployz can't. You lose the key only if every server, computer and passkey is gone.
 
 `ployz status` says who holds the key, for example `sealing key = held by 2 servers and 3 copies`.
 When only your servers hold it, `ployz status` and every dashboard page warn: "Only your

@@ -209,3 +209,18 @@ fn a_server_that_lost_its_key_gets_only_the_copy_declared_to_it() {
     );
     assert_eq!(declared_to(&config, machine("c")).unwrap(), None);
 }
+
+#[test]
+fn a_copies_file_that_cant_be_read_is_never_overwritten() {
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path().join("config.json");
+    let file = ConfigDir::new(&config).sealing_key_copies();
+    std::fs::write(&file, b"{\"other cluster\": half").unwrap();
+    let (secret, sealing) = cluster(1);
+
+    let kept = LocalCopies::beside(&config)
+        .keep(sealing, local(copy_for(&[3; 32], NO_ORGANIZATION, &secret)));
+
+    assert!(matches!(kept, Err(CopyError::Damaged(_))));
+    assert_eq!(std::fs::read(&file).unwrap(), b"{\"other cluster\": half");
+}

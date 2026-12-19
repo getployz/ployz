@@ -194,6 +194,8 @@ impl LocalMachine {
             capability: WRAP_RECOVERY_COPY_CAPABILITY,
             refusal,
         })?;
+        let copy = recovery_copy::copy(key.secret(), &sealing_key, &declaration.recipient)
+            .map_err(|_| Error::LowOrderRecipient)?;
         self.approvals
             .keep_newest_declaration(
                 DeclaredHolder {
@@ -205,8 +207,6 @@ impl LocalMachine {
                 declaration.issued_at,
             )
             .await?;
-        let copy = recovery_copy::copy(key.secret(), &sealing_key, &declaration.recipient)
-            .map_err(|_| Error::LowOrderRecipient)?;
         tracing::info!(
             machine = %record.id(),
             %holder,

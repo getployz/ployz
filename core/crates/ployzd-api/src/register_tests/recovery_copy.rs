@@ -475,3 +475,39 @@ async fn a_founder_trusts_a_passkey_only_for_its_own_cluster() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_recipient_no_copy_seals_to_is_refused_and_never_counted_as_a_holder() {
+    let (holder, _, dir) = participating();
+    let device = Signer::from_seed(&[11; 32]);
+    trust_device(&holder, &device).await;
+    let sealing_key = SealingKey::load(&dir).unwrap().unwrap().public_key();
+
+    let refused = wrap(
+        &holder,
+        device_declaration(
+            &device,
+            RecoveryRecipient::from_bytes([0; 32]),
+            sealing_key,
+            window(now(), now() + 600),
+        ),
+    )
+    .await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(LocalMachineError::Recovery(
+                RecoveryError::LowOrderRecipient
+            ))
+        ),
+        "{refused:?}"
+    );
+    let holders = holder
+        .inspect(ployz_core::InspectRequest::default())
+        .await
+        .unwrap()
+        .recovery_holders;
+    assert_eq!(holders, Some(Vec::new()));
+    let _ = std::fs::remove_dir_all(dir);
+}

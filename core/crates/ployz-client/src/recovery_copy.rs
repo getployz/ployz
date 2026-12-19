@@ -85,7 +85,7 @@ impl LocalCopies {
     }
 
     fn keep(&self, sealing_key: SealingPublicKey, copy: LocalCopy) -> Result<(), CopyError> {
-        let mut copies = self.read().unwrap_or_default();
+        let mut copies = self.read()?;
         copies.insert(sealing_key, copy);
         let contents = serde_json::to_vec(&copies).map_err(|error| {
             CopyError::Unsaved(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
@@ -125,7 +125,7 @@ async fn keep(
     };
     let local = LocalCopies::beside(config);
     let entry = client.entry_machine();
-    let held = local.read().unwrap_or_default().remove(&sealing_key);
+    let held = local.read()?.remove(&sealing_key);
     let copy = match held {
         Some(held) if entry.is_none_or(|entry| held.declared_to.contains(&entry)) => held.copy,
         held => {
