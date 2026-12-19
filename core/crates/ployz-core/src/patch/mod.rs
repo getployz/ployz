@@ -375,6 +375,35 @@ pub fn refuse_dropped<T: Serialize>(raw: &serde_json::Value, typed: &T) -> Resul
     }
 }
 
+/// The fields of a Patch's types that serde writes only when set: spelled out empty, as
+/// another writer may, they drop nothing. A field a later release starts skipping joins
+/// this list, or its Patches read as carrying an unknown field.
+const SKIPPED_WHEN_EMPTY: &[&str] = &[
+    "labels",
+    "new",
+    "only",
+    "open",
+    "regions",
+    "restored",
+    "rows",
+    "servers",
+    "services",
+    "shared_writes",
+    "snapshot_before_start",
+    "without",
+];
+
+fn is_empty(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Bool(set) => !set,
+        serde_json::Value::Array(items) => items.is_empty(),
+        serde_json::Value::Object(fields) => fields.is_empty(),
+        serde_json::Value::Null | serde_json::Value::Number(_) | serde_json::Value::String(_) => {
+            false
+        }
+    }
+}
+
 /// The path of the first value in `raw` that `kept` lacks. A `null` left out, as a field
 /// serialized only when set is, carries nothing. A list is matched as a set: an item named
 /// twice, as a set keeps it once, drops nothing.
@@ -385,6 +414,7 @@ fn dropped(raw: &serde_json::Value, kept: &serde_json::Value) -> Option<String> 
             raw.iter().find_map(|(key, value)| match kept.get(key) {
                 Some(kept) => dropped(value, kept).map(|at| format!("{key}.{at}")),
                 None if value.is_null() => None,
+                None if SKIPPED_WHEN_EMPTY.contains(&key.as_str()) && is_empty(value) => None,
                 None => Some(key.clone()),
             })
         }

@@ -460,6 +460,7 @@ async fn a_leased_run_sends_no_change_to_a_server_it_holds_no_lease_on() {
     .with_routes(crate::cluster::Routes::chosen(routes, false));
 
     let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let lease_id = DeployLeaseId::random();
     let approved = super::super::Approved::new(
         client,
         Approvals::signed(Vec::new(), RuleProofs::default()).leased(
@@ -467,7 +468,7 @@ async fn a_leased_run_sends_no_change_to_a_server_it_holds_no_lease_on() {
                 machine(1),
                 ployz_core::DeployLease {
                     environment: namespace.clone(),
-                    lease_id: DeployLeaseId::random(),
+                    lease_id,
                 },
             )]
             .into(),
@@ -564,6 +565,21 @@ async fn a_leased_run_sends_no_change_to_a_server_it_holds_no_lease_on() {
                 .err(),
         ),
     ];
+    let restore = approved
+        .restore_and_fence_handoff(
+            &web,
+            &ployz_core::DeploymentLogId::parse("deploy-1").unwrap(),
+            (
+                &ployz_core::QualifiedService::new(
+                    namespace.clone(),
+                    ployz_core::ServiceName::parse("api").unwrap(),
+                ),
+                None,
+            ),
+        )
+        .await
+        .err();
+    let refusals = refusals.into_iter().chain([("restore", restore)]);
     for (call, refusal) in refusals {
         let refusal =
             refusal.unwrap_or_else(|| panic!("{call} reached a Server it holds no lease on"));
@@ -577,4 +593,23 @@ async fn a_leased_run_sends_no_change_to_a_server_it_holds_no_lease_on() {
         .map(|entry| entry.command)
         .collect();
     assert_eq!(reached, Vec::<String>::new());
+    // The Server the run does hold carries its lease, which that Server fences on.
+    let _ = approved
+        .restore_and_fence_handoff(
+            &machine(1),
+            &ployz_core::DeploymentLogId::parse("deploy-1").unwrap(),
+            (
+                &ployz_core::QualifiedService::new(
+                    namespace.clone(),
+                    ployz_core::ServiceName::parse("api").unwrap(),
+                ),
+                None,
+            ),
+        )
+        .await;
+    let carried: Vec<_> = (fleet.ledger().unwrap().into_iter())
+        .filter(|entry| entry.machine.as_str() == "edge" && entry.command.contains("restore"))
+        .map(|entry| entry.request.pointer("/deploy_lease/lease_id").cloned())
+        .collect();
+    assert_eq!(carried, [Some(serde_json::to_value(lease_id).unwrap())]);
 }

@@ -535,17 +535,7 @@ impl CopyLifecycle for Client {
         run: &DeploymentLogId,
         (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<HandoffsRestored, RpcError> {
-        self.call_shared::<op::RestoreHandoff>(
-            RestoreHandoffRequest {
-                deploy_lease: None,
-                run: run.clone(),
-                service: service.clone(),
-                service_id,
-            },
-            Call::once().to(&MachineTarget::from(machine_id)),
-        )
-        .await
-        .map_err(|error| crate::cluster::answered_by(machine_id, error))
+        restore_handoff_leased(self, machine_id, run, (service, service_id), None).await
     }
 
     async fn read_live_routes(
@@ -629,6 +619,27 @@ async fn update_container_placement_leased(
         )
         .await
         .map_err(crate::connect::rpc_error)
+}
+
+async fn restore_handoff_leased(
+    client: &Client,
+    machine_id: &MachineId,
+    run: &DeploymentLogId,
+    (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
+    deploy_lease: Option<ployz_core::DeployLease>,
+) -> Result<HandoffsRestored, RpcError> {
+    client
+        .call_shared::<op::RestoreHandoff>(
+            RestoreHandoffRequest {
+                deploy_lease,
+                run: run.clone(),
+                service: service.clone(),
+                service_id,
+            },
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(|error| crate::cluster::answered_by(machine_id, error))
 }
 
 impl DeployOperations for Client {
@@ -1009,9 +1020,8 @@ impl CopyLifecycle for Approved {
         run: &DeploymentLogId,
         (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<HandoffsRestored, RpcError> {
-        self.client
-            .restore_and_fence_handoff(machine_id, run, (service, service_id))
-            .await
+        let lease = self.approvals.lease(machine_id)?;
+        restore_handoff_leased(&self.client, machine_id, run, (service, service_id), lease).await
     }
 
     async fn read_live_routes(

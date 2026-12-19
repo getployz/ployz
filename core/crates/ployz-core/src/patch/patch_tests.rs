@@ -284,3 +284,35 @@ fn a_set_named_twice_is_not_a_dropped_field() {
         Patch::from_json(EVERY_EDIT).unwrap()
     );
 }
+
+/// A field this release knows and writes only when set, spelled out empty, as another
+/// writer may, drops nothing.
+#[test]
+fn a_known_field_spelled_out_empty_is_read() {
+    let mut spelled: serde_json::Value = serde_json::from_str(GOLDEN).unwrap();
+    for (at, field, value) in [
+        (
+            "/new/0/update",
+            "snapshot_before_start",
+            serde_json::json!([]),
+        ),
+        ("/new/0/container", "shared_writes", serde_json::json!([])),
+        ("/new/0", "regions", serde_json::json!({})),
+        ("/new/0", "rows", serde_json::json!([])),
+        ("", "services", serde_json::json!({})),
+    ] {
+        spelled
+            .pointer_mut(at)
+            .and_then(serde_json::Value::as_object_mut)
+            .unwrap()
+            .insert(field.into(), value);
+    }
+    let mut services = Patch::from_json(GOLDEN).unwrap().services().clone();
+    services.clear();
+    let read = Patch::from_json(&spelled.to_string()).unwrap();
+    assert_eq!(
+        read.new_services(),
+        Patch::from_json(GOLDEN).unwrap().new_services()
+    );
+    assert_eq!(read.services(), &services);
+}
