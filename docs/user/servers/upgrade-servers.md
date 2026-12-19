@@ -176,8 +176,8 @@ docker image prune --force --filter label=ployz.build.free=true || true
 
 - **Releases are signed.** A server checks a release's signature before it installs it, and refuses
   one Ployz didn't sign or that claims a different version.
-- **Upgrade your CLI too.** A CLI older than the server can't deploy through it; see
-  [The CLI says it's older than the server](../troubleshooting/servers.md#the-cli-says-its-older-than-the-server).
+- **Keep your CLI on your servers' line.** Others can't talk to them; see
+  [Use the server's release line](../troubleshooting/servers.md#the-cli-says-to-use-a-cli-from-the-servers-release-line).
 - **An older web server can stay.** An upgrade doesn't always replace the web server Ployz runs on
   each server, and one an earlier release made can hang a request for about 15 minutes when a server
   running one of your replicas powers off. See

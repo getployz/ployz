@@ -65,7 +65,7 @@ finish and run it again.
 
 A removed or forgotten server stays out: each of your servers that has seen it go refuses it from
 then on. To add the same server again, run `ployz server add --reset` with a new token; see
-[A forgotten server is refused when you add it again](../troubleshooting/servers.md#a-forgotten-server-is-refused-when-you-add-it-again).
+[The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
 `--reset` asks first. It empties `/var/lib/ployz`, apart from its `prepare/` folder, so keep nothing
 of your own there. It can delete the server's mirrors, so don't use it while a mirror there may be
 the last copy of a volume. It keeps the server's volume data: its volumes come back with no writer,

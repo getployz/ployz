@@ -457,7 +457,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-member-removal
 - **Compat:** Server↔Server: the re-added Server must run 0.3.10+
-- **Docs:** troubleshooting/servers.md#a-forgotten-server-is-refused-when-you-add-it-again
+- **Docs:** troubleshooting/servers.md#the-server-is-already-initialised
 
 ### SRV-60 Forget every server after deleting them at the provider
 - **Surface:** dashboard

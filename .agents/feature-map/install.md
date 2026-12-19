@@ -18,7 +18,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server `--bare`
 - **Compat:** install line→CLI: lines Cloud printed before Fleet Tokens went
-- **Docs:** troubleshooting/servers.md#a-server-that-waited-with-a-fleet-token-never-joins
+- **Docs:** troubleshooting/servers.md#cloud-no-longer-takes-this-enrollment-token
 
 ### INS-07 Point an install or the CLI at your own Cloud
 - **Surface:** install
