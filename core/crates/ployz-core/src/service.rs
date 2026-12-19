@@ -538,7 +538,7 @@ mod tests {
                         == [
                             QualifiedService::parse("shop-prod/web").unwrap(),
                             staging_web.clone(),
-                            staging_web.clone(),
+                            staging_web,
                         ]
         ));
         assert!(ServiceSelector::parse("").is_err());
