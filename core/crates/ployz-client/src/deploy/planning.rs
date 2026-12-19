@@ -2046,6 +2046,7 @@ fn assemble_plan(
     ));
     for spec in &requested {
         placement::validate_host_ports(spec)?;
+        refuse_name_held_twice(spec, &services)?;
     }
     let mut volume_plan = VolumePlan::new(snapshot, intent, &target, &requested)?;
     let name_errors_with_service = requested.len() > 1;
@@ -2726,6 +2727,25 @@ impl ServiceBudget<'_> {
     }
 }
 
+/// Refuses `spec` when two Services with different IDs hold its name: deploying either
+/// splits the name's traffic or retires someone's Service.
+fn refuse_name_held_twice(
+    spec: &RequestedServiceSpec,
+    services: &[ServiceObservation],
+) -> Result<(), PlanError> {
+    let mut holders = services
+        .iter()
+        .filter(|service| service.identity.name == spec.name);
+    if let (Some(first), Some(second)) = (holders.next(), holders.next()) {
+        return Err(PlanError::NameHeldTwice {
+            service: spec.name.clone(),
+            first: first.service_id,
+            second: second.service_id,
+        });
+    }
+    Ok(())
+}
+
 /// One Service to place, with what the Cluster already runs of it.
 struct ServiceTarget<'a, 'snapshot> {
     spread: &'a Spread<'a>,
@@ -2753,17 +2773,7 @@ fn plan_one_service<'snapshot>(
     let (machines, away) = spread_machines(&spread, namespace, snapshot, options, order)?;
     spread.wait_for(&away);
     let identity = QualifiedService::new(namespace.clone(), requested.name.clone());
-    let mut holders = services
-        .iter()
-        .filter(|service| service.identity == identity);
-    let existing = holders.next();
-    if let (Some(first), Some(second)) = (existing, holders.next()) {
-        return Err(PlanError::NameHeldTwice {
-            service: requested.name.clone(),
-            first: first.service_id,
-            second: second.service_id,
-        });
-    }
+    let existing = services.iter().find(|service| service.identity == identity);
     let (service_id, current, hooks) = match existing {
         None => (ServiceId::random(), &[][..], &[][..]),
         Some(service) => {

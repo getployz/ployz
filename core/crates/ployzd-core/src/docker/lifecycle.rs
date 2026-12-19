@@ -820,8 +820,12 @@ impl Lifecycle {
             Err(error) => return Err(error),
         };
         let labels = inspected.labels().ok_or(Error::NotManaged)?;
+        // The name too, not the ID alone: a removal weighs this claim under the Service
+        // claim, which is keyed by name, so a renamed copy would sit under another one.
         let same_service = labels::service_pair(labels).is_some_and(|(id, identity)| {
-            id == creating.spec.service_id && identity.namespace == *creating.namespace
+            id == creating.spec.service_id
+                && identity.namespace == *creating.namespace
+                && identity.name == creating.spec.name
         });
         if !same_service || ServiceLabels::parse(labels)?.kind != creating.kind {
             return Err(Error::ReplacedOther(replaced));

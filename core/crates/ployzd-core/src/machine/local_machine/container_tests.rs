@@ -3174,7 +3174,7 @@ mod anonymous_volumes {
         ) -> EnsuredContainer {
             let mut resolved_spec = spec_with_sources(vec![]);
             resolved_spec.name = ServiceName::parse(service).unwrap();
-            let id = if service == "api" { 'a' } else { 'b' };
+            let id = if service.starts_with("api") { 'a' } else { 'b' };
             resolved_spec.service_id = ServiceId::parse(id.to_string().repeat(32)).unwrap();
             let new = NewContainer {
                 slot: ployz_core::SlotKey {
@@ -3368,6 +3368,7 @@ mod anonymous_volumes {
         let elsewhere = there.run(("api", Copy), "elsewhere", None).await;
         for (replacement, key, replaces) in [
             (("web", Copy), "web", old),
+            (("api-renamed", Copy), "renamed", old),
             (("api", Hook), "hook", old),
             (("api", Copy), "after-removal", removed),
             (("api", Copy), "moved", elsewhere),

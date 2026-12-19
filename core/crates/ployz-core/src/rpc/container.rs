@@ -232,8 +232,8 @@ pub struct NewContainer {
     #[ts(optional)]
     pub image_id: Option<crate::ImageDigest>,
     /// The copy on this Machine the new Container takes the place of. The Machine refuses
-    /// the create (`stale_replaces`) when that copy is gone or is not of the same Service ID
-    /// and kind. It records the claim at create only for a copy it routes, In or Held, and
+    /// the create (`stale_replaces`) when that copy is gone or is not of the same Service ID,
+    /// name and kind. It records the claim at create only for a copy it routes, In or Held, and
     /// that no other Container claimed, and reports it on that copy
     /// ([`crate::ContainerObservationParts::replaced_by`]). A `Gone` of that copy that names
     /// the new Container ([`AnonymousVolumes::of`]) may take its anonymous Volumes while the
