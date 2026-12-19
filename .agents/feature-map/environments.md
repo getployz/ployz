@@ -239,7 +239,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`, then upgrade Cloud in place)
 - **Compat:** Cloud upgrade: the Config Store migration runs once on the existing store
-- **Docs:** troubleshooting/deployments.md#my-branch-is-now-an-environment-of-its-own
+- **Docs:** environments/environments.md#create-staging
 
 ### ENV-39 Restore a deleted project or environment from Trash
 - **Surface:** dashboard

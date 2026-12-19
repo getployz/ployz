@@ -64,7 +64,7 @@ CEILINGS = {
     "services/volumes.md": 29653,
     "troubleshooting/app-not-reachable.md": 18154,
     "troubleshooting/builds.md": 12724,
-    "troubleshooting/deployments.md": 52788,
+    "troubleshooting/deployments.md": 24961,
     "troubleshooting/servers.md": 37174,
     "troubleshooting/trace.md": 5328,
     "troubleshooting/volumes.md": 15686,
