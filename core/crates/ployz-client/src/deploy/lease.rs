@@ -140,6 +140,17 @@ pub struct FirstCopyRefused {
 }
 
 impl Leases {
+    /// No lease, for a run that touches no Machine.
+    #[must_use]
+    pub fn none(environment: Namespace) -> Self {
+        Self {
+            environment,
+            held: BTreeMap::new(),
+            unreached: BTreeSet::new(),
+            lost: BTreeSet::new(),
+        }
+    }
+
     /// Take the lease on each of `machines`, in `MachineId` order, waiting while another run
     /// holds one and skipping one that doesn't answer.
     ///

@@ -1,0 +1,326 @@
+//! Land a [`Patch`] on the specs the Servers run, the one way every client does: the CLI
+//! natively, the dashboard through WASM.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use super::{Field, Patch, ServiceChange};
+use crate::authority::deploy::{content_addressed, pins_tag};
+use crate::{
+    DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
+    ServiceAttempt, ServiceId, ServiceName, ServiceRemovals, SpecChange, compare_specs,
+};
+
+/// What the Servers that answered run in one Namespace: each Service's distinct specs.
+#[derive(Clone, Debug, Default)]
+pub struct Base {
+    services: BTreeMap<ServiceId, Installed>,
+    /// Whether every Server answered. Otherwise a Service seen nowhere may run on one that
+    /// didn't.
+    complete: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Installed {
+    name: ServiceName,
+    specs: Vec<ResolvedServiceSpec>,
+}
+
+impl Installed {
+    /// Whether every copy seen runs `spec`, as the planner judges it.
+    fn runs(&self, spec: &RequestedServiceSpec) -> bool {
+        (self.specs.iter()).all(|running| compare_specs(running, spec) == SpecChange::UpToDate)
+    }
+}
+
+impl Base {
+    /// The Namespace's Services from the specs of its copies, grouped by Service ID. A
+    /// group takes the name of its first spec.
+    #[must_use]
+    pub fn of<'a>(
+        specs: impl IntoIterator<Item = &'a ResolvedServiceSpec>,
+        complete: bool,
+    ) -> Self {
+        let mut services = BTreeMap::<ServiceId, Installed>::new();
+        for spec in specs {
+            let installed = services
+                .entry(spec.service_id)
+                .or_insert_with(|| Installed {
+                    name: spec.name.clone(),
+                    specs: Vec::new(),
+                });
+            if !installed.specs.contains(spec) {
+                installed.specs.push(spec.clone());
+            }
+        }
+        Self { services, complete }
+    }
+
+    fn named(&self, name: &ServiceName) -> Vec<(ServiceId, &Installed)> {
+        (self.services.iter())
+            .filter(|(_, installed)| installed.name == *name)
+            .map(|(id, installed)| (*id, installed))
+            .collect()
+    }
+}
+
+/// What a Patch makes of the Servers' specs: the spec each changed Service deploys, the
+/// Services it removes, and what it can't land.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, TS)]
+#[ts(rename = "PatchOverlay")]
+pub struct Overlay {
+    pub targets: Vec<Target>,
+    pub removals: Vec<ServiceName>,
+    pub conflicts: Vec<Conflict>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[ts(rename = "PatchTarget")]
+pub struct Target {
+    /// `None` for a new Service, which gets its ID when a Deploy starts it.
+    pub service_id: Option<ServiceId>,
+    pub spec: RequestedServiceSpec,
+    /// Every copy seen already runs `spec`, as after an earlier Deploy of this Patch.
+    pub settled: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[ts(rename = "PatchConflict")]
+pub struct Conflict {
+    pub service: ServiceName,
+    pub service_id: Option<ServiceId>,
+    pub kind: ConflictKind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(tag = "conflict", rename_all = "snake_case")]
+#[ts(rename = "PatchConflictKind")]
+pub enum ConflictKind {
+    /// A Server runs a value of `field` that is neither the edit's base nor its result:
+    /// someone deployed another change since it was staged.
+    Moved { field: Field },
+    /// The Service's copies run `versions` specs that stay different with the Patch
+    /// landed on each, so no one spec is the Service's to edit.
+    Mixed { versions: usize },
+    /// No Server runs the Service any longer.
+    Gone,
+    /// No Server that answered runs the Service, or the new Service's name, and some
+    /// didn't answer.
+    Unread,
+    /// A new Service's name is taken by a running Service with another spec.
+    Taken,
+}
+
+/// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
+/// same Overlay, and an Overlay's own result as the base gives every target settled.
+#[must_use]
+pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
+    let mut overlay = Overlay::default();
+    for (id, change) in patch.services() {
+        let Some(installed) = base.services.get(id) else {
+            let kind = match (change, base.complete) {
+                (ServiceChange::Remove { .. }, true) => continue,
+                (ServiceChange::Edit { .. }, true) => ConflictKind::Gone,
+                (_, false) => ConflictKind::Unread,
+            };
+            overlay.conflicts.push(Conflict {
+                service: change.name().clone(),
+                service_id: Some(*id),
+                kind,
+            });
+            continue;
+        };
+        let edits = match change {
+            ServiceChange::Remove { .. } => {
+                overlay.removals.push(installed.name.clone());
+                continue;
+            }
+            ServiceChange::Edit { edits, .. } => edits,
+        };
+        let mut moved = BTreeSet::new();
+        let landed = (installed.specs.iter())
+            .map(|spec| {
+                let mut spec = spec.to_requested();
+                for edit in edits {
+                    if edit.land(&mut spec).is_err() {
+                        moved.insert(edit.field());
+                    }
+                }
+                spec
+            })
+            .collect();
+        if !moved.is_empty() {
+            overlay
+                .conflicts
+                .extend(moved.into_iter().map(|field| Conflict {
+                    service: installed.name.clone(),
+                    service_id: Some(*id),
+                    kind: ConflictKind::Moved { field },
+                }));
+            continue;
+        }
+        overlay.settle(Some(*id), installed, landed);
+    }
+    for draft in patch.new_services() {
+        // A Deploy can't retire a name and start it again in one plan.
+        if overlay.removals.contains(&draft.name) {
+            overlay.conflicts.push(Conflict {
+                service: draft.name.clone(),
+                service_id: None,
+                kind: ConflictKind::Taken,
+            });
+            continue;
+        }
+        match base.named(&draft.name).as_slice() {
+            [] if !base.complete => overlay.conflicts.push(Conflict {
+                service: draft.name.clone(),
+                service_id: None,
+                kind: ConflictKind::Unread,
+            }),
+            [] => overlay.targets.push(Target {
+                service_id: None,
+                spec: draft.clone(),
+                settled: false,
+            }),
+            // An earlier Deploy of this Patch started it, its tag pinned.
+            [(id, installed)] if installed.specs.iter().all(|spec| same_draft(draft, spec)) => {
+                let landed = installed.specs.iter().map(|_| draft.clone()).collect();
+                let pins: Vec<&String> = (installed.specs.iter())
+                    .map(|spec| &spec.container.image)
+                    .collect();
+                overlay.settle(Some(*id), installed, with_pins(landed, &pins));
+            }
+            held => overlay.conflicts.push(Conflict {
+                service: draft.name.clone(),
+                service_id: held.first().map(|(id, _)| *id),
+                kind: ConflictKind::Taken,
+            }),
+        }
+    }
+    overlay
+        .targets
+        .sort_by(|left, right| left.spec.name.cmp(&right.spec.name));
+    overlay.removals.sort();
+    overlay
+}
+
+impl Overlay {
+    /// One target for a Service whose specs, each with the Patch landed, are `landed`, or
+    /// a [`ConflictKind::Mixed`] when they still differ.
+    fn settle(
+        &mut self,
+        id: Option<ServiceId>,
+        installed: &Installed,
+        landed: Vec<RequestedServiceSpec>,
+    ) {
+        let mut distinct: Vec<RequestedServiceSpec> = Vec::new();
+        for spec in unify_pins(landed) {
+            if !distinct.contains(&spec) {
+                distinct.push(spec);
+            }
+        }
+        let landed = distinct;
+        match landed.as_slice() {
+            [spec] => self.targets.push(Target {
+                service_id: id,
+                settled: installed.runs(spec),
+                spec: spec.clone(),
+            }),
+            versions => self.conflicts.push(Conflict {
+                service: installed.name.clone(),
+                service_id: id,
+                kind: ConflictKind::Mixed {
+                    versions: versions.len(),
+                },
+            }),
+        }
+    }
+
+    #[must_use]
+    pub fn is_noop(&self) -> bool {
+        self.targets.is_empty() && self.removals.is_empty()
+    }
+
+    /// The Deploy of this Overlay: its targets and removals alone, never a prune of what it
+    /// doesn't name. `None` when it changes nothing, since an empty target with nothing
+    /// selected would retire the whole Namespace.
+    ///
+    /// # Errors
+    /// The conflicts, when there are any: no part of a Patch deploys while one stands.
+    pub fn intent(
+        &self,
+        namespace: crate::Namespace,
+        mut options: PlanOptions,
+    ) -> Result<Option<DeployIntent>, &[Conflict]> {
+        if !self.conflicts.is_empty() {
+            return Err(&self.conflicts);
+        }
+        if self.is_noop() {
+            return Ok(None);
+        }
+        let target: Vec<_> = self
+            .targets
+            .iter()
+            .map(|target| target.spec.clone())
+            .collect();
+        options.selected = (target.iter().map(|spec| &spec.name))
+            .chain(&self.removals)
+            .map(|name| ServiceAttempt { name: name.clone() })
+            .collect();
+        options.removals = ServiceRemovals::from_names(self.removals.iter().cloned());
+        options.prune = PruneScope::Removals;
+        Ok(Some(DeployIntent::new(namespace, target, options)))
+    }
+}
+
+/// Whether `running` is `draft` as a Deploy started it: the same spec, its image the
+/// draft's tag pinned to a digest.
+fn same_draft(draft: &RequestedServiceSpec, running: &ResolvedServiceSpec) -> bool {
+    let mut pinned = draft.clone();
+    if pins_tag(&draft.container.image, &running.container.image) {
+        pinned.container.image.clone_from(&running.container.image);
+    }
+    compare_specs(running, &pinned) == SpecChange::UpToDate
+}
+
+/// `landed` with each tag image set to the pin a running spec holds of that tag, when the
+/// running specs hold exactly one.
+fn with_pins(
+    mut landed: Vec<RequestedServiceSpec>,
+    images: &[&String],
+) -> Vec<RequestedServiceSpec> {
+    let pins: BTreeSet<&String> = images.iter().copied().collect();
+    for spec in &mut landed {
+        if let Some(pin) = only_pin(&spec.container.image, pins.iter().copied()) {
+            spec.container.image = pin;
+        }
+    }
+    landed
+}
+
+/// `landed` with a tag image set to its one pinned form among `landed`, so copies that a
+/// killed Deploy left on the tag's pin and copies it never reached finish on the same image.
+fn unify_pins(landed: Vec<RequestedServiceSpec>) -> Vec<RequestedServiceSpec> {
+    let images: Vec<String> = landed
+        .iter()
+        .map(|spec| spec.container.image.clone())
+        .collect();
+    with_pins(landed, &images.iter().collect::<Vec<_>>())
+}
+
+fn only_pin<'a>(image: &str, images: impl Iterator<Item = &'a String>) -> Option<String> {
+    if content_addressed(image) {
+        return None;
+    }
+    let mut pins = images.filter(|candidate| pins_tag(image, candidate));
+    match (pins.next(), pins.next()) {
+        (Some(pin), None) => Some(pin.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "overlay_tests.rs"]
+mod tests;

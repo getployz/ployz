@@ -167,6 +167,8 @@ fn typescript_declarations() -> String {
     declarations.add::<PlanOptions>();
     declarations.add::<Namespace>();
     declarations.add::<ployz_core::Place>();
+    declarations.add::<ployz_core::patch::PatchWire>();
+    declarations.add::<ployz_core::patch::Overlay>();
     declarations.add::<RegisterRequest>();
     declarations.add::<Registered>();
     declarations.add::<ployz_core::EnrollStage>();

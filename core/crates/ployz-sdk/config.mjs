@@ -1,4 +1,4 @@
-import { config_request } from '#wasm';
+import { config_request, overlay_patch, patch_fragment, patch_from_fragment, stage_patch } from '#wasm';
 
 const request = input => JSON.parse(config_request(JSON.stringify(input)));
 export const parseServiceSetting = (field, value) => request({ operation: 'parse_setting', value: { field, value } });
@@ -12,3 +12,7 @@ export const templateTokens = text => request({ operation: 'template_tokens', te
 export const namespaceForPlace = (project, environment) => request({ operation: 'namespace_for_place', project, environment });
 export const placeOf = namespace => request({ operation: 'place_of', namespace });
 export const environmentId = namespace => request({ operation: 'environment_id', namespace });
+export const overlayPatch = (patch, installed, complete) => JSON.parse(overlay_patch(JSON.stringify({ patch, installed, complete })));
+export const stagePatch = (patch, action) => JSON.parse(stage_patch(JSON.stringify({ patch, action })));
+export const patchFragment = patch => patch_fragment(JSON.stringify(patch));
+export const patchFromFragment = fragment => JSON.parse(patch_from_fragment(fragment));

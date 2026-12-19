@@ -1,0 +1,575 @@
+//! A Patch: the changes a person staged for one Environment and hasn't deployed. The CLI
+//! keeps one in a local file, Cloud's inbox keeps one per Environment, and a link carries
+//! one in its fragment, all in these bytes. A Patch holds no authority: deploying it means
+//! a person signs the specs [`overlay`] makes of it.
+//!
+//! Each edit names the value it changes from, as the person saw it on the Servers, so a
+//! Patch staged against one version of a Service lands only on that version or on what the
+//! edit already made of it. A Server's newer value is a [`Conflict`], never overwritten.
+
+mod overlay;
+
+pub use overlay::*;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    ContainerResources, EnvValue, HealthcheckSpec, Namespace, Placement, PortPublication,
+    PreDeployHook, Region, ReplicaRowSpec, RequestedServiceSpec, RestartPolicy, SealedIdentity,
+    ServiceId, ServiceMode, ServiceName, UpdateConfig,
+};
+
+/// Authored config, so strict: a field or edit this release doesn't know is refused
+/// rather than dropped, and nothing deploys short of what was staged.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(try_from = "PatchWire", into = "PatchWire")]
+#[ts(as = "PatchWire")]
+pub struct Patch {
+    namespace: Namespace,
+    services: BTreeMap<ServiceId, ServiceChange>,
+    new: Vec<RequestedServiceSpec>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(rename = "Patch")]
+pub struct PatchWire {
+    pub namespace: Namespace,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceId, ServiceChange>>")]
+    pub services: BTreeMap<ServiceId, ServiceChange>,
+    /// Services the Environment doesn't run yet, by name: each is a draft until a Deploy
+    /// starts it, and has no Service ID until then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RequestedServiceSpec>>")]
+    pub new: Vec<RequestedServiceSpec>,
+}
+
+/// What a Patch does to one Service the Servers run.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[ts(rename = "PatchServiceChange")]
+pub enum ServiceChange {
+    /// `name` is the Service's name when it was staged, for display.
+    Edit {
+        name: ServiceName,
+        edits: Vec<Edit>,
+    },
+    Remove {
+        name: ServiceName,
+    },
+}
+
+impl ServiceChange {
+    #[must_use]
+    pub fn name(&self) -> &ServiceName {
+        match self {
+            Self::Edit { name, .. } | Self::Remove { name } => name,
+        }
+    }
+}
+
+/// A value an edit moves a field from, as it was staged, and to.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(rename = "PatchChange")]
+pub struct Change<T> {
+    pub from: T,
+    pub to: T,
+}
+
+/// One field of a Service's spec, changed. Each lands only where the field still holds
+/// `from` or already holds `to`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[ts(rename = "PatchEdit")]
+pub enum Edit {
+    /// A tag `to` matches the same tag pinned to a digest, as a Deploy pins it.
+    Image(Change<String>),
+    Command(Change<Vec<String>>),
+    Entrypoint(Change<Vec<String>>),
+    /// `None` is a variable the Service doesn't set. A Sealed value is the ciphertext as
+    /// sealed, carried unopened.
+    Var {
+        key: String,
+        from: Option<EnvValue>,
+        to: Option<EnvValue>,
+    },
+    /// Who the Service's Sealed values open for, set beside the first one sealed.
+    SealedIdentity(Change<Option<SealedIdentity>>),
+    Healthcheck(Change<Option<HealthcheckSpec>>),
+    Resources(Change<ContainerResources>),
+    Restart(Change<RestartPolicy>),
+    StopTimeout(Change<Option<i64>>),
+    StopSignal(Change<Option<String>>),
+    Replicas(Change<Replicas>),
+    Placement(Change<Placement>),
+    Ports(Change<Vec<PortPublication>>),
+    PreDeploy(Change<Option<PreDeployHook>>),
+    Update(Change<UpdateConfig>),
+}
+
+/// How many copies a Service runs and where, which only change together: `mode` holds the
+/// sum of `regions`, and `regions` the sums of `rows`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(rename = "PatchReplicas")]
+pub struct Replicas {
+    pub mode: ServiceMode,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<Region, NonZeroU32>>")]
+    pub regions: BTreeMap<Region, NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ReplicaRowSpec>>")]
+    pub rows: Vec<ReplicaRowSpec>,
+}
+
+impl Replicas {
+    #[must_use]
+    pub fn of(spec: &RequestedServiceSpec) -> Self {
+        Self {
+            mode: spec.mode.clone(),
+            regions: spec.regions.clone(),
+            rows: spec.rows.clone(),
+        }
+    }
+
+    fn put(self, spec: &mut RequestedServiceSpec) {
+        spec.mode = self.mode;
+        spec.regions = self.regions;
+        spec.rows = self.rows;
+    }
+}
+
+/// Which field an [`Edit`] changes. A Service has at most one edit per field.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "PatchField")]
+pub enum Field {
+    Image,
+    Command,
+    Entrypoint,
+    Var { key: String },
+    SealedIdentity,
+    Healthcheck,
+    Resources,
+    Restart,
+    StopTimeout,
+    StopSignal,
+    Replicas,
+    Placement,
+    Ports,
+    PreDeploy,
+    Update,
+}
+
+impl std::fmt::Display for Field {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Var { key } => return write!(formatter, "variable {key}"),
+            Self::Image => "image",
+            Self::Command => "start command",
+            Self::Entrypoint => "entrypoint",
+            Self::SealedIdentity => "sealed identity",
+            Self::Healthcheck => "healthcheck",
+            Self::Resources => "resources",
+            Self::Restart => "restart policy",
+            Self::StopTimeout => "stop timeout",
+            Self::StopSignal => "stop signal",
+            Self::Replicas => "replicas",
+            Self::Placement => "placement",
+            Self::Ports => "ports",
+            Self::PreDeploy => "pre-deploy command",
+            Self::Update => "update order",
+        };
+        formatter.write_str(name)
+    }
+}
+
+/// The spec a field edit moved off its base: the Server holds neither `from` nor `to`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Moved;
+
+impl<T: Clone + PartialEq> Change<T> {
+    fn land(&self, slot: &mut T) -> Result<(), Moved> {
+        self.land_by(slot, |left, right| left == right)
+    }
+
+    fn land_by(&self, slot: &mut T, same: impl Fn(&T, &T) -> bool) -> Result<(), Moved> {
+        if same(slot, &self.to) {
+            Ok(())
+        } else if same(slot, &self.from) {
+            slot.clone_from(&self.to);
+            Ok(())
+        } else {
+            Err(Moved)
+        }
+    }
+
+    fn is_noop(&self) -> bool {
+        self.from == self.to
+    }
+}
+
+impl Edit {
+    #[must_use]
+    pub fn field(&self) -> Field {
+        match self {
+            Self::Image(_) => Field::Image,
+            Self::Command(_) => Field::Command,
+            Self::Entrypoint(_) => Field::Entrypoint,
+            Self::Var { key, .. } => Field::Var { key: key.clone() },
+            Self::SealedIdentity(_) => Field::SealedIdentity,
+            Self::Healthcheck(_) => Field::Healthcheck,
+            Self::Resources(_) => Field::Resources,
+            Self::Restart(_) => Field::Restart,
+            Self::StopTimeout(_) => Field::StopTimeout,
+            Self::StopSignal(_) => Field::StopSignal,
+            Self::Replicas(_) => Field::Replicas,
+            Self::Placement(_) => Field::Placement,
+            Self::Ports(_) => Field::Ports,
+            Self::PreDeploy(_) => Field::PreDeploy,
+            Self::Update(_) => Field::Update,
+        }
+    }
+
+    /// Land this edit on `spec`: set the field to `to` where it holds `from`, and leave it
+    /// where it already holds `to`.
+    pub(crate) fn land(&self, spec: &mut RequestedServiceSpec) -> Result<(), Moved> {
+        let container = &mut spec.container;
+        match self {
+            Self::Image(change) => change.land_by(&mut container.image, |live, image| {
+                live == image || crate::authority::deploy::pins_tag(image, live)
+            }),
+            Self::Command(change) => change.land(&mut container.command),
+            Self::Entrypoint(change) => change.land(&mut container.entrypoint),
+            Self::Var { key, from, to } => {
+                let mut slot = container.environment.get(key).cloned();
+                Change {
+                    from: from.clone(),
+                    to: to.clone(),
+                }
+                .land(&mut slot)?;
+                match slot {
+                    Some(value) => container.environment.insert(key.clone(), value),
+                    None => container.environment.remove(key),
+                };
+                Ok(())
+            }
+            Self::SealedIdentity(change) => change.land(&mut container.sealed_identity),
+            Self::Healthcheck(change) => change.land(&mut container.healthcheck),
+            Self::Resources(change) => change.land(&mut container.resources),
+            Self::Restart(change) => change.land(&mut container.restart),
+            Self::StopTimeout(change) => change.land(&mut container.stop_timeout_secs),
+            Self::StopSignal(change) => change.land(&mut container.stop_signal),
+            Self::Replicas(change) => {
+                let mut replicas = Replicas::of(spec);
+                change.land(&mut replicas)?;
+                replicas.put(spec);
+                Ok(())
+            }
+            Self::Placement(change) => change.land(&mut spec.placement),
+            Self::Ports(change) => change.land(&mut spec.ports),
+            Self::PreDeploy(change) => change.land(&mut spec.pre_deploy),
+            Self::Update(change) => change.land(&mut spec.update),
+        }
+    }
+
+    fn is_noop(&self) -> bool {
+        match self {
+            Self::Image(change) => change.is_noop(),
+            Self::Command(change) | Self::Entrypoint(change) => change.is_noop(),
+            Self::Var { from, to, .. } => from == to,
+            Self::SealedIdentity(change) => change.is_noop(),
+            Self::Healthcheck(change) => change.is_noop(),
+            Self::Resources(change) => change.is_noop(),
+            Self::Restart(change) => change.is_noop(),
+            Self::StopTimeout(change) => change.is_noop(),
+            Self::StopSignal(change) => change.is_noop(),
+            Self::Replicas(change) => change.is_noop(),
+            Self::Placement(change) => change.is_noop(),
+            Self::Ports(change) => change.is_noop(),
+            Self::PreDeploy(change) => change.is_noop(),
+            Self::Update(change) => change.is_noop(),
+        }
+    }
+
+    /// This edit followed by `later` on the same field: from this one's base to the later
+    /// one's value.
+    fn then(self, later: Self) -> Self {
+        match (self, later) {
+            (Self::Image(first), Self::Image(then)) => Self::Image(first.then(then)),
+            (Self::Command(first), Self::Command(then)) => Self::Command(first.then(then)),
+            (Self::Entrypoint(first), Self::Entrypoint(then)) => Self::Entrypoint(first.then(then)),
+            (Self::Var { key, from, .. }, Self::Var { to, .. }) => Self::Var { key, from, to },
+            (Self::SealedIdentity(first), Self::SealedIdentity(then)) => {
+                Self::SealedIdentity(first.then(then))
+            }
+            (Self::Healthcheck(first), Self::Healthcheck(then)) => {
+                Self::Healthcheck(first.then(then))
+            }
+            (Self::Resources(first), Self::Resources(then)) => Self::Resources(first.then(then)),
+            (Self::Restart(first), Self::Restart(then)) => Self::Restart(first.then(then)),
+            (Self::StopTimeout(first), Self::StopTimeout(then)) => {
+                Self::StopTimeout(first.then(then))
+            }
+            (Self::StopSignal(first), Self::StopSignal(then)) => Self::StopSignal(first.then(then)),
+            (Self::Replicas(first), Self::Replicas(then)) => Self::Replicas(first.then(then)),
+            (Self::Placement(first), Self::Placement(then)) => Self::Placement(first.then(then)),
+            (Self::Ports(first), Self::Ports(then)) => Self::Ports(first.then(then)),
+            (Self::PreDeploy(first), Self::PreDeploy(then)) => Self::PreDeploy(first.then(then)),
+            (Self::Update(first), Self::Update(then)) => Self::Update(first.then(then)),
+            (_, later) => later,
+        }
+    }
+}
+
+impl<T> Change<T> {
+    fn then(self, later: Self) -> Self {
+        Self {
+            from: self.from,
+            to: later.to,
+        }
+    }
+}
+
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum PatchError {
+    #[error("A Patch changes the {field} of Service {service} twice.")]
+    FieldTwice { service: ServiceName, field: Field },
+    #[error("A Patch adds Service {0} twice.")]
+    NewTwice(ServiceName),
+    #[error("A Patch edits Service {0} without changing anything.")]
+    EmptyEdit(ServiceName),
+    #[error("This Patch link is damaged.")]
+    Fragment,
+    #[error("This Patch isn't a Patch.")]
+    Json(#[source] std::sync::Arc<serde_json::Error>),
+    /// A newer release staged a setting at `at` that this release reads past: deploying
+    /// the Patch here would leave it out.
+    #[error("This Patch sets {at}, which this version of Ployz doesn't know.")]
+    Unknown { at: String },
+}
+
+/// Refuse `raw`, the JSON `typed` was parsed from, when parsing left any of it out. The
+/// spec types read past fields they don't know, as Servers must; a Patch is authored, and
+/// one setting dropped on its way to a signature deploys less than was staged. A Patch has
+/// no version: this is how an older release refuses a newer one's.
+///
+/// # Errors
+/// [`PatchError::Unknown`] naming the first field left out.
+pub fn refuse_dropped<T: Serialize>(raw: &serde_json::Value, typed: &T) -> Result<(), PatchError> {
+    let kept = serde_json::to_string(typed)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(serde_json::Value::Null);
+    match dropped(raw, &kept) {
+        Some(at) => Err(PatchError::Unknown { at }),
+        None => Ok(()),
+    }
+}
+
+/// The path of the first value in `raw` that `kept` lacks. An empty value left out, as a
+/// field serialized only when set is, carries nothing.
+fn dropped(raw: &serde_json::Value, kept: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match (raw, kept) {
+        (Value::Object(raw), Value::Object(kept)) => {
+            raw.iter().find_map(|(key, value)| match kept.get(key) {
+                Some(kept) => dropped(value, kept).map(|at| format!("{key}.{at}")),
+                None if is_empty(value) => None,
+                None => Some(key.clone()),
+            })
+        }
+        (Value::Array(raw), Value::Array(kept)) if raw.len() == kept.len() => raw
+            .iter()
+            .zip(kept)
+            .enumerate()
+            .find_map(|(index, (raw, kept))| dropped(raw, kept).map(|at| format!("{index}.{at}"))),
+        (Value::Array(_), Value::Array(_)) => Some("[]".to_owned()),
+        _ => None,
+    }
+    .map(|at| at.trim_end_matches('.').to_owned())
+}
+
+fn is_empty(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(items) => items.is_empty(),
+        Value::Object(fields) => fields.is_empty(),
+        Value::Bool(true) | Value::Number(_) | Value::String(_) => false,
+    }
+}
+
+impl TryFrom<PatchWire> for Patch {
+    type Error = PatchError;
+
+    fn try_from(wire: PatchWire) -> Result<Self, Self::Error> {
+        for change in wire.services.values() {
+            let ServiceChange::Edit { name, edits } = change else {
+                continue;
+            };
+            if edits.is_empty() {
+                return Err(PatchError::EmptyEdit(name.clone()));
+            }
+            let mut fields = BTreeSet::new();
+            for edit in edits {
+                let field = edit.field();
+                if !fields.insert(field.clone()) {
+                    return Err(PatchError::FieldTwice {
+                        service: name.clone(),
+                        field,
+                    });
+                }
+            }
+        }
+        let mut names = BTreeSet::new();
+        for spec in &wire.new {
+            if !names.insert(&spec.name) {
+                return Err(PatchError::NewTwice(spec.name.clone()));
+            }
+        }
+        Ok(Self {
+            namespace: wire.namespace,
+            services: wire.services,
+            new: wire.new,
+        })
+    }
+}
+
+impl From<Patch> for PatchWire {
+    fn from(patch: Patch) -> Self {
+        Self {
+            namespace: patch.namespace,
+            services: patch.services,
+            new: patch.new,
+        }
+    }
+}
+
+impl Patch {
+    /// A Patch that changes nothing yet: an Environment with nothing running is one.
+    #[must_use]
+    pub fn empty(namespace: Namespace) -> Self {
+        Self {
+            namespace,
+            services: BTreeMap::new(),
+            new: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    #[must_use]
+    pub fn services(&self) -> &BTreeMap<ServiceId, ServiceChange> {
+        &self.services
+    }
+
+    #[must_use]
+    pub fn new_services(&self) -> &[RequestedServiceSpec] {
+        &self.new
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.services.is_empty() && self.new.is_empty()
+    }
+
+    /// Stage `edit` on Service `service`, called `name`. A second edit of a field keeps the
+    /// first one's `from`, and an edit back to it unstages the field. Staging on a Service
+    /// staged for removal does nothing: the removal wins until it is unstaged.
+    pub fn stage(&mut self, service: ServiceId, name: ServiceName, edit: Edit) {
+        let change = self.services.entry(service).or_insert(ServiceChange::Edit {
+            name,
+            edits: Vec::new(),
+        });
+        let ServiceChange::Edit { edits, .. } = change else {
+            return;
+        };
+        let field = edit.field();
+        let edit = match edits.iter().position(|staged| staged.field() == field) {
+            Some(index) => edits.remove(index).then(edit),
+            None => edit,
+        };
+        if !edit.is_noop() {
+            edits.push(edit);
+            edits.sort_by_key(Edit::field);
+        }
+        if edits.is_empty() {
+            self.services.remove(&service);
+        }
+    }
+
+    /// Stage removing Service `service`, called `name`, in place of any edit staged on it.
+    pub fn remove(&mut self, service: ServiceId, name: ServiceName) {
+        self.services
+            .insert(service, ServiceChange::Remove { name });
+    }
+
+    pub fn unstage(&mut self, service: &ServiceId) {
+        self.services.remove(service);
+    }
+
+    /// Stage a new Service, or replace the draft of the same name.
+    pub fn put_new(&mut self, spec: RequestedServiceSpec) {
+        match self.new.iter_mut().find(|draft| draft.name == spec.name) {
+            Some(draft) => *draft = spec,
+            None => {
+                self.new.push(spec);
+                self.new.sort_by(|left, right| left.name.cmp(&right.name));
+            }
+        }
+    }
+
+    pub fn drop_new(&mut self, name: &ServiceName) {
+        self.new.retain(|draft| draft.name != *name);
+    }
+
+    /// The Patch as the compact JSON a file and Cloud's inbox keep.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).expect("a Patch is JSON")
+    }
+
+    /// # Errors
+    /// [`PatchError::Json`] when `text` isn't a Patch, and the other variants when it is one
+    /// no client could stage.
+    pub fn from_json(text: &str) -> Result<Self, PatchError> {
+        let json = |error| PatchError::Json(std::sync::Arc::new(error));
+        let patch: Self = serde_json::from_str::<PatchWire>(text)
+            .map_err(json)?
+            .try_into()?;
+        refuse_dropped(&serde_json::from_str(text).map_err(json)?, &patch)?;
+        Ok(patch)
+    }
+
+    /// The Patch as a link's fragment: its JSON, base64url without padding.
+    #[must_use]
+    pub fn to_fragment(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.to_json())
+    }
+
+    /// # Errors
+    /// [`PatchError::Fragment`] when `fragment` isn't base64url text, and
+    /// [`Self::from_json`]'s errors for what it decodes to.
+    pub fn from_fragment(fragment: &str) -> Result<Self, PatchError> {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(fragment.trim_start_matches('#'))
+            .map_err(|_| PatchError::Fragment)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| PatchError::Fragment)?;
+        Self::from_json(text)
+    }
+}
+
+#[cfg(test)]
+#[path = "patch_tests.rs"]
+mod tests;

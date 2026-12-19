@@ -1,0 +1,937 @@
+[
+  {
+    "call": "overlay_patch",
+    "expected": {
+      "conflicts": [],
+      "removals": [
+        "cron"
+      ],
+      "targets": [
+        {
+          "service_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "settled": false,
+          "spec": {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [],
+              "environment": {
+                "LOG_LEVEL": "debug",
+                "SECRET": {
+                  "key": "TOKEN",
+                  "scope": "shared",
+                  "sealed": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ"
+                },
+                "TOKEN": {
+                  "key": "TOKEN",
+                  "scope": "shared",
+                  "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                }
+              },
+              "extra_hosts": [],
+              "healthcheck": null,
+              "hostname": null,
+              "image": "nginx:1.29-alpine@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+              "init": null,
+              "labels": {},
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_timeout_secs": null,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 3
+            },
+            "mounts": [],
+            "name": "web",
+            "placement": {
+              "constraints": []
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "update": {
+              "monitor_millis": null,
+              "order": "start_first"
+            },
+            "volumes": []
+          }
+        },
+        {
+          "service_id": null,
+          "settled": false,
+          "spec": {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [],
+              "environment": {},
+              "extra_hosts": [],
+              "healthcheck": null,
+              "hostname": null,
+              "image": "busybox:1.37",
+              "init": null,
+              "labels": {},
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_timeout_secs": null,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 2
+            },
+            "mounts": [],
+            "name": "worker",
+            "placement": {
+              "constraints": []
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "update": {
+              "monitor_millis": null,
+              "order": null
+            },
+            "volumes": []
+          }
+        }
+      ]
+    },
+    "input": {
+      "complete": true,
+      "installed": [
+        {
+          "configs": [],
+          "container": {
+            "cap_add": [],
+            "cap_drop": [],
+            "command": [],
+            "config_mounts": [],
+            "entrypoint": [],
+            "environment": {
+              "SECRET": {
+                "key": "TOKEN",
+                "scope": "shared",
+                "sealed": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ"
+              }
+            },
+            "extra_hosts": [],
+            "healthcheck": null,
+            "hostname": null,
+            "image": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "init": null,
+            "labels": {},
+            "open_stdin": false,
+            "pid_mode": null,
+            "privileged": false,
+            "pull_policy": "missing",
+            "resources": {
+              "cpu_nanos": null,
+              "device_reservations": [],
+              "devices": [],
+              "memory_bytes": null,
+              "memory_reservation_bytes": null,
+              "shared_memory_bytes": null,
+              "ulimits": {}
+            },
+            "restart": {
+              "name": "unless-stopped"
+            },
+            "stop_timeout_secs": null,
+            "sysctls": {},
+            "tty": false,
+            "user": null,
+            "working_directory": null
+          },
+          "mode": {
+            "mode": "replicated",
+            "replicas": 2
+          },
+          "mounts": [],
+          "name": "web",
+          "placement": {
+            "constraints": []
+          },
+          "ports": [],
+          "pre_deploy": null,
+          "service_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "update": {
+            "monitor_millis": null,
+            "order": "start_first"
+          },
+          "volumes": []
+        },
+        {
+          "configs": [],
+          "container": {
+            "cap_add": [],
+            "cap_drop": [],
+            "command": [],
+            "config_mounts": [],
+            "entrypoint": [],
+            "environment": {
+              "LOG_LEVEL": "debug",
+              "SECRET": {
+                "key": "TOKEN",
+                "scope": "shared",
+                "sealed": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ"
+              },
+              "TOKEN": {
+                "key": "TOKEN",
+                "scope": "shared",
+                "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+              }
+            },
+            "extra_hosts": [],
+            "healthcheck": null,
+            "hostname": null,
+            "image": "nginx:1.29-alpine@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "init": null,
+            "labels": {},
+            "open_stdin": false,
+            "pid_mode": null,
+            "privileged": false,
+            "pull_policy": "missing",
+            "resources": {
+              "cpu_nanos": null,
+              "device_reservations": [],
+              "devices": [],
+              "memory_bytes": null,
+              "memory_reservation_bytes": null,
+              "shared_memory_bytes": null,
+              "ulimits": {}
+            },
+            "restart": {
+              "name": "unless-stopped"
+            },
+            "stop_timeout_secs": null,
+            "sysctls": {},
+            "tty": false,
+            "user": null,
+            "working_directory": null
+          },
+          "mode": {
+            "mode": "replicated",
+            "replicas": 3
+          },
+          "mounts": [],
+          "name": "web",
+          "placement": {
+            "constraints": []
+          },
+          "ports": [],
+          "pre_deploy": null,
+          "service_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "update": {
+            "monitor_millis": null,
+            "order": "start_first"
+          },
+          "volumes": []
+        },
+        {
+          "configs": [],
+          "container": {
+            "cap_add": [],
+            "cap_drop": [],
+            "command": [],
+            "config_mounts": [],
+            "entrypoint": [],
+            "environment": {},
+            "extra_hosts": [],
+            "healthcheck": null,
+            "hostname": null,
+            "image": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "init": null,
+            "labels": {},
+            "open_stdin": false,
+            "pid_mode": null,
+            "privileged": false,
+            "pull_policy": "missing",
+            "resources": {
+              "cpu_nanos": null,
+              "device_reservations": [],
+              "devices": [],
+              "memory_bytes": null,
+              "memory_reservation_bytes": null,
+              "shared_memory_bytes": null,
+              "ulimits": {}
+            },
+            "restart": {
+              "name": "unless-stopped"
+            },
+            "stop_timeout_secs": null,
+            "sysctls": {},
+            "tty": false,
+            "user": null,
+            "working_directory": null
+          },
+          "mode": {
+            "mode": "replicated",
+            "replicas": 2
+          },
+          "mounts": [],
+          "name": "cron",
+          "placement": {
+            "constraints": []
+          },
+          "ports": [],
+          "pre_deploy": null,
+          "service_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "update": {
+            "monitor_millis": null,
+            "order": "start_first"
+          },
+          "volumes": []
+        }
+      ],
+      "patch": {
+        "namespace": "shop--production",
+        "new": [
+          {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [],
+              "environment": {},
+              "extra_hosts": [],
+              "healthcheck": null,
+              "hostname": null,
+              "image": "busybox:1.37",
+              "init": null,
+              "labels": {},
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_timeout_secs": null,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 2
+            },
+            "mounts": [],
+            "name": "worker",
+            "placement": {
+              "constraints": []
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "update": {
+              "monitor_millis": null,
+              "order": null
+            },
+            "volumes": []
+          }
+        ],
+        "services": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "edit": {
+              "edits": [
+                {
+                  "image": {
+                    "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "to": "nginx:1.29-alpine"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "LOG_LEVEL",
+                    "to": "debug"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "TOKEN",
+                    "to": {
+                      "key": "TOKEN",
+                      "scope": "shared",
+                      "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                    }
+                  }
+                },
+                {
+                  "replicas": {
+                    "from": {
+                      "mode": {
+                        "mode": "replicated",
+                        "replicas": 2
+                      }
+                    },
+                    "to": {
+                      "mode": {
+                        "mode": "replicated",
+                        "replicas": 3
+                      }
+                    }
+                  }
+                }
+              ],
+              "name": "web"
+            }
+          },
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+            "remove": {
+              "name": "cron"
+            }
+          }
+        }
+      }
+    },
+    "name": "killed rollout with a removal and a new Service"
+  },
+  {
+    "call": "overlay_patch",
+    "expected": {
+      "conflicts": [
+        {
+          "kind": {
+            "conflict": "moved",
+            "field": "image"
+          },
+          "service": "web",
+          "service_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "removals": [],
+      "targets": []
+    },
+    "input": {
+      "complete": true,
+      "installed": [
+        {
+          "configs": [],
+          "container": {
+            "cap_add": [],
+            "cap_drop": [],
+            "command": [],
+            "config_mounts": [],
+            "entrypoint": [],
+            "environment": {
+              "SECRET": {
+                "key": "TOKEN",
+                "scope": "shared",
+                "sealed": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ"
+              }
+            },
+            "extra_hosts": [],
+            "healthcheck": null,
+            "hostname": null,
+            "image": "nginx:1.30-alpine",
+            "init": null,
+            "labels": {},
+            "open_stdin": false,
+            "pid_mode": null,
+            "privileged": false,
+            "pull_policy": "missing",
+            "resources": {
+              "cpu_nanos": null,
+              "device_reservations": [],
+              "devices": [],
+              "memory_bytes": null,
+              "memory_reservation_bytes": null,
+              "shared_memory_bytes": null,
+              "ulimits": {}
+            },
+            "restart": {
+              "name": "unless-stopped"
+            },
+            "stop_timeout_secs": null,
+            "sysctls": {},
+            "tty": false,
+            "user": null,
+            "working_directory": null
+          },
+          "mode": {
+            "mode": "replicated",
+            "replicas": 2
+          },
+          "mounts": [],
+          "name": "web",
+          "placement": {
+            "constraints": []
+          },
+          "ports": [],
+          "pre_deploy": null,
+          "service_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "update": {
+            "monitor_millis": null,
+            "order": "start_first"
+          },
+          "volumes": []
+        }
+      ],
+      "patch": {
+        "namespace": "shop--production",
+        "services": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "edit": {
+              "edits": [
+                {
+                  "image": {
+                    "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "to": "nginx:1.29-alpine"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "LOG_LEVEL",
+                    "to": "debug"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "TOKEN",
+                    "to": {
+                      "key": "TOKEN",
+                      "scope": "shared",
+                      "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                    }
+                  }
+                }
+              ],
+              "name": "web"
+            }
+          }
+        }
+      }
+    },
+    "name": "moved base"
+  },
+  {
+    "call": "overlay_patch",
+    "expected": {
+      "conflicts": [
+        {
+          "kind": {
+            "conflict": "unread"
+          },
+          "service": "web",
+          "service_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "removals": [],
+      "targets": []
+    },
+    "input": {
+      "complete": false,
+      "installed": [],
+      "patch": {
+        "namespace": "shop--production",
+        "services": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "edit": {
+              "edits": [
+                {
+                  "image": {
+                    "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "to": "nginx:1.29-alpine"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "LOG_LEVEL",
+                    "to": "debug"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "TOKEN",
+                    "to": {
+                      "key": "TOKEN",
+                      "scope": "shared",
+                      "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                    }
+                  }
+                }
+              ],
+              "name": "web"
+            }
+          }
+        }
+      }
+    },
+    "name": "unread"
+  },
+  {
+    "call": "stage_patch",
+    "expected": {
+      "namespace": "shop--production",
+      "services": {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+          "edit": {
+            "edits": [
+              {
+                "var": {
+                  "from": null,
+                  "key": "LOG_LEVEL",
+                  "to": "debug"
+                }
+              },
+              {
+                "var": {
+                  "from": null,
+                  "key": "TOKEN",
+                  "to": {
+                    "key": "TOKEN",
+                    "scope": "shared",
+                    "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                  }
+                }
+              }
+            ],
+            "name": "web"
+          }
+        }
+      }
+    },
+    "input": {
+      "action": {
+        "stage": {
+          "edit": {
+            "image": {
+              "from": "nginx:1.29-alpine",
+              "to": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+            }
+          },
+          "name": "web",
+          "service_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "patch": {
+        "namespace": "shop--production",
+        "services": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "edit": {
+              "edits": [
+                {
+                  "image": {
+                    "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "to": "nginx:1.29-alpine"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "LOG_LEVEL",
+                    "to": "debug"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "TOKEN",
+                    "to": {
+                      "key": "TOKEN",
+                      "scope": "shared",
+                      "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                    }
+                  }
+                }
+              ],
+              "name": "web"
+            }
+          }
+        }
+      }
+    },
+    "name": "stage back to base"
+  },
+  {
+    "call": "stage_patch",
+    "expected": {
+      "namespace": "shop--production",
+      "new": [
+        {
+          "configs": [],
+          "container": {
+            "cap_add": [],
+            "cap_drop": [],
+            "command": [],
+            "config_mounts": [],
+            "entrypoint": [],
+            "environment": {},
+            "extra_hosts": [],
+            "healthcheck": null,
+            "hostname": null,
+            "image": "busybox:1.37",
+            "init": null,
+            "labels": {},
+            "open_stdin": false,
+            "pid_mode": null,
+            "privileged": false,
+            "pull_policy": "missing",
+            "resources": {
+              "cpu_nanos": null,
+              "device_reservations": [],
+              "devices": [],
+              "memory_bytes": null,
+              "memory_reservation_bytes": null,
+              "shared_memory_bytes": null,
+              "ulimits": {}
+            },
+            "restart": {
+              "name": "unless-stopped"
+            },
+            "stop_timeout_secs": null,
+            "sysctls": {},
+            "tty": false,
+            "user": null,
+            "working_directory": null
+          },
+          "mode": {
+            "mode": "replicated",
+            "replicas": 2
+          },
+          "mounts": [],
+          "name": "worker",
+          "placement": {
+            "constraints": []
+          },
+          "ports": [],
+          "pre_deploy": null,
+          "update": {
+            "monitor_millis": null,
+            "order": null
+          },
+          "volumes": []
+        }
+      ],
+      "services": {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+          "edit": {
+            "edits": [
+              {
+                "image": {
+                  "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                  "to": "nginx:1.29-alpine"
+                }
+              },
+              {
+                "var": {
+                  "from": null,
+                  "key": "LOG_LEVEL",
+                  "to": "debug"
+                }
+              },
+              {
+                "var": {
+                  "from": null,
+                  "key": "TOKEN",
+                  "to": {
+                    "key": "TOKEN",
+                    "scope": "shared",
+                    "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                  }
+                }
+              }
+            ],
+            "name": "web"
+          }
+        }
+      }
+    },
+    "input": {
+      "action": {
+        "put_new": {
+          "spec": {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [],
+              "environment": {},
+              "extra_hosts": [],
+              "healthcheck": null,
+              "hostname": null,
+              "image": "busybox:1.37",
+              "init": null,
+              "labels": {},
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_timeout_secs": null,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 2
+            },
+            "mounts": [],
+            "name": "worker",
+            "placement": {
+              "constraints": []
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "update": {
+              "monitor_millis": null,
+              "order": null
+            },
+            "volumes": []
+          }
+        }
+      },
+      "patch": {
+        "namespace": "shop--production",
+        "services": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "edit": {
+              "edits": [
+                {
+                  "image": {
+                    "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "to": "nginx:1.29-alpine"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "LOG_LEVEL",
+                    "to": "debug"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "TOKEN",
+                    "to": {
+                      "key": "TOKEN",
+                      "scope": "shared",
+                      "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                    }
+                  }
+                }
+              ],
+              "name": "web"
+            }
+          }
+        }
+      }
+    },
+    "name": "new draft"
+  },
+  {
+    "call": "patch_fragment",
+    "expected": "eyJuYW1lc3BhY2UiOiJzaG9wLS1wcm9kdWN0aW9uIiwic2VydmljZXMiOnsiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiOnsiZWRpdCI6eyJuYW1lIjoid2ViIiwiZWRpdHMiOlt7ImltYWdlIjp7ImZyb20iOiJuZ2lueDoxLjI4LWFscGluZUBzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInRvIjoibmdpbng6MS4yOS1hbHBpbmUifX0seyJ2YXIiOnsia2V5IjoiTE9HX0xFVkVMIiwiZnJvbSI6bnVsbCwidG8iOiJkZWJ1ZyJ9fSx7InZhciI6eyJrZXkiOiJUT0tFTiIsImZyb20iOm51bGwsInRvIjp7InNlYWxlZCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0giLCJzY29wZSI6InNoYXJlZCIsImtleSI6IlRPS0VOIn19fV19fX19",
+    "input": {
+      "namespace": "shop--production",
+      "services": {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+          "edit": {
+            "edits": [
+              {
+                "image": {
+                  "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                  "to": "nginx:1.29-alpine"
+                }
+              },
+              {
+                "var": {
+                  "from": null,
+                  "key": "LOG_LEVEL",
+                  "to": "debug"
+                }
+              },
+              {
+                "var": {
+                  "from": null,
+                  "key": "TOKEN",
+                  "to": {
+                    "key": "TOKEN",
+                    "scope": "shared",
+                    "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                  }
+                }
+              }
+            ],
+            "name": "web"
+          }
+        }
+      }
+    },
+    "name": "fragment"
+  }
+]
