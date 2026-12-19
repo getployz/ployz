@@ -1,7 +1,7 @@
 import type { ModelMessage, RunRecord } from "@tanstack/ai";
 import type { InterruptRecord } from "@tanstack/ai-persistence";
 import { bigint, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
-import { createdAt, updatedAt } from "#/db/tables";
+import { createdAt, type EncryptedSecretValue, updatedAt } from "#/db/tables";
 import { user } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
 
@@ -54,3 +54,11 @@ export const agentInterrupts = pgTable("agent_interrupts", {
   index("agent_interrupts_thread_idx").on(table.organizationId, table.userId, table.threadId),
   index("agent_interrupts_run_idx").on(table.organizationId, table.userId, table.runId),
 ]);
+
+/** Remote MCP's visitor key: Cloud keeps its seed, a person trusts its public key on their Servers. */
+export const visitorKey = pgTable("visitor_key", {
+  organizationId: uuid("organization_id").primaryKey().references(() => organization.id, { onDelete: "cascade" }),
+  publicKey: text("public_key").notNull(),
+  encryptedSeed: jsonb("encrypted_seed").notNull().$type<EncryptedSecretValue>(),
+  createdAt,
+});

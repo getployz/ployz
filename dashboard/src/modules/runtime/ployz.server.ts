@@ -200,6 +200,8 @@ export interface PloyzSession {
   readonly observeService: (namespace: string, service: string) => Effect.Effect<ServiceCopies, PloyzSdkError>;
   /** The Containers of `namespace` that each Server lists itself, and the Servers that didn't answer. */
   readonly observeNamespace: (namespace: string) => Effect.Effect<NamespaceContainers, PloyzSdkError>;
+  /** The specs `namespace`'s copies run, Sealed values as ciphertext, and whether every Server answered. */
+  readonly installedSpecs: (namespace: string) => Effect.Effect<InstalledSpecs, PloyzSdkError>;
   /** Every copy of every Volume the Cluster's Servers hold, read over this session. */
   readonly observeCopies: () => Effect.Effect<CopyObservation, PloyzSdkError>;
   readonly stopContainer: (machine: string, container: string) => Effect.Effect<void, PloyzSdkError>;
@@ -249,6 +251,7 @@ export type ObserveRows = (ops: readonly RowOp[], rows: RuntimeRowsFold, live?: 
 
 export type ServiceCopies = Awaited<ReturnType<Client["observeService"]>>;
 export type NamespaceContainers = Awaited<ReturnType<Client["observeNamespace"]>>;
+export type InstalledSpecs = Awaited<ReturnType<Client["installedSpecs"]>>;
 /** What a connect that expected a Cluster confirmed about it: null when it expected none. */
 export type SessionCluster = ReturnType<Client["cluster"]>;
 
@@ -481,6 +484,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     agentAsk: (query, readable, sealed) => sdkPromise("agent ask", () => client.agentAsk(query, readable, sealed)),
     observeService: (namespace, service) => sdkPromise("observe service", () => client.observeService(namespace, service)),
     observeNamespace: (namespace) => sdkPromise("observe namespace", () => client.observeNamespace(namespace)),
+    installedSpecs: (namespace) => sdkPromise("read installed specs", () => client.installedSpecs(namespace)),
     observeCopies: () => sdkPromise("observe copies", () => client.observeCopies()),
     stopContainer: (machine, container) => sdkPromise("stop container", () => client.stopContainer(machine, container)),
     startContainer: (machine, container) => sdkPromise("start container", () => client.startContainer(machine, container)),

@@ -1,0 +1,251 @@
+import "@tanstack/react-start/server-only";
+import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
+import { environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { Effect } from "effect";
+import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
+import { type Caller, throughAgent } from "#/modules/identity/actor";
+import { Database } from "#/server/database.server";
+import { NotFound, Validation } from "#/server/public-error";
+
+/** A Patch bigger than this is refused: a person reviews every line of it before signing. */
+const MAX_PATCH_BYTES = 256 * 1024;
+
+export type StageAction = Parameters<typeof stagePatch>[1];
+
+/** An Environment's staging: the empty Patch at revision 0 until someone saves one. */
+export type Staging = {
+  readonly namespace: string;
+  readonly patch: Patch;
+  readonly revision: number;
+  readonly updatedAt: string | null;
+  readonly author: DraftAuthor | null;
+};
+
+export type Proposal = {
+  readonly id: string;
+  readonly namespace: string;
+  readonly title: string | null;
+  readonly author: DraftAuthor;
+  readonly patch: Patch;
+  readonly skipped: ReadonlyArray<ImportSkip>;
+  readonly createdAt: string;
+};
+
+/** A save that named a revision someone else already replaced: nothing was written, and `current` is what stands. */
+export type Saved = { readonly saved: true; readonly staging: Staging } | { readonly saved: false; readonly current: Staging };
+
+/** The Namespace as `ployz` names it, or a Validation naming the bad name. */
+export const parseNamespace = (namespace: string) =>
+  Effect.try({
+    try: () => {
+      environmentId(namespace);
+      return namespace;
+    },
+    catch: () => new Validation({ message: `${namespace} isn't an Environment's name.`, field: "namespace", userFacing: true }),
+  });
+
+/**
+ * `json` as a Patch for `namespace`, read by the same strict parser every client uses: an edit or field this release
+ * doesn't know is refused, never dropped.
+ */
+export const parsePatch = (json: string, namespace: string) =>
+  Effect.gen(function* () {
+    if (Buffer.byteLength(json) > MAX_PATCH_BYTES) {
+      return yield* new Validation({ message: "This draft is too big to keep. Split it into smaller ones.", field: "patch", userFacing: true });
+    }
+    const patch = yield* Effect.try({
+      try: (): Patch => patchFromFragment(Buffer.from(json).toString("base64url")),
+      catch: (cause) => new Validation({
+        message: `This isn't a draft ployz can read: ${cause instanceof Error ? cause.message : String(cause)}`,
+        field: "patch",
+        userFacing: true,
+      }),
+    });
+    if (patch.namespace !== namespace) {
+      return yield* new Validation({ message: `This draft is for ${patch.namespace}, not ${namespace}.`, field: "patch", userFacing: true });
+    }
+    return patch;
+  });
+
+export const emptyPatch = (namespace: string): Patch => ({ namespace });
+
+/**
+ * A Patch someone other than the person staging it offers, from a link or an agent. It may neither add a Service nor
+ * change whose Sealed values a Service opens: either, beside another Service's ciphertext, would hand that Service's
+ * secrets to an image the sender chose.
+ */
+export const offered = (patch: Patch) => {
+  if ((patch.new ?? []).length > 0) {
+    return Effect.fail(new Validation({ message: "A proposal can't add a Service. Add it with ployz service add. Nothing was proposed.", field: "patch", userFacing: true }));
+  }
+  return Object.values(patch.services ?? {}).some((change) => "edit" in change && change.edit.edits.some((edit) => "sealed_identity" in edit))
+    ? Effect.fail(new Validation({ message: "A proposal can't change whose secrets a Service opens. Set that with ployz. Nothing was proposed.", field: "patch", userFacing: true }))
+    : Effect.succeed(patch);
+};
+
+export const patchIsEmpty = (patch: Patch) =>
+  Object.keys(patch.services ?? {}).length === 0 && (patch.new ?? []).length === 0;
+
+/** Who `caller` writes a draft as: a person, or the agent acting for them. */
+export const authorOf = (caller: Caller): DraftAuthor =>
+  throughAgent(caller)
+    ? { kind: "agent", userId: caller.userId, client: caller.credential.kind === "oauth" ? caller.credential.client : caller.agent?.name ?? null }
+    : { kind: "person", userId: caller.userId };
+
+const stagingOf = (namespace: string, row: typeof draftPatch.$inferSelect | undefined): Staging =>
+  row === undefined
+    ? { namespace, patch: emptyPatch(namespace), revision: 0, updatedAt: null, author: null }
+    : { namespace, patch: row.patch, revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author };
+
+const ofOrganization = (organizationId: string, namespace: string) =>
+  and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.namespace, namespace));
+
+export const readStaging = Effect.fn("Drafts.readStaging")(function* (organizationId: string, namespace: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select().from(draftPatch)
+    .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"))).limit(1);
+  return stagingOf(namespace, row);
+});
+
+/**
+ * Save `patch` as the Environment's staging if it still stands at `revision`. An empty Patch is saved too, never
+ * deleted, so revisions only climb and a save that read an older row can never land on a newer one.
+ */
+export const saveStaging = Effect.fn("Drafts.saveStaging")(function* (
+  organizationId: string, namespace: string, patch: Patch, revision: number, author: DraftAuthor,
+) {
+  const { drizzle } = yield* Database;
+  const [row] = revision === 0
+    ? yield* drizzle.insert(draftPatch)
+      .values({ organizationId, namespace, kind: "staging", author, patch })
+      .onConflictDoNothing()
+      .returning()
+    : yield* drizzle.update(draftPatch)
+      .set({ patch, author, revision: sql`${draftPatch.revision} + 1`, updatedAt: sql`now()` })
+      .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"), eq(draftPatch.revision, revision)))
+      .returning();
+  if (row !== undefined) return { saved: true, staging: stagingOf(namespace, row) } satisfies Saved;
+  return { saved: false, current: yield* readStaging(organizationId, namespace) } satisfies Saved;
+});
+
+/** How many times one edit reads and saves again when another editor saved in between. */
+const EDIT_ATTEMPTS = 5;
+
+/**
+ * Apply `actions` to the Environment's staging and save it, as one edit: each one the way `ployz set` stages it. An
+ * editor that saved in between is kept, and the edit lands on top of theirs.
+ */
+export const editStaging = Effect.fn("Drafts.editStaging")(function* (
+  organizationId: string, namespace: string, actions: ReadonlyArray<StageAction>, author: DraftAuthor,
+) {
+  for (let attempt = 1; ; attempt += 1) {
+    const current = yield* readStaging(organizationId, namespace);
+    const patch = yield* Effect.try({
+      try: () => actions.reduce<Patch>((staged, action) => stagePatch(staged, action), current.patch),
+      catch: (cause) => new Validation({ message: cause instanceof Error ? cause.message : String(cause), userFacing: true }),
+    });
+    const saved = yield* saveStaging(organizationId, namespace, patch, current.revision, author);
+    if (saved.saved) return saved.staging;
+    if (attempt === EDIT_ATTEMPTS) return yield* Effect.die(new Error("Staging kept changing under this edit."));
+  }
+});
+
+const openProposal = and(eq(draftPatch.kind, "proposal"), isNull(draftPatch.closedAt));
+
+const proposalOf = (row: typeof draftPatch.$inferSelect): Proposal => ({
+  id: row.id,
+  namespace: row.namespace,
+  title: row.title,
+  author: row.author,
+  patch: row.patch,
+  skipped: row.skipped ?? [],
+  createdAt: row.createdAt.toISOString(),
+});
+
+export const listProposals = Effect.fn("Drafts.listProposals")(function* (organizationId: string, namespace: string | null) {
+  const { drizzle } = yield* Database;
+  const where = namespace === null
+    ? and(eq(draftPatch.organizationId, organizationId), openProposal)
+    : and(ofOrganization(organizationId, namespace), openProposal);
+  const rows = yield* drizzle.select().from(draftPatch).where(where).orderBy(asc(draftPatch.createdAt));
+  return rows.map(proposalOf);
+});
+
+/** The proposal `sourceKey` made, if it made one. */
+export const proposalFrom = Effect.fn("Drafts.proposalFrom")(function* (organizationId: string, sourceKey: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select().from(draftPatch)
+    .where(and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.sourceKey, sourceKey))).limit(1);
+  return row === undefined ? null : proposalOf(row);
+});
+
+/** Every Environment of the Organization with staged changes or a proposal waiting. */
+export const listDrafts = Effect.fn("Drafts.list")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select().from(draftPatch).where(eq(draftPatch.organizationId, organizationId))
+    .orderBy(asc(draftPatch.namespace), asc(draftPatch.createdAt));
+  const staged = rows.filter((row) => row.kind === "staging" && !patchIsEmpty(row.patch)).map((row) => stagingOf(row.namespace, row));
+  return { staged, proposals: rows.filter((row) => row.kind === "proposal" && row.closedAt === null).map(proposalOf) };
+});
+
+/** Offer `patch` to the Environment's people. With a `sourceKey`, a second offer from the same source is the first one. */
+export const propose = Effect.fn("Drafts.propose")(function* (
+  organizationId: string,
+  proposal: { readonly patch: Patch; readonly title: string | null; readonly author: DraftAuthor; readonly sourceKey?: string; readonly skipped?: ReadonlyArray<ImportSkip> },
+) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.insert(draftPatch).values({
+    organizationId,
+    namespace: proposal.patch.namespace,
+    kind: "proposal",
+    author: proposal.author,
+    title: proposal.title,
+    patch: proposal.patch,
+    sourceKey: proposal.sourceKey ?? null,
+    skipped: proposal.skipped ?? null,
+  }).onConflictDoNothing({ target: [draftPatch.organizationId, draftPatch.sourceKey] }).returning();
+  const kept = row === undefined && proposal.sourceKey !== undefined ? yield* proposalFrom(organizationId, proposal.sourceKey) : null;
+  if (kept !== null) return { proposal: kept, made: false };
+  if (row === undefined) return yield* Effect.die(new Error("The proposal wasn't saved."));
+  return { proposal: proposalOf(row), made: true };
+});
+
+export const readProposal = Effect.fn("Drafts.readProposal")(function* (organizationId: string, id: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select().from(draftPatch)
+    .where(and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.id, id), openProposal));
+  if (row === undefined) return yield* new NotFound({ message: "No such proposal. Someone may have taken or dropped it." });
+  return proposalOf(row);
+});
+
+/** A Patch as the stage actions that would make it, so taking it stages each change the way an editor would. */
+export const actionsOf = (patch: Patch): StageAction[] => [
+  ...Object.entries(patch.services ?? {}).flatMap(([serviceId, change]): StageAction[] => "remove" in change
+    ? [{ remove: { service_id: serviceId, name: change.remove.name } }]
+    : change.edit.edits.map((edit: PatchEdit) => ({ stage: { service_id: serviceId, name: change.edit.name, edit } }))),
+  ...(patch.new ?? []).map((spec: RequestedServiceSpec): StageAction => ({ put_new: { spec } })),
+];
+
+const closeProposal = (organizationId: string, id: string) =>
+  Effect.flatMap(Database, ({ drizzle }) => drizzle.update(draftPatch).set({ closedAt: sql`now()` })
+    .where(and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.id, id), openProposal))
+    .returning({ id: draftPatch.id }));
+
+/**
+ * Stage proposal `id` on top of the Environment's staging and close it, in one transaction: a second take finds it
+ * closed, so taking it twice stages it once.
+ */
+export const takeProposal = Effect.fn("Drafts.takeProposal")(function* (organizationId: string, id: string, author: DraftAuthor) {
+  const proposal = yield* readProposal(organizationId, id);
+  const database = yield* Database;
+  return yield* database.transaction(Effect.gen(function* () {
+    const [held] = yield* closeProposal(organizationId, id);
+    if (held === undefined) return yield* new NotFound({ message: "No such proposal. Someone may have taken or dropped it." });
+    return yield* editStaging(organizationId, proposal.namespace, actionsOf(proposal.patch), author);
+  }));
+});
+
+export const dropProposal = Effect.fn("Drafts.dropProposal")(function* (organizationId: string, id: string) {
+  return { dropped: (yield* closeProposal(organizationId, id)).length };
+});

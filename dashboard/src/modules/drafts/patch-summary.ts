@@ -1,0 +1,75 @@
+import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
+import { Schema } from "effect";
+
+const FIELD_NAMES = {
+  image: "image",
+  command: "start command",
+  entrypoint: "entrypoint",
+  sealed_identity: "sealed identity",
+  healthcheck: "healthcheck",
+  resources: "resources",
+  restart: "restart policy",
+  stop_timeout: "stop timeout",
+  stop_signal: "stop signal",
+  replicas: "replicas",
+  placement: "placement",
+  ports: "ports",
+  pre_deploy: "pre-deploy command",
+  update: "update order",
+} as const;
+
+const fieldOf = (edit: PatchEdit) =>
+  "var" in edit ? `variable ${edit.var.key}` : Object.entries(FIELD_NAMES).find(([field]) => field in edit)?.[1] ?? "setting";
+
+const SEALED = /"sealed":/u;
+const isText = Schema.is(Schema.String);
+
+/** Any value an edit moves a field from or to. */
+type EditValue = { [Field in keyof UnionToFields]: UnionToFields[Field] }[keyof UnionToFields];
+type UnionToFields = { [Edit in PatchEdit as keyof Edit & string]: Edit[keyof Edit] extends infer Change ? Change extends { from: infer Value } ? Value : never : never };
+
+type SpecValue = RequestedServiceSpec[keyof RequestedServiceSpec] | RequestedServiceSpec["container"][keyof RequestedServiceSpec["container"]];
+
+/** A value as a reviewer reads it: text as it is, a secret as only that, anything else as JSON, whole. */
+const shown = (value: EditValue | SpecValue | undefined) => {
+  if (value === null || value === undefined) return "unset";
+  if (isText(value)) return value;
+  const json = JSON.stringify(value);
+  return SEALED.test(json) ? "a secret" : json;
+};
+
+/** A setting that says nothing: a new Service leaves it as every Service starts. */
+const isBlank = (value: SpecValue) =>
+  value === null || value === undefined || value === false || JSON.stringify(value) === "[]" || JSON.stringify(value) === "{}";
+
+/**
+ * Every setting of a new Service a person would sign: what it opens and runs as, its secrets as only that. Nothing
+ * is left out for being rare, since a rare setting (privileged, a capability, a mount) is what grants the most.
+ */
+const newSpecLines = (spec: RequestedServiceSpec) => {
+  const { container, ...service } = spec;
+  const { environment, sealed_identity: sealedIdentity, image, ...rest } = container;
+  return [
+    { field: "image", from: "new Service", to: image },
+    ...(sealedIdentity === undefined ? [] : [{ field: "sealed identity", from: "new Service", to: shown(sealedIdentity) }]),
+    ...Object.entries(environment).map(([key, value]) => ({ field: `variable ${key}`, from: "new Service", to: shown(value) })),
+    ...Object.entries(rest).flatMap(([field, value]) => isBlank(value) ? [] : [{ field, from: "new Service", to: shown(value) }]),
+    ...Object.entries(service).flatMap(([field, value]) => field === "name" || isBlank(value) ? [] : [{ field, from: "new Service", to: shown(value) }]),
+  ];
+};
+
+const valuesOf = (edit: PatchEdit) => {
+  const [change] = Object.values(edit);
+  return { field: fieldOf(edit), from: shown(change?.from), to: shown(change?.to) };
+};
+
+/**
+ * Each Service a Patch touches and what changes, values included, as a person reads it before staging it. The name is
+ * the one the Patch carries, which its sender chose; the Service ID beside it is what the change lands on.
+ */
+export const summarizePatch = (patch: Patch) => [
+  ...Object.entries(patch.services ?? {}).map(([id, change]) => "remove" in change
+    ? { key: id, service: change.remove.name, id, changes: [{ field: "the Service", from: "runs", to: "removed" }] }
+    : { key: id, service: change.edit.name, id, changes: change.edit.edits.map(valuesOf) }),
+  ...(patch.new ?? []).map((spec) => ({ key: `new:${spec.name}`, service: spec.name, id: null, changes: newSpecLines(spec) })),
+];

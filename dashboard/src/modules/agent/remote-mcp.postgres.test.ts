@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import dns from "node:dns";
 import { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import type { ServiceId } from "@ployz/sdk";
 import { it } from "@effect/vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { and, desc, eq, sql, type Table } from "drizzle-orm";
@@ -30,6 +31,8 @@ import { ClientMetadataFetch } from "#/modules/agent/mcp-auth.server";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { BetterAuthDatabase, Database } from "#/server/database.server";
 import { enrollStoreServer, seedStoreOrganization, type StoreCloud, storeTestCloudWith } from "#/test/store-cloud";
+import { NO_VISITOR_KEY } from "#/modules/agent/call-cloud.server";
+import { saveStaging } from "#/modules/drafts/drafts.server";
 
 const origin = "http://localhost:3000";
 const REDIRECT = "http://127.0.0.1:9999/callback";
@@ -359,15 +362,14 @@ it.live("a connected agent lists the tools, and a refused call leaves the next o
       icons: [{ src: `${origin}/assets/logo-mark.svg`, mimeType: "image/svg+xml", sizes: ["any"] }],
     });
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["docs", "uptime", "org_member_role"]));
-    expect(tools.find((tool) => tool.name === "org_member_remove")?.inputSchema.properties).not.toHaveProperty("approval");
-    // Every tool asks why it is called, and the feedback tool, which is not a call into Ployz, does not.
-    for (const tool of tools.filter(({ name }) => name !== "send_feedback")) expect(tool.inputSchema, tool.name).toMatchObject({ properties: { intent: { type: "string" } }, required: expect.arrayContaining(["intent"]) });
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["docs", "uptime", "server_ls", "service_ls", "logs", "draft_show", "draft_propose"]));
+    expect(tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name).sort()).toEqual(["draft_propose", "send_feedback"]);
+    // Every tool from the shared catalog asks why it is called; Remote MCP's own tools don't.
+    for (const tool of tools.filter(({ name }) => !["send_feedback", "draft_show", "draft_propose", "server_ls", "service_ls", "logs"].includes(name))) expect(tool.inputSchema, tool.name).toMatchObject({ properties: { intent: { type: "string" } }, required: expect.arrayContaining(["intent"]) });
     expect(tools.map((tool) => tool.name)).toContain("send_feedback");
     const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations;
-    expect(hints("org_member_remove")).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     expect(hints("docs")).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
-    expect(hints("org_member_role")).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(hints("draft_propose")).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
     expect(hints("uptime")).toMatchObject({ readOnlyHint: true, idempotentHint: true, openWorldHint: true });
     // A host shows a title and decides what to confirm from the hints, so no tool leaves one for it to guess.
     const unlabelled = tools.filter((tool) => {
@@ -416,20 +418,64 @@ it.live("a call missing an argument is refused in the tools' own shape, not the 
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    for (const name of ["org_member_role", "docs"]) {
+    for (const name of ["docs"]) {
       const refused = yield* Effect.promise(() => agent.client.callTool({ name, arguments: { intent: "Test the tool." } }));
       expect(refused).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", writes: "none" } } });
     }
   }).pipe(Effect.scoped), 30_000);
 
-it.live("an approval its schema doesn't take is refused before anything is written", () =>
+// Catches a secret sent through an agent: Cloud would hold its plaintext on the way to sealing it.
+it.live("a remote agent's secret is refused and nothing is proposed", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    for (const tool of ["org_member_role", "org_member_remove"]) {
-      const refused = yield* Effect.promise(() => agent.client.callTool({ name: tool, arguments: { intent: "Test the tool.", approval: 42 } }));
-      expect(refused).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", writes: "none" } } });
+    const proposed = (changes: JsonObject[]) => Effect.promise(() => agent.client.callTool({ name: "draft_propose", arguments: { namespace: "shop-production", title: "Rotate", changes } }));
+    expect(yield* proposed([{ service: "web", set: "secret", key: "TOKEN" }])).toMatchObject({
+      isError: true,
+      structuredContent: { ok: false, refusal: { code: "invalid_argument", message: expect.stringContaining("A secret never passes through an agent") } },
+    });
+    expect(yield* proposed([{ service: "web", set: "var", key: "TOKEN", to: { sealed: "x", scope: "shared", key: "TOKEN" } }])).toMatchObject({
+      isError: true,
+      structuredContent: { ok: false, refusal: { code: "invalid_argument" } },
+    });
+    const shown = yield* Effect.promise(() => agent.client.callTool({ name: "draft_show", arguments: { namespace: "shop-production" } }));
+    expect(shown).toMatchObject({ isError: false, structuredContent: { ok: true, value: { proposals: [] } } });
+  }).pipe(Effect.scoped), 30_000);
+
+// Catches a Remote MCP read of the Servers that falls back to Cloud's own pairing key when no visitor key reads them.
+it.live("a remote agent reads servers only through the visitor key", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    for (const [name, args] of [["server_ls", {}], ["service_ls", { namespace: "shop-production" }], ["logs", { namespace: "shop-production", service: "web" }]] as const) {
+      const read = yield* Effect.promise(() => agent.client.callTool({ name, arguments: args }));
+      expect(read, name).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { message: NO_VISITOR_KEY } } });
     }
+  }).pipe(Effect.scoped), 30_000);
+
+// Catches a live variable's value handed to an agent through a draft, when logs and service_ls keep every value back.
+it.live("a remote agent reads drafts without any variable's value", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    yield* shop.provided(saveStaging(ORGANIZATION, "shop-production", {
+      namespace: "shop-production",
+      services: { ["0123456789abcdef0123456789abcdef" as ServiceId]: { edit: { name: "web", edits: [{ var: { key: "DATABASE_URL", from: "postgres://live-secret", to: "postgres://staged-secret" } }] } } },
+    }, 0, { kind: "person", userId: shop.boId }));
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    const shown = yield* Effect.promise(() => agent.client.callTool({ name: "draft_show", arguments: { namespace: "shop-production" } }));
+    expect(shown).toMatchObject({ isError: false, structuredContent: { ok: true } });
+    expect(JSON.stringify(shown)).toContain("DATABASE_URL");
+    expect(JSON.stringify(shown)).not.toContain("secret");
+  }).pipe(Effect.scoped), 30_000);
+
+// Catches a member tool, or any tool that changes something, reachable through Remote MCP.
+it.live("a remote agent can't call a tool that changes anything", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    const refused = yield* Effect.promise(() => agent.client.callTool({ name: "org_member_role", arguments: { intent: "Test the tool.", email: "bo@example.test", role: "admin" } })
+      .then(() => "ran", (error: Error) => error.message));
+    expect(refused).toContain("Tool org_member_role not found");
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a call refused before it runs is recorded once as a failed call under the name its client registered, and feedback with an intent is taken", () =>
@@ -449,7 +495,7 @@ it.live("a call refused before it runs is recorded once as a failed call under t
     const shop: Shop = { ...real, run: (effect) => real.run(effect.pipe(Effect.provideService(McpAnalytics, sink))) };
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const refused: ReadonlyArray<readonly [string, JsonObject]> = [
-      ["org_member_remove", { approval: 42 }],
+      ["uptime", { from: 7 }],
       ["docs", { query: 7 }],
       ["send_feedback", { type: "bug", message: "deploy hung" }],
     ];

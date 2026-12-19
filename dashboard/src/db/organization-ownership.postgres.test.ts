@@ -69,6 +69,8 @@ const organizationOwnedWithoutChangeLog = {
   config_store_archive: "The dropped Config Store's drafts, Sealed variables, Deployments and builds, copied once by the migration that dropped it and read by nothing yet, so it needs no change log.",
   analytics_site: "Each Environment's analytics switch and time zone, read by the Analytics page and the salts route as Remote Reads; no view reads it, so it needs no change log.",
   analytics_goal: "A path an Environment counts as a goal, read by the Analytics page as a Remote Read; no view reads it, so it needs no change log.",
+  draft_patch: "An Environment's unsigned staging and the proposals waiting for a person, read by the CLI's drafts routes, the Drafts page as a Remote Read and Remote MCP; no view reads it, so it needs no change log.",
+  visitor_key: "The key Remote MCP reads an Organization's Servers with, read only when Remote MCP opens a session and by the Agents settings; no view reads it, so it needs no change log.",
   analytics_salt: "The daily salts that hash visitors, read only by the salts route and the sweep that forgets closed days; no view reads it, so it needs no change log.",
 } satisfies Record<string, string>;
 

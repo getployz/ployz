@@ -76,7 +76,9 @@ import { Route as ApiMachinesOtlpV1TracesRouteImport } from './routes/api/machin
 import { Route as ProtectedCloudOrganizationSlugOrgChar126IndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/index'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126AccountRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/account'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126ActivityRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/activity'
+import { Route as ProtectedCloudOrganizationSlugOrgChar126ApplyRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/apply'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126BillingRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/billing'
+import { Route as ProtectedCloudOrganizationSlugOrgChar126DraftsRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/drafts'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126IntegrationsRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/integrations'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126SecurityRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/security'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126SettingsRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/settings'
@@ -449,10 +451,22 @@ const ProtectedCloudOrganizationSlugOrgChar126ActivityRoute =
     path: '/~/activity',
     getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
   } as any)
+const ProtectedCloudOrganizationSlugOrgChar126ApplyRoute =
+  ProtectedCloudOrganizationSlugOrgChar126ApplyRouteImport.update({
+    id: '/~/apply',
+    path: '/~/apply',
+    getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
+  } as any)
 const ProtectedCloudOrganizationSlugOrgChar126BillingRoute =
   ProtectedCloudOrganizationSlugOrgChar126BillingRouteImport.update({
     id: '/~/billing',
     path: '/~/billing',
+    getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
+  } as any)
+const ProtectedCloudOrganizationSlugOrgChar126DraftsRoute =
+  ProtectedCloudOrganizationSlugOrgChar126DraftsRouteImport.update({
+    id: '/~/drafts',
+    path: '/~/drafts',
     getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
   } as any)
 const ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute =
@@ -686,7 +700,9 @@ export interface FileRoutesByFullPath {
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteWithChildren
   '/cloud/$organizationSlug/~/account': typeof ProtectedCloudOrganizationSlugOrgChar126AccountRoute
   '/cloud/$organizationSlug/~/activity': typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRoute
+  '/cloud/$organizationSlug/~/apply': typeof ProtectedCloudOrganizationSlugOrgChar126ApplyRoute
   '/cloud/$organizationSlug/~/billing': typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
+  '/cloud/$organizationSlug/~/drafts': typeof ProtectedCloudOrganizationSlugOrgChar126DraftsRoute
   '/cloud/$organizationSlug/~/integrations': typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   '/cloud/$organizationSlug/~/security': typeof ProtectedCloudOrganizationSlugOrgChar126SecurityRoute
   '/cloud/$organizationSlug/~/settings': typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
@@ -769,7 +785,9 @@ export interface FileRoutesByTo {
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRoute
   '/cloud/$organizationSlug/~/account': typeof ProtectedCloudOrganizationSlugOrgChar126AccountRoute
   '/cloud/$organizationSlug/~/activity': typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRoute
+  '/cloud/$organizationSlug/~/apply': typeof ProtectedCloudOrganizationSlugOrgChar126ApplyRoute
   '/cloud/$organizationSlug/~/billing': typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
+  '/cloud/$organizationSlug/~/drafts': typeof ProtectedCloudOrganizationSlugOrgChar126DraftsRoute
   '/cloud/$organizationSlug/~/integrations': typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   '/cloud/$organizationSlug/~/security': typeof ProtectedCloudOrganizationSlugOrgChar126SecurityRoute
   '/cloud/$organizationSlug/~/settings': typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
@@ -858,7 +876,9 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteWithChildren
   '/_protected/cloud/$organizationSlug/_org/~/account': typeof ProtectedCloudOrganizationSlugOrgChar126AccountRoute
   '/_protected/cloud/$organizationSlug/_org/~/activity': typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRoute
+  '/_protected/cloud/$organizationSlug/_org/~/apply': typeof ProtectedCloudOrganizationSlugOrgChar126ApplyRoute
   '/_protected/cloud/$organizationSlug/_org/~/billing': typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
+  '/_protected/cloud/$organizationSlug/_org/~/drafts': typeof ProtectedCloudOrganizationSlugOrgChar126DraftsRoute
   '/_protected/cloud/$organizationSlug/_org/~/integrations': typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   '/_protected/cloud/$organizationSlug/_org/~/security': typeof ProtectedCloudOrganizationSlugOrgChar126SecurityRoute
   '/_protected/cloud/$organizationSlug/_org/~/settings': typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
@@ -947,7 +967,9 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug'
     | '/cloud/$organizationSlug/~/account'
     | '/cloud/$organizationSlug/~/activity'
+    | '/cloud/$organizationSlug/~/apply'
     | '/cloud/$organizationSlug/~/billing'
+    | '/cloud/$organizationSlug/~/drafts'
     | '/cloud/$organizationSlug/~/integrations'
     | '/cloud/$organizationSlug/~/security'
     | '/cloud/$organizationSlug/~/settings'
@@ -1030,7 +1052,9 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug'
     | '/cloud/$organizationSlug/~/account'
     | '/cloud/$organizationSlug/~/activity'
+    | '/cloud/$organizationSlug/~/apply'
     | '/cloud/$organizationSlug/~/billing'
+    | '/cloud/$organizationSlug/~/drafts'
     | '/cloud/$organizationSlug/~/integrations'
     | '/cloud/$organizationSlug/~/security'
     | '/cloud/$organizationSlug/~/settings'
@@ -1118,7 +1142,9 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug'
     | '/_protected/cloud/$organizationSlug/_org/~/account'
     | '/_protected/cloud/$organizationSlug/_org/~/activity'
+    | '/_protected/cloud/$organizationSlug/_org/~/apply'
     | '/_protected/cloud/$organizationSlug/_org/~/billing'
+    | '/_protected/cloud/$organizationSlug/_org/~/drafts'
     | '/_protected/cloud/$organizationSlug/_org/~/integrations'
     | '/_protected/cloud/$organizationSlug/_org/~/security'
     | '/_protected/cloud/$organizationSlug/_org/~/settings'
@@ -1666,11 +1692,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
     }
+    '/_protected/cloud/$organizationSlug/_org/~/apply': {
+      id: '/_protected/cloud/$organizationSlug/_org/~/apply'
+      path: '/~/apply'
+      fullPath: '/cloud/$organizationSlug/~/apply'
+      preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ApplyRouteImport
+      parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
+    }
     '/_protected/cloud/$organizationSlug/_org/~/billing': {
       id: '/_protected/cloud/$organizationSlug/_org/~/billing'
       path: '/~/billing'
       fullPath: '/cloud/$organizationSlug/~/billing'
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126BillingRouteImport
+      parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
+    }
+    '/_protected/cloud/$organizationSlug/_org/~/drafts': {
+      id: '/_protected/cloud/$organizationSlug/_org/~/drafts'
+      path: '/~/drafts'
+      fullPath: '/cloud/$organizationSlug/~/drafts'
+      preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126DraftsRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
     }
     '/_protected/cloud/$organizationSlug/_org/~/integrations': {
@@ -1826,7 +1866,9 @@ declare module '@tanstack/react-router' {
 interface ProtectedCloudOrganizationSlugOrgRouteRouteChildren {
   ProtectedCloudOrganizationSlugOrgChar126AccountRoute: typeof ProtectedCloudOrganizationSlugOrgChar126AccountRoute
   ProtectedCloudOrganizationSlugOrgChar126ActivityRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRoute
+  ProtectedCloudOrganizationSlugOrgChar126ApplyRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ApplyRoute
   ProtectedCloudOrganizationSlugOrgChar126BillingRoute: typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
+  ProtectedCloudOrganizationSlugOrgChar126DraftsRoute: typeof ProtectedCloudOrganizationSlugOrgChar126DraftsRoute
   ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute: typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   ProtectedCloudOrganizationSlugOrgChar126SecurityRoute: typeof ProtectedCloudOrganizationSlugOrgChar126SecurityRoute
   ProtectedCloudOrganizationSlugOrgChar126SettingsRoute: typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
@@ -1844,8 +1886,12 @@ const ProtectedCloudOrganizationSlugOrgRouteRouteChildren: ProtectedCloudOrganiz
       ProtectedCloudOrganizationSlugOrgChar126AccountRoute,
     ProtectedCloudOrganizationSlugOrgChar126ActivityRoute:
       ProtectedCloudOrganizationSlugOrgChar126ActivityRoute,
+    ProtectedCloudOrganizationSlugOrgChar126ApplyRoute:
+      ProtectedCloudOrganizationSlugOrgChar126ApplyRoute,
     ProtectedCloudOrganizationSlugOrgChar126BillingRoute:
       ProtectedCloudOrganizationSlugOrgChar126BillingRoute,
+    ProtectedCloudOrganizationSlugOrgChar126DraftsRoute:
+      ProtectedCloudOrganizationSlugOrgChar126DraftsRoute,
     ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute:
       ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute,
     ProtectedCloudOrganizationSlugOrgChar126SecurityRoute:

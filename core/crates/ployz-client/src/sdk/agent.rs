@@ -462,6 +462,20 @@ pub async fn observe_service(
         .await
 }
 
+/// What `namespace`'s copies run, Sealed values as their ciphertext, for landing a Patch.
+///
+/// # Errors
+/// Returns the session's error when it is closed or the Servers cannot be listed.
+pub async fn installed(
+    session: &Session,
+    namespace: &Namespace,
+) -> Result<crate::patch::Installed, RpcError> {
+    let mut client = session.client()?;
+    session
+        .until_closed(async { crate::patch::installed(&mut client, namespace).await })
+        .await
+}
+
 /// The mounts of one Namespace's Service Containers as each Server lists them now, and
 /// nothing else of them.
 #[derive(Clone, Debug, serde::Serialize)]

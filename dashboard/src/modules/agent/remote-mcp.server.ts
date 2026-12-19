@@ -9,7 +9,9 @@ import type { AgentCaller } from "#/modules/identity/actor";
 import { CATALOG } from "#/modules/agent/agent-tools";
 import { asRecord, asString, projectJsonValue } from "#/lib/json";
 import type { JsonObject } from "#/db/tables";
-import { type CallOrigin, FEEDBACK_TYPES, recordAgentCall, reporterOf, SENTIMENTS, sessionIdOf, type WhatHappened } from "#/modules/agent/agent-calls.server";
+import { type CallOrigin, errorTypeOf, FEEDBACK_TYPES, recordAgentCall, reporterOf, SENTIMENTS, sessionIdOf, type WhatHappened } from "#/modules/agent/agent-calls.server";
+import { DRAFT_TOOLS } from "#/modules/drafts/draft-tools.server";
+import { READ_TOOLS } from "#/modules/agent/remote-reads.server";
 import { grantClaimsOf, oauthCaller } from "#/modules/identity/caller.server";
 import { ORGANIZATION_TOKEN_PREFIX } from "#/modules/identity/organization-token.server";
 import { REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/request-key";
@@ -58,7 +60,9 @@ const toolValidates: jsonSchemaValidator = {
 type Run = <A, E>(effect: Effect.Effect<A, E, RemoteServices>) => Promise<A>;
 type RemoteServices =
   | Effect.Services<ReturnType<typeof runAgentCall>>
-  | Effect.Services<ReturnType<typeof oauthCaller>>;
+  | Effect.Services<ReturnType<typeof oauthCaller>>
+  | Effect.Services<ReturnType<(typeof DRAFT_TOOLS)[number]["run"]>>
+  | Effect.Services<ReturnType<(typeof READ_TOOLS)[number]["run"]>>;
 
 /**
  * What every result's `structuredContent` holds, as `text` and `resultOf` write it; an answer's own fields stay open.
@@ -102,6 +106,10 @@ const unkeyed = (tool: string, fields: JsonObject) => {
 };
 
 const SERVER_VERSION = "1.0.0";
+
+const REMOTE_TOOLS = AGENT_TOOLS.filter((tool) => tool.readOnly);
+/** Remote MCP's own tools: Cluster reads through the visitor key, and drafts. */
+const OWN_TOOLS = [...READ_TOOLS, ...DRAFT_TOOLS];
 
 const FEEDBACK_TOOL = "send_feedback";
 const FEEDBACK_SCHEMA: JsonObject = {
@@ -165,7 +173,7 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
     icons: [{ src: new URL("/assets/logo-mark.svg", appUrl).href, mimeType: "image/svg+xml", sizes: ["any"] }],
   }, { instructions: CATALOG.instructions });
   const headerKey = requestKeyOf(request.headers.get(REQUEST_KEY_HEADER));
-  for (const tool of AGENT_TOOLS) {
+  for (const tool of REMOTE_TOOLS) {
     server.registerTool(tool.name, {
       title: tool.title,
       description: tool.description,
@@ -196,6 +204,23 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       return resultOf(result, key);
     });
   }
+  for (const tool of OWN_TOOLS) {
+    server.registerTool(tool.name, {
+      title: tool.title,
+      description: tool.description,
+      inputSchema: fromJsonSchema<JsonObject>(tool.inputSchema, toolValidates),
+      outputSchema: fromJsonSchema<JsonObject>(RESULT, toolValidates),
+      annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, idempotentHint: tool.readOnly, openWorldHint: false },
+    }, async (args) => {
+      const startedAt = new Date();
+      const outcome = await run(tool.run(caller, asRecord(args) ?? {}, appUrl));
+      await run(recordAgentCall({
+        ...origin, kind: "call", tool: tool.name, intent: null, startedAt, durationMs: Date.now() - startedAt.getTime(), caller: reporterOf(caller),
+        error: outcome.ok ? null : { type: errorTypeOf(outcome.refusal.code), message: outcome.refusal.message },
+      }));
+      return text(outcome, !outcome.ok);
+    });
+  }
   server.registerTool(FEEDBACK_TOOL, {
     title: "Send feedback to the Ployz team",
     description: "Tell the Ployz team what you needed and could not do, what went wrong, or what worked. Use `missing_capability` when no tool does what the work called for. It needs no `intent`.",
@@ -222,7 +247,7 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
 };
 
 /** Every tool `/mcp` lists. */
-const LISTED_TOOLS = [...AGENT_TOOLS.map((tool) => tool.name), FEEDBACK_TOOL];
+const LISTED_TOOLS = [...REMOTE_TOOLS.map((tool) => tool.name), ...OWN_TOOLS.map((tool) => tool.name), FEEDBACK_TOOL];
 
 export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: Request) {
   const auth = yield* Auth;
