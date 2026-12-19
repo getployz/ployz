@@ -1,17 +1,21 @@
 ---
 name: verify-service-floor
-description: Model-check a Service's floor on one Machine (a forget raising it, the first floor read and the recheck of a new Container's admission, an Operator's start of a kept Container, a key removal, a crash) with the Stateright model in core/crates/ployz-verify/src/service_floor.rs. Use when a change touches core/crates/ployz-decide/src/service_floor.rs, ConsumptionLog's floor, raise_floors or floor_key in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, forget.rs, AdmittedBy, Standing::admits, approved_versions or full_access in admission.rs, rule_floor in rule_deploy.rs, the floor check in rule_grant.rs, or verify_forget in core/crates/ployz-authority/src/authority/version.rs.
+description: Model-check a Service's floor on one Machine (a forget raising it, the first floor read and the recheck of a new Container's admission, a picked commit held to the floor at its pick's time too, an Operator's start of a kept Container, a key removal or narrowing, a crash) with the Stateright model in core/crates/ployz-verify/src/service_floor.rs. Use when a change touches core/crates/ployz-decide/src/service_floor.rs, ConsumptionLog's floor, raise_floors, admit_versions or floor_key in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, forget.rs, AdmittedBy, KeptSelected, Standing::admits, approved_versions, versions_admit, operator_start_refusal or full_access in admission.rs, rule_floor or issued_floor in rule_deploy.rs, the floor check in rule_grant.rs, covers_kept in core/crates/ployz-authority/src/authority/trusted_key.rs, or verify_forget in core/crates/ployz-authority/src/authority/version.rs.
 covers:
+  - core/crates/ployz-authority/src/authority/scope.rs
   - core/crates/ployz-authority/src/authority/trusted_key.rs
   - core/crates/ployz-authority/src/authority/version.rs
   - core/crates/ployz-decide/src/service_floor.rs
   - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/docker/spec_store.rs
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
   - core/crates/ployzd-core/src/machine/local_machine/forget.rs
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs
-sync:
+sync: 1e8715b35b01c649d7e9fcd8b4ec36eb7772f961
 ---
 
 # Verify the service floor
@@ -22,23 +26,32 @@ The properties, in one sentence each:
 
 - No create or Operator start passes its last floor read under an approval that floor forgot.
 - No admission pulls after a first floor read that forgot its approval.
+- No Operator start passes unless one kept key still covers the Container alone at or past the floor.
 - The floor is always the signed time of a forget this Machine took.
 - The floor never falls.
+- An admitted version marked to forget has raised the floor to its own time.
+
+A rule admission running a picked commit (`KeptSelected`) holds to the floor at both the rule's and the pick's time: `issued_floor` beside `rule_floor` in `rule_deploy_admitted`, and both in `Standing::admits`. The model explores it in a second configuration, the rule approved again (R2) beside the same rule running a commit picked before the floor (R2Picked), because adding R2Picked to the other five approvals takes minutes.
 
 A check holds to the floor it read. A forget acknowledged between a passing read and Docker's start is the accepted handoff race, not a break.
 
 ## Run it
 
 ```
-cd core && cargo test -p ployz-verify service_floor -- --nocapture
+cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^service_floor::/)' --no-capture
 ```
 
-A few seconds. Green means the shipped test passes every property and reaches every `sometimes`, and each mutation test breaks its property:
+Green is 11 passing tests. `no_approval_below_the_floor_is_used_once_the_floor_is_read` and `a_picked_commit_is_held_to_the_floor_at_both_times` check every property and reach every `sometimes`; the first takes about 30 s, and `each_creation_after_the_forget_needs_the_decision_it_witnesses`, which explores the whole model three times, about 45 to 60 s on a shared machine. Each mutation test breaks its property:
 
 - `the_recheck_reads_the_floor`: `still_holds` and `Standing::admits` skip the floor.
 - `a_verified_build_reads_the_floor_too`: `rule_floor` runs only for a build checked online. The recheck still refuses the create, so this guard spares only the pull.
 - `each_key_keeps_its_own_time`: a kept admission keeps one newest time for all its keys.
 - `a_forget_ahead_is_refused_not_clamped`: a forget past the guard raises the floor to the guard.
+- `a_deploy_marked_to_forget_raises_the_floor_as_it_is_admitted`: only the forget route raises the floor.
+- `a_start_asks_whether_its_key_still_covers_it`: a start asks only whether its keys are trusted.
+- `a_start_asks_for_every_sealed_part_the_container_opened`: a start asks whether a key covers the Service, not the Sealed parts the Container opened.
+- `a_picked_commit_reads_the_floor_too`: a rule admission reads the floor at the rule's time only, not at its pick's.
+- `each_creation_after_the_forget_needs_the_decision_it_witnesses`: an inclusive floor, a rule retired for good, and a floor per Cluster each leave a creation after the forget unreached.
 
 ## Real bug or model error
 
@@ -46,4 +59,4 @@ A counterexample is a lead. Check each step of the printed story against the fun
 
 ## Bounds and blind spots
 
-One Machine, one Service with a sibling at no floor, two honest forgets, one forget ahead, five approvals, two kept Containers, one crash, a clock that reaches two minutes. Out of scope: a second Machine, the forget fan-out, the join that hands floors to a new Server, and signature checks.
+One Machine, one Service with a sibling at no floor, two honest forgets, one forget ahead, five approvals (or R2 and R2Picked), two kept Containers, key B removed and narrowed, one crash, a clock that reaches two minutes. Out of scope: a second Machine, the forget fan-out, the join that hands floors to a new Server, and signature checks. Also out: session signatures, which `admit_versions` drops before `admit` once lapsed, so a lapsed session forget beside a standing Device signature admits without raising the floor, while a forget too far ahead refuses the admission; a rule build's grant and its recheck after GitHub (`admit_rule_grant`, `consume_rule_proof`, `check_rule_build`); Full access and Local creations; `Check` reads, which raise nothing; `AdmittedBy::Legacy` starts, which read no floor; the start of a pre-upgrade copy with no kept admission that its own run handed off (`operator_start_refusal`, verify-stop-first-restore); a clock moving backwards across a crash; CI-key edits whose floor time is the parent's.

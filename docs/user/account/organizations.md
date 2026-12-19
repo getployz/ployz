@@ -56,7 +56,7 @@ and Tailscale) and **Builds** (where builds run). See
 [Private networking](../services/private-networking.md) and
 [Where builds run](../builds/where-builds-run.md).
 
-![Organization → General: the domain and the Danger section](../images/organization-general.png)
+![Organization → General: its name and the Danger section](../images/organization-general.png)
 
 ## Invite people
 
@@ -242,8 +242,8 @@ is disabled.
 
 If a server is offline, the organization stays, disabled, until that server is back. Then click
 **Try again**. A server that now belongs to another cluster keeps the organization waiting the same way,
-since Ployz Cloud won't change it. Stop Ployz on that server, over SSH, with
-`sudo systemctl stop ployz.socket ployz`. Then [forget your servers](../servers/manage-servers.md#forget-servers-you-deleted)
+since Ployz Cloud won't change it. Stop Ployz on that server over SSH with
+`sudo systemctl stop ployz.socket ployz`. Then [forget your servers](../servers/remove-a-server.md#forget-servers-you-deleted)
 and click **Try again**. That server still belongs to the other cluster, so skip the uninstall step the Forget dialog
 mentions: start Ployz on it again with `sudo systemctl start ployz.socket ployz` once the forget finishes.
 

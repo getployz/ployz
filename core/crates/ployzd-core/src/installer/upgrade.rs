@@ -417,21 +417,32 @@ async fn work(
     result.map_err(Error::Upgrade)
 }
 
+pub(crate) enum ServicesDown {
+    Recorded(MachineUpgradeAttempt),
+    InstallationBusy,
+}
+
 pub(crate) fn record_services_down(
     data_dir: &Path,
-    attempt: MachineUpgradeAttempt,
+    run_dir: &Path,
+    attempt: &MachineUpgradeAttempt,
     error: String,
-) -> Result<MachineUpgradeAttempt, Error> {
+) -> Result<ServicesDown, Error> {
+    let _guard = match mutation::MutationGate::new(run_dir, data_dir).try_installation() {
+        Ok(guard) => guard,
+        Err(mutation::Error::Busy) => return Ok(ServicesDown::InstallationBusy),
+        Err(error) => return Err(error.into()),
+    };
     let mut stored = read(data_dir)?;
-    if stored.attempt != attempt {
-        return Ok(stored.attempt);
+    if stored.attempt != *attempt {
+        return Ok(ServicesDown::Recorded(stored.attempt));
     }
     stored.attempt.outcome = MachineUpgradeOutcome::Failed {
         stage: MachineUpgradeStage::Readiness,
         error,
     };
     write(data_dir, &stored)?;
-    Ok(stored.attempt)
+    Ok(ServicesDown::Recorded(stored.attempt))
 }
 
 /// Reconcile a retained receipt before serving requests after daemon restart.

@@ -1,18 +1,27 @@
 ---
 name: verify-stop-first-restore
-description: Model-check a stop-first Deploy run's hand-off of an old copy on its owner (the mark written with the Held write, the run's tagged stop, its create and its In) and the owner's Restore of that run (the durable run refusal under the Service's claim, the wait for the create lock, the handoff::next loop that removes the replacement, starts the old copy and routes it, the boot pass's resume) against late steps of a dead run, a resent create, a rollback, a person's stop and start, and a daemon crash, with the Stateright model in core/crates/ployz-verify/src/stop_first_restore.rs. Use when a change touches core/crates/ployz-decide/src/handoff.rs, ployzd's machine/local_machine/restore.rs, the handoffs or refused_runs tables in docker/spec_store.rs, restored_start, Leaving, Departure, stop_copy or hold_stopped in container.rs, the Held or Restore writes in rotation.rs, or the handoff and run fields the client sends from deploy/exec/stop_first.rs and cleanup.rs.
+description: Model-check a stop-first Deploy run's hand-off of an old copy on its owner (the mark written with the Held write, the run's tagged stop, create, In and rollback, which keeps a copy its start adopted) and the owner's Restore of that run (the run refusal under the Service's claim, the wait for the create lock, the handoff::next loop, the boot pass's resume) against late steps of a dead run, a resent create, a person's stop and start, and a daemon crash, with the Stateright model in core/crates/ployz-verify/src/stop_first_restore.rs. Use when a change touches core/crates/ployz-decide/src/handoff.rs, ployzd-core's restore.rs, the handoffs or refused_runs tables in spec_store.rs, restored_start, Leaving, Departure, stop_copy or hold_stopped in container.rs, start_kept or operator_start_refusal in admission.rs, the Held or Restore writes in rotation.rs, or what ployz-client sends from deploy/exec/stop_first.rs (compensate, restore_group, restore_old), start.rs, publish.rs and deploy/cleanup.rs.
 covers:
+  - core/crates/ployz-client/src/cluster.rs
   - core/crates/ployz-client/src/deploy/cleanup.rs
+  - core/crates/ployz-client/src/deploy/exec/hand_over.rs
+  - core/crates/ployz-client/src/deploy/exec/partway.rs
+  - core/crates/ployz-client/src/deploy/exec/publish.rs
   - core/crates/ployz-client/src/deploy/exec/start.rs
   - core/crates/ployz-client/src/deploy/exec/stop_first.rs
   - core/crates/ployz-decide/src/handoff.rs
+  - core/crates/ployz-model/src/domain/rotation.rs
+  - core/crates/ployzd-api/src/daemon.rs
   - core/crates/ployzd-core/src/docker/lifecycle.rs
   - core/crates/ployzd-core/src/docker/mod.rs
   - core/crates/ployzd-core/src/docker/spec_store.rs
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs
   - core/crates/ployzd-core/src/machine/local_machine/container.rs
   - core/crates/ployzd-core/src/machine/local_machine/restore.rs
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
-sync:
+  - core/crates/ployzd-core/src/machine/local_machine/switch.rs
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
+sync: 1e8715b35b01c649d7e9fcd8b4ec36eb7772f961
 ---
 
 # Verify stop-first restore
@@ -21,7 +30,7 @@ The model in `core/crates/ployz-verify/src/stop_first_restore.rs` explores one S
 
 The properties, in one sentence each:
 
-- O and N never run at once, unless a person started O.
+- O and N never run at once, unless a person started O. The shipped code breaks this one (NIC-981): when the health of an N R's start counted as adopted fails, `compensate` keeps that N and still restores O. A start counts its own new N as adopted too when the `runs_global` read fails (`adopts_running`'s `unwrap_or(true)`).
 - No Held, stop, create, start or In of R lands after R's refusal.
 - A mark of a refused run always has a Restore working on it, or a boot that resumes one.
 - A Restore takes at most four steps per copy.
@@ -35,29 +44,29 @@ Each `sometimes` is reached: a Restore that brings back an O the run stopped, on
 
 ## What each step copies
 
-The run's steps, as `ployz/src/deploy/exec/stop_first.rs` and `start.rs` send them. A start of an existing copy names the run in `ContainerWant::Running`'s `run`, and a create in the new copy's `deployment_id`; `converge_now` and `route_in` take the acting run from there through `acting_run` and carry it to the start and to the In write:
+The run's steps, as ployz-client's `deploy/exec/stop_first.rs`, `start.rs` and `publish.rs` send them. A start of an existing copy names the run in `ContainerWant::Running`'s `run`, and a create in the new copy's `deployment_id`; `converge_now` and `route_in` take the acting run from there through `acting_run` and carry it to the start and to the In write:
 
-- **Hold O** with N's slot: a Held write under the Service's claim that marks the hand-off in the same transaction (`rotation.rs` `write` with `HandoffWrite::Mark`, `spec_store.rs` `set_rotation_from`). A Held write O already meets marks nothing.
+- **Hold O** with N's slot: a Held write under the Service's claim that marks the hand-off in the same transaction (`rotation.rs` `write` with `HandoffWrite::Mark`, `spec_store.rs` `set_rotation_from`). A Held write O already meets marks nothing, and neither does an Operator's Held write of a stopped copy with no kept admission (`unrestartable`).
 - **Hold O** applies only to an In O; a Pending O is only stopped.
-- **Stop O**, tagged with R (`StopBy::Run`): the drain, then `Leaving::leave` and Docker's stop under the claim (`stop_checked`). A stop already draining when a Restore starts is checked after.
+- **Stop O**, tagged with R (`StopBy::Run`): `Leaving`'s refusal check at the withdrawal, the drain, then `Leaving::leave` and Docker's stop under the claim (`stop_out_of_rotation` → `stop_checked`); an O already stopped goes to `hold_stopped` (`ContainerStep::Hold`). A stop already draining when a Restore starts is checked after.
 - **Create N**: the fence under the create lock on the acting run (`create_and_start`) and on N's label (`create_with_admission`'s admission), Docker's create, then N's start under the Service's claim (`restored_start`, which takes the `ServiceTurn` and fences R, the run the create names), all under the lock. A create that finds N already made adopts it and skips the admission; its start goes through `start_container`, fenced on R the same way, and one already running skips the start, so only the In write fences it.
-- **In N**, sent by R. Then O retires: **Out O** expecting `Held(R)`, then **Gone O**.
-- Or a rollback after the create or the In: **Gone N** with no drain; an N that is In is then **Held** (no mark) and **stopped** for R; then **In O**, sent by R, which starts O and routes it, fenced on R although an earlier run made O. A Pending O is started again instead, by a Pending start sent by R. A refused Stop O puts O back the same way.
+- **In N**, sent by R (`publish.rs` `route_new`), refused once R is refused even when N is already In (`route_in` and `write`'s Met arm). Then O retires: **Out O** expecting `Held(R)`, then **Gone O**.
+- Or a rollback after the create or the In (`restore_group`): **Gone N** with no drain (`start.rs` `discard_new`), except an N the start adopted from another run, which stays and blocks the Machine, so O stays stopped; an N that is In is then **Held** (no mark) and **stopped** for R; then **In O**, sent by R, which starts O and routes it, fenced on R although an earlier run made O. A Pending O is started again instead, by a Pending start sent by R. A refused Stop O puts O back the same way. A start whose N fails its health goes through `compensate` instead: it removes an N it made and restores O, and keeps an adopted N but still restores O, which is NIC-981.
 
-A Restore (`restore.rs`) runs in a task of its own that outlives the caller: R's refusal under the Service's claim with a read of the marks, then, as the daemon's Operator, a wait for the create lock, then per marked copy a loop of `handoff::next` reads and one step each, under its own claims: take out an N R holds (`take_out_replacement`, expecting `Held(R)` and rechecking the mark), remove N (a Gone through `converge_now` with the hand-off as `replaced`, so `Departure::Replaced` rechecks the exact mark at the withdrawal, under the stop's claim after the drain, and under the removal's claim), start O (`start_handed_off`, rechecking the mark and the empty slot under the claim), O's health outside any claim, then O's In write (`HandoffWrite::WhileHandedOff`, rechecking `Held(R)` and the mark). An N that is In, or that another run holds, is kept. A failed step, or the same step twice, ends it `Failed`, and `end_handoff` deletes the mark. A person's stop of O (`ployz service stop`, `StopBy::Person`) ends the hand-off under the claim in `Leaving::leave`; `stop_copy` sends a copy it finds `AlreadyStopped` through `hold_stopped` for the same check. The boot pass (`resume_restores`) resumes a Restore for each mark whose run is refused. A person's start (`ployz service start`, a `Running` want no run sends) of a copy `Held(R)` uses R only as the rotation it expects. While a Restore of the copy is open (`open_restore`) it is refused at once with `handoff::restoring`: by `route_in` before anything else, and again under the claim by its start (`restored_start`) and its In write. It never waits, so a Move's In of its copy, sent with no run while the Move holds the switch, can't hold the switch against a Restore's start of O. The model has the start hold the switch from its start to its In, and a Restore's Start wait for it.
+A Restore (`restore.rs`), asked by the next deploy (`partway.rs` `restore_stopped_partway`), by `ployz service start` (`cleanup.rs` `start_or_take_back_handoff`) or by `cluster.rs` `hand_back`, runs in a task of its own that outlives the caller: R's refusal under the Service's claim with a read of the marks, then, as the daemon's Operator (or as a Full-scope caller on the local socket), a wait for the create lock (`turns.rs` `wait_for_creates`), then per marked copy a loop of `handoff::next` reads and one step each, under its own claims: take out an N R holds (`take_out_replacement`, expecting `Held(R)` and rechecking the mark), remove N (a Gone through `converge_now` with the hand-off as `replaced`, so `Departure::Replaced` rechecks the exact mark at the withdrawal, under the stop's claim after the drain, and under the removal's claim), start O (`start_handed_off`, which takes the switch first for a Provisioned holder, then rechecks the mark and the empty slot under the claim and starts through `start_kept` with R, whose Operator check admits a pre-upgrade copy only under R's mark), O's health outside any claim, then O's In write (`HandoffWrite::WhileHandedOff`, rechecking `Held(R)`, the mark and that O runs). An N that is In, or that another run holds, is kept. A failed step, or the same step twice, ends it `Failed`, and `end_handoff` deletes the mark. A person's stop of O (`ployz service stop`, `StopBy::Person`) ends the hand-off under the claim in `Leaving::leave`; `stop_copy` sends a copy it finds `AlreadyStopped` through `hold_stopped` for the same check. The boot pass (`resume_restores`, from `ployzd-api`'s `daemon.rs`) resumes a Restore for each mark whose run is refused. A person's start (`ployz service start`, a `Running` want no run sends) of a copy `Held(R)` uses R only as the rotation it expects. While a Restore of the copy is open (`open_restore`) it is refused at once with `handoff::restoring`: by `route_in` before anything else, and again under the claim by its start (`restored_start`) and its In write. It never waits, so a Move's In of its copy, sent with no run while the Move holds the switch, can't hold the switch against a Restore's start of O. The model has the start hold the switch from its start to its In, and a Restore's Start wait for it.
 
 ## Run it
 
 ```
-cd core && cargo test -p ployz-verify stop_first_restore -- --nocapture
+cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^stop_first_restore::/)' --no-capture
 ```
 
-Green means the shipped model keeps every property and reaches every `sometimes`, and each mutation test breaks its property:
+Green is 23 passing tests, each a second or two. `shipped_breaks_only_one_running` checks that the shipped model breaks only `O and N never run at once` and reaches every `sometimes`; `compensate_restores_o_beside_an_adopted_n` prints the finding's path (NIC-981); `the_fix_keeps_one_copy_running` checks every property once `compensate` leaves O stopped beside an adopted N it keeps. When NIC-981 is fixed, make that fix the shipped behaviour and fold the three back into one check of every property. Each mutation test breaks its property, on a path without the finding:
 
 - `the_create_is_fenced_at_admission`: a create's admission skips the refusal.
 - `the_start_of_a_pending_copy_is_fenced`: a start of R's Pending copy skips the refusal.
 - `the_hold_is_fenced`: a Held write for R skips the refusal.
-- `a_draining_stop_is_fenced`: a stop tagged with R skips the refusal.
+- `a_draining_stop_is_fenced`: a stop tagged with R skips the refusal. The In write's running check keeps a Restored O running even then, so the break is the late stop itself.
 - `the_in_of_the_runs_copy_is_fenced`: an In write of R's copy skips the refusal.
 - `the_restore_waits_out_the_create_lock`: the Restore reads the slot without waiting.
 - `the_start_rechecks_the_mark`: the Restore's start skips the mark under the claim.
@@ -81,4 +90,4 @@ A counterexample is a lead. Check each step of the printed story against the cod
 
 ## Bounds and blind spots
 
-One Service, one Machine, one old copy, one run, two crashes, two asks, one person's stop and start, one resend, one copy another run lands in R's slot, and only while O is stopped. Out of scope: several marked copies on one Machine, which a Restore loops one at a time; two Restores of one run at once; an N another run holds; Docker's restart policy; N or O exiting on their own; a resend before the refusal; the health wait between a start and its In write, taken as one step; the drain of N, folded into the gap between the Restore's read and its removal, and the stop and the removal of N, taken as one step; the reads of `handoff_next`, taken as one; the Provisioned Volume holder check. The run's retirement of O (Out expecting `Held(R)`, then Gone) carries no fence: it follows only an In of N, which the Restore keeps.
+One Service, one Machine, one old copy, one run, two crashes, two asks, one person's stop and start, one resend, one copy another run lands in R's slot, and only while O is stopped. Out of scope: several marked copies on one Machine, which a Restore loops one at a time; two Restores of one run at once; an N another run holds; Docker's restart policy; N or O exiting on their own; a resend before the refusal; the health wait between a start and its In write, taken as one step; the drain of N, folded into the gap between the Restore's read and its removal, and the stop and the removal of N, taken as one step; the reads of `handoff_next`, taken as one; the Provisioned Volume holder check, which refuses NIC-981's start of O for a Service with one; the health of an N R made. `compensate` restores O whatever its removal of N answered, and a cancelled Global start keeps a running N it made (`FailedStart::Retain`) and restores O too; both are part of NIC-981 and not in the model. Also out: a Move (`hand_over.rs`), which marks O on its Server with the destination's slot, so a Restore there finds the slot empty and the Volume fence (`volume_fence`) keeps O from starting; pre-upgrade copies with no kept admission (`unrestartable`, `operator_start_refusal`); a person's stop of an In or Pending copy, which `user_stop` first holds under a fresh run or its label's run; `user_restart` of a Held copy; the rollback's later steps on a Held N (its retirement once O came back, or its In again when none did, `leave_unstopped`); global keyed-by-spec retention of a refused N (`FailedStart::Retain`); stops by slot key; a Restore's start refused by admission, storage or the Baton. The run's retirement of O (Out expecting `Held(R)`, then Gone) carries no fence: it follows only an In of N, which the Restore keeps.

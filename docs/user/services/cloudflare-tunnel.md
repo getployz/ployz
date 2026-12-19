@@ -163,7 +163,7 @@ token sealed for your servers; nobody reads it back, and a server that joins lat
 its own.
 
 The CLI seals the token on your computer, to your cluster's key. Through Ployz Cloud, it seals only
-to the key [pinned on your computer](../servers/manage-servers.md#pin-your-clusters-key), so run
+to the key [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key), so run
 `ployz device pin` once. Until you do, or when Ployz Cloud sends another key, the command
 stops before it asks for the token and nothing changes. Over `--connect ssh://` it reads the key
 from that server and needs no pin.
@@ -188,9 +188,9 @@ runs, or **closed** when its web server isn't running. `--json` returns the same
 ployz ingress use public
 ```
 
-The ports open on every server, and the tunnel stops. Point your DNS records at your servers
+The ports open on every server, and the tunnel stops. Point your DNS at your servers
 again, as [Domains](domains.md#point-dns-at-your-servers) shows, and Ployz orders certificates for
-the domains that need them. Delete the tunnel in Cloudflare when you're done.
+the domains that need them. Delete the tunnel in Cloudflare when you're done with it.
 
 ## Replace the token
 

@@ -1,7 +1,8 @@
 ---
 name: verify-runner-standing
-description: Model-check how a Deployment's runner reads its standing in the Config Store (the standing() reads every CANCEL_POLL inside connecting and renewing, renewing's abort, the read after executing, the gate before fill_ingress, the Run::over latch, and executed's record and resend) and how the store keeps the run's outcome and shows its deleted Volumes, against a user's cancel, a newer claim taking the Environment over, and forget_cluster's cancel_in_flight, with the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployz-client/src/sdk/store_runner.rs (run_deployment_expecting, execute, connecting, renewing, CANCEL_POLL, read_of, Run::standing, Run::over, executed, interrupted, fill_ingress, remove_volumes' call), core/crates/ployz-decide/src/standing.rs (Read, Standing, Over, standing, Latch), core/crates/ployz-store/src/deployment/record.rs (record's Alive, Prepared, Executed, NotExecuted and Abandoned arms, finish, end), core/crates/ployz-store/src/deployment/claim.rs (claim's takeover and re-claim), core/crates/ployz-store/src/deployment/outcomes.rs (the removed_volume projection), core/crates/ployz-store/src/deployment/lifecycle.rs (cancel, cancel_in_flight), core/crates/ployz-store/src/deployment/mod.rs (running, ended, owned_elsewhere, lapsed), core/crates/ployz-model/src/config/runtime_outcome.rs (how Interrupted projects), or core/crates/ployz/src/sdk/store_call.rs.
+description: Model-check how a Deployment's runner reads its standing in the Config Store (the standing() reads every CANCEL_POLL inside connecting and renewing, renewing's abort, the read after executing, the gate before fill_ingress, the Run::over latch, and executed's record and resend) and how the store keeps the run's outcome and shows its deleted Volumes, against a user's cancel, a newer claim taking the Environment over, and forget_cluster's cancel_in_flight, with the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployz-client/src/sdk/store_runner.rs (run_deployment_in, execute, connecting, renewing, CANCEL_POLL, read_of, Run::standing, Run::over, executed, interrupted, fill_ingress, remove_volumes' call), core/crates/ployz-decide/src/standing.rs (Read, Standing, Over, standing, Latch), core/crates/ployz-store/src/deployment/record.rs (record's Alive, Prepared, Executed, NotExecuted and RuntimeFailed arms, finish, end), core/crates/ployz-store/src/deployment/claim.rs (claim's takeover, re-claim), core/crates/ployz-store/src/deployment/outcomes.rs (the removed_volume projection), core/crates/ployz-store/src/deployment/lifecycle.rs (cancel, cancel_in_flight), core/crates/ployz-store/src/deployment/mod.rs (running, ended, owned_elsewhere, lapsed), core/crates/ployz-model/src/config/runtime_outcome.rs (how Interrupted projects), or core/crates/ployz-client/src/sdk/store_call.rs.
 covers:
+  - core/crates/ployz-client/src/sdk/deploy.rs
   - core/crates/ployz-client/src/sdk/store_call.rs
   - core/crates/ployz-client/src/sdk/store_runner.rs
   - core/crates/ployz-decide/src/standing.rs
@@ -12,12 +13,12 @@ covers:
   - core/crates/ployz-store/src/deployment/outcomes.rs
   - core/crates/ployz-store/src/deployment/record.rs
   - core/crates/ployz-store/src/teardown.rs
-sync: 48582970f957293b4e37d63c7620a5d620b4a24b
+sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
 
 # Verify the runner's standing
 
-The model in `core/crates/ployz-verify/src/runner_standing.rs` explores every interleaving of one Deployment's run with the Config Store that holds its status. The runner claims the Deployment (`Run::claim` in `core/crates/ployz-client/src/sdk/store_runner.rs`), dials under `connecting` (`run_deployment_expecting`), then plans, or builds and prepares, under `renewing` (`execute`, `Run::prepare`). It records the Deploy Preview (`execute`), executes under `renewing` (`execute`), deletes the Volumes the Deploy removes (`remove_volumes` in `execute`), fills ingress (`fill_ingress`) and records what executing did through `executed`.
+The model in `core/crates/ployz-verify/src/runner_standing.rs` explores every interleaving of one Deployment's run with the Config Store that holds its status. The runner claims the Deployment (`Run::claim` in `core/crates/ployz-client/src/sdk/store_runner.rs`), dials under `connecting` (`run_deployment_in`), then plans, or builds and prepares, under `renewing` (`execute`, `Run::prepare`). It records the Deploy Preview (`execute`), executes under `renewing` (`execute`), deletes the Volumes the Deploy removes (`remove_volumes` in `execute`), fills ingress (`fill_ingress`) and records what executing did through `executed`.
 
 While it awaits a piece of work, `connecting` and `renewing` call `standing()` every `CANCEL_POLL`, 2 s (`CANCEL_POLL`, `connecting`, `renewing`), and the work can end before the next call (the arm of each that returns the work's result). `execute` also calls it once after executing and once at the gate before `fill_ingress`. `Run::standing` returns the latch `Run::over`, a `ployz_decide::standing::Latch`, once it holds an `Over`, and otherwise sends `record(RunEvidence::Alive)`, maps the answer to a `Read` with `read_of`, and `Latch::settle`s it through `ployz_decide::standing::standing`:
 
@@ -30,7 +31,7 @@ While it awaits a piece of work, `connecting` and `renewing` call `standing()` e
 | `Err` with code Conflict | `Over(Ended)` | yes |
 | any other `Err` | `Unread` | no |
 
-Every site stops on `Cancel` and `Over`, and goes on on `Keep` and `Unread`. The read after executing is the exception: on `Cancel` it goes on, since deleting is never interrupted, and on `Over(Lost)` it records Interrupted (`execute`, `interrupted`). `execute` reads `record(Prepared)`'s answer through the same `standing`, with no latch. The model gives each read its own step.
+Every site stops on `Cancel` and `Over`, and goes on on `Keep` and `Unread`. The read after executing is the exception: on `Cancel` it calls `running.abort()` and goes on to the gate, and a Deploy whose cancel token is set deletes no Volume (`execute`'s `!running.cancel.is_cancelled()`, since fb3666c754); on `Over(Lost)` it records Interrupted (`execute`, `interrupted`). An executing that `renewing` aborted sets the same token, so a Success that comes back after the abort deletes nothing either. `execute` reads `record(Prepared)`'s answer through the same `standing`, with no latch. The model gives each read its own step.
 
 `executed` sends `record(Executed)`. When the store refuses it as a Conflict and the run attempted no Volume deletion (every removal `Omitted`; a `Failed` removal counts as attempted), it sends the outcome again as Interrupted and returns that answer, or the first refusal if the store refuses again (`executed`). The store answers that resend in one of three ways:
 
@@ -42,7 +43,7 @@ The store does not refuse Interrupted from a Running or Cancelling Deployment: `
 
 Meanwhile the store takes three steps. A user's `cancel` moves Running to Cancelling (`deployment/lifecycle.rs`). Another Deployment's `claim` sets this one Unknown and leaves its runner column (`deployment/claim.rs`). `forget_cluster` (`core/crates/ployz-store/src/teardown.rs`) runs `cancel_in_flight`, which sets it Cancelled (`deployment/lifecycle.rs`).
 
-The model also copies what the store shows of the deleted Volumes. `removed_volume` reads them Removed only for a Success outcome, and NotAttempted for any other (`node_outcomes`' `removed_volume`, `core/crates/ployz-store/src/deployment/outcomes.rs`). An Interrupted outcome projects to Failed with reason Interrupted (`core/crates/ployz-model/src/config/runtime_outcome.rs:208-220`).
+The model also copies what the store shows of the deleted Volumes. `removed_volume` reads them Removed only for a Success outcome, and NotAttempted for any other (`node_outcomes`' `removed_volume`, `core/crates/ployz-store/src/deployment/outcomes.rs`). An Interrupted outcome projects to Failed with reason Interrupted (`core/crates/ployz-model/src/config/runtime_outcome.rs:219-233`).
 
 Nothing calls the real runner or store. The model is a hand copy, and it drifts unless you keep it in step. `ployz-verify` dev-depends only on `ployz-core` and `stateright` (`core/crates/ployz-verify/Cargo.toml`). So a product change leaves the model green, without even recompiling it, until you copy the change in.
 
@@ -51,16 +52,16 @@ Each store call is one step, because `record` (`deployment/record.rs`), `claim` 
 What `record(RunEvidence::Alive)` returns, as the model reads it:
 
 - `Ok(Running)` or `Ok(Cancelling)`: the Alive arm calls `running` (`deployment/record.rs`), which passes both (`running` in `core/crates/ployz-store/src/deployment/mod.rs`).
-- `Ok(Unknown)`: the Alive arm skips `running` for an Unknown Deployment (`deployment/record.rs`). The owner check still passes, since the takeover leaves the runner column (`record`'s owner check, `claim`'s takeover).
+- `Ok(Unknown)`: the Alive arm skips `running` for an Unknown Deployment and only records the lost runner through `lose_runner`, which leaves an ended one as it was when no cleanup is pending (`deployment/record.rs`). The owner check still passes, since the takeover leaves the runner column (`record`'s owner check, `claim`'s takeover).
 - `Err(conflict "This Deployment already ended")`: `running` refuses an Applied, Failed or Cancelled one (`ended` in `deployment/mod.rs`).
-- `Err(unavailable)`: `store_call` gave up waiting or running (`core/crates/ployz-client/src/sdk/store_call.rs:41-56`). The model allows one such failure (`failing`).
+- `Err(unavailable)`: `store_call` gave up waiting or running (`bounded` in `core/crates/ployz-client/src/sdk/store_call.rs`). The model allows one such failure (`failing`).
 
 The properties, each one sentence:
 
 - `TAKEOVER_KEEPS_OUTCOME`: **a run never returns with its `Executed` refused because the Deployment went Unknown.** This is finding 1. Without the resend, the store keeps no outcome for a run that executed (`record`'s `taken_over` check).
 - `DELETIONS_KEPT`: **once the run returned, the Deployment's nodes show the Volumes it deleted as Removed, unless `cancel_in_flight` ended the Deployment.** This is finding 1 with Volumes deleted. It checks only the `removed_volume` node projection (`removed_volume` in `deployment/outcomes.rs`), not Applied State. `cancel_in_flight` is exempt because `forget_cluster`, which runs it, lets go of the Organization's Applied State and Volumes' fixed storage (`forget_cluster` in `teardown.rs`, which deletes `CLUSTER_TABLES` and `config_volume_storage`).
-- `NO_WORK_AFTER_END`: **once a read said the run is over, the runner starts no work, and keeps on none but deleting Volumes.** "Over" is Unknown or ended, the two `running` refuses (`running` and `ended` in `deployment/mod.rs`). Deleting is exempt from "keeps on" because its abort is `|| ()` by design (`remove_volumes`' call in `execute` in `store_runner.rs`). This is finding 2.
-- `HEEDS_CANCEL`: **while its last read said Cancelling, the runner starts or keeps on no work but deleting Volumes.** Deleting is exempt because the code never stops it on a cancel: the read before `remove_volumes` goes on on `Cancel` (`execute` in `store_runner.rs`), and its abort is `|| ()` (the same call).
+- `NO_WORK_AFTER_END`: **once a read said the run is over, the runner starts no work, and keeps on none but deleting Volumes.** "Over" is Unknown or ended, the two `running` refuses (`running` and `ended` in `deployment/mod.rs`). Deleting is exempt from "keeps on" because its `renewing` abort is `running.abort()`, which the deletion does not watch, by design (`remove_volumes`' call in `execute` in `store_runner.rs`). This is finding 2.
+- `HEEDS_CANCEL`: **while its last read said Cancelling, the runner starts no work, and keeps on none but deleting Volumes.** Since fb3666c754 a `Cancel` on the read before `remove_volumes` aborts the Deploy and deletion does not start (`execute` in `store_runner.rs`), so starting deletion is no longer exempt. Keeping on deleting still is: its abort, `running.abort()`, does not stop it (the same call). Until this sync the property read "starts or keeps on no work but deleting Volumes", from when the read before `remove_volumes` went on to delete on `Cancel`.
 - `TAKEN_OVER_INTERRUPTED`: **the store keeps no outcome but Interrupted on a Deployment that went Unknown.** This is what `record`'s takeover refusal keeps (`record`'s `taken_over` check).
 
 ## Run it
@@ -69,16 +70,16 @@ The properties, each one sentence:
 cd core && cargo nextest run -p ployz-verify runner_standing --no-capture
 ```
 
-A warm run of the nineteen tests takes about a second. The model has four shapes, built in the tests module:
+A warm run of the twenty tests takes about a second. The model has four shapes, built in the tests module:
 
 - `as_is()`: the code as it is.
-- `as_was()`: the code before `Standing`, which is `as_is` with four `Broken` flags set: `latch_does_not_stick`, `ended_reads_as_keep`, `unknown_reads_as_keep` and `no_resend`.
+- `as_was()`: the code before `Standing`, with fb3666c754's cancel token kept so that `HEEDS_CANCEL` names only that code's own gaps, which is `as_is` with four `Broken` flags set: `latch_does_not_stick`, `ended_reads_as_keep`, `unknown_reads_as_keep` and `no_resend`.
 - `store_fixed()`: the code as it is with a store change the code does not have (`store_fix`), described under What is still open.
 - `failing(model)`: any of them with one `standing()` read that may fail.
 
-With one failed read, the code as it is has 526 states, the code as it was 669, and the store fix 526. `the_code_loses_an_outcome_only_after_deleting_volumes`, `the_code_as_it_was_breaks_only_the_findings` and `a_converting_store_would_keep_the_outcome_and_the_deletions` print the counts. Each story prints under its test's name, in brackets above it (`first_break`). CI runs `ployz-verify` in its workspace nextest (`.github/workflows/ci.yml:159`, `:224`), so a red model blocks the PR.
+With one failed read, the code as it is has 592 states, the code as it was 756, and the store fix 592. `the_code_loses_an_outcome_only_after_deleting_volumes`, `the_code_as_it_was_breaks_only_the_findings` and `a_converting_store_would_keep_the_outcome_and_the_deletions` print the counts. Each story prints under its test's name, in brackets above it (`first_break`). PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it nightly and on a manual run, within a 30-minute limit, so a red model shows there, not on the PR.
 
-The run is green when all nineteen tests pass. Read them as five groups.
+The run is green when all twenty tests pass. Read them as five groups.
 
 - **What is left of finding 1.** `the_code_still_loses_the_volumes_a_run_deleted_once_taken_over` passes by finding a counterexample on the code as it is, and prints it: a takeover after the read that let `remove_volumes` start. Read it under What is still open.
 - **The whole model.**
@@ -98,12 +99,13 @@ The run is green when all nineteen tests pass. Read them as five groups.
 | The gate skips `fill_ingress` on `Over(Ended)` (`execute`'s gate) | `gate_ignores_ended` | `fill_ingress_needs_the_gate_to_stop_on_ended` | `NO_WORK_AFTER_END` |
 
   `the_code_needs_its_latch_to_stick` runs `failing(...)`, since only a failed read can follow Lost or Ended with another answer: `actions` offers no store step once the Deployment is Unknown or ended. `every_sometimes_needs_what_it_names` cannot show the latch, because with `latch_does_not_stick` set every `COVERAGE` row is still reached.
-- **The code's older guards.** Six tests each drop one guard from `as_is()` and expect the property it keeps to break.
+- **The code's older guards.** Seven tests each drop one guard from `as_is()` and expect the property it keeps to break.
   - `connecting_needs_its_cancel_check` drops `Cancel` stopping `connecting` (`store_runner.rs`) and breaks `HEEDS_CANCEL`.
   - `renewing_needs_its_abort` drops `renewing`'s abort and breaks `HEEDS_CANCEL`.
   - `executing_needs_the_prepared_cancel_check` drops the `Cancel` check on `record(Prepared)`'s answer (`execute`) and breaks `HEEDS_CANCEL`.
   - `deleting_needs_the_read_after_executing` makes that read take `Over(Lost)` as keep (`execute`) and breaks `NO_WORK_AFTER_END`.
   - `fill_ingress_needs_the_gate` drops the gate's `Cancel` check (`execute`) and breaks `HEEDS_CANCEL`.
+  - `deleting_needs_the_cancel_token` (`deletes_after_cancel`) puts back the code before fb3666c754: the read after executing goes on to delete on `Cancel`, and deleting ignores `running.cancel`. It breaks `HEEDS_CANCEL`.
   - `the_store_needs_its_takeover_refusal` drops `running` for a non-Interrupted `Executed` on an Unknown Deployment (`record`'s `taken_over` check) and breaks `TAKEN_OVER_INTERRUPTED`.
 - **The store fix's parts.** Two tests each drop one part of `store_fixed()`. They are under What is still open.
 
@@ -116,14 +118,14 @@ Passing `breaks` an `always` that holds panics with "a path breaks the property"
 Finding 1 is closed except when the run deleted Volumes. `the_code_still_loses_the_volumes_a_run_deleted_once_taken_over` prints 9 rows:
 
 1. The runner claims, dials, and plans or builds and prepares (`Run::claim`, `connecting` and `execute` in `store_runner.rs`). `record(Prepared)` keeps the preview, and its answer reads `Keep`, so executing starts (`execute`).
-2. Executing returns a Success. The read after executing says `Keep` (`execute`), and `remove_volumes` starts under `renewing` with the no-op abort `|| ()` (`execute`).
+2. Executing returns a Success. The read after executing says `Keep` (`execute`), and `remove_volumes` starts under `renewing`, whose abort the deletion does not watch (`execute`).
 3. Another Deployment of the Environment is claimed. Its takeover saves this one Unknown and leaves its runner column (`claim`'s takeover).
 4. `remove_volumes` returns the Volumes it deleted. The gate reads `Ok(Unknown)`, latches `Over(Lost)`, and skips `fill_ingress` (`execute`'s gate in `store_runner.rs`).
 5. `executed` sends the Success, naming the deleted Volumes (`execute`, `executed`). The Deployment is Unknown and the outcome not Interrupted, so `running` refuses it (`record`'s `taken_over` check, `running` in `deployment/mod.rs`). The run deleted Volumes, so it sends nothing again, and `execute` returns the refusal (`execute`, `executed` in `store_runner.rs`).
 
 No `standing()` read fails on this path. The runner cannot keep this outcome alone. A resend as Interrupted would be kept, but the store reads an Interrupted outcome's deleted Volumes NotAttempted (`removed_volume` in `deployment/outcomes.rs`), so it would say the Volumes still exist. The refusal at least claims nothing.
 
-On the CLI, the refusal makes the run's command say the Deployment was replaced. On Cloud, `runStoreDeployment` catches the conflict as `{ nothingToRun }` (`dashboard/src/modules/config-store/store-deployment.server.ts:129`). The function then marks the Volumes done, skips `retire-old` (`dashboard/src/modules/config-store/store-deployment.inngest.ts:85`), and skips `mail-failure`, which runs only for a `ran` result with trouble (`deploymentTrouble`, `:106-107`). `onFailure`, which calls `stopStoreDeploymentRun` (`:45-50`), never runs. A run that sent its outcome again as Interrupted returns `Ok` with the Deployment Unknown instead, so Cloud reads `ran` and mails the failure.
+On the CLI, the refusal makes the run's command say the Deployment was replaced. On Cloud, `runStoreDeployment` catches the conflict as `{ nothingToRun }` (`dashboard/src/modules/config-store/store-deployment.server.ts:76`), and the function skips `mail-failure`, which runs only for a `ran` result with trouble (`deploymentTrouble`, `dashboard/src/modules/config-store/store-deployment.inngest.ts:100-101`). A run that sent its outcome again as Interrupted returns `Ok` with the Deployment Unknown instead, so Cloud reads `ran` and mails the failure.
 
 Closing it needs the store change `store_fixed()` models. `record` keeps a non-Interrupted `Executed` for an Unknown Deployment as Interrupted, in the same transaction, where the code refuses it (`record`'s `taken_over` check). `removed_volume` shows an Interrupted outcome's deleted Volumes, where the code reads them NotAttempted for anything but a Success (`removed_volume` in `deployment/outcomes.rs`). Each part is a field of `StoreFix`, and a test sets that field on `Variant::Proposed(StoreFix { .. })` to break the property it keeps on `store_fixed()`:
 
@@ -139,11 +141,11 @@ When the store change lands, model it as the code writes it, make `store_fix` th
 A failure prints the test name, the property, the model's flags, and a numbered story cut at the first state in BFS order that breaks the property, so the last row is the broken state. For a `sometimes`, the story is cut at the first state that reaches it (`first_break`). `breaks` keeps that first path with a visitor and stops at the first discovery (`finish_when(HasDiscoveries::AllOf(..))`). `breaks_where` keeps the first one that also passes a filter on the path, and explores the whole model. Each row is one step in the code's words, followed by the Deployment's row and the runner once it ran, for example:
 
 ```
- 8. Runner: executed records its outcome, naming the deleted Volumes; the Deployment is Unknown and the outcome not Interrupted: running() refuses it; the run deleted Volumes, so it sends nothing again; executed returns that Err (store_runner.rs executed, record.rs record)
+ 8. Runner: executed records its outcome, naming the deleted Volumes; the Deployment is Unknown and the outcome not Interrupted: running() refuses it; the run deleted Volumes, so it sends nothing again; executed returns that Err (store_runner.rs executed, deployment/record.rs record)
     store: status=Unknown preview=true outcome=None shows_removed=false | runner: Returned last_read=Unknown removed=true standing=Lost
 ```
 
-`status` is the Deployment's status. `Ended` stands for Applied, Failed or Cancelled. `preview` is whether `record(Prepared)` kept the Deploy Preview. `outcome` is what the store kept, `None` until a record ends the run. `shows_removed` is whether `removed_volume` reads the deleted Volumes Removed. `runner` is the phase in `run_deployment_expecting` and `execute`. A `renewing` phase carries whether its abort ran. `last_read` is what the last `standing()` call that read the store, or `record(Prepared)`'s answer, said. `removed` is whether `remove_volumes` returned. `standing` is the latch `Run::over`: `Keep` until a read latches `Lost` or `Ended`. A row says `(under Broken)` where a flag skipped a guard, and `(the store fix)` where the store fix acted.
+`status` is the Deployment's status. `Ended` stands for Applied, Failed or Cancelled. `preview` is whether `record(Prepared)` kept the Deploy Preview. `outcome` is what the store kept, `None` until a record ends the run. `shows_removed` is whether `removed_volume` reads the deleted Volumes Removed. `runner` is the phase in `run_deployment_in` and `execute`. A `renewing` phase carries whether its abort ran. `last_read` is what the last `standing()` call that read the store, or `record(Prepared)`'s answer, said. `removed` is whether `remove_volumes` returned. `standing` is the latch `Run::over`: `Keep` until a read latches `Lost` or `Ended`. A row says `(under Broken)` where a flag skipped a guard, and `(the store fix)` where the store fix acted.
 
 Write the story out in the code's words before deciding anything: which reads the runner made, what each said, and where the store's step landed between them. A test that fails inside `assert_properties` prints the raw path of actions instead. To see the rows, call the module's `breaks` helper with that model in a scratch test inside `runner_standing::tests`, since `breaks` is private there.
 
@@ -168,7 +170,7 @@ The `deploy_client` tests in `core/crates/ployz/tests/deploy_client/` run the re
 4. While it waits, admit and claim a third Deploy (`ConfigStore::write_trusted` and `ConfigStore::claim`, `core/crates/ployz-store/src/lib.rs`). The second Deploy's saved consent covers the loss. Admission passes it into the destructive review (`review::destructive` in `deployment/admit.rs`), which accepts a covered loss without a fresh confirmation (`removal/review.rs:126`, `covered` in `deployment/loss.rs:182`). So the third Deploy needs no `accept_volume_loss` and no version. It still needs the volume observation in `Trusted.volumes` (`core/crates/ployz-store/src/trusted.rs:32-35`), since the review refuses `unavailable` without one (`held` and `unchecked` in `deployment/loss.rs:89`, `122`).
 5. Release the hold. The run then takes steps 4 and 5 under What is still open.
 
-Without the Volume, the run sends its refused outcome again as Interrupted. `store_runner_tests.rs` `a_run_taken_over_after_its_last_read_keeps_its_outcome_as_interrupted` shows that against the real store, and `a_lost_run_that_tried_to_delete_a_volume_keeps_the_refusal` shows each removal outcome's answer. `tests/deploy_client/runner_cancellation.rs` `taken_over_mid_create` (`:121-167`) stages a takeover while the first run still executes, which the read after executing records as Interrupted; `a_run_another_runner_takes_over_mid_execution_records_it_interrupted` checks the outcome it keeps.
+Without the Volume, the run sends its refused outcome again as Interrupted. `store_runner_tests.rs` `a_run_taken_over_after_its_last_read_keeps_its_outcome_as_interrupted` shows that against the real store, and `a_lost_run_that_tried_to_delete_a_volume_keeps_the_refusal` shows each removal outcome's answer. `tests/deploy_client/runner_cancellation.rs` `taken_over_mid_create` (`:127-177`) stages a takeover while the first run still executes, which the read after executing records as Interrupted; `a_run_another_runner_takes_over_mid_execution_records_it_interrupted` checks the outcome it keeps.
 
 ## A break that stays green
 
@@ -186,10 +188,11 @@ When a change intentionally alters how the runner reads its standing or how the 
 1. Update the model function that copies the product function you changed, citing the file and function it copies, and the `reads_as` line that prints it:
    - `connecting` (`store_runner.rs`): the `Poll` arm of `RunnerStanding::step`.
    - `renewing`: `RunnerStanding::tick` and `Phase::abort`.
-   - `execute`: the `Connected`, `Prepare`, `Executed`, `SessionEnds`, `Check`, `Removed`, `Gate`, `Filled` and `Record` arms of `RunnerStanding::step`, and `RunnerStanding::start`.
+   - `execute`: the `Connected`, `Prepare`, `Executed`, `SessionEnds`, `Check`, `Removed`, `Gate`, `Filled` and `Record` arms of `RunnerStanding::step`, and `RunnerStanding::start`. `running.cancel` is `Phase::Checking`'s `cancelled`.
+   - `runtime_failed`, and `record`'s RuntimeFailed arm with `Standing::runtime_failed` (`deployment/mod.rs`): `RunnerStanding::runtime_failed`.
    - `Run::standing`, `Run::over`, `read_of` and `store_call`: `RunnerStanding::read`, which calls `ployz_decide::standing::{standing, Latch}` on the `Read` it makes, with the model's `Standing` (the latch's `Option<Over>`), `Said` and `Call`. Each `Broken` flag that removes a rule changes what `read` hands to `Latch` or to `told_over`, never the rule itself.
    - `executed` and `interrupted`: `RunnerStanding::record`.
-   - `record`'s Alive arm (`deployment/record.rs`): `RunnerStanding::read`. Its Executed arm and `removed_volume`: `RunnerStanding::executed`. Its Abandoned arm: `RunnerStanding::abandoned`. Its NotExecuted arm and `finish`/`end`: `finish` and `RunnerStanding::not_executed`. The Prepared arm's `running`: the `Prepare` arm of `step`.
+   - `record`'s Alive arm (`deployment/record.rs`): `RunnerStanding::read`. Its Executed arm and `removed_volume`: `RunnerStanding::executed`. Its NotExecuted arm and `finish`/`end`: `finish` and `RunnerStanding::not_executed`. The Prepared arm's `running`: the `Prepare` arm of `step`.
    - `running` (`mod.rs`): `running`.
    - `claim`'s takeover (`deployment/claim.rs`), `cancel` and `cancel_in_flight` (`deployment/lifecycle.rs`): the `Takeover`, `Cancel` and `CancelInFlight` arms of `step`, and when `actions` offers each.
 2. If the change adds a guard, add a `Broken` flag that removes it and a `breaks` test naming the property it keeps. A guard with no failing variant is untested.
@@ -200,35 +203,40 @@ When a change intentionally alters how the runner reads its standing or how the 
 
 ## Bounds and blind spots
 
-These are the bounds. There is one Deployment and one runner. The Deploy deletes Volumes when it succeeds. Each store step happens at most once, since each moves the status out of the set that offers it. At most one `standing()` call fails. Executing ends in a Success, a Failed outcome or a session that ended. An aborted piece of work always stops: an aborted prepare records `NotExecuted`, and an aborted execution ends Failed or with its session ended.
+These are the bounds. There is one Deployment and one runner. The Deploy deletes Volumes when it succeeds. Each store step happens at most once, since each moves the status out of the set that offers it. At most one `standing()` call fails. Executing ends in a Success, a Failed outcome or an `Err`, aborted or not. An aborted prepare always stops and records `NotExecuted`.
 
 These are out of scope:
 
-- a takeover or `cancel_in_flight` between a read and the record the model merges with it, such as `connecting`'s `Cancel` read and its `NotExecuted` (`run_deployment_expecting` in `store_runner.rs`), which the store then refuses
+- a takeover or `cancel_in_flight` between a read and the record the model merges with it, such as `connecting`'s `Cancel` read and its `NotExecuted` (`run_deployment_in` in `store_runner.rs`), which the store then refuses
 - `build`'s own records (`Build`, `Built`), the Deploy's warnings (`record_warnings`), and what `fill_ingress` records about ingress
-- the lease lapsing, which every read remaps to Unknown (`lapsed` and `Standing::status` in `mod.rs`), after `LEASE` (600 s, `mod.rs`) with no record
+- the lease lapsing, which every read remaps to Unknown (`lapsed` and `Standing::status` in `mod.rs`), after `LEASE` (`mod.rs`) with no record; and the runner's own copy of that lease, `RunLease`, whose deadline `until_lease` turns into a Lost latch and which `connecting` and `renewing` also stop on (`store_runner.rs`). Both need every record to fail for a whole lease, beyond the one failed read the model allows
 - a second claim by the same runner after a preview, which also sets the Deployment Unknown and keeps its runner (`claim`'s re-claim)
-- Cloud's `abandonDeployment` while the run is still going, and the Abandoned arm's `NotExecuted` for a run with no preview (`record`'s Abandoned arm)
+- Cloud's `abandonDeployment` while the run is still going (`record`'s Abandoned arm), and `RuntimeFailed`'s `live_at` branch
+- the traffic switch: `commit_switch` and `record_switch` during executing, `RunEvidence::Finishing` and the `live_at` it records, and `executed`'s second send of a cancelled outcome while a switch is pending
+- waiting out the old copies' retirement before deleting and after recording (`retired`, `retirement_failed`, `finish_retirement` and `RunEvidence::Finished`)
+- the image prune after a `record(Prepared)` that said Cancel or Over, the registry rule check before executing (`registry_rule_behind`), and `record(Prepared)`'s NotExecuted when another Deploy placed a Volume first (`record`'s Prepared arm)
+- `fail_on_stopped_replicas`, which only turns a Success into a Failed outcome, as `Exec` already offers
 - a dial that fails, a refused prepare, or a build that needs an upload
 - a store call other than `standing()` failing, such as `record(Prepared)`, which the run returns as it is (`execute` in `store_runner.rs`), or the resend, which returns the first refusal (`executed`)
-- an abort that comes too late to stop its work
+- an abort of the prepare or of `fill_ingress` that comes too late to stop it
 - the select order in `connecting` (`biased`) and `renewing`
 - Applied State: it still lists a deleted Volume under the store fix, since a run that was taken over moves no Applied State (`record`'s `taken_over` branch), and `DELETIONS_KEPT` checks only the node projection
 
-A green model says nothing about them. Cover them with `cargo nextest run -p ployz sdk::store_runner` and `cargo nextest run -p ployz --test integration deploy_client::runner_cancellation`.
+A green model says nothing about them. Cover them with `cargo nextest run -p ployz-client sdk::store_runner` and `cargo nextest run -p ployz --test integration deploy_client::runner_cancellation`.
 
 ## Coverage
 
 Each model step is a copy of code at the sync commit. Reread these when a diff touches them:
 
-- `core/crates/ployz-client/src/sdk/store_runner.rs`: `run_deployment_expecting` from the claim to `execute`. All of `execute`: the plan or build and prepare, `record(Prepared)` read through `read_of` and `standing`, executing under `renewing`, the read after executing, `remove_volumes` with its no-op abort, the gate, `executed` and `Abandoned`. Also `fill_ingress`'s `renewing`, `prepare`'s and `build`'s `renewing`, `connecting`, `renewing`, `read_of`, `Run::standing`, `Run::over`, `executed`, `interrupted`, `not_executed`, and `CANCEL_POLL`.
+- `core/crates/ployz-client/src/sdk/store_runner.rs`: `run_deployment_in` from the claim to `execute`. All of `execute`: the plan or build and prepare, `record(Prepared)` read through `read_of` and `standing`, executing under `renewing`, the read after executing with its `running.abort()`, `remove_volumes` behind `!running.cancel.is_cancelled()`, the gate, `executed` and `runtime_failed`. Also `fill_ingress`'s `renewing`, `prepare`'s and `build`'s `renewing`, `connecting`, `renewing`, `read_of`, `Run::standing`, `Run::over`, `executed`, `interrupted`, `not_executed`, and `CANCEL_POLL`.
+- `core/crates/ployz-client/src/sdk/deploy.rs`: `RunningDeploy::abort`, which sets the `running.cancel` token `execute` reads before deleting.
 - `core/crates/ployz-decide/src/standing.rs`: `Read`, `Standing`, `Over`, `standing` and `Latch`, which the model calls.
 - `core/crates/ployz-client/src/sdk/store_call.rs`: `store_call`, `bounded` and `unavailable`.
 - `core/crates/ployz-store/src/deployment/claim.rs`: `claim`'s re-claim and takeover.
 - `core/crates/ployz-store/src/deployment/lifecycle.rs`: `cancel` and `cancel_in_flight`.
-- `core/crates/ployz-store/src/deployment/record.rs`: `record`'s owner check, lease renewal, and its Alive, Prepared, Executed (every refusal, the `taken_over` refusal and keep), NotExecuted and Abandoned arms. Also `finish` and `end`.
+- `core/crates/ployz-store/src/deployment/record.rs`: `record`'s owner check, lease renewal, and its Alive, Prepared, Executed (every refusal, the `taken_over` refusal and keep), NotExecuted and RuntimeFailed arms. Also `finish` and `end`.
 - `core/crates/ployz-store/src/deployment/outcomes.rs`: the `removed_volume` projection in `node_outcomes`.
-- `core/crates/ployz-store/src/deployment/mod.rs`: `running`, `ended`, `owned_elsewhere`, `lapsed`, and the remap to Unknown that `stored` reads through `Standing::status`.
+- `core/crates/ployz-store/src/deployment/mod.rs`: `running`, `ended`, `owned_elsewhere`, `lapsed`, `Standing::lose_runner` and `Standing::runtime_failed`, and the remap to Unknown that `stored` reads through `Standing::status`.
 - `core/crates/ployz-model/src/config/runtime_outcome.rs`: the Interrupted arm of the projection.
 - `core/crates/ployz-store/src/teardown.rs`: `forget_cluster`'s call to `cancel_in_flight`.
 

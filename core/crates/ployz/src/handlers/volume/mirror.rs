@@ -15,11 +15,11 @@ use crate::cli::{Rerun, positional, switch, value};
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
 use crate::ui::{Cell, Table};
-pub(crate) use crate::volume::mirror::{
-    Kind, Places, Servers, Started, mirrors, places, seen_on, servers_on, start, state,
-};
 #[cfg(test)]
-pub(crate) use crate::volume::mirror::{add_on, sort, state_at};
+pub(crate) use crate::volume::mirror::{Kind, add_on, sort, state_at};
+pub(crate) use crate::volume::mirror::{
+    Places, Servers, Started, mirrors, places, seen_on, servers_on, start, state,
+};
 
 const WAIT_POLL: Duration = Duration::from_secs(5);
 const WAIT_PATIENCE: Duration = Duration::from_secs(24 * 3600);
@@ -269,38 +269,6 @@ fn signed_stop(signer: &Signer, terms: &MirrorStopTerms) -> Result<Signed<Mirror
     .map_err(Error::command)
 }
 
-pub(in crate::handlers) fn pull_now(
-    places: &Places,
-    matches: &ArgMatches,
-    volume: &ployz_store::VolumeName,
-) -> Vec<Hint> {
-    if !places.pulls() {
-        return Vec::new();
-    }
-    places
-        .mirrors
-        .iter()
-        .filter(|placed| placed.kind == Kind::NotReady)
-        .map(|placed| {
-            Hint::Next(
-                Rerun::then(
-                    matches,
-                    &[
-                        "volume",
-                        "mirror",
-                        "--to",
-                        &placed.server,
-                        "--",
-                        volume.as_str(),
-                    ],
-                )
-                .carrying(matches, &["project", "env"])
-                .line(),
-            )
-        })
-        .collect()
-}
-
 pub(in crate::handlers) fn list(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -320,16 +288,12 @@ pub(in crate::handlers) fn list(
         table.row([
             Cell::from(mirror.mirror.clone()),
             Cell::from(mirror.server.clone()),
-            Cell::status(mirror.shown(), mirror.tone),
+            Cell::status(mirror.state.clone(), mirror.tone),
             Cell::from(mirror.size_bytes.map(size).unwrap_or_default()),
         ]);
     }
-    let next = pull_now(&places, root, &volume);
     out.reply(&json!({ "volume": volume, "places": places }), || {
         crate::ui::rows(&table);
-        for next in &next {
-            crate::ui::hint(next);
-        }
     })
     .map_err(Into::into)
 }
