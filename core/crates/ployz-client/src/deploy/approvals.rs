@@ -7,10 +7,10 @@ use std::{
 
 use crate::cluster::{Call, Carried, Client};
 use ployz_core::{
-    AnswerWhen, ContainerKind, ContainerLocator, ContainerWant, CreationKey, Gen,
+    AnswerWhen, ContainerKind, ContainerLocator, ContainerWant, CreationKey, FORBIDDEN_CODE, Gen,
     KeptServiceVersion, ListServiceVersionsRequest, MachineId, MachineTarget, Namespace,
-    NewContainer, ResolvedServiceSpec, RunRotation, RunTarget, SIGNED_VERSION_CAPABILITY,
-    ServiceName, SlotKey,
+    NewContainer, ResolvedServiceSpec, RpcErrorCode, RunRotation, RunTarget,
+    SIGNED_VERSION_CAPABILITY, ServiceName, SlotKey,
     authority::{
         BuiltImageDigest, CommitAuthority, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion,
         Signed, SourceBuilt, VerifiedBuild,
@@ -142,9 +142,12 @@ impl KeptVersions {
             .await;
         match checked {
             Err(error)
-                if error
-                    .refusal()
-                    .is_some_and(|refusal| refusal.capability == SIGNED_VERSION_CAPABILITY) =>
+                if error.code == RpcErrorCode::from(FORBIDDEN_CODE)
+                    && error
+                        .details
+                        .get("capability")
+                        .and_then(|named| named.as_str())
+                        == Some(SIGNED_VERSION_CAPABILITY) =>
             {
                 None
             }
