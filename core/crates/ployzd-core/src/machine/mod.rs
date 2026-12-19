@@ -607,9 +607,9 @@ impl LocalMachineRecord {
             .map(|(label, _)| label)
     }
 
-    /// What `remote` may call: a browser or visitor key's scope while it is live, else the
-    /// widest scope of any slot holding it as its accepted or pending key, or `None` when
-    /// neither holds it.
+    /// What `remote` may call: a browser or visitor key's scope while it is live and `None`
+    /// once it expires; for any other key, the widest scope of any slot holding it as its
+    /// accepted or pending key, or `None` when no slot holds it.
     #[must_use]
     pub fn management_scope(&self, remote: &ClientKey) -> Option<ployz_core::ManagementScope> {
         if self.clients.iter().any(|client| client.key == *remote) {
