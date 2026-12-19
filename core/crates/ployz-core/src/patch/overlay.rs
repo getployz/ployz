@@ -130,6 +130,9 @@ pub enum ConflictKind {
     /// The change names the Service `staged`, but the Servers run another Service under
     /// its ID: it would land on a Service its reader never saw named.
     Renamed { staged: ServiceName },
+    /// Once every edit landed, the Service's config files and mounts don't agree: a mount
+    /// names a file it doesn't have, or two files share a name.
+    InvalidConfigs { why: String },
 }
 
 /// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
@@ -177,18 +180,17 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             continue;
         }
         let mut moved = BTreeSet::new();
+        let mut invalid = None;
         let landed = (installed.specs.iter())
             .map(|spec| {
                 let mut spec = spec.to_requested();
-                for edit in edits {
-                    if edit.land(&mut spec).is_err() {
-                        moved.insert(edit.field());
-                    }
-                }
+                let result = super::land_edits(edits, &mut spec);
+                moved.extend(result.moved);
+                invalid = invalid.take().or(result.invalid_configs);
                 spec
             })
             .collect();
-        if !moved.is_empty() {
+        if !moved.is_empty() || invalid.is_some() {
             overlay
                 .conflicts
                 .extend(moved.into_iter().map(|field| Conflict {
@@ -196,6 +198,13 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
                     service_id: Some(*id),
                     kind: ConflictKind::Moved { field },
                 }));
+            if let Some(super::InvalidConfigs(why)) = invalid {
+                overlay.conflicts.push(Conflict {
+                    service: installed.name.clone(),
+                    service_id: Some(*id),
+                    kind: ConflictKind::InvalidConfigs { why },
+                });
+            }
             continue;
         }
         overlay.settle(Some(*id), installed, landed);

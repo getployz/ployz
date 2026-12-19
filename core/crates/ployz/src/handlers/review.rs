@@ -259,6 +259,11 @@ pub(super) fn side(edit: &Edit, secret: Secret<'_>) -> Side {
         Edit::Ports(change) => pair(json!(change.from), json!(change.to)),
         Edit::PreDeploy(change) => pair(json!(change.from), json!(change.to)),
         Edit::Update(change) => pair(json!(change.from), json!(change.to)),
+        Edit::Config { from, to, .. } => pair(
+            json!(from.as_deref().map(confirm::config_shown)),
+            json!(to.as_deref().map(confirm::config_shown)),
+        ),
+        Edit::ConfigMounts(change) => pair(json!(change.from), json!(change.to)),
     };
     let setting = confirm::setting_of(edit);
     let shown = confirm::edit_shown(edit, secret);
@@ -291,6 +296,9 @@ fn why(conflict: &Conflict) -> String {
         }
         ConflictKind::Renamed { staged } => {
             format!("it was staged as {staged}, but its Service ID runs this Service")
+        }
+        ConflictKind::InvalidConfigs { why } => {
+            format!("its config files and mounts don't agree: {why}")
         }
     }
 }

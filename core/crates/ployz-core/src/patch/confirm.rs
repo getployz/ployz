@@ -203,7 +203,9 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
                 | Edit::Replicas(_)
                 | Edit::Placement(_)
                 | Edit::Ports(_)
-                | Edit::Update(_) => {}
+                | Edit::Update(_)
+                | Edit::Config { .. }
+                | Edit::ConfigMounts(_) => {}
             }
         }
     }
@@ -212,7 +214,7 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
             name: draft.name.to_string(),
         };
         let mut fields = BTreeMap::new();
-        leaves("", &json!(draft), &secret, &mut fields);
+        leaves("", &with_config_text(draft), &secret, &mut fields);
         let mut plain = BTreeMap::new();
         leaves("", &json!(plain_draft(&draft.name)), &secret, &mut plain);
         for (path, value) in fields {
@@ -431,6 +433,20 @@ pub fn sealed_digest(value: &EnvValue) -> String {
     ))
 }
 
+/// `draft` as JSON with each config file's bytes as the text [`config_shown`] makes of them,
+/// so a file reads as one line, never one line per byte.
+fn with_config_text(draft: &RequestedServiceSpec) -> Value {
+    let mut value = json!(draft);
+    if let Some(configs) = value.get_mut("configs").and_then(Value::as_array_mut) {
+        for (config, spec) in configs.iter_mut().zip(draft.configs()) {
+            if let Some(content) = config.get_mut("content") {
+                *content = Value::String(config_shown(&spec.content));
+            }
+        }
+    }
+    value
+}
+
 /// A Service named `name` with nothing set but its defaults.
 fn plain_draft(name: &ServiceName) -> RequestedServiceSpec {
     serde_json::from_value(json!({
@@ -538,6 +554,8 @@ pub fn changed(
 pub fn setting_of(edit: &Edit) -> String {
     match edit {
         Edit::Var { key, .. } => format!("env.{key}"),
+        Edit::Config { name, .. } => format!("configs.{name}"),
+        Edit::ConfigMounts(_) => "container.config_mounts".to_owned(),
         Edit::Image(_)
         | Edit::Command(_)
         | Edit::Entrypoint(_)
@@ -585,7 +603,65 @@ pub fn edit_shown(edit: &Edit, secret: Secret<'_>) -> Vec<(String, String, Strin
         Edit::Ports(change) => pair(json!(change.from), json!(change.to)),
         Edit::PreDeploy(change) => pair(json!(change.from), json!(change.to)),
         Edit::Update(change) => pair(json!(change.from), json!(change.to)),
+        Edit::Config { from, to, .. } => {
+            let say = |content: &Option<Vec<u8>>| {
+                content.as_deref().map_or_else(
+                    || "-".to_owned(),
+                    |content| {
+                        let shown = config_shown(content);
+                        let hosts = host_note(&shown);
+                        format!("{shown}{hosts}")
+                    },
+                )
+            };
+            vec![(setting.clone(), say(from), say(to))]
+        }
+        Edit::ConfigMounts(change) => pair(json!(change.from), json!(change.to)),
     }
+}
+
+/// How many lines of a config file a person reads at each end before the rest is summed.
+const CONFIG_ENDS: usize = 3;
+/// How many characters of one line of a config file a person reads.
+const CONFIG_LINE_CHARS: usize = 200;
+
+/// A config file's content as a person reads it before signing: its size and digest, which
+/// name every byte, then its text, whole when short, else its first and last lines, the
+/// lines a person reads joined by ` ⏎ `, so a host note finds each URL. Binary content shows
+/// only its size and digest.
+#[must_use]
+pub fn config_shown(content: &[u8]) -> String {
+    use sha2::Digest as _;
+    let digest = hex::encode(sha2::Sha256::digest(content));
+    let short = digest.get(..12).unwrap_or(&digest);
+    let Ok(text) = std::str::from_utf8(content) else {
+        return format!("{} bytes of binary, sha256 {short}", content.len());
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let said = |lines: &[&str]| {
+        (lines.iter())
+            .map(|line| match line.char_indices().nth(CONFIG_LINE_CHARS) {
+                Some((cut, _)) => format!(
+                    "{}… ({} more characters)",
+                    line.get(..cut).unwrap_or_default(),
+                    line.chars().count() - CONFIG_LINE_CHARS
+                ),
+                None => (*line).to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ⏎ ")
+    };
+    let body = match lines.len() {
+        0 => "empty".to_owned(),
+        count if count <= CONFIG_ENDS * 2 => said(&lines),
+        count => format!(
+            "{} ⏎ … {} more lines … ⏎ {}",
+            said(lines.get(..CONFIG_ENDS).unwrap_or_default()),
+            count - CONFIG_ENDS * 2,
+            said(lines.get(count - CONFIG_ENDS..).unwrap_or_default()),
+        ),
+    };
+    format!("{} bytes, sha256 {short}: {body}", content.len())
 }
 
 /// ` (host: a, b)` naming the host of every URL in `text`, as the WHATWG URL parser the

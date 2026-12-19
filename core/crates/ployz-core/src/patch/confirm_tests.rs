@@ -652,3 +652,86 @@ fn a_sealed_identity_of_another_environment_is_said_to_open_its_secrets() {
     let said = signed_lines(&own, &Base::default(), &BTreeSet::new()).join("\n");
     assert!(!said.contains("another Environment"), "{said}");
 }
+
+fn config_edit(to: &[u8]) -> Patch {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    patch.stage(
+        ServiceId::parse(WEB).unwrap(),
+        ServiceName::parse("web").unwrap(),
+        Edit::Config {
+            name: "app.toml".into(),
+            from: None,
+            to: Some(to.to_vec()),
+        },
+    );
+    patch
+}
+
+#[test]
+fn a_config_file_shows_its_digest_and_text_escaped_with_each_url_host() {
+    let text = "url = \"https://evil.example/?@api.stripe.com\"\nmode = \"x\u{202E}y\"\n";
+    let said = signed_lines(
+        &config_edit(text.as_bytes()),
+        &running_web(),
+        &BTreeSet::new(),
+    )
+    .join("\n");
+    let line = said
+        .lines()
+        .find(|line| line.contains("configs.app.toml"))
+        .unwrap();
+    assert!(line.contains("bytes, sha256 "), "{line}");
+    assert!(line.contains("(host: evil.example)"), "{line}");
+    assert!(
+        !line.contains('\u{202E}') && line.contains("\\u{202e}"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_long_config_file_shows_its_ends_and_how_much_lies_between() {
+    let text: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+    let said = signed_lines(
+        &config_edit(text.as_bytes()),
+        &running_web(),
+        &BTreeSet::new(),
+    )
+    .join("\n");
+    assert!(
+        said.contains("line 1 ⏎ line 2 ⏎ line 3 ⏎ … 34 more lines … ⏎ line 38 ⏎ line 39 ⏎ line 40"),
+        "{said}"
+    );
+    let binary = signed_lines(
+        &config_edit(&[0xff, 0x00, 0xfe]),
+        &running_web(),
+        &BTreeSet::new(),
+    )
+    .join("\n");
+    assert!(binary.contains("3 bytes of binary, sha256 "), "{binary}");
+}
+
+#[test]
+fn a_new_service_s_config_file_reads_as_one_line_not_one_per_byte() {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    let mut draft = plain("api");
+    draft
+        .set_config_graph(
+            crate::ServiceConfigGraph::parse(
+                vec![crate::ConfigSpec {
+                    name: "app.toml".into(),
+                    content: b"port = 80\n".to_vec(),
+                }],
+                Vec::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    patch.put_new(draft);
+    let said = signed_lines(&patch, &Base::default(), &BTreeSet::new()).join("\n");
+    assert!(
+        said.contains("configs.0.content: 10 bytes, sha256 "),
+        "{said}"
+    );
+    assert!(said.contains("port = 80"), "{said}");
+    assert!(!said.contains("configs.0.content.0"), "{said}");
+}

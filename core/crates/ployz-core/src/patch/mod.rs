@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ContainerResources, EnvValue, HealthcheckSpec, Namespace, Placement, PortPublication,
-    PreDeployHook, Region, ReplicaRowSpec, RequestedServiceSpec, RestartPolicy, SealedIdentity,
-    ServiceId, ServiceMode, ServiceName, UpdateConfig,
+    ConfigMount, ConfigSpec, ContainerResources, EnvValue, HealthcheckSpec, Namespace, Placement,
+    PortPublication, PreDeployHook, Region, ReplicaRowSpec, RequestedServiceSpec, RestartPolicy,
+    SealedIdentity, ServiceConfigGraph, ServiceId, ServiceMode, ServiceName, UpdateConfig,
 };
 
 /// Authored config, so strict: a field or edit this release doesn't know is refused
@@ -114,6 +114,15 @@ pub enum Edit {
     Ports(Change<Vec<PortPublication>>),
     PreDeploy(Change<Option<PreDeployHook>>),
     Update(Change<UpdateConfig>),
+    /// One config file by name: `None` is a file the Service doesn't have. Its content is
+    /// carried whole, as the bytes a container reads.
+    Config {
+        name: String,
+        from: Option<Vec<u8>>,
+        to: Option<Vec<u8>>,
+    },
+    /// Where each config file is mounted in the Service's containers, and as whom.
+    ConfigMounts(Change<Vec<ConfigMount>>),
 }
 
 /// How many copies a Service runs and where, which only change together: `mode` holds the
@@ -168,12 +177,15 @@ pub enum Field {
     Ports,
     PreDeploy,
     Update,
+    Config { name: String },
+    ConfigMounts,
 }
 
 impl std::fmt::Display for Field {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
             Self::Var { key } => return write!(formatter, "variable {key}"),
+            Self::Config { name } => return write!(formatter, "config file {name}"),
             Self::Image => "image",
             Self::Command => "start command",
             Self::Entrypoint => "entrypoint",
@@ -188,6 +200,7 @@ impl std::fmt::Display for Field {
             Self::Ports => "ports",
             Self::PreDeploy => "pre-deploy command",
             Self::Update => "update order",
+            Self::ConfigMounts => "config mounts",
         };
         formatter.write_str(name)
     }
@@ -237,6 +250,8 @@ impl Edit {
             Self::Ports(_) => Field::Ports,
             Self::PreDeploy(_) => Field::PreDeploy,
             Self::Update(_) => Field::Update,
+            Self::Config { name, .. } => Field::Config { name: name.clone() },
+            Self::ConfigMounts(_) => Field::ConfigMounts,
         }
     }
 
@@ -282,6 +297,11 @@ impl Edit {
             Self::Ports(change) => change.land(&mut spec.ports),
             Self::PreDeploy(change) => change.land(&mut spec.pre_deploy),
             Self::Update(change) => change.land(&mut spec.update),
+            Self::Config { .. } | Self::ConfigMounts(_) => {
+                let mut files = ConfigFiles::of(spec);
+                files.land(self)?;
+                files.put(spec).map_err(|_| Moved)
+            }
         }
     }
 
@@ -301,6 +321,8 @@ impl Edit {
             Self::Ports(change) => change.is_noop(),
             Self::PreDeploy(change) => change.is_noop(),
             Self::Update(change) => change.is_noop(),
+            Self::Config { from, to, .. } => from == to,
+            Self::ConfigMounts(change) => change.is_noop(),
         }
     }
 
@@ -329,9 +351,109 @@ impl Edit {
             (Self::Ports(first), Self::Ports(then)) => Self::Ports(first.then(then)),
             (Self::PreDeploy(first), Self::PreDeploy(then)) => Self::PreDeploy(first.then(then)),
             (Self::Update(first), Self::Update(then)) => Self::Update(first.then(then)),
+            (Self::Config { name, from, .. }, Self::Config { to, .. }) => {
+                Self::Config { name, from, to }
+            }
+            (Self::ConfigMounts(first), Self::ConfigMounts(then)) => {
+                Self::ConfigMounts(first.then(then))
+            }
             (_, later) => later,
         }
     }
+}
+
+/// A Service's config files and their mounts, edited together: a mount must name a file
+/// only once every edit of the Service has landed.
+struct ConfigFiles {
+    configs: Vec<ConfigSpec>,
+    mounts: Vec<ConfigMount>,
+}
+
+/// Config files and mounts that don't agree: a mount names a file the Service doesn't have,
+/// or two files share a name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvalidConfigs(pub String);
+
+impl ConfigFiles {
+    fn of(spec: &RequestedServiceSpec) -> Self {
+        Self {
+            configs: spec.configs().to_vec(),
+            mounts: spec.config_mounts().to_vec(),
+        }
+    }
+
+    fn land(&mut self, edit: &Edit) -> Result<(), Moved> {
+        match edit {
+            Edit::Config { name, from, to } => {
+                let at = self.configs.iter().position(|config| config.name == *name);
+                let mut slot = at
+                    .and_then(|at| self.configs.get(at))
+                    .map(|config| config.content.clone());
+                Change {
+                    from: from.clone(),
+                    to: to.clone(),
+                }
+                .land(&mut slot)?;
+                match (at, slot) {
+                    (Some(at), Some(content)) => {
+                        if let Some(config) = self.configs.get_mut(at) {
+                            config.content = content;
+                        }
+                    }
+                    (Some(at), None) => {
+                        self.configs.remove(at);
+                    }
+                    (None, Some(content)) => self.configs.push(ConfigSpec {
+                        name: name.clone(),
+                        content,
+                    }),
+                    (None, None) => {}
+                }
+                Ok(())
+            }
+            Edit::ConfigMounts(change) => change.land(&mut self.mounts),
+            _ => Ok(()),
+        }
+    }
+
+    fn put(self, spec: &mut RequestedServiceSpec) -> Result<(), InvalidConfigs> {
+        let graph = ServiceConfigGraph::parse(self.configs, self.mounts)
+            .map_err(|error| InvalidConfigs(error.to_string()))?;
+        spec.set_config_graph(graph)
+            .map_err(|error| InvalidConfigs(error.to_string()))
+    }
+}
+
+/// What landing a Service's edits left: the fields whose base moved, and why its config
+/// files and mounts don't agree once all landed.
+#[derive(Debug, Default)]
+pub struct Landed {
+    pub moved: BTreeSet<Field>,
+    pub invalid_configs: Option<InvalidConfigs>,
+}
+
+/// Land each of one Service's `edits` on `spec`, its config edits on the files and mounts
+/// together, which must agree only once every edit has landed.
+pub fn land_edits(edits: &[Edit], spec: &mut RequestedServiceSpec) -> Landed {
+    let mut landed = Landed::default();
+    let mut files = ConfigFiles::of(spec);
+    let mut touches_configs = false;
+    for edit in edits {
+        let result = match edit {
+            Edit::Config { .. } | Edit::ConfigMounts(_) => {
+                touches_configs = true;
+                files.land(edit)
+            }
+            _ => edit.land(spec),
+        };
+        if result.is_err() {
+            landed.moved.insert(edit.field());
+        }
+    }
+    if touches_configs && let Err(invalid) = files.put(spec) {
+        landed.invalid_configs = Some(invalid);
+    }
+    landed
 }
 
 impl<T> Change<T> {
