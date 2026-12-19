@@ -468,6 +468,7 @@ pub enum LastInRefused {
         /// The name the sibling closest to confirmed routes under, which a rename can
         /// leave different from the refused copy's. Absent from an older Machine.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         service: Option<Box<crate::QualifiedService>>,
     },
     /// No sibling's owner confirmed it In, serving and not leaving.

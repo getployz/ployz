@@ -1702,6 +1702,26 @@ fn a_last_in_refusal_names_the_check_it_failed() {
     );
     assert_eq!(serde_json::to_value(&refusal).unwrap(), wire);
 
+    // A newer Machine names the routed name too, which a rename can make another.
+    let renamed = json!({
+        "reason": "last_in",
+        "message": "no other In copy is routed by every live proxy",
+        "last_in": { "check": "routes", "siblings": [copy], "service": "app/api" }
+    });
+    let refusal: ployz_core::ContainerRefusal = serde_json::from_value(renamed.clone()).unwrap();
+    assert_eq!(
+        refusal.last_in,
+        Some(ployz_core::LastInRefused::Routes {
+            siblings: std::collections::BTreeSet::from([
+                ployz_core::ContainerId::parse(&copy).unwrap()
+            ]),
+            service: Some(Box::new(
+                ployz_core::QualifiedService::parse("app/api").unwrap()
+            )),
+        })
+    );
+    assert_eq!(serde_json::to_value(&refusal).unwrap(), renamed);
+
     let owners: ployz_core::ContainerRefusal = serde_json::from_value(json!({
         "reason": "last_in",
         "message": "no other copy is In and routed",
