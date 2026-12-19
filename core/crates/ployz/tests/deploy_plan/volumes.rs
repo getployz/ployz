@@ -4389,6 +4389,40 @@ fn a_volume_handed_to_another_service_starts_the_taker_after_the_dropper() {
     );
 }
 
+/// A rename left `db`'s Service running a copy under its old name that holds the Volume,
+/// beside one under `store`. This Deploy hands the Volume to `worker`, so `worker` starts
+/// only after `store` is published, which removes the copy still holding it.
+#[test]
+fn a_volume_a_renamed_service_still_holds_under_its_old_name_is_handed_over_in_order() {
+    let mut held = replicated("db");
+    add_named_volume(&mut held, "data");
+    make_provisioned(&mut held, "data", 1_073_741_824);
+    let store = replicated("store");
+    let mut worker = replicated("worker");
+    add_named_volume(&mut worker, "data");
+    make_provisioned(&mut worker, "data", 1_073_741_824);
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
+    snapshot.containers = vec![
+        container('c', '1', &held, &service_id('a')),
+        container('d', '1', &store, &service_id('a')),
+    ];
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&worker, &store],
+        PlanOptions::default(),
+    )
+    .with_deployed_volumes([app_volume("data")].into());
+
+    let plan = preview_deploy(&intent, &snapshot).unwrap();
+
+    assert_eq!(
+        plan.dependencies,
+        vec![(store.name, worker.name)],
+        "{:?}",
+        operations(&plan)
+    );
+}
+
 /// `db` hands its Volume to `worker` and moves to another Server in the same Deploy, so
 /// its old copy leaves through the removals that run after `db` is published. `worker`
 /// starts only once those are done, not as soon as `db` publishes.

@@ -352,20 +352,36 @@ fn ps_lists_each_service_of_a_server_that_did_not_answer_as_unknown() {
 
 #[test]
 fn lifecycle_selectors_deduplicate_names_and_ids() {
-    let container = observation('a', 'a', "api", ContainerRuntimeObservation::Created);
-    let service_id = container.service_id();
-    let services = vec![ployz_core::ServiceObservation {
-        identity: container.identity(),
-        service_id,
-        containers: vec![ServiceContainer::try_from(container).unwrap()],
-        hook_containers: Vec::new(),
-    }];
-    let selectors = vec![
-        ServiceSelector::parse("api").unwrap(),
-        ServiceSelector::from(&service_id),
-    ];
-
-    assert_eq!(select_services(&services, &selectors).unwrap().len(), 1);
+    let service = |id: char| {
+        let container = observation(id, id, "api", ContainerRuntimeObservation::Created);
+        ployz_core::ServiceObservation {
+            identity: container.identity(),
+            service_id: container.service_id(),
+            containers: vec![ServiceContainer::try_from(container).unwrap()],
+            hook_containers: Vec::new(),
+        }
+    };
+    let (first, second) = (service('a'), service('b'));
+    let by_id =
+        |service: &ployz_core::ServiceObservation| ServiceSelector::from(&service.service_id);
+    let one = std::slice::from_ref(&first);
+    assert_eq!(
+        select_services(
+            one,
+            &[ServiceSelector::parse("api").unwrap(), by_id(&first)]
+        )
+        .unwrap()
+        .len(),
+        1
+    );
+    // Two Services that share a name stay two when each is named by its ID.
+    let both = [first.clone(), second.clone()];
+    assert_eq!(
+        select_services(&both, &[by_id(&first), by_id(&second)])
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 fn names<'a>(containers: &'a [ContainerRef<'a>]) -> Vec<&'a str> {

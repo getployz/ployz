@@ -1054,6 +1054,18 @@ fn every_service_logs_skip_a_service_with_nothing_on_the_asked_servers() {
         .as_slice(),
         [Err(OperatorError::NoDeploymentContainers)]
     ));
+    // Two Services that share a name are each read, by ID, and shown by name.
+    let shared =
+        ployz_core::derive_live_services::<ployz_core::RpcError>(ployz_core::PartialResult {
+            successes: vec![placed('a', "api", 3, &edge), placed('c', "api", 5, &edge)],
+            failures: Vec::new(),
+            omissions: Vec::new(),
+        });
+    let shared = shared.services();
+    assert!(matches!(
+        summary(log_targets(&shared, &asked, &[], None, None)).as_slice(),
+        [Ok((first, 1)), Ok((second, 1))] if first == "app/api" && second == "app/api"
+    ));
 }
 
 pub(super) fn service_selector(value: &str) -> ServiceSelector {

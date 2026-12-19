@@ -21,7 +21,8 @@
 //!   A1 In (`rotation.rs` `write` under `finish_service`).
 //! - **Retire A0**: an Out-write of A0 under `finish_service`, then `converge_now`'s
 //!   Remove: the drain outside any claim (no step here: it reads nothing the model holds),
-//!   `service_turn`, the caller's access, `leave_rotation`'s read for Gone with
+//!   `service_turn` (A's claim, keyed by Service ID, so A0 and a replacement A1 under
+//!   another name share it), the caller's access, `leave_rotation`'s read for Gone with
 //!   `Lifecycle::replaced`'s reads of the replacement record and A1's rotation and run,
 //!   then `retire`'s Docker remove and record delete.
 //! - **In-write B**: `finish_service(B)`, the caller's access, `rotation_turn`'s read of

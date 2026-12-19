@@ -547,7 +547,7 @@ impl LocalMachine {
         ),
     ) -> Result<ContainerCreated, Error> {
         let (namespace, spec) = (namespace.clone(), spec.clone());
-        let service = QualifiedService::new(namespace.clone(), spec.name.clone());
+        let service = ployz_core::ServiceKey::new(namespace.clone(), spec.service_id);
         self.finish_create(&service, move |local| async move {
             local
                 .create_container_admitted(CreationFacts {
@@ -609,13 +609,13 @@ impl LocalMachine {
     pub(super) async fn service_of(
         &self,
         container_id: &ContainerId,
-    ) -> Result<QualifiedService, Error> {
+    ) -> Result<ployz_core::ServiceKey, Error> {
         Ok(self
             .docker()?
             .observation()
             .inspect_managed(container_id, &self.record().id())
             .await?
-            .identity())
+            .service_key())
     }
 
     /// Remove one local container while holding Machine mutation admission.
@@ -651,7 +651,7 @@ impl Installed {
     /// claim until it ends.
     async fn stop_out_of_rotation(
         &self,
-        service: &QualifiedService,
+        service: &CopyOf,
         container: &ContainerId,
         departure: Departure<'_>,
         drain: Drain,
@@ -755,7 +755,7 @@ impl Installed {
         &self,
         containers: &crate::docker::ContainerRuntime,
         container: &ContainerId,
-        service: &QualifiedService,
+        service: &CopyOf,
         spread: tokio::time::Instant,
         cap: tokio::time::Instant,
     ) -> Result<(), Error> {
@@ -765,7 +765,7 @@ impl Installed {
             let Some(published) = published.as_mut() else {
                 return;
             };
-            while !own_proxy_dropped(Some(&mut *published), service, container) {
+            while !own_proxy_dropped(Some(&mut *published), &service.routed_as, container) {
                 #[cfg(test)]
                 self.fence_parked.send_modify(|parked| *parked += 1);
                 if published.changed().await.is_err() {
@@ -774,11 +774,11 @@ impl Installed {
             }
         };
         if tokio::time::timeout_at(cap, dropped).await.is_err()
-            && !own_proxy_dropped(published.as_mut(), service, container)
+            && !own_proxy_dropped(published.as_mut(), &service.routed_as, container)
         {
             tracing::warn!("drain of {container} ended while this Server's proxy still routed it");
         }
-        let turn = self.stop_turn(service).await?;
+        let turn = self.stop_turn(&service.key).await?;
         match containers.lifecycle().fence(&turn, container).await {
             Err(crate::docker::Error::ContainerNotFound(_)) => Ok(()),
             fenced => Ok(fenced?),
@@ -1791,7 +1791,7 @@ impl LocalMachine {
 
     fn stop_copy(
         &self,
-        service: QualifiedService,
+        service: CopyOf,
         id: ContainerId,
         (drain, stop): (Drain, StopOptions),
         by: StopBy,
@@ -1821,12 +1821,12 @@ impl LocalMachine {
 
     fn hold_stopped(
         &self,
-        service: QualifiedService,
+        service: CopyOf,
         id: ContainerId,
         by: StopBy,
     ) -> BoxFuture<'_, Result<Option<ContainerRefusal>, Error>> {
         Box::pin(async move {
-            let claimed = service.clone();
+            let claimed = service.key.clone();
             self.finish_service(&claimed, move |local| async move {
                 let containers = local.docker()?;
                 let leaving = Leaving {
@@ -1934,8 +1934,14 @@ impl LocalMachine {
                     }
                     Some(_) | None => match fence {
                         Some((run, expect)) => {
-                            self.start_routed(service_of(&now)?, id, (run, expect), acting, switch)
-                                .await?
+                            self.start_routed(
+                                service_of(&now)?.key,
+                                id,
+                                (run, expect),
+                                acting,
+                                switch,
+                            )
+                            .await?
                         }
                         None => self.start_container(id, switch, acting).await?,
                     },
@@ -1982,7 +1988,7 @@ impl LocalMachine {
                         Err(error) => return Err(error),
                     }
                     crate::progress::phase(ServerPhase::Removing);
-                    let turn = local.service_turn(&service).await?;
+                    let turn = local.service_turn(&service.key).await?;
                     let containers = local.docker()?;
                     removed(
                         remove_out_of_rotation(
@@ -2003,7 +2009,7 @@ impl LocalMachine {
                 logs_to_read,
             } => {
                 crate::progress::phase(ServerPhase::Removing);
-                let service = now.present().map(ContainerObservation::identity);
+                let service = now.present().map(ContainerObservation::service_key);
                 self.finish_installed(move |local| async move {
                     local.await_log_read(&id, logs_to_read).await;
                     let turn = match &service {
@@ -2123,7 +2129,8 @@ impl LocalMachine {
         admitted: AdmittedSpec,
         switch: Option<SwitchGuard>,
     ) -> Result<Made, Error> {
-        let service = QualifiedService::new(new.slot.namespace.clone(), new.slot.service.clone());
+        let service =
+            ployz_core::ServiceKey::new(new.slot.namespace.clone(), new.resolved_spec.service_id);
         let outcome = self
             .finish_create(&service.clone(), move |local| async move {
                 crate::progress::phase(ServerPhase::Creating);
@@ -2287,7 +2294,16 @@ impl LocalMachine {
                             deployment: deployment_id.as_ref(),
                         })
                         .fenced_run()
-                            && containers.observation().run_refused(run, &identity).await?
+                            && containers
+                                .observation()
+                                .run_refused(
+                                    run,
+                                    &ployz_core::ServiceKey::new(
+                                        namespace.clone(),
+                                        spec.service_id,
+                                    ),
+                                )
+                                .await?
                         {
                             return Err(Error::RunRestored(run.clone()));
                         }
@@ -2364,7 +2380,7 @@ trait StopGuard {
 
     /// Whether a stop that ended a run records it.
     fn records(&self) -> bool;
-    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService>;
+    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&CopyOf>;
     /// Takes the copy out of ingress, held until the stop ends.
     async fn withdraw(&self, local: &Installed)
     -> Result<Result<Withdrawal, Self::Refusal>, Error>;
@@ -2381,7 +2397,7 @@ trait StopGuard {
 struct Leaving<'a> {
     containers: &'a ContainerRuntime,
     container: &'a ContainerId,
-    service: &'a QualifiedService,
+    service: &'a CopyOf,
     departure: Departure<'a>,
 }
 
@@ -2408,7 +2424,7 @@ impl<'a> Leaving<'a> {
             && self
                 .containers
                 .observation()
-                .run_refused(run, self.service)
+                .run_refused(run, &self.service.key)
                 .await?
         {
             return Ok(Err(handoff::refusal(run)));
@@ -2445,7 +2461,7 @@ impl<'a> StopGuard for Leaving<'a> {
         matches!(self.departure, Departure::Stop(_))
     }
 
-    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService> {
+    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&CopyOf> {
         fences_on_stop(&self.departure.target(), observed.rotation()).then_some(self.service)
     }
 
@@ -2454,7 +2470,7 @@ impl<'a> StopGuard for Leaving<'a> {
         &self,
         local: &Installed,
     ) -> Result<Result<Withdrawal, ContainerRefusal>, Error> {
-        let _claim = local.withdrawal_claim(self.service).await;
+        let _claim = local.withdrawal_claim(&self.service.key).await;
         Ok(self
             .rotation_turn()
             .await?
@@ -2466,7 +2482,7 @@ impl<'a> StopGuard for Leaving<'a> {
     }
 
     async fn turn(&self, local: &Installed) -> Result<ServiceTurn, Error> {
-        local.stop_turn(self.service).await
+        local.stop_turn(&self.service.key).await
     }
 
     async fn check(&self) -> Result<Result<(), ContainerRefusal>, Error> {
@@ -2756,7 +2772,7 @@ pub(super) fn acting_run(
 
 async fn restored_start(
     turn: &ServiceTurn,
-    service: &QualifiedService,
+    service: &ployz_core::ServiceKey,
     id: &ContainerId,
     acting: Option<&DeploymentLogId>,
 ) -> Result<Option<ContainerRefusal>, Error> {
@@ -2836,10 +2852,27 @@ fn removed(
 }
 
 /// The Service of the copy a step acts on, which the plan found present.
-fn service_of(now: &ContainerNow) -> Result<QualifiedService, Error> {
+fn service_of(now: &ContainerNow) -> Result<CopyOf, Error> {
     now.present()
-        .map(ContainerObservation::identity)
+        .map(CopyOf::of)
         .ok_or(Error::Docker(crate::docker::Error::NotManaged))
+}
+
+/// A copy's Service, which its claims and records key on, and the name it routes under,
+/// which proxies list it by.
+#[derive(Clone, Debug)]
+pub(super) struct CopyOf {
+    pub(super) key: ployz_core::ServiceKey,
+    pub(super) routed_as: QualifiedService,
+}
+
+impl CopyOf {
+    fn of(observed: &ContainerObservation) -> Self {
+        Self {
+            key: observed.service_key(),
+            routed_as: observed.identity(),
+        }
+    }
 }
 
 fn run_step(observed: &ContainerObservation) -> ContainerStep {
@@ -2950,6 +2983,9 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             | Docker::StorageUnobservable,
         ) => ContainerRefusalReason::NotEligible,
         Error::Docker(Docker::SlotNameOccupied(_)) => ContainerRefusalReason::SlotOccupied,
+        Error::Docker(Docker::ReplacedGone(_) | Docker::ReplacedOther(_)) => {
+            ContainerRefusalReason::StaleReplaces
+        }
         Error::Docker(
             Docker::ImagePull(_)
             | Docker::ImageAbsent { .. }

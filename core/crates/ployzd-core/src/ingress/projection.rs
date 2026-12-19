@@ -3,7 +3,8 @@
 use ployz_core::{
     ContainerAddress, ContainerId, ContainerObservation, HttpProtocol, IngressHost, IngressLogin,
     LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService, Region,
-    ServiceContainer, ServingContainer, UserHeader, hostname_owners, published_hostnames,
+    ServiceContainer, ServiceKey, ServingContainer, UserHeader, hostname_owner_services,
+    published_hostnames,
 };
 use serde::Serialize;
 use std::{
@@ -62,7 +63,11 @@ pub(super) enum Serve<'a> {
 /// A hostname's singular owner and at-most-one publication per protocol.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct IngressPublication {
+    /// The name the owning copy routes under, which the site is published by.
     pub(super) owner: QualifiedService,
+    /// The Service that owns the hostname: every In copy of it serves the site, whatever
+    /// name a rename left it routing under.
+    pub(super) owner_key: ServiceKey,
     /// Ordered Serving Container endpoints published over HTTP.
     pub(super) http: Option<Vec<IngressEndpoint>>,
     /// Ordered Serving Container endpoints published over HTTPS.
@@ -160,7 +165,13 @@ impl IngressProjection {
                 .get(machine_id)
                 .is_none_or(|region| *region == proxy_region)
         };
-        let owners = hostname_owners(containers.iter().map(ServiceContainer::as_observation));
+        let owners =
+            hostname_owner_services(containers.iter().map(ServiceContainer::as_observation));
+        let owner_of = |hostname: &IngressHost| {
+            owners
+                .get(hostname)
+                .map(|(name, id)| (name.clone(), ServiceKey::new(name.namespace.clone(), *id)))
+        };
         let mut sites = BTreeMap::<IngressHost, SiteBuilder>::new();
         for (hostname, owner, protocol) in
             published_hostnames(containers.iter().map(ServiceContainer::as_observation))
@@ -181,7 +192,7 @@ impl IngressProjection {
         for serving in serving {
             let observation = serving.as_observation();
             let address = serving.address();
-            let owner = observation.identity();
+            let key = observation.service_key();
             let local_region = is_local_region(&observation.machine_id);
             for port in &observation.resolved_spec.ports {
                 let PortPublication::Ingress {
@@ -194,13 +205,18 @@ impl IngressProjection {
                 else {
                     continue;
                 };
+                // A copy of the owning Service serves the site under the owner's name,
+                // whatever name it routes under itself.
+                let Some((owner, _)) = owner_of(hostname).filter(|(_, owner)| *owner == key) else {
+                    continue;
+                };
                 if let Some(header) = login.as_ref().and_then(|login| login.user_header.clone()) {
                     user_headers
                         .entry(owner.clone())
                         .or_default()
                         .insert(header);
                 }
-                if owners.get(hostname) == Some(&owner) {
+                {
                     let site = sites
                         .get_mut(hostname)
                         .expect("published hostname was collected above");
@@ -223,7 +239,10 @@ impl IngressProjection {
         });
         let sites = sites
             .into_iter()
-            .map(|(hostname, site)| site.into_site(hostname, &user_headers, https))
+            .map(|(hostname, site)| {
+                let owner_key = owner_of(&hostname).map(|(_, key)| key);
+                site.into_site(hostname, owner_key, &user_headers, https)
+            })
             .collect();
         Self {
             machine: machine.clone(),
@@ -278,6 +297,7 @@ impl SiteBuilder {
     fn into_site(
         self,
         hostname: IngressHost,
+        owner_key: Option<ServiceKey>,
         user_headers: &BTreeMap<QualifiedService, BTreeSet<UserHeader>>,
         https: &Https,
     ) -> IngressSite {
@@ -290,13 +310,17 @@ impl SiteBuilder {
         } else {
             SiteTls::default()
         };
-        let publication = self.owner.map(|owner| IngressPublication {
-            user_headers: user_headers.get(&owner).cloned().unwrap_or_default(),
-            owner,
-            http: self.http,
-            https: self.https,
-            login,
-        });
+        let publication = self
+            .owner
+            .zip(owner_key)
+            .map(|(owner, owner_key)| IngressPublication {
+                user_headers: user_headers.get(&owner).cloned().unwrap_or_default(),
+                owner,
+                owner_key,
+                http: self.http,
+                https: self.https,
+                login,
+            });
         IngressSite {
             hostname,
             publication,
@@ -348,7 +372,7 @@ pub(super) fn acked_copies(projection: &IngressProjection, routes: &ProxyRoutes)
     let owned: BTreeSet<_> = projection
         .sites
         .iter()
-        .filter_map(|site| Some((&site.publication.as_ref()?.owner, &site.hostname)))
+        .filter_map(|site| Some((&site.publication.as_ref()?.owner_key, &site.hostname)))
         .collect();
     let dialed = dials(projection, routes, Listeners::WithDoor);
     routes
@@ -358,7 +382,7 @@ pub(super) fn acked_copies(projection: &IngressProjection, routes: &ProxyRoutes)
                 .iter()
                 .map(ServingContainer::as_observation)
                 .filter(|copy| {
-                    !publishes_owned_hostname(copy, service, &owned)
+                    !publishes_owned_hostname(copy, &owned)
                         || dialed
                             .get(service)
                             .is_some_and(|dials| dials.contains_key(&copy.container_id))
@@ -370,14 +394,15 @@ pub(super) fn acked_copies(projection: &IngressProjection, routes: &ProxyRoutes)
         .collect()
 }
 
+/// Whether `copy` publishes a hostname its Service owns, under whatever name it routes.
 fn publishes_owned_hostname(
     copy: &ContainerObservation,
-    service: &QualifiedService,
-    owned: &BTreeSet<(&QualifiedService, &IngressHost)>,
+    owned: &BTreeSet<(&ServiceKey, &IngressHost)>,
 ) -> bool {
+    let key = copy.service_key();
     copy.resolved_spec.ports.iter().any(|port| {
         matches!(port, PortPublication::Ingress { hostname, .. }
-            if owned.contains(&(service, hostname)))
+            if owned.contains(&(&key, hostname)))
     })
 }
 
@@ -397,12 +422,14 @@ pub(super) fn dials(
         .sites
         .iter()
         .filter_map(|site| {
-            let owner = &site.publication.as_ref()?.owner;
+            // By Service: a copy a rename left routing under another name serves the site
+            // its Service owns, and is dialed under the name it routes as.
+            let owner = &site.publication.as_ref()?.owner_key;
             let door = (listeners == Listeners::WithDoor)
                 .then(|| site.door())
                 .flatten();
             let endpoints = site.public().chain(door.into_iter().flatten());
-            Some(endpoints.map(move |endpoint| (owner, endpoint.address)))
+            Some(endpoints.map(move |endpoint| (owner.clone(), endpoint.address)))
         })
         .flatten()
         .collect();
@@ -411,7 +438,9 @@ pub(super) fn dials(
         .filter_map(|(service, route)| {
             let addresses: BTreeMap<_, _> = route
                 .iter()
-                .filter(|serving| proxied.contains(&(service, serving.address())))
+                .filter(|serving| {
+                    proxied.contains(&(serving.as_observation().service_key(), serving.address()))
+                })
                 .map(|serving| (serving.as_observation().container_id, serving.address()))
                 .collect();
             (!addresses.is_empty()).then(|| (service.clone(), addresses))

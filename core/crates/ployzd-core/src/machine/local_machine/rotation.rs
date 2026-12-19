@@ -3,6 +3,8 @@
 //! the Service's claim right before the write, against the rotation this Machine
 //! recorded. Every rotation write, start, stop and removal of the Service's copies on
 //! this Machine takes that claim, so a write waits only on its own Service's work.
+//! A copy's siblings are the other copies of its Service ID, whatever name each routes
+//! under, so a rename's new copies stand in for the old ones.
 //! Reads before the claim can race an Out on another Machine. So `LastIn`
 //! marks its copy leaving under the claim before the turn. It then asks each
 //! remote sibling's owner, and counts a sibling only if its owner
@@ -17,7 +19,7 @@ use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, LastInRefused, MachineId,
-    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, SlotKey,
+    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, ServiceId, ServiceKey, SlotKey,
 };
 use ployz_decide::handoff::{self, RunEffect};
 use ployz_decide::rotation::{Checked, RotationWant, decide};
@@ -33,6 +35,7 @@ use crate::route_acks::Membership;
 struct CopyState {
     id: Option<ContainerId>,
     service: QualifiedService,
+    service_id: ServiceId,
     r#gen: Gen,
     rotation: CopyRotation,
     spec: ResolvedServiceSpec,
@@ -40,10 +43,15 @@ struct CopyState {
 }
 
 impl CopyState {
+    fn key(&self) -> ServiceKey {
+        ServiceKey::new(self.service.namespace.clone(), self.service_id)
+    }
+
     fn of(observed: &ContainerObservation) -> Self {
         Self {
             id: Some(observed.container_id),
             service: observed.identity(),
+            service_id: observed.service_id(),
             r#gen: observed.copy_gen(),
             rotation: observed.rotation().clone(),
             spec: observed.resolved_spec.clone(),
@@ -62,7 +70,8 @@ enum HandoffWrite {
 }
 
 struct RouteReads {
-    heard: BTreeMap<MachineId, Heard>,
+    /// What each proxy answered, per name the siblings route under.
+    heard: BTreeMap<QualifiedService, BTreeMap<MachineId, Heard>>,
     membership: Membership,
     named: Vec<ContainerObservation>,
 }
@@ -119,7 +128,7 @@ impl LocalMachine {
                     (RotationWant::Held(run), Some(slot)) => HandoffWrite::Mark(Handoff {
                         old: observed.container_id,
                         run: run.clone(),
-                        service: copy.service.clone(),
+                        service: copy.key(),
                         slot,
                     }),
                     _ => HandoffWrite::None,
@@ -175,6 +184,7 @@ impl LocalMachine {
                     new.slot.namespace.clone(),
                     new.resolved_spec.name.clone(),
                 ),
+                service_id: new.resolved_spec.service_id,
                 r#gen: new.r#gen,
                 rotation: CopyRotation::Pending,
                 spec: new.resolved_spec.clone(),
@@ -198,7 +208,7 @@ impl LocalMachine {
                     && self
                         .docker()?
                         .observation()
-                        .run_refused(run, &copy.service)
+                        .run_refused(run, &copy.key())
                         .await?
                 {
                     return Ok(refused(now, handoff::refusal(run)));
@@ -338,7 +348,7 @@ impl LocalMachine {
     /// holding `switch` until the start ends.
     pub(super) async fn start_routed(
         &self,
-        service: QualifiedService,
+        service: ServiceKey,
         id: ContainerId,
         (run, expect): (Option<DeploymentLogId>, Option<CopyRotation>),
         acting: Option<DeploymentLogId>,
@@ -377,7 +387,7 @@ impl LocalMachine {
         let reads = self.guard_reads(&copy, &want).await?;
         let guarded = !matches!(reads, GuardReads::None);
         let written = self
-            .finish_service(&copy.service.clone(), {
+            .finish_service(&copy.key(), {
                 let locator = locator.clone();
                 move |local| async move {
                     let containers = local.docker()?;
@@ -424,7 +434,7 @@ impl LocalMachine {
                             if let Some(run) = &acting
                                 && containers
                                     .observation()
-                                    .run_refused(run, &copy.service)
+                                    .run_refused(run, &copy.key())
                                     .await?
                             {
                                 return Ok(Written::Refused(handoff::refusal(run)));
@@ -447,7 +457,7 @@ impl LocalMachine {
                     if let Some(run) = effect.and_then(RunEffect::fenced_run)
                         && containers
                             .observation()
-                            .run_refused(run, &copy.service)
+                            .run_refused(run, &copy.key())
                             .await?
                     {
                         return Ok(Written::Refused(handoff::refusal(run)));
@@ -517,6 +527,11 @@ impl LocalMachine {
         })
     }
 
+    async fn peer_copies_of(&self, copy: &CopyState) -> Result<Vec<ContainerObservation>, Error> {
+        self.peer_service_copies(&copy.service.namespace, copy.service_id)
+            .await
+    }
+
     /// Read outside the turn.
     async fn guard_reads(
         &self,
@@ -525,7 +540,7 @@ impl LocalMachine {
     ) -> Result<GuardReads, Error> {
         Ok(match want {
             RotationWant::In { run } => {
-                let observed = self.peer_containers(Some(&copy.service)).await?;
+                let observed = self.peer_copies_of(copy).await?;
                 GuardReads::NewerIn(self.confirm_newer(copy, run.as_ref(), &observed).await?)
             }
             RotationWant::Out { allow_empty: false } => {
@@ -587,7 +602,7 @@ impl LocalMachine {
         let containers = self.docker()?;
         for local in containers
             .observation()
-            .service_copies(&copy.service)
+            .service_copies(&copy.service.namespace, copy.service_id)
             .await?
         {
             if local.rotation != CopyRotation::In
@@ -658,13 +673,11 @@ impl LocalMachine {
             .lifecycle()
             .list_managed(&self.record().id())
             .await?;
-        let (remote, membership) = tokio::try_join!(
-            self.peer_containers(Some(&copy.service)),
-            self.route_membership()
-        )?;
+        let (remote, membership) =
+            tokio::try_join!(self.peer_copies_of(copy), self.route_membership())?;
         let observed = local
             .into_iter()
-            .filter(|row| row.identity() == copy.service)
+            .filter(|row| same_service(copy, row))
             .chain(remote);
         if !copy.spec.publishes_hostname() {
             let named = observed
@@ -690,34 +703,46 @@ impl LocalMachine {
             .collect::<Vec<ContainerObservation>>();
         let heard = match (self.route_waits(), copy.id) {
             (Some(waits), Some(_)) if membership.ackers.complete() && !named.is_empty() => {
-                let candidates = named
-                    .iter()
-                    .map(|candidate| candidate.container_id)
-                    .collect::<BTreeSet<_>>();
-                waits
-                    .read_out(
-                        copy.service.clone(),
-                        Asked::Copies(candidates.clone()),
-                        &membership.proxies(),
-                        |heard| {
-                            candidates
-                                .iter()
-                                .any(|candidate| heard.routes_in(&copy.service, candidate))
-                        },
-                        |heard| {
-                            candidates.iter().any(|candidate| {
-                                membership
-                                    .ackers
-                                    .unacked(|proxy| {
-                                        heard.get(proxy).is_some_and(|heard| {
-                                            heard.routes_in(&copy.service, candidate)
-                                        })
+                let mut by_name = BTreeMap::<QualifiedService, BTreeSet<ContainerId>>::new();
+                for candidate in &named {
+                    by_name
+                        .entry(candidate.identity())
+                        .or_default()
+                        .insert(candidate.container_id);
+                }
+                let proxies = membership.proxies();
+                join_all(by_name.into_iter().map(|(service, candidates)| {
+                    let (waits, proxies, ackers) = (&waits, &proxies, &membership.ackers);
+                    async move {
+                        let heard = waits
+                            .read_out(
+                                service.clone(),
+                                Asked::Copies(candidates.clone()),
+                                proxies,
+                                |heard| {
+                                    candidates
+                                        .iter()
+                                        .any(|candidate| heard.routes_in(&service, candidate))
+                                },
+                                |heard| {
+                                    candidates.iter().any(|candidate| {
+                                        ackers
+                                            .unacked(|proxy| {
+                                                heard.get(proxy).is_some_and(|heard| {
+                                                    heard.routes_in(&service, candidate)
+                                                })
+                                            })
+                                            .is_empty()
                                     })
-                                    .is_empty()
-                            })
-                        },
-                    )
-                    .await
+                                },
+                            )
+                            .await;
+                        (service, heard)
+                    }
+                }))
+                .await
+                .into_iter()
+                .collect()
             }
             _ => BTreeMap::new(),
         };
@@ -742,11 +767,23 @@ impl LocalMachine {
         let live = self.in_siblings(copy, named).await?;
         let asked = join_all(live.into_iter().map(|sibling| async move {
             let id = sibling.container_id;
+            let routed_as = sibling.identity();
             if sibling.machine_id == machine_id {
-                if unpublished && !self.serves_here(id).await {
+                // As a remote owner answers: another Out on this Machine marks its copy
+                // leaving before it asks, so of two racing here at least one sees the other.
+                let Some(details) = self.local_details(id).await else {
+                    return Err(format!("couldn't read copy {id} here"));
+                };
+                if details.leaving {
+                    return Err(format!("copy {id} is being taken out too"));
+                }
+                if unpublished
+                    && !(details.container.runtime.may_serve()
+                        && details.container.address.is_some())
+                {
                     return Err(format!("copy {id} can't serve here"));
                 }
-                return Ok(id);
+                return Ok((id, routed_as));
             }
             let Some(answer) = self.inspect_peer(sibling.machine_id, id).await else {
                 return Err(format!("couldn't confirm copy {id} with its owner"));
@@ -767,7 +804,7 @@ impl LocalMachine {
             if answer.leaving {
                 return Err(format!("copy {id} is being taken out too"));
             }
-            Ok(id)
+            Ok((id, routed_as))
         }))
         .await;
         let (siblings, doubts): (Vec<_>, Vec<_>) = asked.into_iter().partition(Result::is_ok);
@@ -795,17 +832,20 @@ impl LocalMachine {
         if unpublished {
             return Ok(None);
         }
-        let unacked = siblings
+        // Each sibling counts once every proxy routes it under the name it serves.
+        let (routed_as, unacked) = siblings
             .iter()
-            .map(|sibling| {
-                membership.ackers.unacked(|proxy| {
+            .map(|(sibling, routed_as)| {
+                let heard = heard.get(routed_as);
+                let unacked = membership.ackers.unacked(|proxy| {
                     heard
-                        .get(proxy)
-                        .is_some_and(|heard| heard.routes_in(&copy.service, sibling))
-                })
+                        .and_then(|heard| heard.get(proxy))
+                        .is_some_and(|heard| heard.routes_in(routed_as, sibling))
+                });
+                (routed_as.clone(), unacked)
             })
-            .min_by_key(Vec::len)
-            .unwrap_or_default();
+            .min_by_key(|(_, unacked)| unacked.len())
+            .map_or((copy.service.clone(), Vec::new()), |best| best);
         let known = membership.ackers.complete();
         if known && unacked.is_empty() {
             return Ok(None);
@@ -823,22 +863,19 @@ impl LocalMachine {
             ),
         );
         refusal.last_in = Some(LastInRefused::Routes {
-            siblings: siblings.into_iter().collect(),
+            siblings: siblings.into_iter().map(|(sibling, _)| sibling).collect(),
+            service: Some(Box::new(routed_as)),
         });
         Ok(Some(refusal))
     }
 
-    async fn serves_here(&self, container: ContainerId) -> bool {
-        let Ok(docker) = self.docker() else {
-            return false;
-        };
-        docker
+    async fn local_details(&self, container: ContainerId) -> Option<ployz_core::ContainerDetails> {
+        self.docker()
+            .ok()?
             .observation()
             .inspect_managed_details(&container, &self.record().id())
             .await
-            .is_ok_and(|details| {
-                details.container.runtime.may_serve() && details.container.address.is_some()
-            })
+            .ok()
     }
 
     /// Re-read local rotation under the claim.
@@ -884,7 +921,13 @@ fn created_by(deployment: Option<&DeploymentLogId>, run: Option<&DeploymentLogId
 fn is_sibling(copy: &CopyState, observed: &ContainerObservation) -> bool {
     observed.kind == ContainerKind::ServiceContainer
         && Some(observed.container_id) != copy.id
-        && observed.identity() == copy.service
+        && same_service(copy, observed)
+}
+
+/// Whether `observed` is a copy of `copy`'s Service: the same Service ID in the same
+/// Namespace, under whatever name it routes.
+fn same_service(copy: &CopyState, observed: &ContainerObservation) -> bool {
+    observed.namespace == copy.service.namespace && observed.service_id() == copy.service_id
 }
 
 /// Starts `id` for an In want with `run` and `expect` only if the want still holds
@@ -892,7 +935,7 @@ fn is_sibling(copy: &CopyState, observed: &ContainerObservation) -> bool {
 /// copy's Service claim.
 pub(super) async fn start_fenced(
     local: &ServiceTurn,
-    service: &QualifiedService,
+    service: &ServiceKey,
     id: &ContainerId,
     (run, expect): (Option<DeploymentLogId>, Option<&CopyRotation>),
     acting: Option<&DeploymentLogId>,

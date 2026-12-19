@@ -576,3 +576,47 @@ fn caddys_filter_never_changes_the_carried_route_or_its_acks() {
 
 #[path = "../caddy_tests/trace.rs"]
 mod trace;
+
+#[test]
+fn a_renamed_copy_serves_the_hostname_its_service_owns() {
+    // The old copy routes as api, its replacement under a new name as api2: one Service.
+    let old = copy(1, machine('a'), CopyRotation::In);
+    let mut renamed = copy(2, machine('a'), CopyRotation::In);
+    renamed
+        .try_update(|parts| {
+            parts.created_at_unix_nanos = 1;
+            parts.resolved_spec.name = ployz_core::ServiceName::parse("api2").unwrap();
+        })
+        .unwrap();
+    let ids = BTreeSet::from([old.container_id, renamed.container_id]);
+
+    let pass = pass([old, renamed], &[], &ProxyRoutes::new());
+
+    assert_eq!(
+        pass.dialed,
+        Some(BTreeSet::from([1, 2])),
+        "the renamed copy is left out of the site its Service owns"
+    );
+    // Each copy is acked under the name it routes as, so a Deploy waiting on the renamed
+    // copy's routes hears it.
+    assert_eq!(pass.acked, ids);
+}
+
+#[test]
+fn a_dead_leftover_of_another_service_never_takes_a_live_services_hostname() {
+    // An older copy of another Service under the same name and hostname, Out and exited,
+    // beside the live Service's In copy.
+    let mut leftover = observed(copy(1, machine('a'), CopyRotation::Out), exited());
+    leftover
+        .try_update(|parts| {
+            parts.resolved_spec.service_id = ployz_core::ServiceId::parse("b".repeat(32)).unwrap();
+        })
+        .unwrap();
+    let mut live = copy(2, machine('a'), CopyRotation::In);
+    live.try_update(|parts| parts.created_at_unix_nanos = 5)
+        .unwrap();
+
+    let pass = pass([leftover, live], &[], &ProxyRoutes::new());
+
+    assert_eq!(pass.dialed, Some(BTreeSet::from([2])));
+}

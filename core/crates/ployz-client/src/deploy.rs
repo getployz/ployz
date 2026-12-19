@@ -1172,6 +1172,22 @@ pub enum PlanError {
     NoEligibleMachines { constraints: EliminatingConstraints },
     #[error("service mode cannot be changed")]
     ServiceModeCannotChange,
+    #[error(
+        "{service} is the name of two Services here, {first} and {second}, so a deploy would split its traffic. Remove the one you no longer want with ployz service rm <old-service-id>, then deploy again. Nothing changed."
+    )]
+    NameHeldTwice {
+        service: ServiceName,
+        first: ployz_core::ServiceId,
+        second: ployz_core::ServiceId,
+    },
+    #[error(
+        "{first} and {second} are both names of Service {service_id}, which is mid-rename, so deploying both would make one Service of two. Deploy one of them. Nothing changed."
+    )]
+    OneServiceTwoNames {
+        service_id: ployz_core::ServiceId,
+        first: ServiceName,
+        second: ServiceName,
+    },
     #[error("mounted Service Volumes disagree about Docker Volume {name}")]
     ConflictingDockerVolumeDefinitions { name: DockerVolumeName },
     /// Two target specs declare the same Service Name.
@@ -1702,6 +1718,8 @@ impl PlanError {
             | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
+            | Self::NameHeldTwice { .. }
+            | Self::OneServiceTwoNames { .. }
             | Self::ProvisionedVolumeStorageRequired { .. }
             | Self::ProvisionedVolumeStorageUnavailable
             | Self::ExistingPlainVolume { .. }
@@ -1777,6 +1795,8 @@ impl PlanError {
             | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
+            | Self::NameHeldTwice { .. }
+            | Self::OneServiceTwoNames { .. }
             | Self::ProvisionedVolumeStorageRequired { .. }
             | Self::ProvisionedVolumeStorageUnavailable
             | Self::ExistingPlainVolume { .. }
@@ -1905,6 +1925,8 @@ impl PlanError {
             | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
+            | Self::NameHeldTwice { .. }
+            | Self::OneServiceTwoNames { .. }
             | Self::ProvisionedVolumeStorageRequired { .. }
             | Self::ProvisionedVolumeStorageUnavailable
             | Self::ExistingPlainVolume { .. }

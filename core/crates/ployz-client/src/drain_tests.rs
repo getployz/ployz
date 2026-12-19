@@ -16,7 +16,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    DrainClient, DrainOutcome, DrainReport, DrainScope, DrainStop, Lost, MachineRef, Move,
+    Chosen, DrainClient, DrainOutcome, DrainReport, DrainScope, DrainStop, Lost, MachineRef, Move,
     MoveFailure, Ready, Remaining, ServiceDrain, ServicesRole, StayReason, execute,
 };
 use crate::deploy::cleanup::Copy;
@@ -177,9 +177,10 @@ impl DrainClient for Scripted {
 
     async fn converge(
         &mut self,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
         _cancellation: &CancellationToken,
     ) -> Converged<Moving> {
+        let service = &qualified(&name_of(service));
         if let Some(cancellation) = &self.cancel_after_converge {
             cancellation.cancel();
         }
@@ -207,7 +208,7 @@ impl DrainClient for Scripted {
     async fn copies_on(
         &mut self,
         _server: &MachineId,
-        _service: &QualifiedService,
+        _service: &Chosen,
     ) -> Result<Vec<Copy>, RpcError> {
         self.copies.pop_front().unwrap_or_else(|| Ok(Vec::new()))
     }
@@ -243,6 +244,31 @@ fn qualified(name: &str) -> QualifiedService {
     QualifiedService::parse(format!("app/{name}")).unwrap()
 }
 
+/// The name [`key`] made `key` from.
+fn name_of(key: &ployz_core::ServiceKey) -> String {
+    let hex = key.service_id.to_string();
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .take_while(|byte| *byte != 0)
+        .map(char::from)
+        .collect()
+}
+
+/// The key of the Service named `name` here: one Service ID per name.
+fn key(name: &str) -> ployz_core::ServiceKey {
+    let mut id = name
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    id.extend(std::iter::repeat_n('0', 32usize.saturating_sub(id.len())));
+    id.truncate(32);
+    ployz_core::ServiceKey::new(
+        ployz_core::Namespace::parse("app").unwrap(),
+        ployz_core::ServiceId::parse(id).unwrap(),
+    )
+}
+
 fn one_move() -> Vec<Move> {
     vec![Move {
         from: MachineRef::from(&drained()),
@@ -276,7 +302,13 @@ async fn run_within(
         server: drained(),
         scope,
         services_role: ServicesRole::TurnedOff,
-        replicated: replicated.iter().map(|name| qualified(name)).collect(),
+        replicated: replicated
+            .iter()
+            .map(|name| Chosen {
+                key: key(name),
+                name: qualified(name),
+            })
+            .collect(),
     };
     execute(client, ready, cancellation, &mut |_| {}).await
 }

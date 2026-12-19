@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use ployz_core::{
-    ContainerKind, ContainerObservation, ExecutionError, Gen, MachineAction, MachineId,
-    QualifiedService, RpcError, RpcErrorCode,
+    ContainerKind, ContainerObservation, ExecutionError, Gen, MachineAction, MachineId, RpcError,
+    RpcErrorCode,
 };
 use ployz_decide::copy_gen::{self, Unmintable};
 use tokio_util::sync::CancellationToken;
@@ -46,7 +46,7 @@ pub(super) struct Gens<'a> {
     /// Machines whose Containers the plan's snapshot did not list.
     unobserved: &'a BTreeSet<MachineId>,
     /// The Services this Deploy takes out wherever they run.
-    retiring: &'a BTreeSet<QualifiedService>,
+    retiring: &'a BTreeSet<ployz_core::ServiceKey>,
 }
 
 /// A removal's copies of its Service on the Machines this Deploy did not observe.
@@ -130,7 +130,7 @@ impl<'a> Gens<'a> {
     pub(super) async fn unreached<C: MachineOperations>(
         &self,
         client: &C,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
         cancellation: &CancellationToken,
     ) -> Result<Unreached, ExecutionError> {
         if self.unobserved.is_empty() || !self.retiring.contains(service) {
@@ -142,7 +142,7 @@ impl<'a> Gens<'a> {
         let copies: Vec<_> = stored
             .iter()
             .filter(|copy| {
-                copy.identity() == *service
+                copy.service_key() == *service
                     && self.unobserved.contains(&copy.machine_id)
                     && copy.rotation().keeps_route()
             })

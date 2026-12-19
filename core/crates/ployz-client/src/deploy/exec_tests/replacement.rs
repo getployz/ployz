@@ -1158,7 +1158,7 @@ async fn a_removal_beside_a_copy_on_an_unobserved_server_takes_the_live_copy_out
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
@@ -1222,7 +1222,7 @@ async fn a_pending_copy_is_removed_beside_a_copy_on_an_unobserved_server() {
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
@@ -1321,7 +1321,7 @@ async fn a_removal_takes_the_live_copy_out_without_a_drain_wait_when_the_store_c
         )
         .with_machine_names(&[live, away])
         .with_unobserved(&[away])
-        .with_retiring(&[api()]);
+        .with_retiring(&[api_key()]);
         let client = Scripted {
             down: BTreeSet::from([away]),
             store,
@@ -1374,7 +1374,7 @@ async fn a_failed_removal_does_not_name_the_copy_on_an_unobserved_server() {
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
@@ -1419,7 +1419,7 @@ async fn a_removal_waits_on_the_proxy_of_a_down_server() {
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
@@ -1785,6 +1785,26 @@ async fn a_start_first_replace_stops_its_old_copy_once_traffic_switched() {
         steps.iter().all(|(_, _, ended)| ended.is_some()),
         "{steps:?}"
     );
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rename_retires_the_copy_left_under_the_old_name() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Remove(machine, old)),
+    ]);
+    let client = client.with_copy(&machine, &old, CopyRotation::In);
+    let mut renamed = swap(&machine, &old, UpdateOrder::StartFirst);
+    if let DeployOperation::ReplaceContainer(replacement) = &mut renamed {
+        replacement.spec.name = ployz_core::ServiceName::parse("renamed").unwrap();
+    }
+
+    steps_of(vec![renamed], &client).await;
+
     client.assert_done();
 }
 

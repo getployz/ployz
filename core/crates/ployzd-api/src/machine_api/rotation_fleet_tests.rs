@@ -668,6 +668,12 @@ fn service(name: &str) -> QualifiedService {
 fn spec(name: &str) -> ResolvedServiceSpec {
     let mut spec = spec_with_sources(Vec::new());
     spec.name = ployz_core::ServiceName::parse(name).unwrap();
+    // One Service ID per name, so two names are two Services unless a test renames one.
+    let hex = name
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    spec.service_id = ployz_core::ServiceId::parse(format!("{hex:0<32.32}")).unwrap();
     spec.update.monitor_millis = Some(0);
     spec.ports = vec![ployz_core::PortPublication::Ingress {
         hostname: ployz_core::IngressHost::parse(format!("{name}.example.com")).unwrap(),
@@ -946,6 +952,7 @@ async fn out_while_a_proxy_has_not_acked() {
         last_in_refused(&reply),
         Some(&ployz_core::LastInRefused::Routes {
             siblings: BTreeSet::from([b]),
+            service: Some(Box::new(service("api"))),
         })
     );
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
@@ -1005,6 +1012,7 @@ async fn a_listed_proxy_that_never_answers_does_not_waive_the_last_in_guard() {
         last_in_refused(&reply),
         Some(&ployz_core::LastInRefused::Routes {
             siblings: BTreeSet::from([b]),
+            service: Some(Box::new(service("api"))),
         })
     );
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
@@ -1231,6 +1239,113 @@ async fn of_two_outs_racing_on_the_last_two_copies_one_is_refused() {
     ensured(&first);
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
     assert_eq!(fleet.node(1).rotation(b).await, CopyRotation::In);
+}
+
+/// `api` renamed to `web`: the same Service ID routed under the new name.
+fn renamed() -> ResolvedServiceSpec {
+    let mut renamed = spec("web");
+    renamed.service_id = spec("api").service_id;
+    renamed
+}
+
+#[tokio::test]
+async fn a_renamed_copy_stands_in_for_the_last_copy_under_the_old_name() {
+    let fleet = Fleet::start().await;
+    let old = fleet.routed(0, "a", "api", 1).await;
+    let new = fleet.routed_as(1, "b", renamed(), 2).await;
+    fleet.ack_all(&service("api"), &[old]);
+    fleet.ack_all(&service("web"), &[new]);
+
+    let reply = ensure(fleet.node(0), out(old, false, Some(CopyRotation::In))).await;
+
+    ensured(&reply);
+    assert_eq!(fleet.node(0).rotation(old).await, CopyRotation::Out);
+}
+
+#[tokio::test]
+async fn another_service_under_another_name_stands_in_for_nothing() {
+    let fleet = Fleet::start().await;
+    let api = fleet.routed(0, "a", "api", 1).await;
+    let web = fleet.routed(1, "b", "web", 1).await;
+    fleet.ack_all(&service("api"), &[api]);
+    fleet.ack_all(&service("web"), &[web]);
+
+    let reply = ensure(fleet.node(0), out(api, false, Some(CopyRotation::In))).await;
+
+    refused(&reply, ContainerRefusalReason::LastIn);
+    assert_eq!(fleet.node(0).rotation(api).await, CopyRotation::In);
+}
+
+#[tokio::test]
+async fn of_two_outs_racing_across_a_rename_one_is_refused() {
+    let fleet = Fleet::start().await;
+    let old = fleet.routed(0, "a", "api", 1).await;
+    let new = fleet.routed_as(1, "b", renamed(), 2).await;
+    fleet.ack_all(&service("api"), &[old]);
+    fleet.ack_all(&service("web"), &[new]);
+    let asking = fleet.hold_inspect(1);
+
+    let (first, second) = tokio::time::timeout(SETTLE * 4, async {
+        tokio::join!(
+            ensure(fleet.node(0), out(old, false, Some(CopyRotation::In))),
+            async {
+                asking.wait().await;
+                let second = ensure(fleet.node(1), out(new, false, Some(CopyRotation::In))).await;
+                asking.wait().await;
+                second
+            }
+        )
+    })
+    .await
+    .expect("the old copy's Out asks the new copy's owner, so the held inspect is reached");
+
+    refused(&second, ContainerRefusalReason::LastIn);
+    ensured(&first);
+    assert_eq!(fleet.node(1).rotation(new).await, CopyRotation::In);
+}
+
+#[tokio::test]
+async fn of_two_outs_racing_across_a_rename_on_one_machine_one_is_refused() {
+    let fleet = Fleet::start().await;
+    let old = fleet.routed(0, "a", "api", 1).await;
+    let new = fleet.routed_as(0, "b", renamed(), 2).await;
+    fleet.ack_all(&service("api"), &[old]);
+    fleet.ack_all(&service("web"), &[new]);
+    // Both Outs queue on the one claim of their Service before either runs: a claim keyed
+    // by name would let each pass under its own name.
+    let node = fleet.node(0);
+    let api = ployz_core::ServiceKey::new(service("api").namespace, spec("api").service_id);
+    let claims = node.service.local.owner().claims();
+    let claim = claims.service_for_test(&api).await;
+    let alone = claims.service_holders_for_test(&api);
+    let mut first = Box::pin(ensure(node, out(old, false, Some(CopyRotation::In))));
+    let mut second = Box::pin(ensure(node, out(new, false, Some(CopyRotation::In))));
+    let queued = Box::pin(async {
+        while claims.service_holders_for_test(&api) < alone + 2 {
+            tokio::task::yield_now().await;
+        }
+    });
+    tokio::select! {
+        biased;
+        reply = &mut first => panic!("an Out ended under its Service's claim: {reply:?}"),
+        reply = &mut second => panic!("an Out ended under its Service's claim: {reply:?}"),
+        () = queued => {}
+    }
+    drop(claim);
+
+    let (first, second) = tokio::join!(first, second);
+
+    let refused = [&first, &second]
+        .into_iter()
+        .filter(|reply| matches!(reply, EnsuredContainer::Refused { .. }))
+        .count();
+    assert_eq!(refused, 1, "{first:?} {second:?}");
+    let still_in = [old, new].into_iter().map(|id| fleet.node(0).rotation(id));
+    let mut in_count = 0;
+    for rotation in still_in {
+        in_count += usize::from(rotation.await == CopyRotation::In);
+    }
+    assert_eq!(in_count, 1, "one copy stays In");
 }
 
 /// An inspect that began while the copy was marked leaving reports the mark, however the

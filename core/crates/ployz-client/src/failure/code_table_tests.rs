@@ -237,6 +237,7 @@ fn plain_rows() -> Vec<Row> {
             ServiceSelectorError::NameAmbiguity {
                 selector: service(),
                 matches: Vec::new(),
+                service_ids: Vec::new(),
             },
         ),
         row(

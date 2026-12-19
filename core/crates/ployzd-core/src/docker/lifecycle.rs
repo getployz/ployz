@@ -323,7 +323,7 @@ impl Lifecycle {
     pub async fn refuse_run(
         &self,
         run: &ployz_core::DeploymentLogId,
-        service: &ployz_core::QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<Vec<super::Handoff>, Error> {
         let handoffs = self.specs.refuse_run(run, service).await?;
         Ok(handoffs)
@@ -617,10 +617,12 @@ impl Lifecycle {
         let _pinned = self.specs.pin_configs(spec)?;
         mounts.extend(docker_config_mounts(&self.specs, spec).await?);
         mounts.extend(image_tmpfs);
-        let replaced = self.slot_taken(&creating).await;
-        let result = self
-            .create_and_record(&creating, body, reused, replaced)
-            .await;
+        let result = async {
+            let replaced = self.checked_replaces(&creating).await?;
+            self.create_and_record(&creating, body, reused, replaced)
+                .await
+        }
+        .await;
         if result.is_err()
             && let Err(error) = self.specs.garbage_collect_configs().await
         {
@@ -802,22 +804,29 @@ impl Lifecycle {
         })
     }
 
-    /// The copy whose slot this creation may take: the one the caller names, when it is a
-    /// Container of the same Service and kind on this Machine. The spec's write records it
-    /// only if it is In or Held then, so it is what the slot routes. A copy this Machine
-    /// can't read takes no record, so its volumes stay.
-    async fn slot_taken(&self, creating: &Creating<'_>) -> Option<ContainerId> {
-        let replaced = creating.replaces?;
-        let inspected = self.observation.ensure_managed(replaced).await.ok()?;
-        let labels = ServiceLabels::parse(inspected.labels()?).ok()?;
-        let new = ServiceLabels {
-            identity: ployz_core::QualifiedService::new(
-                creating.namespace.clone(),
-                creating.spec.name.clone(),
-            ),
-            kind: creating.kind,
+    async fn checked_replaces(
+        &self,
+        creating: &Creating<'_>,
+    ) -> Result<Option<ContainerId>, Error> {
+        let Some(&replaced) = creating.replaces else {
+            return Ok(None);
         };
-        (labels == new).then_some(*replaced)
+        let inspected = match self.observation.ensure_managed(&replaced).await {
+            Ok(inspected) => inspected,
+            Err(Error::NotManaged) => return Err(Error::ReplacedOther(replaced)),
+            Err(error) if error.rpc_code() == ployz_core::RpcErrorCode::NotFound => {
+                return Err(Error::ReplacedGone(replaced));
+            }
+            Err(error) => return Err(error),
+        };
+        let labels = inspected.labels().ok_or(Error::NotManaged)?;
+        let same_service = labels::service_pair(labels).is_some_and(|(id, identity)| {
+            id == creating.spec.service_id && identity.namespace == *creating.namespace
+        });
+        if !same_service || ServiceLabels::parse(labels)?.kind != creating.kind {
+            return Err(Error::ReplacedOther(replaced));
+        }
+        Ok(Some(replaced))
     }
 
     /// The image ID `container_id` runs, as Docker resolved it when it made the Container.
@@ -1347,10 +1356,11 @@ impl Lifecycle {
 
     /// Whether `retiree`'s anonymous volumes go with it. Only when the removal names the
     /// Container it relies on, this Machine recorded when it made that Container that it
-    /// takes `retiree`'s place (see [`Self::slot_taken`]), and that Container runs, In or
+    /// takes `retiree`'s place (see [`Self::checked_replaces`]), and that Container runs, In or
     /// Held, and no stop is taking it out of routing. That Container is a copy of the same
-    /// Service, whose claim the caller holds exclusive and every rotation write, removal
-    /// and stopping mark of it takes, so none lands between this read and the removal. A
+    /// Service, whose claim, under its own name after a rename, the caller holds exclusive
+    /// and every rotation write, removal and stopping mark of it takes, so none lands
+    /// between this read and the removal. A
     /// system Container's, whose spec is the daemon's own, go when the daemon asks.
     async fn replaced(
         &self,

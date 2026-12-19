@@ -155,7 +155,13 @@ pub enum ContainerWant {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RestoreHandoffRequest {
     pub run: crate::DeploymentLogId,
+    /// The name the handed-off copies route under.
     pub service: crate::QualifiedService,
+    /// The Service the copies belong to. An older client leaves it out, and the Machine then
+    /// refuses `run` for every Service whose copies here route under `service`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service_id: Option<crate::ServiceId>,
 }
 
 /// How a Restore ended for each copy `run` handed off. Empty when nothing was handed
@@ -231,9 +237,10 @@ pub struct NewContainer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_id: Option<crate::ImageDigest>,
-    /// The copy on this Machine the new Container takes the place of. The Machine records
-    /// that claim at create, and only for a Container of the same Service and kind that it
-    /// routes, In or Held, and that no other Container claimed, and reports it on that copy
+    /// The copy on this Machine the new Container takes the place of. The Machine refuses
+    /// the create (`stale_replaces`) when that copy is gone or is not of the same Service ID
+    /// and kind; a rename keeps the Service ID, so a copy under its old name qualifies. It records the claim at create only for a copy it routes, In or Held, and
+    /// that no other Container claimed, and reports it on that copy
     /// ([`crate::ContainerObservationParts::replaced_by`]). A `Gone` of that copy that names
     /// the new Container ([`AnonymousVolumes::of`]) may take its anonymous Volumes while the
     /// new Container runs, In or Held, and no stop is taking it out. A resend that reuses
@@ -456,7 +463,14 @@ pub struct ContainerRefusal {
 pub enum LastInRefused {
     /// Each of these siblings is In on its owner, but no proxy roster confirmed one of
     /// them routed everywhere.
-    Routes { siblings: BTreeSet<ContainerId> },
+    Routes {
+        siblings: BTreeSet<ContainerId>,
+        /// The name the sibling closest to confirmed routes under, which a rename can
+        /// leave different from the refused copy's. Absent from an older Machine.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        service: Option<Box<crate::QualifiedService>>,
+    },
     /// No sibling's owner confirmed it In, serving and not leaving.
     SiblingOwners,
 }
@@ -481,7 +495,8 @@ impl ContainerRefusal {
             | ContainerRefusalReason::InRotation
             | ContainerRefusalReason::ImageDiffers
             | ContainerRefusalReason::ForeignVolume
-            | ContainerRefusalReason::RunRestored => RpcErrorCode::Conflict,
+            | ContainerRefusalReason::RunRestored
+            | ContainerRefusalReason::StaleReplaces => RpcErrorCode::Conflict,
             ContainerRefusalReason::ImagePullFailed | ContainerRefusalReason::Unrecognized => {
                 RpcErrorCode::Internal
             }
@@ -524,6 +539,9 @@ pub enum ContainerRefusalReason {
     ForeignVolume,
     /// A Restore refused the want's Deploy run for the Service on this Machine.
     RunRestored,
+    /// The copy a new Container names in `replaces` is gone from this Machine, or is a
+    /// copy of another Service or kind.
+    StaleReplaces,
     #[serde(other)]
     Unrecognized,
 }

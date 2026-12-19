@@ -498,22 +498,43 @@ fn unsigned_moves(
             observed.machine.accepts_services = false;
         }
     }
-    let mut services: Vec<QualifiedService> = snapshot
+    let mut services: Vec<ployz_core::ServiceKey> = snapshot
         .containers
         .iter()
         .filter(|container| {
-            container.machine_id == *server && container.kind == ContainerKind::ServiceContainer
+            container.machine_id == *server
+                && container.kind == ContainerKind::ServiceContainer
+                && scope.includes(&container.identity())
         })
-        .map(|container| QualifiedService {
-            namespace: container.namespace.clone(),
-            name: container.resolved_spec.name.clone(),
-        })
-        .filter(|service| scope.includes(service))
+        .map(ployz_core::ContainerObservation::service_key)
         .collect();
     services.sort();
     services.dedup();
     services.retain(|service| placement::needs_version(&snapshot, service));
-    Ok(services)
+    // Named as a person reads them, by the name each routes under on `server`.
+    let mut names = services
+        .iter()
+        .filter_map(|key| {
+            snapshot
+                .containers
+                .iter()
+                .find(|container| {
+                    container.machine_id == *server && container.service_key() == *key
+                })
+                .map(ployz_core::ContainerObservation::identity)
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+/// A Service a Drain moves: its key, which every move reads its copies by, and the name it
+/// routes under, which the report names it by.
+#[derive(Clone, Debug)]
+struct Chosen {
+    key: ployz_core::ServiceKey,
+    name: QualifiedService,
 }
 
 /// Everything decided before the first move.
@@ -521,7 +542,7 @@ struct Ready {
     server: Machine,
     scope: DrainScope,
     services_role: ServicesRole,
-    replicated: Vec<QualifiedService>,
+    replicated: Vec<Chosen>,
 }
 
 /// Select, turn the role off, wait until the entry observes it, list the chosen Services.
@@ -594,7 +615,7 @@ async fn services_off(
     role: ServicesRole,
     cancellation: &CancellationToken,
     progress: &mut (dyn FnMut(DrainStep<'_>) + Send),
-) -> Result<Vec<QualifiedService>, Stop> {
+) -> Result<Vec<Chosen>, Stop> {
     if role == ServicesRole::TurnedOff {
         wait_for_role(client, &server.id, RoleSetting::ServicesOff, cancellation)
             .await
@@ -623,7 +644,7 @@ fn chosen_on(
     server: &Machine,
     live: &LiveServices<RpcError>,
     scope: &DrainScope,
-) -> Result<Vec<QualifiedService>, Stop> {
+) -> Result<Vec<Chosen>, Stop> {
     observed(live, &server.id).map_err(|detail| Stop::Unobservable {
         server: server.name.clone(),
         detail,
@@ -646,8 +667,11 @@ fn chosen_on(
     if globals.is_empty() {
         return Ok(replicated
             .into_iter()
-            .map(|service| service.identity)
-            .filter(|service| scope.includes(service))
+            .filter(|service| scope.includes(&service.identity))
+            .map(|service| Chosen {
+                key: service.key(),
+                name: service.identity,
+            })
             .collect());
     }
     let globals = globals
@@ -730,7 +754,7 @@ trait DrainClient {
     async fn still_on(&mut self, id: &MachineId) -> Result<Vec<QualifiedService>, Lost>;
     async fn converge(
         &mut self,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
         cancellation: &CancellationToken,
     ) -> Converged<Moving>;
     /// `service`'s copies on `server`, leaving out any Global copy, which may be the last
@@ -738,7 +762,7 @@ trait DrainClient {
     async fn copies_on(
         &mut self,
         server: &MachineId,
-        service: &QualifiedService,
+        service: &Chosen,
     ) -> Result<Vec<Copy>, RpcError>;
     async fn let_go(&mut self, copy: &Copy, cancellation: &CancellationToken) -> OldCopyEnd;
 }
@@ -761,7 +785,7 @@ impl DrainClient for Approved {
 
     async fn converge(
         &mut self,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
         cancellation: &CancellationToken,
     ) -> Converged<Moving> {
         converge(self, service, cancellation).await
@@ -770,13 +794,16 @@ impl DrainClient for Approved {
     async fn copies_on(
         &mut self,
         server: &MachineId,
-        service: &QualifiedService,
+        service: &Chosen,
     ) -> Result<Vec<Copy>, RpcError> {
         Ok(self
-            .target_copies(server, service)
+            .target_copies(server, &service.name)
             .await?
             .iter()
-            .filter(|observation| observation.resolved_spec.mode != ServiceMode::Global)
+            .filter(|observation| {
+                observation.service_key() == service.key
+                    && observation.resolved_spec.mode != ServiceMode::Global
+            })
             .map(Copy::observed)
             .collect())
     }
@@ -818,21 +845,22 @@ async fn execute<C: DrainClient>(
     let mut behind = Behind::default();
     'work: {
         let mut rest = replicated.as_slice();
-        while let Some((service, after)) = rest.split_first() {
+        while let Some((chosen, after)) = rest.split_first() {
+            let service = &chosen.name;
             if cancellation.is_cancelled() {
                 behind.finish(&mut record).await;
-                record.stop(DrainStop::Cancelled, rest);
+                record.stop(DrainStop::Cancelled, rest.iter().map(|chosen| &chosen.name));
                 break 'work;
             }
             // Listed before the move, so a copy the move itself leaves Out is reported
             // once, by the move, and not waited on twice. A failed listing leaves the
             // copies to `remaining`, which still finds the Service there.
             let left_behind = behind
-                .alongside(&mut record, client.copies_on(&server.id, service))
+                .alongside(&mut record, client.copies_on(&server.id, chosen))
                 .await
                 .unwrap_or_default();
             let converged = behind
-                .alongside(&mut record, client.converge(service, cancellation))
+                .alongside(&mut record, client.converge(&chosen.key, cancellation))
                 .await;
             let (shape, moves) = match converged {
                 Converged::Moved { moves } => (Shape::Moved, moves),
@@ -849,7 +877,7 @@ async fn execute<C: DrainClient>(
                         Leftovers::default(),
                     );
                     behind.finish(&mut record).await;
-                    record.stop(stop, after);
+                    record.stop(stop, after.iter().map(|chosen| &chosen.name));
                     break 'work;
                 }
             };

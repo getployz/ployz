@@ -1218,6 +1218,236 @@ mod picks {
             .collect()
     }
 
+    /// A copy of `web` on Server 1 under Service ID `id`, created at `at`, named `name`.
+    fn named(n: u64, id: char, at: i64, name: &str) -> ContainerObservation {
+        let home = MachineObservation::new(machine('1', "server-1"), MembershipObservation::Up);
+        let mut copy = copy(n, &home, "app", &service("web", 1, false));
+        copy.try_update(|parts| {
+            parts.created_at_unix_nanos = at;
+            parts.resolved_spec.service_id = service_id(id);
+            parts.resolved_spec.name = ServiceName::parse(name).unwrap();
+        })
+        .unwrap();
+        copy
+    }
+
+    fn deploy_web(
+        containers: Vec<ContainerObservation>,
+    ) -> Result<DeployPlan, crate::deploy::PlanError> {
+        deploy(&["web"], containers)
+    }
+
+    /// Apply exactly `names`, each changed so its copies must update.
+    fn deploy(
+        names: &[&str],
+        containers: Vec<ContainerObservation>,
+    ) -> Result<DeployPlan, crate::deploy::PlanError> {
+        let snapshot = DeploySnapshot {
+            machines: vec![MachineObservation::new(
+                machine('1', "server-1"),
+                MembershipObservation::Up,
+            )],
+            containers,
+            ..DeploySnapshot::default()
+        };
+        let specs = names
+            .iter()
+            .map(|name| {
+                let mut spec = service(name, 1, false);
+                spec.container.image = format!("{name}:2");
+                spec
+            })
+            .collect::<Vec<_>>();
+        let intent = DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            &specs,
+            PlanOptions::default(),
+        );
+        plan_deploy(&intent, &snapshot)
+    }
+
+    /// `copy` taken Out and stopped: it serves no name.
+    fn left(mut copy: ContainerObservation) -> ContainerObservation {
+        copy.try_update(|parts| {
+            parts.rotation = Some(ployz_core::CopyRotation::Out);
+            parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+        })
+        .unwrap();
+        copy
+    }
+
+    fn retired(plan: &DeployPlan) -> Vec<ContainerId> {
+        plan.operations()
+            .iter()
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    ployz_core::DeployOperation::RemoveContainer {
+                        purpose: ployz_core::RemoveContainerPurpose::Retire,
+                        ..
+                    }
+                )
+            })
+            .filter_map(ployz_core::DeployOperation::container_id)
+            .collect()
+    }
+
+    fn ingress(host: &str) -> ployz_core::PortPublication {
+        ployz_core::PortPublication::Ingress {
+            hostname: ployz_core::IngressHost::parse(host).unwrap(),
+            load_balancer_port: NonZeroU16::new(443).unwrap(),
+            container_port: NonZeroU16::new(80).unwrap(),
+            http_protocol: ployz_core::HttpProtocol::Http,
+            login: None,
+        }
+    }
+
+    #[test]
+    fn a_rename_keeps_the_hostname_its_old_name_published() {
+        let published = |mut copy: ContainerObservation| {
+            copy.try_update(|parts| parts.resolved_spec.ports = vec![ingress("shop.example.com")])
+                .unwrap();
+            copy
+        };
+        let snapshot = DeploySnapshot {
+            machines: vec![MachineObservation::new(
+                machine('1', "server-1"),
+                MembershipObservation::Up,
+            )],
+            containers: vec![
+                published(named(1, 'b', 0, "web")),
+                published(named(2, 'b', 1, "web2")),
+            ],
+            ..DeploySnapshot::default()
+        };
+        let mut web2 = service("web2", 1, false);
+        web2.container.image = "web2:2".into();
+        web2.ports = vec![ingress("shop.example.com")];
+        let intent = DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            &[web2],
+            PlanOptions::default(),
+        );
+
+        let plan = plan_deploy(&intent, &snapshot);
+
+        assert!(plan.is_ok(), "{:?}", plan.err());
+    }
+
+    #[test]
+    fn a_leftover_under_another_name_never_speaks_for_a_serving_service() {
+        // A Service serving shop, with a stopped copy it left under web.
+        let serving = vec![named(1, 'b', 1, "shop"), left(named(2, 'b', 0, "web"))];
+
+        let both = deploy(&["shop", "web"], serving.clone());
+        assert!(both.is_ok(), "{:?}", both.err());
+
+        let web = deploy(&["web"], serving).unwrap();
+        let ids = web
+            .operations()
+            .iter()
+            .filter_map(|operation| operation.spec().map(|spec| spec.service_id))
+            .collect::<Vec<_>>();
+        assert!(
+            !ids.contains(&service_id('b')),
+            "web took over the Service serving shop: {:?}",
+            web.operations()
+        );
+    }
+
+    #[test]
+    fn applying_the_older_name_of_a_service_mid_rename_retires_none_of_it() {
+        let plan = deploy(
+            &["web"],
+            vec![named(1, 'b', 0, "web"), named(2, 'b', 1, "api")],
+        )
+        .unwrap();
+        assert!(retired(&plan).is_empty(), "{:?}", plan.operations());
+        assert!(
+            plan.preview().would_remove.is_empty(),
+            "{:?}",
+            plan.preview().would_remove
+        );
+    }
+
+    #[test]
+    fn two_names_of_one_service_are_refused_together() {
+        let refused = deploy(
+            &["api", "web"],
+            vec![named(1, 'b', 0, "web"), named(2, 'b', 1, "api")],
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                crate::deploy::PlanError::OneServiceTwoNames { service_id: id, .. }
+                    if *id == service_id('b')
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_serves_nothing_holds_no_name() {
+        // A stopped leftover of another Service named web neither refuses the deploy nor
+        // takes it over.
+        let plan =
+            deploy_web(vec![named(1, 'b', 1, "web"), left(named(2, 'c', 0, "web"))]).unwrap();
+        assert!(
+            !retired(&plan).contains(&named(1, 'b', 1, "web").container_id),
+            "the live Service was retired: {:?}",
+            plan.operations()
+        );
+        let ids = plan
+            .operations()
+            .iter()
+            .filter_map(|operation| operation.spec().map(|spec| spec.service_id))
+            .collect::<Vec<_>>();
+        assert!(
+            !ids.is_empty() && ids.iter().all(|id| *id == service_id('b')),
+            "{:?}",
+            plan.operations()
+        );
+    }
+
+    #[test]
+    fn a_deploy_of_a_name_two_services_hold_is_refused_naming_both() {
+        // Two Services named web, and one mid-rename whose older copy still holds web.
+        for containers in [
+            vec![named(1, 'b', 0, "web"), named(2, 'c', 1, "web")],
+            vec![
+                named(1, 'b', 0, "web"),
+                named(2, 'b', 1, "api"),
+                named(3, 'c', 0, "web"),
+            ],
+        ] {
+            let refused = deploy_web(containers).unwrap_err();
+            assert!(
+                matches!(
+                    &refused,
+                    crate::deploy::PlanError::NameHeldTwice { first, second, .. }
+                        if [*first, *second] == [service_id('b'), service_id('c')]
+                ),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_an_older_copy_holds_deploys_that_service() {
+        let plan = deploy_web(vec![named(1, 'b', 0, "web"), named(2, 'b', 1, "api")]).unwrap();
+        let ids = plan
+            .operations()
+            .iter()
+            .filter_map(|operation| operation.spec().map(|spec| spec.service_id))
+            .collect::<Vec<_>>();
+        assert!(
+            !ids.is_empty() && ids.iter().all(|id| *id == service_id('b')),
+            "{:?}",
+            plan.operations()
+        );
+    }
+
     #[test]
     fn a_move_that_also_drops_a_copy_reads_every_server() {
         let mut edge = machine('2', "server-2");

@@ -4708,6 +4708,56 @@ async fn an_entry_that_restarts_through_one_route_read_warns_once_and_the_deploy
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_rename_removes_the_last_copy_left_under_the_old_name() {
+    use crate::deploy::{GroupRole, ServiceGroup, Stage};
+
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    // The old copy runs under the spec's default name; the rollout renamed the Service.
+    let renamed = ServiceName::parse("renamed").unwrap();
+    let mut renamed_spec = spec(None, None, None);
+    renamed_spec.name = renamed.clone();
+    let plan = vec![
+        run(&machine, renamed_spec, true),
+        DeployOperation::RemoveContainer {
+            machine_id: machine,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    let groups = vec![
+        ServiceGroup {
+            role: GroupRole::Service {
+                service: renamed.clone(),
+                dependencies: Vec::new(),
+                drained: Vec::new(),
+                publish: true,
+            },
+            steps: vec![Stage::Parallel(vec![0])],
+        },
+        ServiceGroup {
+            role: GroupRole::Removals(renamed),
+            steps: vec![Stage::Serial(1)],
+        },
+    ];
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Remove(machine, old)),
+    ])
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let (outcome, _) = execute_groups_reported(&plan, groups, &[machine], &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_entry_restart_warns_once_though_the_entry_reads_for_itself_and_as_an_owner() {
     use crate::deploy::{GroupRole, ServiceGroup, Stage};
 
@@ -5995,6 +6045,40 @@ async fn a_fenced_replace_removes_an_old_copy_a_proxy_still_lists() {
         !names.contains(&ployz_core::deploy_steps::StepName::WaitingForOldRoutes),
         "{names:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_a_rename_left_waits_to_be_unlisted_under_its_own_name() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let renamed = QualifiedService::new(test_namespace(), ServiceName::parse("renamed").unwrap());
+    let mut replacement = global_replacement(&machine, &old, UpdateOrder::StartFirst);
+    if let DeployOperation::ReplaceContainer(replacement) = &mut replacement {
+        replacement.spec.name = renamed.name.clone();
+    }
+    // Proxies still list the old copy under api, the name it routes under.
+    let client = Scripted {
+        withheld: BTreeMap::from([(api(), usize::MAX)]),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let plan = crate::deploy::DeployPlan::for_execution_test(vec![replacement], test_namespace())
+        .with_machine_names(&[machine])
+        .with_skips_proxy_wait(&[renamed]);
+
+    super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    client.assert_done();
 }
 
 #[tokio::test(start_paused = true)]

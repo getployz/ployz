@@ -1533,9 +1533,9 @@ fn a_new_region_with_one_more_replica_keeps_the_running_one_and_changes_only_its
 }
 
 #[test]
-fn replicas_recorded_under_two_service_ids_are_replaced_when_the_region_changes() {
+fn replicas_recorded_under_two_service_ids_refuse_the_deploy() {
     let web = replicated("web", 2);
-    let plan = plan_deploy(
+    let refused = plan_deploy(
         [&kept_in(web.clone(), "fsn")],
         &DeploySnapshot {
             machines: vec![
@@ -1550,29 +1550,15 @@ fn replicas_recorded_under_two_service_ids_are_replaced_when_the_region_changes(
         },
         PlanOptions::default(),
     )
-    .unwrap();
+    .unwrap_err();
 
-    let operations = operations(&plan);
     assert!(
-        placement_updates(&operations).is_empty(),
-        "a Server refuses a placement sent under another Service's id: {operations:?}"
-    );
-    assert_eq!(
-        operations
-            .iter()
-            .filter(|operation| matches!(operation, DeployOperation::ReplaceContainer(_)))
-            .count(),
-        2,
-        "{operations:?}"
-    );
-    assert_eq!(
-        operations
-            .iter()
-            .filter_map(|operation| operation.spec().map(|spec| spec.service_id))
-            .collect::<BTreeSet<_>>()
-            .len(),
-        1,
-        "both replicas come back under one Service id: {operations:?}"
+        matches!(
+            &refused,
+            PlanError::NameHeldTwice { first, second, .. }
+                if [*first, *second] == [service_id('b'), service_id('c')]
+        ),
+        "{refused:?}"
     );
 }
 
@@ -3070,7 +3056,7 @@ fn replicated_socket_repair_stops_surplus_siblings_before_replacement() {
         service.ports = vec![host_port(8080)];
         let first = container('a', '1', &service, &service_id('a'));
         service.ports = vec![host_port(9090)];
-        let second = container('b', '1', &service, &service_id('b'));
+        let second = container('b', '1', &service, &service_id('a'));
         service.ports.push(host_port(8080));
         service.update.order = Some(UpdateOrder::StopFirst);
         let mut companion = service.clone();

@@ -28,7 +28,7 @@
 //! work waited is refused before any effect, and one that lost only its Device slot acts
 //! as an Operator.
 
-use ployz_core::QualifiedService;
+use ployz_core::ServiceKey;
 use ployz_decide::order::{Claim, Side, Work};
 use tracing::Instrument as _;
 
@@ -120,15 +120,14 @@ impl Installed {
         })
     }
 
-    /// `service`'s claim and the gate shared, with the caller's access checked under them.
+    /// `service`'s claim and the gate shared, for a rotation write, start or removal of one
+    /// of its copies, with the caller's access checked under them. A rename keeps the key,
+    /// so a copy and the one that replaced it under another name share this claim.
     ///
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn service_turn(
-        &self,
-        service: &QualifiedService,
-    ) -> Result<ServiceTurn, Error> {
+    pub(crate) async fn service_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
         self.0.service_turn(service).await
     }
 
@@ -149,13 +148,13 @@ impl Installed {
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn stop_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
+    pub(crate) async fn stop_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
         self.0.commit_turn(&Work::Stop(service.clone())).await
     }
 
     /// `service`'s claim shared alone, for withdrawing one of its copies from routing, so
     /// a removal reading the copy's withdrawal finishes before it or reads it.
-    pub(crate) async fn withdrawal_claim(&self, service: &QualifiedService) -> Claimed {
+    pub(crate) async fn withdrawal_claim(&self, service: &ServiceKey) -> Claimed {
         self.0.claim(Work::Withdraw(service.clone()).commit()).await
     }
 }
@@ -167,10 +166,7 @@ impl Admission {
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn service_turn(
-        &self,
-        service: &QualifiedService,
-    ) -> Result<ServiceTurn, Error> {
+    pub(crate) async fn service_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
         self.0.service_turn(service).await
     }
 }
@@ -261,7 +257,7 @@ impl LocalMachine {
     /// Run `work` on one of `service`'s copies, beside work on other Services.
     pub(super) async fn finish_service<T, F, Fut>(
         &self,
-        service: &QualifiedService,
+        service: &ServiceKey,
         work: F,
     ) -> Result<T, Error>
     where
@@ -291,7 +287,7 @@ impl LocalMachine {
     /// [`Admission::service_turn`].
     pub(super) async fn finish_create<T, F, Fut>(
         &self,
-        service: &QualifiedService,
+        service: &ServiceKey,
         work: F,
     ) -> Result<T, Error>
     where
@@ -393,7 +389,7 @@ impl LocalMachine {
         (self.owner.claims().pulse.clone(), probe)
     }
 
-    async fn service_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
+    async fn service_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
         self.commit_turn(&Work::Service(service.clone())).await
     }
 
@@ -409,7 +405,7 @@ impl LocalMachine {
     }
 
     /// `work`'s commit claims, with the caller's access checked under them.
-    async fn commit_turn(&self, work: &Work<QualifiedService>) -> Result<ServiceTurn, Error> {
+    async fn commit_turn(&self, work: &Work<ServiceKey>) -> Result<ServiceTurn, Error> {
         let claims = self.claim(work.commit()).await;
         Ok(ServiceTurn {
             local: self.clone().checked_under(&claims)?,
@@ -418,7 +414,7 @@ impl LocalMachine {
     }
 
     /// `work`'s admission and commit claims, for work whose one effect holds both.
-    async fn claim_all(&self, work: &Work<QualifiedService>) -> Claimed {
+    async fn claim_all(&self, work: &Work<ServiceKey>) -> Claimed {
         self.claim(work.admit().into_iter().chain(work.commit()).collect())
             .await
     }
@@ -426,7 +422,7 @@ impl LocalMachine {
     /// Take `claims`, which the decision gives in order, checking nothing. Work holding
     /// them never asks for the installation guard after them, since only `finish_*`
     /// takes that.
-    async fn claim(&self, claims: Vec<Claim<QualifiedService>>) -> Claimed {
+    async fn claim(&self, claims: Vec<Claim<ServiceKey>>) -> Claimed {
         let mut held: Vec<Box<dyn std::any::Any + Send + Sync>> = Vec::with_capacity(claims.len());
         for claim in claims {
             let span = tracing::info_span!(
@@ -557,7 +553,7 @@ pub(super) struct ExclusiveInstallation {
 }
 
 /// A claim's span name: how long a call waited for it is how long it queued behind other work.
-fn claim_name(claim: &Claim<QualifiedService>) -> &'static str {
+fn claim_name(claim: &Claim<ServiceKey>) -> &'static str {
     match claim {
         Claim::Switch => "claim.switch",
         Claim::Creates => "claim.creates",

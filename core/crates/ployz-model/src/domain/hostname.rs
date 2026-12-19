@@ -12,19 +12,34 @@ use crate::{HttpProtocol, IngressHost, QualifiedService, ServiceId};
 /// persisted record. Different observation sets may select different owners;
 /// the same observations always select the same owner. A Container admitted signed
 /// outranks every other, so while one publishes a Hostname, no Container admitted any
-/// other way owns it.
+/// other way owns it. Among those, one that serves outranks one that doesn't.
 #[must_use]
 pub fn hostname_owners<'a>(
     observations: impl IntoIterator<Item = &'a ContainerObservation>,
 ) -> BTreeMap<IngressHost, QualifiedService> {
-    let mut winners: BTreeMap<IngressHost, (bool, i64, QualifiedService, ServiceId)> =
+    hostname_owner_services(observations)
+        .into_iter()
+        .map(|(hostname, (identity, _))| (hostname, identity))
+        .collect()
+}
+
+/// [`hostname_owners`], with the owning copy's Service ID: a rename leaves the owner's
+/// name other than the Service's new one, and the ID says they are one Service.
+#[must_use]
+pub fn hostname_owner_services<'a>(
+    observations: impl IntoIterator<Item = &'a ContainerObservation>,
+) -> BTreeMap<IngressHost, (QualifiedService, ServiceId)> {
+    let mut winners: BTreeMap<IngressHost, (bool, bool, i64, QualifiedService, ServiceId)> =
         BTreeMap::new();
     for observation in observations {
         if observation.kind != ContainerKind::ServiceContainer {
             continue;
         }
+        // A copy that serves outranks one that doesn't, so a stopped or Out leftover of
+        // another Service never takes a hostname from one serving it.
         let rank = (
             !observation.signed(),
+            !observation.serves(),
             observation.created_at_unix_nanos,
             observation.identity(),
             observation.service_id(),
@@ -37,26 +52,27 @@ pub fn hostname_owners<'a>(
     }
     winners
         .into_iter()
-        .map(|(hostname, (_, _, identity, _))| (hostname, identity))
+        .map(|(hostname, (_, _, _, identity, service_id))| (hostname, (identity, service_id)))
         .collect()
 }
 
 /// Each Ingress Hostname a Service Container publishes, with the Service that owns the
 /// Hostname and the protocol this publication asks for.
 ///
-/// A Service that does not own a Hostname publishes nothing here for it, so what a
+/// A Service, keyed by its Service ID, that does not own a Hostname publishes nothing here
+/// for it, so what a
 /// Service asks of a Hostname it lost never reaches a site or a certificate order.
 pub fn published_hostnames<'a>(
     observations: impl IntoIterator<Item = &'a ContainerObservation>,
 ) -> impl Iterator<Item = (IngressHost, QualifiedService, HttpProtocol)> {
     let observations: Vec<_> = observations.into_iter().collect();
-    let owners = hostname_owners(observations.iter().copied());
+    let owners = hostname_owner_services(observations.iter().copied());
     let mut published = Vec::new();
     for observation in observations {
         if observation.kind != ContainerKind::ServiceContainer {
             continue;
         }
-        let owner = observation.identity();
+        let service_id = observation.service_id();
         for port in &observation.resolved_spec.ports {
             let PortPublication::Ingress {
                 hostname,
@@ -66,7 +82,12 @@ pub fn published_hostnames<'a>(
             else {
                 continue;
             };
-            if owners.get(hostname) == Some(&owner) {
+            // A copy of the owning Service publishes under the owner's name, whatever name
+            // a rename left it routing under.
+            if let Some((owner, owner_id)) = owners.get(hostname)
+                && owner.namespace == observation.namespace
+                && *owner_id == service_id
+            {
                 published.push((hostname.clone(), owner.clone(), *http_protocol));
             }
         }

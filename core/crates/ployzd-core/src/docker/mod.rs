@@ -308,13 +308,13 @@ impl LocalDocker {
 
     async fn service_containers(
         &self,
-        service: &QualifiedService,
+        namespace: &ployz_core::Namespace,
+        service_id: ployz_core::ServiceId,
     ) -> Result<Vec<(ContainerId, HashMap<String, String>)>, Error> {
         self.labelled(vec![
             labels::MANAGED.to_owned(),
-            labels::SERVICE_ID.to_owned(),
-            format!("{}={}", labels::NAMESPACE, service.namespace),
-            format!("{}={}", labels::SERVICE_NAME, service.name),
+            format!("{}={}", labels::NAMESPACE, namespace),
+            format!("{}={}", labels::SERVICE_ID, service_id),
         ])
         .await
     }
@@ -739,7 +739,7 @@ impl Observation {
     pub async fn run_refused(
         &self,
         run: &ployz_core::DeploymentLogId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<bool, Error> {
         Ok(self.specs.run_refused(run, service).await?)
     }
@@ -747,7 +747,7 @@ impl Observation {
     pub async fn restored_start(
         &self,
         container_id: &ContainerId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
         acting: Option<&ployz_core::DeploymentLogId>,
     ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
         let run = match acting {
@@ -936,8 +936,9 @@ impl Observation {
             .collect())
     }
 
-    /// This Machine's Service Containers of `service`, each with the gen its labels
-    /// carry and the rotation this Machine recorded. Nothing is inspected, so no health
+    /// This Machine's Service Containers of `service_id` in `namespace`, under whatever
+    /// name each routes, each with the gen its labels carry and the rotation this Machine
+    /// recorded. Nothing is inspected, so no health
     /// check runs.
     ///
     /// # Errors
@@ -945,11 +946,12 @@ impl Observation {
     /// Returns when Docker or the Machine database cannot be read.
     pub async fn service_copies(
         &self,
-        service: &QualifiedService,
+        namespace: &ployz_core::Namespace,
+        service_id: ployz_core::ServiceId,
     ) -> Result<Vec<ServiceCopy>, Error> {
         let listed = self
             .docker
-            .service_containers(service)
+            .service_containers(namespace, service_id)
             .await?
             .into_iter()
             .filter(|(_, labels)| !labels.contains_key(labels::HOOK))
@@ -1707,6 +1709,10 @@ pub enum Error {
     ContainerNotFound(ContainerId),
     #[error("Docker name '{0}' is occupied by incompatible creation inputs")]
     SlotNameOccupied(String),
+    #[error("container {0}, which the new Container replaces, is no longer on this Server")]
+    ReplacedGone(ContainerId),
+    #[error("container {0}, which the new Container replaces, is a copy of another Service")]
+    ReplacedOther(ContainerId),
     #[error("Docker is still creating a Container named '{0}'")]
     SlotNameStillCreating(String),
     /// A listing adopted the copy from before rotation while a rotation write read it.
@@ -1832,6 +1838,8 @@ impl Error {
             | Self::VolumeHeld { .. }
             | Self::VolumeInUse { .. }
             | Self::SlotNameOccupied(_)
+            | Self::ReplacedGone(_)
+            | Self::ReplacedOther(_)
             | Self::RotationMoved(_)
             | Self::RetentionNameTaken(_)
             | Self::ServicePlacementMismatch

@@ -220,18 +220,33 @@ async fn cli_exec_says_when_its_container_stopped_under_it() {
     ]
     .into_iter()
     .map(|(after, exit, said)| ("app/web", after, exit, said))
-    .chain([(
-        by_id.as_str(),
-        vec![listing_container(
-            'b',
-            'b',
-            "web",
-            ContainerKind::ServiceContainer,
-            running(),
-        )],
-        1,
-        Some(("stopped; exec ended.", by_id_retry.as_str())),
-    )]);
+    .chain([
+        (
+            by_id.as_str(),
+            vec![listing_container(
+                'b',
+                'a',
+                "web",
+                ContainerKind::ServiceContainer,
+                running(),
+            )],
+            1,
+            Some(("stopped; exec ended.", by_id_retry.as_str())),
+        ),
+        // Another Service runs under the name, which a retry of this one never reaches.
+        (
+            by_id.as_str(),
+            vec![listing_container(
+                'b',
+                'b',
+                "web",
+                ContainerKind::ServiceContainer,
+                running(),
+            )],
+            1,
+            Some(("stopped; exec ended.", "ployz ps")),
+        ),
+    ]);
     for (selector, after, exit, said) in cases {
         let mut service = DiscoveryService::new(test_description());
         service.exec_frames = Some(vec![

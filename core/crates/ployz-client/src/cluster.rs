@@ -298,7 +298,7 @@ async fn hand_back(
     olds: Vec<ContainerId>,
 ) -> Vec<Changed> {
     let restored = client
-        .restore_and_fence_handoff(&machine_id, &run, &service)
+        .restore_and_fence_handoff(&machine_id, &run, (&service, None))
         .await;
     join_all(olds.into_iter().map(|old| {
         let (client, restored) = (&client, &restored);

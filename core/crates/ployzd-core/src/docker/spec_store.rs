@@ -12,8 +12,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use hex::encode as hex_encode;
 use ployz_core::{
     Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun, CopyRotation,
-    DeploymentLogId, DockerVolumeName, KeptVolume, Namespace, QualifiedService,
-    ResolvedServiceSpec, SlotKey,
+    DeploymentLogId, DockerVolumeName, KeptVolume, Namespace, ResolvedServiceSpec, SlotKey,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -151,7 +150,7 @@ impl KeptRow {
 pub struct Handoff {
     pub old: ContainerId,
     pub run: DeploymentLogId,
-    pub service: QualifiedService,
+    pub service: ployz_core::ServiceKey,
     pub slot: SlotKey,
 }
 
@@ -699,7 +698,7 @@ impl MachineSpecStore {
     pub async fn run_refused(
         &self,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<bool, Error> {
         let (run, service) = (serde_json::to_string(run)?, serde_json::to_string(service)?);
         self.run(move |connection| {
@@ -712,7 +711,7 @@ impl MachineSpecStore {
         .await
     }
 
-    pub async fn refuses_any(&self, service: &QualifiedService) -> Result<bool, Error> {
+    pub async fn refuses_any(&self, service: &ployz_core::ServiceKey) -> Result<bool, Error> {
         let service = serde_json::to_string(service)?;
         self.run(move |connection| {
             Ok(connection.query_row(
@@ -727,7 +726,7 @@ impl MachineSpecStore {
     pub async fn refuse_run(
         &self,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<Vec<Handoff>, Error> {
         let (run, service) = (serde_json::to_string(run)?, serde_json::to_string(service)?);
         self.write(move |connection| {
@@ -1498,8 +1497,34 @@ fn initialize(path: &Path) -> Result<Connection, Error> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     connection.execute_batch(SCHEMA)?;
+    connection.execute_batch(KEY_NAMED_SERVICES)?;
     Ok(connection)
 }
+
+/// Rows a release before Service keys wrote name their Service `"namespace/name"`. Each
+/// handoff takes the key of its own Container's spec, and each refused run the keys of the
+/// handoffs it refused, so a Machine upgraded mid-handoff still restores the copy it
+/// stopped. A refused run with no handoff left names nothing a key could find: it stays.
+const KEY_NAMED_SERVICES: &str = "
+BEGIN IMMEDIATE;
+INSERT OR IGNORE INTO refused_runs (run, service)
+SELECT DISTINCT refused.run, json_object(
+    'namespace', substr(json_extract(refused.service, '$'), 1, instr(json_extract(refused.service, '$'), '/') - 1),
+    'service_id', json_extract(spec.service_spec, '$.service_id'))
+FROM refused_runs AS refused
+JOIN handoffs AS handoff ON handoff.run = refused.run AND handoff.service = refused.service
+JOIN containers AS spec ON spec.id = handoff.id
+WHERE json_type(refused.service) = 'text';
+DELETE FROM refused_runs
+WHERE json_type(service) = 'text' AND EXISTS (
+    SELECT 1 FROM handoffs AS handoff JOIN containers AS spec ON spec.id = handoff.id
+    WHERE handoff.run = refused_runs.run AND handoff.service = refused_runs.service);
+UPDATE handoffs SET service = json_object(
+    'namespace', substr(json_extract(service, '$'), 1, instr(json_extract(service, '$'), '/') - 1),
+    'service_id', (SELECT json_extract(spec.service_spec, '$.service_id') FROM containers AS spec WHERE spec.id = handoffs.id))
+WHERE json_type(service) = 'text' AND EXISTS (SELECT 1 FROM containers AS spec WHERE spec.id = handoffs.id);
+COMMIT;
+";
 
 fn connect(path: &Path) -> Result<Connection, Error> {
     let connection = Connection::open(path)?;
@@ -1541,6 +1566,75 @@ mod tests {
     use serde_json::json;
 
     use super::{MachineSpecStore, connect};
+
+    /// A handoff and its refused run as a release before Service keys wrote them, by name,
+    /// read back by the Service's key once this release opens the database.
+    #[tokio::test]
+    async fn a_handoff_written_by_name_restores_under_its_service_key() {
+        use ployz_core::{DeploymentLogId, Namespace, ServiceId, ServiceKey};
+
+        let root = std::env::temp_dir().join(format!(
+            "ployzd-machine-db-{}",
+            ployz_core::MachineId::random()
+        ));
+        let path = root.join("machine.db");
+        let store = MachineSpecStore::open(&path).await.unwrap();
+        let old = ContainerId::parse("a".repeat(64)).unwrap();
+        let spec: ResolvedServiceSpec = serde_json::from_value(json!({
+            "service_id": "b".repeat(32),
+            "name": "api",
+            "mode": { "mode": "replicated", "replicas": 1 },
+            "container": { "image": "alpine:3.23.3", "pull_policy": "missing" },
+        }))
+        .unwrap();
+        store.put(&old, None, &spec, None).await.unwrap();
+        drop(store);
+        let run = DeploymentLogId::parse("d1").unwrap();
+        let slot = json!({
+            "namespace": "app",
+            "service": "api",
+            "kind": "service_container",
+            "creation_key": "c1",
+        });
+        let connection = connect(&path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO handoffs (id, run, service, slot) VALUES (?1, ?2, '\"app/api\"', ?3)",
+                params![
+                    old.as_str(),
+                    serde_json::to_string(&run).unwrap(),
+                    slot.to_string()
+                ],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO refused_runs (run, service) VALUES (?1, '\"app/api\"')",
+                [serde_json::to_string(&run).unwrap()],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = MachineSpecStore::open(&path).await.unwrap();
+        let key = ServiceKey::new(
+            Namespace::parse("app").unwrap(),
+            ServiceId::parse("b".repeat(32)).unwrap(),
+        );
+        let restoring = store.restoring().await.unwrap();
+        assert_eq!(
+            restoring
+                .iter()
+                .map(|handoff| (&handoff.old, &handoff.service))
+                .collect::<Vec<_>>(),
+            [(&old, &key)]
+        );
+        assert!(store.run_refused(&run, &key).await.unwrap());
+        drop(store);
+        // Opening again finds nothing left to key.
+        let store = MachineSpecStore::open(&path).await.unwrap();
+        assert_eq!(store.restoring().await.unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[tokio::test]
     async fn resolved_spec_round_trips_and_removal_reclaims_unreferenced_configs() {

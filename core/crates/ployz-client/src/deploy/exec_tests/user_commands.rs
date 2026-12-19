@@ -92,10 +92,10 @@ impl CopyLifecycle for Recording {
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<ployz_core::HandoffsRestored, RpcError> {
         self.fake
-            .restore_and_fence_handoff(machine_id, run, service)
+            .restore_and_fence_handoff(machine_id, run, (service, service_id))
             .await
     }
 

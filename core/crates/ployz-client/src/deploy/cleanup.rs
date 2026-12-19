@@ -745,8 +745,9 @@ pub async fn send_out_retrying_last_in<C: CopyLifecycle>(
             Err(refusal) => refusal,
         };
         let retry = match (&refusal.reason, &refusal.last_in) {
-            (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings })) => {
-                routed_elsewhere(client, copy, siblings, cancellation, deadline).await
+            (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings, service })) => {
+                let routed_as = service.as_deref().unwrap_or(&copy.service);
+                routed_elsewhere(client, copy, (routed_as, siblings), cancellation, deadline).await
             }
             (ContainerRefusalReason::LastIn, _) => {
                 let floor = if backoff == LAST_IN_BACKOFF_CAP {
@@ -771,16 +772,18 @@ pub async fn send_out_retrying_last_in<C: CopyLifecycle>(
     }
 }
 
+/// Whether every proxy routes one of `siblings` under `routed_as`, the name the Server
+/// named in its refusal, which a rename leaves different from `copy`'s own.
 async fn routed_elsewhere<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    siblings: &BTreeSet<ContainerId>,
+    (routed_as, siblings): (&QualifiedService, &BTreeSet<ContainerId>),
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> bool {
     let mut question = RouteQuestion {
         token: None,
-        service: copy.service.clone(),
+        service: routed_as.clone(),
         asked: Asked::Copies(siblings.clone()),
         satisfied: BTreeSet::new(),
         budget_ms: 0,
@@ -836,10 +839,12 @@ pub enum NotListed {
     Error(RpcError),
 }
 
+/// `listed` names the new copies and the name they route under, which a rename leaves
+/// other than `copy`'s own.
 pub async fn retire_listed<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    listed: &BTreeSet<ContainerId>,
+    (routed_as, listed): (&QualifiedService, &BTreeSet<ContainerId>),
     proxy_wait: ProxyWait,
     anonymous_volumes: AnonymousVolumes,
     cancellation: &CancellationToken,
@@ -848,7 +853,7 @@ pub async fn retire_listed<C: CopyLifecycle>(
     let waited = wait_listed_until(
         client,
         Observer::Machine(copy.machine_id),
-        &copy.service,
+        routed_as,
         &Listed {
             ids: listed.clone(),
             publishes_hostname: copy.publishes_hostname,
@@ -1118,7 +1123,11 @@ pub async fn start_or_take_back_handoff<C: CopyLifecycle>(
         return start_unless_replaced(client, &observed).await;
     };
     let restored = client
-        .restore_and_fence_handoff(machine_id, &run, &observed.identity())
+        .restore_and_fence_handoff(
+            machine_id,
+            &run,
+            (&observed.identity(), Some(observed.service_id())),
+        )
         .await;
     after_restore(client, machine_id, container_id, &restored).await
 }

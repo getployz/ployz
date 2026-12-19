@@ -41,11 +41,28 @@ impl ServiceObservation {
         self.identity.name.as_str() == selector
     }
 
-    /// True when any member carries this opaque Service ID.
     #[must_use]
-    pub fn has_service_id(&self, service_id: &ServiceId) -> bool {
-        self.members()
-            .any(|container| container.as_observation().service_id() == *service_id)
+    pub fn key(&self) -> crate::ServiceKey {
+        crate::ServiceKey::new(self.identity.namespace.clone(), self.service_id)
+    }
+
+    /// True when any copy of this Service serves, under whatever name.
+    #[must_use]
+    pub fn serves(&self) -> bool {
+        self.containers
+            .iter()
+            .any(|container| container.as_observation().serves())
+    }
+
+    /// True when a copy of this Service that serves carries `name`: In, or from before
+    /// rotation, and running. A Pending, Out, stopped or hook copy routes nothing, so it
+    /// holds no name.
+    #[must_use]
+    pub fn holds_name(&self, name: &crate::ServiceName) -> bool {
+        self.containers.iter().any(|container| {
+            let observation = container.as_observation();
+            observation.service_name() == name && observation.serves()
+        })
     }
 
     /// Every role-proven member of this Service.
@@ -187,17 +204,19 @@ pub fn derive_live_services<E>(
     LiveServices { containers }
 }
 
+/// Group `containers` by the Service ID each carries, so two Services that share a name
+/// stay two. A group takes the name its newest member carries, so a rename keeps one
+/// Service.
 #[must_use]
 pub fn derive_services(
     containers: impl IntoIterator<Item = ContainerObservation>,
 ) -> Vec<ServiceObservation> {
-    let mut services = BTreeMap::<QualifiedService, ServiceObservation>::new();
+    let mut services = BTreeMap::<(crate::Namespace, ServiceId), ServiceObservation>::new();
     for observation in containers {
-        let identity = observation.identity();
         let service = services
-            .entry(identity.clone())
+            .entry((observation.namespace.clone(), observation.service_id()))
             .or_insert_with(|| ServiceObservation {
-                identity,
+                identity: observation.identity(),
                 service_id: observation.service_id(),
                 containers: Vec::new(),
                 hook_containers: Vec::new(),
@@ -207,12 +226,56 @@ pub fn derive_services(
             Container::Hook(container) => service.hook_containers.push(container),
         }
     }
-    for service in services.values_mut() {
-        if let Some(newest) = crate::newest(service.members().map(ContainerRef::as_observation)) {
-            service.service_id = newest.service_id();
-        }
+    let mut services = services
+        .into_values()
+        .map(|mut service| {
+            if let Some(newest) = crate::newest(service.members().map(ContainerRef::as_observation))
+            {
+                service.identity = newest.identity();
+            }
+            service
+        })
+        .collect::<Vec<_>>();
+    services.sort_by(|left, right| {
+        (&left.identity, left.service_id).cmp(&(&right.identity, right.service_id))
+    });
+    services
+}
+
+/// The Service a Deploy of `name` updates among `services`, all in one Namespace: the one
+/// whose serving copies hold the name. Only a Service with no serving copy under any name,
+/// one that only stopped, answers through its other copies, and of those the one whose
+/// newest copy under that name is newest. A Service serving under another name never
+/// answers for a leftover that carries this one.
+///
+/// # Errors
+///
+/// Returns both Service IDs when copies of two serve the name.
+pub fn service_for_name<'a>(
+    services: &'a [ServiceObservation],
+    name: &crate::ServiceName,
+) -> Result<Option<&'a ServiceObservation>, (ServiceId, ServiceId)> {
+    let mut serving = services.iter().filter(|service| service.holds_name(name));
+    match (serving.next(), serving.next()) {
+        (Some(first), Some(second)) => return Err((first.service_id, second.service_id)),
+        (Some(only), None) => return Ok(Some(only)),
+        (None, _) => {}
     }
-    services.into_values().collect()
+    Ok(services
+        .iter()
+        .filter(|service| !service.serves())
+        .filter_map(|service| {
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation)
+                .filter(|copy| copy.service_name() == name)
+                .map(ContainerObservation::recency_key)
+                .max()
+                .map(|newest| (newest, service))
+        })
+        .max_by_key(|(newest, _)| *newest)
+        .map(|(_, service)| service))
 }
 
 /// Role-proven Service Containers from mixed wire observations. Hook Containers are dropped.
@@ -237,29 +300,40 @@ pub enum ServiceSelectorError {
     NotFound { selector: ServiceSelector },
     #[error(
         "Service Name \"{selector}\" matches multiple Services: {}",
-        slash_list(.matches)
+        slash_list(.matches, .service_ids)
     )]
     NameAmbiguity {
         selector: ServiceSelector,
         matches: Vec<QualifiedService>,
+        /// Each match's Service ID, in the order of `matches`.
+        #[serde(default)]
+        service_ids: Vec<ServiceId>,
     },
 }
 
-fn slash_list(matches: &[QualifiedService]) -> String {
+/// The matches by name, each with its Service ID when another match shares its name.
+fn slash_list(matches: &[QualifiedService], service_ids: &[ServiceId]) -> String {
     matches
         .iter()
-        .map(ToString::to_string)
+        .enumerate()
+        .map(|(index, identity)| {
+            let shared = matches.iter().filter(|other| *other == identity).count() > 1;
+            match service_ids.get(index) {
+                Some(id) if shared => format!("{identity} ({id})"),
+                _ => identity.to_string(),
+            }
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// Resolve a Service by exact Service ID, then Qualified Service, then unique Service Name.
+/// Resolve a Service by exact Service ID, then unique Qualified Service, then unique
+/// Service Name.
 ///
 /// # Errors
 ///
 /// Returns [`ServiceSelectorError::NotFound`] when no Service matches, or
-/// [`ServiceSelectorError::NameAmbiguity`] when a short name matches more than one
-/// Qualified Service.
+/// [`ServiceSelectorError::NameAmbiguity`] when a name matches more than one Service.
 pub fn select_service<'a>(
     services: &'a [ServiceObservation],
     selector: &ServiceSelector,
@@ -267,23 +341,21 @@ pub fn select_service<'a>(
     if let Ok(service_id) = ServiceId::parse(selector.as_str())
         && let Some(service) = services
             .iter()
-            .find(|service| service.has_service_id(&service_id))
+            .find(|service| service.service_id == service_id)
     {
         return Ok(service);
     }
-    if let Ok(identity) = QualifiedService::parse(selector.as_str()) {
-        return services
-            .iter()
-            .find(|service| service.identity == identity)
-            .ok_or_else(|| ServiceSelectorError::NotFound {
-                selector: selector.clone(),
-            });
-    }
+    let qualified = QualifiedService::parse(selector.as_str()).ok();
     let mut matches = services
         .iter()
-        .filter(|service| service.has_name(selector.as_str()))
+        .filter(|service| match &qualified {
+            Some(identity) => service.identity == *identity,
+            None => service.has_name(selector.as_str()),
+        })
         .collect::<Vec<_>>();
-    matches.sort_by(|left, right| left.identity.cmp(&right.identity));
+    matches.sort_by(|left, right| {
+        (&left.identity, left.service_id).cmp(&(&right.identity, right.service_id))
+    });
     match matches.as_slice() {
         [] => Err(ServiceSelectorError::NotFound {
             selector: selector.clone(),
@@ -292,9 +364,10 @@ pub fn select_service<'a>(
         _ => Err(ServiceSelectorError::NameAmbiguity {
             selector: selector.clone(),
             matches: matches
-                .into_iter()
+                .iter()
                 .map(|service| service.identity.clone())
                 .collect(),
+            service_ids: matches.iter().map(|service| service.service_id).collect(),
         }),
     }
 }
@@ -410,10 +483,10 @@ mod tests {
 
     #[test]
     fn the_newest_container_breaks_a_creation_tie_by_container_id() {
-        let created = |id: char, created_at: i64, service_id: char, image: &str| {
+        let created = |id: char, created_at: i64, image: &str| {
             let mut observed = observation(
                 id,
-                &ServiceId::parse(service_id.to_string().repeat(32)).unwrap(),
+                &ServiceId::parse("a".repeat(32)).unwrap(),
                 "api",
                 ContainerKind::ServiceContainer,
                 image,
@@ -429,17 +502,14 @@ mod tests {
 
         for order in [['5', '7', '9'], ['9', '7', '5'], ['7', '9', '5']] {
             let containers = order.map(|id| match id {
-                '5' => created('5', 8, 'a', "old-id"),
-                '7' => created('7', 8, 'b', "tie"),
-                _ => created('9', 3, 'c', "older"),
+                '5' => created('5', 8, "lower-id"),
+                '7' => created('7', 8, "tie"),
+                _ => created('9', 3, "older"),
             });
             let services = super::derive_services(containers);
-            let service = services.first().unwrap();
-
-            assert_eq!(
-                service.service_id,
-                ServiceId::parse("b".repeat(32)).unwrap()
-            );
+            let [service] = services.as_slice() else {
+                panic!("one Service ID is one Service");
+            };
             let slot = service.observed_global_slot().unwrap();
             assert_eq!(slot.source, ContainerId::parse("7".repeat(64)).unwrap());
             assert_eq!(slot.resolved_spec().container.image, "tie");
@@ -494,40 +564,29 @@ mod tests {
             ),
         ]);
 
-        assert_eq!(services.len(), 4);
-        let staging_web = QualifiedService::parse("shop-staging/web").unwrap();
         assert_eq!(
+            services.len(),
+            5,
+            "a leftover under another Service ID stays its own"
+        );
+        let staging_web = QualifiedService::parse("shop-staging/web").unwrap();
+        assert!(matches!(
             super::select_service(
                 &services,
                 &ServiceSelector::parse("shop-staging/web").unwrap()
-            )
-            .unwrap()
-            .identity,
-            staging_web
-        );
-        assert_eq!(
-            super::select_service(&services, &ServiceSelector::from(&staging_id))
-                .unwrap()
-                .identity,
-            staging_web
-        );
-        assert_eq!(
-            super::select_service(&services, &ServiceSelector::from(&leftover_id))
-                .unwrap()
-                .identity,
-            staging_web
-        );
+            ),
+            Err(super::ServiceSelectorError::NameAmbiguity { .. })
+        ));
+        for id in [&staging_id, &leftover_id] {
+            let selected = super::select_service(&services, &ServiceSelector::from(id)).unwrap();
+            assert_eq!(selected.identity, staging_web);
+            assert_eq!(selected.service_id, *id);
+        }
         assert_eq!(
             super::select_service(&services, &ServiceSelector::parse("unique").unwrap())
                 .unwrap()
                 .service_id,
             unique_id
-        );
-        assert_eq!(
-            super::select_service(&services, &ServiceSelector::from(&staging_id))
-                .unwrap()
-                .service_id,
-            leftover_id
         );
         assert!(matches!(
             super::select_service(&services, &ServiceSelector::parse("missing").unwrap()),
@@ -543,16 +602,19 @@ mod tests {
             .expect_err("short name web is ambiguous");
         assert_eq!(
             error.to_string(),
-            "Service Name \"web\" matches multiple Services: shop-prod/web, shop-staging/web"
+            format!(
+                "Service Name \"web\" matches multiple Services: shop-prod/web, shop-staging/web ({staging_id}), shop-staging/web ({leftover_id})"
+            )
         );
         assert!(matches!(
             error,
-            super::ServiceSelectorError::NameAmbiguity { selector, matches }
+            super::ServiceSelectorError::NameAmbiguity { selector, matches, .. }
                 if selector.as_str() == "web"
                     && matches
                         == [
                             QualifiedService::parse("shop-prod/web").unwrap(),
-                            QualifiedService::parse("shop-staging/web").unwrap(),
+                            staging_web.clone(),
+                            staging_web,
                         ]
         ));
         assert!(ServiceSelector::parse("").is_err());

@@ -207,8 +207,9 @@ is the handle history attaches to.
 ambiguity and merge loss are embraced, not half-prevented.
 
 **Red flags.** An ID registry, fencing on merge loss, assuming a name
-resolves to one thing, a name used as identity or an ID as a grouping key,
-absence from one view taken as non-existence.
+resolves to one thing, a name used as identity, a declared fact keyed by ID
+so two writers of one name never converge, absence from one view taken as
+non-existence.
 
 **Test.** What happens when two Machines create the same name at once?
 

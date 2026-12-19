@@ -83,6 +83,50 @@ fn a_signed_deploy_takes_a_hostname_only_an_unsigned_publisher_holds() {
     );
 }
 
+/// A signed copy of another Service under the same name, stopped and Out, outranks the
+/// live Service's unsigned copies at every Ingress Proxy, so an unsigned Deploy of the live
+/// one that leaves the leftover would leave its hostname to a Service that serves nothing.
+#[test]
+fn a_signed_leftover_of_another_service_under_the_name_blocks_an_unsigned_deploy() {
+    let spec = custom_web();
+    let mut leftover = container('b', '1', &spec, &service_id('b'));
+    leftover
+        .try_update(|parts| {
+            parts.admission = Some(ployz_core::Admission::Signed);
+            parts.rotation = Some(ployz_core::CopyRotation::Out);
+            parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+            parts.created_at_unix_nanos = 0;
+        })
+        .unwrap();
+    let mut live = container('c', '1', &spec, &service_id('a'));
+    live.try_update(|parts| {
+        parts.admission = Some(ployz_core::Admission::Free);
+        parts.rotation = Some(ployz_core::CopyRotation::In);
+        parts.created_at_unix_nanos = 5;
+    })
+    .unwrap();
+
+    // A Deploy of web alone, which leaves the leftover where it is.
+    let error = preview_deploy(
+        &DeployIntent::apply_one(
+            Namespace::parse("app").unwrap(),
+            spec,
+            PlanOptions::default(),
+        ),
+        &snapshot_with(vec![leftover, live]),
+    )
+    .unwrap_err();
+
+    assert_eq!(
+        error,
+        PlanError::HostnameConflict {
+            hostname: IngressHost::parse("api.example.com").unwrap(),
+            owner: QualifiedService::parse("app/web").unwrap(),
+            refusal: HostnameRefusal::StillPublished,
+        }
+    );
+}
+
 #[test]
 fn visible_conflict_rejects_even_when_the_snapshot_is_incomplete() {
     let spec = custom_web();
@@ -310,6 +354,58 @@ fn a_retiring_older_publisher_does_not_hide_a_handover() {
     let plan = plan_ingress([&web, &api], &snapshot)
         .expect("old retires with this Deploy, so web is the publisher that hands the hostname on");
     assert_eq!(plan.dependencies, vec![(api.name, web.name)]);
+}
+
+/// A handover hides the copies of the Service handing the hostname on, whatever name each
+/// routes under, and no copy of another Service that happens to carry the dropper's name.
+#[test]
+fn a_handover_hides_the_droppers_copies_by_service_not_by_name() {
+    let (web, api) = handover_specs();
+    let owner = container('c', '1', &custom_web(), &service_id('a'));
+    let publishing = |name: &str, id: char, hex: char, created_at: i64, serving: bool| {
+        let mut spec = custom_web();
+        spec.name = ServiceName::parse(name).unwrap();
+        let mut copy = container(hex, '1', &spec, &service_id(id));
+        copy.try_update(|parts| {
+            parts.created_at_unix_nanos = created_at;
+            if !serving {
+                parts.rotation = Some(ployz_core::CopyRotation::Out);
+                parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+            }
+        })
+        .unwrap();
+        copy
+    };
+    let mut selected = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&web, &api],
+        PlanOptions::default(),
+    );
+    selected.options.selected = vec![
+        ServiceAttempt {
+            name: web.name.clone(),
+        },
+        ServiceAttempt {
+            name: api.name.clone(),
+        },
+    ];
+
+    // web's own copy a rename left under its old name hands the hostname on with it.
+    let renamed = snapshot_with(vec![owner.clone(), publishing("oldweb", 'a', 'd', 1, true)]);
+    let plan = preview_deploy(&selected, &renamed)
+        .expect("the copy under oldweb is web's, so it hands the hostname over too");
+    assert_eq!(plan.dependencies, vec![(api.name, web.name)]);
+
+    // A leftover of another Service under the name web still publishes it.
+    let leftover = snapshot_with(vec![owner, publishing("web", 'b', 'e', 1, false)]);
+    assert_eq!(
+        preview_deploy(&selected, &leftover).unwrap_err(),
+        PlanError::HostnameConflict {
+            hostname: IngressHost::parse("api.example.com").unwrap(),
+            owner: QualifiedService::parse("app/web").unwrap(),
+            refusal: HostnameRefusal::StillPublished,
+        }
+    );
 }
 
 #[test]

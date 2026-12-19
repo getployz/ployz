@@ -347,6 +347,26 @@ fn what_a_move_would_lose_refuses_it() {
 }
 
 #[test]
+fn a_move_by_id_takes_only_that_services_copy_from_a_shared_name() {
+    let mut other = replicated(1);
+    other.service_id = ployz_core::ServiceId::parse("b".repeat(32)).unwrap();
+    let snapshot = cluster(vec![
+        copy('a', '1', 1, &replicated(1)),
+        copy('b', '1', 2, &other),
+    ]);
+
+    let planned = plan(
+        &snapshot,
+        &ServiceSelector::from(&replicated(1).service_id),
+        &target("s2"),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(planned.copy.service_id(), replicated(1).service_id);
+}
+
+#[test]
 fn unknown_names_refuse_the_move() {
     let snapshot = cluster(vec![copy('a', '1', 1, &replicated(1))]);
     assert_eq!(
