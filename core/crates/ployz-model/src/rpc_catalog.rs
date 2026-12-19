@@ -125,7 +125,7 @@ macro_rules! rpc_catalog {
                 ReleaseDeployLease: (release_deploy_lease, ReleaseDeployLeaseRequest, DeployLeaseReleased, RELEASE_DEPLOY_LEASE_CAPABILITY, "ployz.deploy.lease.release.v1", Container, Operator, CompareAndSet),
                 BreakDeployLease: (break_deploy_lease, BreakDeployLeaseRequest, DeployLeaseBroken, BREAK_DEPLOY_LEASE_CAPABILITY, "ployz.deploy.lease.break.v1", Container, Full, WantedState),
                 ListServiceVersions: (list_service_versions, ListServiceVersionsRequest, ServiceVersions, LIST_SERVICE_VERSIONS_CAPABILITY, "ployz.service.versions.v1", Container, Operator, Read),
-                ListDeployHistory: (list_deploy_history, ListDeployHistoryRequest, DeployHistory, LIST_DEPLOY_HISTORY_CAPABILITY, "ployz.service.deploy-history.v1", Container, Operator, Read),
+                ListDeployHistory: (list_deploy_history, ListDeployHistoryRequest, DeployHistory, LIST_DEPLOY_HISTORY_CAPABILITY, "ployz.service.deploy-history.v1", Container, ReadOnly, Read),
                 PublishCertificateMaterial: (publish_certificate_material, PublishCertificateMaterialRequest, CertificateMaterialPublished, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, "ployz.certificates.publish.v1", Cluster, Operator, WantedState),
                 ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, ReadOnly, Read),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, ReadOnly, Read),

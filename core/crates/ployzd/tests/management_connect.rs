@@ -1011,6 +1011,33 @@ async fn only_a_device_execs_or_tunnels() {
         refused.message(),
         "This key may only read, so this Server refuses ployz.cluster.name.v1.",
     );
+    // A visitor reads how deploys ended, but never the signed versions that would admit a
+    // creation again.
+    let service_id = ployz_core::ServiceId::random();
+    MachineRpcClient::new(visitor_channel.clone())
+        .list_deploy_history(
+            op::ListDeployHistory::into_request(ployz_core::ListDeployHistoryRequest {
+                service_id,
+            })
+            .encode()
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let refused = MachineRpcClient::new(visitor_channel.clone())
+        .list_service_versions(
+            op::ListServiceVersions::into_request(ployz_core::ListServiceVersionsRequest {
+                service_id,
+            })
+            .encode()
+            .unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        ployz_core::status_details(refused.details()),
+        Some(serde_json::json!({ "capability": "ployz.service.versions.v1" })),
+    );
     let refused = exec(visitor_channel).await.unwrap_err();
     assert_eq!(
         ployz_core::status_details(refused.details()),
