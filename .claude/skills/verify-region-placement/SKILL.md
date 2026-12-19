@@ -195,7 +195,7 @@ These the model copies, and they drift unless you keep them in step:
 
 - `core/crates/ployz-model/src/config/lowering.rs`: `lower_snapshot`'s `mode` total and the rest of the spec around `lower_placement`, which the model calls (`RegionPlacement::requested`).
 - `core/crates/ployz-client/src/deploy/exec/mod.rs`: `Switches::finished`, which asks for the `live_at` stamp only once every operation completed and there was one (`Verdict::live`).
-- `core/crates/ployz-store/src/rules.rs`: `Problem::Regions` and `Problem::RowsSplitVolume` in `problems` (`counts_menu`, which offers one row at most and none to a Service with a Volume).
+- `core/crates/ployz-store/src/rules.rs`: `Problem::Regions` and `Problem::RowsSplitVolume` in `problems` (`counts_menu`, which offers one row at most, as the Store refuses more on a Volume; a Service with a Volume gets no pooled row, which is a bound, not a copy of the Store).
 - `core/crates/ployz-store/src/deployment/outcomes.rs` `node_outcomes`, `deployment/record.rs` `record` (a Refusal ends the Deployment Failed), `deployment/mod.rs` `all_waiting` and `NodeStatus::advances`, `deployment/history.rs` `live` and `record`'s `live_at` stamp (`Verdict::advanced`, `applied`, `all_waiting`, `reads_applied`, `live`).
 
 The header's `sync:` commit is the `main` this model was last checked against, with R4 (#4360), R5 (#4334), R6 (#4374), pooled rows (9382c70746) and Live at the traffic switch (655bd3a61c) in it. R6 changed only the wording and details of shared-Volume Refusals (`VolumeInOtherRegion` folded into `VolumeSharedAcrossRegions` with a `SharedHome`), which the model reads by `BlockedKind` alone. Code in the lists above that changed after it has not been rechecked.

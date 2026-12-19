@@ -105,7 +105,7 @@ Read the tests in three groups.
   - `timed_out_needs_the_unstarted_guard` also sets `unstarted_ignores_grant`, and keeps to broken paths whose last step is an Unstarted settle: `github_finish`'s re-read found no grant, and a check-in committed after it.
 - **The code.**
   - `the_code_keeps_a_started_run` runs `code()` with `assert_properties`: every `always` holds, and every row that `on` keeps for `code()` is reached.
-  - `a_deployment_whose_builds_stop_later_keeps_every_promise` runs the code with `stop_later` (the user's step stands for a Deployment that leaves flight in one write and has its builds stopped in a later one, as `github-failed` then `github-stop` do): every `always` holds.
+  - `a_deployment_whose_builds_stop_later_keeps_every_promise` runs the code with `stop_later` (the user's step stands for a Deployment that leaves flight in one write and has its builds stopped in a later one, as `github-failed` then `github-stop` do): every `always` holds, and it reaches the three `stop_later` rows (the walk's and the later `github_stop` finding a held build, and a check-in whose pre-check passed before the Deployment left flight refused by the Store's guard) and "the user's cancelStoreGithubBuilds cancels the run".
   - `the_start_limit_waits_for_the_finding_s_run` replays the finding's schedule on the code: the start limit's Unstarted is refused, `github_finish` answers Waiting, Cloud does not cancel, and the walk opens its next look.
   - `a_later_look_ends_the_run_the_start_limit_waited_for` asks for the first path to each of the rows "after the start limit waited for a run that checked in, an Ended look settles it" and "… the budget settles it".
   - `a_retried_start_follows_the_held_run` asks for the first path, from the retried record, on which the start limit ends the run Unstarted and the Servers' report lands.
@@ -215,7 +215,7 @@ A counterexample is a **lead**, not a verdict. Before calling it a bug, confirm 
 
 Set its `Broken` flag through `code_without`. That changes one model, so only the tests that set the flag see it. Add `--no-fail-fast` to the nextest command, so every red test is listed.
 
-Each flag breaks only the `always` property its test names, and each test fails without its flag. To break a guard that has no flag, edit the model. Each break below was applied alone (B21's two edits together) to `core/crates/ployz-verify/src/build_handoff.rs`, or to `core/crates/ployz-decide/src/github_build.rs` where the break says so, run with `--no-fail-fast`, reverted, and turned exactly the tests it names red at the commit before `sync:` moved to 968b8078. The model changed since (the cancel order, `github_stop`, `Held`, `stop_later`), so B8, B17 and B24 below show the edit as it reads now, and the red lists were not re-measured; B26 was run at the current `sync:`. B6 to B9, B22 and B24 make a flag do nothing, so the tests that need it go red; `timed_out()` sets `start_limit_reads_the_grant`, so B9 turns its tests red too.
+Each flag breaks only the `always` property its test names, and each test fails without its flag. To break a guard that has no flag, edit the model. Each break below was applied alone (B21's two edits together) to `core/crates/ployz-verify/src/build_handoff.rs`, or to `core/crates/ployz-decide/src/github_build.rs` where the break says so, run with `--no-fail-fast`, reverted, and turned exactly the tests it names red at the commit before `sync:` moved to 968b8078. The model changed since (the cancel order, `github_stop`, `Held`, `stop_later`), so B8 and B24 below show the edit as it reads now, and their red lists were not re-measured; B11, B17 and B26 were run at the current `sync:`. B6 to B9, B22 and B24 make a flag do nothing, so the tests that need it go red; `timed_out()` sets `start_limit_reads_the_grant`, so B9 turns its tests red too.
 
 **B1. a timed-out look answers Waiting where it settles Skipped "the run ran out of time".** Red: `the_code_keeps_a_started_run`, `timed_out_breaks_only_the_finding`, `timed_out_passes_on_a_run_that_checked_in`.
 
@@ -296,7 +296,7 @@ In `first` (`core/crates/ployz-decide/src/github_build.rs`): every look reads th
 +Taken::Granted(grant) => First::ReadGrant(grant),
 ```
 
-**B11. the check-in ignores the Deployment.** In `github_check_in_holds`. A user's cancel ends the build in its own write, so only a test with `stop_later` can see this; re-measure before relying on its red list.
+**B11. the check-in ignores the Deployment.** In `github_check_in_holds`. A user's cancel ends the build in its own write, so only a test with `stop_later` can see this. Red at the current `sync:`: `a_deployment_whose_builds_stop_later_keeps_every_promise`.
 
 ```diff
 -matches!(building_on, Some(Hold::Dispatched | Hold::Accepted)) && in_flight
@@ -343,7 +343,7 @@ In `State::wake`, after `} = self.walk`:
 +let says_ended = false && !github_unreachable;
 ```
 
-**B17. the start limit also cancels when finish answers Waiting or owes nothing.**
+**B17. the start limit also cancels when finish answers Waiting or owes nothing.** Red at the current `sync:`: `the_code_keeps_a_started_run`, `the_start_limit_waits_for_the_finding_s_run`, `the_check_in_guard_refuses_a_second_grant`, `timed_out_passes_on_a_run_that_checked_in`, `a_deployment_whose_builds_stop_later_keeps_every_promise`.
 
 ```diff
 -GithubLook::StartLimit if owed || self.broken.cancel_ignores_done => {

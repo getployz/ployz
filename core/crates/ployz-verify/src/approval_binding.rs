@@ -158,7 +158,10 @@ enum Command {
     /// (`modules/operations/operations.server.ts`), which runs `gateOperation` and records
     /// the plan's digest, `approved` when the yes names it; `executeDrainOnce`
     /// (`modules/machines/server-drain.server.ts`) runs `stillCovered` against the plan as
-    /// it stands then.
+    /// it stands then. Nothing reaches it today: `decide` gives `server.drain` no ask
+    /// (`NEVER_CONFIRMED` keeps it from `you:destroys`, and `agent:destroys` needs
+    /// `place.destroys`, which `drainServer`'s `holding` passes none of), so no Proposal
+    /// carries a Drain.
     Drain,
     Machine(Route),
 }
@@ -230,6 +233,16 @@ enum Plan {
 }
 
 impl Plan {
+    /// Whether a write may run it with no yes behind it: Cloud's first call under
+    /// `asks: "destroys"` passes `approve`'s, `approve_shut_down`'s and the forget
+    /// shortcuts only on a plan that destroys nothing or only forgets.
+    const fn runs_unasked(self) -> bool {
+        matches!(
+            self,
+            Self::Harmless | Self::Discarded | Self::Forgets | Self::Gone
+        )
+    }
+
     /// Whether the plan names a destructive effect.
     const fn destroys(self) -> bool {
         match self {
@@ -460,6 +473,9 @@ struct Broken {
     /// f06d2a6351: `review::approve`'s shortcut for a Save or Deploy that destroys nothing
     /// lets it through without weighing a carried yes.
     approve_skips_yes: bool,
+    /// A guard, not a past bug: `review::approve` lets a plan through unasked whether or not
+    /// it destroys something, so Cloud's first call, which carries no yes, writes it.
+    approve_skips_destroys: bool,
     /// 0f29e0d3f3: a Save with nothing staged returns before any gate.
     empty_save_skips_yes: bool,
     /// 0f29e0d3f3: `approve_shut_down` binds no `forgets`.
@@ -599,7 +615,7 @@ impl ApprovalBinding {
     ) -> Result<(), Ask> {
         let every_deploy = deploy && facts.every(self.broken);
         let weighs = approval.carried() && !self.broken.approve_skips_yes;
-        if !every_deploy && !weighs && !plan.destroys() {
+        if !every_deploy && !weighs && (self.broken.approve_skips_destroys || !plan.destroys()) {
             return Ok(());
         }
         Self::require(plan.digest(self.broken), approval)
@@ -693,8 +709,10 @@ impl ApprovalBinding {
         state.exec = Exec::Ran;
     }
 
-    /// `writeDecided`'s resend of a plan `destroys` reads as destroying nothing, or
-    /// `named === asked` under `person_yes_through_config_api`.
+    /// `writeDecided` resends Cloud's yes to whatever plan the Store's ask names, when
+    /// `destroys` reads its effects as destroying nothing and it doesn't prune. Cloud held
+    /// no earlier plan, so the one its first call meets is `Plan::Asked` here, and an edit
+    /// before that call moves it to a plan that destroys something, which asks a person.
     const fn resends(ask: Ask) -> bool {
         matches!(ask.digest, Plan::Asked)
     }
@@ -995,9 +1013,13 @@ impl Model for ApprovalBinding {
     fn properties(&self) -> Vec<Property<Self>> {
         let mut properties = vec![
             Property::always(BOUND, |_, state: &State| {
-                state
-                    .wrote
-                    .is_none_or(|wrote| !wrote.yes || (wrote.plan == Plan::Asked && wrote.valid))
+                state.wrote.is_none_or(|wrote| {
+                    if wrote.yes {
+                        wrote.plan == Plan::Asked && wrote.valid
+                    } else {
+                        wrote.plan.runs_unasked()
+                    }
+                })
             }),
             Property::sometimes(YES_RUNS, |_, state: &State| {
                 state.wrote
@@ -1510,6 +1532,24 @@ mod tests {
                 ..Broken::default()
             };
             yes_runs(without(Command::Store(write), broken), Plan::Harmless);
+        }
+    }
+
+    /// A guard: Cloud's first call carries no yes, so a plan that destroys something must
+    /// ask there, or it runs with no one having said yes.
+    #[test]
+    fn cloud_s_first_call_asks_before_destroying() {
+        for write in [Write::Save, Write::Deploy] {
+            let broken = Broken {
+                approve_skips_destroys: true,
+                ..Broken::default()
+            };
+            breaks_ending(without(Command::Store(write), broken), |state| {
+                state.facts.signer == Signer::Cloud
+                    && state
+                        .wrote
+                        .is_some_and(|wrote| !wrote.yes && wrote.plan.destroys())
+            });
         }
     }
 

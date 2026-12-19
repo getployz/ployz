@@ -399,7 +399,11 @@ enum Recorded {
     Wrote,
     /// `RUN` already held the build: nothing changed.
     Held,
-    /// The build no longer waits for `RUN`: refused, and the run owed its cancel.
+    /// The build no longer waits for `RUN`: refused, and the run owed its cancel. The
+    /// retry's step sets `cancelled` in the same step as the write, where `recordRun`'s
+    /// `cancelOwed` is a later call; the delayed write's debt is left to the unmodelled
+    /// sweep (`cancelOwedGithubRuns`). With one `RUN`, a refused run never holds the build
+    /// afterwards, so neither splits a property.
     Refused,
 }
 
@@ -1413,6 +1417,44 @@ const COVERAGE: &[Coverage] = &[
         on: everywhere,
         omit: None,
         reached: |_, state| took(state.took, Branch::UserCancelled { found: false }),
+    },
+    Coverage {
+        name: "after the Deployment left flight, the walk's github_stop fails the build its run holds",
+        on: |model| model.stop_later,
+        omit: None,
+        reached: |_, state| {
+            took(
+                state.took,
+                Branch::Stopped {
+                    by: Stopper::Walk,
+                    found: true,
+                },
+            )
+        },
+    },
+    Coverage {
+        name: "after the Deployment left flight, a later github_stop fails the build its run holds, and Cloud cancels the run",
+        on: |model| model.stop_later,
+        omit: None,
+        reached: |_, state| {
+            took(
+                state.took,
+                Branch::Stopped {
+                    by: Stopper::User,
+                    found: true,
+                },
+            )
+        },
+    },
+    Coverage {
+        name: "a check-in whose pre-check passed before the Deployment left flight is refused by the Store's guard, the run still holding the build",
+        on: |model| model.stop_later,
+        omit: None,
+        reached: |_, state| {
+            matches!(state.took, Some(Branch::CheckedIn { ok: false, .. }))
+                && state.deployment == Deployment::Cancelled
+                && state.row.building_on(RUN).is_some()
+        },
     },
     Coverage {
         name: "the check-in's pre-check passes",
@@ -3607,8 +3649,24 @@ mod tests {
 
     #[test]
     fn a_deployment_whose_builds_stop_later_keeps_every_promise() {
-        let checker = check(stops_later(code()));
+        let model = stops_later(code());
+        let checker = check(model);
         println!("stops later: {} states", checker.unique_state_count());
+        for row in COVERAGE
+            .iter()
+            .filter(|row| (row.on)(&model) && !(row.on)(&code()))
+        {
+            assert!(
+                checker.discovery(row.name).is_some(),
+                "{} is never reached",
+                row.name
+            );
+        }
+        assert!(
+            checker
+                .discovery("the user's cancelStoreGithubBuilds cancels the run")
+                .is_some()
+        );
         for property in [
             STARTED_RUN_KEPT,
             NO_GRANT_AFTER_CANCEL,

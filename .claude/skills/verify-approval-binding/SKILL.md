@@ -46,9 +46,9 @@ One fault has been fixed again and again across Engine and Cloud: a yes checked 
 
 A yes reaches a write three ways, the model's `Signer`:
 
-- **A person's**, in an approved Proposal's step: `runCall` in `dashboard/src/modules/proposals/proposals.server.ts` sends it in one Store call (`writeCall`, `asks: "every_deploy"`), or to `drainServer` through `callCloud`'s `act`.
+- **A person's**, in an approved Proposal's step: `runCall` in `dashboard/src/modules/proposals/proposals.server.ts` sends it in one Store call (`writeCall`, `asks: "every_deploy"`), or to `drainServer` through `callCloud`'s `act`. Nothing reaches the Drain's carried-digest path today: `decide` gives `server.drain` no ask (`NEVER_CONFIRMED` keeps it from `you:destroys`, and `agent:destroys` needs `place.destroys`, which `drainServer`'s `holding` passes none of), so no Proposal carries a Drain. The model keeps it because the code still binds it.
 - **An agent's**: `decideProposal` takes `approvals:answer`, which `PERSON_ONLY` keeps from an agent. The Config API reads no `x-ployz-approval` at all (bbde8c6334).
-- **Cloud's own**: `writeDecided` in `dashboard/src/modules/config-store/store-asks.ts`. When the Organization's rules ask about an agent's write only if it destroys something (`decide`'s `agent:destroys`), and the Store asks about a plan Cloud's `destroys` reads as destroying nothing, Cloud calls again with the digest the Store named and `asks: "destroys"`. Its first call carries no yes, so what it writes is outside the property (`Wrote::yes`).
+- **Cloud's own**: `writeDecided` in `dashboard/src/modules/config-store/store-asks.ts`. When the Organization's rules ask about an agent's write only if it destroys something (`decide`'s `agent:destroys`), and the Store asks about a plan Cloud's `destroys` reads as destroying nothing, Cloud calls again with the digest the Store named and `asks: "destroys"`. Its first call carries no yes (`Wrote::yes`), so the property asks only that what it writes is a plan that needs no yes: one destroying nothing, or only forgetting (`Plan::runs_unasked`). `approve_skips_destroys` breaks that.
 
 Every Proposal step asks on every Deploy and retry, so the Store's `carried` terms in `approve` (a Deploy), `approve_retry`, `approve_shut_down`, `approve_latest` and a removal retry's forget shortcut no longer decide anything for a person's yes. They still bind Cloud's own, which is why the breaking tests for those flags break through `Signer::Cloud`.
 
@@ -62,7 +62,7 @@ cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=
 
 Under a second once built. PR CI doesn't run it: `rust-tests` in `.github/workflows/ci.yml` excludes `ployz-verify`, and the nightly `models` job in `.github/workflows/main.yml` runs every model. The model reads no dashboard code, so mirror a dashboard change into the model yourself and run it.
 
-Green is 22 passing tests, in three groups:
+Green is 23 passing tests, in three groups:
 
 - **The code holds.** `the_code_binds_every_yes_to_its_plan_and_moment` checks every command as it ships (Save, Deploy, Retry, RemovalRetry, ShutDown, Remove, Cancel, Move, Latest, Drain, the three Machine routes), prints each state count, and fails on any unreached `sometimes`: a branch the model can no longer reach makes a passing property meaningless. It leaves out the open path below, the change `open_paths` adds (a Cancel's Deployment starting).
 - **The past bugs and guards.** Each test sets one `Broken` flag that restores the code before a fix, or removes a guard, and expects a counterexample. If one goes green, the guard stopped mattering or the model lost the path that shows it.
@@ -81,6 +81,7 @@ Green is 22 passing tests, in three groups:
 | #4567 | `engine_skips_globals` (drains beside a user Global, as `main` did) | Drain |
 | #4567, round 4 | `engine_global_scoped`, `cloud_reads_unanswered` | Drain |
 | guard | `engine_reads_unlisted_empty` | Drain |
+| guard | `approve_skips_destroys` (Cloud's first, yes-less call writes a destroying plan) | Save, Deploy |
 
 273b77fabc's teardown statements were removed in cfd221baf1, so its flag replays the shape (checked at arrival, run under a later turn) on what authorizes a call today, the caller's management access. Its other half, enforcement turned on while a call waited, cannot be expressed: every daemon has enforced since a03ef88eea.
 
