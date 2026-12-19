@@ -56,7 +56,7 @@ and Tailscale) and **Builds** (where builds run). See
 [Private networking](../services/private-networking.md) and
 [Where builds run](../builds/where-builds-run.md).
 
-![Organization → General: the domain and the Danger section](../images/organization-general.png)
+![Organization → General: its name and the Danger section](../images/organization-general.png)
 
 ## Invite people
 
