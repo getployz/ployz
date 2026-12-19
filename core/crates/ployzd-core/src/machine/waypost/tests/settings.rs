@@ -704,3 +704,181 @@ async fn only_an_exact_departed_member_clear_counts_without_the_roster() {
         site.router.shutdown().await.unwrap();
     }
 }
+
+/// The rule `id` at `generation`, signed by the Cluster's approving Device for `local`.
+fn held_rule(
+    local: &LocalMachine,
+    id: u8,
+    generation: u64,
+    earlier_ms: u64,
+) -> crate::machine::waypost::setting::HeldRule {
+    use ployz_core::authority::{
+        AutoDeployRule, BuildPolicy, CommitSha, RuleId, RuleService,
+        rule::{
+            Builder, GithubSource, PolicyCache, PolicyMethod, RuleEvent, RuleSource, Runner,
+            template,
+        },
+    };
+    let record = local.record();
+    let signer = ApprovingCluster::new(1).signer;
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let web = ployz_core::ServiceName::parse("web").unwrap();
+    let spec: ployz_core::RequestedServiceSpec = serde_json::from_value(serde_json::json!({
+        "name": "web",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "x", "pull_policy": "missing"}
+    }))
+    .unwrap();
+    let builder = "1234567890abcdef1234567890abcdef12345678";
+    let rule = AutoDeployRule {
+        proposal: None,
+        preview: None,
+        cluster: record.membership_cluster.unwrap(),
+        rule: RuleId::from_bytes([id; 16]),
+        generation,
+        namespace: namespace.clone(),
+        machines: vec![record.id()],
+        source: RuleSource::Github(GithubSource {
+            repository_id: 4243,
+            owner_id: 5001,
+            repository: "acme/web".to_owned(),
+            branch: "main".to_owned(),
+            workflow: ".github/workflows/ployz-build.yml".to_owned(),
+            events: vec![RuleEvent::Push],
+            builder: Builder {
+                r#ref: format!("getployz/build/.github/workflows/build.yml@{builder}"),
+                sha: CommitSha::parse(builder).unwrap(),
+            },
+            runner: Runner::GithubHosted,
+        }),
+        services: vec![RuleService {
+            name: web.clone(),
+            template: template(&spec, &namespace).unwrap(),
+            policy: Some(BuildPolicy {
+                method: PolicyMethod::Dockerfile {
+                    path: "Dockerfile".to_owned(),
+                },
+                context: ".".to_owned(),
+                target: None,
+                args: Default::default(),
+                secrets: Default::default(),
+                platforms: ["linux/amd64".to_owned()].into(),
+                cache: PolicyCache::Off,
+            }),
+            secrets: None,
+            seeded: None,
+            image_from: None,
+        }],
+        issued_at: Timestamp::from_millis(Timestamp::now().as_millis() - earlier_ms).unwrap(),
+        ended: false,
+        signer: SignerKey::Device(signer.public().into()),
+    };
+    crate::machine::waypost::setting::HeldRule::new(
+        Signed::sign(&rule, &signer).unwrap(),
+        [(web, spec)].into(),
+    )
+    .unwrap()
+}
+
+async fn hold(
+    local: &LocalMachine,
+    held: &crate::machine::waypost::setting::HeldRule,
+) -> Result<bool, StoreError> {
+    let held = held.clone();
+    local
+        .owner()
+        .mutate(move |store| store.write_setting(Value::Rule(Box::new(held))))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn servers_that_each_held_one_rule_agree_and_hold_it_again() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let rule = held_rule(&a.local, 0x31, 1, 0);
+    // Two runners checked in on two Servers before either heard of the other.
+    assert!(hold(&a.local, &rule).await.unwrap());
+    assert!(hold(&b.local, &rule).await.unwrap());
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(pull(&b, &a, None).await.unwrap());
+    for site in [&a, &b] {
+        assert_eq!(site.local.record().rule_heads(rule.rule).len(), 2);
+        assert_eq!(
+            site.local.record().held_rule(rule.rule),
+            Ok(Some(rule.clone()))
+        );
+    }
+    // The next runner to bring it settles both heads into one.
+    hold(&a.local, &rule).await.unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    for site in [&a, &b] {
+        assert_eq!(site.local.record().rule_heads(rule.rule).len(), 1);
+        assert_eq!(
+            site.local.record().held_rule(rule.rule),
+            Ok(Some(rule.clone()))
+        );
+    }
+
+    // Split heads of two generations: the newer settles them, the older is refused, both
+    // in the check a runner's check-in runs before it spends its token and in Waypost.
+    let check_hold = |site: &LocalMachine, held| {
+        crate::machine::local_machine::rule_runner::check_hold(&site.record(), held).map(drop)
+    };
+    let older = held_rule(&a.local, 0x32, 1, 0);
+    let newer = held_rule(&a.local, 0x32, 2, 0);
+    assert!(hold(&a.local, &older).await.unwrap());
+    assert!(hold(&c.local, &newer).await.unwrap());
+    assert!(pull(&a, &c, None).await.unwrap());
+    assert_eq!(a.local.record().rule_heads(older.rule).len(), 2);
+    let refused = check_hold(&a.local, &older);
+    assert!(
+        matches!(&refused, Err(error) if older_refusal(error, 2, 1)),
+        "{refused:?}"
+    );
+    assert!(hold(&a.local, &older).await.is_err());
+    check_hold(&a.local, &newer).unwrap();
+    hold(&a.local, &newer).await.unwrap();
+    assert_eq!(a.local.record().rule_heads(newer.rule), vec![newer.clone()]);
+
+    // Two different rules of one generation: nothing settles them but a newer one.
+    let first = held_rule(&a.local, 0x33, 2, 0);
+    let second = held_rule(&a.local, 0x33, 2, 60_000);
+    assert!(hold(&a.local, &first).await.unwrap());
+    assert!(hold(&c.local, &second).await.unwrap());
+    assert!(pull(&a, &c, None).await.unwrap());
+    for brought in [&first, &second] {
+        let refused = check_hold(&a.local, brought);
+        assert!(
+            matches!(&refused, Err(error) if older_refusal(error, 2, 2)),
+            "{refused:?}"
+        );
+        assert!(hold(&a.local, brought).await.is_err());
+    }
+    check_hold(&a.local, &held_rule(&a.local, 0x33, 3, 0)).unwrap();
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+fn older_refusal(error: &crate::machine::LocalMachineError, held: u64, offered: u64) -> bool {
+    matches!(
+        error,
+        crate::machine::LocalMachineError::RuleRunnerRefused(
+            crate::machine::local_machine::rule_runner::RuleRunnerRefusal::Install(
+                crate::machine::waypost::setting::RuleRefusal::Older { held: h, offered: o }
+            )
+        ) if *h == held && *o == offered
+    )
+}
+
+#[tokio::test]
+async fn no_rule_of_generation_zero_replaces_anything() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let zero = held_rule(&a.local, 0x34, 0, 0);
+    assert!(!zero.supersedes(0, []));
+    assert!(hold(&a.local, &zero).await.is_err());
+    assert!(held_rule(&a.local, 0x34, 1, 0).supersedes(1, []));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}

@@ -26,8 +26,8 @@ use iroh::{
     tls::CaTlsConfig,
 };
 use ployz_core::{
-    BUILD_GRANT_ALPN, ClientKey, DEFAULT_RELAY_URL, MANAGEMENT_ALPN, MANAGEMENT_PORT, TUNNEL_ALPN,
-    separation,
+    BUILD_GRANT_ALPN, ClientKey, DEFAULT_RELAY_URL, MANAGEMENT_ALPN, MANAGEMENT_PORT,
+    RULE_RUNNER_ALPN, TUNNEL_ALPN, separation,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -40,8 +40,10 @@ use tonic::{
 use crate::machine::{LocalMachine, LocalMachineRecord};
 
 pub mod build_grant;
+pub mod rule_runner;
 mod tunnel;
 pub use build_grant::{BuildGrants, IngestAt, IngestProcess, Mint};
+pub use rule_runner::Builds;
 
 /// Application close code sent when the remote key is not admitted and no tombstone holds it.
 pub const CLIENT_REFUSED: VarInt = VarInt::from_u32(ployz_core::CLIENT_REFUSED_CLOSE);
@@ -163,7 +165,7 @@ impl std::fmt::Debug for ManagementSecret {
     }
 }
 
-/// Bind the management endpoint: the Machine RPC, tunnel and Build Grant ALPNs, no address lookup, only the configured relay.
+/// Bind the management endpoint: the Machine RPC, tunnel, Build Grant and rule runner ALPNs, no address lookup, only the configured relay.
 ///
 /// # Errors
 /// Returns the iroh bind error when the UDP port or crypto provider is unavailable.
@@ -177,6 +179,7 @@ pub async fn bind(
             MANAGEMENT_ALPN.to_vec(),
             TUNNEL_ALPN.to_vec(),
             BUILD_GRANT_ALPN.to_vec(),
+            RULE_RUNNER_ALPN.to_vec(),
         ])
         .relay_mode(config.relay.mode())
         .ca_tls_config(config.relay_tls.clone())
@@ -251,11 +254,14 @@ fn transport() -> QuicTransportConfig {
 ///
 /// Connections on the tunnel ALPN each relay one port-forward TCP stream into the
 /// Cluster network for a slot's accepted key.
+///
+/// Connections on the rule runner ALPN prove no key: [`rule_runner`] serves a GitHub
+/// Actions runner whose every request a rule a person signed must admit.
 pub async fn serve<S>(
     endpoint: Endpoint,
     local: LocalMachine,
     api: S,
-    grants: Arc<BuildGrants>,
+    builds: Arc<Builds>,
     shutdown: CancellationToken,
 ) where
     S: Service<http::Request<Body>, Response = http::Response<Body>, Error = Infallible>
@@ -265,6 +271,7 @@ pub async fn serve<S>(
     S::Future: Send,
 {
     let handshakes = Arc::new(Semaphore::new(MAX_CONCURRENT_HANDSHAKES));
+    let runners = rule_runner::runners();
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let incoming = tokio::select! {
@@ -283,7 +290,7 @@ pub async fn serve<S>(
             permit,
             local.clone(),
             api.clone(),
-            Arc::clone(&grants),
+            (Arc::clone(&builds), Arc::clone(&runners)),
             shutdown.clone(),
         ));
     }
@@ -296,7 +303,7 @@ async fn serve_connection<S>(
     permit: OwnedSemaphorePermit,
     local: LocalMachine,
     api: S,
-    grants: Arc<BuildGrants>,
+    (builds, runners): (Arc<Builds>, Arc<Semaphore>),
     shutdown: CancellationToken,
 ) where
     S: Service<http::Request<Body>, Response = http::Response<Body>, Error = Infallible>
@@ -315,7 +322,12 @@ async fn serve_connection<S>(
     };
     if connection.alpn() == BUILD_GRANT_ALPN {
         drop(permit);
-        build_grant::serve(connection, &grants, shutdown).await;
+        build_grant::serve(connection, &builds.grants, shutdown).await;
+        return;
+    }
+    if connection.alpn() == RULE_RUNNER_ALPN {
+        drop(permit);
+        rule_runner::serve(connection, runners, local, builds, shutdown).await;
         return;
     }
     if connection.alpn() == TUNNEL_ALPN {

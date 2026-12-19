@@ -1970,7 +1970,7 @@ impl GrantMachine {
             endpoint,
             local.clone(),
             MachineApi::builder(owner).build(),
-            Arc::clone(&grants),
+            Arc::new(management::Builds::from(Arc::clone(&grants))),
             shutdown.clone(),
         ));
         Self {
@@ -2402,4 +2402,145 @@ fn grpc_response(
 fn refused(failure: CallError) -> ployz_core::RpcError {
     assert!(!failure.unanswered, "{failure}");
     failure.error
+}
+
+/// A runner connection proves no key, so the Server refuses what no token or a malformed
+/// one asks, before it reads anything from GitHub, and then closes the connection so the
+/// caller keeps no runner slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let (_dir, owner, local) = participating().await;
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let machine = EndpointAddr::new(endpoint.id()).with_relay_url(relay_url.clone());
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let client = raw_endpoint(&relay_url).await;
+    let ask = |body: Vec<u8>| {
+        let (client, machine) = (client.clone(), machine.clone());
+        async move {
+            let connection = client
+                .connect(machine, ployz_core::RULE_RUNNER_ALPN)
+                .await
+                .unwrap();
+            let (mut send, mut recv) = connection.open_bi().await.unwrap();
+            // A runner larger than the Server reads may find the stream stopped mid-write.
+            let _ = send.write_all(&body).await;
+            let _ = send.finish();
+            let reply = recv.read_to_end(1 << 20).await.unwrap();
+            let code = match serde_json::from_slice(&reply).unwrap() {
+                ployz_core::RuleRunnerReply::Refused(error) => error.code,
+                other @ (ployz_core::RuleRunnerReply::CheckedIn(_)
+                | ployz_core::RuleRunnerReply::Granted(_)
+                | ployz_core::RuleRunnerReply::Ensured(_)) => {
+                    panic!("an unauthenticated request was answered: {other:?}")
+                }
+            };
+            let closed = tokio::time::timeout(Duration::from_secs(5), connection.closed())
+                .await
+                .expect("the Server closes a connection it refused");
+            let iroh::endpoint::ConnectionError::ApplicationClosed(close) = closed else {
+                panic!("expected the Server's close, got {closed:?}");
+            };
+            assert_eq!(
+                close.error_code,
+                management::rule_runner::RULE_RUNNER_REFUSED
+            );
+            code
+        }
+    };
+    let check_in = serde_json::to_vec(&ployz_core::RuleRunnerRequest::CheckIn(
+        ployz_core::RuleCheckIn {
+            token: ployz_core::GithubToken::new("not-a-jwt".to_owned()),
+            reader: None,
+            install: None,
+        },
+    ))
+    .unwrap();
+    assert_eq!(ask(check_in).await, RpcErrorCode::Unauthenticated);
+    assert_eq!(
+        ask(b"{\"op\":\"deploy\"}".to_vec()).await,
+        RpcErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        ask(vec![b' '; ployz_core::RULE_RUNNER_REQUEST_BYTES + 1]).await,
+        RpcErrorCode::InvalidArgument
+    );
+    shutdown.cancel();
+    server.await.unwrap();
+}
+
+/// A runner that never opens its receive window holds no stream slot and no shutdown: the
+/// Server stops serving it once the daemon stops, though every slot waits on its replies.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_runner_that_takes_no_reply_lets_the_server_shut_down() {
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let (_dir, owner, local) = participating().await;
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let machine = EndpointAddr::new(endpoint.id()).with_relay_url(relay_url.clone());
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let client = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::custom([relay_url.clone()]))
+        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        .clear_ip_transports()
+        .transport_config(
+            iroh::endpoint::QuicTransportConfig::builder()
+                .stream_receive_window(VarInt::from_u32(0))
+                .build(),
+        )
+        .bind()
+        .await
+        .unwrap();
+    let connection = client
+        .connect(machine, ployz_core::RULE_RUNNER_ALPN)
+        .await
+        .unwrap();
+    // One more request than a connection may have in flight, none of whose replies fit.
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        let (mut send, recv) = connection.open_bi().await.unwrap();
+        send.write_all(b"{").await.unwrap();
+        send.finish().unwrap();
+        held.push((send, recv));
+    }
+    // real-wait: no event shows the Server accepting a stream; give it time to take all five.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    shutdown.cancel();
+    // Well inside the 10 s a reply may wait, so shutdown itself must end the wait.
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the Server stops serving a runner that takes no reply")
+        .unwrap();
+    drop(held);
 }

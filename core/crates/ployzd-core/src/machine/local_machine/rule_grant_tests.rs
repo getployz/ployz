@@ -67,6 +67,12 @@ pub async fn fixture() -> Fixture {
         data_dir.0.join("sealing.key"),
     )
     .unwrap();
+    store.set_membership_cluster_for_test(
+        crate::sealing_key::SealingKey::load(&data_dir.0)
+            .unwrap()
+            .unwrap()
+            .public_key(),
+    );
     let owner = RecordOwner::spawn(store).unwrap();
     let signer = Signer::from_seed(&[7; 32]);
     let device = DeviceKey::from(signer.public());
@@ -401,6 +407,14 @@ struct ForgetDuringWait<'a> {
 
 #[cfg(test)]
 impl Github for ForgetDuringWait<'_> {
+    async fn verify(
+        &self,
+        token: &str,
+        now: Timestamp,
+    ) -> Result<GithubClaims, crate::github::oidc::TokenRefusal> {
+        self.github.verify(token, now).await
+    }
+
     async fn claims(
         &self,
         rule: &AutoDeployRule,
@@ -1156,6 +1170,14 @@ struct KeyRemovedDuringWait<'a> {
 
 #[cfg(test)]
 impl Github for KeyRemovedDuringWait<'_> {
+    async fn verify(
+        &self,
+        token: &str,
+        now: Timestamp,
+    ) -> Result<GithubClaims, crate::github::oidc::TokenRefusal> {
+        self.github.verify(token, now).await
+    }
+
     async fn claims(
         &self,
         rule: &AutoDeployRule,

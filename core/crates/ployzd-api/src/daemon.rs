@@ -457,7 +457,10 @@ impl Daemon {
                             management_endpoint,
                             serving_local.clone(),
                             machine_api.clone(),
-                            grants,
+                            Arc::new(management::Builds::new(
+                                grants,
+                                Arc::clone(&prepulled_ingest),
+                            )),
                             shutdown.clone(),
                         )
                         .await;
