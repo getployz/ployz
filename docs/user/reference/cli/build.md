@@ -20,5 +20,5 @@ ployz build [OPTIONS] --commit <commit>
 | `--commit <commit>` | Commit to build. |
 | `--fingerprint <fingerprint>` | Expected build-input fingerprint; the build is refused on mismatch. |
 | `--source <source>` | Repository working tree of the Service. Default `.`. |
-| `--cloud <cloud>` | Build under the automatic deploy rule this Ployz Cloud origin relays, on a GitHub Actions run. |
+| `--cluster <cluster>` | On a GitHub Actions run, build under the Cluster's automatic deploy rules and roll out to their Servers: &lt;Sealing public key>:&lt;Server identity>@&lt;ip>[,&lt;ip>...]. Reads `PLOYZ_CLUSTER`. |
 | `--events <events>` | Also write build progress to this file, one JSON line per event. |
