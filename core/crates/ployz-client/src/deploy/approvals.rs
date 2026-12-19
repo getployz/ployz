@@ -73,13 +73,17 @@ impl KeptVersions {
         Self { client, servers }
     }
 
-    /// The version a Server keeps of exactly `spec` in `namespace`: the first Server that
-    /// answers with one. A Server that can't be read, or keeps none, is passed over.
+    /// What the Servers keep of exactly `spec` in `namespace`: every Server that answers is
+    /// asked, and the signatures of each row it keeps for the spec are joined, the newest
+    /// row's first, so a row one Server kept under a key since removed doesn't hide another
+    /// Server's. A Server that can't be read is passed over. `None` when none keeps a
+    /// signature.
     pub async fn of(
         &self,
         namespace: &Namespace,
         spec: &ResolvedServiceSpec,
     ) -> Option<KeptServiceVersion> {
+        let mut rows = Vec::new();
         for server in &self.servers {
             let request = ListServiceVersionsRequest {
                 service_id: spec.service_id,
@@ -92,18 +96,29 @@ impl KeptVersions {
                     Call::read().to(&MachineTarget::from(server)),
                 )
                 .await;
-            let kept = match read {
-                Ok(kept) => kept.versions,
+            match read {
+                Ok(kept) => rows.extend(
+                    kept.versions
+                        .into_iter()
+                        .filter(|kept| keeps(kept, namespace, spec)),
+                ),
                 Err(error) => {
                     tracing::warn!(%error, %server, service = %spec.name, "could not read a Server's kept versions");
-                    continue;
                 }
-            };
-            if let Some(kept) = kept.into_iter().find(|kept| keeps(kept, namespace, spec)) {
-                return Some(kept);
             }
         }
-        None
+        rows.sort_by_key(|kept| std::cmp::Reverse(kept.kept_at));
+        let mut rows = rows.into_iter();
+        let mut joined = rows.next()?;
+        for row in rows {
+            for signed in row.signed {
+                if !joined.signed.contains(&signed) {
+                    joined.signed.push(signed);
+                }
+            }
+        }
+        joined.signed.truncate(MAX_PRESENTED);
+        (!joined.signed.is_empty()).then_some(joined)
     }
 
     async fn carried(

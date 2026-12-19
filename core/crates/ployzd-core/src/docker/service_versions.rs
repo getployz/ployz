@@ -36,18 +36,19 @@ pub struct KeptVersion {
 }
 
 impl KeptVersion {
-    /// Of `presented`, the versions of `digest` one of `signers` signed, the keys that
-    /// admitted it, and the parentless ones they edit: what a creation of the same spec
-    /// carries on another Server. A statement no admitting key signed is never kept, so a
-    /// caller can't fill a Service's versions with ones that fail every later check.
+    /// Of `verified`, the statements an admission verified, the versions of `digest` one
+    /// of `signers` signed, the keys whose signatures the Service's floor then admitted,
+    /// and the parentless ones they edit: what a creation of the same spec carries on
+    /// another Server. Nothing a check refused is kept, so a caller can't fill a Service's
+    /// versions with statements that spend a later admission's signature budget.
     #[must_use]
     pub fn of(
         digest: PayloadDigest,
-        presented: &[Signed<ServiceVersion>],
+        verified: &[Signed<ServiceVersion>],
         signers: &[Approver],
         source_built: Option<SourceBuilt>,
     ) -> Self {
-        let opened: Vec<_> = presented
+        let opened: Vec<_> = verified
             .iter()
             .filter_map(|signed| Some((signed, signed.open().ok()?)))
             .filter(|(_, body)| {

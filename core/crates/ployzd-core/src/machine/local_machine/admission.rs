@@ -552,7 +552,7 @@ impl LocalMachine {
                 .approved_versions(new, &service, versions, &mut budget, admit)
                 .await?
             {
-                Ok((by, digest)) => {
+                Ok((by, digest, verified)) => {
                     let signers: Vec<Approver> = match &by {
                         AdmittedBy::Keys { keys, .. } => {
                             keys.iter().map(|(key, _)| key.approver()).collect()
@@ -562,7 +562,7 @@ impl LocalMachine {
                         }
                     };
                     let kept =
-                        KeptVersion::of(digest, versions, &signers, new.source_built.clone());
+                        KeptVersion::of(digest, &verified, &signers, new.source_built.clone());
                     return admitted(by, None, None, None, Some(kept));
                 }
                 // A creation at Full access would hide that the forget failed.
@@ -628,7 +628,10 @@ impl LocalMachine {
         versions: &[Signed<ServiceVersion>],
         budget: &mut Budget,
         admit: Admit,
-    ) -> Result<Result<(AdmittedBy, PayloadDigest), AuthorityRefusal>, Error> {
+    ) -> Result<
+        Result<(AdmittedBy, PayloadDigest, Vec<Signed<ServiceVersion>>), AuthorityRefusal>,
+        Error,
+    > {
         self.versions_admit(
             (
                 &new.slot.namespace,
@@ -674,7 +677,10 @@ impl LocalMachine {
         versions: &[Signed<ServiceVersion>],
         budget: &mut Budget,
         admit: Admit,
-    ) -> Result<Result<(AdmittedBy, PayloadDigest), AuthorityRefusal>, Error> {
+    ) -> Result<
+        Result<(AdmittedBy, PayloadDigest, Vec<Signed<ServiceVersion>>), AuthorityRefusal>,
+        Error,
+    > {
         let record = self.record();
         let cluster = self.cluster_key(record.phase());
         if let Some(built) = built
@@ -745,6 +751,7 @@ impl LocalMachine {
                 reach: Some(approved.reach),
             },
             approved.digest,
+            approved.verified,
         )))
     }
 

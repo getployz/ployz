@@ -1395,17 +1395,7 @@ impl MachineService {
             .await
         {
             Ok(admitted) => admitted,
-            Err(error) => {
-                if let Some(creation) = creation {
-                    creation
-                        .record(
-                            &local,
-                            ployzd_core::docker::outcome_of(Err(error.to_string())),
-                        )
-                        .await;
-                }
-                return local_error(error);
-            }
+            Err(error) => return local_error(error),
         };
         let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
         let ensured = Box::pin(local.ensure_container(request.want, admitted)).await;
@@ -1432,7 +1422,8 @@ impl MachineService {
 }
 
 /// A new Service copy an ensure asks for, which leaves a row in its Service's deploy
-/// history however the ensure ends.
+/// history however the ensure ends once admission let it through. A refused caller
+/// leaves none, so it can't push a Service's real rows out.
 struct Creation {
     service_id: ployz_core::ServiceId,
     deployment_id: Option<ployz_core::DeploymentLogId>,
@@ -1448,14 +1439,18 @@ impl Creation {
         else {
             return None;
         };
-        (new.slot.kind == ployz_core::ContainerKind::ServiceContainer).then(|| Self {
+        if new.slot.kind != ployz_core::ContainerKind::ServiceContainer {
+            return None;
+        }
+        // A version signs a source build's source, so its digest is the source's.
+        let mut spec = new.resolved_spec.to_requested();
+        if let Some(Ok(image)) = new.source_built.as_ref().map(|built| built.source.image()) {
+            spec.container.image = image;
+        }
+        Some(Self {
             service_id: new.resolved_spec.service_id,
             deployment_id: new.deployment_id.clone(),
-            digest: ployz_core::authority::PayloadDigest::of(
-                &new.resolved_spec.to_requested(),
-                &new.slot.namespace,
-            )
-            .ok(),
+            digest: ployz_core::authority::PayloadDigest::of(&spec, &new.slot.namespace).ok(),
         })
     }
 

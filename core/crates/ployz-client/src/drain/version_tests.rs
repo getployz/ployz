@@ -4,7 +4,7 @@
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerObservationParts,
     ContainerRuntimeObservation, CopyRotation, HealthObservation, Machine, MachineFailure,
-    MachineId, MachineName, MachineObservation, MembershipObservation, Namespace, QualifiedService,
+    MachineId, MachineName, MachineObservation, MembershipObservation, Namespace,
     ResolvedServiceSpec, RpcError, RpcErrorCode, WireGuardPublicKey,
 };
 use serde_json::json;
@@ -102,8 +102,14 @@ fn copy(
 }
 
 fn unsigned(snapshot: DeploySnapshot) -> Result<Vec<String>, String> {
-    unsigned_moves(snapshot, &drained(), &DrainScope::EveryNamespace)
-        .map(|services| services.iter().map(QualifiedService::to_string).collect())
+    unsigned_moves(snapshot, &drained(), &DrainScope::EveryNamespace).map(|moving| {
+        let mut services: Vec<String> = moving
+            .iter()
+            .map(|(service, _)| service.to_string())
+            .collect();
+        services.dedup();
+        services
+    })
 }
 
 #[test]

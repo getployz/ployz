@@ -64,7 +64,7 @@ pub struct DeployHistory {
     pub deploys: Vec<DeployRecord>,
 }
 
-/// One creation of a Service's copy this Server was asked for, and how it ended.
+/// One creation of a Service's copy this Server admitted, and how it ended.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct DeployRecord {
     /// On this Server's clock.
@@ -93,7 +93,7 @@ pub enum CreationOutcome {
     Refused {
         reason: ContainerRefusalReason,
     },
-    /// Admission refused the spec, or the create failed.
+    /// The create failed.
     Failed {
         message: String,
     },

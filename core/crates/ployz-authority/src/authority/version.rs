@@ -237,6 +237,9 @@ pub struct VersionAdmitted {
     pub by: Vec<Approved>,
     pub digest: PayloadDigest,
     pub reach: Reach,
+    /// Each statement that verified: the versions that admitted, each with its signer
+    /// beside it in `by`, then the roots their parents were found in.
+    pub verified: Vec<Signed<ServiceVersion>>,
 }
 
 /// One signed version that admitted a creation. A key that signed several appears once
@@ -293,8 +296,10 @@ pub fn verify(
     let mut parents = Parents {
         presented,
         found: Vec::new(),
+        roots: Vec::new(),
     };
     let mut by = Vec::new();
+    let mut verified = Vec::new();
     let mut first = None;
     let mut forget_refused = None;
     let mut opened = 0;
@@ -305,7 +310,10 @@ pub fn verify(
         }
         opened += 1;
         match admits(version, facts, &requested, &mut parents, budget) {
-            Ok(approved) => by.push(approved),
+            Ok(approved) => {
+                by.push(approved);
+                verified.push((*version).clone());
+            }
             Err(refusal) => {
                 if claims_forget(version, facts.trusted) {
                     forget_refused.get_or_insert_with(|| refusal.clone());
@@ -329,10 +337,12 @@ pub fn verify(
             purpose: Purpose::Workflow,
         }));
     }
+    verified.extend(parents.roots);
     Ok(VersionAdmitted {
         by,
         digest: requested.digest,
         reach: requested.reach,
+        verified,
     })
 }
 
@@ -448,6 +458,8 @@ fn changes_only_its_start(
 struct Parents<'a> {
     presented: &'a [Signed<ServiceVersion>],
     found: Vec<(PayloadDigest, Result<Timestamp, AuthorityRefusal>)>,
+    /// The statement each parent found was opened from.
+    roots: Vec<Signed<ServiceVersion>>,
 }
 
 impl Parents<'_> {
@@ -475,7 +487,7 @@ impl Parents<'_> {
     }
 
     fn find(
-        &self,
+        &mut self,
         digest: PayloadDigest,
         child: &ServiceVersion,
         trusted: &TrustedKeys,
@@ -491,6 +503,7 @@ impl Parents<'_> {
                 && body.namespace == child.namespace
                 && body.service == child.service
             {
+                self.roots.push(statement.clone());
                 return Ok(body.signed_at);
             }
         }
