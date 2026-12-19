@@ -259,21 +259,7 @@ fn with_added_route(
     entry: crate::connect::Client,
     added: &crate::context::Connection,
 ) -> crate::connect::Client {
-    let routes = entry.routes();
-    if routes
-        .connections()
-        .iter()
-        .any(|route| route.machine_id() == added.machine_id())
-    {
-        return entry;
-    }
-    let connections = routes
-        .connections()
-        .iter()
-        .cloned()
-        .chain([added.clone()])
-        .collect();
-    let routes = crate::cluster::Routes::chosen(connections, routes.single());
+    let routes = entry.routes().with_chosen(added.clone());
     entry.with_routes(routes)
 }
 

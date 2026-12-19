@@ -53,6 +53,8 @@ struct Fleet {
     proxies: Mutex<Vec<(MachineId, String)>>,
     /// Machines that refuse a tunnel to this client, as one without Full scope there does.
     refuse_proxy: Vec<MachineId>,
+    /// Machines whose dials hang for now, as a restarting daemon's do.
+    silent: Mutex<Vec<MachineId>>,
 }
 
 #[tonic::async_trait]
@@ -60,9 +62,10 @@ impl Connector for Fleet {
     async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
         let machine = *connection.machine_id().unwrap();
         self.dials.lock().unwrap().push(machine);
+        let silent = self.silent.lock().unwrap().contains(&machine);
         match self.channels.get(&machine) {
-            Some(channel) => Ok(channel.clone()),
-            None => std::future::pending().await,
+            Some(channel) if !silent => Ok(channel.clone()),
+            _ => std::future::pending().await,
         }
     }
 
@@ -145,6 +148,7 @@ async fn fleet(
         dials: Mutex::default(),
         proxies: Mutex::default(),
         refuse_proxy: Vec::new(),
+        silent: Mutex::default(),
     });
     (fleet, log)
 }
@@ -495,4 +499,39 @@ async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_and_stays_
         "the next call waited again"
     );
     assert_eq!(fleet.dials_of(b), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_call_reaches_a_listed_server_once_it_answers_again() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, _log) = fleet(&[(a, Answer::Lists), (b, Answer::Lists)], &[]).await;
+    fleet.silent.lock().unwrap().push(b);
+    let entered = client(&fleet, a, &[]).await;
+    let listed = Peer {
+        machine_id: b,
+        name: ployz_core::MachineName::parse("machine-b").unwrap(),
+        identity: ployz_core::ManagementIdentity::from_bytes([0xb; 32]),
+        addresses: Vec::new(),
+    };
+    let client = entered
+        .clone()
+        .with_routes(entered.routes().from_directory(&[listed], [9; 32]));
+    list(&client, b.as_str()).await.unwrap_err();
+
+    let back = Arc::clone(&fleet);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        back.silent.lock().unwrap().clear();
+    });
+    let target = MachineTarget::from(&b);
+    client
+        .clone()
+        .call::<op::ListMachines>(
+            ListMachinesRequest::default(),
+            Call::read()
+                .to(&target)
+                .waiting(super::Wait::of(std::time::Duration::from_secs(30))),
+        )
+        .await
+        .expect("the restarted Server never got another dial");
 }

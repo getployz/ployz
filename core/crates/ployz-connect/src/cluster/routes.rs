@@ -213,10 +213,39 @@ impl Routes {
         })
     }
 
+    /// Drop the held client, and let a listed Server that missed its cap be dialled again: a
+    /// call that waits on a restarting Server redials on purpose.
     pub(super) async fn redial(&self, machine: &str) {
         if let Some(route) = self.to(machine) {
             route.held.lock().await.take();
+            if let Some(unanswered) = route.listed {
+                unanswered.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
         }
+    }
+
+    /// These routes with `added`, a connection the person named, in front of any route an
+    /// entry's listing gave its Server. Listed routes to other Servers keep their cap.
+    #[must_use]
+    pub fn with_chosen(&self, added: Connection) -> Self {
+        let (chosen, listed) = self.connections.split_at(self.listed_from);
+        if chosen
+            .iter()
+            .any(|route| route.machine_id().is_some() && route.machine_id() == added.machine_id())
+        {
+            return self.clone();
+        }
+        let machine = added.machine_id().copied();
+        let mut connections = chosen.to_vec();
+        connections.push(added);
+        let listed_from = connections.len();
+        connections.extend(
+            listed
+                .iter()
+                .filter(|route| route.machine_id().copied() != machine)
+                .cloned(),
+        );
+        Self::new(connections, self.single, self.origin, Some(listed_from))
     }
 
     /// The Machines reached with Full scope: the entry and each Machine a connection names.

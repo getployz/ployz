@@ -1011,3 +1011,44 @@ fn directory_discovery_dials_each_listed_server_as_the_device_and_keeps_chosen_r
         "a Server reporting no Management Identity gets no guessed route"
     );
 }
+
+#[test]
+fn directory_discovery_lets_a_route_the_person_names_win_over_a_listed_one() {
+    let peer = |hex: char| routes::Peer {
+        machine_id: machine_id(hex),
+        name: MachineName::parse(format!("machine-{hex}")).unwrap(),
+        identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+        addresses: Vec::new(),
+    };
+    let ssh = |hex: char| {
+        Connection::ssh(crate::context::SshDestination::parse(format!("root@{hex}")).unwrap())
+            .with_machine_id(machine_id(hex))
+    };
+    let listed =
+        Routes::chosen(vec![ssh('a')], false).from_directory(&[peer('b'), peer('c')], [9; 32]);
+
+    let added = listed.with_chosen(ssh('b'));
+
+    let to_added = added.to(&machine_id('b').to_string()).unwrap();
+    assert_eq!(
+        to_added.connection,
+        &ssh('b'),
+        "a listed route took the named Server's place"
+    );
+    assert!(
+        to_added.listed.is_none(),
+        "the named route has no listed cap"
+    );
+    assert!(
+        added
+            .to(&machine_id('c').to_string())
+            .unwrap()
+            .listed
+            .is_some(),
+        "c lost its cap"
+    );
+    assert_eq!(
+        added.with_chosen(ssh('a')).connections(),
+        added.connections()
+    );
+}
