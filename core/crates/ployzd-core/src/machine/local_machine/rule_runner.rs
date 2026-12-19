@@ -8,11 +8,12 @@
 
 use ployz_core::{
     AcquireDeployLeaseRequest, AnonymousVolumes, CheckedInRule, ContainerKind, ContainerLocator,
-    ContainerObservation, ContainerWant, CopyRotation, DeployLease, DeployLeaseReleased,
-    DeployLeaseRenewed, Drain, EnsuredContainer, MANAGEMENT_PORT, QualifiedService,
-    ReleaseDeployLeaseRequest, RenewDeployLeaseRequest, RuleBuilt, RuleCheckIn, RuleCheckedIn,
-    RuleCopy, RuleId, RuleLeaseStep, RuleMachine, RuleRunnerCopies, RuleRunnerDeploy,
-    RuleRunnerGrant, RuleRunnerLease, RuleRunnerReply, RuleRunnerRetire, RunTarget, Sealing,
+    ContainerObservation, ContainerWant, CopyRotation, DeployLease, DeployLeaseAcquired,
+    DeployLeaseReleased, DeployLeaseRenewed, Drain, EnsuredContainer, MANAGEMENT_PORT,
+    QualifiedService, ReleaseDeployLeaseRequest, RenewDeployLeaseRequest, RuleBuilt, RuleCheckIn,
+    RuleCheckedIn, RuleCopy, RuleId, RuleLeaseStep, RuleMachine, RuleRunnerCopies,
+    RuleRunnerDeploy, RuleRunnerGrant, RuleRunnerLease, RuleRunnerReply, RuleRunnerRetire,
+    RunTarget, Sealing,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, BuildStage, CommitAuthority,
         MismatchField, PolicyDigest, RuleEvidence, RuleProof, Timestamp, rule::verify_signature,
@@ -372,13 +373,24 @@ impl LocalMachine {
                 resend_key,
                 ttl_seconds,
             } => RuleRunnerReply::LeaseAcquired(
-                self.acquire_deploy_lease(AcquireDeployLeaseRequest {
-                    environment: rule.namespace,
-                    holder_run,
-                    resend_key,
-                    ttl_seconds,
-                })
-                .await?,
+                // The holder's name is a person's or another run's, not this runner's to read.
+                match self
+                    .acquire_deploy_lease(AcquireDeployLeaseRequest {
+                        environment: rule.namespace,
+                        holder_run,
+                        resend_key,
+                        ttl_seconds,
+                    })
+                    .await?
+                {
+                    DeployLeaseAcquired::Held {
+                        expires_in_seconds, ..
+                    } => DeployLeaseAcquired::Held {
+                        holder_run: None,
+                        expires_in_seconds,
+                    },
+                    granted @ DeployLeaseAcquired::Granted { .. } => granted,
+                },
             ),
             // A lease of another Environment is not this rule's to keep or end.
             RuleLeaseStep::Renew { lease_id } => RuleRunnerReply::LeaseRenewed(
@@ -540,78 +552,19 @@ impl LocalMachine {
         let old = observation
             .inspect_managed(&request.container, &machine)
             .await?;
-        if !of_rule(&rule, &old) {
-            return Err(refused(RuleRunnerRefusal::NotTheRules));
-        }
-        let local = self.clone().at(Call::daemon_for_operator());
-        let locator = ContainerLocator::Id(old.container_id);
-        let wants = match old.kind {
-            // A hook that ended has done its one run.
-            ContainerKind::PreDeployHook if !old.runtime.is_running() => {
-                vec![ContainerWant::Gone {
-                    container: locator,
-                    drain: Drain::NONE,
-                    anonymous_volumes: AnonymousVolumes::keep(),
-                }]
-            }
-            // A copy out of routing serves nothing, such as a new copy that never came up
-            // healthy: removing it frees the copy it would have replaced.
-            ContainerKind::ServiceContainer
-                if matches!(old.rotation(), CopyRotation::Pending | CopyRotation::Out) =>
-            {
-                // Only a copy this rule made: a person's copy coming up is theirs.
-                let admitted = self
-                    .docker()?
-                    .lifecycle()
-                    .admitted_by(&old.container_id)
-                    .await?;
-                if !matches!(admitted, Some(AdmittedBy::Rule { rule: made_by, .. }) if made_by == rule.rule)
-                {
-                    return Err(refused(RuleRunnerRefusal::NotTheRules));
-                }
-                vec![ContainerWant::Gone {
-                    container: locator,
-                    // An Out copy may still finish requests a proxy sent it.
-                    drain: if *old.rotation() == CopyRotation::Out {
-                        Drain::DEFAULT
-                    } else {
-                        Drain::NONE
-                    },
-                    anonymous_volumes: AnonymousVolumes::keep(),
-                }]
-            }
-            ContainerKind::ServiceContainer => {
-                let routed = match old.replaced_by {
-                    Some(new) => {
-                        observation
-                            .inspect_managed(&new, &machine)
-                            .await
-                            .is_ok_and(|new| {
-                                new.runtime.is_running() && *new.rotation() == CopyRotation::In
-                            })
-                    }
-                    None => false,
-                };
-                if !routed {
-                    return Err(refused(RuleRunnerRefusal::NotReplaced));
-                }
-                vec![
-                    ContainerWant::Out {
-                        container: locator.clone(),
-                        allow_empty: false,
-                        expect: None,
-                    },
-                    ContainerWant::Gone {
-                        container: locator,
-                        drain: Drain::DEFAULT,
-                        anonymous_volumes: AnonymousVolumes::of(&old, |_| true),
-                    },
-                ]
-            }
-            ContainerKind::PreDeployHook => {
-                return Err(refused(RuleRunnerRefusal::NotTheRules));
-            }
+        let made_by_rule = matches!(
+            self.docker()?.lifecycle().admitted_by(&old.container_id).await?,
+            Some(AdmittedBy::Rule { rule: made_by, .. }) if made_by == rule.rule
+        );
+        let replacement_routed = match old.replaced_by {
+            Some(new) => observation
+                .inspect_managed(&new, &machine)
+                .await
+                .is_ok_and(|new| new.runtime.is_running() && *new.rotation() == CopyRotation::In),
+            None => false,
         };
+        let wants = retire_wants(&rule, &old, made_by_rule, replacement_routed).map_err(refused)?;
+        let local = self.clone().at(Call::daemon_for_operator());
         under(fence, async move {
             let mut ensured = None;
             for want in wants {
@@ -721,6 +674,61 @@ pub(crate) fn check_hold(
             .unwrap_or_default(),
         offered: body.generation,
     })))
+}
+
+/// What removing `old` asks of this Server, given whether this rule made it and whether a
+/// copy this Server made to replace it runs and is routed.
+fn retire_wants(
+    rule: &AutoDeployRule,
+    old: &ContainerObservation,
+    made_by_rule: bool,
+    replacement_routed: bool,
+) -> Result<Vec<ContainerWant>, RuleRunnerRefusal> {
+    if !of_rule(rule, old) {
+        return Err(RuleRunnerRefusal::NotTheRules);
+    }
+    let locator = ContainerLocator::Id(old.container_id);
+    let gone = |drain, anonymous_volumes| ContainerWant::Gone {
+        container: locator.clone(),
+        drain,
+        anonymous_volumes,
+    };
+    Ok(match old.kind {
+        // A hook that ended has done its one run.
+        ContainerKind::PreDeployHook if !old.runtime.is_running() => {
+            vec![gone(Drain::NONE, AnonymousVolumes::keep())]
+        }
+        ContainerKind::PreDeployHook => return Err(RuleRunnerRefusal::NotTheRules),
+        // A copy out of routing serves nothing, such as a new copy that never came up
+        // healthy. Only one this rule made goes: a person's copy coming up is theirs.
+        ContainerKind::ServiceContainer
+            if matches!(old.rotation(), CopyRotation::Pending | CopyRotation::Out) =>
+        {
+            if !made_by_rule {
+                return Err(RuleRunnerRefusal::NotTheRules);
+            }
+            // An Out copy may still finish requests a proxy sent it.
+            let drain = if *old.rotation() == CopyRotation::Out {
+                Drain::DEFAULT
+            } else {
+                Drain::NONE
+            };
+            vec![gone(drain, AnonymousVolumes::keep())]
+        }
+        ContainerKind::ServiceContainer => {
+            if !replacement_routed {
+                return Err(RuleRunnerRefusal::NotReplaced);
+            }
+            vec![
+                ContainerWant::Out {
+                    container: locator.clone(),
+                    allow_empty: false,
+                    expect: None,
+                },
+                gone(Drain::DEFAULT, AnonymousVolumes::of(old, |_| true)),
+            ]
+        }
+    })
 }
 
 /// Whether `copy` is one of `rule`'s Services in its Environment.

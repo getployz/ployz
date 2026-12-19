@@ -6,8 +6,8 @@ use std::{
 };
 
 use ployz_core::{
-    DeployLeaseAcquired, DeployLeaseReleased, EnvValue, GithubToken, Namespace, RuleInstall,
-    SealedScope, ServiceName,
+    DeployLeaseAcquired, DeployLeaseReleased, DeployLeaseRenewed, EnvValue, GithubToken, Namespace,
+    RuleInstall, SealedScope, ServiceName,
     authority::{
         BuildClaim, BuildStage, BuiltImageDigest, CommitSha, GithubClaims, Signed, Signer,
         rule::template,
@@ -991,6 +991,15 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
             .deploy_leases
             .granted(&Namespace::parse("other").unwrap(), other)
     );
+    assert!(matches!(
+        lease(RuleRunnerLease {
+            built: built_proof(),
+            step: RuleLeaseStep::Renew { lease_id: other },
+        })
+        .await
+        .unwrap(),
+        RuleRunnerReply::LeaseRenewed(DeployLeaseRenewed::Lost)
+    ));
 
     let RuleRunnerReply::LeaseAcquired(DeployLeaseAcquired::Granted { lease_id, .. }) =
         lease(acquire(built_proof(), "a")).await.unwrap()
@@ -1003,7 +1012,8 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
     else {
         panic!("a second run is held");
     };
-    assert_eq!(holder_run.map(|run| run.to_string()).as_deref(), Some("a"));
+    // The holder's name stays with the Server: it may be a person's run.
+    assert_eq!(holder_run, None);
 
     let deploy = |deploy_lease| RuleRunnerDeploy {
         built: built_proof(),
@@ -1069,4 +1079,208 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
             )
             .await,
     );
+}
+
+#[tokio::test]
+async fn a_runner_takes_no_lease_on_a_server_its_rule_does_not_name() {
+    let fixture = fixture().await;
+    let db = fixture.sealed("db-secret");
+    let spec = fixture.runner_spec(&db);
+    let (mut rule, install) = fixture.runner_rule(&spec);
+    // Waypost carries a rule to every Server of the Cluster, not only the ones it names.
+    rule.machines = vec![ployz_core::MachineId::random()];
+    let held = HeldRule::new(
+        Signed::sign(&rule, &fixture.signer).unwrap(),
+        install.templates,
+    )
+    .unwrap();
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| {
+            store.write_setting(crate::machine::waypost::setting::Value::Rule(Box::new(
+                held,
+            )))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let built = fixture.runner_built(&rule);
+    let request = RuleRunnerLease {
+        built: RuleBuilt {
+            rule: rule.rule,
+            token: token(&built.audience().unwrap(), "elsewhere", |_| {}),
+            claim: built,
+            reader: None,
+        },
+        step: RuleLeaseStep::Acquire {
+            holder_run: ployz_core::DeploymentLogId::parse("a").unwrap(),
+            resend_key: ployz_core::DeployLeaseResendKey::random(),
+            ttl_seconds: 60,
+        },
+    };
+    assert_eq!(
+        why(fixture
+            .machine
+            .rule_runner_lease(request, &counted(commit()), now())
+            .await),
+        "Machine"
+    );
+}
+
+/// A copy of `service` in `namespace` of `kind`, in `rotation`, running or exited.
+fn copy(
+    namespace: &str,
+    service: &str,
+    kind: ContainerKind,
+    rotation: CopyRotation,
+    running: bool,
+) -> ContainerObservation {
+    let resolved = requested(&json!({
+        "name": service,
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "ployz-build/web@sha256:".to_owned() + IMAGE, "pull_policy": "missing"}
+    }))
+    .to_resolved(
+        ployz_core::ServiceId::parse("c".repeat(32)).unwrap(),
+        ployz_core::ResolvedUpdateConfig::default(),
+    )
+    .unwrap();
+    ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+        container_id: ployz_core::ContainerId::parse("a".repeat(64)).unwrap(),
+        display_name: format!("{service}-1"),
+        created_at_unix_nanos: 0,
+        machine_id: ployz_core::MachineId::random(),
+        namespace: Namespace::parse(namespace).unwrap(),
+        kind,
+        runtime: if running {
+            ployz_core::ContainerRuntimeObservation::Running {
+                health: ployz_core::HealthObservation::NotConfigured,
+            }
+        } else {
+            ployz_core::ContainerRuntimeObservation::Exited { code: 0 }
+        },
+        effective_healthcheck: None,
+        resolved_spec: resolved,
+        address: None,
+        labels: BTreeMap::new(),
+        rotation: Some(rotation),
+        r#gen: None,
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+        handed_off: None,
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_runner_lists_and_removes_only_its_rules_own_copies() {
+    let fixture = fixture().await;
+    let spec = fixture.runner_spec(&fixture.sealed("db-secret"));
+    let (rule, _) = fixture.runner_rule(&spec);
+    let service = ContainerKind::ServiceContainer;
+    let hook = ContainerKind::PreDeployHook;
+    let removes = |old: &ContainerObservation, made_by_rule, replacement_routed| {
+        retire_wants(&rule, old, made_by_rule, replacement_routed)
+            .map(|wants| {
+                wants
+                    .iter()
+                    .map(|want| {
+                        if matches!(want, ContainerWant::Out { .. }) {
+                            "out"
+                        } else if matches!(want, ContainerWant::Gone { .. }) {
+                            "gone"
+                        } else {
+                            "other"
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("+")
+            })
+            .map_err(|refusal| format!("{refusal:?}"))
+    };
+    let cases = [
+        // Copies listing and removal both stop at the rule's Environment and Services.
+        (
+            "another Environment",
+            copy("other", "web", service, CopyRotation::In, true),
+            true,
+            true,
+            Err("NotTheRules"),
+        ),
+        (
+            "another Service",
+            copy("app", "db", service, CopyRotation::In, true),
+            true,
+            true,
+            Err("NotTheRules"),
+        ),
+        // A routed copy goes only once its routed replacement runs, and leaves routing first.
+        (
+            "a routed copy nothing replaced",
+            copy("app", "web", service, CopyRotation::In, true),
+            true,
+            false,
+            Err("NotReplaced"),
+        ),
+        (
+            "a replaced routed copy",
+            copy("app", "web", service, CopyRotation::In, true),
+            false,
+            true,
+            Ok("out+gone"),
+        ),
+        // A copy out of routing goes only when this rule made it: a person's stays.
+        (
+            "a person's copy coming up",
+            copy("app", "web", service, CopyRotation::Pending, true),
+            false,
+            false,
+            Err("NotTheRules"),
+        ),
+        (
+            "the rule's unhealthy copy",
+            copy("app", "web", service, CopyRotation::Pending, false),
+            true,
+            false,
+            Ok("gone"),
+        ),
+        (
+            "the rule's copy out of routing",
+            copy("app", "web", service, CopyRotation::Out, true),
+            true,
+            false,
+            Ok("gone"),
+        ),
+        // A hook goes once it has exited.
+        (
+            "a running hook",
+            copy("app", "web", hook, CopyRotation::Pending, true),
+            true,
+            true,
+            Err("NotTheRules"),
+        ),
+        (
+            "an exited hook",
+            copy("app", "web", hook, CopyRotation::Pending, false),
+            false,
+            false,
+            Ok("gone"),
+        ),
+    ];
+    for (case, old, made_by_rule, replacement_routed, expected) in cases {
+        assert_eq!(
+            removes(&old, made_by_rule, replacement_routed),
+            expected.map(str::to_owned).map_err(str::to_owned),
+            "{case}"
+        );
+        assert_eq!(
+            of_rule(&rule, &old),
+            old.namespace == app() && old.service_name() == &web(),
+            "{case} listed"
+        );
+    }
 }

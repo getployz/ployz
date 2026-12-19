@@ -97,7 +97,7 @@ impl LeaseCalls for RuleLeases<'_> {
         let RuleRunnerReply::LeaseAcquired(acquired) = self.step(machine, step).await? else {
             return Err(answered_otherwise());
         };
-        if let DeployLeaseAcquired::Held { holder_run, .. } = &acquired
+        if let DeployLeaseAcquired::Held { .. } = &acquired
             && self
                 .waiting
                 .lock()
@@ -105,11 +105,7 @@ impl LeaseCalls for RuleLeases<'_> {
                 .insert(machine)
         {
             crate::ui::note(format!(
-                "{} holds this Environment on Server {machine}. Waiting for it to finish.",
-                holder_run.as_ref().map_or_else(
-                    || "A step outside any Deploy".to_owned(),
-                    |run| format!("Deploy {run}")
-                )
+                "Another Deploy holds this Environment on Server {machine}. Waiting for it to finish."
             ));
         }
         Ok(acquired)
@@ -187,16 +183,9 @@ pub(super) async fn roll_out(
     let signed: BTreeSet<MachineId> = rule.machines.iter().copied().collect();
     let leases = match Leases::acquire(&calls, &ask, &signed).await {
         Ok(leases) => leases,
-        Err(LeaseError::Held {
-            machine,
-            holder_run,
-        }) => {
-            let holder = holder_run.map_or_else(
-                || "a step outside any Deploy".to_owned(),
-                |run| format!("Deploy {run}"),
-            );
+        Err(LeaseError::Held { machine, .. }) => {
             return Err(BuildCommandError::Leased(format!(
-                "{holder} still holds this Environment on Server {machine}"
+                "Another Deploy still holds this Environment on Server {machine}"
             ))
             .into());
         }
