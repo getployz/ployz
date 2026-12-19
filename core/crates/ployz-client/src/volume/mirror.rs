@@ -1,5 +1,3 @@
-//! Non-CLI Mirror inspection and control operations shared by `sdk` and `ployz volume mirror`.
-
 use chrono::Utc;
 use ployz_core::{
     DockerVolumeName, Hint, MachineId, MachineTarget, MirrorAsk, MirrorVolumeRequest, RpcErrorCode,
@@ -201,7 +199,6 @@ pub enum Kind {
     NotAnswering,
     Lagging,
     Copying,
-    NotReady,
     Live,
     Unprotected,
 }
@@ -267,22 +264,6 @@ pub fn state_at(
             Kind::Unprotected,
         ),
     }
-}
-
-fn within_a_pull() -> String {
-    format!(
-        "next pull within {} min",
-        ployz_core::mirror::MIRROR_PULL_EVERY.as_secs() / 60
-    )
-}
-
-#[must_use]
-pub fn not_ready() -> (String, Tone, Kind) {
-    (
-        "Not ready to take over".to_owned(),
-        Tone::Change,
-        Kind::NotReady,
-    )
 }
 
 pub struct Started {
@@ -440,17 +421,6 @@ pub struct Placed {
     pub tone: Tone,
     pub kind: Kind,
     pub size_bytes: Option<u64>,
-    pub ready_when: Option<String>,
-}
-
-impl Placed {
-    #[must_use]
-    pub fn shown(&self) -> String {
-        match &self.ready_when {
-            Some(when) => format!("{} · {when}", self.state),
-            None => self.state.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -473,22 +443,6 @@ fn tone_word<S: serde::Serializer>(tone: &Tone, serializer: S) -> Result<S::Ok, 
 }
 
 impl Places {
-    pub fn say_when_ready(&mut self) {
-        if !self.pulls() {
-            return;
-        }
-        for placed in &mut self.mirrors {
-            if placed.kind == Kind::NotReady {
-                placed.ready_when = Some(within_a_pull());
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn pulls(&self) -> bool {
-        self.server.is_some() && self.in_use.is_some()
-    }
-
     #[must_use]
     pub fn used(&self) -> Option<String> {
         let usage = self.usage.as_ref()?;
@@ -517,8 +471,8 @@ impl Places {
             .find(|mirror| matches!(mirror.tone, Tone::Bad))
             .or_else(|| self.mirrors.first());
         match (worst, self.mirrors.len()) {
-            (Some(mirror), 1) => (mirror.shown(), mirror.tone),
-            (Some(mirror), count) => (format!("{count} · {}", mirror.shown()), mirror.tone),
+            (Some(mirror), 1) => (mirror.state.clone(), mirror.tone),
+            (Some(mirror), count) => (format!("{count} · {}", mirror.state), mirror.tone),
             (None, _) => ("Not protected yet".to_owned(), Tone::Change),
         }
     }
@@ -585,7 +539,6 @@ pub async fn places(
         ));
     }
     sort(&mut places, volume, &seen, listed.as_deref(), &left);
-    places.say_when_ready();
     places
 }
 
@@ -663,7 +616,6 @@ pub fn sort(
                     tone,
                     kind,
                     size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
-                    ready_when: None,
                 });
             }
         }
@@ -700,7 +652,6 @@ pub fn sort(
             tone,
             kind,
             size_bytes: mirror.size_bytes,
-            ready_when: None,
         });
     }
 }
