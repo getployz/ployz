@@ -55,9 +55,8 @@ stderr. Many images, nginx among them, log to stderr, so add `2>&1` to pipe or s
 in `ployz logs web 2>&1 | grep error`. With `--json`, every line goes to stdout, and its `stream`
 says which one your app wrote it to.
 
-A name the environment doesn't have now fails with
-`No Service named nosvc in Environment production` and lists the services you can name. It exits
-with code 1, or with code 3 when lines for another name you gave already printed. When a
+A name no server runs fails with `No running Service "nosvc"`. It exits with code 1, or with
+code 3 when lines for another name you gave already printed. When a
 server doesn't answer, Ployz says so instead, since the missing lines may be on that server.
 `--follow` needs a service the environment has now, deployed or not yet deployed, so it refuses any
 other name before reading. Followed across a redeploy, it moves onto the new container within
@@ -150,8 +149,7 @@ server's logs to Cloud until you redeploy or remove that container. The lines wa
   it exited with, read from Docker before the container is removed, so you can see why it
   stopped. A replica that keeps restarting shows the code of its last run, and an OOM kill reads
   **killed out of memory**. A replica that failed to start is removed at once, so its lines are
-  only in Ployz Cloud, which `ployz logs` reads for a service with no container left when your
-  CLI is signed in to Cloud.
+  only in Ployz Cloud's history, on the **Logs** page.
 - **Removed services and deleted environments keep their lines in Cloud, not on your servers.**
   Recreating an environment with the same name can show its earlier logs. A service's card
   on a deployment shows only that deployment's output. Cloud's history doesn't cover a

@@ -132,7 +132,7 @@ fn place(one: ServiceSetting) -> Place {
         },
         ServiceSetting::Policy(PolicySetting::PreferredBuilder) => Place {
             section: Section::Build,
-            guide: "builds/where-builds-run.md",
+            guide: "builds/railpack-and-dockerfiles.md",
         },
         ServiceSetting::StartCommand | ServiceSetting::ReplaceEntrypoint => Place {
             section: Section::Deploy,

@@ -3,6 +3,8 @@ title: Deploy from GitHub
 description: Connect a repository, sign a rule that deploys every push, and build on GitHub Actions or your servers.
 ---
 
+<!-- TODO(PR-19): nothing on main signs an automatic deploy rule yet; the dashboard's deploy does once PR-19 lands. -->
+
 Connect a GitHub repository to a service and Ployz builds and deploys it each time you push to
 its Git branch. [How builds work](../builds/overview.md) covers what happens in between.
 

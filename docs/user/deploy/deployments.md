@@ -19,7 +19,8 @@ bottom bar counts your changes, like **3 changes**.
 
 Deleting a service is staged too. The dashboard and the `ployz` CLI share one draft per
 environment in Ployz Cloud, so a change you stage with `ployz set` shows in the bottom bar, and
-anyone in your organization sees the same draft.
+anyone in your organization sees the same draft. An agent never stages: it proposes changes, and
+you take them into the draft.
 
 ## Deploy your changes
 
@@ -41,14 +42,13 @@ else keeps running as it is.
 
 ## When a deploy removes services
 
-A service you deleted is removed when you deploy, and the review lists it. Its volumes keep their
-data. `ployz deploy` asks `Remove web from shop--production?` before it removes one; `--yes`
-answers yes.
+A service you deleted is removed when you deploy, and the review lists it, like
+`web (3f9a2c1d7b40): removed`. Its volumes keep their data.
 
 ## Discard changes
 
 To drop one service's changes, open its **⋮** in Details and choose **Discard**. **Discard all**
-drops every staged change in the environment, including ones someone else or an agent staged. A
+drops every staged change in the environment, including ones someone else staged. A
 service you never deployed goes with it.
 
 In the CLI, `ployz discard` drops every staged change and `ployz discard web` drops web's.
@@ -68,11 +68,12 @@ web (3f9a2c1d7b40) env.SENTRY_DSN: - → (secret)
 Sign and deploy these staged changes to shop--production?
 ```
 
-A sealed value shows as `(secret)`, never its value. The question names the environment the
-signature is for: if it names another one, answer no.
+A sealed value shows as `(secret)`, never its value. One this computer didn't seal shows as
+`(secret, not sealed on this computer)`: someone else set it, so check you expected that change.
+The question names the environment the signature is for: if it names another one, answer no.
 
-- **Changes staged in Ployz Cloud need a person.** Anyone in your organization, or an agent, may
-  have staged them, so a person at a terminal confirms them every time. `--yes` doesn't skip it,
+- **Changes staged in Ployz Cloud need a person.** Anyone in your organization may have staged
+  them, so a person at a terminal confirms them every time. `--yes` doesn't skip it,
   and a script or agent gets `Changes staged in Ployz Cloud deploy only after a person confirms them at a terminal; nothing was deployed.`
 - **Without Ployz Cloud,** the CLI keeps your staged changes in a file on this computer, and only
   this computer deploys them. A script deploys them without asking when there's no terminal.
@@ -80,7 +81,7 @@ signature is for: if it names another one, answer no.
   for them, then deploys.
 
 To try one value without staging it, pass it to the deploy: `ployz deploy --image
-web=nginx:1.29-alpine`. `--var` and `--start-command` work the same way.
+web=nginx:1.29-alpine`, `--var web.LOG_LEVEL=debug` or `--start-command 'web=npm start'`.
 
 ## Good to know
 

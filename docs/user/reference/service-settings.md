@@ -155,7 +155,7 @@ Overrides Railpack's build command. Unset keeps detection; Dockerfiles ignore it
 
 Who builds this Service first: "github" for GitHub Actions, or a Server's Machine ID; then the Organization's Build Order, without it. Unset follows the Build Order. Applies to the next build.
 
-`web.preferredBuilder` · default **Auto** · repository services only · **takes effect at once**. [More](../builds/where-builds-run.md)
+`web.preferredBuilder` · default **Auto** · repository services only · **takes effect at once**. [More](../builds/railpack-and-dockerfiles.md)
 
 
 ## Deploy
