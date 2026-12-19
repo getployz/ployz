@@ -63,7 +63,6 @@ impl Cluster {
     }
 }
 
-/// The runner's connection to its Cluster's Servers and to GitHub.
 pub(super) struct Runner {
     pub(super) cluster: Cluster,
     pub(super) oidc: Oidc,
@@ -155,7 +154,6 @@ impl Runner {
     }
 }
 
-/// The IPs `machine` takes management connections on.
 pub(super) fn ips(machine: &RuleMachine) -> Vec<IpAddr> {
     machine
         .addresses

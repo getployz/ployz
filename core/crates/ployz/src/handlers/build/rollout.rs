@@ -31,7 +31,6 @@ use super::BuildCommandError;
 use super::rule::{Built, Runner};
 use crate::handlers::Error;
 
-/// How long each Server's lease lives without a renewal.
 const LEASE_TTL: Duration = Duration::from_secs(60);
 /// How long a run waits for another run's lease before it gives up.
 const LEASE_PATIENCE: Duration = Duration::from_secs(10 * 60);
@@ -145,7 +144,6 @@ impl LeaseCalls for RuleLeases<'_> {
     }
 }
 
-/// How the rollout ended on each Server it leased, and every step that failed.
 pub(super) struct Rolled {
     pub(super) held: BTreeMap<MachineId, Held>,
     pub(super) unreached: BTreeSet<MachineId>,
@@ -160,7 +158,6 @@ impl Rolled {
     }
 }
 
-/// Roll `built` out across `rule`'s Servers, as the run `run`.
 pub(super) async fn roll_out(
     runner: &Runner,
     rule: &AutoDeployRule,
@@ -439,7 +436,6 @@ async fn copies(
     Ok(copies)
 }
 
-/// What a Server made of `request`, or why it refused.
 async fn ensured(
     runner: &Runner,
     machine: &RuleMachine,
@@ -455,7 +451,6 @@ async fn ensured(
     Ok(*ensured)
 }
 
-/// Make `want`, and once it runs healthy and routed, retire `old`.
 async fn replace(
     runner: &Runner,
     machine: &RuleMachine,
@@ -524,9 +519,7 @@ async fn retire(
     }
 }
 
-/// How a build's pre-deploy hook went on its Server.
 enum Hooked {
-    /// It ran and exited 0.
     Ran,
     /// An earlier run of this same build already ran it there, so that run owns the rollout.
     Earlier,
