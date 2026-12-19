@@ -75,13 +75,13 @@ pub(crate) fn add_command(command: Command) -> Command {
     .arg(
         value("visitor", None)
             .value_name("KEY")
-            .help("Let this key read your servers for 30 days, as Ployz Cloud's Remote MCP does. It changes nothing")
+            .help("Let this key read your servers for 29 days, as Ployz Cloud's Remote MCP does. It changes nothing")
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
     .arg(
         value("browser", None)
             .value_name("KEY")
-            .help("Let a browser with this key drive deploys you sign for 15 minutes. It never execs, tunnels or reads opened secrets")
+            .help("Let a browser with this key drive deploys you sign for 13 minutes. It never execs, tunnels or reads opened secrets")
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
     .group(
@@ -89,6 +89,8 @@ pub(crate) fn add_command(command: Command) -> Command {
             .args(["line", "ci", "visitor", "browser"])
             .required(true),
     )
+    .arg(yes("Trust a browser or visitor key without asking").requires("client"))
+    .group(ArgGroup::new("client").args(["visitor", "browser"]))
 }
 
 pub(crate) fn scope_command(command: Command) -> Command {
@@ -221,7 +223,7 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     person_makes_keys()?;
     let leaf = leaf_matches(root);
     if let Some(typed) = client::typed(leaf) {
-        return client::add(leaf, typed?, out);
+        return client::add(root, typed?, out);
     }
     match leaf.get_one::<String>("line") {
         Some(typed) => line::add(leaf, typed, out),

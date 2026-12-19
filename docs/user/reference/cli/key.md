@@ -37,8 +37,9 @@ ployz key add [OPTIONS] <line|--ci|--visitor <KEY>|--browser <KEY>>
 | `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
 | `<line>` | The key from your install command (pk1_…), to trust on this Server. |
 | `--ci` | A key for a CI pipeline. |
-| `--visitor <KEY>` | Let this key read your servers for 30 days, as Ployz Cloud's Remote MCP does. It changes nothing. |
-| `--browser <KEY>` | Let a browser with this key drive deploys you sign for 15 minutes. It never execs, tunnels or reads opened secrets. |
+| `--visitor <KEY>` | Let this key read your servers for 29 days, as Ployz Cloud's Remote MCP does. It changes nothing. |
+| `--browser <KEY>` | Let a browser with this key drive deploys you sign for 13 minutes. It never execs, tunnels or reads opened secrets. |
+| `-y, --yes` | Trust a browser or visitor key without asking. |
 
 ```text
 Examples:

@@ -75,8 +75,9 @@ pub fn rearm(data_dir: &Path, line: &LineKey) -> Result<(), Failure> {
 #[must_use]
 pub fn will_trust(line: &LineKey) -> String {
     format!(
-        "This Server will trust {} when it joins or founds a Cluster.",
-        line.describe()
+        "This Server will trust {} when it joins or founds a Cluster, with {}.",
+        line.describe(),
+        line.grants()
     )
 }
 
@@ -192,4 +193,20 @@ fn failed(error: FirstKeyError) -> Failure {
         "Could not use this Server's First Key file.",
         error,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::DeviceKey;
+    use ployz_core::first_key::LineKey;
+
+    #[test]
+    fn the_install_line_prompt_says_a_device_gets_full_access() {
+        let line = LineKey::Device {
+            key: DeviceKey::from_bytes([3; 32]),
+        };
+        let shown = super::will_trust(&line);
+        assert!(shown.contains("full access"), "{shown}");
+        assert!(shown.contains(&line.describe()), "{shown}");
+    }
 }

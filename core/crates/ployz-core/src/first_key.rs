@@ -80,6 +80,19 @@ impl LineKey {
         }
     }
 
+    /// What trusting it grants, said where a person confirms it.
+    #[must_use]
+    pub const fn grants(&self) -> &'static str {
+        match self {
+            Self::Device { .. } => {
+                "full access: it signs deploys, Server joins and key changes, and may exec and tunnel"
+            }
+            Self::Passkey { .. } => {
+                "signing authority: it approves deploys, Server joins and removals, and key changes"
+            }
+        }
+    }
+
     /// What a person compares before a Server trusts this key: its code, and for a passkey
     /// the account and the site it signs in to.
     #[must_use]

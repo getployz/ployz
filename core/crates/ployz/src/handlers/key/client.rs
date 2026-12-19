@@ -34,19 +34,66 @@ pub(super) fn typed(leaf: &ArgMatches) -> Option<Result<(ClientKey, ClientAccess
     )
 }
 
+/// How long a key is trusted for: its kind's whole lifetime, less the clock skew a Server
+/// whose clock runs behind this computer's would otherwise refuse.
+fn lifetime_millis(access: ClientAccess) -> u64 {
+    access.max_lifetime_millis() - ployz_core::authority::validity::CLOCK_SKEW_MILLIS
+}
+
+/// What the person approves, in full: the key, what it may call, for how long and where.
+/// A trust command a breached Cloud tampered with, such as one that drops `--visitor`,
+/// reads differently here.
+fn grant(key: ClientKey, access: ClientAccess, servers: &[&str]) -> String {
+    let minutes = lifetime_millis(access) / 60_000;
+    let lasts = if minutes >= 24 * 60 {
+        format!("{} days", minutes / (24 * 60))
+    } else {
+        format!("{minutes} minutes")
+    };
+    let may = match access.scope() {
+        ClientScope::ReadOnly => {
+            "read-only access: it reads Services, Servers, Volumes and logs, and changes nothing"
+        }
+        ClientScope::Operator => {
+            "Operator access: it drives deploys you sign, but never execs, tunnels, reads opened secrets or changes keys"
+        }
+    };
+    format!(
+        "Key {key} gets {may}. It signs nothing. It lasts {lasts} on {}.",
+        servers.join(", ")
+    )
+}
+
 pub(super) fn add(
-    leaf: &ArgMatches,
+    root: &ArgMatches,
     (key, access): (ClientKey, ClientAccess),
     out: ui::Answer,
 ) -> Result<ui::Done, Error> {
+    let leaf = crate::handlers::leaf_matches(root);
     runtime()?.block_on(async {
         let signing = signing(leaf)?;
         let mut client = route::connect_full(leaf, context(leaf)).await?;
         let roster = Roster::read(&mut client).await?;
-        // A Server whose clock runs behind this computer's still takes the whole lifetime.
-        let expires_at = Timestamp::now().plus(
-            access.max_lifetime_millis() - ployz_core::authority::validity::CLOCK_SKEW_MILLIS,
-        );
+        let names: Vec<&str> = roster
+            .members
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect();
+        ui::note(grant(key, access, &names));
+        if !leaf.get_flag("yes") {
+            ui::confirm(
+                &format!("Trust {} key {key}?", access.name()),
+                |why| {
+                    Error::coded(
+                        ployz_core::RpcErrorCode::ConfirmationRequired,
+                        format!("Trusting key {key} needs your yes, and {why}. Nothing changed."),
+                    )
+                    .hint(crate::cli::Rerun::again(root).switch("yes"))
+                },
+                "Nothing trusted.",
+            )?;
+        }
+        let expires_at = Timestamp::now().plus(lifetime_millis(access));
         let trust = KeyChange::Trust {
             key: Box::new(NewKey::Client {
                 key,
@@ -130,4 +177,29 @@ fn signing(leaf: &ArgMatches) -> Result<DeviceSigning, Error> {
         Error::conflict("Trusting a browser or visitor key needs this computer's approved device. Nothing changed.")
             .hint(crate::handlers::device::request_hint())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompt_names_what_each_kind_of_key_may_do_and_for_how_long() {
+        let key = ClientKey::from_bytes([7; 32]);
+        let servers = ["a", "b"];
+        let visitor = grant(key, ClientAccess::Visitor, &servers);
+        assert!(visitor.contains("read-only access"), "{visitor}");
+        assert!(visitor.contains("29 days on a, b"), "{visitor}");
+        assert!(!visitor.contains("Operator"), "{visitor}");
+        let browser = grant(
+            key,
+            ClientAccess::Browser {
+                scope: ClientScope::Operator,
+            },
+            &servers,
+        );
+        assert!(browser.contains("Operator access"), "{browser}");
+        assert!(browser.contains("13 minutes on a, b"), "{browser}");
+        assert!(browser.contains(&key.to_string()), "{browser}");
+    }
 }
