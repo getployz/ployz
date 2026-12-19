@@ -56,19 +56,20 @@ pub fn hostname_owner_services<'a>(
 /// Each Ingress Hostname a Service Container publishes, with the Service that owns the
 /// Hostname and the protocol this publication asks for.
 ///
-/// A Service that does not own a Hostname publishes nothing here for it, so what a
+/// A Service, keyed by its Service ID, that does not own a Hostname publishes nothing here
+/// for it, so what a
 /// Service asks of a Hostname it lost never reaches a site or a certificate order.
 pub fn published_hostnames<'a>(
     observations: impl IntoIterator<Item = &'a ContainerObservation>,
 ) -> impl Iterator<Item = (IngressHost, QualifiedService, HttpProtocol)> {
     let observations: Vec<_> = observations.into_iter().collect();
-    let owners = hostname_owners(observations.iter().copied());
+    let owners = hostname_owner_services(observations.iter().copied());
     let mut published = Vec::new();
     for observation in observations {
         if observation.kind != ContainerKind::ServiceContainer {
             continue;
         }
-        let owner = observation.identity();
+        let service_id = observation.service_id();
         for port in &observation.resolved_spec.ports {
             let PortPublication::Ingress {
                 hostname,
@@ -78,7 +79,12 @@ pub fn published_hostnames<'a>(
             else {
                 continue;
             };
-            if owners.get(hostname) == Some(&owner) {
+            // A copy of the owning Service publishes under the owner's name, whatever name
+            // a rename left it routing under.
+            if let Some((owner, owner_id)) = owners.get(hostname)
+                && owner.namespace == observation.namespace
+                && *owner_id == service_id
+            {
                 published.push((hostname.clone(), owner.clone(), *http_protocol));
             }
         }

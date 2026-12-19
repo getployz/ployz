@@ -576,3 +576,24 @@ fn caddys_filter_never_changes_the_carried_route_or_its_acks() {
 
 #[path = "../caddy_tests/trace.rs"]
 mod trace;
+
+#[test]
+fn a_renamed_copy_serves_the_hostname_its_service_owns() {
+    // The old copy routes as api, its replacement under a new name as api2: one Service.
+    let old = copy(1, machine('a'), CopyRotation::In);
+    let mut renamed = copy(2, machine('a'), CopyRotation::In);
+    renamed
+        .try_update(|parts| {
+            parts.created_at_unix_nanos = 1;
+            parts.resolved_spec.name = ployz_core::ServiceName::parse("api2").unwrap();
+        })
+        .unwrap();
+
+    let pass = pass([old, renamed], &[], &ProxyRoutes::new());
+
+    assert_eq!(
+        pass.dialed,
+        Some(BTreeSet::from([1, 2])),
+        "the renamed copy is left out of the site its Service owns"
+    );
+}
