@@ -47,7 +47,7 @@ CEILINGS = {
     "servers/manage-servers.md": 11491,
     "servers/recovery-code.md": 13503,
     "servers/remove-a-server.md": 7185,
-    "servers/upgrade-servers.md": 9827,
+    "servers/upgrade-servers.md": 9823,
     "services/backups.md": 5986,
     "services/cloudflare-tunnel.md": 11019,
     "services/configs.md": 6456,
