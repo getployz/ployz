@@ -1,4 +1,4 @@
-import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine } from './generated/payloads';
+import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, VolumeBirth } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -61,3 +61,6 @@ export function sealedDigest(value: EnvValue): string;
 
 /** `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed; a Service someone staged more on since keeps its changes. */
 export function dropShipped(patch: Patch, staged: Patch, shipped: Patch): Patch;
+
+/** A new Managed Volume's birth, which the Service spec that mounts it signs: first written on `first_on`, its nonce this browser's 16 random bytes, as `ployz service add --volume` mints one. */
+export function volumeBirth(asked: { namespace: string; name: string; first_on: string; made_at: number; seed: Uint8Array }): VolumeBirth;

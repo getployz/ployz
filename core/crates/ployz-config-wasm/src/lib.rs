@@ -939,3 +939,34 @@ pub fn passkey_browser_step(input: &str) -> Result<String, JsError> {
     .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BirthInput {
+    namespace: Namespace,
+    name: String,
+    first_on: ployz_core::MachineId,
+    made_at: Timestamp,
+    seed: [u8; 16],
+}
+
+/// A new Managed Volume's birth, which a Service spec signs: first written on `first_on`,
+/// its nonce this browser's random `seed`, as `ployz service add --volume` mints one.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn volume_birth(input: &str) -> Result<String, JsError> {
+    let input: BirthInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let birth = ployz_core::VolumeBirth {
+        namespace: input.namespace,
+        name: input.name,
+        made_at: input.made_at,
+        nonce: ployz_core::BirthNonce::from_bytes(input.seed),
+        adopts: None,
+        first_on: Some(input.first_on),
+        restored: false,
+    };
+    serde_json::to_string(&birth).map_err(|error| JsError::new(&error.to_string()))
+}

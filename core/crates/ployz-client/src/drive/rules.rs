@@ -216,7 +216,7 @@ async fn built(
     let ended = super::deploy(
         client,
         &rule.body.namespace,
-        (specs, Vec::new()),
+        (specs, Vec::new(), std::collections::BTreeMap::new()),
         approvals,
         cancellation,
     )
@@ -304,7 +304,7 @@ pub(super) async fn follow(
                 super::deploy(
                     client,
                     &rule.body.namespace,
-                    (specs, Vec::new()),
+                    (specs, Vec::new(), std::collections::BTreeMap::new()),
                     approvals,
                     cancellation,
                 )
