@@ -231,6 +231,12 @@ macro_rules! hex_id_newtype {
                 formatter.write_str(concat!(stringify!($name), "([redacted])"))
             }
         }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("[redacted]")
+            }
+        }
     };
     ($(#[$attribute:meta])* $name:ident, $label:literal, $len:expr, $expected:literal, random) => {
         hex_id_newtype!($(#[$attribute])* $name, $label, $len, $expected);
@@ -259,6 +265,12 @@ macro_rules! hex_id_newtype {
                 formatter.debug_tuple(stringify!($name)).field(&self.as_str()).finish()
             }
         }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(self.as_str())
+            }
+        }
     };
     (@body $(#[$attribute:meta])* $name:ident, $label:literal, $len:expr, $expected:literal) => {
         $(#[$attribute])*
@@ -279,12 +291,6 @@ macro_rules! hex_id_newtype {
 
             pub fn as_str(&self) -> &str {
                 str::from_utf8(&self.0).expect("hex IDs are ASCII")
-            }
-        }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str(self.as_str())
             }
         }
 

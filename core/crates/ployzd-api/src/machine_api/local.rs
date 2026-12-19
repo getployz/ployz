@@ -825,10 +825,22 @@ impl MachineRpc for MachineService {
         let mut request = expect::<op::RemoveKeptVolumes>(request)?;
         let lease = request.deploy_lease.take();
         let names = request.volumes.clone();
-        fenced!(local, lease.as_ref(), Touches::KeptVolumes(&names), {
-            let local = local.clone();
-            async move { finish(local.remove_kept_volumes(request).await) }
-        })
+        let fence = match local
+            .deploy_fence(lease.as_ref(), Touches::KeptVolumes(&names))
+            .await
+        {
+            Ok(fence) => fence,
+            Err(error) => return local_error(error),
+        };
+        // A Volume kept only after the fence admitted the step is checked again against
+        // what the fence covers, inside the removal's mutation.
+        let covers = fence.as_ref().map(|fence| fence.covers().clone());
+        under(
+            fence,
+            Box::pin(async move { finish(local.remove_kept_volumes(request, covers).await) }),
+        )
+        .await
+        .unwrap_or_else(|error| Err(internal_response(error)))
     }
 
     async fn list_trash(&self, request: Request<OpaquePayload>) -> Answer {

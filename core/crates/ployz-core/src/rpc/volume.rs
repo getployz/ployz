@@ -158,6 +158,9 @@ pub enum KeptVolumeRemovalOutcome {
     },
     /// This Machine has no record of keeping it, so it stays.
     NotKept,
+    /// It was kept, since the step was admitted, in an Environment the step's Deploy fence
+    /// doesn't cover, so it stays.
+    Leased,
     /// Docker refused for another reason; the Volume may remain.
     Failed { message: String },
     /// A status introduced after this build.

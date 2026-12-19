@@ -145,10 +145,10 @@ mod tests {
             serde_json::from_value(serde_json::json!({"lease": "lost"})).unwrap();
         assert_eq!(lost, DeployLeaseRenewed::Lost);
         let resend_key = crate::DeployLeaseResendKey::random();
-        let shown = format!("{lease_id:?} {resend_key:?}");
+        let shown = format!("{lease_id:?} {resend_key:?} {lease_id} {resend_key}");
         assert!(
             !shown.contains(lease_id.as_str()) && !shown.contains(resend_key.as_str()),
-            "a lease ID and a resend key never print in Debug: {shown}"
+            "a lease ID and a resend key never print: {shown}"
         );
         let carried = crate::DeployLease {
             environment: Namespace::parse("web").unwrap(),

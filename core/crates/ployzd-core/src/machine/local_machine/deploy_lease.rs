@@ -63,10 +63,26 @@ impl Grant {
     }
 }
 
+/// Whether two secrets are equal, compared in constant time.
+fn same(left: &str, right: &str) -> bool {
+    bool::from(left.as_bytes().ct_eq(right.as_bytes()))
+}
+
 /// An admitted step's hold on its lease, released when the step answers.
 #[derive(Debug)]
 pub struct DeployFence {
     _steps: Vec<OwnedRwLockReadGuard<()>>,
+    /// The Environments the step was admitted in.
+    covers: BTreeSet<Namespace>,
+}
+
+impl DeployFence {
+    /// The Environments the step was admitted in, for a step that learns what it touches
+    /// only once it runs.
+    #[must_use]
+    pub fn covers(&self) -> &BTreeSet<Namespace> {
+        &self.covers
+    }
 }
 
 impl DeployLeases {
@@ -84,13 +100,7 @@ impl DeployLeases {
         if let Some(grant) = &environment.grant
             && grant.live(now)
         {
-            return if bool::from(
-                grant
-                    .resend_key
-                    .as_str()
-                    .as_bytes()
-                    .ct_eq(request.resend_key.as_str().as_bytes()),
-            ) {
+            return if same(grant.resend_key.as_str(), request.resend_key.as_str()) {
                 DeployLeaseAcquired::Granted {
                     lease_id: grant.lease_id,
                     epoch: environment.epoch,
@@ -134,7 +144,9 @@ impl DeployLeases {
         let Some(grant) = environments
             .values_mut()
             .filter_map(|environment| environment.grant.as_mut())
-            .find(|grant| grant.lease_id == request.lease_id && grant.live(now))
+            .find(|grant| {
+                same(grant.lease_id.as_str(), request.lease_id.as_str()) && grant.live(now)
+            })
         else {
             return DeployLeaseRenewed::Lost;
         };
@@ -155,7 +167,7 @@ impl DeployLeases {
             environment
                 .grant
                 .as_ref()
-                .is_some_and(|grant| grant.lease_id == request.lease_id)
+                .is_some_and(|grant| same(grant.lease_id.as_str(), request.lease_id.as_str()))
         }) else {
             return DeployLeaseReleased::Lost;
         };
@@ -187,14 +199,15 @@ impl DeployLeases {
     fn admit(&self, lease: &DeployLease, now: Instant) -> Option<DeployFence> {
         let environments = self.environments();
         let held = environments.get(&lease.environment)?;
-        held.grant
-            .as_ref()
-            .filter(|grant| grant.lease_id == lease.lease_id && grant.live(now))?;
+        held.grant.as_ref().filter(|grant| {
+            same(grant.lease_id.as_str(), lease.lease_id.as_str()) && grant.live(now)
+        })?;
         // Fails only while a break waits for the steps before it.
         let step = Arc::clone(&held.steps).try_read_owned().ok()?;
         let leased = Arc::clone(&held.leased).try_read_owned().ok()?;
         Some(DeployFence {
-            _steps: vec![step, leased],
+            _steps: vec![leased, step],
+            covers: BTreeSet::from([lease.environment.clone()]),
         })
     }
 
@@ -222,7 +235,10 @@ impl DeployLeases {
             drop(Arc::clone(&environment.leased).try_write_owned().ok()?);
             steps.push(Arc::clone(&environment.steps).try_read_owned().ok()?);
         }
-        Some(DeployFence { _steps: steps })
+        Some(DeployFence {
+            _steps: steps,
+            covers: environments.clone(),
+        })
     }
 }
 
