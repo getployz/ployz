@@ -3,3 +3,6 @@ export const PLOYZ_ORIGIN = "https://ployz.dev";
 
 /** A page of the public docs or site, from its path (`/docs/self-hosting#2-configure`). */
 export const docsUrl = (path: string) => `${PLOYZ_ORIGIN}${path}`;
+
+export const selfHostGuideUrl = (heading: string) =>
+  `https://github.com/getployz/ployz/blob/main/dashboard/self-host/README.md#${heading}`;

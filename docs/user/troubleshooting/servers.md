@@ -156,10 +156,10 @@ You'll see `Ployz Cloud can't read shop/production from the Config Store` from `
 **Remove server**, or a move of volumes off a server. The **Remove server** list shows that
 environment's volumes as **Unreadable volume**.
 
-Ployz Cloud holds settings for that environment it can't read back, as happens when a self-hosted
-Cloud is rolled back below the release that wrote them. Ployz removes nothing rather than risk a
-volume's only copy. If you rolled Ployz Cloud back, roll it forward (see
-[Self-hosting](../self-hosting.md)) and try again. Otherwise, contact support.
+A self-hosted Cloud rolled back below the release that wrote those settings can't read them, and
+Ployz removes nothing rather than risk a volume's only copy.
+[Roll Cloud forward](https://github.com/getployz/ployz/blob/main/dashboard/self-host/README.md#upgrade)
+and try again. Otherwise, contact support.
 
 ## The server's name is invalid
 

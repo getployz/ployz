@@ -93,7 +93,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [Connect an agent to Ployz Cloud](account/connect-an-agent.md): add Ployz to claude.ai, ChatGPT or another MCP app through Remote MCP
 - [CLI and coding agents](cli/overview.md): install the CLI, set up your coding agent, MCP tools, tokens for CI
 - [CLI reference](reference/cli/ployz.md): every command and flag
-- [Self-host Ployz Cloud](self-hosting.md): run the dashboard on your own infrastructure
+- [Self-host Ployz Cloud](self-hosting.md): what a self-hosted dashboard changes, and the operator guide
 
 ## Troubleshooting
 

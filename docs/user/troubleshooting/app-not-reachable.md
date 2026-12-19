@@ -173,7 +173,7 @@ under **Domain** in **Organization → Network**, or run `ployz cluster show --c
 
 You'll see **Something else answers on port 80 of 203.0.113.10**. The server answers on port 80,
 but not as Ployz: another web server holds the port, often Caddy or nginx in front of a
-[self-hosted Ployz Cloud](../self-hosting.md#choose-where-it-runs). Until Ployz gets the port
+[self-hosted Ployz Cloud](../self-hosting.md). Until Ployz gets the port
 back, Ployz leaves that server out of your organization's domain. When your other servers still
 take the traffic, your domains stay live and only **Domain** in **Organization → Network** shows
 **Port 80 taken on 203.0.113.10.** See what holds it:

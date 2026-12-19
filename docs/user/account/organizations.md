@@ -222,8 +222,8 @@ Production or gets invoices. A cancelled Production stays until the end of the p
 
 In an agent's sandbox, billing waits until someone keeps it.
 
-A [self-hosted Ployz Cloud](../self-hosting.md) has no billing. Custom domains, uptime and
-analytics are always available there.
+A [self-hosted Ployz Cloud](../self-hosting.md) has no billing or uptime checks. Its
+operator turns analytics on.
 
 ## Delete an organization
 
