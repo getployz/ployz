@@ -50,10 +50,11 @@ pub(crate) fn pin(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         )
         .hint(Hint::Next("ployz login".to_owned())));
     };
-    let pins = Pins::beside(&config_path(matches)?);
+    let config = config_path(matches)?;
+    let pins = Pins::beside(&config);
     let (organization, pin, replaced) = runtime.block_on(async {
         let mut client = recovery::dial(matches, "ployz device pin").await?;
-        pin_through(&mut client, &credential, &pins).await
+        pin_through(&mut client, &credential, &pins, &config).await
     })?;
     let pinned = Pinned {
         organization: &organization.slug,
@@ -73,7 +74,8 @@ pub(crate) fn pin(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
 }
 
 /// Pin the key `client`'s entry reports for the Organization `credential` acts in,
-/// answering the other key it replaced, if any.
+/// answering the other key it replaced, if any, and keep this computer's copy of that key,
+/// which a computer that reaches its Servers only through Cloud can't make until it pins.
 ///
 /// # Errors
 ///
@@ -83,6 +85,7 @@ async fn pin_through(
     client: &mut Client,
     credential: &Credential,
     pins: &Pins,
+    config: &std::path::Path,
 ) -> Result<(Organization, Pin, Option<SealingPublicKey>), Error> {
     if !SealTo::direct(client) {
         return Err(Error::usage(
@@ -106,6 +109,10 @@ async fn pin_through(
         .set(&organization.id, pin.clone())?
         .map(|old| old.public_key)
         .filter(|old| *old != pin.public_key);
+    client.confirmed_sealing(Some(ployz_core::Sealing::Held {
+        public_key: pin.public_key,
+    }));
+    crate::recovery_copy::offer(Some(credential), client, config).await;
     Ok((organization, pin, replaced))
 }
 

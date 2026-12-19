@@ -4,21 +4,23 @@ description: How every holder keeps a copy of the key that opens your sealed val
 ---
 
 Your [sealed values](../services/variables.md#seal-a-secret) and backups open only with a key
-your servers keep. Every computer you run `ployz` on keeps its own copy of that key without
-asking, each passkey you trust keeps one once you answer its prompts, and any one copy brings it
-back after you lose every server. Only that computer's device key or that passkey opens its
-copy; Ployz can't. You lose the key only if every server, computer and passkey is gone.
+your servers keep. A computer you run `ployz` on and a passkey you trust can each keep a copy, and
+any one copy brings the key back after you lose every server. Only that computer's device key or
+that passkey opens its copy; Ployz can't. You lose the key only if every server and every
+copy are gone.
 
 `ployz status` says who holds the key, for example `sealing key = held by 2 servers and 3 copies`.
 When only your servers hold it, `ployz status` and every dashboard page warn: "Only your
-servers hold the Sealing Key. If they're lost, every secret and backup is lost." Run `ployz`
-on a second computer or trust a passkey to add a copy.
+servers hold the Sealing Key. If they're lost, every secret and backup is lost." Keep a copy on
+a passkey, or pin the key on a computer once with `ployz device pin --connect ssh://USER@SERVER`.
 
 ## Keep a copy on your computer
 
-The first command that reaches your servers from a computer whose device they trust, signed in
-or not, keeps a copy in `~/.config/ployz/sealing-key-copies.json`, beside its device key, and
-signed in also gives it to Ployz Cloud. A CI or agent key never gets a copy.
+A computer whose device your servers trust keeps a copy in
+`~/.config/ployz/sealing-key-copies.json`, beside its device key, the first time it reaches a
+server over SSH or the server's socket. One that reaches its servers only through Ployz Cloud
+makes it when it [pins the key](manage-servers.md#pin-your-clusters-key). Signed in, it also gives
+the copy to Ployz Cloud. A CI or agent key never gets one.
 
 When you forget every server and add one again with `ployz server add ssh://root@HOST` from that
 computer, it recovers the key at once and prints "Recovered your Sealing Key."
@@ -220,10 +222,8 @@ again.
 
 ### Other cases
 
-- **Your organization never had a code.** The next first server makes a new key, and gives you
-  a new code as above. Values sealed with the old key fail to deploy, and the error names the variable
-  and says it "does not open with this Cluster's Sealing Key". Delete each one and add it
-  again with its value.
+- **No copy or code anywhere.** The next first server makes a new key. Values sealed with the
+  old key fail to deploy with "does not open with this Cluster's Sealing Key"; set each again.
 - **A server's sealed values stay locked, and `ployz recover` finds no backup to recover from.**
   Your servers were added before Ployz Cloud stopped expecting a key it had no backup of. Stop
   Ployz on the waiting server with `sudo systemctl stop ployz.socket ployz`, since Ployz won't

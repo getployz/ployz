@@ -73,9 +73,14 @@ async fn a_pin_keeps_the_key_the_server_reports_over_its_own_socket() {
     let pins = Pins::beside(&home.path().join("config.toml"));
     let mut chosen = client(&fleet, ConnectionSource::LocalSocket).await;
 
-    let (organization, pin, replaced) = pin_through(&mut chosen, &cloud(key(1)), &pins)
-        .await
-        .unwrap();
+    let (organization, pin, replaced) = pin_through(
+        &mut chosen,
+        &cloud(key(1)),
+        &pins,
+        &home.path().join("config.toml"),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(organization.id, ORGANIZATION);
     assert_eq!(pin.public_key, key(1));
@@ -92,9 +97,14 @@ async fn a_pin_refuses_a_route_cloud_chose_or_a_key_cloud_doesnt_back_up() {
     let pins = Pins::beside(&home.path().join("config.toml"));
 
     let mut from_cloud = client(&fleet, ConnectionSource::Cloud).await;
-    let refusal = pin_through(&mut from_cloud, &cloud(key(1)), &pins)
-        .await
-        .unwrap_err();
+    let refusal = pin_through(
+        &mut from_cloud,
+        &cloud(key(1)),
+        &pins,
+        &home.path().join("config.toml"),
+    )
+    .await
+    .unwrap_err();
     assert!(
         refusal
             .report()
@@ -105,11 +115,55 @@ async fn a_pin_refuses_a_route_cloud_chose_or_a_key_cloud_doesnt_back_up() {
     );
 
     let mut chosen = client(&fleet, ConnectionSource::LocalSocket).await;
-    let refusal = pin_through(&mut chosen, &cloud(key(9)), &pins)
-        .await
-        .unwrap_err();
+    let refusal = pin_through(
+        &mut chosen,
+        &cloud(key(9)),
+        &pins,
+        &home.path().join("config.toml"),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refusal.report().code, ployz_core::RpcErrorCode::Conflict);
     assert!(refusal.report().message.contains("nothing was pinned"));
 
     assert_eq!(pins.get(ORGANIZATION).unwrap(), None, "a refusal pinned");
+}
+
+#[tokio::test]
+async fn a_pin_keeps_this_computers_copy_of_the_key_it_pinned() {
+    let secret = [6; 32];
+    let held = SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret));
+    let sockets = tempfile::tempdir().unwrap();
+    let file: FleetFile = serde_json::from_value(json!({"machines": [
+        {"name": "edge", "id": "1".repeat(32), "version": "0.4.0", "online": true,
+         "sealing_secret": ployz_core::hex::encode(&secret)},
+    ]}))
+    .unwrap();
+    let fleet = FakeFleet::start(file, Scenario::default(), sockets.path(), None).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config.toml");
+    let device = [5; 32];
+    crate::device::key::store(&crate::device::key::path(&config), &device).unwrap();
+    let pins = Pins::beside(&config);
+    let mut chosen = client(&fleet, ConnectionSource::LocalSocket).await;
+
+    pin_through(&mut chosen, &cloud(held), &pins, &config)
+        .await
+        .unwrap();
+
+    let kept: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(crate::config_dir::ConfigDir::new(&config).sealing_key_copies()).unwrap(),
+    )
+    .unwrap();
+    let copy: ployz_core::RecoveryCopy = serde_json::from_value(
+        kept.get(held.to_string())
+            .and_then(|held| held.get("copy"))
+            .cloned()
+            .unwrap(),
+    )
+    .unwrap();
+    let opened = ployz_core::recovery_copy::DeviceRecipient::derive(&device, "", &held)
+        .open(&copy, &held)
+        .unwrap();
+    assert_eq!(*opened, secret);
 }

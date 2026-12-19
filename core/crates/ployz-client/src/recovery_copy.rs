@@ -272,7 +272,16 @@ pub async fn recover(
     client: &mut Client,
     config: &Path,
 ) -> Result<Option<SealingPublicKey>, CopyError> {
-    if crate::ci_key::from_env().is_some() {
+    recover_unless_ci(crate::ci_key::from_env().is_some(), client, config).await
+}
+
+/// [`recover`], which a CI key never runs: it holds no copy and gets none.
+async fn recover_unless_ci(
+    ci: bool,
+    client: &mut Client,
+    config: &Path,
+) -> Result<Option<SealingPublicKey>, CopyError> {
+    if ci {
         return Ok(None);
     }
     let Some(seed) = key::load(&key::path(config))? else {

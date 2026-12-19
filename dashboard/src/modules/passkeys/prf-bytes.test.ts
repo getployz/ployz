@@ -25,7 +25,7 @@ describe("prfBytes", () => {
     ["33 bytes", new Uint8Array(33).fill(1)],
     ["32 zero bytes", new Uint8Array(32)],
     ["a base64url string one character long, which atob can't decode", "A"],
-    ["a base64url string of 31 bytes", btoa(String.fromCharCode(...BYTES.slice(0, 31))).replace(/=+$/, "")],
+    ["a base64url string of 31 bytes", btoa(String.fromCharCode(...BYTES.slice(0, 31))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")],
   ] as const)("has no result for %s", (_, result) => {
     expect(prfBytes(result)).toBeNull();
   });

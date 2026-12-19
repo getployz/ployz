@@ -61,7 +61,8 @@ impl From<crate::recovery_copy::Holders> for KeyHolders {
 }
 
 const ONLY_SERVERS: &str = "Only your Servers hold the Sealing Key. If they're lost, every \
-     secret and backup is lost. Run ployz on a second computer or trust a passkey.";
+     secret and backup is lost. Keep a copy on a passkey in Ployz Cloud, or pin the key on this \
+     computer once with ployz device pin --connect ssh://USER@SERVER.";
 
 #[derive(Serialize)]
 struct Status {

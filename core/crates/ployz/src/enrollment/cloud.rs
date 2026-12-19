@@ -631,11 +631,10 @@ where
                 ),
                 InitializeMode::Resume => String::new(),
             };
-            return Err(Error::conflict(format!(
-                "Ployz Cloud asks this Server to wait for Sealing Key {}, but this computer pinned {} for your Organization, so this Server started nothing.{released} If you started a new Cluster on purpose, pin it with {}.",
+            return Err(Error::conflict(seed_not_pinned(
                 seed.expected_public_key,
                 pin.public_key,
-                crate::sealing_pin::PIN_COMMAND
+                &released,
             )));
         }
         let state = match (mode, details.phase) {
@@ -1018,6 +1017,20 @@ fn shows_code(plan: &EnrollPlan) -> bool {
         plan.shows_recovery_code(),
         ui::json(),
         ui::stdout_is_terminal(),
+    )
+}
+
+/// Why a founder refused to wait for `awaited`, a key other than the one this computer
+/// pinned, and the two ways on: recover that key on the Server itself, which this computer's
+/// pin doesn't gate, or start a new Cluster in its place.
+fn seed_not_pinned(
+    awaited: ployz_core::SealingPublicKey,
+    pinned: ployz_core::SealingPublicKey,
+    released: &str,
+) -> String {
+    format!(
+        "Ployz Cloud asks this Server to wait for Sealing Key {awaited}, but this computer pinned {pinned} for your Organization, so this Server started nothing.{released} If you started over in Ployz Cloud on purpose, add the Server with ployz server add --command, run the line it prints on the Server, then recover the key there with a copy or a recovery code. To start a new Cluster instead, run this again with --abandon-sealing-key {awaited}, then pin its key with {}.",
+        crate::sealing_pin::PIN_COMMAND
     )
 }
 
