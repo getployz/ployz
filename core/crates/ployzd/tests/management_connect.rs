@@ -115,8 +115,7 @@ async fn two_holders_of_one_capability_stay_independent_through_the_relay() {
     server.await.unwrap();
 }
 
-/// A fan-out dials several Servers at once, and those dials share their endpoints. Each
-/// must still reach the Server its capability names.
+/// A fan-out dials several Servers at once, and those dials share their endpoints.
 #[tokio::test(flavor = "multi_thread")]
 async fn overlapping_dials_to_two_servers_each_reach_their_own() {
     let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
