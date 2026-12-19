@@ -170,7 +170,9 @@ fn shown(value: &Value) -> String {
     match value {
         Value::String(text) => format!("`{text}`"),
         Value::Array(items) if items.is_empty() => "none".to_owned(),
-        other => format!("`{other}`"),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+            format!("`{value}`")
+        }
     }
 }
 
