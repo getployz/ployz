@@ -4,10 +4,13 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
-use ployz_core::MachineId;
+use ployz_core::{MachineId, MachineName, MachineObservation, ManagementIdentity};
+use serde::{Deserialize, Serialize};
 
 use super::Client;
 use crate::context::{Connection, Transport};
@@ -17,13 +20,33 @@ use crate::context::{Connection, Transport};
 /// drops it.
 pub(super) type Held = Arc<tokio::sync::Mutex<Option<Client>>>;
 
+pub(super) use crate::transport::LISTED_DIAL_CAP;
+
+/// How long a listed Server that missed [`LISTED_DIAL_CAP`] fails calls at once before the
+/// next call dials it again, so a fan-out pays the cap once and a long wait still sees the
+/// Server come back.
+pub(super) const LISTED_MISS_WINDOW: Duration = Duration::from_secs(10);
+
+/// When a listed Server's last missed dial stops failing calls at once.
+pub(super) type Missed = Mutex<Option<tokio::time::Instant>>;
+
+pub(super) struct Route<'a> {
+    pub(super) connection: &'a Connection,
+    pub(super) held: &'a Held,
+    /// The miss window of a Server only an entry's listing named; `None` for a route the
+    /// person or Cloud chose.
+    pub(super) missed_cap: Option<&'a Missed>,
+}
+
 /// The connection to each Server a command may call directly, and whether it reaches
 /// only the entry with Full scope.
 #[derive(Clone, Default)]
 pub struct Routes {
     connections: Arc<Vec<Connection>>,
     /// One slot per exact Machine ID a connection names, the first such connection's.
-    held: Arc<BTreeMap<MachineId, (usize, Held)>>,
+    held: Arc<BTreeMap<MachineId, (usize, Held, Missed)>>,
+    /// The connections from this index on came from an entry's listing.
+    listed_from: usize,
     /// Whether only the entry Machine is reachable with Full scope, however many
     /// connections name others.
     single: bool,
@@ -42,33 +65,123 @@ enum Origin {
     Cloud,
 }
 
+/// A Server as an entry's listing names it: enough to dial it directly as a Device, and no
+/// secret, so it can be remembered on disk.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Peer {
+    pub machine_id: MachineId,
+    pub name: MachineName,
+    #[serde(with = "identity_hex")]
+    pub identity: ManagementIdentity,
+    #[serde(default)]
+    pub addresses: Vec<IpAddr>,
+}
+
+impl Peer {
+    /// The peers `listed` names that report a Management Identity. A Server whose daemon
+    /// reports none gets no route, so a call to it fails as unrouted rather than guessed.
+    #[must_use]
+    pub fn listed(listed: &[MachineObservation]) -> Vec<Self> {
+        listed
+            .iter()
+            .filter_map(|observed| {
+                let machine = &observed.machine;
+                let addresses = machine
+                    .public_ip
+                    .into_iter()
+                    .chain(
+                        machine
+                            .advertised_endpoints
+                            .iter()
+                            .map(|endpoint| endpoint.0.ip()),
+                    )
+                    .collect::<BTreeSet<_>>();
+                Some(Self {
+                    machine_id: machine.id,
+                    name: machine.name.clone(),
+                    identity: machine.runtime.management_identity?,
+                    addresses: addresses.into_iter().collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// A Management connection to this Server, proving the Device whose key is `device`.
+    #[must_use]
+    pub fn connection(&self, device: [u8; 32]) -> Connection {
+        Connection::device_to(self.identity, device)
+            .with_machine_id(self.machine_id)
+            .with_name(self.name.to_string())
+            .with_address_hints(self.addresses.clone())
+    }
+}
+
+mod identity_hex {
+    use ployz_core::ManagementIdentity;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(super) fn serialize<S: Serializer>(
+        identity: &ManagementIdentity,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&identity.to_hex())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ManagementIdentity, D::Error> {
+        ManagementIdentity::parse_hex(&String::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
 impl Routes {
     /// Routes the person chose: `--connect`, a saved context, or the local socket.
     #[must_use]
     pub fn chosen(connections: Vec<Connection>, single: bool) -> Self {
-        Self::new(connections, single, Origin::Chosen)
+        Self::new(connections, single, Origin::Chosen, None)
     }
 
     /// Routes Cloud's Server Access handed over.
     #[must_use]
     pub fn from_cloud(connections: Vec<Connection>, single: bool) -> Self {
-        Self::new(connections, single, Origin::Cloud)
+        Self::new(connections, single, Origin::Cloud, None)
     }
 
-    fn new(connections: Vec<Connection>, single: bool, origin: Origin) -> Self {
+    fn new(
+        connections: Vec<Connection>,
+        single: bool,
+        origin: Origin,
+        listed_from: Option<usize>,
+    ) -> Self {
         let mut held = BTreeMap::new();
         for (index, connection) in connections.iter().enumerate() {
             if let Some(machine) = connection.machine_id() {
                 held.entry(*machine)
-                    .or_insert_with(|| (index, Held::default()));
+                    .or_insert_with(|| (index, Held::default(), Missed::default()));
             }
         }
         Self {
+            listed_from: listed_from.unwrap_or(connections.len()),
             connections: Arc::new(connections),
             held: Arc::new(held),
             single,
             origin,
         }
+    }
+
+    /// These routes and one more for each of `peers` no route names yet, dialled as the
+    /// Device whose key is `device` only when a call first goes to it.
+    #[must_use]
+    pub fn from_directory(&self, peers: &[Peer], device: [u8; 32]) -> Self {
+        let mut connections = (*self.connections).clone();
+        let listed_from = connections.len();
+        connections.extend(
+            peers
+                .iter()
+                .filter(|peer| !self.held.contains_key(&peer.machine_id))
+                .map(|peer| peer.connection(device)),
+        );
+        Self::new(connections, self.single, self.origin, Some(listed_from))
     }
 
     /// These routes, every one of them dialable on its own.
@@ -96,16 +209,46 @@ impl Routes {
         self.single
     }
 
-    pub(super) fn to(&self, machine: &str) -> Option<(&Connection, &Held)> {
+    pub(super) fn to(&self, machine: &str) -> Option<Route<'_>> {
         let machine = MachineId::parse(machine).ok()?;
-        let (index, held) = self.held.get(&machine)?;
-        Some((self.connections.get(*index)?, held))
+        let (index, held, missed) = self.held.get(&machine)?;
+        Some(Route {
+            connection: self.connections.get(*index)?,
+            held,
+            missed_cap: (*index >= self.listed_from).then_some(missed),
+        })
     }
 
     pub(super) async fn redial(&self, machine: &str) {
-        if let Some((_, held)) = self.to(machine) {
-            held.lock().await.take();
+        if let Some(route) = self.to(machine) {
+            route.held.lock().await.take();
         }
+    }
+
+    /// These routes with `added`, a connection the person named, in place of any route an
+    /// entry's listing gave its Server; unchanged when a chosen route already names that
+    /// Server. Listed routes to other Servers keep their cap. The routes are built afresh:
+    /// no client is held and no miss is remembered.
+    #[must_use]
+    pub fn with_chosen(&self, added: Connection) -> Self {
+        let (chosen, listed) = self.connections.split_at(self.listed_from);
+        if chosen
+            .iter()
+            .any(|route| route.machine_id().is_some() && route.machine_id() == added.machine_id())
+        {
+            return self.clone();
+        }
+        let machine = added.machine_id().copied();
+        let mut connections = chosen.to_vec();
+        connections.push(added);
+        let listed_from = connections.len();
+        connections.extend(
+            listed
+                .iter()
+                .filter(|route| route.machine_id().copied() != machine)
+                .cloned(),
+        );
+        Self::new(connections, self.single, self.origin, Some(listed_from))
     }
 
     /// The Machines reached with Full scope: the entry and each Machine a connection names.

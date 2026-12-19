@@ -969,3 +969,86 @@ async fn a_removal_drops_the_reset_warning_only_once_another_entry_forgot_the_ro
     assert!(removed.is_err(), "{removed:?}");
     assert!(made.is_empty(), "{made:?}");
 }
+
+#[test]
+fn directory_discovery_dials_each_listed_server_as_the_device_and_keeps_chosen_routes() {
+    let identity = |byte| ployz_core::ManagementIdentity::from_bytes([byte; 32]);
+    let mut entry = machine('a');
+    entry.machine.runtime.management_identity = Some(identity(0xa));
+    let mut peer = machine('b');
+    peer.machine.runtime.management_identity = Some(identity(0xb));
+    peer.machine.public_ip = Some("203.0.113.2".parse().unwrap());
+    peer.machine.advertised_endpoints =
+        vec![AdvertisedEndpoint("[2001:db8::2]:51820".parse().unwrap())];
+    let older = machine('c');
+    let chosen = Connection::ssh(crate::context::SshDestination::parse("root@a").unwrap())
+        .with_machine_id(machine_id('a'));
+    let device = [9; 32];
+
+    let peers = routes::Peer::listed(&[entry, peer, older]);
+    let routes = Routes::chosen(vec![chosen.clone()], false).from_directory(&peers, device);
+
+    let to_entry = routes.to(&machine_id('a').to_string()).unwrap().connection;
+    assert_eq!(
+        to_entry, &chosen,
+        "the entry's word must not replace a chosen route"
+    );
+    let to_peer = routes.to(&machine_id('b').to_string()).unwrap().connection;
+    let crate::context::Transport::Management(capability) = to_peer.transport() else {
+        panic!("{to_peer:?}");
+    };
+    assert_eq!(capability.machine(), &identity(0xb));
+    assert_eq!(capability.client_secret(), &device);
+    assert_eq!(
+        to_peer.address_hints(),
+        [
+            "203.0.113.2".parse::<std::net::IpAddr>().unwrap(),
+            "2001:db8::2".parse().unwrap()
+        ]
+    );
+    assert!(
+        routes.to(&machine_id('c').to_string()).is_none(),
+        "a Server reporting no Management Identity gets no guessed route"
+    );
+}
+
+#[test]
+fn directory_discovery_lets_a_route_the_person_names_win_over_a_listed_one() {
+    let peer = |hex: char| routes::Peer {
+        machine_id: machine_id(hex),
+        name: MachineName::parse(format!("machine-{hex}")).unwrap(),
+        identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+        addresses: Vec::new(),
+    };
+    let ssh = |hex: char| {
+        Connection::ssh(crate::context::SshDestination::parse(format!("root@{hex}")).unwrap())
+            .with_machine_id(machine_id(hex))
+    };
+    let listed =
+        Routes::chosen(vec![ssh('a')], false).from_directory(&[peer('b'), peer('c')], [9; 32]);
+
+    let added = listed.with_chosen(ssh('b'));
+
+    let to_added = added.to(&machine_id('b').to_string()).unwrap();
+    assert_eq!(
+        to_added.connection,
+        &ssh('b'),
+        "a listed route took the named Server's place"
+    );
+    assert!(
+        to_added.missed_cap.is_none(),
+        "the named route has no listed cap"
+    );
+    assert!(
+        added
+            .to(&machine_id('c').to_string())
+            .unwrap()
+            .missed_cap
+            .is_some(),
+        "c lost its cap"
+    );
+    assert_eq!(
+        added.with_chosen(ssh('a')).connections(),
+        added.connections()
+    );
+}

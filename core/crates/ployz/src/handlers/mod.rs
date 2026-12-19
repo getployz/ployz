@@ -699,12 +699,13 @@ async fn dial_chosen(
         context,
         &ployz_core::MachineLayout::production().socket(),
     )?;
-    let routes = crate::cluster::Routes::chosen(selected.connections.clone(), direct.is_some());
-    Ok(
-        crate::connect::connect_selected_with(selected, crate::cli::connector(matches))
-            .await?
-            .with_routes(routes),
+    route::enter_chosen(
+        selected,
+        config,
+        direct.is_some(),
+        crate::cli::connector(matches),
     )
+    .await
 }
 
 const UNANSWERED_WAIT: std::time::Duration = std::time::Duration::from_secs(600);

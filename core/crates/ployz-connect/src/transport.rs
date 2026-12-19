@@ -47,6 +47,9 @@ pub const UNARY_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(4),
 ];
 
+/// How long a dial to a Server only an entry's listing named may take.
+pub(crate) const LISTED_DIAL_CAP: Duration = Duration::from_secs(3);
+
 pub const TARGET_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 pub const PROGRESS_IDLE_WINDOW: Duration = Duration::from_secs(10);
 
@@ -842,6 +845,12 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
             error_chain::rpc_error(RpcErrorCode::Internal, &error)
                 .with_details(json!({ "answer": UNREADABLE_ANSWER }))
         }
+        error @ ConnectError::ListedUnanswered => {
+            let failure = error_chain::rpc_error(RpcErrorCode::Unavailable, &error);
+            RpcError::unanswered_target(failure.code, failure.message)
+                .with_causes(failure.cause)
+                .unreached()
+        }
         error @ (ConnectError::EntryNotReady
         | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
@@ -1155,6 +1164,13 @@ pub enum ConnectError {
         CONNECT_CONFIRM_TIMEOUT
     )]
     EntryNotReady,
+    /// Not retried at once: a Server only an entry's listing named costs one cap per miss
+    /// window, not one per retry.
+    #[error(
+        "the Server didn't connect within {:?} on the route its entry listed",
+        LISTED_DIAL_CAP
+    )]
+    ListedUnanswered,
     #[error("Couldn't open a connection to the Server.")]
     Io(#[from] io::Error),
     #[error(
@@ -1265,6 +1281,7 @@ impl Coded for ConnectError {
             ConnectError::Attempt(_)
             | ConnectError::Exhausted(_)
             | ConnectError::EntryNotReady
+            | ConnectError::ListedUnanswered
             | ConnectError::SshSessionsInUse
             | ConnectError::Io(_)
             | ConnectError::Dial(_)
@@ -1438,7 +1455,7 @@ impl ConnectError {
                 target_unreached: true,
                 ..none
             },
-            Self::EntryNotReady => Facts {
+            Self::EntryNotReady | Self::ListedUnanswered => Facts {
                 retry: Retry::AfterRestart,
                 unreachable: true,
                 unreached: true,

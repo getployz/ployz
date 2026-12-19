@@ -106,6 +106,31 @@ impl Observer {
     }
 }
 
+/// `error` from a call to `machine_id`, named by the entry's listing when the target
+/// didn't answer, as it was when every Machine was listed.
+async fn named_by_entry(
+    client: &Client,
+    error: RpcError,
+    machine_id: &MachineId,
+) -> Result<RpcError, RpcError> {
+    if !error.target_unanswered() {
+        return Ok(error);
+    }
+    let machines = client.clone().machines().await.map_err(RpcError::from)?;
+    Ok(
+        match machines
+            .iter()
+            .find(|machine| machine.machine.id == *machine_id)
+        {
+            Some(machine) => naming_machine(
+                crate::cluster::unanswered_by(&machine.machine.name, error),
+                machine_id,
+            ),
+            None => error,
+        },
+    )
+}
+
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do
 /// without any Deploy in flight.
 #[expect(async_fn_in_trait, reason = "internal workspace trait")]
@@ -407,28 +432,23 @@ impl CopyLifecycle for Client {
                 },
                 Call::target_read(&MachineTarget::from(machine_id)),
             )
-            .await
-            .map_err(crate::cluster::unanswered_kept);
+            .await;
         let listed = match listed {
             Ok(listed) => listed.containers,
-            // The Server's name and id ride on the error, as they did when every Machine was listed.
-            Err(error) if error.target_unanswered() => {
-                let mut client = self.clone();
-                let machines = client.machines().await.map_err(RpcError::from)?;
-                return Err(
-                    match machines
-                        .iter()
-                        .find(|machine| machine.machine.id == *machine_id)
-                    {
-                        Some(machine) => naming_machine(
-                            crate::cluster::unanswered_by(&machine.machine.name, error),
-                            machine_id,
-                        ),
-                        None => error,
-                    },
-                );
+            Err(error @ crate::connect::ConnectError::ListedUnanswered) => {
+                return Err(naming_machine(
+                    crate::cluster::unanswered_kept(error),
+                    machine_id,
+                ));
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                return Err(named_by_entry(
+                    self,
+                    crate::cluster::unanswered_kept(error),
+                    machine_id,
+                )
+                .await?);
+            }
         };
         Ok(listed
             .into_iter()

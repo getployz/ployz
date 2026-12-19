@@ -86,6 +86,30 @@ async fn a_spent_deadline_or_missing_route_ends_the_restart_wait_immediately() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_listed_server_that_missed_its_dial_cap_is_waited_out_like_a_restart() {
+    let machine = machine('1');
+    let missed =
+        crate::cluster::answered_by(&machine, crate::connect::ConnectError::ListedUnanswered);
+    let attempts = std::cell::Cell::new(0);
+    let answered = wait_out_restart(
+        &CancellationToken::new(),
+        || {
+            attempts.set(attempts.get() + 1);
+            let result = if attempts.get() < 4 {
+                Err(missed.clone())
+            } else {
+                Ok(())
+            };
+            async move { result }
+        },
+        no_redial,
+    )
+    .await;
+    assert!(answered.is_ok(), "{answered:?}");
+    assert_eq!(attempts.get(), 4);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_call_that_lost_a_reply_then_ran_out_its_deadline_is_not_resent() {
     let machine = machine('1');
     let lost = RpcError::unavailable("connection lost").reply_lost_from(&machine);

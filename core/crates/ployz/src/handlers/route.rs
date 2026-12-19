@@ -1,7 +1,11 @@
 //! Where a command that reaches a Cluster goes: the credential read once, the order its
 //! routes are tried in, and why no Server could carry it.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use clap::ArgMatches;
 use ployz_core::{Hint, Machine, RpcErrorCode, op};
@@ -12,7 +16,7 @@ use crate::cloud;
 use crate::{
     cloud::account::{Credential, StoreCallError},
     cloud::login::{CredentialStore, LoginError},
-    cluster::{Call, Routes},
+    cluster::{Call, Peer, Routes},
     connect::{Client, ConnectError, Connector},
     context::{Connection, ConnectionSource, ContextError, SelectedConnections},
     failure::ConnectFailure,
@@ -83,11 +87,13 @@ pub(super) async fn connect_full(
     ) {
         Ok(mut selected) => {
             (selected.connections, _) = as_device(selected.connections, &key)?;
-            let connector = crate::cli::connector(matches);
-            let connections = selected.connections.clone();
-            crate::connect::connect_selected_with(selected, connector)
-                .await
-                .map(|client| client.with_routes(Routes::chosen(connections, direct.is_some())))
+            enter_chosen(
+                selected,
+                &config,
+                direct.is_some(),
+                crate::cli::connector(matches),
+            )
+            .await
         }
         Err(error) => Err(error),
     };
@@ -114,6 +120,180 @@ pub(super) async fn connect_full(
         .ok_or_else(no_servers)?;
     crate::recovery_copy::offer(&credential, &mut client, &config).await;
     Ok(client)
+}
+
+/// A client entering by `selected`, the connections the person chose, held as the routes to
+/// their Servers. With this computer's Device key it also routes to every Server the entry
+/// lists, dialled as the Device when a call first goes to it, and a context also enters by the
+/// Servers it remembers: after its own SSH connections, or among its own Management ones.
+///
+/// # Errors
+/// Fails when no connection answers.
+pub(super) async fn enter_chosen(
+    mut selected: SelectedConnections,
+    config: &Path,
+    single: bool,
+    connector: Arc<dyn Connector>,
+) -> Result<Client, ConnectError> {
+    let device = match crate::device::key::load(&crate::device::key::path(config)) {
+        Ok(device) => device,
+        Err(error) => {
+            crate::ui::warn(format!(
+                "Only the chosen Servers are reachable: this computer's device key can't be read ({error})."
+            ));
+            None
+        }
+    };
+    let context = match &selected.source {
+        ConnectionSource::Context(name) => Some(name.clone()),
+        ConnectionSource::Direct | ConnectionSource::LocalSocket | ConnectionSource::Cloud => None,
+    };
+    let chosen = Routes::chosen(selected.connections.clone(), single);
+    let own = selected.connections.clone();
+    let remembered = context
+        .as_deref()
+        .map(|context| of_this_cluster(&selected.connections, remembered(config, context)))
+        .unwrap_or_default();
+    if let Some(device) = device {
+        let others: Vec<Connection> = remembered
+            .iter()
+            .filter(|peer| !selected.connections.iter().any(|own| names(own, peer)))
+            .map(|peer| peer.connection(device))
+            .collect();
+        selected.connections.extend(others);
+    }
+    let mut client = crate::connect::connect_selected_with(selected, connector)
+        .await?
+        .with_routes(chosen.clone());
+    let Some(device) = device else {
+        return Ok(client);
+    };
+    let peers = match client.machines().await {
+        Ok(listed) => {
+            let still_listed = listed.iter().map(|observed| observed.machine.id).collect();
+            let peers = kept(Peer::listed(&listed), &still_listed, &remembered, &own);
+            if let Some(context) = &context
+                && peers != remembered
+            {
+                remember(config, context, &peers);
+            }
+            peers
+        }
+        Err(_) => remembered,
+    };
+    let chosen = Routes::chosen(
+        naming_entry(own, client.connection(), client.entry_machine()),
+        single,
+    );
+    Ok(client.with_routes(chosen.from_directory(&peers, device)))
+}
+
+/// `connections`, with the one the client entered by given the Machine ID the entry
+/// confirmed when it names none, as a `--connect ssh://…` entry doesn't. Directory
+/// discovery then keeps the entry on the route the person chose instead of adding a listed one.
+fn naming_entry(
+    connections: Vec<Connection>,
+    entered: &Connection,
+    entry: Option<ployz_core::MachineId>,
+) -> Vec<Connection> {
+    let Some(entry) = entry else {
+        return connections;
+    };
+    connections
+        .into_iter()
+        .map(|connection| {
+            if connection.machine_id().is_none() && connection.transport() == entered.transport() {
+                connection.with_machine_id(entry)
+            } else {
+                connection
+            }
+        })
+        .collect()
+}
+
+/// The Servers to remember after a listing: those it names with an identity, then each
+/// remembered one it still names without one, as it names an entry it can't reach, and each
+/// remembered one the context's own connections name. One listing never forgets the Server
+/// the context enters by, so the next command can still fail over.
+fn kept(
+    mut fresh: Vec<Peer>,
+    still_listed: &std::collections::BTreeSet<ployz_core::MachineId>,
+    remembered: &[Peer],
+    own: &[Connection],
+) -> Vec<Peer> {
+    for peer in remembered {
+        let held = still_listed.contains(&peer.machine_id)
+            || own.iter().any(|connection| names(connection, peer));
+        if held
+            && !fresh
+                .iter()
+                .any(|known| known.machine_id == peer.machine_id)
+        {
+            fresh.push(peer.clone());
+        }
+    }
+    fresh.sort_by_key(|peer| peer.machine_id);
+    fresh
+}
+
+/// `remembered`, or none when no connection names one of them: a context that now reaches
+/// another Cluster must not fall back into the old one.
+fn of_this_cluster(connections: &[Connection], remembered: Vec<Peer>) -> Vec<Peer> {
+    let named = remembered
+        .iter()
+        .any(|peer| connections.iter().any(|own| names(own, peer)));
+    if named { remembered } else { Vec::new() }
+}
+
+fn names(connection: &Connection, peer: &Peer) -> bool {
+    connection.machine_id() == Some(&peer.machine_id)
+        || matches!(
+            connection.transport(),
+            crate::context::Transport::Management(capability) if *capability.machine() == peer.identity
+        )
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Remembered {
+    #[serde(default)]
+    contexts: BTreeMap<String, Vec<Peer>>,
+}
+
+fn remembered_path(config: &Path) -> PathBuf {
+    crate::config_dir::ConfigDir::new(config).peers()
+}
+
+fn read_remembered(config: &Path) -> Remembered {
+    std::fs::read(remembered_path(config))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remembered(config: &Path, context: &str) -> Vec<Peer> {
+    read_remembered(config)
+        .contexts
+        .remove(context)
+        .unwrap_or_default()
+}
+
+/// A failed write only loses the fallback, so it is dropped: the command has already entered.
+fn remember(config: &Path, context: &str, peers: &[Peer]) {
+    use ployz_core::private_fs::{Durability, Replace, TempName, replace_file};
+    let mut file = read_remembered(config);
+    file.contexts.insert(context.to_owned(), peers.to_vec());
+    let Ok(bytes) = serde_json::to_vec(&file) else {
+        return;
+    };
+    let _ = replace_file(
+        &remembered_path(config),
+        &bytes,
+        Replace {
+            mode: 0o600,
+            durability: Durability::File,
+            temp: TempName::Unique,
+        },
+    );
 }
 
 /// A client entering by the first of `connections` that holds each one as the route the
@@ -997,5 +1177,149 @@ mod tests {
             (vec![ssh], false)
         );
         assert!(as_device(context, &key).is_err());
+    }
+
+    #[test]
+    fn directory_discovery_remembers_each_contexts_servers_without_a_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        let written = r#"{"contexts":{"prod":[{"machine_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"machine-b","identity":"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b","addresses":["203.0.113.2"],"later":true}]},"later":1}"#;
+        std::fs::write(remembered_path(&config), written).unwrap();
+
+        let prod = remembered(&config, "prod");
+
+        assert_eq!(
+            prod,
+            [Peer {
+                machine_id: ployz_core::MachineId::parse("b".repeat(32)).unwrap(),
+                name: ployz_core::MachineName::parse("machine-b").unwrap(),
+                identity: ployz_core::ManagementIdentity::from_bytes([0x0b; 32]),
+                addresses: vec!["203.0.113.2".parse().unwrap()],
+            }],
+            "a file a later release wrote, with fields this one doesn't know, still reads"
+        );
+        remember(&config, "staging", &prod);
+        assert_eq!(remembered(&config, "prod"), prod);
+        assert_eq!(remembered(&config, "staging"), prod);
+        assert!(remembered(&config, "dev").is_empty());
+        let device = [9; 32];
+        let on_disk = std::fs::read(remembered_path(&config)).unwrap();
+        assert!(
+            !on_disk.windows(32).any(|window| window == device),
+            "the file holds no key"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(remembered_path(&config))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+
+    #[test]
+    fn directory_discovery_keeps_an_entry_a_failover_listing_names_without_an_identity() {
+        let peer = |hex: char| Peer {
+            machine_id: ployz_core::MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+            name: ployz_core::MachineName::parse(format!("machine-{hex}")).unwrap(),
+            identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+            addresses: vec!["203.0.113.1".parse().unwrap()],
+        };
+        let own = [
+            Connection::ssh(crate::context::SshDestination::parse("root@a").unwrap())
+                .with_machine_id(peer('a').machine_id),
+        ];
+        let remembered = [peer('a'), peer('b'), peer('c'), peer('d')];
+        // b answered the failover; the entry a is down, listed with no identity; d left.
+        let still_listed = [peer('a'), peer('b'), peer('c')]
+            .map(|peer| peer.machine_id)
+            .into_iter()
+            .collect();
+
+        let after = kept(vec![peer('b'), peer('c')], &still_listed, &remembered, &own);
+
+        assert_eq!(after, [peer('a'), peer('b'), peer('c')]);
+        assert_eq!(
+            of_this_cluster(&own, after.clone()),
+            after,
+            "the next command must still fail over"
+        );
+        let gone = std::collections::BTreeSet::new();
+        assert_eq!(
+            kept(Vec::new(), &gone, &remembered, &own),
+            [peer('a')],
+            "the Server the context enters by is never forgotten"
+        );
+    }
+
+    #[test]
+    fn directory_discovery_reaches_a_connect_entry_on_its_chosen_route_not_a_listed_one() {
+        let peer = |hex: char| Peer {
+            machine_id: ployz_core::MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+            name: ployz_core::MachineName::parse(format!("machine-{hex}")).unwrap(),
+            identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+            addresses: Vec::new(),
+        };
+        let typed = Connection::ssh(crate::context::SshDestination::parse("root@a").unwrap());
+
+        let routes = Routes::chosen(
+            naming_entry(vec![typed.clone()], &typed, Some(peer('a').machine_id)),
+            true,
+        )
+        .from_directory(&[peer('a'), peer('b')], [9; 32]);
+
+        let entry = routes
+            .connections()
+            .iter()
+            .find(|route| route.machine_id() == Some(&peer('a').machine_id));
+        assert_eq!(
+            entry.map(Connection::transport),
+            Some(typed.transport()),
+            "the entry's listed Management route replaced the SSH one the person typed"
+        );
+        assert_eq!(
+            routes
+                .connections()
+                .iter()
+                .filter(|route| route.machine_id() == Some(&peer('a').machine_id))
+                .count(),
+            1
+        );
+        assert!(
+            routes
+                .connections()
+                .iter()
+                .any(|route| route.machine_id() == Some(&peer('b').machine_id))
+        );
+    }
+
+    #[test]
+    fn directory_discovery_falls_back_only_within_the_cluster_a_context_still_names() {
+        let peer = |hex: char| Peer {
+            machine_id: ployz_core::MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+            name: ployz_core::MachineName::parse(format!("machine-{hex}")).unwrap(),
+            identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+            addresses: Vec::new(),
+        };
+        let remembered = vec![peer('a'), peer('b'), peer('c')];
+        let ssh = || Connection::ssh(crate::context::SshDestination::parse("root@host").unwrap());
+        let kept = |connections: &[Connection]| {
+            of_this_cluster(connections, remembered.clone())
+                .into_iter()
+                .map(|peer| peer.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        let all = ["machine-a", "machine-b", "machine-c"];
+
+        assert_eq!(kept(&[ssh().with_machine_id(peer('a').machine_id)]), all);
+        assert_eq!(
+            kept(&[Connection::device_to(peer('b').identity, [9; 32])]),
+            all,
+            "a Management connection names its Server by identity"
+        );
+        assert!(
+            kept(&[ssh().with_machine_id(peer('d').machine_id)]).is_empty(),
+            "a context now naming another Cluster's Server must not enter the old one"
+        );
+        assert!(kept(&[ssh()]).is_empty());
     }
 }

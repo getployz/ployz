@@ -15,7 +15,7 @@ use ployz_core::{
 };
 use tonic::transport::Channel;
 
-use super::{Call, Client, Reply, Routes, connect_one, fan_out};
+use super::{Call, Client, Peer, Reply, Routes, connect_one, fan_out, routes::LISTED_DIAL_CAP};
 use crate::{
     connect::test_support,
     context::{Connection, ConnectionSource},
@@ -53,6 +53,7 @@ struct Fleet {
     proxies: Mutex<Vec<(MachineId, String)>>,
     /// Machines that refuse a tunnel to this client, as one without Full scope there does.
     refuse_proxy: Vec<MachineId>,
+    hanging: Mutex<Vec<MachineId>>,
 }
 
 #[tonic::async_trait]
@@ -60,7 +61,11 @@ impl Connector for Fleet {
     async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
         let machine = *connection.machine_id().unwrap();
         self.dials.lock().unwrap().push(machine);
-        Ok(self.channels[&machine].clone())
+        let hanging = self.hanging.lock().unwrap().contains(&machine);
+        match self.channels.get(&machine) {
+            Some(channel) if !hanging => Ok(channel.clone()),
+            _ => std::future::pending().await,
+        }
     }
 
     async fn dial_proxy(
@@ -142,6 +147,7 @@ async fn fleet(
         dials: Mutex::default(),
         proxies: Mutex::default(),
         refuse_proxy: Vec::new(),
+        hanging: Mutex::default(),
     });
     (fleet, log)
 }
@@ -456,4 +462,88 @@ async fn a_tunnel_goes_only_on_its_owners_connection() {
     );
     assert_eq!(fleet.dials_of(a), 1, "only the entry's own dial");
     assert_eq!(*log.lock().unwrap(), [(b, false)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_for_its_miss_window() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, _log) = fleet(&[(a, Answer::Lists), (b, Answer::Lists)], &[]).await;
+    fleet.hanging.lock().unwrap().push(b);
+    let entered = client(&fleet, a, &[]).await;
+    let listed = Peer {
+        machine_id: b,
+        name: ployz_core::MachineName::parse("machine-b").unwrap(),
+        identity: ployz_core::ManagementIdentity::from_bytes([0xb; 32]),
+        addresses: Vec::new(),
+    };
+    let client = entered
+        .clone()
+        .with_routes(entered.routes().from_directory(&[listed], [9; 32]));
+
+    let started = tokio::time::Instant::now();
+    let first = tokio::time::timeout(
+        crate::transport::TARGET_RPC_TIMEOUT,
+        list(&client, b.as_str()),
+    )
+    .await
+    .expect("an unreachable listed Server held the call to the target's whole budget");
+    assert_eq!(started.elapsed(), LISTED_DIAL_CAP);
+    let first = first.unwrap_err();
+    assert!(matches!(first, ConnectError::ListedUnanswered), "{first:?}");
+    let first = crate::transport::rpc_error(first);
+    assert!(
+        !first.timed_out() && first.never_reached(),
+        "a restart wait gives up on a timeout but waits out an unreached Server: {first:?}"
+    );
+
+    let again = tokio::time::Instant::now();
+    list(&client, b.as_str()).await.unwrap_err();
+    assert_eq!(
+        again.elapsed(),
+        std::time::Duration::ZERO,
+        "the next call waited again"
+    );
+    assert_eq!(fleet.dials_of(b), 1);
+
+    tokio::time::sleep(super::routes::LISTED_MISS_WINDOW).await;
+    fleet.hanging.lock().unwrap().clear();
+    list(&client, b.as_str())
+        .await
+        .expect("a Server that answers again stays unreachable past its miss window");
+    assert_eq!(fleet.dials_of(b), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_call_reaches_a_listed_server_once_it_answers_again() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, _log) = fleet(&[(a, Answer::Lists), (b, Answer::Lists)], &[]).await;
+    fleet.hanging.lock().unwrap().push(b);
+    let entered = client(&fleet, a, &[]).await;
+    let listed = Peer {
+        machine_id: b,
+        name: ployz_core::MachineName::parse("machine-b").unwrap(),
+        identity: ployz_core::ManagementIdentity::from_bytes([0xb; 32]),
+        addresses: Vec::new(),
+    };
+    let client = entered
+        .clone()
+        .with_routes(entered.routes().from_directory(&[listed], [9; 32]));
+    list(&client, b.as_str()).await.unwrap_err();
+
+    let back = Arc::clone(&fleet);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        back.hanging.lock().unwrap().clear();
+    });
+    let target = MachineTarget::from(&b);
+    client
+        .clone()
+        .call::<op::ListMachines>(
+            ListMachinesRequest::default(),
+            Call::read()
+                .to(&target)
+                .waiting(super::Wait::of(std::time::Duration::from_secs(30))),
+        )
+        .await
+        .expect("the restarted Server never got another dial");
 }

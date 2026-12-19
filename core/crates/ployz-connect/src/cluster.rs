@@ -55,7 +55,7 @@ pub use call::setup_outcome;
 pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, replay};
 pub use container_health::HealthWaitError;
 pub use fan_out::{fan_out, fan_out_entry_last};
-pub use routes::Routes;
+pub use routes::{Peer, Routes};
 pub use session::Refusal;
 use session::Session;
 
@@ -212,24 +212,44 @@ impl Client {
                 .map(|_| None)
                 .ok_or(ConnectError::EntryNotReady);
         }
-        let Some((connection, held)) = self.routes.to(target.as_str()) else {
+        let Some(route) = self.routes.to(target.as_str()) else {
             return Err(ConnectError::NoRoute {
                 target: MachineId::parse(target.as_str()).ok(),
             });
         };
-        let mut held = held.lock().await;
+        let mut held = route.held.lock().await;
         if let Some(client) = held.as_ref() {
             client.session.ended()?;
             return Ok(Some(client.clone()));
         }
-        let mut client = Box::pin(connect_one(
-            connection,
+        let dial = Box::pin(connect_one(
+            route.connection,
             self.session.source(),
             self.session.connector(),
             false,
             self.session.cluster.as_ref().map(|cluster| &cluster.expect),
-        ))
-        .await?;
+        ));
+        let mut client = match route.missed_cap {
+            None => dial.await?,
+            Some(missed) => {
+                let now = tokio::time::Instant::now();
+                if lock(missed).is_some_and(|until| now < until) {
+                    return Err(ConnectError::ListedUnanswered);
+                }
+                match tokio::time::timeout(routes::LISTED_DIAL_CAP, dial).await {
+                    Ok(dialed) => {
+                        let client = dialed?;
+                        *lock(missed) = None;
+                        client
+                    }
+                    Err(_) => {
+                        *lock(missed) =
+                            Some(tokio::time::Instant::now() + routes::LISTED_MISS_WINDOW);
+                        return Err(ConnectError::ListedUnanswered);
+                    }
+                }
+            }
+        };
         client.session.ending_with(&self.session);
         self.session.ended()?;
         *held = Some(client.clone());
@@ -239,7 +259,7 @@ impl Client {
     async fn release_failed_route(&self, route: &Self, error: &mut TransportError) {
         if error.failed_route()
             && let Some(machine) = route.session.entry()
-            && let Some((_, held)) = self.routes.to(machine.as_str())
+            && let Some(held) = self.routes.to(machine.as_str()).map(|held| held.held)
         {
             held.lock()
                 .await
@@ -1258,6 +1278,12 @@ async fn remove_volumes_on(
 pub enum DeadConfirmed {
     Yes,
     No,
+}
+
+fn lock(missed: &routes::Missed) -> std::sync::MutexGuard<'_, Option<tokio::time::Instant>> {
+    missed
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn stopped_answering(machine: &Machine) -> RpcError {
