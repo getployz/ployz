@@ -2,8 +2,9 @@
 
 Ployz deploys containers across a Cluster of user-owned Docker Machines joined
 by a flat WireGuard mesh. There is no control plane. Every Machine is an equal
-Entry Machine, state replicates as CRDTs, and the CLI and the dashboard are
-equal surfaces over one Config Store that Cloud hosts per Organization.
+Entry Machine, and state replicates as CRDTs. The CLI and the dashboard are
+equal surfaces: each signs its own changes and reaches Machines directly.
+Cloud is optional.
 
 ## How to use this document
 
@@ -24,7 +25,10 @@ is a client courtesy with ordinary deprecation. The Observe Store is
 disposable and outside the promise.
 
 **The unpublished 0.5 trial.** Only fresh Clusters participate. The 0.3 promise
-stays on 0.4 and earlier. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
+stays on 0.4 and earlier. On `main`, the trial removes Cloud's Config Store
+and the 15-minute dashboard session first, before their replacements land.
+Until they do, `ployz deploy` and Cloud Deploys are offline on `main`; direct
+Server commands keep working. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
 major 2. Each line serves only its own service, including bidirectional streams.
 Requests and responses with an envelope must also carry that line's major.
 Cloud enrollment uses identity protocol 2. Cloud rejects other protocol
@@ -129,10 +133,12 @@ Nothing declares authoritative Cluster state.
 **Why.** "The" Cluster state needs consensus we refuse to pay for. Weak
 semantics stated honestly beat strong semantics enforced badly.
 
-**Red flags.** A fencing token, lease, leader election or quorum read, and any
-API claiming a complete Cluster view. The one allowed shape: a request names
-the copy it expects on one Machine, and carries the run number that Machine's
-own floor checks.
+**Red flags.** A Cluster-wide fencing token, lease, leader election or quorum
+read, and any API claiming a complete Cluster view. Two allowed shapes: a
+request names the copy it expects on one Machine and carries the run number
+that Machine's own floor checks; and a Deploy lease one Machine grants for one
+Environment on itself, which every mutating request of that Deploy and its
+copy-listing reads carry and only that Machine checks.
 
 **Test.** Does the answer say whose observation it is and when?
 
@@ -212,11 +218,21 @@ absence from one view taken as non-existence.
 addresses and Containers, decided from its own Pool, Docker and records. Work
 across Machines is a sequence one operator drives. Cloud or the CLI is that
 operator, and the operator also allocates. Each Machine admits or refuses each
-step against its own facts. Two operators at once may collide, and Ployz does
-not detect, prevent or repair that. A late step from a dead run can at worst
-leave a Volume with no Writer, never two. A copy restored elsewhere while its
-old Machine was away may take writes until Cloud demotes the older epoch; that
-window is accepted, not prevented. A Machine starts no second running Service
+step against its own facts. Two operators on one Environment take turns on
+each Machine. A Machine grants one Deploy lease per Environment on itself. A
+driver takes the leases of the Machines it touches in `MachineId` order and
+leaves out any it can't reach. The Machine refuses a step whose lease isn't its
+current grant. A driver whose lease lapsed reports that Machine partial.
+Drivers on the two sides of a split may each finish their own side; that is
+accepted. A Managed Volume's first copy starts only under leases on every
+Server that could host it, so a Deploy that can't reach one of them refuses the
+Volume; that one refusal on the smaller side of a split is the price of never having
+two first copies. A lease TTL frees a silent holder on the Machine's own clock;
+safety rests on the grant check. A holder that keeps renewing keeps the lease
+until an operator signs a break. A late step from a dead run can at worst leave a
+Volume with no Writer, never two. A copy restored elsewhere while its old
+Machine was away may take writes until an operator demotes the older epoch;
+that window is accepted, not prevented. A Machine starts no second running Service
 Container on a Volume unless the one it starts carries the Volume's Shared
 Writes in its signed spec: the user's consent to several writers, frozen at its
 Deploy, so the Machine decides from that spec alone. A stale Create of a
@@ -228,7 +244,7 @@ briefly run two on one Volume (#4467); that is accepted too.
 
 **Why.** In an eventually consistent Cluster, a Machine knows only itself for
 certain. A single writer inside the Cluster needs the consensus bet 2 refuses.
-One outside it is free: Cloud has Postgres, the CLI has a disk.
+Taking turns on each Machine needs none.
 
 **Red flags.**
 
@@ -236,23 +252,27 @@ One outside it is free: Cloud has Postgres, the CLI has a disk.
   narrow what it does, never authorize an effect.
 - A lease that must reach Machines the run does not touch.
 - A barrier across Machines.
-- A clock-based safety wait. A driver bounding its own patience is fine, and
-  so is a drain it asks a Machine to wait before stopping its own Container.
+- A clock-based safety wait. A driver bounding its own patience is fine, so is
+  a drain it asks a Machine to wait before stopping its own Container, and so
+  is a lease TTL that only frees a holder.
 - A resource identity meaningful without its Machine.
-- Machinery to detect, prevent or repair operator collisions, or a single
-  writer inside the Cluster.
+- Machinery to repair operator collisions after the fact, or a single writer
+  inside the Cluster. The per-Machine Deploy lease is the one prevention, and
+  it never spans Machines.
 
 **Test.** Could this Machine make the same decision if every other Machine
 were unreachable?
 
 ## 7. Cloud drives, never owns
 
-**Bet.** Cloud hosts the Config Store and drives Deploys, but
-holds no runtime truth. Its rows are an operator's bookkeeping. It reaches
-Machines over the same Machine RPC seam as SSH. Cloud may store the observe
-data Machines send it, but holds no runtime truth a Cluster needs: Clusters
-deploy, run and tail live logs without Cloud. A verb lives in `ployz` if a cloudless Cluster needs it;
-otherwise Cloud publishes it as data.
+**Bet.** Cloud is optional and hosts no Config Store. Clusters deploy, run and
+tail live logs without it. Servers hold what they run and its signed history.
+Cloud keeps optional observe history Machines send it, a patch inbox, Remote
+MCP over a ReadOnly key, and one thin stateless driver. That driver runs only
+plans a user signed, and Server-built pushes and registry tags that a rule a
+user signed covers. It uses the same Machine RPC seam as SSH and the same
+Deploy leases as any operator. Its rows are bookkeeping, never runtime truth. A verb lives in
+`ployz` if a cloudless Cluster needs it; otherwise Cloud publishes it as data.
 
 **Why.** The Cluster must stay operable without Cloud. Without an operator, a
 Volume stays put and everything else still works. Observe data is history, not
@@ -263,8 +283,13 @@ kept only on a Machine is gone when its Server is.
 membership, transport failure used to forget or reset a Cluster, a Cluster
 operation whose correctness needs Cloud, a Machine shipping a Sealed value it
 knows unmasked, Cloud trusting a sender's labels to say which Organization a record belongs to.
+Desired state a Cluster deploys from held in Cloud, a Cloud key that signs or
+widens a change no user signed, a patch from the inbox applied without a
+user's signature, a Cloud-held key above ReadOnly for Remote MCP.
 
-**Test.** If Cloud vanished mid-operation, is every Machine still correct?
+**Test.** If Cloud vanished mid-operation, is every Machine still correct, and
+can every client still deploy? Could someone who took over Cloud get a Sealed
+value or Volume data out, or add a Server, Device or trusted key?
 
 ## 8. Evidence over claims
 
