@@ -311,18 +311,9 @@ Without Ployz Cloud, none of these commands exist.
 
 ## Manage your team
 
-Owners and admins manage who belongs to the Organization this device acts in:
-
-```sh
-ployz org member ls
-ployz org member invite bob@example.com --role admin
-ployz org member role bob@example.com member
-ployz org member rm bob@example.com
-ployz org invite ls
-ployz org member rm --invite bob@example.com
-```
-
-`invite` prints the link, which works once and lasts 7 days. When Ployz Cloud sends email, it
+Owners and admins manage who belongs to the Organization this device acts in with
+`ployz org member` and `ployz org invite` (see the [reference](../reference/cli/org.md)).
+`ployz org member invite bob@example.com --role admin` prints the link, which works once and lasts 7 days. When Ployz Cloud sends email, it
 emails the link to the address you gave and says so. Otherwise, send the link yourself.
 Roles are `owner`, `admin` and `member`. Only an owner can make, change or remove an owner.
 Any member can run `ployz org member ls`. Pending invites name who was invited, so
@@ -379,36 +370,17 @@ one action with its exit code. See [Permissions](../account/permissions.md#see-w
 
 ## Change environments from the CLI
 
-These `ployz env` commands do what the dashboard's environment controls do. See
-[Environments](../environments/environments.md) for what each one means.
-
-| In the dashboard | From the CLI |
-| --- | --- |
-| **New environment**, copying staging | `ployz env new qa --from staging` |
-| **New environment**, **Empty** | `ployz env new qa` |
-| **Default environment** in **Settings → General** | `ployz env default staging` |
-| **Sync** on production's canvas, from staging | `ployz env sync --from staging` |
-| **Approvals** in an environment's row in **Settings** | `ployz env asks production --agent-deploys allow` |
-
-A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
-start empty. `ployz env --help` lists the rest.
+`ployz env` does what the dashboard's environment controls do: `ployz env new qa --from staging`
+copies staging, and the [reference](../reference/cli/env.md) lists the rest. See
+[Environments](../environments/environments.md) for what each one means. A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
+start empty.
 
 ## Require a Ployz login from the CLI
 
-These do what the domain's **Require Ployz login** switch does. See
-[Require a Ployz login](../services/domains.md#require-a-ployz-login).
-
-| In the dashboard | From the CLI |
-| --- | --- |
-| **Require Ployz login** on a new domain | `ployz domain add web grafana.example.com --login` |
-| **Require Ployz login** on a domain you have | `ployz domain set web grafana.example.com --login` |
-| **Open paths** | `--login-open /webhook/*`, once per path |
-| **Login paths**, with **Require login only on these paths** checked | `--login-only /admin/*`, once per path |
-| **User header** | `--login-user-header X-WEBAUTH-USER` |
-| Turning the switch off | `ployz domain set web grafana.example.com --login=off` |
-| A new public domain beside one behind the login | `ployz domain add web hooks.example.com --login=off` |
-
-Any login flag replaces the domain's whole login. `ployz get web.domains` shows each domain's
+`ployz domain set web grafana.example.com --login` does what the domain's **Require Ployz login**
+switch does, and `--login=off` turns it off. The [reference](../reference/cli/domain.md) lists the
+flags for open paths, login paths and the user header. See
+[Require a Ployz login](../services/domains.md#require-a-ployz-login). Any login flag replaces the domain's whole login. `ployz get web.domains` shows each domain's
 login, and `ployz open grafana.example.com` opens it signed in with this computer's key when the domain has no user header.
 
 ## Deploy without a key
