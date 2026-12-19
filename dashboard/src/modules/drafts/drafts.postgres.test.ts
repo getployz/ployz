@@ -5,7 +5,7 @@ import { describe, expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { configStoreArchive } from "#/modules/config-store-archive/tables";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
-import { listDrafts, listProposals, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
+import { listDrafts, listProposals, offered, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
 import { organization } from "#/modules/organization/tables";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
@@ -90,6 +90,19 @@ describe("draft staging", () => {
         expect((yield* readStaging(SHOP, NAMESPACE)).revision).toBe(1);
         expect(yield* listProposals(SHOP, NAMESPACE)).toEqual([]);
       }).pipe(Effect.provide(services));
+    }));
+});
+
+describe("an offered Patch", () => {
+  // Catches a link or agent that retargets whose Sealed values a Service opens, behind a name the reviewer trusts.
+  it.effect("may not change a Service's sealed identity", () =>
+    Effect.gen(function* () {
+      const retargeted: Patch = {
+        namespace: NAMESPACE,
+        services: { [WEB]: { edit: { name: "frontend", edits: [{ sealed_identity: { from: null, to: { organization: SHOP, environment: "e", service: "db" } } }] } } },
+      };
+      expect((yield* offered(retargeted).pipe(Effect.flip))._tag).toBe("Validation");
+      expect(yield* offered(imageTo("nginx:1.29"))).toEqual(imageTo("nginx:1.29"));
     }));
 });
 

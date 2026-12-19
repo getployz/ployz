@@ -40,9 +40,14 @@ function RouteComponent() {
 const AUTHOR = { person: "A person", agent: "An agent", link: "A link", import: "The Config Store import" } satisfies Record<DraftAuthor["kind"], string>;
 
 const Changes = ({ patch }: { patch: Parameters<typeof summarizePatch>[0] }) => {
-  const lines = summarizePatch(patch);
-  if (lines.length === 0) return <span>No changes</span>;
-  return <>{lines.map(({ service, what }) => <span key={service} className="block"><span className="font-mono">{service}</span>: {what}</span>)}</>;
+  const services = summarizePatch(patch);
+  if (services.length === 0) return <span>No changes</span>;
+  return <>{services.map(({ key, service, id, changes }) => (
+    <span key={key} className="block">
+      <span className="font-mono">{service}</span>{id === null ? null : <span className="font-mono text-muted-foreground"> {id.slice(0, 8)}</span>}
+      {changes.map(({ field, from, to }) => <span key={field} className="block">{field}: <span className="font-mono">{from}</span> to <span className="font-mono">{to}</span></span>)}
+    </span>
+  ))}</>;
 };
 
 function Inbox() {

@@ -70,6 +70,16 @@ export const parsePatch = (json: string, namespace: string) =>
 
 export const emptyPatch = (namespace: string): Patch => ({ namespace });
 
+/**
+ * A Patch someone other than the person staging it offers, from a link or an agent. It may not change whose Sealed
+ * values a Service opens: with another Service's ciphertext beside it, that would hand one Service's secret to another
+ * under a name the reviewer trusts.
+ */
+export const offered = (patch: Patch) =>
+  Object.values(patch.services ?? {}).some((change) => "edit" in change && change.edit.edits.some((edit) => "sealed_identity" in edit))
+    ? Effect.fail(new Validation({ message: "A proposal can't change whose secrets a Service opens. Set that with ployz. Nothing was proposed.", field: "patch", userFacing: true }))
+    : Effect.succeed(patch);
+
 export const patchIsEmpty = (patch: Patch) =>
   Object.keys(patch.services ?? {}).length === 0 && (patch.new ?? []).length === 0;
 

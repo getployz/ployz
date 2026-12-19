@@ -20,10 +20,32 @@ const FIELD_NAMES = {
 const fieldOf = (edit: PatchEdit) =>
   "var" in edit ? `variable ${edit.var.key}` : Object.entries(FIELD_NAMES).find(([field]) => field in edit)?.[1] ?? "setting";
 
-/** One line per Service a Patch touches, naming what changes, as a person reads it before staging it. */
+const SEALED = /"sealed":/u;
+
+/** Any value an edit moves a field from or to. */
+type EditValue = { [Field in keyof UnionToFields]: UnionToFields[Field] }[keyof UnionToFields];
+type UnionToFields = { [Edit in PatchEdit as keyof Edit & string]: Edit[keyof Edit] extends infer Change ? Change extends { from: infer Value } ? Value : never : never };
+
+/** A value as a reviewer reads it: text as it is, a secret as only that, anything else as short JSON. */
+const shown = (value: EditValue | undefined) => {
+  if (value === null || value === undefined) return "unset";
+  const json = JSON.stringify(value);
+  if (SEALED.test(json)) return "a secret";
+  return json.length > 120 ? `${json.slice(0, 117)}...` : json;
+};
+
+const valuesOf = (edit: PatchEdit) => {
+  const [change] = Object.values(edit);
+  return { field: fieldOf(edit), from: shown(change?.from), to: shown(change?.to) };
+};
+
+/**
+ * Each Service a Patch touches and what changes, values included, as a person reads it before staging it. The name is
+ * the one the Patch carries, which its sender chose; the Service ID beside it is what the change lands on.
+ */
 export const summarizePatch = (patch: Patch) => [
-  ...Object.values(patch.services ?? {}).map((change) => "remove" in change
-    ? { service: change.remove.name, what: "remove the Service" }
-    : { service: change.edit.name, what: change.edit.edits.map(fieldOf).join(", ") }),
-  ...(patch.new ?? []).map((spec) => ({ service: spec.name, what: "new Service" })),
+  ...Object.entries(patch.services ?? {}).map(([id, change]) => "remove" in change
+    ? { key: id, service: change.remove.name, id, changes: [{ field: "the Service", from: "runs", to: "removed" }] }
+    : { key: id, service: change.edit.name, id, changes: change.edit.edits.map(valuesOf) }),
+  ...(patch.new ?? []).map((spec) => ({ key: `new:${spec.name}`, service: spec.name, id: null, changes: [{ field: "image", from: "new Service", to: spec.container.image }] })),
 ];

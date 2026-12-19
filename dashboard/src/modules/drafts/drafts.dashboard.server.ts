@@ -4,7 +4,7 @@ import { forgetVisitorKey, makeVisitorKey, readVisitorKey } from "#/modules/agen
 import { importableDrafts, importArchivedDrafts } from "#/modules/drafts/archive-import.server";
 import { draftLinks } from "#/modules/drafts/draft-tools.server";
 import {
-  dropProposal, editStaging, listDrafts, parseNamespace, parsePatch, propose, type StageAction, takeProposal,
+  dropProposal, editStaging, offered, listDrafts, parseNamespace, parsePatch, propose, type StageAction, takeProposal,
 } from "#/modules/drafts/drafts.server";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -42,7 +42,7 @@ export const stageDraftEdit = Effect.fn("Drafts.stageEdit")(function* (
 export const saveLinkedPatch = Effect.fn("Drafts.saveLinked")(function* (actor: Actor, input: Org & { readonly patch: string; readonly namespace: string }) {
   const namespace = yield* parseNamespace(input.namespace);
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "changes:stage", landsIn(namespace));
-  const patch = yield* parsePatch(input.patch, namespace);
+  const patch = yield* offered(yield* parsePatch(input.patch, namespace));
   const { proposal } = yield* propose(organization.id, { patch, title: "Opened from a link", author: { kind: "link", userId: actor.userId } });
   return { id: proposal.id };
 });

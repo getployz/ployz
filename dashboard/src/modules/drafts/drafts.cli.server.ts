@@ -2,12 +2,12 @@ import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
 import { decodeBody, type CliCall, type CliRoutes } from "#/modules/commands/cli-call.server";
 import {
-  authorOf, dropProposal, emptyPatch, listDrafts, listProposals, parseNamespace, parsePatch, type Proposal, propose,
+  authorOf, dropProposal, emptyPatch, offered, listDrafts, listProposals, parseNamespace, parsePatch, type Proposal, propose,
   readStaging, saveStaging, type Staging, takeProposal,
 } from "#/modules/drafts/drafts.server";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
 import { Uuid } from "#/lib/schema";
-import { throughAgent } from "#/modules/identity/actor";
+import { callerEnvironment, throughAgent } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import type { Permission } from "#/modules/organization/permissions";
 import { landsIn } from "#/modules/policy/decide";
@@ -69,7 +69,10 @@ export const draftsCliRoutes = {
   "GET drafts": ({ caller }) => Effect.gen(function* () {
     yield* requireAccessById(caller, caller.organization.id, "project:read");
     const { staged, proposals } = yield* listDrafts(caller.organization.id);
-    return { staged: staged.map(stagingWire), proposals: proposals.map(proposalWire) };
+    // A token held to one Environment hears of that Environment's drafts only.
+    const held = callerEnvironment(caller);
+    const readable = ({ namespace }: { readonly namespace: string }) => held === undefined || namespace === held;
+    return { staged: staged.filter(readable).map(stagingWire), proposals: proposals.filter(readable).map(proposalWire) };
   }),
   "GET drafts/:id": (call) => Effect.gen(function* () {
     const namespace = yield* environmentOf(call, "project:read");
@@ -95,7 +98,7 @@ export const draftsCliRoutes = {
   "POST drafts/:id/proposals": (call) => Effect.gen(function* () {
     const namespace = yield* environmentOf(call, "changes:stage");
     const input = yield* decodeBody(Offer, call.request, "Send the proposal as patch, and a short title if you like. Nothing was proposed.");
-    const patch = yield* parsePatch(JSON.stringify(input.patch) ?? "", namespace);
+    const patch = yield* offered(yield* parsePatch(JSON.stringify(input.patch) ?? "", namespace));
     const { proposal } = yield* propose(call.caller.organization.id, { patch, title: input.title ?? null, author: authorOf(call.caller) });
     return proposalWire(proposal);
   }),
@@ -113,6 +116,7 @@ export const draftsCliRoutes = {
     return stagingWire(yield* takeProposal(call.caller.organization.id, call.id, authorOf(call.caller)));
   }),
   "DELETE proposals/:id": (call) => Effect.gen(function* () {
+    if (throughAgent(call.caller)) return yield* new Validation({ message: "An agent can't drop a proposal; a person decides. Nothing was dropped.", userFacing: true });
     yield* requireAccessById(call.caller, call.caller.organization.id, "changes:stage");
     if (!isProposalId(call.id)) return NO_PROPOSAL;
     return yield* dropProposal(call.caller.organization.id, call.id);

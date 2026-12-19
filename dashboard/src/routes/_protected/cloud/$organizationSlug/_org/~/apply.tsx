@@ -57,8 +57,14 @@ function RouteComponent() {
           action={<Button disabled={save.isPending} onClick={() => save.mutate(read.patch)}>Save to Drafts</Button>}
         >
           <SettingsList label="Changes">
-            {summarizePatch(read.patch).map(({ service, what }) => (
-              <SettingsListItem key={service} media={<FilePenIcon />} commit="none" label={<span className="font-mono">{service}</span>} hint={what} />
+            {summarizePatch(read.patch).map(({ key, service, id, changes }) => (
+              <SettingsListItem
+                key={key}
+                media={<FilePenIcon />}
+                commit="none"
+                label={<span className="font-mono">{service}{id === null ? "" : ` ${id.slice(0, 8)}`}</span>}
+                hint={changes.map(({ field, from, to }) => <span key={field} className="block">{field}: <span className="font-mono">{from}</span> to <span className="font-mono">{to}</span></span>)}
+              />
             ))}
           </SettingsList>
         </SettingsSection>
