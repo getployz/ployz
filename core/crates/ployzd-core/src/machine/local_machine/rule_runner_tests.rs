@@ -6,7 +6,8 @@ use std::{
 };
 
 use ployz_core::{
-    DeployLeaseAcquired, DeployLeaseReleased, EnvValue, GithubToken, Namespace, RuleInstall, SealedScope, ServiceName,
+    DeployLeaseAcquired, DeployLeaseReleased, EnvValue, GithubToken, Namespace, RuleInstall,
+    SealedScope, ServiceName,
     authority::{
         BuildClaim, BuildStage, BuiltImageDigest, CommitSha, GithubClaims, Signed, Signer,
         rule::template,
@@ -938,7 +939,10 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
     let check_in_token = proof(token(&aud, "lease-check-in", |_| {}), &built);
     assert_eq!(why(lease(acquire(check_in_token, "a")).await), "Audience");
     let grant = claim_for(fixture.cluster, &rule);
-    let grant_token = proof(token(&grant.audience().unwrap(), "lease-grant", |_| {}), &grant);
+    let grant_token = proof(
+        token(&grant.audience().unwrap(), "lease-grant", |_| {}),
+        &grant,
+    );
     assert_eq!(why(lease(acquire(grant_token, "a")).await), "Stage");
 
     let RuleRunnerReply::LeaseAcquired(DeployLeaseAcquired::Granted { lease_id, .. }) =
@@ -970,22 +974,31 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
         );
     };
     // A lease of another Environment, or one this Server never granted, fences nothing in.
-    lost(fixture
-        .machine
-        .rule_runner_deploy(
-            deploy(ployz_core::DeployLease {
-                environment: Namespace::parse("other").unwrap(),
-                lease_id,
-            }),
-            ContainerKind::ServiceContainer,
-            &github,
-            now(),
-        )
-        .await);
-    lost(fixture
-        .machine
-        .rule_runner_deploy(deploy(unheld_lease()), ContainerKind::ServiceContainer, &github, now())
-        .await);
+    lost(
+        fixture
+            .machine
+            .rule_runner_deploy(
+                deploy(ployz_core::DeployLease {
+                    environment: Namespace::parse("other").unwrap(),
+                    lease_id,
+                }),
+                ContainerKind::ServiceContainer,
+                &github,
+                now(),
+            )
+            .await,
+    );
+    lost(
+        fixture
+            .machine
+            .rule_runner_deploy(
+                deploy(unheld_lease()),
+                ContainerKind::ServiceContainer,
+                &github,
+                now(),
+            )
+            .await,
+    );
     // Once released, a late step of the run is refused too.
     let RuleRunnerReply::LeaseReleased(DeployLeaseReleased::Released {
         held_throughout: true,
@@ -998,8 +1011,15 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
     else {
         panic!("the release says the lease was held throughout");
     };
-    lost(fixture
-        .machine
-        .rule_runner_deploy(deploy(held), ContainerKind::ServiceContainer, &github, now())
-        .await);
+    lost(
+        fixture
+            .machine
+            .rule_runner_deploy(
+                deploy(held),
+                ContainerKind::ServiceContainer,
+                &github,
+                now(),
+            )
+            .await,
+    );
 }

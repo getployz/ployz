@@ -18,11 +18,11 @@ use ployz_client::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases
 use ployz_core::{
     AcquireDeployLeaseRequest, AnswerWhen, ContainerKind, ContainerRuntimeObservation,
     ContainerWant, CreationKey, DeployLease, DeployLeaseAcquired, DeployLeaseId,
-    DeployLeaseReleased, DeployLeaseRenewed, DeploymentLogId, EnsuredContainer, Gen,
-    HealthVerdict, MachineId, Namespace, NewContainer, ResolvedUpdateConfig, RpcError, RuleCopy,
-    RuleLeaseStep, RuleMachine, RuleRunnerCopies, RuleRunnerDeploy, RuleRunnerLease,
-    RuleRunnerReply, RuleRunnerRequest, RuleRunnerRetire, RunRotation, RunTarget, ServiceId,
-    ServiceMode, SlotKey, UpdateOrder,
+    DeployLeaseReleased, DeployLeaseRenewed, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict,
+    MachineId, Namespace, NewContainer, ResolvedUpdateConfig, RpcError, RuleCopy, RuleLeaseStep,
+    RuleMachine, RuleRunnerCopies, RuleRunnerDeploy, RuleRunnerLease, RuleRunnerReply,
+    RuleRunnerRequest, RuleRunnerRetire, RunRotation, RunTarget, ServiceId, ServiceMode, SlotKey,
+    UpdateOrder,
     authority::{AutoDeployRule, BuildClaim},
 };
 use tokio::sync::Mutex;
@@ -44,10 +44,16 @@ struct RuleLeases<'a> {
     runner: &'a Runner,
     claim: &'a BuildClaim,
     machines: &'a BTreeMap<MachineId, RuleMachine>,
+    /// The Servers this run already said it waits on.
+    waiting: std::sync::Mutex<BTreeSet<MachineId>>,
 }
 
 impl RuleLeases<'_> {
-    async fn step(&self, machine: MachineId, step: RuleLeaseStep) -> Result<RuleRunnerReply, RpcError> {
+    async fn step(
+        &self,
+        machine: MachineId,
+        step: RuleLeaseStep,
+    ) -> Result<RuleRunnerReply, RpcError> {
         let target = self.machines.get(&machine).ok_or_else(|| {
             RpcError::unanswered_target(
                 ployz_core::RpcErrorCode::Unavailable,
@@ -87,10 +93,25 @@ impl LeaseCalls for RuleLeases<'_> {
             resend_key: request.resend_key,
             ttl_seconds: request.ttl_seconds,
         };
-        match self.step(machine, step).await? {
-            RuleRunnerReply::LeaseAcquired(acquired) => Ok(acquired),
-            _ => Err(answered_otherwise()),
+        let RuleRunnerReply::LeaseAcquired(acquired) = self.step(machine, step).await? else {
+            return Err(answered_otherwise());
+        };
+        if let DeployLeaseAcquired::Held { holder_run, .. } = &acquired
+            && self
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(machine)
+        {
+            crate::ui::note(format!(
+                "{} holds this Environment on Server {machine}. Waiting for it to finish.",
+                holder_run.as_ref().map_or_else(
+                    || "A step outside any Deploy".to_owned(),
+                    |run| format!("Deploy {run}")
+                )
+            ));
         }
+        Ok(acquired)
     }
 
     async fn renew(
@@ -98,10 +119,13 @@ impl LeaseCalls for RuleLeases<'_> {
         machine: MachineId,
         lease_id: DeployLeaseId,
     ) -> Result<DeployLeaseRenewed, RpcError> {
-        match self.step(machine, RuleLeaseStep::Renew { lease_id }).await? {
-            RuleRunnerReply::LeaseRenewed(renewed) => Ok(renewed),
-            _ => Err(answered_otherwise()),
-        }
+        let RuleRunnerReply::LeaseRenewed(renewed) = self
+            .step(machine, RuleLeaseStep::Renew { lease_id })
+            .await?
+        else {
+            return Err(answered_otherwise());
+        };
+        Ok(renewed)
     }
 
     async fn release(
@@ -109,10 +133,13 @@ impl LeaseCalls for RuleLeases<'_> {
         machine: MachineId,
         lease_id: DeployLeaseId,
     ) -> Result<DeployLeaseReleased, RpcError> {
-        match self.step(machine, RuleLeaseStep::Release { lease_id }).await? {
-            RuleRunnerReply::LeaseReleased(released) => Ok(released),
-            _ => Err(answered_otherwise()),
-        }
+        let RuleRunnerReply::LeaseReleased(released) = self
+            .step(machine, RuleLeaseStep::Release { lease_id })
+            .await?
+        else {
+            return Err(answered_otherwise());
+        };
+        Ok(released)
     }
 }
 
@@ -150,6 +177,7 @@ pub(super) async fn roll_out(
         runner,
         claim: &first.claim,
         machines,
+        waiting: std::sync::Mutex::default(),
     };
     let ask = LeaseAsk {
         environment: rule.namespace.clone(),
@@ -163,20 +191,31 @@ pub(super) async fn roll_out(
             machine,
             holder_run,
         }) => {
-            let holder = holder_run.map_or_else(|| "a step outside any Deploy".to_owned(), |run| format!("Deploy {run}"));
+            let holder = holder_run.map_or_else(
+                || "a step outside any Deploy".to_owned(),
+                |run| format!("Deploy {run}"),
+            );
             return Err(BuildCommandError::Leased(format!(
                 "{holder} still holds this Environment on Server {machine}"
             ))
             .into());
         }
         Err(LeaseError::Refused { machine, source }) => {
-            return Err(refused(source).context(format!("Server {machine} refused this run's Deploy lease")));
+            return Err(refused(source)
+                .context(format!("Server {machine} refused this run's Deploy lease")));
         }
     };
     let unreached = leases.unreached().clone();
     let leases = Mutex::new(leases);
     let failures = {
-        let deploy = replace_everywhere(runner, &rule.namespace, machines, built, run, &leases);
+        let deploy = replace_everywhere(
+            runner,
+            &rule.namespace,
+            machines,
+            (first, built),
+            run,
+            &leases,
+        );
         tokio::pin!(deploy);
         loop {
             tokio::select! {
@@ -199,7 +238,7 @@ async fn replace_everywhere(
     runner: &Runner,
     namespace: &Namespace,
     machines: &BTreeMap<MachineId, RuleMachine>,
-    built: &[Built],
+    (first, built): (&Built, &[Built]),
     run: &DeploymentLogId,
     leases: &Mutex<Leases>,
 ) -> Vec<String> {
@@ -209,7 +248,7 @@ async fn replace_everywhere(
         let Some(lease) = leases.lock().await.lease(id) else {
             continue;
         };
-        match copies(runner, machine, &built[0].claim, &lease).await {
+        match copies(runner, machine, &first.claim, &lease).await {
             Ok(copies) => {
                 listed.insert(*id, (machine, copies));
             }
@@ -228,7 +267,11 @@ async fn replace_everywhere(
             .find(|copy| copy.kind == ContainerKind::ServiceContainer)
             .map_or_else(ServiceId::random, |copy| copy.service_id);
         let next = Gen::new(all.iter().map(|copy| copy.r#gen.get()).max().unwrap_or(0) + 1);
-        let order = service.template.update.order.unwrap_or(UpdateOrder::StartFirst);
+        let order = service
+            .template
+            .update
+            .order
+            .unwrap_or(UpdateOrder::StartFirst);
         if order != UpdateOrder::StartFirst {
             failures.push(format!(
                 "{}: a runner replaces copies start-first only, and this Service stops first",
@@ -292,7 +335,15 @@ async fn replace_everywhere(
             let hooked = match lease {
                 Some(lease) => {
                     index += 1;
-                    run_hook(runner, machine, service, &lease, new(ContainerKind::PreDeployHook, index, Gen::FIRST, None), copies).await
+                    run_hook(
+                        runner,
+                        machine,
+                        service,
+                        &lease,
+                        new(ContainerKind::PreDeployHook, index, Gen::FIRST, None),
+                        copies,
+                    )
+                    .await
                 }
                 None => Err(format!("the lease on Server {} was lost", machine.id)),
             };
@@ -301,7 +352,10 @@ async fn replace_everywhere(
                 continue;
             }
         }
-        let placed: Vec<MachineId> = if all.iter().any(|copy| copy.kind == ContainerKind::ServiceContainer) {
+        let placed: Vec<MachineId> = if all
+            .iter()
+            .any(|copy| copy.kind == ContainerKind::ServiceContainer)
+        {
             Vec::new()
         } else {
             first_placement(&service.template.mode, listed.keys().copied())
@@ -325,7 +379,12 @@ async fn replace_everywhere(
                     break;
                 };
                 index += 1;
-                let want = new(ContainerKind::ServiceContainer, index, next, old.map(|old| old.id));
+                let want = new(
+                    ContainerKind::ServiceContainer,
+                    index,
+                    next,
+                    old.map(|old| old.id),
+                );
                 if let Err(error) = replace(runner, machine, service, &lease, want, old).await {
                     failures.push(format!("{} on Server {id}: {error}", service.service));
                     break;
@@ -354,14 +413,36 @@ async fn copies(
     lease: &DeployLease,
 ) -> Result<Vec<RuleCopy>, String> {
     let request = RuleRunnerRequest::Copies(Box::new(RuleRunnerCopies {
-        built: runner.built(claim).await.map_err(|error| error.to_string())?,
+        built: runner
+            .built(claim)
+            .await
+            .map_err(|error| error.to_string())?,
         deploy_lease: lease.clone(),
     }));
-    match runner.ask(machine, &request).await {
-        Ok(RuleRunnerReply::Copies(copies)) => Ok(copies),
-        Ok(_) => Err("the Server answered a listing with something else".to_owned()),
-        Err(error) => Err(error.message),
-    }
+    let RuleRunnerReply::Copies(copies) = runner
+        .ask(machine, &request)
+        .await
+        .map_err(|error| error.message)?
+    else {
+        return Err("the Server answered a listing with something else".to_owned());
+    };
+    Ok(copies)
+}
+
+/// What a Server made of `request`, or why it refused.
+async fn ensured(
+    runner: &Runner,
+    machine: &RuleMachine,
+    request: &RuleRunnerRequest,
+) -> Result<EnsuredContainer, String> {
+    let RuleRunnerReply::Ensured(ensured) = runner
+        .ask(machine, request)
+        .await
+        .map_err(|error| error.message)?
+    else {
+        return Err("the Server answered with something else than a Container".to_owned());
+    };
+    Ok(*ensured)
 }
 
 /// Make `want`, and once it runs healthy and routed, retire `old`.
@@ -374,25 +455,25 @@ async fn replace(
     old: Option<&RuleCopy>,
 ) -> Result<(), String> {
     let request = RuleRunnerRequest::Deploy(Box::new(RuleRunnerDeploy {
-        built: runner.built(&service.claim).await.map_err(|error| error.to_string())?,
+        built: runner
+            .built(&service.claim)
+            .await
+            .map_err(|error| error.to_string())?,
         deploy_lease: lease.clone(),
         want,
     }));
-    match runner.ask(machine, &request).await.map_err(|error| error.message)? {
-        RuleRunnerReply::Ensured(ensured) => match *ensured {
-            EnsuredContainer::Ensured {
-                health: Some(HealthVerdict::Healthy) | None,
-                ..
-            } => {}
-            EnsuredContainer::Ensured {
-                health: Some(verdict),
-                ..
-            } => return Err(format!("the new copy did not come up healthy: {verdict:?}")),
-            EnsuredContainer::Refused { refusal, .. } => {
-                return Err(format!("the Server refused the new copy: {refusal:?}"));
-            }
-        },
-        _ => return Err("the Server answered a deploy with something else".to_owned()),
+    match ensured(runner, machine, &request).await? {
+        EnsuredContainer::Ensured {
+            health: Some(HealthVerdict::Healthy) | None,
+            ..
+        } => {}
+        EnsuredContainer::Ensured {
+            health: Some(verdict),
+            ..
+        } => return Err(format!("the new copy did not come up healthy: {verdict:?}")),
+        EnsuredContainer::Refused { refusal, .. } => {
+            return Err(format!("the Server refused the new copy: {refusal:?}"));
+        }
     }
     let Some(old) = old else {
         return Ok(());
@@ -408,18 +489,19 @@ async fn retire(
     old: &RuleCopy,
 ) -> Result<(), String> {
     let request = RuleRunnerRequest::Retire(Box::new(RuleRunnerRetire {
-        built: runner.built(&service.claim).await.map_err(|error| error.to_string())?,
+        built: runner
+            .built(&service.claim)
+            .await
+            .map_err(|error| error.to_string())?,
         deploy_lease: lease.clone(),
         container: old.id,
     }));
-    match runner.ask(machine, &request).await.map_err(|error| error.message)? {
-        RuleRunnerReply::Ensured(ensured) => match *ensured {
-            EnsuredContainer::Ensured { .. } => Ok(()),
-            EnsuredContainer::Refused { refusal, .. } => {
-                Err(format!("the Server kept the old copy {}: {refusal:?}", old.id))
-            }
-        },
-        _ => Err("the Server answered a retire with something else".to_owned()),
+    match ensured(runner, machine, &request).await? {
+        EnsuredContainer::Ensured { .. } => Ok(()),
+        EnsuredContainer::Refused { refusal, .. } => Err(format!(
+            "the Server kept the old copy {}: {refusal:?}",
+            old.id
+        )),
     }
 }
 
@@ -440,22 +522,24 @@ async fn run_hook(
         retire(runner, machine, service, lease, ended).await?;
     }
     let request = RuleRunnerRequest::RunHook(Box::new(RuleRunnerDeploy {
-        built: runner.built(&service.claim).await.map_err(|error| error.to_string())?,
+        built: runner
+            .built(&service.claim)
+            .await
+            .map_err(|error| error.to_string())?,
         deploy_lease: lease.clone(),
         want,
     }));
-    let hook = match runner.ask(machine, &request).await.map_err(|error| error.message)? {
-        RuleRunnerReply::Ensured(ensured) => match *ensured {
-            EnsuredContainer::Ensured {
-                now: ployz_core::ContainerNow::Present(observed),
-                ..
-            } => observed.container_id,
-            EnsuredContainer::Ensured { .. } => return Err("the hook ended before it was seen".to_owned()),
-            EnsuredContainer::Refused { refusal, .. } => {
-                return Err(format!("the Server refused the hook: {refusal:?}"));
-            }
-        },
-        _ => return Err("the Server answered a hook with something else".to_owned()),
+    let hook = match ensured(runner, machine, &request).await? {
+        EnsuredContainer::Ensured {
+            now: ployz_core::ContainerNow::Present(observed),
+            ..
+        } => observed.container_id,
+        EnsuredContainer::Ensured { .. } => {
+            return Err("the hook ended before it was seen".to_owned());
+        }
+        EnsuredContainer::Refused { refusal, .. } => {
+            return Err(format!("the Server refused the hook: {refusal:?}"));
+        }
     };
     let timeout = service
         .template
@@ -466,7 +550,11 @@ async fn run_hook(
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let now = copies(runner, machine, &service.claim, lease).await?;
-        match now.iter().find(|copy| copy.id == hook).map(|copy| &copy.runtime) {
+        match now
+            .iter()
+            .find(|copy| copy.id == hook)
+            .map(|copy| &copy.runtime)
+        {
             Some(ContainerRuntimeObservation::Exited { code: 0 }) => return Ok(()),
             Some(ContainerRuntimeObservation::Exited { code }) => {
                 return Err(format!("the hook exited {code}"));
@@ -475,7 +563,10 @@ async fn run_hook(
             Some(_) => {}
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(format!("the hook ran past its {}s timeout", timeout.as_secs()));
+            return Err(format!(
+                "the hook ran past its {}s timeout",
+                timeout.as_secs()
+            ));
         }
         tokio::time::sleep(HOOK_POLL).await;
     }

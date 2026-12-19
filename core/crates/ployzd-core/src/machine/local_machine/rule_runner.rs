@@ -522,20 +522,23 @@ impl LocalMachine {
         let locator = ContainerLocator::Id(old.container_id);
         let wants = match old.kind {
             // A hook that ended has done its one run.
-            ContainerKind::PreDeployHook if !old.runtime.is_running() => vec![ContainerWant::Gone {
-                container: locator,
-                drain: Drain::NONE,
-                anonymous_volumes: AnonymousVolumes::keep(),
-            }],
+            ContainerKind::PreDeployHook if !old.runtime.is_running() => {
+                vec![ContainerWant::Gone {
+                    container: locator,
+                    drain: Drain::NONE,
+                    anonymous_volumes: AnonymousVolumes::keep(),
+                }]
+            }
             ContainerKind::ServiceContainer => {
                 let routed = match old.replaced_by {
-                    Some(new) => observation
-                        .inspect_managed(&new, &machine)
-                        .await
-                        .is_ok_and(|new| {
-                            new.runtime.is_running()
-                                && matches!(new.rotation(), CopyRotation::In { .. })
-                        }),
+                    Some(new) => {
+                        observation
+                            .inspect_managed(&new, &machine)
+                            .await
+                            .is_ok_and(|new| {
+                                new.runtime.is_running() && *new.rotation() == CopyRotation::In
+                            })
+                    }
                     None => false,
                 };
                 if !routed {
@@ -554,7 +557,9 @@ impl LocalMachine {
                     },
                 ]
             }
-            _ => return Err(refused(RuleRunnerRefusal::NotTheRules)),
+            ContainerKind::PreDeployHook => {
+                return Err(refused(RuleRunnerRefusal::NotTheRules));
+            }
         };
         under(fence, async move {
             let mut ensured = None;

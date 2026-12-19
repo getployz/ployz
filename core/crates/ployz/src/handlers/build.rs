@@ -159,7 +159,11 @@ fn build_under_rule(
     let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let grace = CancellationToken::new();
     let runtime = runtime()?;
-    let checked_in = runtime.block_on(until_cancelled(&cancellation, runner.check_in()))?;
+    let Some(checked_in) = runtime.block_on(until_cancelled(&cancellation, runner.check_in()))?
+    else {
+        crate::ui::note("No automatic deploy rule on this Cluster builds this repository.");
+        return Ok(out.end());
+    };
     let run = rule_run();
     let mut unfinished = Vec::new();
     for rule in &checked_in.rules {
@@ -173,7 +177,11 @@ fn build_under_rule(
             .map(|machine| (machine.id, machine.clone()))
             .collect();
         let mut built = Vec::new();
-        for service in body.services.iter().filter(|service| service.policy.is_some()) {
+        for service in body
+            .services
+            .iter()
+            .filter(|service| service.policy.is_some())
+        {
             built.push(runtime.block_on(rule::build_service(
                 &runner,
                 (&checked_in, rule, &body),
@@ -200,13 +208,20 @@ fn build_under_rule(
         }
         if !rolled.complete() {
             unfinished.extend(rolled.failures.iter().cloned());
-            unfinished.extend(rolled.unreached.iter().map(|machine| format!("Server {machine} didn't answer")));
+            unfinished.extend(
+                rolled
+                    .unreached
+                    .iter()
+                    .map(|machine| format!("Server {machine} didn't answer")),
+            );
             unfinished.extend(
                 rolled
                     .held
                     .iter()
                     .filter(|(_, held)| **held == ployz_client::deploy::lease::Held::Partial)
-                    .map(|(machine, _)| format!("the lease on Server {machine} lapsed or passed to another run")),
+                    .map(|(machine, _)| {
+                        format!("the lease on Server {machine} lapsed or passed to another run")
+                    }),
             );
         }
     }
@@ -218,7 +233,11 @@ fn build_under_rule(
 
 /// This run's name on each Server's lease: GitHub's run and attempt, when it has them.
 fn rule_run() -> ployz_core::DeploymentLogId {
-    let read = |name| std::env::var(name).ok().filter(|value: &String| !value.is_empty());
+    let read = |name| {
+        std::env::var(name)
+            .ok()
+            .filter(|value: &String| !value.is_empty())
+    };
     let named = match (read("GITHUB_RUN_ID"), read("GITHUB_RUN_ATTEMPT")) {
         (Some(id), Some(attempt)) => format!("github-{id}-{attempt}"),
         _ => format!("rule-{}", ployz_core::DeployLeaseResendKey::random()),

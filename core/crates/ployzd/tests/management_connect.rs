@@ -2106,7 +2106,9 @@ async fn already_held_contract() {
     let http = ployz_core::http_client();
     let head = async |reference: String| {
         let (id, grant) = machine.mint();
-        let registry = open_grant_registry(&grant, &[], &machine.relay).await.unwrap();
+        let registry = open_grant_registry(&grant, &[], &machine.relay)
+            .await
+            .unwrap();
         let manifests = format!("http://{}/v2/ployz-build/web/manifests", registry.address());
         let status = http
             .head(format!("{manifests}/{reference}"))

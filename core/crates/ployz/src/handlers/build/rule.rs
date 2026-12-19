@@ -13,10 +13,10 @@
 use std::{collections::BTreeMap, net::IpAddr, path::Path, sync::Arc};
 
 use ployz_core::{
-    BuildGrant, BuildGrantId, BuildGrantRepository, CheckedInRule, GithubToken,
-    ManagementIdentity, MintedKey, RequestedServiceSpec, RpcError, RuleBuilt, RuleCheckIn,
-    RuleCheckedIn, RuleMachine, RuleRunnerGrant, RuleRunnerReply, RuleRunnerRequest,
-    SealedRecord, SealingPublicKey, ServiceName, X25519Secret,
+    BuildGrant, BuildGrantId, BuildGrantRepository, CheckedInRule, GithubToken, ManagementIdentity,
+    MintedKey, RequestedServiceSpec, RpcError, RuleBuilt, RuleCheckIn, RuleCheckedIn, RuleMachine,
+    RuleRunnerGrant, RuleRunnerReply, RuleRunnerRequest, SealedRecord, SealingPublicKey,
+    ServiceName, X25519Secret,
     authority::{
         AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
         CommitAuthority, CommitSha, PolicyDigest,
@@ -48,9 +48,7 @@ pub(super) struct Cluster {
 impl Cluster {
     pub(super) fn parse(text: &str) -> Result<Self, Error> {
         let usage = || {
-            Error::usage(
-                "--cluster must be <Sealing public key>:<Server identity>@<ip>[,<ip>...]",
-            )
+            Error::usage("--cluster must be <Sealing public key>:<Server identity>@<ip>[,<ip>...]")
         };
         let (key, server) = text.trim().split_once(':').ok_or_else(usage)?;
         let (entry, addresses) = server.split_once('@').ok_or_else(usage)?;
@@ -97,14 +95,16 @@ impl Runner {
         addresses: &[IpAddr],
         request: &RuleRunnerRequest,
     ) -> Result<RuleRunnerReply, RpcError> {
-        match ask_rule_runner(identity, addresses, &self.relay, request).await? {
-            RuleRunnerReply::Refused(refusal) => Err(refusal),
-            reply => Ok(reply),
+        let reply = ask_rule_runner(identity, addresses, &self.relay, request).await?;
+        if let RuleRunnerReply::Refused(refusal) = reply {
+            return Err(refusal);
         }
+        Ok(reply)
     }
 
     /// Check in with the Cluster's entry Server, which names the rules this run builds.
-    pub(super) async fn check_in(&self) -> Result<RuleCheckedIn, Error> {
+    /// `None` when the Cluster holds no rule for this run's repository.
+    pub(super) async fn check_in(&self) -> Result<Option<RuleCheckedIn>, Error> {
         let token = self
             .oidc
             .token(&ployz_core::check_in_audience(&self.cluster.key))
@@ -117,15 +117,28 @@ impl Runner {
         let reply = self
             .ask_at(self.cluster.entry, &self.cluster.addresses, &request)
             .await;
-        match reply.map_err(refused)? {
-            RuleRunnerReply::CheckedIn(checked_in) if checked_in.cluster == self.cluster.key => {
-                Ok(checked_in)
+        let reply = match reply {
+            Err(refusal)
+                if refusal
+                    .details
+                    .get("reason")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(ployz_core::RULE_RUNNER_NO_RULE) =>
+            {
+                return Ok(None);
             }
-            RuleRunnerReply::CheckedIn(_) => {
-                Err(BuildCommandError::Rule("the Server checked in to another Cluster").into())
-            }
-            _ => Err(BuildCommandError::Rule("the Server answered a check-in with something else").into()),
+            reply => reply.map_err(refused)?,
+        };
+        let RuleRunnerReply::CheckedIn(checked_in) = reply else {
+            return Err(BuildCommandError::Rule(
+                "the Server answered a check-in with something else",
+            )
+            .into());
+        };
+        if checked_in.cluster != self.cluster.key {
+            return Err(BuildCommandError::Rule("the Server checked in to another Cluster").into());
         }
+        Ok(Some(checked_in))
     }
 
     /// The proof a step after the build carries, with a fresh token for `claim`.
@@ -144,7 +157,11 @@ impl Runner {
 
 /// The IPs `machine` takes management connections on.
 pub(super) fn ips(machine: &RuleMachine) -> Vec<IpAddr> {
-    machine.addresses.iter().map(std::net::SocketAddr::ip).collect()
+    machine
+        .addresses
+        .iter()
+        .map(std::net::SocketAddr::ip)
+        .collect()
 }
 
 /// A Server's refusal as this command's error.
@@ -174,13 +191,14 @@ pub(super) async fn build_service(
     (cancellation, grace): (&CancellationToken, &CancellationToken),
     machines: &BTreeMap<ployz_core::MachineId, RuleMachine>,
 ) -> Result<Built, Error> {
-    let template = rule
-        .templates
-        .get(service)
-        .ok_or(BuildCommandError::Rule("the rule holds no spec for this Service"))?;
-    let policy = body
-        .build_policy(service, &CommitAuthority::Head)
-        .ok_or(BuildCommandError::Rule("the rule does not build this Service"))?;
+    let template = rule.templates.get(service).ok_or(BuildCommandError::Rule(
+        "the rule holds no spec for this Service",
+    ))?;
+    let policy =
+        body.build_policy(service, &CommitAuthority::Head)
+            .ok_or(BuildCommandError::Rule(
+                "the rule does not build this Service",
+            ))?;
     let settings = settings_of(&policy, template)?;
     let keys = Keys::generate();
     let grant_claim = BuildClaim {
@@ -201,8 +219,7 @@ pub(super) async fn build_service(
     let sealed = if policy.secrets.is_empty() {
         None
     } else {
-        SealedRecord::of(template)
-            .map_err(|error| BuildCommandError::Sealed(error.to_string()))?
+        SealedRecord::of(template).map_err(|error| BuildCommandError::Sealed(error.to_string()))?
     };
     let mut grants = Vec::new();
     for machine in machines.values() {
@@ -223,10 +240,14 @@ pub(super) async fn build_service(
         })
         .await?;
         let RuleRunnerReply::Granted(minted) = reply else {
-            return Err(BuildCommandError::Rule("a Server answered a grant with something else").into());
+            return Err(
+                BuildCommandError::Rule("a Server answered a grant with something else").into(),
+            );
         };
         let MintedKey::Holder { machine: dial } = minted.key else {
-            return Err(BuildCommandError::Rule("a Server minted a grant this runner can't hold").into());
+            return Err(
+                BuildCommandError::Rule("a Server minted a grant this runner can't hold").into(),
+            );
         };
         grants.push((BuildGrant::new(dial, keys.holder_seed), ips(machine)));
     }

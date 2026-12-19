@@ -6,12 +6,12 @@ mod ssh_sessions;
 
 pub use build_grant::{GrantRegistry, open_grant_registry};
 pub use management::{ManagementRelay, management_proof};
-pub use rule_runner::ask_rule_runner;
 use management::{connect_management, dial_tunnel};
 use ployz_core::{
     error_chain,
     startup_refusal::{Refusal, StartupRefusal},
 };
+pub use rule_runner::ask_rule_runner;
 
 use std::{
     borrow::Cow,

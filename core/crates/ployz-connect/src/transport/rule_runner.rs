@@ -27,11 +27,15 @@ pub async fn ask_rule_runner(
     relay: &ManagementRelay,
     request: &RuleRunnerRequest,
 ) -> Result<RuleRunnerReply, RpcError> {
-    let unanswered =
-        |error: String| RpcError::unanswered_target(RpcErrorCode::Unavailable, error);
-    let machine = PublicKey::from_bytes(identity.as_bytes())
-        .map_err(|_| RpcError::new(RpcErrorCode::InvalidArgument, "the Server's identity is not a key"))?;
-    let body = serde_json::to_vec(request).map_err(|error| RpcError::new(RpcErrorCode::Internal, error.to_string()))?;
+    let unanswered = |error: String| RpcError::unanswered_target(RpcErrorCode::Unavailable, error);
+    let machine = PublicKey::from_bytes(identity.as_bytes()).map_err(|_| {
+        RpcError::new(
+            RpcErrorCode::InvalidArgument,
+            "the Server's identity is not a key",
+        )
+    })?;
+    let body = serde_json::to_vec(request)
+        .map_err(|error| RpcError::new(RpcErrorCode::Internal, error.to_string()))?;
     let (paths, joined) = management::bind_paths(machine, addresses, relay)
         .await
         .map_err(|error| unanswered(error.to_string()))?;
@@ -48,6 +52,9 @@ pub async fn ask_rule_runner(
     connection.close(VarInt::from_u32(0), b"answered");
     let bytes = exchanged.map_err(|error| unanswered(format!("rule runner stream: {error}")))?;
     serde_json::from_slice(&bytes).map_err(|error| {
-        RpcError::new(RpcErrorCode::Internal, format!("the Server's reply is unreadable: {error}"))
+        RpcError::new(
+            RpcErrorCode::Internal,
+            format!("the Server's reply is unreadable: {error}"),
+        )
     })
 }

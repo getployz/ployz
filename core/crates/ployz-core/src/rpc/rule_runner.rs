@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BuildGrantId, BuildGrantMinted, BuildGrantRepository, ContainerId, ContainerKind,
-    ContainerRuntimeObservation, ContainerWant, CopyRotation, DeployLease, DeployLeaseAcquired, DeployLeaseId,
-    DeployLeaseReleased, DeployLeaseRenewed, DeployLeaseResendKey, DeploymentLogId,
+    ContainerRuntimeObservation, ContainerWant, CopyRotation, DeployLease, DeployLeaseAcquired,
+    DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployLeaseResendKey, DeploymentLogId,
     EnsuredContainer, Gen, GithubToken, MachineId, ManagementIdentity, RequestedServiceSpec,
     RpcError, RuleId, SealedRecord, SealingPublicKey, ServiceId, ServiceName,
     authority::{
@@ -25,6 +25,10 @@ use crate::{
 };
 
 pub const RULE_RUNNER_ALPN: &[u8] = b"ployz/rule-runner/1";
+
+/// `details.reason` of a check-in refused because the Server holds no rule for the run's
+/// repository: the run has nothing to build.
+pub const RULE_RUNNER_NO_RULE: &str = "no_rule";
 
 /// The most bytes one request may take. A rule's specs ride in a check-in.
 pub const RULE_RUNNER_REQUEST_BYTES: usize = 1 << 20;

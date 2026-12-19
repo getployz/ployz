@@ -10,8 +10,8 @@ use std::{sync::Arc, time::Duration};
 
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use ployz_core::{
-    ContainerKind, MintBuildGrantRequest, RULE_RUNNER_REQUEST_BYTES, RpcError, RpcErrorCode,
-    RuleRunnerReply, RuleRunnerRequest, authority::Timestamp,
+    ContainerKind, MintBuildGrantRequest, RULE_RUNNER_NO_RULE, RULE_RUNNER_REQUEST_BYTES, RpcError,
+    RpcErrorCode, RuleRunnerReply, RuleRunnerRequest, authority::Timestamp,
 };
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -21,7 +21,10 @@ use crate::{
     docker::ImageIngest,
     machine::{
         LocalMachine, LocalMachineError as Error,
-        local_machine::rule_grant::{Github, GithubOnline},
+        local_machine::{
+            rule_grant::{Github, GithubOnline},
+            rule_runner::RuleRunnerRefusal,
+        },
     },
 };
 
@@ -289,6 +292,7 @@ fn refused(error: &Error) -> RpcError {
         Error::RuleHeadUnread(_) | Error::NotParticipating | Error::DockerUnavailable => {
             RpcErrorCode::Unavailable
         }
+        Error::DeployLeaseLost | Error::DeployLeaseHeld => RpcErrorCode::Conflict,
         _ => {
             // The caller proved no key, so it learns nothing of this Server's insides.
             tracing::warn!(error = %ployz_core::error_chain::row(error), "a rule runner's request failed");
@@ -305,5 +309,10 @@ fn refused(error: &Error) -> RpcError {
     } else {
         ployz_core::error_chain::row(error)
     };
-    RpcError::new(code, message)
+    let refusal = RpcError::new(code, message);
+    if matches!(error, Error::RuleRunnerRefused(RuleRunnerRefusal::NoRule)) {
+        refusal.with_details(serde_json::json!({ "reason": RULE_RUNNER_NO_RULE }))
+    } else {
+        refusal
+    }
 }
