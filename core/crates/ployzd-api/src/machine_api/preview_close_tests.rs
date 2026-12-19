@@ -46,6 +46,7 @@ async fn close(
     namespace: &Namespace,
 ) -> Result<ployz_core::PreviewClosed, String> {
     let request = ployz_core::ClosePreviewRequest {
+        deploy_lease: None,
         namespace: namespace.clone(),
     };
     let response = service

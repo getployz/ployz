@@ -100,6 +100,7 @@ impl Checked {
             .call(
                 crate::volume_copy::PREVIEW_CLOSE_ROUTE,
                 &ployz_core::ClosePreviewRequest {
+                    deploy_lease: None,
                     namespace: namespace.clone(),
                 },
             )

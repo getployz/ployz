@@ -994,6 +994,7 @@ mod tests {
         let cont_origin = VolumeOrigin::of(&continuing_birth).unwrap();
         let unsigned_err = operator
             .mirror_volume(MirrorVolumeRequest {
+                deploy_lease: None,
                 name: source_name.clone(),
                 ask: MirrorAsk::Land {
                     slot,
@@ -1001,6 +1002,7 @@ mod tests {
                     origin: cont_origin,
                     point,
                     signed: Box::new(EnsureContainerRequest {
+                        deploy_lease: None,
                         want: make_want(&cont_spec),
                         rule: None,
                         versions: Vec::new(),
@@ -1025,6 +1027,7 @@ mod tests {
         let fresh_ver = sign_version(&fresh_req, &fixture.signer);
         let non_continuing_err = operator
             .mirror_volume(MirrorVolumeRequest {
+                deploy_lease: None,
                 name: source_name.clone(),
                 ask: MirrorAsk::Land {
                     slot,
@@ -1032,6 +1035,7 @@ mod tests {
                     origin: fresh_origin,
                     point,
                     signed: Box::new(EnsureContainerRequest {
+                        deploy_lease: None,
                         want: make_want(&fresh_spec),
                         rule: None,
                         versions: vec![fresh_ver],
@@ -1057,6 +1061,7 @@ mod tests {
         let cont_ver = sign_version(&cont_req, &fixture.signer);
         let landed = operator
             .mirror_volume(MirrorVolumeRequest {
+                deploy_lease: None,
                 name: source_name.clone(),
                 ask: MirrorAsk::Land {
                     slot,
@@ -1064,6 +1069,7 @@ mod tests {
                     origin: cont_origin,
                     point,
                     signed: Box::new(EnsureContainerRequest {
+                        deploy_lease: None,
                         want: make_want(&cont_spec),
                         rule: None,
                         versions: vec![cont_ver],

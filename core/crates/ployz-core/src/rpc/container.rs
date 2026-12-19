@@ -85,6 +85,10 @@ pub struct EnsureContainerRequest {
     )]
     #[ts(optional, as = "Option<Vec<Signed<crate::authority::ServiceVersion>>>")]
     pub versions: Vec<Signed<crate::authority::ServiceVersion>>,
+    /// The lease of the run this want belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// The state a driver wants one Container in. The Machine converges to it and
@@ -162,6 +166,10 @@ pub struct RestoreHandoffRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub service_id: Option<crate::ServiceId>,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// How a Restore ended for each copy `run` handed off. Empty when nothing was handed
@@ -553,6 +561,9 @@ pub enum ContainerRefusalReason {
 pub struct UpdateContainerLimitsRequest {
     pub container_id: ContainerId,
     pub spec: ResolvedServiceSpec,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// The limits a Machine read back from Docker after an in-place update.
@@ -606,6 +617,9 @@ impl std::fmt::Display for LimitsRefusal {
 pub struct UpdateContainerPlacementRequest {
     pub container_id: ContainerId,
     pub spec: ResolvedServiceSpec,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// The Container whose recorded spec now carries the requested placement.

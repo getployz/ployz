@@ -639,6 +639,7 @@ async fn ensure(
     client
         .call::<op::EnsureContainer>(
             EnsureContainerRequest {
+                deploy_lease: None,
                 want,
                 rule: None,
                 versions: Vec::new(),

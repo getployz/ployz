@@ -5,11 +5,15 @@ use serde::{Deserialize, Serialize};
 use crate::rpc_error::RpcError;
 use crate::{DockerVolume, DockerVolumeId, DockerVolumeName, VolumeIncarnation};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ListVolumesRequest {
     /// Select only this complete, redacted owner scan. A miss refuses the read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<[u8; 32]>,
+    /// The lease of a run reading copies for a first-copy decision in its Environment. The
+    /// Machine refuses the read unless it is its current live grant for that Environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -17,6 +21,9 @@ pub struct RemoveVolumeRequest {
     pub name: DockerVolumeName,
     #[serde(default)]
     pub force: bool,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// Remove the Docker Volume `name` only while it is still the copy `incarnation` names.
@@ -29,6 +36,9 @@ pub struct RemoveVolumeExactRequest {
     pub incarnation: VolumeIncarnation,
     #[serde(default)]
     pub force: bool,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// One Docker Volume whose name is present but whose current detail is unavailable.
@@ -71,6 +81,9 @@ pub struct InspectStorageRequest {}
 pub struct PrepareVolumesRequest {
     /// Complete assigned storage requirements, including reused Volumes.
     pub specs: Vec<crate::ServiceStorageSpec>,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// Provisioned Volumes whose datasets and Docker metadata are ready for use.
@@ -113,6 +126,9 @@ pub struct KeptVolume {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RemoveKeptVolumesRequest {
     pub volumes: Vec<DockerVolumeName>,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// One result per requested Volume, in the order asked.
@@ -142,6 +158,9 @@ pub enum KeptVolumeRemovalOutcome {
     },
     /// This Machine has no record of keeping it, so it stays.
     NotKept,
+    /// It was kept, since the step was admitted, in an Environment the step's Deploy fence
+    /// doesn't cover, so it stays.
+    Leased,
     /// Docker refused for another reason; the Volume may remain.
     Failed { message: String },
     /// A status introduced after this build.

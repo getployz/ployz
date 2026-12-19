@@ -1065,6 +1065,7 @@ impl Client {
             new.source_built = carried.source_built;
         }
         Ok(EnsureContainerRequest {
+            deploy_lease: None,
             want,
             rule,
             versions: carried.versions,
@@ -1168,6 +1169,7 @@ impl Client {
             return self
                 .call_shared::<op::RemoveVolume>(
                     RemoveVolumeRequest {
+                        deploy_lease: None,
                         name: id.name.clone(),
                         force,
                     },
@@ -1179,6 +1181,7 @@ impl Client {
         };
         self.call_shared::<op::RemoveVolumeExact>(
             ployz_core::RemoveVolumeExactRequest {
+                deploy_lease: None,
                 name: id.name.clone(),
                 incarnation: incarnation.clone(),
                 force,
@@ -1227,6 +1230,7 @@ async fn remove_volumes_on(
             match client
                 .call_shared::<op::RemoveVolume>(
                     RemoveVolumeRequest {
+                        deploy_lease: None,
                         name: id.name.clone(),
                         force,
                     },

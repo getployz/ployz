@@ -11,8 +11,9 @@ use std::path::PathBuf;
 use ployz_core::authority::coverage::{CASES, Case, Expected};
 use ployz_core::authority::{Signed, Signer};
 use ployz_core::{
-    DeviceKey, Machine, MachineId, MachineRpcClient, OpaquePayload, Rpc, RpcRequest, RpcResponse,
-    RpcResponseBody, WireGuardPublicKey, op, status_details,
+    DeployLeaseResendKey, DeviceKey, Machine, MachineId, MachineRpc as _, MachineRpcClient,
+    OpaquePayload, Rpc, RpcRequest, RpcResponse, RpcResponseBody, WireGuardPublicKey, op,
+    status_details,
 };
 use serde_json::{Value, json};
 use tokio_stream::wrappers::TcpListenerStream;
@@ -155,7 +156,21 @@ impl Enforcing {
     }
 
     fn snapshot(&self) -> String {
-        let docker = self.fake.requests.lock().unwrap().len();
+        // The Deploy fence reads a Volume or a Container before admission, which changes
+        // nothing; every other request counts.
+        let docker = self
+            .fake
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, path)| {
+                let fence_read = *method == tonic::codegen::http::Method::GET
+                    && (path.contains("/volumes/")
+                        || (path.contains("/containers/") && path.ends_with("/json")));
+                !fence_read
+            })
+            .count();
         let record = format!("{:?}", self.store.record());
         let key = SealingKey::load(&self.data_dir)
             .unwrap()
@@ -564,7 +579,7 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         })),
         (ployz_core::SEED_COPY_CAPABILITY, _) => unary::<op::SeedCopy>(json!({
             "seed": {"name": "app_data", "into": "app_restore", "guid": "7"},
-            "step": unsigned_copy(machine),
+            "step": unsigned_copy(&cluster_key(machine)),
         })),
         (ployz_core::SET_VOLUME_SIZE_CAPABILITY, _) => unary::<op::SetVolumeSize>(json!({
             "name": "app_data", "maximum_bytes": 2_147_483_648_u64, "allow_shrink": false,
@@ -575,6 +590,21 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::LIST_PREVIEWS_CAPABILITY, _) => unary::<op::ListPreviews>(json!({})),
         (ployz_core::PRUNE_IMAGES_CAPABILITY, _) => {
             unary::<op::PruneImages>(json!({"repositories": []}))
+        }
+        (ployz_core::ACQUIRE_DEPLOY_LEASE_CAPABILITY, _) => {
+            unary::<op::AcquireDeployLease>(json!({
+                "environment": "web", "holder_run": "deploy-1", "ttl_seconds": 30,
+                "resend_key": DeployLeaseResendKey::random(),
+            }))
+        }
+        (ployz_core::RENEW_DEPLOY_LEASE_CAPABILITY, _) => {
+            unary::<op::RenewDeployLease>(json!({"lease_id": "0".repeat(32)}))
+        }
+        (ployz_core::RELEASE_DEPLOY_LEASE_CAPABILITY, _) => {
+            unary::<op::ReleaseDeployLease>(json!({"lease_id": "0".repeat(32)}))
+        }
+        (ployz_core::BREAK_DEPLOY_LEASE_CAPABILITY, _) => {
+            unary::<op::BreakDeployLease>(json!({"environment": "web"}))
         }
         (ployz_core::ENSURE_IMAGE_INGEST_CAPABILITY, _) => {
             unary::<op::EnsureImageIngest>(json!({}))
@@ -758,15 +788,19 @@ fn stranger_bucket(machine: &Enforcing) -> Value {
 }
 
 /// A Copy of `app_data` into `app_restore` in a bundle nobody signed.
-fn unsigned_copy(machine: &Enforcing) -> Value {
+fn cluster_key(machine: &Enforcing) -> ployz_core::SealingPublicKey {
+    SealingKey::load(&machine.data_dir)
+        .unwrap()
+        .unwrap()
+        .public_key()
+}
+
+fn unsigned_copy(cluster: &ployz_core::SealingPublicKey) -> Value {
     use ployz_core::authority::{
         CopyStep, ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind, Timestamp,
     };
     let stranger = Signer::from_seed(&[42; 32]);
-    let cluster = SealingKey::load(&machine.data_dir)
-        .unwrap()
-        .unwrap()
-        .public_key();
+    let cluster = *cluster;
     let app = ployz_core::Namespace::parse("app").unwrap();
     let operation = ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap();
     let volume = |name: &str| ployz_core::DockerVolumeName::parse(name).unwrap();
@@ -1008,6 +1042,47 @@ async fn running_container(machine: &Enforcing) -> ployz_core::ContainerId {
             &ployz_core::Namespace::parse("app").unwrap(),
             &serde_json::from_value(spec).unwrap(),
             None,
+            admitted,
+            (None, None),
+        )
+        .await
+        .unwrap()
+        .container_id
+}
+
+/// A running Container of Service `service_id` named `name` in `app`, in slot `key`.
+async fn container_in(
+    machine: &Enforcing,
+    name: &str,
+    service_id: ployz_core::ServiceId,
+    key: &str,
+) -> ployz_core::ContainerId {
+    let mut spec = spec(name, "nginx:1.29-alpine");
+    spec.as_object_mut()
+        .expect("a spec is an object")
+        .insert("service_id".to_owned(), json!(service_id));
+    let want = serde_json::from_value(want_of(name, spec.clone(), false)).unwrap();
+    let local = machine
+        .service
+        .local
+        .clone()
+        .with_management_client(DeviceKey::from(Signer::from_seed(&[7; 32]).public()).into());
+    let admitted = local
+        .admit_spec(
+            &want,
+            None,
+            &[],
+            ployzd_core::machine::local_machine::Admit::Record,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    local
+        .create_container_for_test(
+            ployz_core::ContainerKind::ServiceContainer,
+            &ployz_core::Namespace::parse("app").unwrap(),
+            &serde_json::from_value(spec).unwrap(),
+            Some(key.to_owned()),
             admitted,
             (None, None),
         )
@@ -1936,4 +2011,528 @@ mod revoked {
         );
         machine.remove();
     }
+}
+
+/// A spec of Service `api` in Environment `app` mounting the Provisioned Volume `volume`,
+/// scoped to `namespace`.
+fn mounting(volume: &str, namespace: &str) -> Value {
+    json!({
+        "service_id": "a".repeat(32), "name": "api",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "postgres:17", "pull_policy": "missing"},
+        "volumes": [{"reference": "data", "source": {
+            "kind": "provisioned", "name": volume, "maximum_bytes": 1_073_741_824_u64,
+            "scope": {"namespace": namespace, "logical_name": "data"}
+        }}],
+        "mounts": [{"volume": "data", "target": "/data"}],
+    })
+}
+
+/// Every route that changes an Environment's Containers or Volumes refuses, before it
+/// changes anything, a lease that is not this Machine's current grant for the Environment
+/// the request touches: a lapsed or unknown lease, and a live lease of another Environment.
+/// An Operator's step with no lease waits out a run holding its Environment.
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one row per fenced route")]
+async fn every_fenced_route_refuses_a_lease_that_is_not_the_grant_for_what_it_touches() {
+    use ployz_core::{DeployLease, DeployLeaseAcquired, DeployLeaseId, RpcErrorCode};
+
+    let machine = Enforcing::new().await;
+    let container = running_container(&machine).await;
+    // A real Kept Volume: anonymous, unlabelled, whose Environment only its record holds.
+    let kept = "e".repeat(64);
+    machine
+        .service
+        .local
+        .containers()
+        .unwrap()
+        .keep_for_test(
+            serde_json::from_value(json!({
+                "name": kept, "namespace": "app", "service": "api",
+                "container": "f".repeat(64), "path": "/data", "kept_at": 1,
+            }))
+            .unwrap(),
+        )
+        .await;
+    // A Volume of `app` whose name carries no Environment: only its label says.
+    machine.fake.volumes.lock().unwrap().insert(
+        "orders".to_owned(),
+        json!({"Name": "orders", "Driver": "ployz", "Mountpoint": "/v/orders",
+               "Labels": {"ployz.namespace": "app"}}),
+    );
+    // A Volume no Environment owns.
+    machine.fake.volumes.lock().unwrap().insert(
+        "loose".to_owned(),
+        json!({"Name": "loose", "Driver": "local", "Mountpoint": "/v/loose"}),
+    );
+    let service = machine.service.clone();
+    let send_as = |body: Value, operator: bool| {
+        let service = service.clone();
+        Box::pin(async move {
+            let request: ployz_core::RpcRequestBody = serde_json::from_value(body).unwrap();
+            let payload = RpcRequest::from(request.clone()).encode().unwrap();
+            let mut call = Request::new(payload);
+            if operator {
+                call.metadata_mut().insert(
+                    ployz_core::OPERATOR_SCOPE_HEADER,
+                    tonic::metadata::MetadataValue::from_static("1"),
+                );
+            }
+            #[expect(clippy::wildcard_enum_match_arm, reason = "the table sends only these")]
+            let answer = match request {
+                ployz_core::RpcRequestBody::EnsureContainer(_) => {
+                    service.ensure_container(call).answered().await
+                }
+                ployz_core::RpcRequestBody::EnsurePinnedContainer(_) => {
+                    service.ensure_pinned_container(call).answered().await
+                }
+                ployz_core::RpcRequestBody::PrepareVolumes(_) => {
+                    service.prepare_volumes(call).answered().await
+                }
+                ployz_core::RpcRequestBody::RemoveVolume(_) => {
+                    service.remove_volume(call).answered().await
+                }
+                ployz_core::RpcRequestBody::RemoveVolumeExact(_) => {
+                    service.remove_volume_exact(call).answered().await
+                }
+                ployz_core::RpcRequestBody::RestoreHandoff(_) => {
+                    service.restore_handoff(call).answered().await
+                }
+                ployz_core::RpcRequestBody::ListVolumes(_) => service.list_volumes(call).await,
+                ployz_core::RpcRequestBody::SetVolumeSize(_) => service.set_volume_size(call).await,
+                ployz_core::RpcRequestBody::SeedVolume(_) => service.seed_volume(call).await,
+                ployz_core::RpcRequestBody::SeedCopy(_) => service.seed_copy(call).await,
+                ployz_core::RpcRequestBody::SnapshotVolume(_) => {
+                    service.snapshot_volume(call).await
+                }
+                ployz_core::RpcRequestBody::MirrorVolume(_) => service.mirror_volume(call).await,
+                ployz_core::RpcRequestBody::UpdateContainerLimits(_) => {
+                    service.update_container_limits(call).await
+                }
+                ployz_core::RpcRequestBody::UpdateContainerPlacement(_) => {
+                    service.update_container_placement(call).await
+                }
+                ployz_core::RpcRequestBody::ClosePreview(_) => service.close_preview(call).await,
+                ployz_core::RpcRequestBody::RestoreTrash(_) => service.restore_trash(call).await,
+                ployz_core::RpcRequestBody::RestoreTrashInto(_) => {
+                    service.restore_trash_into(call).await
+                }
+                ployz_core::RpcRequestBody::RemoveKeptVolumes(_) => {
+                    service.remove_kept_volumes(call).await
+                }
+                ployz_core::RpcRequestBody::AcquireDeployLease(_) => {
+                    service.acquire_deploy_lease(call).await
+                }
+                other => panic!("no row sends {other:?}"),
+            };
+            answer.unwrap().into_inner().decode_response().unwrap().body
+        })
+    };
+    let send = |body: Value| send_as(body, false);
+    let ask = |environment: &'static str| {
+        json!({"command": "acquire_deploy_lease", "payload": {
+            "environment": environment, "holder_run": "deploy-1",
+            "resend_key": DeployLeaseResendKey::random(), "ttl_seconds": 60,
+        }})
+    };
+    let grant = |environment: &'static str| async move {
+        let body = send(ask(environment)).await;
+        let RpcResponseBody::DeployLeaseAcquired(DeployLeaseAcquired::Granted { lease_id, .. }) =
+            body
+        else {
+            panic!("a free Environment is granted, got {body:?}");
+        };
+        DeployLease {
+            environment: ployz_core::Namespace::parse(environment).unwrap(),
+            lease_id,
+        }
+    };
+    let app = grant("app").await;
+    let web = grant("web").await;
+    let stale = DeployLease {
+        environment: app.environment.clone(),
+        lease_id: DeployLeaseId::random(),
+    };
+    let reason = |body: &RpcResponseBody| {
+        let RpcResponseBody::Error(error) = body else {
+            return None;
+        };
+        (error.code == RpcErrorCode::Conflict)
+            .then(|| error.details.get("reason").and_then(Value::as_str))
+            .flatten()
+            .map(str::to_owned)
+    };
+    let lost =
+        |body: &RpcResponseBody| reason(body).as_deref() == Some(ployz_core::DEPLOY_LEASE_LOST);
+    let key = json!({"key": {"namespace": "app", "service": "api",
+        "kind": "service_container", "creation_key": "k1"}});
+    let rows = fence_rows(&container, &kept, &cluster_key(&machine));
+    for (command, payload, scoped) in rows {
+        let leased = |lease: &DeployLease| {
+            let mut payload = payload.clone();
+            let lease = serde_json::to_value(lease).unwrap();
+            let carrier = match payload.get_mut("seed") {
+                Some(seed) => seed,
+                None => &mut payload,
+            };
+            carrier
+                .as_object_mut()
+                .expect("a request body is an object")
+                .insert("deploy_lease".to_owned(), lease);
+            json!({"command": command, "payload": payload})
+        };
+        let answer = send(leased(&stale)).await;
+        assert!(
+            lost(&answer),
+            "{command} under a lease that is no grant: {answer:?}"
+        );
+        if scoped {
+            let answer = send(leased(&web)).await;
+            assert!(
+                lost(&answer),
+                "{command} touching app under web's lease: {answer:?}"
+            );
+        }
+    }
+    // Under app's own live lease, a step still reaching into web is refused: a Move landing
+    // into a web Volume, and a new app Container mounting a web Volume.
+    let mut into_web = serde_json::to_value(ployz_core::MirrorVolumeRequest {
+        name: ployz_core::DockerVolumeName::parse("app_data").unwrap(),
+        ask: ployz_core::MirrorAsk::Land {
+            slot: ployz_core::SlotId::new(7),
+            into: ployz_core::DockerVolumeName::parse("web_moved").unwrap(),
+            origin: ployz_core::VolumeOrigin::legacy(
+                &ployz_core::DockerVolumeName::parse("app_data").unwrap(),
+            ),
+            point: ployz_core::SnapshotGuid::new(7),
+            signed: Box::new(
+                serde_json::from_value(json!({"want": {"state": "stopped",
+                "container": key, "drain": 0}}))
+                .unwrap(),
+            ),
+        },
+        approval: None,
+        deploy_lease: Some(app.clone()),
+    })
+    .unwrap();
+    let answer = send(json!({"command": "mirror_volume", "payload": into_web.take()})).await;
+    assert!(
+        lost(&answer),
+        "a Land into web under app's lease: {answer:?}"
+    );
+    let answer = send(json!({"command": "ensure_container", "payload": {
+        "want": want_of("api", mounting("web_data", "web"), false), "deploy_lease": app}}))
+    .await;
+    assert!(
+        lost(&answer),
+        "an app Container mounting web's Volume under app's lease: {answer:?}"
+    );
+    // A Held want whose hand-off slot is web's reaches into web.
+    let answer = send(json!({"command": "ensure_container", "payload": {
+        "want": {"state": "held", "container": {"id": container}, "run": "deploy-1",
+                 "expect": null, "handoff": {"namespace": "web", "service": "api",
+                 "kind": "service_container", "creation_key": "k1"}},
+        "deploy_lease": app}}))
+    .await;
+    assert!(
+        lost(&answer),
+        "a hand-off into web under app's lease: {answer:?}"
+    );
+    // With no lease at all, a hand-off into another Environment is refused outright.
+    let answer = send(json!({"command": "ensure_container", "payload": {
+        "want": {"state": "held", "container": {"id": container}, "run": "deploy-1",
+                 "expect": null, "handoff": {"namespace": "web", "service": "api",
+                 "kind": "service_container", "creation_key": "k1"}}}}))
+    .await;
+    assert!(
+        matches!(&answer, RpcResponseBody::EnsuredContainer(ployz_core::EnsuredContainer::Refused { refusal, .. })
+            if refusal.reason == ployz_core::ContainerRefusalReason::StaleReplaces),
+        "a hand-off into another Environment: {answer:?}"
+    );
+    // Within app, sameness is by ServiceId: a hand-off into a slot another Service holds is
+    // refused, and one into a slot its own Service holds under a new name is not.
+    let service = ployz_core::ServiceId::random();
+    let old = container_in(&machine, "api", service, "old-0001").await;
+    container_in(
+        &machine,
+        "api",
+        ployz_core::ServiceId::random(),
+        "other-0001",
+    )
+    .await;
+    container_in(&machine, "api2", service, "renamed-0001").await;
+    let hand_off = |name: &str, key: &str| {
+        json!({"command": "ensure_container", "payload": {
+            "want": {"state": "held", "container": {"id": old}, "run": "deploy-2",
+                     "expect": null, "handoff": {"namespace": "app", "service": name,
+                     "kind": "service_container", "creation_key": key}}}})
+    };
+    let stale = |body: &RpcResponseBody| {
+        matches!(body, RpcResponseBody::EnsuredContainer(ployz_core::EnsuredContainer::Refused { refusal, .. })
+            if refusal.reason == ployz_core::ContainerRefusalReason::StaleReplaces)
+    };
+    let answer = send(hand_off("api", "other-0001")).await;
+    assert!(
+        stale(&answer),
+        "a hand-off to another Service's slot: {answer:?}"
+    );
+    let answer = send(hand_off("api2", "renamed-0001")).await;
+    assert!(
+        !stale(&answer),
+        "a hand-off to its own Service under a new name: {answer:?}"
+    );
+    // A removal resent after it landed converges under the run's lease.
+    let answer = send(json!({"command": "ensure_container", "payload": {
+        "want": {"state": "gone", "container": {"id": "d".repeat(64)}, "drain": 0},
+        "deploy_lease": app}}))
+    .await;
+    assert!(
+        matches!(answer, RpcResponseBody::EnsuredContainer(_)),
+        "a resent removal of a Container already gone: {answer:?}"
+    );
+    let answer = send(json!({"command": "list_volumes", "payload": {"deploy_lease": app}})).await;
+    assert!(
+        !lost(&answer),
+        "the live lease passes the fence: {answer:?}"
+    );
+    let answer = send(json!({"command": "remove_volume",
+        "payload": {"name": "loose", "force": false, "deploy_lease": app}}))
+    .await;
+    assert!(
+        lost(&answer),
+        "a Volume in no Environment is outside every lease: {answer:?}"
+    );
+
+    // A step with no lease: an Operator's waits out a run holding its Environment, and a
+    // person's with Full access, or one in an Environment no run holds, goes through.
+    let held =
+        |body: &RpcResponseBody| reason(body).as_deref() == Some(ployz_core::DEPLOY_LEASE_HELD);
+    let remove =
+        |name: &str| json!({"command": "remove_volume", "payload": {"name": name, "force": false}});
+    let answer = send_as(remove("app_data"), true).await;
+    assert!(
+        held(&answer),
+        "an Operator's unleased removal in app: {answer:?}"
+    );
+    let answer = send_as(remove("orders"), true).await;
+    assert!(
+        held(&answer),
+        "an Operator's unleased removal of app's labeled Volume: {answer:?}"
+    );
+    let answer = send_as(
+        json!({"command": "remove_kept_volumes", "payload": {"volumes": [kept]}}),
+        true,
+    )
+    .await;
+    assert!(
+        held(&answer),
+        "an Operator's unleased removal of app's Kept Volume: {answer:?}"
+    );
+    let answer = send_as(remove("other_data"), true).await;
+    assert!(
+        !held(&answer),
+        "an Operator's unleased removal elsewhere: {answer:?}"
+    );
+    let answer = send_as(remove("app_data"), false).await;
+    assert!(
+        !held(&answer),
+        "a Full caller's unleased removal in app: {answer:?}"
+    );
+    std::fs::remove_dir_all(&machine.data_dir).ok();
+}
+
+/// An Operator's step with no lease holds its Environment until its work ends, even when
+/// its caller stops waiting, so no grant lands mid-step.
+#[tokio::test]
+async fn a_grant_waits_for_an_unleased_step_its_caller_abandoned() {
+    use ployz_core::DeployLeaseAcquired;
+
+    let machine = Enforcing::new().await;
+    let local = machine
+        .service
+        .local
+        .clone()
+        .at(ployzd_core::machine::Call::new(
+            ployzd_core::machine::Caller::Routed,
+            ployz_core::ManagementScope::Operator,
+            true,
+        ));
+    let name = ployz_core::DockerVolumeName::parse("app_data").unwrap();
+    let fence = local
+        .deploy_fence(
+            None,
+            ployzd_core::machine::local_machine::deploy_lease::Touches::Volumes(&[&name]),
+        )
+        .await
+        .unwrap();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let (started, began) = tokio::sync::oneshot::channel::<()>();
+    let step = tokio::spawn(ployzd_core::machine::local_machine::deploy_lease::under(
+        fence,
+        async move {
+            started.send(()).unwrap();
+            released.await.ok();
+        },
+    ));
+    began.await.unwrap();
+    // The caller stops waiting; the step's work runs on under its fence.
+    step.abort();
+    assert!(step.await.unwrap_err().is_cancelled());
+    let acquire = || {
+        let local = local.clone();
+        async move {
+            local
+                .acquire_deploy_lease(ployz_core::AcquireDeployLeaseRequest {
+                    environment: ployz_core::Namespace::parse("app").unwrap(),
+                    holder_run: ployz_core::DeploymentLogId::parse("deploy-1").unwrap(),
+                    resend_key: DeployLeaseResendKey::random(),
+                    ttl_seconds: 60,
+                })
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        acquire().await,
+        DeployLeaseAcquired::Held {
+            holder_run: None,
+            expires_in_seconds: 0,
+        }
+    );
+    release.send(()).unwrap();
+    let granted = loop {
+        let answer = acquire().await;
+        if matches!(answer, DeployLeaseAcquired::Granted { .. }) {
+            break answer;
+        }
+        tokio::task::yield_now().await;
+    };
+    assert!(matches!(granted, DeployLeaseAcquired::Granted { .. }));
+    std::fs::remove_dir_all(&machine.data_dir).ok();
+}
+
+/// One row per fenced route: the route, its request, and whether it names its Environment,
+/// so a live lease of another Environment is refused too.
+fn fence_rows(
+    container: &ployz_core::ContainerId,
+    kept: &str,
+    cluster: &ployz_core::SealingPublicKey,
+) -> Vec<(&'static str, Value, bool)> {
+    let key = json!({"key": {"namespace": "app", "service": "api",
+        "kind": "service_container", "creation_key": "k1"}});
+    let storage = serde_json::to_value(ployz_core::ServiceStorageSpec::from(
+        &serde_json::from_value::<ployz_core::ResolvedServiceSpec>(mounting("app_data", "app"))
+            .unwrap(),
+    ))
+    .unwrap();
+    let land = serde_json::to_value(ployz_core::MirrorVolumeRequest {
+        name: ployz_core::DockerVolumeName::parse("app_data").unwrap(),
+        ask: ployz_core::MirrorAsk::Land {
+            slot: ployz_core::SlotId::new(7),
+            into: ployz_core::DockerVolumeName::parse("app_moved").unwrap(),
+            origin: ployz_core::VolumeOrigin::legacy(
+                &ployz_core::DockerVolumeName::parse("app_data").unwrap(),
+            ),
+            point: ployz_core::SnapshotGuid::new(7),
+            signed: Box::new(
+                serde_json::from_value(
+                    json!({"want": {"state": "stopped", "container": key, "drain": 0}}),
+                )
+                .unwrap(),
+            ),
+        },
+        approval: None,
+        deploy_lease: None,
+    })
+    .unwrap();
+    let unsigned = unsigned_copy(cluster);
+    vec![
+        (
+            "ensure_container",
+            json!({"want": {"state": "stopped", "container": key, "drain": 0}}),
+            true,
+        ),
+        (
+            "ensure_container",
+            json!({"want": {"state": "gone", "container": {"id": container}, "drain": 0}}),
+            true,
+        ),
+        (
+            "ensure_container",
+            json!({"want": want_of("api", mounting("web_data", "web"), false)}),
+            true,
+        ),
+        (
+            "ensure_pinned_container",
+            json!({"want": pinned(new_want("api", "nginx:1.29-alpine"))}),
+            true,
+        ),
+        ("prepare_volumes", json!({"specs": [storage]}), true),
+        ("list_volumes", json!({}), false),
+        (
+            "remove_volume",
+            json!({"name": "app_data", "force": false}),
+            true,
+        ),
+        (
+            "remove_volume",
+            json!({"name": "orders", "force": false}),
+            true,
+        ),
+        (
+            "remove_volume_exact",
+            json!({"name": "app_data", "incarnation": "zfs:7", "force": false}),
+            true,
+        ),
+        (
+            "set_volume_size",
+            json!({"name": "app_data", "maximum_bytes": 2_147_483_648_u64}),
+            true,
+        ),
+        (
+            "seed_volume",
+            json!({"name": "app_data", "into": "app_restore", "guid": "7"}),
+            true,
+        ),
+        (
+            "seed_copy",
+            json!({"seed": {"name": "app_data", "into": "app_restore", "guid": "7"},
+            "step": unsigned}),
+            true,
+        ),
+        (
+            "snapshot_volume",
+            json!({"name": "app_data", "ask": {"kind": "manual", "request": "r1"}}),
+            true,
+        ),
+        ("mirror_volume", land, true),
+        (
+            "restore_handoff",
+            json!({"run": "b".repeat(32), "service": "app/api"}),
+            true,
+        ),
+        (
+            "update_container_limits",
+            json!({"container_id": container, "spec": spec("api", "nginx:1.29-alpine")}),
+            true,
+        ),
+        (
+            "update_container_placement",
+            json!({"container_id": container, "spec": spec("api", "nginx:1.29-alpine")}),
+            true,
+        ),
+        ("close_preview", json!({"namespace": "app"}), true),
+        (
+            "restore_trash_into",
+            json!({"id": "a".repeat(26), "into": "app_restore",
+            "birth": {"namespace": "app", "name": "restore", "made_at": 1_000,
+                          "nonce": "0".repeat(32)},
+            "bound": 1_073_741_824_u64}),
+            true,
+        ),
+        ("remove_kept_volumes", json!({"volumes": [kept]}), true),
+        // The Trash is read only once the restore's approval passed, which a fixture with no
+        // volume plugin can't answer, so only a dead lease is refused here.
+        ("restore_trash", json!({"id": "a".repeat(26)}), false),
+    ]
 }

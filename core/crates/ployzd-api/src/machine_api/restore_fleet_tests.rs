@@ -74,6 +74,7 @@ fn restore_over<'a>(
 ) -> LocalBoxFuture<'a, Vec<HandoffRestored>> {
     let mut request = Request::new(
         op::RestoreHandoff::into_request(RestoreHandoffRequest {
+            deploy_lease: None,
             run: self::run(run),
             service: service(name),
             service_id: Some(spec(name).service_id),
@@ -193,6 +194,7 @@ fn operator(
 ) -> LocalBoxFuture<'_, Result<EnsuredContainer, tonic::Status>> {
     let mut request = Request::new(
         op::EnsureContainer::into_request(EnsureContainerRequest {
+            deploy_lease: None,
             want,
             rule: None,
             versions: Vec::new(),

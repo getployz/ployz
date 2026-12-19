@@ -1,0 +1,71 @@
+---
+name: verify-deploy-lease
+description: Model-check per-Machine Deploy leases, one per Environment on each Machine (AcquireDeployLease, RenewDeployLease, ReleaseDeployLease with held_throughout, an operator's BreakDeployLease, the TTL on the Machine's clock, and the fence every step carrying `deploy_lease` passes), and the driver that acquires in MachineId order, skips an unreachable Machine and needs every candidate leased for a Managed Volume's first copy, via core/crates/ployz-verify/src/deploy_lease.rs. Use when a change touches DeployLeases (acquire, renew, release, break_lease, admit) or LocalMachine::deploy_fence, admit_unleased or Touches in core/crates/ployzd-core/src/machine/local_machine/deploy_lease.rs, the deploy_lease field or the `fenced!` check on any handler in core/crates/ployzd-api/src/machine_api/local.rs, the wire types in core/crates/ployz-core/src/rpc/deploy_lease.rs, or Leases (acquire, first_copy, renew, release) in core/crates/ployz-client/src/deploy/lease.rs.
+covers:
+  - core/crates/ployz-client/src/deploy/lease.rs
+  - core/crates/ployz-core/src/rpc/deploy_lease.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/machine/local_machine/deploy_lease.rs
+sync:
+---
+
+# Verify Deploy leases
+
+The model in `core/crates/ployz-verify/src/deploy_lease.rs` explores every interleaving of two drivers on one Environment across three Servers, one step at a time:
+
+- **Each Machine** grants one lease per Environment (`DeployLeases::acquire`), with a fresh `lease_id` no earlier grant had. It admits a step only when the step's lease is its current live grant (`DeployLeases::admit`, through `LocalMachine::deploy_fence`). The TTL lapses on the Machine's clock only while the holder is silent. A lapsed lease admits nothing and frees the Environment. A restart drops every lease, and an operator's break ends one.
+- **Each driver** (`Leases::acquire`) takes its Machines in `MachineId` order, waits while another run holds one, and skips one it can't reach. It sends its steps under each Machine's lease, then releases. It reports a Machine done only when every step landed and the release answered `held_throughout: true` (`Leases::release`).
+- **A Create** names the copy it replaces, and the Machine answers a resend from the slot it already filled.
+- **A first copy** of a Managed Volume lists every candidate under its lease and needs every candidate leased (`Leases::first_copy`) and every listing answered.
+
+Around them, drivers stall, resume, die and rerun as a new run, and lose a reply and resend. A Machine crashes and boots, an operator breaks a lease, and in a split each driver reaches one Server.
+
+The four properties:
+
+- **No stale step.** Every step a Machine takes comes under its sender's current live grant.
+- **No false success.** A driver never reports a Machine done after another driver's step landed there during its run.
+- **No dual first copy.** At most one Server holds a first copy of the Volume.
+- **No deadlock.** Two live drivers never each wait on a lease the other holds.
+
+The harm when one breaks: a stalled run overwrites a newer Deploy, a run reports success for a Server another run changed, a Managed Volume gets two first copies on the two sides of a split, or two Deploys wait on each other forever.
+
+## Run it
+
+```
+cd core && cargo test -p ployz-verify deploy_lease -- --nocapture
+```
+
+The nine tests take about ten seconds together. The largest world, a drain beside a deploy, has about 3.5 million states. CI runs them in the workspace nextest.
+
+Green means all nine pass:
+
+- Five tests check the full contract, each in its own world: deploys with stalls, lost replies and breaks; deploys with driver deaths and a Machine crash; a drain of A onto C beside a deploy to A and B; first copies under stalls and crashes; and first copies across a split. Every property holds, and every witness of the world is reached: both drivers done, a driver that waited and then finished, a stalled driver's late step refused, a down Server skipped while the others finish, a rerun that finishes, a resent Create answered from its slot, a first copy made, and a first copy refused for a candidate out of reach.
+- Four tests each take out one rule (`Gap`) and print the shortest run that breaks a property:
+  - `NoFence`: a driver stalls, its lease lapses, and it steps anyway. This breaks "no stale step".
+  - `NoHeldThroughout`: a release answers success for a lease another run took. This breaks "no false success".
+  - `Unordered`: each driver acquires in its plan's order and each holds what the other waits for. This breaks "no deadlock".
+  - `ReachableOnly`: each side of a split leases only the candidate it reaches and makes a first copy there. This breaks "no dual first copy".
+
+## Read a counterexample
+
+Each line is one action in order. `Acquire`, `Step` and `Release` advance a driver. `Lapse(S)` is S's TTL running out, `Crash`, `Boot` and `Break` act on a Server, and `Stall`, `Resume`, `Die` and `Rerun` act on a driver. Confirm each step against the function the header names before you call it a bug. A step the code cannot take is a model error, so fix the model and say so. Never weaken a property to turn a run green.
+
+## Keep the model in step
+
+When a change alters what a grant admits, when a lease lapses, what a release answers, the order a driver acquires in, or what a first copy needs:
+
+1. Change the matching arm of `acquire`, `step`, `release` or `driver_actions`, citing the function it copies.
+2. Give a new rule a `Gap` that takes it out, and a test that expects its counterexample.
+3. Change a property's text only when the design changed, and say why in the PR.
+
+## Bounds and blind spots
+
+Bounds: two drivers, three Servers, one Environment, one Service, one Managed Volume. Each driver gets one stall, one death and rerun, and one lost reply. One Machine crashes, and each Machine takes one break.
+
+The model leaves these out:
+
+- renewal timing: a live driver renews in time, and a late renewal counts as a stall;
+- what a step does beyond the Service's copy and the Volume's first copy;
+- a Managed Volume's move, which `volume_fence` checks;
+- a step with no lease. The Machine passes one from a Full caller, a person at the Server or their Device. It refuses an Operator's while another run holds a live lease on its Environment, and admits it otherwise under the Environment's step lock;
+- a step still running when the next grant is asked for. The step's fence lives in its own task (`under`) until its work ends, even when its caller leaves. `DeployLeases` answers a new ask `Held` meanwhile, and a break ends the grant at once but waits for the step. So the model takes each step as one action.

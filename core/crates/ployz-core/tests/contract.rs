@@ -1449,6 +1449,7 @@ fn volume_and_container_commands_keep_machine_local_inputs_exact() {
     );
     assert_eq!(
         op::RemoveVolume::into_request(RemoveVolumeRequest {
+            deploy_lease: None,
             name: name.clone(),
             force: true,
         })
@@ -1458,6 +1459,7 @@ fn volume_and_container_commands_keep_machine_local_inputs_exact() {
         .unwrap()
         .body,
         RpcRequestBody::RemoveVolume(RemoveVolumeRequest {
+            deploy_lease: None,
             name: name.clone(),
             force: true,
         })
@@ -1515,6 +1517,7 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
         "creation_key": "deploy/slot-1"
     });
     let running = EnsureContainerRequest {
+        deploy_lease: None,
         rule: None,
         versions: Vec::new(),
         want: ContainerWant::Running {

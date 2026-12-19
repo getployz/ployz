@@ -10,6 +10,7 @@
 //! which covers a Container made outside Ployz.
 
 use std::{
+    collections::BTreeSet,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -148,6 +149,23 @@ impl Lifecycle {
         Ok(listed)
     }
 
+    /// The Environment of the Volume this Machine kept as `name`, or `None` when it kept
+    /// none: a Kept Volume is anonymous, and only its record says whose it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the record can't be read.
+    pub async fn kept_environment(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Option<ployz_core::Namespace>, Error> {
+        Ok(self
+            .specs
+            .kept_volume(name)
+            .await?
+            .map(|record| record.volume.namespace))
+    }
+
     /// Removes each of `names` that is still the exact Volume this Machine recorded as
     /// kept, and that no Container, running or not, mounts and no stored spec names. Never
     /// forced.
@@ -157,13 +175,16 @@ impl Lifecycle {
     /// Returns when the record or the stored specs can't be read, the record can't be
     /// written, or Docker can't list who mounts a Volume. Results for the names before it
     /// stand.
+    /// `covers` is the Environments the step's Deploy fence admitted it in, or `None` for a
+    /// step no fence holds; a Volume kept in another since then stays.
     pub async fn remove_kept_volumes(
         &self,
         names: Vec<DockerVolumeName>,
+        covers: Option<&BTreeSet<ployz_core::Namespace>>,
     ) -> Result<Vec<KeptVolumeRemoval>, Error> {
         let mut results = Vec::with_capacity(names.len());
         for volume in names {
-            let outcome = self.remove_kept_volume(&volume).await?;
+            let outcome = self.remove_kept_volume(&volume, covers).await?;
             results.push(KeptVolumeRemoval { volume, outcome });
         }
         Ok(results)
@@ -172,10 +193,16 @@ impl Lifecycle {
     async fn remove_kept_volume(
         &self,
         name: &DockerVolumeName,
+        covers: Option<&BTreeSet<ployz_core::Namespace>>,
     ) -> Result<KeptVolumeRemovalOutcome, Error> {
         let Some(record) = self.specs.kept_volume(name).await? else {
             return Ok(KeptVolumeRemovalOutcome::NotKept);
         };
+        // The fence admitted the step before this record was written, when the Volume was
+        // still a live Container's.
+        if covers.is_some_and(|covers| !covers.contains(&record.volume.namespace)) {
+            return Ok(KeptVolumeRemovalOutcome::Leased);
+        }
         // A spec whose Container Docker lost, or that has not started it again, still
         // mounts the Volume by name when it runs.
         let naming = self.specs.specs_naming(name).await?;
@@ -392,7 +419,7 @@ mod tests {
     ) -> KeptVolumeRemovalOutcome {
         let mut results = runtime
             .lifecycle()
-            .remove_kept_volumes(vec![volume.clone()])
+            .remove_kept_volumes(vec![volume.clone()], None)
             .await
             .unwrap();
         assert_eq!(results.len(), 1);
@@ -438,6 +465,35 @@ mod tests {
                 size_bytes: None,
             },
             "listed with where it came from; a size it couldn't measure is unknown, not zero"
+        );
+    }
+
+    /// A step admitted while the Volume was still a live Container's, in no Environment it
+    /// could name, finds it kept in `app` by the time it runs, and leaves it.
+    #[tokio::test]
+    async fn a_removal_admitted_before_the_volume_was_kept_leaves_another_environment_s() {
+        let (runtime, fake, containers) = machine_with_image_volume().await;
+        let (_, volume) = scale_down(&runtime, &containers, "plan:0").await;
+        let web = BTreeSet::from([Namespace::parse("web").unwrap()]);
+        let results = runtime
+            .lifecycle()
+            .remove_kept_volumes(vec![volume.clone()], Some(&web))
+            .await
+            .unwrap();
+        assert_eq!(
+            results.first().map(|removal| &removal.outcome),
+            Some(&KeptVolumeRemovalOutcome::Leased)
+        );
+        assert!(exists(&fake, &volume));
+        let app = BTreeSet::from([Namespace::parse("app").unwrap()]);
+        let results = runtime
+            .lifecycle()
+            .remove_kept_volumes(vec![volume.clone()], Some(&app))
+            .await
+            .unwrap();
+        assert_eq!(
+            results.first().map(|removal| &removal.outcome),
+            Some(&KeptVolumeRemovalOutcome::Removed)
         );
     }
 

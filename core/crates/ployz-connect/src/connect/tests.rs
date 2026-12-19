@@ -1288,7 +1288,10 @@ async fn prepare_volumes_answered_with(answer: Result<RpcError, tonic::Status>) 
     client.enter_at(ployz_core::MachineId::parse(MACHINE_2).unwrap());
     let error = client
         .call_shared::<ployz_core::op::PrepareVolumes>(
-            ployz_core::PrepareVolumesRequest { specs: Vec::new() },
+            ployz_core::PrepareVolumesRequest {
+                specs: Vec::new(),
+                deploy_lease: None,
+            },
             Call::once().to(&MachineTarget::parse(MACHINE_2).unwrap()),
         )
         .await

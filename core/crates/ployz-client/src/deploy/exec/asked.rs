@@ -40,6 +40,7 @@ pub(super) async fn before_start<C: MachineOperations>(
     } in &asked.volumes
     {
         let request = SnapshotVolumeRequest {
+            deploy_lease: None,
             name: volume.clone(),
             ask: SnapshotAsk::Asked {
                 deployment: shared.plan.run().clone(),

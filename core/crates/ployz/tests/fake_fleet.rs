@@ -85,6 +85,7 @@ fn to(machine: &str) -> MachineTarget {
 
 fn stop(container: &str) -> EnsureContainerRequest {
     EnsureContainerRequest {
+        deploy_lease: None,
         rule: None,
         versions: Vec::new(),
         want: ContainerWant::Stopped {
@@ -310,6 +311,7 @@ async fn an_unmodeled_command_is_recorded_and_answers_unimplemented() {
     let error = client
         .call::<op::EnsureContainer>(
             EnsureContainerRequest {
+                deploy_lease: None,
                 rule: None,
                 versions: Vec::new(),
                 want: ContainerWant::Gone {
@@ -388,6 +390,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
         client
             .call::<op::EnsureContainer>(
                 EnsureContainerRequest {
+                    deploy_lease: None,
                     want,
                     rule: None,
                     versions: Vec::new(),

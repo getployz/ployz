@@ -452,6 +452,7 @@ async fn restore_call(
     client
         .call_shared::<op::RestoreTrash>(
             RestoreTrashRequest {
+                deploy_lease: None,
                 id,
                 promote,
                 replace,

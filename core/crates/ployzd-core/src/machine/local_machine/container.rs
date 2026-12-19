@@ -1129,16 +1129,19 @@ impl LocalMachine {
     ///
     /// Returns when Docker is unavailable, admission is busy, or the record or Docker's
     /// Container list can't be read.
+    /// Remove Kept Volumes; `covers` is what the step's Deploy fence admitted it in, or
+    /// `None` for a Full caller's step, which no fence holds.
     pub async fn remove_kept_volumes(
         &self,
         request: RemoveKeptVolumesRequest,
+        covers: Option<std::collections::BTreeSet<ployz_core::Namespace>>,
     ) -> Result<KeptVolumesRemoved, Error> {
         self.finish_mutation(move |local| async move {
             Ok(KeptVolumesRemoved {
                 results: local
                     .docker()?
                     .lifecycle()
-                    .remove_kept_volumes(request.volumes)
+                    .remove_kept_volumes(request.volumes, covers.as_ref())
                     .await?,
             })
         })

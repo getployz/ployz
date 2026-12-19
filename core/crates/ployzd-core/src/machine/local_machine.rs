@@ -42,6 +42,7 @@ pub struct LocalMachine {
     proc_root: PathBuf,
     settled: container::SettledCreations,
     approvals: Arc<ConsumptionLog>,
+    deploy_leases: Arc<deploy_lease::DeployLeases>,
     pacing: private_access::Pacing,
     /// The lock `Volume.Seed`, `SetVolumeSize`, `Fence`, and `Land` hold through each switch,
     /// and every create or start of a Provisioned Volume's holder waits out.
@@ -106,6 +107,7 @@ pub(crate) use order::Claims;
 mod approval_clock;
 mod consumption;
 mod container;
+pub mod deploy_lease;
 mod forget;
 mod ingress_doors;
 mod login;
@@ -210,6 +212,12 @@ pub enum Error {
     NotParticipating,
     #[error("a Restore refused Deploy run {0} for this Service on this Server")]
     RunRestored(DeploymentLogId),
+    /// The step's Deploy lease lapsed, or another run, a break or a restart took it.
+    #[error("This Server no longer holds this run's Deploy lease for the Environment.")]
+    DeployLeaseLost,
+    /// An Operator's step with no lease, in an Environment another run holds a live lease on.
+    #[error("A Deploy holds this Environment on this Server. Wait for it, or break its lease.")]
+    DeployLeaseHeld,
     #[error("{0}")]
     Unavailable(&'static str),
     #[error("this Server has not received the Cluster network yet")]
@@ -385,6 +393,7 @@ impl LocalMachine {
             zpool: PathBuf::from("zpool"),
             proc_root: PathBuf::from("/proc"),
             settled: container::SettledCreations::default(),
+            deploy_leases: Arc::default(),
             pacing: private_access::Pacing::default(),
             switch: Arc::default(),
             in_switch: switch::InSwitch::default(),

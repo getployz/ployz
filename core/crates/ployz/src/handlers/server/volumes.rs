@@ -147,7 +147,10 @@ async fn remove(
 ) -> Result<Vec<KeptVolumeRemoval>, Error> {
     client
         .call_shared::<op::RemoveKeptVolumes>(
-            RemoveKeptVolumesRequest { volumes },
+            RemoveKeptVolumesRequest {
+                volumes,
+                deploy_lease: None,
+            },
             Call::once().to(target),
         )
         .await
@@ -340,6 +343,7 @@ fn result(outcome: &KeptVolumeRemovalOutcome) -> String {
                 .join(", ")
         ),
         KeptVolumeRemovalOutcome::NotKept => "still there: the Server didn't keep it".into(),
+        KeptVolumeRemovalOutcome::Leased => "still there: a Deploy holds its Environment".into(),
         KeptVolumeRemovalOutcome::Failed { message } => format!("not deleted: {message}"),
         KeptVolumeRemovalOutcome::Unrecognized => "unknown; upgrade ployz to read it".into(),
     }

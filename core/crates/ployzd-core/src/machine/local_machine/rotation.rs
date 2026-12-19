@@ -123,6 +123,18 @@ impl LocalMachine {
                 rotation_written: false,
             }),
             Checked::Refused(refusal) => Ok(refused(now, refusal)),
+            // The copy a stop-first Deploy hands off is replaced only by its own Service, so a
+            // Restore of it never removes another Service's Container. Sameness is by
+            // ServiceId: the slot may carry a new name, since a rename keeps the Service.
+            Checked::Allowed(_) if self.foreign_handoff(&copy, handoff.as_ref()).await? => {
+                Ok(refused(
+                    now,
+                    refuse(
+                        ContainerRefusalReason::StaleReplaces,
+                        "the hand-off names a slot of another Service",
+                    ),
+                ))
+            }
             Checked::Allowed(_) => {
                 let handoff = match (&want, handoff) {
                     (RotationWant::Held(run), Some(slot)) => HandoffWrite::Mark(Handoff {
@@ -136,6 +148,26 @@ impl LocalMachine {
                 self.write(copy, (want, None), expect, None, handoff).await
             }
         }
+    }
+
+    /// Whether `slot` lies in another Environment, or holds a Container of another Service
+    /// than `copy`'s. An empty slot waits for the run's own replacement.
+    async fn foreign_handoff(
+        &self,
+        copy: &CopyState,
+        slot: Option<&SlotKey>,
+    ) -> Result<bool, Error> {
+        let Some(slot) = slot else {
+            return Ok(false);
+        };
+        if slot.namespace != copy.service.namespace {
+            return Ok(true);
+        }
+        Ok(self
+            .container_now(&ContainerLocator::Key(slot.clone()))
+            .await?
+            .present()
+            .is_some_and(|occupant| occupant.service_id() != copy.service_id))
     }
 
     async fn unrestartable(

@@ -818,6 +818,7 @@ fn gone(container: ContainerId) -> ContainerWant {
 /// `want` sent to `node` over the wire, answered or refused.
 async fn ensure_answer(node: &Node, want: ContainerWant) -> RpcResponse {
     let request = op::EnsureContainer::into_request(EnsureContainerRequest {
+        deploy_lease: None,
         want,
         rule: None,
         versions: Vec::new(),
@@ -2543,6 +2544,7 @@ fn creation_on_wire(
             run: None,
         };
         let request = op::EnsureContainer::into_request(EnsureContainerRequest {
+            deploy_lease: None,
             want,
             rule: None,
             versions: Vec::new(),

@@ -523,12 +523,13 @@ async fn a_trash_restore_of_another_servers_preview_changes_nothing() {
     let (served, _server) = plugin.serve(&dir.0);
     let machine = fixture.machine.clone().with_plugin(served);
     let request = ployz_core::RestoreTrashRequest {
+        deploy_lease: None,
         id: ployz_core::TrashId::parse(&id).unwrap(),
         promote: false,
         replace: None,
         approval: None,
     };
-    let refused = machine.restore_trash(&request).await;
+    let refused = machine.restore_trash(&request, None).await;
     assert!(
         matches!(refused, Err(Error::PreviewRefused(_))),
         "{refused:?}"
@@ -563,12 +564,13 @@ async fn a_trash_restore_of_an_entry_not_listed_readable_changes_nothing() {
     let (served, _server) = plugin.serve(&dir.0);
     let machine = fixture.machine.clone().with_plugin(served);
     let request = ployz_core::RestoreTrashRequest {
+        deploy_lease: None,
         id: ployz_core::TrashId::parse(&id).unwrap(),
         promote: false,
         replace: None,
         approval: None,
     };
-    let refused = machine.restore_trash(&request).await;
+    let refused = machine.restore_trash(&request, None).await;
     assert!(
         matches!(
             refused,
@@ -888,6 +890,7 @@ async fn an_operators_restore_into_a_new_volume_takes_only_an_approval_of_that_v
         .at_operator_scope();
     let elsewhere = ployz_core::MachineId::parse("5".repeat(32)).unwrap();
     let restore = |approval| ployz_core::RestoreTrashIntoRequest {
+        deploy_lease: None,
         id,
         into: ployz_core::DockerVolumeName::parse("app_restore").unwrap(),
         birth: birth.clone(),
@@ -1044,5 +1047,97 @@ async fn a_delete_of_a_volume_nobody_holds_removes_nothing_through_the_plugin() 
             .routes_called()
             .iter()
             .all(|route| route != "VolumeDriver.Remove")
+    );
+}
+
+/// A Trash restore is fenced on the Volume its entry was, which only the Trash names: another
+/// Environment's live lease is refused, and so is an Operator's unleased restore while a run
+/// holds that Environment. Neither reaches the plugin's restore.
+#[tokio::test]
+async fn a_trash_restore_is_fenced_on_the_volume_its_entry_was() {
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("trash-restore-fence");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    let id = ployz_core::TrashId::parse("c".repeat(26)).unwrap();
+    plugin.reply(
+        crate::volume_copy::TRASH_LIST_ROUTE,
+        json!({"Ok": {"entries": [{"id": id.to_string(), "place": "root",
+            "name": "app_data", "trashed_at": 0, "expires_at": 0, "used_bytes": 0}]}}),
+    );
+    plugin.reply(
+        crate::volume_copy::TRASH_RESTORE_ROUTE,
+        json!({"Ok": {"id": id.to_string(), "name": "app_data", "place": "root"}}),
+    );
+    let (served, _server) = plugin.serve(&dir.0);
+    let (runtime, _docker) = crate::docker::test_support::fake_runtime_with(
+        crate::docker::test_support::FakeDocker::default(),
+    )
+    .await;
+    let machine = fixture
+        .machine
+        .clone()
+        .with_plugin(served)
+        .with_containers(Some(runtime));
+    let grant = |environment: &str| {
+        let machine = machine.clone();
+        let environment = ployz_core::Namespace::parse(environment).unwrap();
+        async move {
+            let acquired = machine
+                .acquire_deploy_lease(ployz_core::AcquireDeployLeaseRequest {
+                    environment: environment.clone(),
+                    holder_run: ployz_core::DeploymentLogId::parse("deploy-1").unwrap(),
+                    resend_key: ployz_core::DeployLeaseResendKey::random(),
+                    ttl_seconds: 60,
+                })
+                .await
+                .unwrap();
+            let ployz_core::DeployLeaseAcquired::Granted { lease_id, .. } = acquired else {
+                panic!("a free Environment is granted, got {acquired:?}");
+            };
+            ployz_core::DeployLease {
+                environment,
+                lease_id,
+            }
+        }
+    };
+    let web = grant("web").await;
+    grant("app").await;
+    let request = |approval| ployz_core::RestoreTrashRequest {
+        deploy_lease: None,
+        id,
+        promote: false,
+        replace: None,
+        approval,
+    };
+    let refused = machine.restore_trash(&request(None), Some(&web)).await;
+    assert!(
+        matches!(refused, Err(Error::DeployLeaseLost)),
+        "{refused:?}"
+    );
+    let body = ployz_core::authority::TrashApproval::drafted(&ployz_core::authority::TrashTerms {
+        cluster: fixture.cluster,
+        machine: fixture.machine.record().id(),
+        action: ployz_core::authority::TrashAction::Restore,
+        ids: vec![id],
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(fixture.signer.public().into()),
+    });
+    let approval = Signed::sign(&body, &fixture.signer).unwrap();
+    let refused = machine
+        .clone()
+        .at_operator_scope()
+        .restore_trash(&request(Some(approval)), None)
+        .await;
+    assert!(
+        matches!(refused, Err(Error::DeployLeaseHeld)),
+        "{refused:?}"
+    );
+    let calls = plugin.calls.lock().unwrap().clone();
+    assert!(
+        calls
+            .iter()
+            .all(|(route, _)| route != crate::volume_copy::TRASH_RESTORE_ROUTE),
+        "{calls:?}"
     );
 }

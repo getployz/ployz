@@ -196,6 +196,7 @@ impl LocalMachine {
         &self,
         request: SeedCopyRequest,
         step: StepDigest,
+        fence: Option<super::deploy_lease::DeployFence>,
     ) -> Result<Kept, Error> {
         let local = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -205,7 +206,7 @@ impl LocalMachine {
                 .map(|source| source.manifest);
             let kept = keep(local.owner.data_dir(), &request, step, manifest)?;
             if kept == Kept::Started {
-                local.restore_in_background(request, step);
+                local.restore_in_background(request, step, fence);
             }
             Ok(kept)
         })
@@ -219,13 +220,21 @@ impl LocalMachine {
             .await
             .unwrap_or_default();
         for (request, step) in claimed {
-            self.restore_in_background(request, step);
+            self.restore_in_background(request, step, None);
         }
     }
 
-    pub(super) fn restore_in_background(&self, request: SeedCopyRequest, step: StepDigest) {
+    /// Restore in the background, holding `fence`, the Deploy fence of the step that
+    /// started it, until the restore ends.
+    pub(super) fn restore_in_background(
+        &self,
+        request: SeedCopyRequest,
+        step: StepDigest,
+        fence: Option<super::deploy_lease::DeployFence>,
+    ) {
         let local = self.clone();
         tokio::spawn(async move {
+            let _fence = fence;
             let mut wait = RETRY_FIRST;
             let mut tries = 0;
             let ended = loop {

@@ -122,6 +122,9 @@ pub struct RestoreTrashRequest {
     /// needs and a Full caller's doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Signed<TrashApproval>>,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// Where a restore of `id` stands, under the entry's Docker Volume name.
@@ -162,6 +165,9 @@ pub struct RestoreTrashIntoRequest {
     /// an Operator's restore needs and a Full caller's doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Signed<TrashIntoApproval>>,
+    /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_lease: Option<crate::DeployLease>,
 }
 
 /// A restore of entry `id` that made the root of `into`, carrying `origin`. It says only that
