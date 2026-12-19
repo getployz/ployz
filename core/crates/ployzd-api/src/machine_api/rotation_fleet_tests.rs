@@ -1311,11 +1311,29 @@ async fn of_two_outs_racing_across_a_rename_on_one_machine_one_is_refused() {
     let new = fleet.routed_as(0, "b", renamed(), 2).await;
     fleet.ack_all(&service("api"), &[old]);
     fleet.ack_all(&service("web"), &[new]);
+    // Both Outs queue on the one claim of their Service before either runs: a claim keyed
+    // by name would let each pass under its own name.
+    let node = fleet.node(0);
+    let api = ployz_core::ServiceKey::new(service("api").namespace, spec("api").service_id);
+    let claims = node.service.local.owner().claims();
+    let claim = claims.service_for_test(&api).await;
+    let alone = claims.service_holders_for_test(&api);
+    let mut first = Box::pin(ensure(node, out(old, false, Some(CopyRotation::In))));
+    let mut second = Box::pin(ensure(node, out(new, false, Some(CopyRotation::In))));
+    let queued = Box::pin(async {
+        while claims.service_holders_for_test(&api) < alone + 2 {
+            tokio::task::yield_now().await;
+        }
+    });
+    tokio::select! {
+        biased;
+        reply = &mut first => panic!("an Out ended under its Service's claim: {reply:?}"),
+        reply = &mut second => panic!("an Out ended under its Service's claim: {reply:?}"),
+        () = queued => {}
+    }
+    drop(claim);
 
-    let (first, second) = tokio::join!(
-        ensure(fleet.node(0), out(old, false, Some(CopyRotation::In))),
-        ensure(fleet.node(0), out(new, false, Some(CopyRotation::In))),
-    );
+    let (first, second) = tokio::join!(first, second);
 
     let refused = [&first, &second]
         .into_iter()

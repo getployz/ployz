@@ -2479,18 +2479,18 @@ fn reject_hostname_conflicts(
     let services = snapshot.services_in(namespace);
     let owner_of = |hostname: &IngressHost, claimant: &ServiceName| {
         let signs = options.signs(claimant);
-        let handed_over = |identity: &QualifiedService| {
-            identity.namespace == *namespace
+        // A copy of the Service handing the hostname to `claimant`, under whatever name.
+        let handed_over = |container: &ContainerObservation| {
+            container.namespace == *namespace
                 && handovers.iter().any(|handover| {
                     handover.hostname == *hostname
-                        && handover.from == identity.name
                         && handover.to == *claimant
+                        && resolved_id(&services, &handover.from) == Some(container.service_id())
                 })
         };
         hostname_owner_services(snapshot.containers.iter().filter(|container| {
-            let identity = container.identity();
             !retiring.contains(&container.service_key())
-                && !handed_over(&identity)
+                && !handed_over(container)
                 && (!signs || container.signed())
         }))
         .remove(hostname)
@@ -2502,19 +2502,21 @@ fn reject_hostname_conflicts(
     for spec in requested {
         let identity = QualifiedService::new(namespace.clone(), spec.name.clone());
         for hostname in explicit_ingress_hosts(&spec.ports) {
+            // `owner_of` is already another Service than the claimant's; a spec of this
+            // Deploy listing a hostname twice is still itself.
             let refused = match claimed.get(hostname) {
-                Some(owner) => Some((
-                    owner.clone(),
-                    HostnameRefusal::RequestedTwice {
-                        to: spec.name.clone(),
-                    },
-                )),
+                Some(owner) => (*owner != identity).then(|| {
+                    (
+                        owner.clone(),
+                        HostnameRefusal::RequestedTwice {
+                            to: spec.name.clone(),
+                        },
+                    )
+                }),
                 None => owner_of(hostname, &spec.name)
                     .map(|owner| (owner, HostnameRefusal::StillPublished)),
             };
-            if let Some((owner, refusal)) = refused
-                && owner != identity
-            {
+            if let Some((owner, refusal)) = refused {
                 return Err(PlanError::HostnameConflict {
                     hostname: hostname.clone(),
                     owner,

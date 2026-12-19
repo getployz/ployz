@@ -601,3 +601,22 @@ fn a_renamed_copy_serves_the_hostname_its_service_owns() {
     // copy's routes hears it.
     assert_eq!(pass.acked, ids);
 }
+
+#[test]
+fn a_dead_leftover_of_another_service_never_takes_a_live_services_hostname() {
+    // An older copy of another Service under the same name and hostname, Out and exited,
+    // beside the live Service's In copy.
+    let mut leftover = observed(copy(1, machine('a'), CopyRotation::Out), exited());
+    leftover
+        .try_update(|parts| {
+            parts.resolved_spec.service_id = ployz_core::ServiceId::parse("b".repeat(32)).unwrap();
+        })
+        .unwrap();
+    let mut live = copy(2, machine('a'), CopyRotation::In);
+    live.try_update(|parts| parts.created_at_unix_nanos = 5)
+        .unwrap();
+
+    let pass = pass([leftover, live], &[], &ProxyRoutes::new());
+
+    assert_eq!(pass.dialed, Some(BTreeSet::from([2])));
+}

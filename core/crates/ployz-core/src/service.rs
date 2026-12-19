@@ -51,7 +51,7 @@ impl ServiceObservation {
     pub fn serves(&self) -> bool {
         self.containers
             .iter()
-            .any(|container| serving(container.as_observation()))
+            .any(|container| container.as_observation().serves())
     }
 
     /// True when a copy of this Service that serves carries `name`: In, or from before
@@ -61,7 +61,7 @@ impl ServiceObservation {
     pub fn holds_name(&self, name: &crate::ServiceName) -> bool {
         self.containers.iter().any(|container| {
             let observation = container.as_observation();
-            observation.service_name() == name && serving(observation)
+            observation.service_name() == name && observation.serves()
         })
     }
 
@@ -276,12 +276,6 @@ pub fn service_for_name<'a>(
         })
         .max_by_key(|(newest, _)| *newest)
         .map(|(_, service)| service))
-}
-
-/// A copy that routes: In, or from before rotation, and running.
-fn serving(observation: &ContainerObservation) -> bool {
-    observation.runtime.may_serve()
-        && matches!(observation.rotation, None | Some(crate::CopyRotation::In))
 }
 
 /// Role-proven Service Containers from mixed wire observations. Hook Containers are dropped.

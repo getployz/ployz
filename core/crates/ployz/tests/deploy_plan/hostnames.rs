@@ -83,6 +83,50 @@ fn a_signed_deploy_takes_a_hostname_only_an_unsigned_publisher_holds() {
     );
 }
 
+/// A signed copy of another Service under the same name, stopped and Out, outranks the
+/// live Service's unsigned copies at every Ingress Proxy, so an unsigned Deploy of the live
+/// one that leaves the leftover would leave its hostname to a Service that serves nothing.
+#[test]
+fn a_signed_leftover_of_another_service_under_the_name_blocks_an_unsigned_deploy() {
+    let spec = custom_web();
+    let mut leftover = container('b', '1', &spec, &service_id('b'));
+    leftover
+        .try_update(|parts| {
+            parts.admission = Some(ployz_core::Admission::Signed);
+            parts.rotation = Some(ployz_core::CopyRotation::Out);
+            parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+            parts.created_at_unix_nanos = 0;
+        })
+        .unwrap();
+    let mut live = container('c', '1', &spec, &service_id('a'));
+    live.try_update(|parts| {
+        parts.admission = Some(ployz_core::Admission::Free);
+        parts.rotation = Some(ployz_core::CopyRotation::In);
+        parts.created_at_unix_nanos = 5;
+    })
+    .unwrap();
+
+    // A Deploy of web alone, which leaves the leftover where it is.
+    let error = preview_deploy(
+        &DeployIntent::apply_one(
+            Namespace::parse("app").unwrap(),
+            spec,
+            PlanOptions::default(),
+        ),
+        &snapshot_with(vec![leftover, live]),
+    )
+    .unwrap_err();
+
+    assert_eq!(
+        error,
+        PlanError::HostnameConflict {
+            hostname: IngressHost::parse("api.example.com").unwrap(),
+            owner: QualifiedService::parse("app/web").unwrap(),
+            refusal: HostnameRefusal::StillPublished,
+        }
+    );
+}
+
 #[test]
 fn visible_conflict_rejects_even_when_the_snapshot_is_incomplete() {
     let spec = custom_web();

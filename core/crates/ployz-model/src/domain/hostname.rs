@@ -12,7 +12,7 @@ use crate::{HttpProtocol, IngressHost, QualifiedService, ServiceId};
 /// persisted record. Different observation sets may select different owners;
 /// the same observations always select the same owner. A Container admitted signed
 /// outranks every other, so while one publishes a Hostname, no Container admitted any
-/// other way owns it.
+/// other way owns it. Among those, one that serves outranks one that doesn't.
 #[must_use]
 pub fn hostname_owners<'a>(
     observations: impl IntoIterator<Item = &'a ContainerObservation>,
@@ -29,14 +29,17 @@ pub fn hostname_owners<'a>(
 pub fn hostname_owner_services<'a>(
     observations: impl IntoIterator<Item = &'a ContainerObservation>,
 ) -> BTreeMap<IngressHost, (QualifiedService, ServiceId)> {
-    let mut winners: BTreeMap<IngressHost, (bool, i64, QualifiedService, ServiceId)> =
+    let mut winners: BTreeMap<IngressHost, (bool, bool, i64, QualifiedService, ServiceId)> =
         BTreeMap::new();
     for observation in observations {
         if observation.kind != ContainerKind::ServiceContainer {
             continue;
         }
+        // A copy that serves outranks one that doesn't, so a stopped or Out leftover of
+        // another Service never takes a hostname from one serving it.
         let rank = (
             !observation.signed(),
+            !observation.serves(),
             observation.created_at_unix_nanos,
             observation.identity(),
             observation.service_id(),
@@ -49,7 +52,7 @@ pub fn hostname_owner_services<'a>(
     }
     winners
         .into_iter()
-        .map(|(hostname, (_, _, identity, service_id))| (hostname, (identity, service_id)))
+        .map(|(hostname, (_, _, _, identity, service_id))| (hostname, (identity, service_id)))
         .collect()
 }
 
