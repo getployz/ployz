@@ -1924,7 +1924,7 @@ mod tests {
         set_field(
             &mut newer,
             &["approved_by"],
-            serde_json::json!({ "by": "quorum", "code": "aaaaaaaaaa" }),
+            serde_json::json!({ "by": "a-future-kind", "code": "aaaaaaaaaa" }),
         );
         set_field(
             &mut newer,
