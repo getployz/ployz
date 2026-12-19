@@ -62,7 +62,6 @@ impl Connector for Fleet {
         self.dials.lock().unwrap().push(machine);
         match self.channels.get(&machine) {
             Some(channel) => Ok(channel.clone()),
-            // A Machine with no fake behind it never answers, as one behind a blocked relay.
             None => std::future::pending().await,
         }
     }

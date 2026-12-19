@@ -1272,12 +1272,11 @@ pub enum DeadConfirmed {
     No,
 }
 
-/// A Server only an entry's listing named that didn't connect within
-/// [`routes::LISTED_DIAL_CAP`].
 fn listed_unanswered() -> ConnectError {
-    ConnectError::Rpc(TransportError::budget_expired(
-        "no answer within 3 s on the route its entry listed",
-    ))
+    ConnectError::Rpc(TransportError::budget_expired(&format!(
+        "no answer within {} s on the route its entry listed",
+        routes::LISTED_DIAL_CAP.as_secs()
+    )))
 }
 
 fn stopped_answering(machine: &Machine) -> RpcError {

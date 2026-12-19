@@ -21,11 +21,9 @@ use crate::context::{Connection, Transport};
 pub(super) type Held = Arc<tokio::sync::Mutex<Option<Client>>>;
 
 /// How long a dial to a Server only an entry's listing named may take. Past it the Server
-/// reads as unanswered for the rest of the client's life, so a network that blocks its path
-/// costs a command this once, not the target's whole RPC budget on every call.
+/// reads as unanswered for the rest of the client's life.
 pub(super) const LISTED_DIAL_CAP: Duration = Duration::from_secs(3);
 
-/// A route a call to `machine` goes out on.
 pub(super) struct Route<'a> {
     pub(super) connection: &'a Connection,
     pub(super) held: &'a Held,
