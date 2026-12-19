@@ -6,7 +6,7 @@ use std::{
 };
 
 use ployz_core::{
-    EnvValue, GithubToken, Namespace, RuleInstall, SealedScope, ServiceName,
+    DeployLeaseAcquired, DeployLeaseReleased, EnvValue, GithubToken, Namespace, RuleInstall, SealedScope, ServiceName,
     authority::{
         BuildClaim, BuildStage, BuiltImageDigest, CommitSha, GithubClaims, Signed, Signer,
         rule::template,
@@ -898,4 +898,108 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
             .await),
         "Stage"
     );
+}
+
+#[tokio::test]
+async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
+    let fixture = fixture().await;
+    let db = fixture.sealed("db-secret");
+    let spec = fixture.runner_spec(&db);
+    let (rule, install) = fixture.runner_rule(&spec);
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    let github = counted(commit());
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "check-in", |_| {}), Some(install)),
+            &github,
+        )
+        .await
+        .unwrap();
+    let built = fixture.runner_built(&rule);
+    let proof = |token: GithubToken, claim: &BuildClaim| RuleBuilt {
+        rule: rule.rule,
+        token,
+        claim: claim.clone(),
+        reader: None,
+    };
+    let built_proof = || proof(token(&built.audience().unwrap(), "built", |_| {}), &built);
+    let acquire = |built: RuleBuilt, run: &str| RuleRunnerLease {
+        built,
+        step: RuleLeaseStep::Acquire {
+            holder_run: ployz_core::DeploymentLogId::parse(run).unwrap(),
+            resend_key: ployz_core::DeployLeaseResendKey::random(),
+            ttl_seconds: 60,
+        },
+    };
+    let lease = |request| fixture.machine.rule_runner_lease(request, &github, now());
+
+    // Only a build of the rule's live generation takes a lease, never a check-in's or a
+    // grant's token.
+    let check_in_token = proof(token(&aud, "lease-check-in", |_| {}), &built);
+    assert_eq!(why(lease(acquire(check_in_token, "a")).await), "Audience");
+    let grant = claim_for(fixture.cluster, &rule);
+    let grant_token = proof(token(&grant.audience().unwrap(), "lease-grant", |_| {}), &grant);
+    assert_eq!(why(lease(acquire(grant_token, "a")).await), "Stage");
+
+    let RuleRunnerReply::LeaseAcquired(DeployLeaseAcquired::Granted { lease_id, .. }) =
+        lease(acquire(built_proof(), "a")).await.unwrap()
+    else {
+        panic!("a built claim takes the free lease");
+    };
+    // The Server leased the rule's own Environment: a second run waits on it there.
+    let RuleRunnerReply::LeaseAcquired(DeployLeaseAcquired::Held { holder_run, .. }) =
+        lease(acquire(built_proof(), "b")).await.unwrap()
+    else {
+        panic!("a second run is held");
+    };
+    assert_eq!(holder_run.map(|run| run.to_string()).as_deref(), Some("a"));
+
+    let deploy = |deploy_lease| RuleRunnerDeploy {
+        built: built_proof(),
+        deploy_lease,
+        want: want("service_container", &spec),
+    };
+    let held = ployz_core::DeployLease {
+        environment: app(),
+        lease_id,
+    };
+    let lost = |result: Result<EnsuredContainer, Error>| {
+        assert!(
+            matches!(result, Err(Error::DeployLeaseLost)),
+            "refused as lost: {result:?}"
+        );
+    };
+    // A lease of another Environment, or one this Server never granted, fences nothing in.
+    lost(fixture
+        .machine
+        .rule_runner_deploy(
+            deploy(ployz_core::DeployLease {
+                environment: Namespace::parse("other").unwrap(),
+                lease_id,
+            }),
+            ContainerKind::ServiceContainer,
+            &github,
+            now(),
+        )
+        .await);
+    lost(fixture
+        .machine
+        .rule_runner_deploy(deploy(unheld_lease()), ContainerKind::ServiceContainer, &github, now())
+        .await);
+    // Once released, a late step of the run is refused too.
+    let RuleRunnerReply::LeaseReleased(DeployLeaseReleased::Released {
+        held_throughout: true,
+    }) = lease(RuleRunnerLease {
+        built: built_proof(),
+        step: RuleLeaseStep::Release { lease_id },
+    })
+    .await
+    .unwrap()
+    else {
+        panic!("the release says the lease was held throughout");
+    };
+    lost(fixture
+        .machine
+        .rule_runner_deploy(deploy(held), ContainerKind::ServiceContainer, &github, now())
+        .await);
 }
