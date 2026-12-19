@@ -113,9 +113,9 @@ it.live("an unknown time zone is refused", () => Effect.gen(function* () {
 
 it.live("a Namespace that spells no Environment is refused and gets no site or salts", () => Effect.gen(function* () {
   const { provide, days } = yield* setup();
-  const bare = yield* provide(Effect.flip(setSiteAnalytics(ORGANIZATION, "shop-production", { enabled: true })));
+  const bare = yield* provide(Effect.flip(setSiteAnalytics(ORGANIZATION, "shop-staging", { enabled: true })));
   expect(bare._tag).toBe("NotFound");
-  expect(yield* days("shop-production")).toEqual([]);
+  expect(yield* days("shop-staging")).toEqual([]);
   const sites = yield* provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return yield* drizzle.select().from(analyticsSite);
