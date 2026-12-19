@@ -1492,12 +1492,10 @@ impl MachineState {
             .sealing_secret
             .as_deref()
             .map(|hex| {
-                ployz_core::hex::decode(hex)
-                    .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-                    .ok_or_else(|| FakeFleetError::Container {
-                        name: machine.name.to_string(),
-                        reason: "sealing_secret is not 64 hex digits".into(),
-                    })
+                ployz_core::hex::decode::<32>(hex).ok_or_else(|| FakeFleetError::Container {
+                    name: machine.name.to_string(),
+                    reason: "sealing_secret is not 64 hex digits".into(),
+                })
             })
             .transpose()?;
         Ok(Self {
