@@ -620,7 +620,7 @@ it fails, the server has no IPv6 route out: ask your provider for IPv6.
 ## Services can't resolve each other's names
 
 A service gets `NXDOMAIN` or a timeout for a name like `postgres.internal`, while
-`ployz service ls` shows the target running.
+`ployz ps` shows the target running.
 
 1. Run `sudo systemctl status ployz-dns`. Its Status line says `serving generation` and a number
    while it works.
@@ -688,13 +688,7 @@ Every managed volume counts at its full size limit, however little it holds, so 
 tenth of the disk, between 1 GiB and 20 GiB, free for the system. A spare disk added with
 `--storage zfs:/dev/…` never grows on its own.
 
-- **Lower size limits** of the new volumes, or of volumes that hold far less than their limit.
-  `ployz volume ls` shows each volume's limit and use:
-
-  ```sh
-  ployz volume set data --size 50
-  ```
-
+- **Lower size limits** of new volumes before you deploy them.
 - **Free disk space** on the main disk, as in
   [The server's disk is filling up](#the-servers-disk-is-filling-up), or give the server a bigger
   disk.

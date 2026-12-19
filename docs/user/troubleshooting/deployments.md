@@ -22,9 +22,7 @@ were, and services that don't depend on it may have switched already.
 - Fix the cause with the entries below, and deploy again. A failed deploy in the CLI ends with
   `inspect:` and `retry:` commands. With no `retry:` line, deploying again without a change fails
   the same way: change what the message names first.
-- To try the fix somewhere else first, [copy the environment](../environments/environments.md),
-  like `ployz env new fix --from production`, and fix it there. Or go back to a version that
-  worked in [History](../deploy/history-and-rollback.md).
+- Or go back to a version that worked in [History](../deploy/history-and-rollback.md).
 
 ## My build failed
 
@@ -242,7 +240,6 @@ a CI runner.
 A deploy that started after yours brought its version of `web` online first. Yours fails, exits 1
 and removes the replicas it started, and the newer version keeps serving. Under **Stop first** it
 also says `A newer deploy is already serving; the old Container will not serve again.`
-`ployz deployment show` lists the service as `web: a newer deploy serves it`.
 
 If you want your version, deploy again. Deploys are ordered by when they start, by the clock of the
 computer that runs them, so set that clock right first.

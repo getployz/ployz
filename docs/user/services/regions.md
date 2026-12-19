@@ -31,13 +31,9 @@ same, so `FSN` is `fsn`.
 A new environment runs in the region of the first server. A server with no join approval on
 record, such as the one that started the cluster, comes first. The others follow in the order you
 approved them to join, which can differ from the order they finished joining. When two servers tie, the one with the lowest subnet comes first.
-`ployz get @environment.region` shows the region.
-
-This holds however you make the environment: in Ployz Cloud, with `ployz env new`,
-as a new project's first environment, or through the [Ployz agent](../account/agent-sidebar.md).
 
 A server with no region counts as `default`. An environment you made before regions runs in
-`default` from its next deploy, and a copy starts with its source's region.
+`default` from its next deploy.
 
 A server on Ployz 0.4.0-beta.3 or older doesn't count itself as `default` without the label, so it
 refuses to start services there until it's upgraded. To fix that without upgrading, give it the
@@ -49,49 +45,17 @@ ployz server set q1 --label-add region=default
 
 ## Set an environment's region
 
-1. Check what a deploy would do. Each service shows the region it would run in:
-
-   ```sh
-   ployz env region fsn
-   ployz deploy --plan
-   ```
-
-   ```
-   web → fsn
-   postgres → fsn
-   ```
-
-2. Deploy. A replica already on one of the region's servers keeps running. A replica outside the
-   region is replaced by a new one on the region's servers.
-   [Good to know](#good-to-know) lists when a replica in the region restarts anyway.
-
-   ```sh
-   ployz deploy
-   ```
+<!-- TODO(PR-19): reconcile with the natively rebuilt region screen; ployz env region is refused on main. -->
 
 In Ployz Cloud, open **Settings**, click the environment and pick a region under
 **Region → Runs in**. The list holds each of your regions with its servers, as in
 `Falkenstein · web-1, web-2`. A region no server is in reads `Sydney · no Servers`, and you can't
-pick it.
+pick it. The region is a staged change like any other: deploy it with
+[**Deploy**](../deploy/deployments.md#deploy-your-changes).
 
-The region is a staged change like any other: `ployz diff` shows it as `@environment.region`,
-and `ployz discard @environment.region` drops it. In Ployz Cloud, the environment's bottom bar
-counts it and **Details** lists it as **Region**, where you can discard it. To deploy it, use
-[**Deploy**](../deploy/deployments.md#deploy-your-changes) in the dashboard or run
-`ployz deploy` on an approved device. The
-[Ployz agent](../account/agent-sidebar.md) can stage a region too. When its deploy asks for your
-approval, the page shows the region.
-
-Ployz refuses a region none of your servers is in, and stages nothing:
-
-```
-error: No Server is in lhr. Regions: fsn, syd.
-```
-
-If no server answers, `ployz env region` stages the region unchecked, and the deploy reports the
-services it couldn't start. See [When no server is in the region](#when-no-server-is-in-the-region).
-The agent asks you to try again once your servers answer. An agent without Ployz Cloud stages the
-region unchecked.
+When you deploy it, a replica already on one of the region's servers keeps running. A replica
+outside the region is replaced by a new one on the region's servers.
+[Good to know](#good-to-know) lists when a replica in the region restarts anyway.
 
 ## Run a service in more than one region
 
@@ -158,7 +122,7 @@ service whose volume is outside its region waits. With the environment moved to 
 `pg-data` on a server in `fsn`:
 
 ```
-postgres: not started (its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in fsn)
+postgres: not started (its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd>, then ployz service move to that server, or run it in fsn)
 ```
 
 The rest of the deploy goes ahead. If `postgres` already ran, it keeps running in `fsn`. A new
@@ -167,26 +131,9 @@ service doesn't start. The deployment reads
 and `ployz deploy` exits 3. In Ployz Cloud the Deployment page says the same under the
 deployment's title, and **Details** says it before you deploy.
 
-Where the approval has an approved version to compare with, such as the Deploy sheet in Ployz
-Cloud, it reads "moves pg-data to syd". Once the deploy is approved, move the volume to a server in
-`syd`, and deploy. The deploy starts `postgres` there:
-
-```sh
-ployz volume mirror pg-data --to db-syd-1 --wait
-ployz service move postgres --to db-syd-1
-ployz deploy
-```
-
-Or run the service in the volume's region, from **Scale** in Ployz Cloud. The deploy
-prints the command that does it:
-
-```sh
-ployz set postgres.replicas='{"fsn":1}'
-ployz deploy
-```
-
-The count keeps `postgres` alone in `fsn`, while the environment's other services run in `syd`.
-To move the environment back as well, run `ployz env region fsn`.
+Moving a volume to another server isn't available in this release, so run the service in the
+volume's region instead, from **Scale** in Ployz Cloud. The count keeps `postgres` alone in `fsn`,
+while the environment's other services run in `syd`.
 
 
 **Details** names a service in a region no server is in the same way: `web waits: no Server in fsn`.
@@ -301,8 +248,7 @@ starts its own.
   no longer one the service has a count for, it moves to a server in any region that is. A
   service with one number moves within the environment's region. A replica a deploy left on its
   old version, in a region with no server that can run it, doesn't stop a drain from moving the service's other replicas.
-- **A drain leaves a service that writes a volume where it is.** Move it with
-  `ployz service move SERVICE --to SERVER`, then deploy. See
+- **A drain leaves a service that writes a volume where it is.** See
   [Services with a volume](../servers/manage-servers.md#services-with-a-volume).
 - **An older `ployz` still deploys an environment with regions.** Its deploys follow the
   environment's region and each service's counts. It shows a count for each region as

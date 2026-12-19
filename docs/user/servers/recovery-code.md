@@ -93,10 +93,8 @@ a connection through Ployz Cloud can't.
    ployz backup list --context recovered
    ```
 
-<!-- TODO(PR-19): confirm the dashboard restores a backup into a volume; ployz volume restore is refused on main. -->
-
-Then sign in with `ployz login` and [restore](../services/backups.md#restore-a-backup) each
-volume you need into an environment on the new server.
+Restoring a volume from those backups isn't available in this release; see
+[Restore a backup](../services/backups.md#restore-a-backup).
 
 `ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
 your old code as well. Signed out, it leaves Ployz Cloud's backup on the old code.

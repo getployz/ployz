@@ -46,15 +46,6 @@ and [references](variables.md#reference-another-services-variable) to it keep wo
 the private name, see [Private address](../reference/service-settings.md#private-address). Once you deploy, deploy
 progress, failure output and `ployz ps` show the new name.
 
-If an older environment has a service named `configs`, rename it before editing its settings:
-
-```sh
-ployz service rename configs settings-service
-```
-
-`configs` is now reserved for shared config paths. Renaming preserves the service’s private name,
-data, and references.
-
 ## Change a service's source
 
 An **Empty service** has nothing to run, and Ployz won't deploy the environment until you give it

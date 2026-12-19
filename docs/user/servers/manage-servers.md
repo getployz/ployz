@@ -65,9 +65,6 @@ Click a server. Its page shows its status and public IP address, then:
 
 ![A server's page: Running here with each service's CPU and memory, then Services](../images/server-running-here.png)
 
-An entry marked **Not in any Project** is left over from a deleted environment; see
-[Clean up after a deleted environment](remove-a-server.md#clean-up-after-a-deleted-environment).
-
 When you restore a server from a snapshot of its disk, Ployz picks its services back up as they
 were when the snapshot was taken. Your next deploy updates them as usual.
 
@@ -133,8 +130,8 @@ signed versions your servers keep, and moves nothing if none is still valid.
 ### Services with a volume
 
 A drain doesn't move a service that writes a [volume](../services/volumes.md) on the server, since
-its data is there. [Move each](../services/move-copy-or-restore-a-volume.md#move-a-volume) with
-**Move to…** on its volume, then deploy, before or after the drain.
+its data is there. It keeps running on the drained server, since moving a volume isn't available in
+this release.
 
 ### Turn web traffic off or on
 
@@ -174,8 +171,7 @@ in `default`.
 
 Only the label changes: nothing restarts or moves until your next deploy. If the server hasn't
 picked up the change, the row says so, with **Try again**. Only owners and admins can set a region.
-From the CLI, `ployz server set web-1 --region fsn` sets a region, `ployz region ls` lists them and
-`ployz region rename` renames one.
+From the CLI, `ployz server set web-1 --region fsn` sets a region.
 
 **Pool**, under **Placement**, keeps the server for the services whose replicas name that pool; see
 [Run replicas on chosen servers](../services/scaling.md#run-replicas-on-chosen-servers).

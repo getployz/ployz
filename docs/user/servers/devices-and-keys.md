@@ -166,33 +166,17 @@ An agent key lets a coding agent act for you without your device key. An agent g
 deploy to with `--env`, and `--service` and `--volume` to narrow or widen what it can ship. CI
 deploys through [Deploy on push](../deploy/github.md#deploy-on-push) and needs no key.
 
-### Change, rotate or remove a key
+### Remove a key
 
 `ployz key ls` lists each key with where it can deploy and the servers that trust it.
 
-`ployz key scope <code>` changes where a key can deploy. Its flags name the whole new grant, so a
-volume or name you leave out is dropped; `--add-volume` adds a volume and keeps the rest. A change
-that only narrows the key goes through at once, and one that widens it asks first; with `--yes` a
-widening is refused instead.
-
-A key's volume is one particular volume. When you move a service's volume from the CLI, each key
-that could mount it follows to the new one. The same move from the dashboard leaves the key behind,
-and its next deploy refuses with the `ployz key scope --add-volume` line that fixes it.
-
-`ployz key rotate <code>` swaps a key for a new one with the same scope. It redeploys what the old
-key signed under the new key, and removes the old key once every redeploy applied. Put the new
-`PLOYZ_KEY` in your CI as soon as it prints: while CI still deploys with the old key, the old key
-stays. If the rotation stops partway, run the same command again on the same computer.
-
-`ployz key rm <code>` removes a CI or agent key from every server, for good. A container the key
+`ployz key rm <code>` removes an agent key, or a browser or visitor key, from every server, for good. A container the key
 approved keeps running until it stops, then refuses to start again with
 `The key that approved this was rotated or removed; deploy again.` Signed out, `key rm` can't revoke
 the key's Ployz Cloud token: revoke it under **Organization → Tokens**.
 
 > [!WARNING]
-> If a key leaks, run `ployz key rm <code>`, then deploy on a device, answering y. Don't rotate a
-> leaked key: a rotation signs again whatever the old key deployed, including anything someone
-> shipped with it.
+> If a key leaks, run `ployz key rm <code>`, then deploy on a device, answering y.
 
 ## What needs an approved device
 

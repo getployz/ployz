@@ -26,7 +26,7 @@ ployz preview close [OPTIONS] <number>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `-y, --yes` | Delete the preview's data without asking. |
 
-Needs `changes:deploy`. See [environments/preview-environments.md](../../environments/preview-environments.md).
+Needs `changes:deploy`.
 
 ## ployz preview deploy
 
@@ -42,7 +42,7 @@ ployz preview deploy [OPTIONS] <number>
 | `--repo <REPOSITORY>` | The repository, like acme/web [default: the Project's only one]. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 
-Needs `changes:deploy`. See [environments/preview-environments.md](../../environments/preview-environments.md).
+Needs `changes:deploy`.
 
 ## ployz preview ls
 
@@ -56,8 +56,6 @@ ployz preview ls [OPTIONS]
 | --- | --- |
 | `--repo <REPOSITORY>` | The repository, like acme/web [default: the Project's only one]. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
-
-See [environments/preview-environments.md](../../environments/preview-environments.md).
 
 ## ployz preview off
 
@@ -73,7 +71,7 @@ ployz preview off [OPTIONS]
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `-y, --yes` | Turn previews off without asking. |
 
-Needs `project:edit`. See [environments/preview-environments.md](../../environments/preview-environments.md).
+Needs `project:edit`.
 
 ## ployz preview on
 
@@ -92,4 +90,4 @@ ployz preview on [OPTIONS]
 | `--limit <N>` | How many previews may be live at once, from 2 to 12. |
 | `-y, --yes` | Sign without asking. |
 
-Needs `project:edit`. See [environments/preview-environments.md](../../environments/preview-environments.md).
+Needs `project:edit`.

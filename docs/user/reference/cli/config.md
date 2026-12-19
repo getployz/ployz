@@ -93,8 +93,6 @@ ployz config put [OPTIONS] <config> <file>
 | `--uid <ID>` | Owning user ID [default: 0, or the file's current owner]. |
 | `--gid <ID>` | Owning group ID [default: 0, or the file's current group]. |
 
-See [services/configs.md](../../services/configs.md).
-
 ## ployz config rename
 
 Rename a Config; its files and mounts stay

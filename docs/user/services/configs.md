@@ -7,6 +7,8 @@ A config is a folder of text files that Ployz mounts read-only into your service
 an app's settings, a web server's configuration, or a startup script, without rebuilding its image.
 Several services can share the same config.
 
+<!-- TODO(PR-19): reconcile with the natively rebuilt Config files screen; the CLI's config commands are refused on main. -->
+
 ## Create a config
 
 1. Open your environment and choose **Create** → **Config**.
@@ -85,16 +87,6 @@ A file with custom permissions shows them in its options menu, and **Executable*
 Use **Permissions…** to change them, or set `0444` or `0555` with user and group ID `0` to use
 **Executable** again. Editing the text keeps the permissions.
 
-The CLI and the [Ployz agent](../account/agent-sidebar.md) set the same fields:
-
-```sh
-ployz config put app-settings app.conf --from ./app.conf --mode 0440 --uid 1000 --gid 1000
-```
-
-Without `--from`, or with `--from -`, `ployz config put` reads the file from stdin. The CLI
-reads at most 32 MiB of it, so a wrong path such as a disk image or `/dev/zero` fails at once.
-
-Every `ployz config` command is in the [CLI reference](../reference/cli/config.md).
 
 ## Good to know
 
@@ -110,10 +102,6 @@ Every `ployz config` command is in the [CLI reference](../reference/cli/config.m
 
 When you delete a config and create another with the same name before deploying, they remain
 separate configs. To keep the deleted config, first rename or discard its replacement; keeping
-both under one name would conflict. CLI discard accepts `configs.@UUID` to select one exact
-config; a shared name is refused when it could select either config. A service mount can
-likewise be selected with `web.configs.@UUID`; discarding it preserves another config's mounts,
-even when the configs share a name. `ployz diff` names a mount by its config, as `web.configs.sentry`;
-`ployz diff --json` keeps the exact `web.configs.@UUID` path beside `configName`.
+both under one name would conflict.
 
 Next, [deploy your changes](../deploy/deployments.md).

@@ -35,8 +35,6 @@ ployz template install [OPTIONS] [template]
 | `--secret-file <KEY=PATH>` | Read a secret template input from PATH (- for stdin); repeatable. |
 | `--domain <MEMBER=generated\|HOST\|none>` | Override a public member's domain; repeatable. |
 
-See [cli/templates.md](../../cli/templates.md).
-
 ## ployz template ls
 
 List application templates
@@ -48,8 +46,6 @@ ployz template ls [OPTIONS]
 | Argument | What it does |
 | --- | --- |
 | `--kind <kind>` | List only templates or only databases. One of `template`, `database`. |
-
-See [cli/templates.md](../../cli/templates.md).
 
 ## ployz template show
 
@@ -63,5 +59,3 @@ ployz template show [OPTIONS] <template>
 | --- | --- |
 | `<template>` | Template ID, such as n8n or postgres. |
 | `--variant <VARIANT>` | Which variant of the template, such as queue for n8n; the default when omitted. |
-
-See [cli/templates.md](../../cli/templates.md).

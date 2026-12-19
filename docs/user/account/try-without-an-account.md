@@ -46,12 +46,10 @@ computer's device, and the device signs every deploy.
    `--accept-new-host-key` trusts the server's SSH host key the first time this computer sees
    it. Leave it out when you have already recorded that key.
 
-2. Make a project with one service, and give it an https address on the port the image listens on.
+2. Stage a project with one service.
 
    ```sh
-   ployz project new demo
-   ployz service add web --image nginx:1.29-alpine
-   ployz domain add web --port 80
+   ployz service add web --project demo --image nginx:1.29-alpine
    ```
 
 3. Deploy. `--yes` signs it with this computer's device, as nobody else is there to say yes.
@@ -60,7 +58,7 @@ computer's device, and the device signs every deploy.
    ployz deploy --yes
    ```
 
-4. Run `ployz get web.domains` for the address, like `web.anon-56br6lsh.ployz.app`.
+4. Run `ployz ps` to see it running.
 
 Volumes and secret variables work too, since the device signs them. Only that device signs in a
 sandbox: a deploy that needs a new signature, such as one through Ployz's MCP tools, is refused,

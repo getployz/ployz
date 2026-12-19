@@ -196,8 +196,8 @@ Name a page instead to print it whole, as Markdown: `ployz docs services/domains
 `anchor` and `excerpt`, and a page returns its `content`. Your coding agent gets the same search
 as the `docs` tool from `ployz mcp`.
 
-Many commands' `--help` ends with the page that shows them: `ployz config put --help` ends
-with `Docs: ployz docs services/configs.md`. A command that needs a role's permission names it
+Many commands' `--help` ends with the page that shows them: `ployz deploy --help` ends
+with `Docs: ployz docs deploy/deployments.md`. A command that needs a role's permission names it
 there too: `ployz deploy --help` ends with `Needs changes:deploy`, and a member of the wrong role
 who runs it gets "You can't deploy here." and exit code 5. See
 [Invite people](../account/organizations.md#invite-people) for what each role can do.
@@ -317,7 +317,7 @@ context's name as a positional argument.
 `PLOYZ_CONTEXT` applies only to commands that take `--context`.
 
 A command prints its result on stdout and everything else on stderr: progress, warnings, the
-`next:` line, prompts and errors. `ployz service ls > services.txt` saves only the table.
+`next:` line, prompts and errors. `ployz ps > replicas.txt` saves only the table.
 With `--json` everything is in the JSON instead and stderr stays quiet: what a person would read
 beside the result is the result's `notes` and `warnings`, and an error carries the ones said
 before it. A command that prints events sends each note as it happens, as a `note` event with
@@ -374,7 +374,7 @@ it was written: `ployz exec`, which relays what your command prints in the conta
 `2>&1` to pipe every line; see [Logs](../observe/logs.md#read-logs-from-the-cli).
 
 A list is an aligned table in a terminal. Piped, it is tab-separated with an uppercase header
-row, so `ployz service ls | cut -f1` prints the names. An empty list prints one sentence on
+row, so `ployz ps | cut -f1` prints the services. An empty list prints one sentence on
 stderr, such as `No Services in production yet.`; piped, it also prints the header row on stdout.
 A single record, such as
 `ployz status`, prints one `label = value` line per field when piped.

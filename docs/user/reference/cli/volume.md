@@ -48,8 +48,6 @@ ployz volume inspect [OPTIONS] <volume>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
-See [services/volumes.md](../../services/volumes.md).
-
 ## ployz volume ls
 
 List Volumes and what the next Deploy does to them
@@ -62,8 +60,6 @@ ployz volume ls [OPTIONS]
 | --- | --- |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-
-See [services/volumes.md](../../services/volumes.md).
 
 ## ployz volume mirror
 
@@ -82,8 +78,6 @@ ployz volume mirror [OPTIONS] --to <SERVER> <volume>
 | `--to <SERVER>` | The Server that gets the Mirror; it shows as VOLUME-SERVER. |
 | `--wait` | Wait until the Mirror holds its first copy. |
 
-See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
-
 ## ployz volume mirror ls
 
 List a Volume's Mirrors and how far behind each is
@@ -97,8 +91,6 @@ ployz volume mirror ls [OPTIONS] <volume>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
-
-See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume mirror rm
 
@@ -115,8 +107,6 @@ ployz volume mirror rm [OPTIONS] <VOLUME-SERVER>
 | `<VOLUME-SERVER>` | The Mirror, named by its Volume and Server, like data-web-2; or the Volume, with --on. |
 | `--on <SERVER>` | The Server that holds the Mirror. |
 | `-y, --yes` | Delete without asking. |
-
-See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume rename
 
@@ -148,8 +138,6 @@ ployz volume restore [OPTIONS] --backup <DIGEST> --into <NAME>
 | `--backup <DIGEST>` | Restore this backup into a new Volume, Not in use, by the digest `ployz backup list` prints. |
 | `--into <NAME>` | The new Volume's name. |
 
-See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
-
 ## ployz volume rm
 
 Remove a Volume and detach it; a Deploy of the removal deletes its data
@@ -163,8 +151,6 @@ ployz volume rm [OPTIONS] <volume>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
-
-See [services/volumes.md](../../services/volumes.md).
 
 ## ployz volume rollback
 
@@ -181,8 +167,6 @@ ployz volume rollback [OPTIONS] --to <SNAPSHOT> <volume>
 | `<volume>` | Volume name. |
 | `--to <SNAPSHOT>` | The snapshot, as `ployz volume snapshot` prints it. |
 | `-y, --yes` | Roll back without asking. |
-
-See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume set
 
@@ -201,8 +185,6 @@ ployz volume set [OPTIONS] <--size <GB>|--docker|--shared-writes[=<shared-writes
 | `<volume>` | Volume name. |
 | `--shared-writes <shared-writes>` | Let more than one container write it: replicas of one Service, or several Services. =false refuses a second writer. One of `true`, `false`. |
 
-See [services/volumes.md](../../services/volumes.md).
-
 ## ployz volume snapshot
 
 Take a snapshot of a Volume that Ployz keeps until you delete it
@@ -217,8 +199,6 @@ ployz volume snapshot [OPTIONS] <volume>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
-See [services/volumes.md](../../services/volumes.md).
-
 ## ployz volume snapshots
 
 List a Volume's snapshots, newest first
@@ -232,8 +212,6 @@ ployz volume snapshots [OPTIONS] <volume>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
-
-See [services/volumes.md](../../services/volumes.md).
 
 ## ployz volume trash
 

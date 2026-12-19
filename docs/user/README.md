@@ -1,6 +1,6 @@
 # Ployz docs
 
-Ployz turns your Linux servers into a deployment platform: Git push deploys, preview
+Ployz turns your Linux servers into a deployment platform: Git push deploys,
 environments, databases and https, on servers you own. These docs cover the dashboard
 at [ployz.dev](https://ployz.dev).
 
@@ -13,7 +13,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 1. **Deploy an example app:** [Quick start](getting-started/quick-start.md)
 2. **Deploy your own app:** [Deploy from GitHub](deploy/github.md)
 3. **Configure it:** [Variables](services/variables.md) and [Databases](services/databases.md)
-4. **Test changes:** [Preview environments](environments/preview-environments.md)
+4. **Test changes:** [Environments](environments/environments.md)
 5. **Get ready for production:** [Production checklist](production-checklist.md)
 
 ## Getting started
@@ -39,7 +39,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [Databases](services/databases.md): PostgreSQL, MySQL, Redis and MongoDB, connecting, backups
 - [Volumes](services/volumes.md): files that survive deploys
 - [Configs](services/configs.md): shared text files mounted read-only into services
-- [Mirror, move or restore a volume](services/move-copy-or-restore-a-volume.md): a copy on a second server, moves, snapshots and backups
+- [Mirror, move or restore a volume](services/move-copy-or-restore-a-volume.md): when a volume's server goes down
 - [Back up volumes](services/backups.md): keep copies of every volume in your own S3 bucket
 - [Domains](services/domains.md): generated addresses, custom domains, https
 - [Cloudflare Tunnel](services/cloudflare-tunnel.md): serve your apps through a tunnel instead of open ports
@@ -49,8 +49,8 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Environments
 
-- [Environments](environments/environments.md): production, staging and copies of them
-- [Preview environments](environments/preview-environments.md): a copy of your app for every pull request
+- [Environments](environments/environments.md): production and staging side by side
+- [Preview environments](environments/preview-environments.md): test a branch in an environment of its own
 
 ## Builds
 
@@ -102,4 +102,4 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [My app isn't reachable](troubleshooting/app-not-reachable.md): error pages, wrong ports, domains and certificates
 - [Trace a request](troubleshooting/trace.md): which server answered, its deploy and replicas, Cloudflare
 - [Servers](troubleshooting/servers.md): install failures, servers that don't join or go offline, full disks
-- [Volumes](troubleshooting/volumes.md): moves that stop partway, busy volumes, a server lost mid-move
+- [Volumes](troubleshooting/volumes.md): a volume on the wrong server, a missing pool, busy volumes

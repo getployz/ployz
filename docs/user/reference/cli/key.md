@@ -107,8 +107,6 @@ Examples:
   ployz key rotate mmg42klgyq
 ```
 
-See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
-
 ## ployz key scope
 
 Change where a CI or agent key may deploy, on every server
@@ -136,5 +134,3 @@ Examples:
   ployz key scope mmg42klgyq --env production --service web
   ployz key scope mmg42klgyq --add-volume db/data
 ```
-
-See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).

@@ -8,8 +8,7 @@ whatever your service writes there is still there after deploys and restarts. Us
 uploads, a SQLite file or a database's data. [Databases](databases.md) come with one.
 
 Think of a volume as a disk plugged into one of your servers: every service that mounts it
-runs on that server. To copy it to a second server, move it or restore it, see
-[Mirror, move or restore a volume](move-copy-or-restore-a-volume.md).
+runs on that server.
 
 ## Add a volume
 
@@ -33,11 +32,8 @@ there; `/data/` and `/data` are the same directory. A volume can't mount under `
 `/dev`. A discard, a sync from another environment or a restore that would break these rules is
 refused too.
 
-`ployz volume ls` lists an environment's volumes and what the next deploy does to them, and
-`ployz volume inspect data` shows one: the server that writes it, the space it and its snapshots
-use, and each mirror with its state. With `--json`, both answer under `places`. Once a volume's
-data passes 90% of its limit, both read "Nearly full: 7.3 GB of 8 GB", and its server logs a
-warning every hour until it drops below.
+Once a volume's data passes 90% of its limit, its server logs a warning every hour until it drops
+below.
 
 ## Choose the storage limit
 
@@ -54,27 +50,9 @@ has room for it.
 - **A server whose volumes live on its main disk keeps their space** until its last volume is
   deleted and its trash is empty. Then Ployz gives it back to the disk within the hour.
 
-Before the first deploy, change the limit in the volume's **Settings**, under **Space**, or with
-`ployz volume set data --size 10`. Once a deploy starts creating the volume, the panel fixes it.
-If that deploy fails before any server holds the volume, `ployz volume set` still changes it,
-except while a deploy is under way, for 10 minutes after one ends, and while a server reports no
-managed storage. Run it again after that.
-
-Once the volume deploys, grow it while its service keeps running: type a larger **Storage limit**
-in Ployz Cloud and press Enter, or run:
-
-```sh
-ployz volume set data --size 20
-```
-
-Ployz sets the new limit on the server that writes the volume; mirrors keep their own. If that
-server has no room, Ployz refuses, names it, and the volume keeps its old limit. A resize isn't a
-staged change: your next deploy leaves the container alone. A Docker volume has no limit to grow.
-
-Shrink from the CLI only, with a smaller `--size`. A volume can't shrink below what it holds plus
-10% or 1 GB, whichever is larger; Ployz names the smallest size it accepts. If a mirror refused a
-shrink or one was interrupted, run the same command with the size the volume already has to
-finish it.
+Before the first deploy, set the limit in the volume's **Settings**, under **Space**, or with
+`ployz volume add data --size 10GB`. Growing or shrinking a volume after it deploys isn't
+available in this release, so choose a limit with room to grow.
 
 The dashboard doesn't show how full a volume is yet:
 
@@ -87,8 +65,7 @@ ployz exec web -- df -h /app/uploads
 
 By default, only one container writes to a volume: a service with a volume runs one replica, and no
 other service can mount it. To run more replicas, or to mount it in several services, turn on
-**Allow shared writes** in the volume's **Settings** tab, under **Space**, or run
-`ployz volume set uploads --shared-writes`. Do this only if your app copes with several writers at
+**Allow shared writes** in the volume's **Settings** tab, under **Space**. Do this only if your app copes with several writers at
 once; a database's data directory doesn't. Everything that mounts the volume still runs on its
 server, and a shared volume isn't [backed up](backups.md), moved or restored.
 
@@ -113,17 +90,13 @@ Each server keeps snapshots of the volumes it writes:
 - **Before another service starts**, when that service names this one in
   [Snapshot before start](../reference/service-settings.md#snapshot-before-start), such as the
   database an app migrates. If it fails, the deploy warns and goes on. The last 10 are kept.
-- **Yours**, from **Take snapshot** in the volume's **Snapshots**, or `ployz volume snapshot data`.
-  Ployz never deletes a snapshot you took.
 
 When the server's storage is over 85% full, Ployz deletes every snapshot it may, keeping each
-volume's newest and yours. Over 95%, it takes only the one before a deploy, and
-`ployz volume snapshot` refuses. When a volume's snapshots take more than half its storage
+volume's newest. Over 95%, it takes only the one before a deploy. When a volume's snapshots take more than half its storage
 limit, the hourly ones go first, then those before a deploy, then those before another service
 starts. Snapshots live on the volume's own server, so they are lost with it.
 
-`ployz volume snapshots data` lists them, newest first. To put one back, see
-[Restore a snapshot](move-copy-or-restore-a-volume.md#restore-a-snapshot).
+Listing and restoring snapshots isn't available in this release.
 
 ## When your servers show Docker only
 
@@ -145,22 +118,9 @@ deploy. The volume and its data stay.
 
 ## Delete a volume
 
-Deleting a deployed volume moves its data to the trash on each server that held a copy. It
-waits there for 7 days, counted only while the server runs, still taking its space. Ployz keeps
-any copy on another server that may hold writes no other server has.
-
-1. Open the volume and click **Delete volume** under **Danger**. **Keep volume** undoes it.
-2. Click **Delete data**, or **Deploy**.
-3. Ployz shows **Deletes data** with what goes. Type your `project/environment`, like
-   `my-app/production`, and click **Deploy**.
-
-From the CLI, `ployz volume rm uploads` stages the same, and your next deploy asks you to confirm. If deleting
-fails, the deployment says why, like `uploads: deleting its data failed: it is still in use on
-Server web-1`, and deploying again deletes it without asking again.
-A volume that was never deployed holds no data, so it goes on your next deploy without asking.
-
-When you clean a namespace, with `ployz server clean` or from Ployz Cloud, a server deletes only
-the copy of each volume you were shown, and keeps one made again under the same name since.
+Deleting a volume isn't available in this release. [Detach it](#detach-a-volume) instead: its data
+stays on its server. Data a volume left in a server's trash, from an earlier release or a server
+you reinstalled, still comes back as below.
 
 ### Get deleted data back
 
@@ -226,9 +186,8 @@ trash too.
 
 ## Good to know
 
-- **A copy gets an empty volume.** A [copy](../environments/environments.md) of an environment
-  starts each volume with no data, not a copy of yours.
-- **Deleting a service keeps its volumes.** The exception is a [database](databases.md)
-  deleted from the dashboard, which takes its volume with it.
+- **A new environment gets empty volumes.** An environment you create starts each volume with no
+  data, not a copy of another environment's.
+- **Deleting a service keeps its volumes.**
 - **A volume lives on one server.** Snapshots and mirrors stay on your servers. For a copy that
   survives losing them, [back up your volumes](backups.md) to your own bucket.

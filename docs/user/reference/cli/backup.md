@@ -77,5 +77,3 @@ ployz backup now [OPTIONS] <volume>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
-
-See [services/backups.md](../../services/backups.md).

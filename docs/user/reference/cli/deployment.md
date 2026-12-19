@@ -94,8 +94,6 @@ ployz deployment show [OPTIONS] <id>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<id>` | The Deployment's ID, or its number in the Environment. |
 
-See [troubleshooting/deployments.md](../../troubleshooting/deployments.md).
-
 ## ployz deployment start
 
 Hand a queued Deployment to a runner now, and follow it

@@ -100,8 +100,6 @@ ployz server clean [OPTIONS]
 | `--namespace <NAMESPACE>` | The Namespace to remove; without it, lists them. |
 | `-y, --yes` | Remove it without asking. |
 
-See [servers/remove-a-server.md](../../servers/remove-a-server.md).
-
 ## ployz server drain
 
 Turn off the Server's services role, then move each replicated Service's Containers off it one at a time: a new Container starts on another Server from the same image and serves before the old one stops. No hooks run and no Deployment is recorded. Rerun to act on what remains. Turning the services role back on does not move anything back. Signed in to Cloud without --context or --connect, Cloud runs the drain.

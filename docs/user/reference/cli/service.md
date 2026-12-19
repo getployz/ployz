@@ -64,8 +64,6 @@ ployz service ls [OPTIONS]
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 
-See [cli/overview.md](../../cli/overview.md).
-
 ## ployz service move
 
 Start one copy of a replicated Service on --to from the image its copy runs, switch traffic to it, then stop the old copy. --from names the Server to take the copy from, and is needed only when the Service runs on more than one. Nothing is pinned: the next deploy spreads copies as it always does, and may move this one again. Ctrl-C removes the new copy only until the move asks its Server to put it In; after that both copies can be left In, and running the move again finishes it. A Service that mounts a volume moves with its volume: mirror the volume onto --to first with ployz volume mirror.
@@ -84,8 +82,6 @@ ployz service move [OPTIONS] --to <to> <service>
 | `--from <from>` | Server to take the copy from, when the Service runs on several. |
 | `--max-downtime <max-downtime>` | For a Service with a volume: the longest it may be down, like 60s (20s by default). |
 | `--no-keep-mirror` | For a Service with a volume: don't keep a mirror of it on the old Server. |
-
-See [services/scaling.md](../../services/scaling.md).
 
 ## ployz service port-forward
 
@@ -119,8 +115,6 @@ ployz service rename [OPTIONS] <service> <name>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Service name. |
 | `<name>` | The new name. |
-
-See [services/services.md](../../services/services.md).
 
 ## ployz service restart
 

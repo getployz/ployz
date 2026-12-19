@@ -120,64 +120,38 @@ else you can, including a value it can't read, but it can't delete the organizat
 
 ## Destructive actions ask first
 
-Some changes destroy things: a save or deploy that deletes a volume and its data, removing a
-server, renaming the cluster, cleaning up what a deleted environment left on your servers,
-removing a mirror, releasing or restoring a volume, deleting what a volume left behind, removing a
-project, an environment or the organization, and forgetting every server. Before one runs, Ployz
-shows what it destroys and you say yes where you are, once. Every organization works this way,
-and no setting turns it off. The one
-exception is an [Agent sandbox](try-without-an-account.md) nobody has claimed yet: no person could
-answer there, so nothing asks until someone keeps it.
+Some changes destroy things: a deploy that removes a service, removing or forgetting a server,
+renaming the cluster, removing the organization, and forgetting every server. Before one runs,
+Ployz shows what it destroys and you say yes where you are, once. Every organization works this
+way, and no setting turns it off. The one exception is an
+[Agent sandbox](try-without-an-account.md) nobody has claimed yet: no person could answer there,
+so nothing asks until someone keeps it.
 
 How you say yes depends on where the change starts:
 
-- **In a terminal**, the command lists what it destroys and asks yes or no, such as
-  `Remove Project shop? [y/N]` or `Delete the data of pg-data? [y/N]`, even with `--json` or
-  `TERM=dumb`. Say yes and it runs. Anything else, or Ctrl-C, changes nothing. Pass `--yes` to
-  answer ahead, as a script does.
+- **In a terminal**, the command lists what it destroys and asks yes or no. Say yes and it runs.
+  Anything else, or Ctrl-C, changes nothing. Pass `--yes` to answer ahead, as a script does.
 - **Without a terminal**, such as under cloud-init or cron, with `CI` set, or under a coding
   agent, it never asks. Without `--yes`, it changes nothing, exits 4 with
-  `confirmation_required`, says which of these stopped the question, and names the command to run
-  again with `--yes`.
+  `confirmation_required`, and names the command to run again with `--yes`.
 - **In the dashboard**, confirming a dialog is your yes.
-- **With a CI key** (`PLOYZ_KEY`), nothing that destroys something runs, even with `--yes`. A CI
-  key can't destroy at all, and a full token made before CI keys hears "This destroys something,
-  so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud."
-- **From an agent**, a [destructive](permissions.md#what-counts-as-destructive) change waits
-  for a person as a link or a **Proposal** card that lists what it destroys. Approve it and it
-  runs exactly as the card shows it; if what it would do changed since, nothing runs. Where the
-  environment's **Destructive deploys**, or for a server the organization's **Server removals**,
-  is **Allow**, the agent confirms it instead: a tool call comes back with what it destroys and
-  runs when the agent repeats it with the yes Ployz handed back, and `ployz` takes `--yes`.
-  From `ployz`, a removal that waits for a person, such as `ployz server rm`, `ployz env rm` or
-  `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
-  <id>` waits for the decision.
+- **From an agent**, a change goes to you as a proposal that lists what it does; nothing runs
+  until you take it and deploy it.
 
 Which commands ask:
 
 - `ployz deploy` asks when it removes a service, and before it signs changes staged in Ployz
   Cloud. Rolling out a new image or changing variables you staged on this computer never asks.
-- `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
-  off the servers. `ployz org rm` and `ployz server forget` with no server named always ask. So
-  do removing a member and changing a member's role.
-- `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
-  would stop a service or delete volume data. `ployz volume mirror rm` and
-  `ployz volume restore` always ask.
-- `ployz server drain`, `ployz server upgrade`, `ployz volume set --size`, `ployz volume mirror`,
-  and starting, stopping or restarting a service never ask.
-
-Your yes covers exactly what the command showed. A deploy you said yes to deletes only the volumes
-it listed. If what it would destroy changes before it runs, such as when another deploy lands
-while you answer, it asks again: `What this deletes changed since your yes.`
-
-An agent's own sandbox doesn't ask. While only the agent owns it, nobody could answer, so its
-deploys and removals go ahead. Once a person keeps it, the agent asks like anywhere else.
+- `ployz org rm` and `ployz server forget` with no server named always ask. So do removing a
+  member and changing a member's role.
+- `ployz server rm` and `ployz server forget SERVER` always ask.
+- `ployz server drain`, `ployz server upgrade`, and starting, stopping or restarting a service
+  never ask.
 
 This keeps a well-behaved agent from deleting something by mistake. It doesn't stop a program
 that's trying to get around it: anything that holds your own `ployz` login can say yes to its own
 `ployz` request with `--yes`, as if you'd answered in a terminal. An
-[agent login](../cli/overview.md#log-an-agent-in) and CI tokens can't. Keep tokens you give an agent short-lived: a token can't make or
-revoke tokens, so revoking it cuts the agent off. Keep
+[agent login](../cli/overview.md#log-an-agent-in) can't. Keep
 [backups](../services/backups.md) of data you can't lose.
 
 ## Billing

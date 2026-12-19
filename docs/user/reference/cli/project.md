@@ -37,7 +37,7 @@ ployz project new [OPTIONS] <name>
 | --- | --- |
 | `<name>` | The new Project's name, unique in the Organization. |
 
-Needs `project:create`. See [account/try-without-an-account.md](../../account/try-without-an-account.md).
+Needs `project:create`.
 
 ## ployz project rename
 
@@ -66,7 +66,7 @@ ployz project restore [OPTIONS] <name>
 | --- | --- |
 | `<name>` | The Project to restore. |
 
-Needs `changes:deploy`. See [environments/environments.md](../../environments/environments.md).
+Needs `changes:deploy`.
 
 ## ployz project rm
 

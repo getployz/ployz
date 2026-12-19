@@ -16,8 +16,7 @@ it's an ordinary service you can change like any other.
 1. On your project's canvas, click **Create**.
 2. Choose **Database**, then **PostgreSQL**, **MySQL**, **Redis**, **MongoDB** or another database.
 3. Its data goes on a 5 GB [volume](volumes.md). For more room, click the volume, open its
-   **Settings**, type a new **Storage limit** and press Enter. After you deploy it, grow it on
-   Ployz Cloud from the volume's panel, or change it with `ployz volume set NAME --size N`.
+   **Settings**, type a new **Storage limit** and press Enter before you deploy it.
 4. Click **Deploy**.
 
 ![Create → Database, searched for PostgreSQL](../images/database-preset-menu.png)
@@ -32,13 +31,7 @@ can open it, so **Database** waits for a server: until one is added, the menu sa
 **You need a server to deploy a template** with an **Add server** button, and after a lost key
 it says **Run ployz recover on a server first**.
 
-Each environment gets its own password. A [copy](../environments/environments.md) or a
-[pull request's preview](../environments/preview-environments.md) starts with the password
-**Not set**. Its first **Deploy** from the dashboard makes a new one in your browser, seals it
-and deploys, all in the same click, so its new, empty volume sets up with
-a password of its own. A `ployz deploy` of that copy before then is refused with
-`postgres.POSTGRES_PASSWORD has no value yet. Deploy from the dashboard to make it.`, and so is a preview's
-automatic deploy.
+Each environment gets its own password.
 
 | | Version | Service | URL variable | Port | User |
 | --- | --- | --- | --- | --- | --- |
@@ -119,15 +112,11 @@ IPs.
 - **The password is set once.** PostgreSQL, MySQL and MongoDB read their password only when
   they first set up their volume. If you change the password variable later, change it in the
   database too, or your app can't connect. Redis reads `REDIS_PASSWORD` each time it starts.
-- **A database added before Ployz 0.3.6 keeps its password as it is.** Its copies and previews
-  get the same plain password rather than making a new one. To give each copy its own, set the
-  password to `${{ secret(32, "a-zA-Z") }}` in the copy before it first deploys.
 - **A database added before sealed passwords keeps its password as it is.** A plain generated
   password stays plain, and each copy makes its own plain one. A password you sealed by hand
   starts **Not set** in each copy until you set it in the copy's **Variables**.
 - **Redis can lose its last minute of writes** if it crashes.
-- **Deleting a database deletes its data.** Deleting its service in the dashboard also deletes
-  its volume, unless another service mounts it. The deploy asks you to confirm first. A database
+- **A database needs a volume.** Deleting its service keeps its volume and data. A database
   without a volume shows **No volume** in its **Settings**: its data is lost on redeploy.
 
-Next: [test changes in a preview environment](../environments/preview-environments.md).
+Next: [run staging beside production](../environments/environments.md).

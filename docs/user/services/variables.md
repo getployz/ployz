@@ -139,14 +139,10 @@ PIN=${{ secret(8, "0-9") }}
   characters to use, in quotes: ranges like `a-z` and single characters, at least two different
   ones. Spaces, quotes (`"` and `'`) and backslashes are refused, even inside a range such as
   `!-~`, so a value pastes into a shell or connection string as it is.
-- Each environment makes its own value. A [copy](../environments/environments.md) or a
-  [preview](../environments/preview-environments.md) gets a new one, so its new, empty database
-  starts with a password of its own.
+- Each environment makes its own value, so a new environment's empty database starts with a
+  password of its own.
 - A value stays until you change it. Deploys, rollbacks and Discard never make a new one, and
   neither does writing `${{ secret() }}` again, or setting the value it shows back.
-- [Sync](../environments/environments.md) never carries a generated value.
-  A new generated variable, or a new length or set of characters, arrives as `${{ secret(…) }}`,
-  and the receiving environment makes its own value.
 - To make a new value, write a different `secret(…)`, or set a plain value of your own. A
   database reads its password only when it first starts with an empty volume, so change it in
   the database too.
@@ -173,18 +169,15 @@ credentials Sentry Relay signs with:
 RELAY_SECRET_KEY=${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}
 ```
 
-- The private key is sealed, like any [sealed secret](#seal-a-secret). It's made on the computer
-  that installs the template, in your browser or by `ployz template install`, and Ployz Cloud
-  never sees it.
+- The private key is sealed, like any [sealed secret](#seal-a-secret). It's made in the browser
+  that installs the template, and Ployz Cloud never sees it.
 - The public key goes in the plain variable the keypair names, here `RELAY_PUBLIC_KEY` on the
   same service. Other services can [reference](#reference-another-services-variable) it, as
   `${{ relay.RELAY_PUBLIC_KEY }}`.
 - Both are written in URL-safe base64 without padding, as Sentry Relay reads them. Add
   `"base64"` (standard, padded) or `"hex"` as a third argument for another encoding. The
   private key is the key's 32-byte seed.
-- Each environment makes its own pair. A [copy](../environments/environments.md) or a
-  [preview](../environments/preview-environments.md) makes a new one at its first deploy from
-  the dashboard, and fills in the public key with it.
+- Each environment makes its own pair.
 - A keypair is always sealed: a plain variable can't hold one.
 
 ## Reference another service's variable
@@ -243,20 +236,9 @@ can't reference it, and it replaces a variable of yours with that name.
 - **Builds see your variables, sealed ones included.** A Dockerfile can keep what it reads in
   the image, so don't pass long-lived secrets to it as `ARG`s. See
   [Use variables at build time](../builds/railpack-and-dockerfiles.md#use-variables-at-build-time).
-- **Copies get variables, not secrets.** A [copy](../environments/environments.md) or a
-  [preview](../environments/preview-environments.md) starts with its source's variables, and
-  changing them leaves the source alone. By design, a copy never gets the source's secret
-  values: its sealed variables start **Not set**, and deploys leave each out until you choose
-  **Set value** on it in the copy. That includes a value the source sealed but hasn't deployed
-  sealed yet. A [generated value](#generate-a-value) gets a new value in
-  the copy. So does a database's sealed password: the copy's first **Deploy** from the
-  dashboard makes and seals a new one in your browser, and a `ployz deploy` before then is
-  refused, naming it (see [Databases](databases.md#add-a-database)). A copy's volumes start
-  empty.
 - **One CLI or agent change holds up to 4 MiB.** A larger `ployz set` or agent edit fails with
   `invalid_argument` and the limit. Split it into smaller changes.
-- **The CLI reads at most 32 MiB of an env file, a `--secret`, a `--patch -` or the values
-  `env sync --value` takes on stdin.** A wrong path such as `/dev/zero` fails at once with
+- **The CLI reads at most 32 MiB of a `--secret` on stdin.** A wrong path such as `/dev/zero` fails at once with
   `invalid_argument`. Anything smaller is judged by the limits here.
 - **A variable holds up to 128 KiB, name included.** Linux won't start a program with a longer
   one, so Ployz refuses such a value when you set it, and refuses a deploy where references

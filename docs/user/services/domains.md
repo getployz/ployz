@@ -6,6 +6,8 @@ description: Give a service an https address, use your own domain, and choose th
 A service is [private](private-networking.md) until it has a domain. Ployz gives each service a
 free https address under your organization's domain, and you can add domains you own, also free.
 
+<!-- TODO(PR-19): reconcile with the natively rebuilt Domains screen; the CLI's domain commands are refused on main. -->
+
 ## Generate a domain
 
 1. Open your service and go to **Settings → Networking**.
@@ -32,18 +34,8 @@ A service can have several generated domains, like `web` and `shop`, each with i
 Click **Generate Domain** again, edit **Subdomain**, which suggests a free one, like `web-2`,
 and click **Generate Domain**. The pencil on each domain changes only that one.
 
-From the CLI, name the subdomain: `ployz domain add web --prefix shop`. Without `--prefix`, a
-service that has a generated domain keeps it, and the CLI suggests a free subdomain.
-`ployz domain add` only adds: when its `--port` or `--login` would change a domain the service
-already has, it refuses and names the `ployz domain set` command that does. To change one of
-several, name it: `ployz domain set web store --domain shop`.
 A full hostname can be at most 253 characters, so under a long cluster domain Ployz refuses a
-subdomain that would make it longer, when you add or change it. A copy adds its name to each
-subdomain it copies, such as `web-fix`, so Ployz also refuses a copy, or a sync into one, whose
-name makes a copied hostname too long, or a copied subdomain longer than 63 characters. Choose a
-shorter name. A pull request whose preview would hit this gets no preview.
-`ployz get web` or `ployz get web.domains` lists a service's domains, and `ployz diff` shows a staged one by
-its full hostname, `web.domains: added shop.acme.ployz.app`.
+subdomain that would make it longer, when you add or change it. Choose a shorter name.
 
 ## Choose the port
 
@@ -80,8 +72,7 @@ You can enter a domain with non-Latin letters, like `пример.рф`. Ployz s
 `xn--` form DNS uses, `xn--e1afmkfd.xn--p1ai`, and shows that form everywhere, DNS records
 included.
 
-`ployz domain add web app.example.com.` trims one trailing root dot, since it names the
-same domain as `app.example.com`.
+A trailing root dot is trimmed: `app.example.com.` names the same domain as `app.example.com`.
 
 New custom domains must be hostnames you own. Ployz refuses IP addresses, names whose
 last label is all digits, invalid punycode `xn--` labels, `ployz.app` and its subdomains,
@@ -90,7 +81,7 @@ reserved zones. Older stored domains remain readable and removable. You can re-a
 on the same service and environment to change its port. Names in your organization's Cluster Domain zone still require generated domains, unless your servers are
 [behind a Cloudflare Tunnel](#behind-a-cloudflare-tunnel): the zone is then your own.
 
-For an invalid hostname, `ployz domain add` names the reason and exits with code 2.
+For an invalid hostname, Ployz names the reason.
 Drop any URL scheme, port or path. A hostname cannot contain underscores or wildcards.
 Use at most 63 ASCII characters per label and 253 for the whole hostname after conversion
 to punycode.
@@ -105,10 +96,7 @@ own port.
 | A subdomain, like `app.example.com` | CNAME | `app` | your organization's domain, like `acme-x7q2.ployz.app` |
 | The root, like `example.com` | A (AAAA for IPv6) | `@` | the public IP of each server that takes web traffic, one record each |
 
-**Show DNS records** on the domain's row lists the exact records. From the CLI,
-`ployz domain add web app.example.com` prints the same records, like
-`Add DNS for app.example.com: CNAME app acme-x7q2.ployz.app`, and `ployz domain ls` and
-`ployz domain check` print them until the domain is live. Delete any old A or AAAA
+**Show DNS records** on the domain's row lists the exact records. Delete any old A or AAAA
 records for the same name, like your previous host's.
 
 A CNAME follows your servers as you add and remove them. A records don't, so update them when
@@ -184,12 +172,9 @@ It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
 A new domain on a service that already has a domain behind the login starts with that login:
 **Require Ployz login** is on when you add it. Turn it off to make the new domain public.
-`ployz domain add web app.example.com` copies it too and says from which domain; add
-`--login=off` for a public one.
 
 A new public domain on such a service, or a domain whose login you turn off, shows
-**Public, without Ployz login** in **Details** and when you approve the deploy, and
-`ployz deploy --plan` prints `! app.example.com will be public, without Ployz login`.
+**Public, without Ployz login** in **Details** and when you approve the deploy.
 
 To sign in from a computer you approved with `ployz login`, without a browser session, on a
 domain with no user header:
