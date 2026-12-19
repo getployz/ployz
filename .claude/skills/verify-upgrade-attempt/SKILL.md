@@ -202,7 +202,7 @@ The run is green when all 26 tests pass, in under a second. Read them as six gro
   - `a_settling_reader_ends_the_window` is the first path where Leave's own `settle` removes the marker a stopped writer left (`State::cleared`), and Leave is then admitted.
   - `each_clearing_row_is_its_callers` checks that each clearing row's witness names the caller in the row's name.
   - `current_code_breaks_only_the_finding` expects `BUSY_ONLY_WHILE_LIVE` to break and every other `always` property, `NEXT_RECEIPT_KEPT` included, to hold. It also expects every `COVERAGE` row that `on` keeps for the code as it is to be reached.
-- **The code's guards.** These nine tests set one `Broken` flag each on `as_is_without(..)`. Every test but `settle_relies_on_the_worker_check_under_the_lock` expects the property in the table above to break.
+- **The code's guards.** These eight tests set one `Broken` flag each on `as_is_without(..)`. Every test but `settle_relies_on_the_worker_check_under_the_lock` expects the property in the table above to break.
   - `settle_relies_on_the_worker_check_under_the_lock` runs `settle_skips_worker_state`. It expects `INTERRUPTED_ONLY_STOPPED` and `RECEIPT_FINAL` to hold, and only "settle returns a running worker's receipt as it stands" to go unreached among the rows that `on` keeps for the code as it is. Then it runs `reconcile_skips_worker_state` and expects a `settle` caller to break `INTERRUPTED_ONLY_STOPPED` through its own check: `worker_state` read the unit stopped, and the unit started before `try_installation` (`installer/upgrade.rs:330-333`).
   - The guard table names the other seven beside their flags.
 - **The fix.**
