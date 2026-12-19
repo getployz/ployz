@@ -1,4 +1,5 @@
 import type { Patch, PatchEdit } from "@ployz/sdk";
+import { Schema } from "effect";
 
 const FIELD_NAMES = {
   image: "image",
@@ -21,6 +22,7 @@ const fieldOf = (edit: PatchEdit) =>
   "var" in edit ? `variable ${edit.var.key}` : Object.entries(FIELD_NAMES).find(([field]) => field in edit)?.[1] ?? "setting";
 
 const SEALED = /"sealed":/u;
+const isText = Schema.is(Schema.String);
 
 /** Any value an edit moves a field from or to. */
 type EditValue = { [Field in keyof UnionToFields]: UnionToFields[Field] }[keyof UnionToFields];
@@ -29,6 +31,7 @@ type UnionToFields = { [Edit in PatchEdit as keyof Edit & string]: Edit[keyof Ed
 /** A value as a reviewer reads it: text as it is, a secret as only that, anything else as short JSON. */
 const shown = (value: EditValue | undefined) => {
   if (value === null || value === undefined) return "unset";
+  if (isText(value)) return value;
   const json = JSON.stringify(value);
   if (SEALED.test(json)) return "a secret";
   return json.length > 120 ? `${json.slice(0, 117)}...` : json;

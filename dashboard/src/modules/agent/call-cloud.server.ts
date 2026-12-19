@@ -53,7 +53,7 @@ const notConnected = Effect.fn("CallCloud.notConnected")(function* (organization
 /** What Remote MCP says when it has no key to read the Servers with. Cloud's history and drafts still answer. */
 export const NO_VISITOR_KEY = "Cloud has no visitor key to read your servers with. A person can make one under Settings, Agents, and trust it with ployz key add --visitor. Logs history, metrics and drafts still work.";
 
-const VISITOR_REFUSED = "Cloud's visitor key couldn't read your servers. A person may not have trusted it yet, or its 30 days ran out: they can trust it again under Settings, Agents.";
+export const VISITOR_REFUSED = "Cloud's visitor key couldn't read your servers. A person may not have trusted it yet, or its 30 days ran out: they can trust it again under Settings, Agents.";
 
 const visitorAsk = (organizationId: string, query: CloudQuery, readable: ReadonlyArray<string> | null, sealed: ReadonlyArray<string> | null) =>
   Effect.gen(function* () {

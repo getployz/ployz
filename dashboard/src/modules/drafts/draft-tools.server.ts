@@ -4,15 +4,14 @@ import { overlayPatch, patchFragment, stagePatch } from "@ployz/sdk/config";
 import { Effect, Schema } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, projectJsonValue } from "#/lib/json";
-import { NO_VISITOR_KEY } from "#/modules/agent/call-cloud.server";
-import { isVisitorSession, openVisitorSession } from "#/modules/agent/visitor-key.server";
+import { visitorSessionOr } from "#/modules/agent/visitor-key.server";
 import { authorOf, emptyPatch, listProposals, parseNamespace, propose, readStaging } from "#/modules/drafts/drafts.server";
 import { Changes, intentsOf, liveServices, resolveIntent } from "#/modules/drafts/live-edits";
 import type { AgentCaller } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { landsIn } from "#/modules/policy/decide";
 import { sdkFailureMessage } from "#/modules/runtime/ployz.server";
-import { decodeInput, NAMESPACE, type Outcome, refuse, remoteTool, settle } from "#/modules/agent/remote-tool.server";
+import { decodeInput, NAMESPACE, type Outcome, refuse, remoteTool, settle, VISITOR_REFUSALS } from "#/modules/agent/remote-tool.server";
 
 /** A link longer than this won't survive a chat or an email; the proposal waits in the inbox instead. */
 const MAX_LINK_CHARS = 8000;
@@ -58,9 +57,9 @@ const runPropose = Effect.fn("DraftTools.propose")(function* (caller: AgentCalle
   const title = input.title.trim() === "" ? null : input.title.trim();
   const parsed = intentsOf(input.changes);
   if (!parsed.ok) return refuse("invalid_argument", `${parsed.why} Nothing was proposed.`);
-  const opened = yield* openVisitorSession(caller.organization.id);
-  if (!isVisitorSession(opened)) return refuse("unavailable", opened.reason === "no_key" ? NO_VISITOR_KEY : "This Organization has no servers yet.");
-  const installed = yield* opened.installedSpecs(namespace).pipe(Effect.result);
+  const opened = yield* visitorSessionOr(caller.organization.id);
+  if (opened.refused !== undefined) return refuse("unavailable", VISITOR_REFUSALS[opened.refused]);
+  const installed = yield* opened.session.installedSpecs(namespace).pipe(Effect.result);
   if (installed._tag === "Failure") return refuse("unavailable", `${sdkFailureMessage(installed.failure)} Nothing was proposed.`);
   const live = liveServices(installed.success.specs);
   const resolved = parsed.intents.map((intent) => resolveIntent(live, intent));

@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 import { Effect, Schema, SchemaIssue } from "effect";
 import type { JsonObject } from "#/db/tables";
 import type { AgentCaller } from "#/modules/identity/actor";
+import { NO_VISITOR_KEY, VISITOR_REFUSED } from "#/modules/agent/call-cloud.server";
 import { Forbidden, Validation } from "#/server/public-error";
 
 /** What a Remote MCP tool of Cloud's own answers, in the shape every tool's result takes. */
@@ -11,6 +12,13 @@ export const refuse = (code: string, message: string, details?: JsonObject): Out
   ({ ok: false, refusal: details === undefined ? { code, message } : { code, message, details } });
 
 export const NAMESPACE = { type: "string", description: "The Environment, by its Namespace as ployz names it, such as shop--production." } as const;
+
+/** What a Remote MCP read says when the visitor key can't read the Servers. */
+export const VISITOR_REFUSALS = {
+  no_key: NO_VISITOR_KEY,
+  no_servers: "This Organization has no servers yet.",
+  untrusted: VISITOR_REFUSED,
+} as const;
 
 /** A tool Remote MCP serves itself, beside the shared catalog's. */
 export type RemoteTool<R> = {

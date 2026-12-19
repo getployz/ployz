@@ -84,5 +84,12 @@ export const openVisitorSession = Effect.fn("VisitorKey.open")(function* (organi
   return yield* ployz.connect(options, { closeWithin: clusterRead }).pipe(clusterRead);
 });
 
+/** The visitor session, or what to tell an agent instead: no key, no Servers, or Servers that refused the key. */
+export const visitorSessionOr = Effect.fn("VisitorKey.openOr")(function* (organizationId: string) {
+  const opened = yield* Effect.result(openVisitorSession(organizationId));
+  if (opened._tag === "Failure") return { refused: "untrusted" } as const;
+  return isVisitorSession(opened.success) ? { session: opened.success } as const : { refused: opened.success.reason } as const;
+});
+
 export const isVisitorSession = (opened: PloyzSession | NoVisitor): opened is PloyzSession => !("reason" in opened);
 
