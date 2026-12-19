@@ -15,8 +15,9 @@ use ployz_core::{
     AcquireDeployLeaseRequest, DeployEvent, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
     EnvironmentValues, ExecutionError, MachineId, MachineObservation, Namespace, Operator,
-    PlanOptions, RpcError, SealingPublicKey, ServiceContainer,
+    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer,
 };
+use serde::Serialize;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
@@ -183,6 +184,27 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         failures: live.containers.failures,
         omitted: live.containers.omissions,
         specs,
+    })
+}
+
+/// The specs a Namespace's copies run, Sealed values as their ciphertext: what a Patch
+/// lands on.
+#[derive(Clone, Debug, Serialize)]
+pub struct Installed {
+    pub specs: Vec<ResolvedServiceSpec>,
+    /// Whether every Server answered.
+    pub complete: bool,
+}
+
+/// What the Servers run in `namespace`, each copy's spec whole.
+///
+/// # Errors
+/// Returns when the Servers can't be listed.
+pub async fn installed(client: &mut Client, namespace: &Namespace) -> Result<Installed, RpcError> {
+    let live = read_live(client).await?;
+    Ok(Installed {
+        specs: live.specs.get(namespace).cloned().unwrap_or_default(),
+        complete: live.complete(),
     })
 }
 
