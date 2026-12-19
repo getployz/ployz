@@ -162,8 +162,10 @@ looks empty.
    docker compose up -d
    ```
 
-   If a required variable is missing or malformed, nothing after `migrate` starts, and
-   `docker compose logs migrate` names each variable to fix.
+   If `POSTGRES_PASSWORD`, `INNGEST_EVENT_KEY` or `INNGEST_SIGNING_KEY` is empty, or
+   `PLOYZ_CLOUD_VERSION` with a checkout's `compose.yml`, `docker compose up` starts nothing and
+   Compose names the variable. If another required variable is missing or malformed, nothing after
+   `migrate` starts, and `docker compose logs migrate` names each variable to fix.
 
 2. Point your proxy or tunnel at port 3000, or at `WEB_PORT` if you set it. With Caddy on the same
    server, the whole config is:
@@ -292,9 +294,9 @@ once you run a newer image again.
 - **Keep Ployz Cloud upgraded.** When your servers run a newer release than your Ployz Cloud,
   **Add server** refuses. Upgrade Ployz Cloud, or add the server with `ployz server add` from an
   up-to-date CLI.
-- **Rate-limit requests in your proxy.** Ployz Cloud limits sign-in and sign-up attempts per
-  address, not other requests. On a public instance, set a per-address limit on `/api/` and `/auth/` in your
-  proxy or tunnel. Leave out `/api/github/webhook`, since GitHub doesn't resend a rejected
+- **Rate-limit requests in your proxy.** Ployz Cloud limits only sign-in and sign-up attempts
+  per address, including failed `ployz` sign-ins: 20 a minute and 100 an hour. On a public
+  instance, set a per-address limit on `/api/` and `/auth/` in your proxy or tunnel. Leave out `/api/github/webhook`, since GitHub doesn't resend a rejected
   delivery, and leave room for servers that share one address.
 - **Pass each client's own address.** Ployz Cloud takes it from `X-Forwarded-For` when your proxy
   reaches it from a private or local address, as in the setups above; Caddy and `cloudflared` add
@@ -302,10 +304,12 @@ once you run a newer image again.
   lock every `ployz` user out for up to an hour.
 - **Adding a GitHub permission later.** Existing installations keep working without it until their
   owner approves the new permissions on GitHub.
-- **Nothing goes to Ployz.** `web` and `worker` run as the unprivileged `node` user and don't
+- **No root, no telemetry.** `web` and `worker` run as the unprivileged `node` user and don't
   contact a cloud provider's metadata address at startup. `web` starts OpenTelemetry only when you
   set an `OTEL_*` variable, and `worker` sends each deploy's trace to your own `observe` Collector
   unless you set `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- **Restarting Postgres.** While it's down, pages say **This page couldn't load**, and they come
+  back by themselves within seconds of Postgres starting.
 - **Warnings in the logs.** `web` and `worker` print Config Store and deploy warnings as one JSON
   line each, with values shown as `[redacted]`. `PLOYZ_SDK_LOG` replaces the default filter,
   `ployz_store=warn,ployz=warn,ployz_core=warn,ployz_sdk=warn`, in `tracing` syntax.
