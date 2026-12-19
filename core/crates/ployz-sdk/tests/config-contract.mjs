@@ -11,7 +11,7 @@ assert.deepEqual(Object.keys(require.cache).filter(file => file.endsWith('.node'
 assert.equal(typeof require('@ployz/sdk').connect, 'function');
 
 // The browser checks a Setting the way core does before the Store sees it.
-assert.deepEqual(Object.keys(api), ['environmentId', 'firstServerRegion', 'makeKeypair', 'namespaceForPlace', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'placeOf', 'templateTokens']);
+assert.deepEqual(Object.keys(api), ['environmentId', 'firstServerRegion', 'makeKeypair', 'namespaceForPlace', 'overlayPatch', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'patchFragment', 'patchFromFragment', 'placeOf', 'stagePatch', 'templateTokens']);
 assert.equal(api.parseServiceSetting('replicas', 3), 3);
 assert.throws(() => api.parseServiceSetting('replicas', 0));
 assert.throws(() => api.parseServiceSetting('replicas', 51));
@@ -81,3 +81,31 @@ assert.deepEqual(api.placeOf('shop-production'), { kind: 'environment', project:
 assert.deepEqual(api.placeOf('shop-staging'), { kind: 'bare', namespace: 'shop-staging' });
 assert.deepEqual(api.placeOf('ployz-system'), { kind: 'system' });
 assert.equal(api.environmentId('shop--production'), '314faa12-065b-5eb4-bfe7-e8cb8a6d3bea');
+
+// A Patch lands, stages and links the same through WASM as the CLI's native build, which
+// ployz-config-wasm's own test pins to these bytes.
+const parity = JSON.parse(readFileSync(new URL('./patch-parity.json', import.meta.url), 'utf8'));
+const call = {
+  overlay_patch: input => api.overlayPatch(input.patch, input.installed, input.complete),
+  stage_patch: input => api.stagePatch(input.patch, input.action),
+  patch_fragment: input => api.patchFragment(input),
+};
+for (const { name, call: called, input, expected } of parity) {
+  assert.deepEqual(call[called](input), expected, name);
+}
+const linked = parity.find(({ call }) => call === 'patch_fragment');
+assert.deepEqual(api.patchFromFragment(linked.expected), JSON.parse(JSON.stringify(linked.input)));
+assert.throws(() => api.patchFromFragment('not*base64'), /damaged/);
+// A setting a newer dashboard staged, even deep in a draft's spec, refuses the Patch rather than deploying without it.
+const newer = structuredClone(parity[0].input);
+newer.patch.new[0].container.read_only_root = true;
+assert.throws(() => api.overlayPatch(newer.patch, newer.installed, newer.complete), /doesn't know/);
+assert.throws(() => api.stagePatch(newer.patch, { unstage: { service_id: 'a'.repeat(32) } }), /doesn't know/);
+// Each change a person stages is read in full too: a draft's container, an edit's new value.
+const base = parity[0].input.patch;
+const draft = structuredClone(base.new[0]);
+draft.name = 'cache';
+draft.container.read_only_root = false;
+assert.throws(() => api.stagePatch(base, { put_new: { spec: draft } }), /doesn't know/);
+const healthcheck = { healthcheck: { from: null, to: { state: 'disabled', hardened: true } } };
+assert.throws(() => api.stagePatch(base, { stage: { service_id: 'a'.repeat(32), name: 'web', edit: healthcheck } }));

@@ -1,10 +1,15 @@
 use ployz_core::authority::{PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp};
 use ployz_core::{
-    ContainerWant, NewContainer, ResolvedUpdateConfig, RunRotation, RunTarget, ServiceMode,
+    ContainerWant, DeployLeaseId, MachineId, NewContainer, ResolvedUpdateConfig, RunRotation,
+    RunTarget, ServiceMode,
 };
 
 use super::{Approvals, RuleProofs};
 use crate::global_fixtures::{requested, service_id};
+
+fn machine(digit: u8) -> MachineId {
+    MachineId::parse(digit.to_string().repeat(32)).unwrap()
+}
 
 fn version(digest: PayloadDigest) -> Signed<ServiceVersion> {
     edit(digest, None)
@@ -42,7 +47,10 @@ async fn a_new_copy_carries_only_the_versions_of_the_spec_it_runs() {
     let approvals = Approvals::signed(vec![signed.clone(), other.clone()], RuleProofs::default());
     for (spec, sent) in [(pinned, signed), (tagged, other)] {
         assert_eq!(
-            approvals.carried(&want_of(spec, &namespace)).await.versions,
+            approvals
+                .carried(&machine(1), &want_of(spec, &namespace))
+                .await
+                .versions,
             vec![sent]
         );
     }
@@ -93,7 +101,7 @@ async fn an_edit_carries_the_parentless_version_it_edits() {
     let approvals = Approvals::signed(vec![child.clone(), root.clone()], RuleProofs::default());
     assert_eq!(
         approvals
-            .carried(&want_of(pinned, &namespace))
+            .carried(&machine(1), &want_of(pinned, &namespace))
             .await
             .versions,
         vec![child, root]
@@ -132,13 +140,17 @@ async fn a_creation_of_a_source_s_built_image_carries_the_token_s_versions_and_t
 
     let mut runs = signed.clone();
     runs.container.image = format!("ployz-build/api@{image}");
-    let carried = approvals.carried(&want_of(runs, &namespace)).await;
+    let carried = approvals
+        .carried(&machine(1), &want_of(runs, &namespace))
+        .await;
     assert_eq!(carried.versions, vec![version]);
     assert_eq!(carried.source_built, Some(built));
 
     let mut other = signed;
     other.container.image = format!("ployz-build/api@sha256:{}", "b2".repeat(32));
-    let carried = approvals.carried(&want_of(other, &namespace)).await;
+    let carried = approvals
+        .carried(&machine(1), &want_of(other, &namespace))
+        .await;
     assert!(carried.versions.is_empty());
     assert_eq!(carried.source_built, None);
 }
@@ -184,7 +196,7 @@ async fn a_service_the_rule_doesnt_cover_carries_no_rule_proof() {
     assert_ne!(other.name.as_str(), "web");
     assert!(
         approvals
-            .carried(&want_of(other, &namespace))
+            .carried(&machine(1), &want_of(other, &namespace))
             .await
             .rule
             .is_none()
@@ -240,7 +252,7 @@ async fn a_service_the_rule_runs_on_anothers_build_carries_that_builds_proof() {
     let approvals = Approvals::signed(Vec::new(), proofs);
     assert!(
         approvals
-            .carried(&want_of(worker, &namespace))
+            .carried(&machine(1), &want_of(worker, &namespace))
             .await
             .rule
             .is_some()
@@ -326,7 +338,7 @@ async fn a_build_of_a_picked_commit_carries_its_proof_only_to_the_services_the_p
     let approvals = Approvals::signed(Vec::new(), proofs);
     assert!(
         approvals
-            .carried(&want_of(worker, &namespace))
+            .carried(&machine(1), &want_of(worker, &namespace))
             .await
             .rule
             .is_none(),
@@ -383,4 +395,221 @@ fn a_joined_row_presents_its_forget_within_what_a_server_checks() {
             .any(|signed| signed.open().unwrap().forget_older),
         "the forget was cut from what a Server checks"
     );
+}
+
+#[tokio::test]
+async fn a_leased_run_carries_each_machine_s_lease_and_sends_nothing_to_one_it_holds_none_on() {
+    let namespace = ployz_core::Namespace::parse("shop--production").unwrap();
+    let spec = requested(ServiceMode::Global);
+    let lease = ployz_core::DeployLease {
+        environment: namespace.clone(),
+        lease_id: DeployLeaseId::random(),
+    };
+    let approvals = Approvals::signed(Vec::new(), RuleProofs::default())
+        .leased([(machine(1), lease.clone())].into());
+    let want = want_of(spec, &namespace);
+    assert_eq!(
+        approvals.carried(&machine(1), &want).await.deploy_lease,
+        Some(lease.clone())
+    );
+    assert_eq!(
+        approvals.carried(&machine(2), &want).await.deploy_lease,
+        None
+    );
+    assert_eq!(approvals.lease(&machine(1)).unwrap(), Some(lease));
+    assert!(approvals.lease(&machine(2)).is_err());
+    let unleased = Approvals::signed(Vec::new(), RuleProofs::default());
+    assert_eq!(unleased.lease(&machine(2)).unwrap(), None);
+}
+
+/// Every change `Approved` sends refuses a Server the run holds no lease on before it
+/// leaves this client: that Server may since have granted its lease to another run.
+#[tokio::test]
+async fn a_leased_run_sends_no_change_to_a_server_it_holds_no_lease_on() {
+    use super::super::machine_calls::{CopyLifecycle as _, DeployOperations as _};
+    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
+
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet: ployz_testkit::fake_fleet::FleetFile = serde_json::from_value(serde_json::json!({
+        "machines": [
+            {"name": "edge", "id": "1".repeat(32), "version": "0.5.0", "online": true, "containers": []},
+            {"name": "web", "id": "2".repeat(32), "version": "0.5.0", "online": true, "containers": []},
+        ]
+    }))
+    .unwrap();
+    let fleet = FakeFleet::start(fleet, Scenario::default(), sockets.path(), None).unwrap();
+    let entry = fleet
+        .socket(&ployz_core::MachineName::parse("edge").unwrap())
+        .unwrap();
+    let routes = (fleet.sockets().unwrap().into_iter())
+        .map(|(id, socket)| {
+            crate::context::Connection::unix(socket)
+                .unwrap()
+                .with_machine_id(id)
+        })
+        .collect();
+    let client = crate::connect::connect_selected_with(
+        crate::context::SelectedConnections {
+            source: crate::context::ConnectionSource::Direct,
+            connections: vec![crate::context::Connection::unix(entry).unwrap()],
+        },
+        std::sync::Arc::new(crate::connect::SystemConnector::default()),
+    )
+    .await
+    .unwrap()
+    .with_routes(crate::cluster::Routes::chosen(routes, false));
+
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let lease_id = DeployLeaseId::random();
+    let approved = super::super::Approved::new(
+        client,
+        Approvals::signed(Vec::new(), RuleProofs::default()).leased(
+            [(
+                machine(1),
+                ployz_core::DeployLease {
+                    environment: namespace.clone(),
+                    lease_id,
+                },
+            )]
+            .into(),
+        ),
+    );
+    let web = machine(2);
+    let want = || want_of(requested(ServiceMode::Global), &namespace);
+    let spec = requested(ServiceMode::Global)
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let container = ployz_core::ContainerId::parse("c".repeat(64)).unwrap();
+    let volume = ployz_core::DockerVolumeName::parse("app_data").unwrap();
+    let signed = approved
+        .client
+        .ensure_request(want(), async |_: &ContainerWant| {
+            crate::cluster::Carried::default()
+        })
+        .await
+        .unwrap();
+    let refusals = [
+        (
+            "ensure",
+            approved.ensure_container(&web, want()).await.err(),
+        ),
+        (
+            "unsettled",
+            approved.ensure_unsettled(&web, want()).await.err(),
+        ),
+        ("new", approved.ensure_new(&web, want()).await.err()),
+        ("check", approved.check_new(&web, want()).await.err()),
+        ("prepare", approved.prepare_volumes(&web, &[]).await.err()),
+        (
+            "limits",
+            approved
+                .update_container_limits(&web, &container, &spec)
+                .await
+                .err(),
+        ),
+        (
+            "placement",
+            approved
+                .update_container_placement(&web, &container, &spec)
+                .await
+                .err(),
+        ),
+        (
+            "remove",
+            approved
+                .remove_volume(&ployz_core::ObservedVolume {
+                    id: ployz_core::DockerVolumeId {
+                        machine_id: web,
+                        name: volume.clone(),
+                    },
+                    incarnation: ployz_core::VolumeMatch::ByName,
+                })
+                .await
+                .err(),
+        ),
+        (
+            "snapshot",
+            approved
+                .snapshot_volume(
+                    &web,
+                    ployz_core::mirror::SnapshotVolumeRequest {
+                        name: volume.clone(),
+                        ask: ployz_core::mirror::SnapshotAsk::Manual {
+                            request: "r".into(),
+                        },
+                        deploy_lease: None,
+                    },
+                )
+                .await
+                .err(),
+        ),
+        (
+            "mirror",
+            approved
+                .mirror_volume(
+                    &web,
+                    ployz_core::MirrorVolumeRequest {
+                        name: volume.clone(),
+                        ask: ployz_core::MirrorAsk::Land {
+                            slot: ployz_core::SlotId::new(1),
+                            into: volume,
+                            origin: ployz_core::VolumeOrigin::from_bytes([3; 32]),
+                            point: ployz_core::SnapshotGuid::new(1),
+                            signed: Box::new(signed),
+                        },
+                        approval: None,
+                        deploy_lease: None,
+                    },
+                )
+                .await
+                .err(),
+        ),
+    ];
+    let restore = approved
+        .restore_and_fence_handoff(
+            &web,
+            &ployz_core::DeploymentLogId::parse("deploy-1").unwrap(),
+            (
+                &ployz_core::QualifiedService::new(
+                    namespace.clone(),
+                    ployz_core::ServiceName::parse("api").unwrap(),
+                ),
+                None,
+            ),
+        )
+        .await
+        .err();
+    let refusals = refusals.into_iter().chain([("restore", restore)]);
+    for (call, refusal) in refusals {
+        let refusal =
+            refusal.unwrap_or_else(|| panic!("{call} reached a Server it holds no lease on"));
+        assert!(
+            refusal.message.contains("holds no lease"),
+            "{call}: {refusal:?}"
+        );
+    }
+    let reached: Vec<_> = (fleet.ledger().unwrap().into_iter())
+        .filter(|entry| entry.machine.as_str() == "web")
+        .map(|entry| entry.command)
+        .collect();
+    assert_eq!(reached, Vec::<String>::new());
+    // The Server the run does hold carries its lease, which that Server fences on.
+    let _ = approved
+        .restore_and_fence_handoff(
+            &machine(1),
+            &ployz_core::DeploymentLogId::parse("deploy-1").unwrap(),
+            (
+                &ployz_core::QualifiedService::new(
+                    namespace.clone(),
+                    ployz_core::ServiceName::parse("api").unwrap(),
+                ),
+                None,
+            ),
+        )
+        .await;
+    let carried: Vec<_> = (fleet.ledger().unwrap().into_iter())
+        .filter(|entry| entry.machine.as_str() == "edge" && entry.command.contains("restore"))
+        .map(|entry| entry.request.pointer("/deploy_lease/lease_id").cloned())
+        .collect();
+    assert_eq!(carried, [Some(serde_json::to_value(lease_id).unwrap())]);
 }

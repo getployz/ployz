@@ -7,9 +7,9 @@ use std::{
 
 use crate::cluster::{Call, Carried, Client};
 use ployz_core::{
-    AnswerWhen, ContainerKind, ContainerLocator, ContainerWant, CreationKey, FORBIDDEN_CODE, Gen,
-    KeptServiceVersion, ListServiceVersionsRequest, MachineId, MachineTarget, Namespace,
-    NewContainer, ResolvedServiceSpec, RpcErrorCode, RunRotation, RunTarget,
+    AnswerWhen, ContainerKind, ContainerLocator, ContainerWant, CreationKey, DeployLease,
+    FORBIDDEN_CODE, Gen, KeptServiceVersion, ListServiceVersionsRequest, MachineId, MachineTarget,
+    Namespace, NewContainer, ResolvedServiceSpec, RpcError, RpcErrorCode, RunRotation, RunTarget,
     SIGNED_VERSION_CAPABILITY, ServiceName, SlotKey,
     authority::{
         BuiltImageDigest, CommitAuthority, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion,
@@ -27,6 +27,18 @@ pub struct Approvals {
     proofs: RuleProofs,
     versions: Versions,
     built: BTreeMap<ServiceName, SourceBuilt>,
+    leases: Leased,
+}
+
+/// The Deploy leases a run carries, one on every change it sends to that Machine.
+#[derive(Clone, Debug, Default)]
+enum Leased {
+    /// A run that takes no leases, as a drain does.
+    #[default]
+    None,
+    /// A run that leased these Machines sends nothing to any other, as the lease model's
+    /// driver does: a Machine it skipped may since have granted another run.
+    Held(BTreeMap<MachineId, DeployLease>),
 }
 
 /// A signed version a Deploy hands its Servers, by the digest it signs and the one it
@@ -131,6 +143,7 @@ impl KeptVersions {
             rule: None,
             versions: kept.signed.clone(),
             source_built: kept.source_built.clone(),
+            deploy_lease: None,
         };
         let checked = self
             .client
@@ -349,6 +362,7 @@ impl Approvals {
             proofs,
             versions: Versions::ByService(by_service),
             built: BTreeMap::new(),
+            leases: Leased::None,
         }
     }
 
@@ -359,6 +373,29 @@ impl Approvals {
             proofs: RuleProofs::default(),
             versions: Versions::Kept(kept),
             built: BTreeMap::new(),
+            leases: Leased::None,
+        }
+    }
+
+    /// Carry each Machine's lease in `leases` on every change sent to it.
+    #[must_use]
+    pub fn leased(mut self, leases: BTreeMap<MachineId, DeployLease>) -> Self {
+        self.leases = Leased::Held(leases);
+        self
+    }
+
+    /// The lease a change sent to `machine` carries.
+    ///
+    /// # Errors
+    /// Refuses `machine` when the run leased others and holds no lease there.
+    pub(crate) fn lease(&self, machine: &MachineId) -> Result<Option<DeployLease>, RpcError> {
+        match &self.leases {
+            Leased::None => Ok(None),
+            Leased::Held(leases) => leases.get(machine).cloned().map(Some).ok_or_else(|| {
+                RpcError::unavailable(
+                    "This Deploy holds no lease on this Server, so it sends it nothing.",
+                )
+            }),
         }
     }
 
@@ -379,7 +416,7 @@ impl Approvals {
         }
     }
 
-    pub(super) async fn carried(&self, want: &ContainerWant) -> Carried {
+    pub(super) async fn carried(&self, machine: &MachineId, want: &ContainerWant) -> Carried {
         let (versions, source_built) = match (want, &self.versions) {
             (
                 ContainerWant::Running {
@@ -431,6 +468,7 @@ impl Approvals {
             rule: self.proofs.carried(want),
             versions,
             source_built,
+            deploy_lease: self.lease(machine).ok().flatten(),
         }
     }
 }

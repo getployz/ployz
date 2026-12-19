@@ -1,4 +1,4 @@
-import type { Place, ServiceSettingInput } from './generated/payloads';
+import type { Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -32,3 +32,23 @@ export function placeOf(namespace: string): Place;
 
 /** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
 export function environmentId(namespace: string): string;
+
+/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
+export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): PatchOverlay;
+
+/** `patch` with one change staged. A second edit of a field keeps the first one's `from`, and an edit back to it unstages the field. */
+export function stagePatch(
+  patch: Patch,
+  action:
+    | { stage: { service_id: string; name: string; edit: PatchEdit } }
+    | { remove: { service_id: string; name: string } }
+    | { unstage: { service_id: string } }
+    | { put_new: { spec: RequestedServiceSpec } }
+    | { drop_new: { name: string } },
+): Patch;
+
+/** `patch` as a link's fragment. */
+export function patchFragment(patch: Patch): string;
+
+/** The Patch a link's fragment carries. Throws an Error that says the link is damaged. */
+export function patchFromFragment(fragment: string): Patch;

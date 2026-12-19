@@ -535,17 +535,7 @@ impl CopyLifecycle for Client {
         run: &DeploymentLogId,
         (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<HandoffsRestored, RpcError> {
-        self.call_shared::<op::RestoreHandoff>(
-            RestoreHandoffRequest {
-                deploy_lease: None,
-                run: run.clone(),
-                service: service.clone(),
-                service_id,
-            },
-            Call::once().to(&MachineTarget::from(machine_id)),
-        )
-        .await
-        .map_err(|error| crate::cluster::answered_by(machine_id, error))
+        restore_handoff_leased(self, machine_id, run, (service, service_id), None).await
     }
 
     async fn read_live_routes(
@@ -567,6 +557,89 @@ impl CopyLifecycle for Client {
         .await
         .map_err(crate::connect::rpc_error)
     }
+}
+
+async fn prepare_volumes_leased(
+    client: &Client,
+    machine_id: &MachineId,
+    specs: &[ployz_core::ServiceStorageSpec],
+    deploy_lease: Option<ployz_core::DeployLease>,
+) -> Result<ployz_core::PreparedVolumes, RpcError> {
+    client
+        .call_shared::<op::PrepareVolumes>(
+            ployz_core::PrepareVolumesRequest {
+                deploy_lease,
+                specs: specs.to_vec(),
+            },
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+}
+
+async fn update_container_limits_leased(
+    client: &Client,
+    machine_id: &MachineId,
+    container_id: &ContainerId,
+    spec: &ResolvedServiceSpec,
+    deploy_lease: Option<ployz_core::DeployLease>,
+) -> Result<ContainerLimitsUpdated, RpcError> {
+    client
+        .call_shared::<op::UpdateContainerLimits>(
+            UpdateContainerLimitsRequest {
+                container_id: *container_id,
+                spec: spec.clone(),
+                deploy_lease,
+            },
+            Call::once()
+                .to(&MachineTarget::from(machine_id))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+}
+
+async fn update_container_placement_leased(
+    client: &Client,
+    machine_id: &MachineId,
+    container_id: &ContainerId,
+    spec: &ResolvedServiceSpec,
+    deploy_lease: Option<ployz_core::DeployLease>,
+) -> Result<ContainerPlacementUpdated, RpcError> {
+    client
+        .call_shared::<op::UpdateContainerPlacement>(
+            UpdateContainerPlacementRequest {
+                container_id: *container_id,
+                spec: spec.clone(),
+                deploy_lease,
+            },
+            Call::once()
+                .to(&MachineTarget::from(machine_id))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+}
+
+async fn restore_handoff_leased(
+    client: &Client,
+    machine_id: &MachineId,
+    run: &DeploymentLogId,
+    (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
+    deploy_lease: Option<ployz_core::DeployLease>,
+) -> Result<HandoffsRestored, RpcError> {
+    client
+        .call_shared::<op::RestoreHandoff>(
+            RestoreHandoffRequest {
+                deploy_lease,
+                run: run.clone(),
+                service: service.clone(),
+                service_id,
+            },
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(|error| crate::cluster::answered_by(machine_id, error))
 }
 
 impl DeployOperations for Client {
@@ -601,19 +674,11 @@ impl DeployOperations for Client {
         machine_id: &MachineId,
         specs: &[ployz_core::ServiceStorageSpec],
     ) -> Result<ployz_core::PreparedVolumes, RpcError> {
-        self.call_shared::<op::PrepareVolumes>(
-            ployz_core::PrepareVolumesRequest {
-                deploy_lease: None,
-                specs: specs.to_vec(),
-            },
-            Call::once().to(&MachineTarget::from(machine_id)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
+        prepare_volumes_leased(self, machine_id, specs, None).await
     }
 
     async fn remove_volume(&self, id: &ObservedVolume) -> Result<(), RpcError> {
-        self.remove_volume_on(id, false).await
+        self.remove_volume_on(id, false, None).await
     }
 
     async fn update_container_limits(
@@ -622,18 +687,7 @@ impl DeployOperations for Client {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerLimitsUpdated, RpcError> {
-        self.call_shared::<op::UpdateContainerLimits>(
-            UpdateContainerLimitsRequest {
-                deploy_lease: None,
-                container_id: *container_id,
-                spec: spec.clone(),
-            },
-            Call::once()
-                .to(&MachineTarget::from(machine_id))
-                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
+        update_container_limits_leased(self, machine_id, container_id, spec, None).await
     }
 
     async fn update_container_placement(
@@ -642,18 +696,7 @@ impl DeployOperations for Client {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerPlacementUpdated, RpcError> {
-        self.call_shared::<op::UpdateContainerPlacement>(
-            UpdateContainerPlacementRequest {
-                deploy_lease: None,
-                container_id: *container_id,
-                spec: spec.clone(),
-            },
-            Call::once()
-                .to(&MachineTarget::from(machine_id))
-                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
+        update_container_placement_leased(self, machine_id, container_id, spec, None).await
     }
 
     async fn runs_global(
@@ -951,10 +994,11 @@ impl CopyLifecycle for Approved {
 
     async fn check_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(), RpcError> {
         let approvals = &self.approvals;
+        approvals.lease(machine_id)?;
         self.client
             .check_container(machine_id, want, async |want: &ContainerWant| {
                 let carried: std::pin::Pin<Box<dyn Future<Output = Carried> + Send + '_>> =
-                    Box::pin(approvals.carried(want));
+                    Box::pin(approvals.carried(machine_id, want));
                 carried.await
             })
             .await
@@ -976,9 +1020,8 @@ impl CopyLifecycle for Approved {
         run: &DeploymentLogId,
         (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<HandoffsRestored, RpcError> {
-        self.client
-            .restore_and_fence_handoff(machine_id, run, (service, service_id))
-            .await
+        let lease = self.approvals.lease(machine_id)?;
+        restore_handoff_leased(&self.client, machine_id, run, (service, service_id), lease).await
     }
 
     async fn read_live_routes(
@@ -999,10 +1042,11 @@ impl DeployOperations for Approved {
         machine_id: &MachineId,
         mut request: ployz_core::MirrorVolumeRequest,
     ) -> Result<ployz_core::mirror::VolumeMirrors, RpcError> {
+        request.deploy_lease = self.approvals.lease(machine_id)?;
         if let ployz_core::MirrorAsk::Land { signed, .. } = &mut request.ask {
             let carry = async |want: &ContainerWant| {
                 let carried: std::pin::Pin<Box<dyn Future<Output = Carried> + Send + '_>> =
-                    Box::pin(self.approvals.carried(want));
+                    Box::pin(self.approvals.carried(machine_id, want));
                 carried.await
             };
             let want = signed.want.clone();
@@ -1014,8 +1058,9 @@ impl DeployOperations for Approved {
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::mirror::SnapshotVolumeRequest,
+        mut request: ployz_core::mirror::SnapshotVolumeRequest,
     ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError> {
+        request.deploy_lease = self.approvals.lease(machine_id)?;
         self.client.snapshot_volume(machine_id, request).await
     }
 
@@ -1024,11 +1069,18 @@ impl DeployOperations for Approved {
         machine_id: &MachineId,
         specs: &[ployz_core::ServiceStorageSpec],
     ) -> Result<ployz_core::PreparedVolumes, RpcError> {
-        self.client.prepare_volumes(machine_id, specs).await
+        prepare_volumes_leased(
+            &self.client,
+            machine_id,
+            specs,
+            self.approvals.lease(machine_id)?,
+        )
+        .await
     }
 
     async fn remove_volume(&self, id: &ObservedVolume) -> Result<(), RpcError> {
-        self.client.remove_volume(id).await
+        let lease = self.approvals.lease(&id.id.machine_id)?;
+        self.client.remove_volume_on(id, false, lease).await
     }
 
     async fn update_container_limits(
@@ -1037,9 +1089,8 @@ impl DeployOperations for Approved {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerLimitsUpdated, RpcError> {
-        self.client
-            .update_container_limits(machine_id, container_id, spec)
-            .await
+        let lease = self.approvals.lease(machine_id)?;
+        update_container_limits_leased(&self.client, machine_id, container_id, spec, lease).await
     }
 
     async fn update_container_placement(
@@ -1048,9 +1099,8 @@ impl DeployOperations for Approved {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerPlacementUpdated, RpcError> {
-        self.client
-            .update_container_placement(machine_id, container_id, spec)
-            .await
+        let lease = self.approvals.lease(machine_id)?;
+        update_container_placement_leased(&self.client, machine_id, container_id, spec, lease).await
     }
 
     async fn runs_global(
@@ -1187,10 +1237,13 @@ impl MachineCallsExt for Client {
         // Boxed as a trait object so the Store and Cloud reads behind a kept version stay
         // out of the type of every Deploy future, which would otherwise outgrow the
         // compiler's recursion limit when the napi SDK checks it is Send.
+        if let Some(approvals) = approvals {
+            approvals.lease(machine_id)?;
+        }
         let carry = async |want: &ContainerWant| match approvals {
             Some(approvals) => {
                 let carried: std::pin::Pin<Box<dyn Future<Output = Carried> + Send + '_>> =
-                    Box::pin(approvals.carried(want));
+                    Box::pin(approvals.carried(machine_id, want));
                 carried.await
             }
             None => Carried::default(),

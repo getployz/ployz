@@ -19,6 +19,7 @@ mod machine_layout;
 pub mod memory_size;
 pub mod metrics;
 pub mod namespace;
+pub mod patch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod port_holder;
 mod ports;

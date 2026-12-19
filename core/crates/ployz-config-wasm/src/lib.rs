@@ -1,6 +1,7 @@
 //! The SDK's WASM ABI for Node and the browser: config rules, the `${{ }}` reference grammar, the preview rule and turning
 //! an automatic deploy rule off, a commit approved for one preview, Private Access approval, join and versions a passkey answers, the key an install line
-//! carries, values sealed to a Cluster, and the code a person reads for a key.
+//! carries, values sealed to a Cluster, the code a person reads for a key, and staging and
+//! landing a Patch.
 //! All policy lives in ployz-core.
 use ployz_core::OperationId;
 use ployz_core::authority::{
@@ -14,9 +15,11 @@ use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
 };
 use ployz_core::first_key::LineKey;
+use ployz_core::patch::{Base, Edit, Patch, PatchError, overlay, refuse_dropped};
 use ployz_core::{
     DeviceCode, DeviceKey, EnvironmentName, JoinedServer, MachineSubnet, Namespace,
-    PlatformPurpose, ProjectName, Region, RegistryAuth, SealedIdentity, SealingPublicKey,
+    PlatformPurpose, ProjectName, Region, RegistryAuth, RequestedServiceSpec, ResolvedServiceSpec,
+    SealedIdentity, SealingPublicKey, ServiceId, ServiceName,
 };
 use wasm_bindgen::prelude::*;
 
@@ -676,4 +679,132 @@ pub fn passkey_check_code(key: &str) -> Result<String, JsError> {
     let key: PasskeyPublicKey =
         serde_json::from_str(key).map_err(|error| JsError::new(&error.to_string()))?;
     Ok(key.check_code().to_string())
+}
+
+/// Land a Patch on the specs of every copy the Servers that answered run in its Namespace,
+/// as `ployz deploy` does. `complete` says every Server answered.
+///
+/// # Errors
+/// Rejects a Patch this release can't read in full, and specs that aren't specs.
+#[wasm_bindgen]
+pub fn overlay_patch(patch: &str, installed: &str, complete: bool) -> Result<String, JsError> {
+    let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
+    let installed: Vec<ResolvedServiceSpec> =
+        serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
+    let landed = overlay(&patch, &Base::of(&installed, complete));
+    serde_json::to_string(&landed).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// One change a person makes to a staged Patch.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PatchAction {
+    Stage {
+        service_id: ServiceId,
+        name: ServiceName,
+        edit: Box<Edit>,
+    },
+    Remove {
+        service_id: ServiceId,
+        name: ServiceName,
+    },
+    Unstage {
+        service_id: ServiceId,
+    },
+    PutNew {
+        spec: Box<RequestedServiceSpec>,
+    },
+    DropNew {
+        name: ServiceName,
+    },
+}
+
+/// The Patch with one change staged.
+///
+/// # Errors
+/// Rejects a Patch or a change this release can't read in full.
+#[wasm_bindgen]
+pub fn stage_patch(patch: &str, action: &str) -> Result<String, JsError> {
+    let refused = |error: PatchError| JsError::new(&error.to_string());
+    let mut patch = Patch::from_json(patch).map_err(refused)?;
+    let raw: serde_json::Value =
+        serde_json::from_str(action).map_err(|error| JsError::new(&error.to_string()))?;
+    let action: PatchAction =
+        serde_json::from_str(action).map_err(|error| JsError::new(&error.to_string()))?;
+    let null = serde_json::Value::Null;
+    match &action {
+        PatchAction::Stage { edit, .. } => {
+            refuse_dropped(raw.pointer("/stage/edit").unwrap_or(&null), edit).map_err(refused)?;
+        }
+        PatchAction::PutNew { spec } => {
+            refuse_dropped(raw.pointer("/put_new/spec").unwrap_or(&null), spec).map_err(refused)?;
+        }
+        PatchAction::Remove { .. } | PatchAction::Unstage { .. } | PatchAction::DropNew { .. } => {}
+    }
+    match action {
+        PatchAction::Stage {
+            service_id,
+            name,
+            edit,
+        } => patch.stage(service_id, name, *edit),
+        PatchAction::Remove { service_id, name } => patch.remove(service_id, name),
+        PatchAction::Unstage { service_id } => patch.unstage(&service_id),
+        PatchAction::PutNew { spec } => patch.put_new(*spec),
+        PatchAction::DropNew { name } => patch.drop_new(&name),
+    }
+    Ok(patch.to_json())
+}
+
+/// A Patch as a link's fragment.
+///
+/// # Errors
+/// Rejects input that isn't a Patch.
+#[wasm_bindgen]
+pub fn patch_fragment(patch: &str) -> Result<String, JsError> {
+    Patch::from_json(patch)
+        .map(|patch| patch.to_fragment())
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The Patch a link's fragment carries.
+///
+/// # Errors
+/// Says the link is damaged, or isn't a Patch.
+#[wasm_bindgen]
+pub fn patch_from_fragment(fragment: &str) -> Result<String, JsError> {
+    Patch::from_fragment(fragment)
+        .map(|patch| patch.to_json())
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The SDK's contract test lands the same Patch on the same specs through this crate's
+    /// WASM build and expects these bytes, so the dashboard and the CLI agree.
+    const PARITY: &str = include_str!("../../ployz-sdk/tests/patch-parity.json");
+
+    #[test]
+    fn a_patch_lands_the_same_natively_as_in_wasm() {
+        let parity: serde_json::Value = serde_json::from_str(PARITY).unwrap();
+        for case in parity.as_array().unwrap() {
+            let input = &case["input"];
+            let text = |at: &str| input.pointer(at).unwrap().to_string();
+            let output = match case["call"].as_str().unwrap() {
+                "overlay_patch" => super::overlay_patch(
+                    &text("/patch"),
+                    &text("/installed"),
+                    input.pointer("/complete").unwrap().as_bool().unwrap(),
+                ),
+                "stage_patch" => super::stage_patch(&text("/patch"), &text("/action")),
+                "patch_fragment" => super::patch_fragment(&input.to_string()),
+                call => panic!("no call {call}"),
+            };
+            let output: serde_json::Value = match output {
+                Ok(output) if case["call"] == "patch_fragment" => output.into(),
+                Ok(output) => serde_json::from_str(&output).unwrap(),
+                Err(_) => panic!("{} refused", case["name"]),
+            };
+            assert_eq!(output, case["expected"], "{}", case["name"]);
+        }
+    }
 }

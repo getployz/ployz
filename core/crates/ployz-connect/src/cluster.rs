@@ -60,8 +60,8 @@ pub use session::Refusal;
 use session::Session;
 
 /// What an `EnsureContainer` carries to the Machine beside its want: the signed versions
-/// and the rule's proof that approve it, and for a Server's build of a signed source, its
-/// answer for that build.
+/// and the rule's proof that approve it, for a Server's build of a signed source its
+/// answer for that build, and the run's Deploy lease there.
 #[derive(Default)]
 pub struct Carried {
     /// A rule's proof, with the login of what's applied for a registry rule: one value, so
@@ -69,6 +69,7 @@ pub struct Carried {
     pub rule: Option<ployz_core::authority::KeptRule>,
     pub versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
     pub source_built: Option<ployz_core::authority::SourceBuilt>,
+    pub deploy_lease: Option<ployz_core::DeployLease>,
 }
 
 /// Reply timeout for mutations on a live Machine, which may be mid-Deploy and
@@ -1085,7 +1086,7 @@ impl Client {
             new.source_built = carried.source_built;
         }
         Ok(EnsureContainerRequest {
-            deploy_lease: None,
+            deploy_lease: carried.deploy_lease,
             want,
             rule,
             versions: carried.versions,
@@ -1171,6 +1172,7 @@ impl Client {
         &self,
         volume: &ObservedVolume,
         force: bool,
+        deploy_lease: Option<ployz_core::DeployLease>,
     ) -> Result<(), RpcError> {
         let ObservedVolume { id, incarnation } = volume;
         let target = MachineTarget::from(&id.machine_id);
@@ -1189,9 +1191,9 @@ impl Client {
             return self
                 .call_shared::<op::RemoveVolume>(
                     RemoveVolumeRequest {
-                        deploy_lease: None,
                         name: id.name.clone(),
                         force,
+                        deploy_lease,
                     },
                     Call::once().to(&target),
                 )
@@ -1201,10 +1203,10 @@ impl Client {
         };
         self.call_shared::<op::RemoveVolumeExact>(
             ployz_core::RemoveVolumeExactRequest {
-                deploy_lease: None,
                 name: id.name.clone(),
                 incarnation: incarnation.clone(),
                 force,
+                deploy_lease,
             },
             Call::once().to(&target),
         )
@@ -1250,9 +1252,9 @@ async fn remove_volumes_on(
             match client
                 .call_shared::<op::RemoveVolume>(
                     RemoveVolumeRequest {
-                        deploy_lease: None,
                         name: id.name.clone(),
                         force,
+                        deploy_lease: None,
                     },
                     Call::once().to(&MachineTarget::from(&id.machine_id)),
                 )

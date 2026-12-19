@@ -1,0 +1,367 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Mutex;
+
+use ployz_core::authority::Signer;
+use ployz_core::patch::{Base, Change, Edit, Patch};
+use ployz_core::{
+    AcquireDeployLeaseRequest, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
+    DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
+    ExecutionError, MachineId, Namespace, ResolvedUpdateConfig, RpcError, SealingPublicKey,
+    ServiceMode, ServiceName,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::{Fleet, PatchDeployError, Planned, run};
+use crate::deploy::Approvals;
+use crate::deploy::lease::{Held, LeaseCalls};
+use crate::global_fixtures::{requested, service_id};
+use crate::image::PinError;
+
+/// A Cluster that answers each plan with the next Servers in `plans`, and records what the
+/// run asked of it.
+#[derive(Default)]
+struct Fake {
+    plans: Mutex<VecDeque<BTreeSet<MachineId>>>,
+    births: bool,
+    down: BTreeSet<MachineId>,
+    /// Servers whose lease a renewal finds gone.
+    lapse: BTreeSet<MachineId>,
+    log: Mutex<Vec<String>>,
+    /// Each Server a confirmed step went to, and whether the run sent it.
+    steps: Mutex<Vec<(MachineId, bool)>>,
+    touched: Mutex<BTreeSet<MachineId>>,
+}
+
+impl Fake {
+    fn with_plans(plans: &[&[MachineId]]) -> Self {
+        Self {
+            plans: Mutex::new(
+                plans
+                    .iter()
+                    .map(|plan| plan.iter().copied().collect())
+                    .collect(),
+            ),
+            ..Self::default()
+        }
+    }
+
+    fn note(&self, entry: String) {
+        self.log.lock().unwrap().push(entry);
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.log.lock().unwrap().clone()
+    }
+
+    fn count(&self, prefix: &str) -> usize {
+        self.log()
+            .iter()
+            .filter(|entry| entry.starts_with(prefix))
+            .count()
+    }
+}
+
+impl LeaseCalls for Fake {
+    async fn acquire(
+        &self,
+        machine: MachineId,
+        _request: AcquireDeployLeaseRequest,
+    ) -> Result<DeployLeaseAcquired, RpcError> {
+        self.note(format!("acquire {}", &machine.to_string()[..1]));
+        if self.down.contains(&machine) {
+            return Err(RpcError::unanswered_target(
+                ployz_core::RpcErrorCode::Unavailable,
+                "Server did not answer".to_owned(),
+            ));
+        }
+        Ok(DeployLeaseAcquired::Granted {
+            lease_id: DeployLeaseId::random(),
+            epoch: 1,
+            expires_in_seconds: 60,
+        })
+    }
+
+    async fn renew(
+        &self,
+        machine: MachineId,
+        _lease_id: DeployLeaseId,
+    ) -> Result<DeployLeaseRenewed, RpcError> {
+        Ok(if self.lapse.contains(&machine) {
+            DeployLeaseRenewed::Lost
+        } else {
+            DeployLeaseRenewed::Renewed {
+                expires_in_seconds: 60,
+            }
+        })
+    }
+
+    async fn release(
+        &self,
+        machine: MachineId,
+        _lease_id: DeployLeaseId,
+    ) -> Result<DeployLeaseReleased, RpcError> {
+        self.note(format!("release {}", &machine.to_string()[..1]));
+        Ok(DeployLeaseReleased::Released {
+            held_throughout: true,
+        })
+    }
+}
+
+impl Fleet for Fake {
+    type Plan = ();
+
+    async fn cluster(&mut self) -> Result<SealingPublicKey, PatchDeployError> {
+        Ok(SealingPublicKey::from_bytes([1; 32]))
+    }
+
+    async fn read(&mut self, _namespace: &Namespace) -> Result<Base, RpcError> {
+        self.note("read".into());
+        let running = requested(ServiceMode::Global)
+            .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+            .unwrap();
+        Ok(Base::of(&[running], true))
+    }
+
+    async fn pin(&self, image: &str) -> Result<String, PinError> {
+        Ok(format!("{image}@sha256:{}", "2".repeat(64)))
+    }
+
+    async fn plan(
+        &mut self,
+        _intent: &DeployIntent,
+    ) -> Result<Planned<()>, crate::deploy::DeployError> {
+        self.note("plan".into());
+        let touched = self.plans.lock().unwrap().pop_front().unwrap_or_default();
+        self.touched.lock().unwrap().clone_from(&touched);
+        Ok(Planned {
+            plan: (),
+            touched,
+            births: if self.births {
+                vec![DockerVolumeName::parse("shop--production_data").unwrap()]
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    async fn confirm(
+        &self,
+        (): (),
+        approvals: Approvals,
+        _run: DeploymentLogId,
+        _cancellation: &CancellationToken,
+        _progress: Option<tokio::sync::mpsc::UnboundedSender<ployz_core::DeployEvent>>,
+    ) -> DeployOutcome<ExecutionError> {
+        self.note("confirm".into());
+        let touched = self.touched.lock().unwrap().clone();
+        let mut steps = self.steps.lock().unwrap();
+        for machine in touched {
+            steps.push((machine, approvals.lease(&machine).is_ok()));
+        }
+        DeployOutcome::Success {
+            completed: Vec::new(),
+            services: Vec::new(),
+        }
+    }
+}
+
+fn machine(digit: char) -> MachineId {
+    MachineId::parse(digit.to_string().repeat(32)).unwrap()
+}
+
+fn bump() -> Patch {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    patch.stage(
+        service_id('a'),
+        ServiceName::parse("api").unwrap(),
+        Edit::Image(Change {
+            from: "ghcr.io/getployz/api:1".into(),
+            to: "ghcr.io/getployz/api:2".into(),
+        }),
+    );
+    patch
+}
+
+async fn deploy(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
+    let signer = Signer::from_seed(&[7; 32]);
+    run(fake, &bump(), &signer, &CancellationToken::new(), None).await
+}
+
+#[tokio::test]
+async fn a_run_plans_again_under_the_leases_it_took_before_any_step() {
+    let mut fake =
+        Fake::with_plans(&[&[machine('1'), machine('2')], &[machine('1'), machine('2')]]);
+    let deployed = deploy(&mut fake).await.unwrap().unwrap();
+    assert_eq!(
+        fake.log(),
+        [
+            "read",
+            "plan",
+            "acquire 1",
+            "acquire 2",
+            "read",
+            "plan",
+            "confirm",
+            "release 1",
+            "release 2"
+        ]
+    );
+    assert_eq!(
+        *fake.steps.lock().unwrap(),
+        [(machine('1'), true), (machine('2'), true)]
+    );
+    assert_eq!(
+        deployed.held,
+        BTreeMap::from([
+            (machine('1'), Held::Throughout),
+            (machine('2'), Held::Throughout)
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_patch_that_would_start_a_managed_volume_is_refused_before_any_lease() {
+    let mut fake = Fake {
+        births: true,
+        ..Fake::with_plans(&[&[machine('1')]])
+    };
+    assert!(matches!(
+        deploy(&mut fake).await,
+        Err(PatchDeployError::Births { .. })
+    ));
+    assert_eq!(fake.count("acquire"), 0);
+    assert_eq!(fake.count("confirm"), 0);
+}
+
+#[tokio::test]
+async fn a_plan_that_keeps_growing_gives_up_with_every_lease_released() {
+    let mut fake = Fake::with_plans(&[
+        &[machine('1')],
+        &[machine('1'), machine('2')],
+        &[machine('1'), machine('2'), machine('3')],
+        &[machine('1'), machine('2'), machine('3'), machine('4')],
+    ]);
+    assert!(matches!(
+        deploy(&mut fake).await,
+        Err(PatchDeployError::Unsettled)
+    ));
+    assert_eq!(fake.count("acquire"), fake.count("release"));
+    assert_eq!(fake.count("confirm"), 0);
+    // Every lease taken is planned under: the run never takes one it then drops unread.
+    assert_eq!(fake.count("plan"), 3);
+    assert_eq!(fake.count("acquire"), 3);
+    assert_eq!(fake.log().last().map(String::as_str), Some("release 2"));
+}
+
+#[tokio::test]
+async fn a_server_skipped_at_lease_time_gets_no_step() {
+    let mut fake = Fake {
+        down: BTreeSet::from([machine('2')]),
+        ..Fake::with_plans(&[&[machine('1'), machine('2')], &[machine('1'), machine('2')]])
+    };
+    let deployed = deploy(&mut fake).await.unwrap().unwrap();
+    assert_eq!(
+        *fake.steps.lock().unwrap(),
+        [(machine('1'), true), (machine('2'), false)]
+    );
+    assert_eq!(deployed.unreached, BTreeSet::from([machine('2')]));
+}
+
+#[tokio::test]
+async fn a_lease_that_lapsed_while_the_run_planned_again_gets_no_step() {
+    let mut fake = Fake {
+        lapse: BTreeSet::from([machine('1')]),
+        ..Fake::with_plans(&[&[machine('1'), machine('2')], &[machine('1'), machine('2')]])
+    };
+    let deployed = deploy(&mut fake).await.unwrap().unwrap();
+    assert_eq!(
+        *fake.steps.lock().unwrap(),
+        [(machine('1'), false), (machine('2'), true)]
+    );
+    assert_eq!(deployed.held.get(&machine('1')), Some(&Held::Partial));
+}
+
+#[tokio::test]
+async fn a_plan_with_nothing_to_do_signs_and_confirms_nothing() {
+    let mut fake = Fake::with_plans(&[&[]]);
+    assert!(deploy(&mut fake).await.unwrap().is_none());
+    assert_eq!(fake.count("acquire"), 0);
+    assert_eq!(fake.count("confirm"), 0);
+}
+
+/// A run leases every Server its plan sends to, not only those its operations run on: a
+/// pre-start snapshot of another Service's Volume goes to that Volume's Server, which
+/// refuses an unleased step from a run that holds others.
+#[test]
+fn a_run_leases_the_server_a_pre_start_snapshot_is_taken_on() {
+    use crate::global_fixtures::running_on;
+    let namespace = Namespace::parse("app").unwrap();
+    let edge = crate::global_fixtures::machine('1', "edge");
+    let data = crate::global_fixtures::machine('2', "data");
+    let mut db: ployz_core::RequestedServiceSpec = serde_json::from_value(serde_json::json!({
+        "name": "db",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "postgres:18", "pull_policy": "missing"},
+        "volumes": [{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1_073_741_824}}],
+        "mounts": [{"volume": "data", "target": "/var/lib/postgresql"}],
+    }))
+    .unwrap();
+    db.mount_graph = db.mount_graph.scope_to_namespace(&namespace).unwrap();
+    let db = db
+        .to_resolved(service_id('d'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let mut web = requested(ServiceMode::Replicated {
+        replicas: std::num::NonZeroU32::new(1).unwrap(),
+    });
+    web.name = ServiceName::parse("web").unwrap();
+    let web = web
+        .to_resolved(
+            service_id('a'),
+            ResolvedUpdateConfig {
+                snapshot_before_start: vec![db.name.clone()],
+                ..ResolvedUpdateConfig::default()
+            },
+        )
+        .unwrap();
+    let copy =
+        |machine: &ployz_core::Machine, hex: char, spec: &ployz_core::ResolvedServiceSpec| {
+            let mut copy = running_on(machine, hex);
+            copy.try_update(|parts| parts.resolved_spec = spec.clone())
+                .unwrap();
+            copy
+        };
+    let snapshot = crate::deploy::DeploySnapshot {
+        machines: [&edge, &data]
+            .into_iter()
+            .map(|machine| {
+                ployz_core::MachineObservation::new(
+                    machine.clone(),
+                    ployz_core::MembershipObservation::Up,
+                )
+            })
+            .collect(),
+        containers: vec![copy(&edge, '1', &web), copy(&data, '2', &db)],
+        ..Default::default()
+    };
+    let mut patch = Patch::empty(namespace.clone());
+    patch.stage(
+        service_id('a'),
+        web.name.clone(),
+        Edit::Image(Change {
+            from: web.container.image.clone(),
+            to: "ghcr.io/getployz/api:2".into(),
+        }),
+    );
+    let base = Base::of([&web, &db], true);
+    let intent = ployz_core::patch::overlay(&patch, &base)
+        .intent(&base, namespace, ployz_core::PlanOptions::default())
+        .unwrap()
+        .unwrap();
+    let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
+    let operated: BTreeSet<MachineId> = (plan.preview().operations.iter())
+        .map(|row| row.machine_id)
+        .collect();
+    assert_eq!(operated, BTreeSet::from([edge.id]));
+    let planned = super::planned(plan, crate::deploy::pipeline::CensusTail::default());
+    assert_eq!(planned.touched, BTreeSet::from([edge.id, data.id]));
+}
