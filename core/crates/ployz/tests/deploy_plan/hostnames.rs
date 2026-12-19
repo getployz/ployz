@@ -356,6 +356,58 @@ fn a_retiring_older_publisher_does_not_hide_a_handover() {
     assert_eq!(plan.dependencies, vec![(api.name, web.name)]);
 }
 
+/// A handover hides the copies of the Service handing the hostname on, whatever name each
+/// routes under, and no copy of another Service that happens to carry the dropper's name.
+#[test]
+fn a_handover_hides_the_droppers_copies_by_service_not_by_name() {
+    let (web, api) = handover_specs();
+    let owner = container('c', '1', &custom_web(), &service_id('a'));
+    let publishing = |name: &str, id: char, hex: char, created_at: i64, serving: bool| {
+        let mut spec = custom_web();
+        spec.name = ServiceName::parse(name).unwrap();
+        let mut copy = container(hex, '1', &spec, &service_id(id));
+        copy.try_update(|parts| {
+            parts.created_at_unix_nanos = created_at;
+            if !serving {
+                parts.rotation = Some(ployz_core::CopyRotation::Out);
+                parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+            }
+        })
+        .unwrap();
+        copy
+    };
+    let mut selected = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&web, &api],
+        PlanOptions::default(),
+    );
+    selected.options.selected = vec![
+        ServiceAttempt {
+            name: web.name.clone(),
+        },
+        ServiceAttempt {
+            name: api.name.clone(),
+        },
+    ];
+
+    // web's own copy a rename left under its old name hands the hostname on with it.
+    let renamed = snapshot_with(vec![owner.clone(), publishing("oldweb", 'a', 'd', 1, true)]);
+    let plan = preview_deploy(&selected, &renamed)
+        .expect("the copy under oldweb is web's, so it hands the hostname over too");
+    assert_eq!(plan.dependencies, vec![(api.name, web.name)]);
+
+    // A leftover of another Service under the name web still publishes it.
+    let leftover = snapshot_with(vec![owner, publishing("web", 'b', 'e', 1, false)]);
+    assert_eq!(
+        preview_deploy(&selected, &leftover).unwrap_err(),
+        PlanError::HostnameConflict {
+            hostname: IngressHost::parse("api.example.com").unwrap(),
+            owner: QualifiedService::parse("app/web").unwrap(),
+            refusal: HostnameRefusal::StillPublished,
+        }
+    );
+}
+
 #[test]
 fn a_handover_does_not_hide_another_namespaces_claim() {
     let (web, api) = handover_specs();
