@@ -42,10 +42,35 @@ struct Identity {
 }
 
 #[derive(Serialize)]
+struct KeyHolders {
+    servers: usize,
+    copies: usize,
+    unreported: usize,
+    servers_only: bool,
+}
+
+impl From<crate::recovery_copy::Holders> for KeyHolders {
+    fn from(holders: crate::recovery_copy::Holders) -> Self {
+        Self {
+            servers: holders.servers,
+            copies: holders.copies.len(),
+            unreported: holders.unreported,
+            servers_only: holders.servers_only(),
+        }
+    }
+}
+
+const ONLY_SERVERS: &str = "Only your Servers hold the Sealing Key. If they're lost, every \
+     secret and backup is lost. Keep a copy on a passkey in Ployz Cloud, or pin the key on this \
+     computer once with ployz device pin --connect ssh://USER@SERVER.";
+
+#[derive(Serialize)]
 struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     this_machine: Option<ThisMachine>,
     identity: Option<Identity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sealing_key: Option<KeyHolders>,
     scope: Scope,
     /// The Environment, what is staged in it, its Deployments and what needs attention
     /// there came from the Config Store: null and empty until the Servers keep them.
@@ -64,9 +89,11 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     let this_machine = this_machine(runtime.block_on(local_machine()).as_ref());
     let identity = runtime.block_on(identity(&config))?;
     let hint = identity.is_none().then(|| "ployz login".to_owned());
+    let sealing_key = runtime.block_on(key_holders(matches)).map(KeyHolders::from);
     let status = Status {
         this_machine,
         identity,
+        sealing_key,
         scope: scope(matches)?,
         environment: None,
         staged: None,
@@ -75,8 +102,29 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     };
     let followed = Next::new(&status, hint);
     let done = out.fields(&followed, &status_record(&status))?;
+    if status
+        .sealing_key
+        .as_ref()
+        .is_some_and(|holders| holders.servers_only)
+    {
+        crate::ui::warn(ONLY_SERVERS);
+    }
     followed.say();
     Ok(done)
+}
+
+const HOLDERS_WITHIN: Duration = Duration::from_secs(10);
+
+/// Who holds the Sealing Key, or `None` when no Cluster answers in time.
+async fn key_holders(matches: &ArgMatches) -> Option<crate::recovery_copy::Holders> {
+    let read = async {
+        let mut client = super::route::connect_or_none(matches, None).await.ok()??;
+        crate::recovery_copy::read_holders(&mut client).await.ok()
+    };
+    tokio::time::timeout(HOLDERS_WITHIN, read)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Who this device acts as in Ployz Cloud, or `None` signed out.
@@ -157,6 +205,9 @@ fn status_record(status: &Status) -> Fields {
     if let Some(machine) = &status.this_machine {
         record.push("wireguard key", &machine.fingerprint);
     }
+    if let Some(holders) = &status.sealing_key {
+        record.push("sealing key", held_by(holders));
+    }
     let Some(identity) = &status.identity else {
         record.push("signed in as", "no one");
         return record;
@@ -184,6 +235,23 @@ fn status_record(status: &Status) -> Fields {
     record
 }
 
+fn held_by(holders: &KeyHolders) -> String {
+    let servers = match holders.servers {
+        1 => "1 server".to_owned(),
+        count => format!("{count} servers"),
+    };
+    let copies = match holders.copies {
+        0 => "no copies".to_owned(),
+        1 => "1 copy".to_owned(),
+        count => format!("{count} copies"),
+    };
+    let unreported = match holders.unreported {
+        0 => String::new(),
+        count => format!(" ({count} too old to count copies)"),
+    };
+    format!("held by {servers} and {copies}{unreported}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +265,7 @@ mod tests {
                 fingerprint: key.fingerprint(),
             }),
             identity: None,
+            sealing_key: None,
             scope: Scope::default(),
             environment: None,
             staged: None,

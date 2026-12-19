@@ -424,6 +424,7 @@ impl Resealing {
                         upgrade: None,
                         token: None,
                         sealing,
+                        recovery_holders: None,
                         founding: Default::default(),
                         grants: Vec::new(),
                     })

@@ -1446,6 +1446,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "ContextError::NoCurrentContext.0",
         "the Ployz config path: PLOYZ_CONFIG refuses a URL",
     ),
+    (
+        "CopyError::Damaged.0",
+        "a file Ployz keeps beside its config",
+    ),
     ("DeliveryError.0", "text Ployz composes"),
     ("Stop::Unobservable.detail", "text a Server's daemon sent"),
     ("Error::CodedConflict.body", "text Cloud sent"),

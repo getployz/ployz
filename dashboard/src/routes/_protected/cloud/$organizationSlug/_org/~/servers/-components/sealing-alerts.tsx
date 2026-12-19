@@ -14,7 +14,7 @@ import { readStartFreshFn } from "#/modules/sealing/start-fresh.functions";
 import { StartOverDialog } from "#/modules/sealing/start-fresh-dialog";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { CopyUnopenable } from "#/modules/sealing/seal-error";
-import { recoveryQueryOptions, type Recovery } from "#/modules/sealing/recovery-copy.queries";
+import { keyHoldersQueryOptions, recoveryQueryOptions, type Recovery } from "#/modules/sealing/recovery-copy.queries";
 import { recoverWithPasskeyCopy } from "#/modules/sealing/use-passkey-copy";
 
 export function SealingAlerts({ organizationSlug, servers }: { organizationSlug: string; servers: readonly Server[] }) {
@@ -74,5 +74,17 @@ function RecoverButton({ organizationSlug, recovery }: { organizationSlug: strin
       {pending ? <Spinner data-icon="inline-start" /> : null}
       Recover
     </Button>
+  );
+}
+
+const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+export function KeyHolderCount({ organizationSlug }: { organizationSlug: string }) {
+  const holders = useQuery(keyHoldersQueryOptions(organizationSlug)).data;
+  if (holders == null) return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      Sealing Key held by {counted(holders.servers, "server", "servers")} and {holders.copies === 0 ? "no copies" : counted(holders.copies, "copy", "copies")}.
+    </p>
   );
 }

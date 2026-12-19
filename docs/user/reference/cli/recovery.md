@@ -17,7 +17,7 @@ ployz recovery [OPTIONS] [COMMAND]
 
 ## ployz recovery rotate
 
-Wraps the Sealing Key under a fresh code, stores that backup in Cloud, then prints the code once. The old code stops working. Runs on the Server or over --connect; never through Cloud.
+Wraps the Sealing Key under a fresh code, stores that backup in Cloud, or signed out in the Cluster's backup bucket, then prints the code once. The old code stops working there. Runs on the Server or over --connect; never through Cloud.
 
 ```sh
 ployz recovery rotate [OPTIONS]

@@ -1,6 +1,6 @@
-/** @data-source remote: which of your trusted passkeys lack a copy of the held Sealing Key, and the copies of yours and your Devices that can recover an awaited one; asked of the Servers live */
+/** @data-source remote: which of your trusted passkeys lack a copy of the held Sealing Key, how many Servers and copies hold it, and the copies of yours and your Devices that can recover an awaited one; asked of the Servers live */
 import { queryOptions } from "@tanstack/react-query";
-import { readPasskeyCopySetupFn, readRecoveryFn } from "./recovery-copy.functions";
+import { readKeyHoldersFn, readPasskeyCopySetupFn, readRecoveryFn } from "./recovery-copy.functions";
 
 export type Recovery = NonNullable<Awaited<ReturnType<typeof readRecoveryFn>>>;
 export type CopySetup = NonNullable<Awaited<ReturnType<typeof readPasskeyCopySetupFn>>>;
@@ -18,5 +18,13 @@ export function recoveryQueryOptions(organizationSlug: string) {
     queryKey: ["sealing", organizationSlug, "recovery"] as const,
     queryFn: () => readRecoveryFn({ data: { organizationSlug } }),
     staleTime: 30_000,
+  });
+}
+
+export function keyHoldersQueryOptions(organizationSlug: string) {
+  return queryOptions({
+    queryKey: ["sealing", organizationSlug, "holders"] as const,
+    queryFn: () => readKeyHoldersFn({ data: { organizationSlug } }),
+    staleTime: 60_000,
   });
 }

@@ -4,9 +4,10 @@ use std::io::Read;
 
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    CopyFrom, DescribeContractRequest, Hint, KeepKeyCopyRequest, MachineLayout,
-    RECOVER_SEALING_KEY_CAPABILITY, RecoverSealingKeyRequest, RecoveryCode, RecoveryRefusal,
-    RpcErrorCode, SealingKeyBackup, SealingPublicKey, WRAP_SEALING_KEY_CAPABILITY, op,
+    CopyFrom, DescribeContractRequest, Hint, KEEP_KEY_COPY_CAPABILITY, KeepKeyCopyRequest,
+    KeyCopyKept, MachineLayout, RECOVER_SEALING_KEY_CAPABILITY, RecoverSealingKeyRequest,
+    RecoveryCode, RecoveryRefusal, RpcErrorCode, SealingKeyBackup, SealingPublicKey,
+    WRAP_SEALING_KEY_CAPABILITY, op,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -63,9 +64,9 @@ pub(super) fn recover_command(command: Command) -> Command {
 pub(super) fn rotate_command(command: Command) -> Command {
     base(command, "Make a new recovery code")
         .long_about(
-            "Wraps the Sealing Key under a fresh code, stores that backup in Cloud, then prints \
-         the code once. The old code stops working. Runs on the Server or over --connect; \
-         never through Cloud.",
+            "Wraps the Sealing Key under a fresh code, stores that backup in Cloud, or signed \
+         out in the Cluster's backup bucket, then prints the code once. The old code stops \
+         working there. Runs on the Server or over --connect; never through Cloud.",
         )
         .arg(switch("show-recovery-code", None).help("Print the recovery code under --json"))
 }
@@ -253,19 +254,17 @@ fn rotate_for(
         return Err(Error::usage(NO_ONE_SEES_THE_CODE));
     }
     let runtime = runtime()?;
-    let Some(credential) = route::signed_in(&runtime, matches)? else {
-        return Err(Error::coded(
-            RpcErrorCode::Unauthenticated,
-            "Sign in first: ployz recovery rotate stores the new backup in Cloud.",
-        )
-        .hint(Hint::Next("ployz login".to_owned())));
-    };
+    let credential = route::signed_in(&runtime, matches)?;
     let mut client = runtime.block_on(dial(matches, "ployz recovery rotate"))?;
     runtime.block_on(require(
         &mut client,
         WRAP_SEALING_KEY_CAPABILITY,
         "ployz recovery rotate",
     ))?;
+    let Some(credential) = credential else {
+        let (public_key, code) = runtime.block_on(rotate_in_bucket(&mut client))?;
+        return print_code(public_key, &code, KEEP_THE_CODE, out);
+    };
     let (public_key, code) = runtime.block_on(async {
         let organization = cloud::account::acting_in(&credential).await?;
         let row = recovery_row(&credential, &organization.id)
@@ -300,7 +299,7 @@ fn rotate_for(
             .call::<op::KeepKeyCopy>(
                 KeepKeyCopyRequest {
                     backup: wrapped.backup.clone(),
-                    generation: rotated.generation,
+                    generation: rotated.generation.max(super::backup::now_secs()),
                 },
                 Call::converging().waiting(Wait::standard()),
             )
@@ -314,6 +313,28 @@ fn rotate_for(
         Ok((wrapped.public_key, code))
     })?;
     print_code(public_key, &code, KEEP_THE_CODE, out)
+}
+
+async fn rotate_in_bucket(client: &mut Client) -> Result<(SealingPublicKey, RecoveryCode), Error> {
+    require(client, KEEP_KEY_COPY_CAPABILITY, "ployz recovery rotate").await?;
+    let code = RecoveryCode::generate();
+    let wrapped = wrap_sealing_key(client, &code).await?;
+    let kept = client
+        .call::<op::KeepKeyCopy>(
+            KeepKeyCopyRequest {
+                backup: wrapped.backup,
+                generation: super::backup::now_secs(),
+            },
+            Call::converging().waiting(Wait::standard()),
+        )
+        .await?;
+    match kept {
+        KeyCopyKept::Written => Ok((wrapped.public_key, code)),
+        KeyCopyKept::NoBucket => Err(Error::conflict(
+            "Signed out, ployz recovery rotate moves the backup bucket's copy, and this \
+             Cluster has no bucket; nothing was rotated. Sign in first.",
+        )),
+    }
 }
 
 pub(crate) fn print_code(
@@ -566,7 +587,7 @@ mod tests {
     use std::io::Cursor;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use ployz_core::{
@@ -589,7 +610,7 @@ mod tests {
     }
 
     fn wrapped_backup() -> SealingKeyBackup {
-        SealingKeyBackup::from_bytes(b"wrapped under the new code".to_vec())
+        SealingKeyBackup::from_bytes([7; ployz_core::sealing_backup::BACKUP_LEN].to_vec())
     }
 
     fn cloud_backup_bytes() -> SealingKeyBackup {
@@ -658,6 +679,8 @@ mod tests {
         machine_id: MachineId,
         requests: Arc<AtomicUsize>,
         recoveries: Arc<Mutex<Vec<Option<SealingKeyBackup>>>>,
+        has_bucket: Arc<AtomicBool>,
+        kept: Arc<Mutex<Vec<KeepKeyCopyRequest>>>,
         _runtime: tokio::runtime::Runtime,
     }
 
@@ -671,7 +694,11 @@ mod tests {
             dir,
             held,
             seed,
-            &[WRAP_SEALING_KEY_CAPABILITY, RECOVER_SEALING_KEY_CAPABILITY],
+            &[
+                WRAP_SEALING_KEY_CAPABILITY,
+                RECOVER_SEALING_KEY_CAPABILITY,
+                KEEP_KEY_COPY_CAPABILITY,
+            ],
         )
     }
 
@@ -700,17 +727,34 @@ mod tests {
         let counted = requests.clone();
         let recoveries = Arc::new(Mutex::new(Vec::new()));
         let seen = recoveries.clone();
+        let has_bucket = Arc::new(AtomicBool::new(false));
+        let bucket = has_bucket.clone();
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let keeps = kept.clone();
+        let wrapped_under = Arc::new(Mutex::new(None::<RecoveryCode>));
         let runtime = unix_daemon_describing(&socket, contract, move |body| {
             counted.fetch_add(1, Ordering::SeqCst);
             let seen = seen.clone();
+            let has_bucket = bucket.clone();
+            let keeps = keeps.clone();
+            let wrapped_under = wrapped_under.clone();
             async move {
                 if let RpcRequestBody::Inspect(_) = body {
                     return Ok(RpcResponse::from(inspected(machine_id, held)));
                 }
-                if let RpcRequestBody::WrapSealingKey(_) = body {
+                if let RpcRequestBody::KeepKeyCopy(request) = body {
+                    keeps.lock().unwrap().push(request);
+                    return Ok(RpcResponse::from(if has_bucket.load(Ordering::SeqCst) {
+                        KeyCopyKept::Written
+                    } else {
+                        KeyCopyKept::NoBucket
+                    }));
+                }
+                if let RpcRequestBody::WrapSealingKey(request) = body {
                     if !capabilities.contains(&WRAP_SEALING_KEY_CAPABILITY) {
                         return Err(tonic::Status::unimplemented(WRAP_SEALING_KEY_CAPABILITY));
                     }
+                    *wrapped_under.lock().unwrap() = Some(request.code);
                     return Ok(RpcResponse::from(SealingKeyWrapped {
                         public_key: held,
                         backup: wrapped_backup(),
@@ -727,9 +771,14 @@ mod tests {
                     ployz_core::CopyFrom::Seed | ployz_core::CopyFrom::Bucket { .. } => None,
                 };
                 seen.lock().unwrap().push(backup.clone());
+                let wrapped = wrapped_under.lock().unwrap().clone();
                 let opens = match (&backup, seed) {
-                    (Some(_), _) => CODE,
-                    (None, Some(seed)) => seed,
+                    (Some(sent), _) if *sent == wrapped_backup() => match wrapped {
+                        Some(code) => String::from_utf8(code.as_bytes().to_vec()).unwrap(),
+                        None => return Ok(refused(RecoveryRefusal::WrongCode)),
+                    },
+                    (Some(_), _) => CODE.to_owned(),
+                    (None, Some(seed)) => seed.to_owned(),
                     (None, None) => return Ok(refused(RecoveryRefusal::NoBackup)),
                 };
                 if request.code.as_bytes() != opens.as_bytes() {
@@ -743,6 +792,8 @@ mod tests {
             machine_id,
             requests,
             recoveries,
+            has_bucket,
+            kept,
             _runtime: runtime,
         }
     }
@@ -765,6 +816,7 @@ mod tests {
             telemetry: None,
             token: None,
             sealing: Some(ployz_core::Sealing::Held { public_key: held }),
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         }
@@ -887,6 +939,7 @@ mod tests {
         let dir = config_dir(Some(&cloud.url), "");
         let daemon = daemon(dir.path(), key(1), true);
         let root = root(dir.path(), Some(&daemon.socket), ROTATE);
+        let outranks_a_signed_out_rotate = super::super::backup::now_secs();
 
         let (result, printed) = rotate_json(&root);
 
@@ -900,6 +953,15 @@ mod tests {
         assert_eq!(rotate.get("currentDigest"), Some(&json!("current-digest")));
         assert_eq!(rotate.get("publicKey"), Some(&json!(key(1))));
         assert_eq!(rotate.get("backup"), Some(&json!(wrapped_backup())));
+        let kept = daemon.kept.lock().unwrap();
+        assert!(
+            !kept.is_empty()
+                && kept.iter().all(|kept| {
+                    kept.generation >= outranks_a_signed_out_rotate
+                        && kept.backup == wrapped_backup()
+                }),
+            "{kept:?}"
+        );
         cloud.never_saw(&code);
     }
 
@@ -1060,21 +1122,41 @@ mod tests {
     }
 
     #[test]
-    fn rotate_needs_a_sign_in() {
+    fn signed_out_rotate_moves_the_buckets_copy_without_cloud() {
         let dir = config_dir(None, "");
-        let socket = dir.path().join("absent.sock");
-        let root = root(dir.path(), Some(&socket), ROTATE);
+        let daemon = daemon(dir.path(), key(1), true);
+        daemon.has_bucket.store(true, Ordering::SeqCst);
+        let root = root(dir.path(), Some(&daemon.socket), ROTATE);
+        let before = super::super::backup::now_secs();
+
+        let (result, printed) = rotate_json(&root);
+
+        result.unwrap();
+        let printed = printed.unwrap();
+        RecoveryCode::parse(&dashless(
+            printed.get("recoveryCode").unwrap().as_str().unwrap(),
+        ))
+        .unwrap();
+        let kept = daemon.kept.lock().unwrap();
+        let [kept] = kept.as_slice() else {
+            panic!("expected one KeepKeyCopy: {kept:?}");
+        };
+        assert_eq!(kept.backup, wrapped_backup());
+        assert!(kept.generation >= before, "{}", kept.generation);
+    }
+
+    #[test]
+    fn signed_out_rotate_without_a_bucket_prints_no_code() {
+        let dir = config_dir(None, "");
+        let daemon = daemon(dir.path(), key(1), true);
+        let root = root(dir.path(), Some(&daemon.socket), ROTATE);
 
         let (result, printed) = rotate_json(&root);
 
         let error = result.unwrap_err();
         assert!(printed.is_none());
-        assert_eq!(error.report().code, RpcErrorCode::Unauthenticated);
-        assert!(
-            error
-                .hints()
-                .contains(&Hint::Next("ployz login".to_owned()))
-        );
+        assert_eq!(error.report().code, RpcErrorCode::Conflict);
+        assert!(error.to_string().contains("nothing was rotated"), "{error}");
     }
 
     #[test]
@@ -1421,5 +1503,118 @@ mod tests {
         RecoveryCode::parse(code).unwrap();
         assert!(!stderr.contains(code.as_str()), "{stderr}");
         assert!(stderr.contains(KEEP_THE_CODE), "{stderr}");
+    }
+
+    /// A Server that says it holds `secret` and wraps `wrapped` for any declaration,
+    /// counting each.
+    fn copying(
+        socket: &Path,
+        secret: [u8; 32],
+        wrapped: [u8; 32],
+    ) -> (tokio::runtime::Runtime, Arc<AtomicUsize>) {
+        let held = SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret));
+        let contract = ContractDescription {
+            attest: None,
+            machine_id: MachineId::random(),
+            protocol_major: ployz_core::PROTOCOL_MAJOR,
+            daemon_version: "fixture".into(),
+            capabilities: Default::default(),
+            sealing: Some(ployz_core::Sealing::Held { public_key: held }),
+        };
+        let machine_id = contract.machine_id;
+        let wraps = Arc::new(AtomicUsize::new(0));
+        let counted = wraps.clone();
+        let runtime = unix_daemon_describing(socket, contract, move |body| {
+            let counted = counted.clone();
+            async move {
+                if let RpcRequestBody::Inspect(_) = body {
+                    return Ok(RpcResponse::from(inspected(machine_id, held)));
+                }
+                let RpcRequestBody::WrapRecoveryCopy(request) = body else {
+                    panic!("unexpected request: {body:?}");
+                };
+                counted.fetch_add(1, Ordering::SeqCst);
+                let copy = ployz_core::recovery_copy::copy(
+                    &wrapped,
+                    &held,
+                    &request.declaration.open().unwrap().recipient,
+                )
+                .unwrap();
+                Ok(RpcResponse::from(ployz_core::WrapRecoveryCopyResponse {
+                    copy,
+                }))
+            }
+        });
+        (runtime, wraps)
+    }
+
+    #[test]
+    fn a_computer_declares_its_copy_once_to_each_server() {
+        let dir = config_dir(None, "");
+        let config = dir.path().join("config.yaml");
+        let seed = [5; 32];
+        crate::device::key::store(&crate::device::key::path(&config), &seed).unwrap();
+        let secret = [6; 32];
+        let held = SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret));
+        let first = dir.path().join("first.sock");
+        let replaced = dir.path().join("replaced.sock");
+        let (_first, first_wraps) = copying(&first, secret, secret);
+        let (_replaced, replaced_wraps) = copying(&replaced, secret, secret);
+        let runtime = runtime().unwrap();
+
+        for socket in [&first, &first, &replaced, &replaced] {
+            let matches = root(dir.path(), Some(socket), &["status"]);
+            let mut client = runtime
+                .block_on(dial(leaf_matches(&matches), "ployz status"))
+                .unwrap();
+            runtime.block_on(crate::recovery_copy::offer(None, &mut client, &config));
+        }
+
+        assert_eq!(first_wraps.load(Ordering::SeqCst), 1);
+        assert_eq!(replaced_wraps.load(Ordering::SeqCst), 1);
+        let kept: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(crate::config_dir::ConfigDir::new(&config).sealing_key_copies())
+                .unwrap(),
+        )
+        .unwrap();
+        let copy: ployz_core::RecoveryCopy = serde_json::from_value(
+            kept.get(held.to_string())
+                .and_then(|held| held.get("copy"))
+                .cloned()
+                .unwrap(),
+        )
+        .unwrap();
+        let opened = ployz_core::recovery_copy::DeviceRecipient::derive(&seed, "", &held)
+            .open(&copy, &held)
+            .unwrap();
+        assert_eq!(*opened, secret);
+    }
+
+    #[test]
+    fn a_copy_that_doesnt_open_to_the_key_the_server_claims_never_replaces_a_good_one() {
+        let dir = config_dir(None, "");
+        let config = dir.path().join("config.yaml");
+        crate::device::key::store(&crate::device::key::path(&config), &[5; 32]).unwrap();
+        let secret = [6; 32];
+        let honest = dir.path().join("honest.sock");
+        let lying = dir.path().join("lying.sock");
+        let (_honest, _) = copying(&honest, secret, secret);
+        let (_lying, lying_wraps) = copying(&lying, secret, [8; 32]);
+        let runtime = runtime().unwrap();
+        let offer = |socket: &Path| {
+            let matches = root(dir.path(), Some(socket), &["status"]);
+            let mut client = runtime
+                .block_on(dial(leaf_matches(&matches), "ployz status"))
+                .unwrap();
+            runtime.block_on(crate::recovery_copy::offer(None, &mut client, &config));
+        };
+        let copies = crate::config_dir::ConfigDir::new(&config).sealing_key_copies();
+        offer(&honest);
+        let good = std::fs::read(&copies).unwrap();
+
+        offer(&lying);
+
+        assert_eq!(lying_wraps.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&copies).unwrap(), good);
     }
 }

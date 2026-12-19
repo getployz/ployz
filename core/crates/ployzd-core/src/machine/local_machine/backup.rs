@@ -644,6 +644,16 @@ impl LocalMachine {
             self.after_upload(&opened, &keys, *volume, now, uploaded)
                 .await;
         }
+        match self.keep_holder_copies(&opened.bucket, &key).await {
+            Ok(0) => {}
+            Ok(written) => tracing::info!(
+                written,
+                "kept holders' copies of the Sealing Key in the bucket"
+            ),
+            Err(error) => {
+                tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the holders' copies of the Sealing Key weren't kept");
+            }
+        }
         self.refresh_holds(&opened, &keys, &mut absent, true).await
     }
 

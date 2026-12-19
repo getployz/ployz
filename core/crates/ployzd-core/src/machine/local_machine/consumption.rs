@@ -9,11 +9,12 @@ use std::{
 };
 
 use ployz_core::{
-    DeviceCode, MachineId, Namespace, PreviewRefusal, QualifiedService, SealingPublicKey,
-    ServiceName,
+    DeviceCode, MachineId, Namespace, PreviewRefusal, QualifiedService, RecoveryRecipient,
+    SealingPublicKey, ServiceName,
     authority::{
-        AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, JoinApproval,
-        ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, UnixSeconds, version::Forget,
+        AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, HolderRef,
+        JoinApproval, ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, UnixSeconds,
+        version::Forget,
     },
     first_key::FirstKeyHint,
 };
@@ -32,6 +33,14 @@ use tokio::sync::{
 };
 
 use super::{Admit, Error, admission::floor_refusal};
+
+/// A passkey or Device that declared where its copy of the Sealing Key is sealed to.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct DeclaredHolder {
+    pub(crate) code: DeviceCode,
+    pub(crate) holder: HolderRef,
+    pub(crate) recipient: RecoveryRecipient,
+}
 
 const FILE_NAME: &str = "consumption.db";
 
@@ -111,6 +120,12 @@ CREATE TABLE IF NOT EXISTS holder_declarations (
     holder TEXT NOT NULL,
     sealing_key TEXT NOT NULL,
     issued_at INTEGER NOT NULL,
+    PRIMARY KEY (holder, sealing_key)
+);
+CREATE TABLE IF NOT EXISTS holder_recipients (
+    holder TEXT NOT NULL,
+    sealing_key TEXT NOT NULL,
+    declared TEXT NOT NULL,
     PRIMARY KEY (holder, sealing_key)
 );
 ";
@@ -1199,13 +1214,19 @@ impl ConsumptionLog {
         .await?
     }
 
+    /// Keep `declared` as its holder's recipient for this Sealing Key, unless the holder
+    /// already declared a newer one.
+    ///
+    /// # Errors
+    /// [`super::sealing_recovery::Error::Superseded`] for an older declaration, and
+    /// [`Error::ApprovalRecord`] when the record cannot be written.
     pub(crate) async fn keep_newest_declaration(
         &self,
-        holder: DeviceCode,
+        declared: DeclaredHolder,
         sealing_key: SealingPublicKey,
         issued_at: UnixSeconds,
     ) -> Result<(), Error> {
-        let holder = holder.to_string();
+        let holder = declared.code.to_string();
         let sealing_key = sealing_key.to_string();
         self.run(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
@@ -1227,7 +1248,34 @@ impl ConsumptionLog {
                      ON CONFLICT (holder, sealing_key) DO UPDATE SET issued_at = excluded.issued_at",
                     params![holder, sealing_key, issued_at],
                 )?;
+                tx.execute(
+                    "INSERT INTO holder_recipients (holder, sealing_key, declared)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT (holder, sealing_key) DO UPDATE SET declared = excluded.declared",
+                    params![holder, sealing_key, json(&declared)?],
+                )?;
                 Ok(Commit(()))
+            })
+        })
+        .await?
+    }
+
+    /// Every holder that declared a recipient for `sealing_key`, newest declaration each.
+    ///
+    /// # Errors
+    /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
+    pub(crate) async fn declared_holders(
+        &self,
+        sealing_key: SealingPublicKey,
+    ) -> Result<Vec<DeclaredHolder>, Error> {
+        let sealing_key = sealing_key.to_string();
+        self.run(move |log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                let mut statement = tx.prepare(
+                    "SELECT declared FROM holder_recipients WHERE sealing_key = ?1 ORDER BY holder",
+                )?;
+                let rows = statement.query_map([sealing_key], |row| row.get::<_, String>(0))?;
+                rows.map(|row| parsed(&row?)).collect()
             })
         })
         .await?

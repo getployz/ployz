@@ -8,8 +8,8 @@ servers encrypt each backup before it leaves them, and only your servers can rea
 
 ## Add a bucket
 
-Owners and admins add one bucket for the whole cluster. The bucket also keeps a copy of your
-servers' key, locked with your [recovery code](../servers/recovery-code.md), so you can
+Owners and admins add one bucket for the whole cluster. The bucket also keeps
+[copies of your servers' key](../servers/recovery-code.md), so you can
 [recover from the bucket](../servers/recovery-code.md#recover-from-your-backup-bucket) if you
 lose every server.
 

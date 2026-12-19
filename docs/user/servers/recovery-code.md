@@ -1,43 +1,41 @@
 ---
 title: Recovery code
-description: The code that brings your sealed values back after you lose every server, and how to recover with it.
+description: How every holder keeps a copy of the key that opens your sealed values, the optional recovery code, and how to recover after you lose every server.
 ---
 
-Your [sealed values](../services/variables.md#seal-a-secret) open only on your servers, with a
-key your servers keep. The recovery code is the spare key: if you lose every server, it lets
-the next one open your sealed values again. Ployz Cloud keeps a backup of the key that only
-this code opens, so Ployz can't open it for you.
+Your [sealed values](../services/variables.md#seal-a-secret) and backups open only with a key
+your servers keep. A computer you run `ployz` on and a passkey you trust can each keep a copy, and
+any one copy brings the key back after you lose every server. Only that computer's device key or
+that passkey opens its copy; Ployz can't. You lose the key only if every server and every
+copy are gone.
 
-## Get your recovery code
+`ployz status` says who holds the key, for example `sealing key = held by 2 servers and 3 copies`.
+When only your servers hold it, `ployz status` and every dashboard page warn: "Only your
+servers hold the Sealing Key. If they're lost, every secret and backup is lost." Keep a copy on
+a passkey, or pin the key on a computer once with `ployz device pin --connect ssh://USER@SERVER`.
 
-When you add the first server of your organization with `ployz server add` in a terminal, it
-prints a **Recovery code** once, then "Keep the recovery code safe; ployz recover needs it."
-Keep it in your password manager, away from your servers. Adding more servers prints no new
-code.
+## Keep a copy on your computer
 
-You don't get a code when the first server joins from the dashboard's install line, from
-cloud-init or a script, or with `--json` unless you add `--show-recovery-code`. Make one now,
-while a server still runs. From your computer, signed in with `ployz login`:
+A computer whose device your servers trust keeps a copy in
+`~/.config/ployz/sealing-key-copies.json`, beside its device key, the first time it reaches a
+server over SSH or the server's socket. One that reaches its servers only through Ployz Cloud
+makes it when it [pins the key](devices-and-keys.md#pin-your-clusters-key). Signed in, it also gives
+the copy to Ployz Cloud. A CI or agent key never gets one.
 
-```sh
-ployz recovery rotate --connect ssh://root@203.0.113.10
-```
+When you forget every server and add one again with `ployz server add ssh://root@HOST` from that
+computer, it recovers the key at once and prints "Recovered your Sealing Key."
+Added with a line run on the server (`--command` or an install code), it can't: run `ployz recover --connect` as below.
+`ployz recover` on that computer also uses the copy before it asks for a code.
 
-Give it a server that runs your services, not one marked **Needs access** or showing **Sealed values are locked**.
-It prints a new code, and the backup in Ployz Cloud opens only with that code from then on. Run
-it in a terminal: with no terminal to show the code, it refuses and changes nothing. Only an
-owner or admin can rotate the code.
+## Keep a copy on your passkey
 
-Rotate the code too if you lose it or think someone else has seen it. You need a running
-server to do that.
-
-## Recover with a passkey
-
-Your passkeys can hold the key too. Once a server holds it and trusts your passkey,
-**Security → Passkeys and devices** shows **Add recovery copy** on that passkey. Click it and
-answer two passkey prompts. If your authenticator can't hold a copy, the dashboard says so.
-Each passkey and computer that holds a copy is tagged **Recovery**.
-[Starting over](#start-fresh) removes the old key's recovery copies from Ployz Cloud.
+Once a server holds the key and trusts your passkey, the dashboard asks you to keep a copy on
+it: **Keep a copy on your passkey** on every page while only your servers hold the key, and
+**Keep a copy** beside the passkey in **Security → Passkeys and devices**. Click it and answer
+two passkey prompts. A synced passkey takes its copy to your other devices. If your passkey can't hold a copy, the dashboard
+says so: add a passkey from one of those, or print a recovery code. Each passkey and computer
+that holds a copy is tagged **Recovery**.
+[Starting over](#start-fresh) removes the old key's copies from Ployz Cloud.
 
 When a server waits in **Needs recovery**, **Sealed values are locked** on the **Servers** page
 shows **Recover** to an owner or admin whose passkey holds a copy. Click it and answer the
@@ -45,34 +43,35 @@ passkey prompt. The server takes the key back, as with `ployz recover`.
 If you suspect Ployz Cloud has been breached, recover with `ployz recover` on your computer instead.
 The dashboard sends the key to the server Ployz Cloud names; your computer reaches the server itself.
 
-## Recover from your computer
+## Print a recovery code
 
-A computer signed in with `ployz login` holds a copy of the key too. The first command that
-reaches your servers through Ployz Cloud after a server holds the key makes the copy, once for
-each key, without asking. The copy opens only with this computer's device key, in
-`~/.config/ployz/device.key`. Signing in again or `ployz logout` drops the copy, and the next
-command makes a new one.
+A recovery code is a spare you can keep on paper. Ployz Cloud keeps a backup of the key that
+only this code opens. Founding a cluster prints none unless you add `--show-recovery-code` to
+`ployz server add`. Print one any time while a server still runs:
 
-When you forget every server and add one again with `ployz server add ssh://root@HOST` from that
-computer, it recovers the key at once and prints "Recovered your Sealing Key." There's no code to
-type. When you add it with a line run on the server (`--command` or an install code), it can't:
-run `ployz recover --connect` as below.
-`ployz recover` on that computer also uses the copy before it asks for the code.
+```sh
+ployz recovery rotate --connect ssh://root@203.0.113.10
+```
+
+Give it a server that runs your services, not one marked **Needs access** or showing **Sealed values are locked**.
+It prints a new code; from then on only that code opens Ployz Cloud's backup, or signed out,
+the [bucket's copy](#recover-from-your-backup-bucket). Run it in a terminal: with no terminal to show the code, it refuses and changes nothing.
+Keep it away from your servers, and rotate it if someone may have seen it.
 
 ## Recover from your backup bucket
 
-A [backup bucket](../services/backups.md) keeps its own copy of the key, locked with your
-recovery code, so you can get the key back without Ployz Cloud. You need the code and the bucket's
-access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
+A [backup bucket](../services/backups.md) keeps copies of the key beside your backups: one
+under `ployz/sealing-key-copies/` for each computer and passkey that holds one, written each
+time backups run, and one locked with your recovery code. Recovering from the bucket without
+Ployz Cloud takes the code and the bucket's access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
 `ployz recover` and `ployz backup adopt`.
 
 Use the same release line that wrote the bucket. A 0.4 recovery code and
 bucket work together on 0.4. The private 0.5 preview can't use them to start
 a cluster or restore a volume.
 
-In the preview, starting a cluster for recovery requires a direct,
-full-access connection to the first server. Use SSH as shown below or run the
-command on that server. A connection through Ployz Cloud can't start recovery.
+In the preview, start recovery over SSH as shown below or on the first server;
+a connection through Ployz Cloud can't.
 
 1. Add a new server that waits for the key in the bucket. It asks for the access key ID and the
    secret access key.
@@ -103,8 +102,7 @@ ployz volume restore --backup <digest> --into data-restored --context recovered
 ```
 
 `ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
-your old code as well. It works only when Ployz Cloud knows your servers' key, so it
-can't rotate the code of a cluster that runs without Ployz Cloud.
+your old code as well. Signed out, it leaves Ployz Cloud's backup on the old code.
 
 ## When sealed values are locked
 
@@ -118,13 +116,12 @@ values." Owners and admins also see **Sealed values are locked** on the **Server
 
 1. On that server, run `sudo ployz recover`, or from your computer
    `ployz recover --connect ssh://root@203.0.113.10`. A computer that holds a
-   [copy](#recover-from-your-computer) recovers right away and skips the next step. If you added
+   [copy](#keep-a-copy-on-your-computer) recovers right away and skips the next step. If you added
    the server back with an install code, it doesn't trust that computer yet: run
    `ployz device approve --this-device --connect ssh://root@203.0.113.10` first, as
    `ployz recover` tells you.
-2. Type your recovery code when it asks. The prompt doesn't show what you type, and it takes one
-   line: a paste of more than one line is refused and nothing is kept, so paste the code alone.
-   Ctrl-C, or Ctrl-D on an empty line, cancels. A script can pipe the code in with
+2. Type your recovery code when it asks. The prompt doesn't show what you type and takes one
+   line, so paste the code alone. Ctrl-C cancels. A script can pipe the code in with
    `--code-stdin` instead.
 3. Deploy again.
 
@@ -134,7 +131,7 @@ Ployz Cloud sees the recovered key a few seconds after `ployz recover` finishes.
 seconds."
 
 Servers you add after that get the key from this one. If the code is wrong, `ployz recover`
-says so and changes nothing, so you can try again.
+says so and changes nothing; try again.
 
 Ployz Cloud reads the recovered key through the first server you added after forgetting the
 others, so keep that server until Cloud has seen the key. If it's gone before then (removed,
@@ -153,8 +150,8 @@ and the dashboard says "Add a server to set sealed values.", both before and aft
 
 ## If you have no recovery code
 
-If you lose every server, check whether you kept a recovery copy on a passkey or computer.
-Without a copy or the recovery code, no one can open the values you sealed, Ployz included.
+If you lose every server, use a computer or passkey that holds a copy.
+Without a copy or a recovery code, no one can open the values you sealed, Ployz included.
 
 On 0.4, if your organization has no sealed values when you add a server after forgetting
 the others, the new server makes a new key and prints a new recovery code. In the private
@@ -225,10 +222,8 @@ again.
 
 ### Other cases
 
-- **Your organization never had a code.** The next first server makes a new key, and gives you
-  a new code as above. Values sealed with the old key fail to deploy, and the error names the variable
-  and says it "does not open with this Cluster's Sealing Key". Delete each one and add it
-  again with its value.
+- **No copy or code anywhere.** The next first server makes a new key. Values sealed with the
+  old key fail to deploy with "does not open with this Cluster's Sealing Key"; set each again.
 - **A server's sealed values stay locked, and `ployz recover` finds no backup to recover from.**
   Your servers were added before Ployz Cloud stopped expecting a key it had no backup of. Stop
   Ployz on the waiting server with `sudo systemctl stop ployz.socket ployz`, since Ployz won't
@@ -237,8 +232,7 @@ again.
   again. It starts with a new key and a new code, as above. To add the same server again, first
   start Ployz on it with `sudo systemctl start ployz.socket ployz`, then run the line
   `ployz server add --command --reset` prints, as in [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
-- **You had a code but lost it.** Rotate the code while you still have a server that holds
-  the key. If you've lost all your servers, try a passkey or computer recovery copy.
-  See [Start fresh](#start-fresh) for what you can do on your release if you have no copy.
+- **You had a code but lost it.** Rotate it while a server still holds the key. With no
+  server left, use a passkey or computer copy, or [start fresh](#start-fresh).
 
 Next: [seal a secret](../services/variables.md#seal-a-secret).

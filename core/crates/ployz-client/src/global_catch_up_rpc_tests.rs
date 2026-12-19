@@ -118,6 +118,7 @@ async fn catch_up_beside_doors(role: bool, busy: bool) -> BesideDoors {
                             telemetry: None,
                             token: None,
                             sealing: None,
+                            recovery_holders: None,
                             founding: Default::default(),
                             grants: Vec::new(),
                         })

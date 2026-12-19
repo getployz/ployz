@@ -26,6 +26,7 @@ pub(super) use ployz_decide::sealing_recovery::{Conflict, Keep, keep};
 use thiserror::Error as ThisError;
 
 use super::LocalMachine;
+use super::consumption::DeclaredHolder;
 use crate::sealing_key::{KeyFile, SealingKey};
 
 /// Why Wrap or Recover refused. The RPC adapter maps these once.
@@ -193,11 +194,19 @@ impl LocalMachine {
             capability: WRAP_RECOVERY_COPY_CAPABILITY,
             refusal,
         })?;
-        self.approvals
-            .keep_newest_declaration(holder, sealing_key, declaration.issued_at)
-            .await?;
         let copy = recovery_copy::copy(key.secret(), &sealing_key, &declaration.recipient)
             .map_err(|_| Error::LowOrderRecipient)?;
+        self.approvals
+            .keep_newest_declaration(
+                DeclaredHolder {
+                    code: holder,
+                    holder: declaration.holder.clone(),
+                    recipient: declaration.recipient,
+                },
+                sealing_key,
+                declaration.issued_at,
+            )
+            .await?;
         tracing::info!(
             machine = %record.id(),
             %holder,

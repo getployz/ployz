@@ -145,6 +145,7 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
                             upgrade: None,
                             token: None,
                             sealing: None,
+                            recovery_holders: None,
                             founding: Default::default(),
                             grants: Vec::new(),
                         })
@@ -495,6 +496,7 @@ impl Resealing {
                         upgrade: None,
                         token: None,
                         sealing,
+                        recovery_holders: None,
                         founding: Default::default(),
                         grants: Vec::new(),
                     })

@@ -615,6 +615,28 @@ where
                 "Ployz Cloud didn't agree to start a new Cluster in place of the one with Sealing Key {key}, so this Server started nothing.{released} Check the key on Start over in Ployz Cloud, and that Ployz Cloud is up to date."
             )));
         }
+        if let (Some(Recovery::Seed(seed)), TokenFrom::Here { organization }) =
+            (&recovery, &self.from)
+            && let Some(pin) = crate::sealing_pin::pinned_other_than(
+                &crate::sealing_pin::Pins::beside(&plan.reach().config()),
+                organization,
+                seed.expected_public_key,
+            )
+            .map_err(Error::from)?
+        {
+            let released = match mode {
+                InitializeMode::New => format!(
+                    " {}.",
+                    release_founding(cloud_url, token, details.id, &pairing).await
+                ),
+                InitializeMode::Resume => String::new(),
+            };
+            return Err(Error::conflict(seed_not_pinned(
+                seed.expected_public_key,
+                pin.public_key,
+                &released,
+            )));
+        }
         let state = match (mode, details.phase) {
             (InitializeMode::Resume, LocalMachinePhase::Participating) => {
                 if !resumes_founding(details.founding, claim) {
@@ -750,10 +772,16 @@ where
                 None => partial = Some(error),
             }
         }
+        let prints_code =
+            plan.shows_recovery_code() || plan.shaping().abandons_sealing_key().is_some();
         let code = match recovery {
-            Some(Recovery::BackUp) if shows_code(plan) => Some(RecoveryCode::generate()),
+            Some(Recovery::BackUp) if prints_code && shows_code(plan) => {
+                Some(RecoveryCode::generate())
+            }
             Some(Recovery::BackUp) => {
-                ui::note("Run ployz recovery rotate to get a recovery code.");
+                ui::note(
+                    "This computer keeps a copy of your Sealing Key. To print a recovery code as well, run ployz recovery rotate.",
+                );
                 None
             }
             Some(Recovery::Seed(_)) => {
@@ -774,6 +802,10 @@ where
             None => None,
         };
         let sealing = sealing(&mut ready).await?;
+        if matches!(recovery, Some(Recovery::BackUp)) {
+            ready.confirmed_sealing(sealing);
+            crate::recovery_copy::offer(None, &mut ready, &plan.reach().config()).await;
+        }
         let backup = match &code {
             Some(code) => Some(wrap_sealing_key(&mut ready, code).await?),
             None => None,
@@ -823,8 +855,13 @@ where
         }
         if let TokenFrom::Here { organization } = self.from {
             let pins = crate::sealing_pin::Pins::beside(&plan.reach().config());
-            if let Err(error) =
-                crate::sealing_pin::pin_founded(&mut ready, &pins, organization).await
+            if let Err(error) = crate::sealing_pin::pin_founded(
+                &mut ready,
+                &pins,
+                organization,
+                plan.shaping().abandons_sealing_key(),
+            )
+            .await
             {
                 ui::warn(format!(
                     "This computer didn't pin the new Cluster's Sealing Key: {error}. Pin it with {}.",
@@ -980,6 +1017,20 @@ fn shows_code(plan: &EnrollPlan) -> bool {
         plan.shows_recovery_code(),
         ui::json(),
         ui::stdout_is_terminal(),
+    )
+}
+
+/// Why a founder refused to wait for `awaited`, a key other than the one this computer
+/// pinned, and the two ways on: recover that key on the Server itself, which this computer's
+/// pin doesn't gate, or start a new Cluster in its place.
+fn seed_not_pinned(
+    awaited: ployz_core::SealingPublicKey,
+    pinned: ployz_core::SealingPublicKey,
+    released: &str,
+) -> String {
+    format!(
+        "Ployz Cloud asks this Server to wait for Sealing Key {awaited}, but this computer pinned {pinned} for your Organization, so this Server started nothing.{released} If you started over in Ployz Cloud on purpose, add the Server with ployz server add --command, run the line it prints on the Server, then recover the key there with a copy or a recovery code. To start a new Cluster instead, run this again with --abandon-sealing-key {awaited}, then pin its key with {}.",
+        crate::sealing_pin::PIN_COMMAND
     )
 }
 

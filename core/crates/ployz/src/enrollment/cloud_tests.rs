@@ -140,6 +140,7 @@ async fn readiness_refuses_another_machine_of_the_selection() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -208,6 +209,7 @@ async fn readiness_waits_through_the_enrollment_connection() {
             upgrade: None,
             token: None,
             sealing: None,
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         };
@@ -326,6 +328,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -497,6 +500,7 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
             upgrade: None,
             token: None,
             sealing: None,
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         };
@@ -633,6 +637,7 @@ fn a_forgotten_server_rejoining_through_cloud_is_reset_first() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -703,6 +708,7 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             upgrade: None,
             token: None,
             sealing: local_key,
+            recovery_holders: None,
             grants: Vec::new(),
         };
         let join = Join {
@@ -796,6 +802,7 @@ fn a_rerun_resumes_a_join_already_under_way_for_the_assigned_machine() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -919,6 +926,7 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -1080,4 +1088,129 @@ async fn catch_up_reads_every_other_server_over_its_server_access_route() {
     for (other, _) in rest {
         assert!(!client.answers_for_itself(other));
     }
+}
+
+#[tokio::test]
+async fn a_founder_wont_wait_for_a_key_other_than_the_one_this_computer_pinned() {
+    use ployz_core::{OpaquePayload, RpcRequestBody, RpcResponse, SealingPublicKey};
+    use std::cell::RefCell;
+    use tonic::{Request, Response};
+
+    let machine = crate::global_fixtures::machine('a', "web-3");
+    let details = MachineDetails {
+        devices: Vec::new(),
+        removed_keys: Vec::new(),
+        removed_grants: Vec::new(),
+        id: machine.id,
+        phase: LocalMachinePhase::Uninitialized,
+        public_key: machine.public_key,
+        advertised_endpoints: Vec::new(),
+        machine: None,
+        rtts: Vec::new(),
+        passkeys: Vec::new(),
+        management_clients: Vec::new(),
+        telemetry: None,
+        storage: None,
+        upgrade: None,
+        token: None,
+        sealing: None,
+        recovery_holders: None,
+        founding: Default::default(),
+        grants: Vec::new(),
+    };
+    let observed = details.clone();
+    let others = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&others);
+    let (client, server) =
+        crate::connect::test_support::rpc_client(move |request: Request<OpaquePayload>| {
+            let details = observed.clone();
+            let seen = std::sync::Arc::clone(&seen);
+            async move {
+                let request = request.into_inner().decode_request().unwrap().body;
+                if matches!(request, RpcRequestBody::Inspect(_)) {
+                    return Ok(Response::new(RpcResponse::from(details).encode().unwrap()));
+                }
+                seen.lock().unwrap().push(format!("{request:?}"));
+                Err(tonic::Status::unimplemented("not in this test"))
+            }
+        })
+        .await;
+    let config = tempfile::tempdir().unwrap();
+    let config_path = config.path().join("config.yaml");
+    let pinned = SealingPublicKey::from_bytes([7; 32]);
+    let chosen_by_cloud = SealingPublicKey::from_bytes([3; 32]);
+    crate::sealing_pin::Pins::beside(&config_path)
+        .set(
+            "org-a",
+            crate::sealing_pin::Pin {
+                public_key: pinned,
+                server: ployz_core::MachineName::parse("web-1").unwrap(),
+            },
+        )
+        .unwrap();
+    let root = crate::cli::command()
+        .try_get_matches_from([
+            "ployz",
+            "--ployz-config",
+            config_path.to_str().unwrap(),
+            "server",
+            "add",
+            "--yes",
+        ])
+        .unwrap();
+    let plan = &EnrollPlan::from_matches(&root);
+    let token = CloudEnrollToken::parse("pmet_pinned_seed").unwrap();
+    let mut report = SetupReport::start();
+    let progress = RefCell::new(Vec::new());
+    let progress = |_: &ui::Follow, stage| progress.borrow_mut().push(stage);
+    let install = |_| async { Ok(()) };
+    let enrollment = Enrollment {
+        plan,
+        token: &token,
+        cloud_url: "http://unused.invalid",
+        from: TokenFrom::Here {
+            organization: "org-a",
+        },
+        passkeys: &[],
+        install: &install,
+        progress: &progress,
+        first_key: None,
+    };
+    let initialize = Initialize {
+        mode: InitializeMode::Resume,
+        pairing: CloudPairing {
+            secret: cloud::enroll::PairingCredential::parse("pairing").unwrap(),
+        },
+        storage: StorageChoice::None.into(),
+        recovery: Some(Recovery::Seed(ployz_core::RecoverySeed {
+            expected_public_key: chosen_by_cloud,
+            backup: None,
+        })),
+    };
+    let identified = identified(
+        &machine,
+        details,
+        ployz_core::InitialMachinePolicy::default(),
+    );
+
+    let refused = enrollment
+        .found(
+            ui::Follow::granted(),
+            client,
+            identified,
+            Default::default(),
+            initialize,
+            &mut report,
+        )
+        .await;
+    server.abort();
+
+    let refusal = refused.unwrap_err().to_string();
+    assert!(refusal.contains(&chosen_by_cloud.to_string()), "{refusal}");
+    assert!(refusal.contains(&pinned.to_string()), "{refusal}");
+    assert!(
+        others.lock().unwrap().is_empty(),
+        "{:?}",
+        others.lock().unwrap()
+    );
 }

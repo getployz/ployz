@@ -30,6 +30,8 @@ socket.addEventListener("open", async () => {
       options: {
         protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
         isUserVerified: true, automaticPresenceSimulation: true,
+        // PLOYZ_VERIFY_PASSKEY_PRF=0 stands in for a provider that holds no recovery copy.
+        hasPrf: process.env.PLOYZ_VERIFY_PASSKEY_PRF !== "0",
       },
     }, sessionId);
     writeFileSync(ready, `${authenticatorId}\n`);

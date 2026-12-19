@@ -66,7 +66,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [Devices and keys](servers/devices-and-keys.md): approve a device, add a passkey, pin your cluster's key, CI and agent keys
 - [Upgrade servers](servers/upgrade-servers.md): by hand or automatically, Stable or Beta, from the CLI
 - [Remove a server](servers/remove-a-server.md): remove or forget a server, and clean up after a deleted environment
-- [Recovery code](servers/recovery-code.md): get the code that opens your sealed values after you lose every server, and recover with it
+- [Recovery code](servers/recovery-code.md): see who keeps a copy of the key that opens your sealed values, print an optional code, and recover after you lose every server
 
 ## Observe
 

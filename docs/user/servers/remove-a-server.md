@@ -111,9 +111,9 @@ and deployment history stay, but volume data on the forgotten servers can't be r
 
 Forgetting also deletes your organization's enrollment tokens, so an install line you printed
 earlier stops working: make a new one for each server you add. Once a server joins, deploy your
-environments to it. If your organization has sealed values and a [recovery code](recovery-code.md),
-that server's sealed values stay locked until you give it the code with `ployz recover`, or you
-[start fresh](recovery-code.md#start-fresh).
+environments to it. If your organization has sealed values, that server's sealed values stay
+locked until you give it the key with `ployz recover` from a computer or passkey that holds a
+[copy](recovery-code.md), or you [start fresh](recovery-code.md#start-fresh).
 
 ## Clean up after a deleted environment
 

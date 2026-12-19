@@ -966,6 +966,7 @@ impl FakeMachine for DiscoveryService {
             upgrade: None,
             token: None,
             sealing: None,
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         })

@@ -227,23 +227,51 @@ pub async fn entry_pin(client: &mut Client) -> Result<Pin, Failure> {
 
 /// Pin, for `organization`, the key of the Cluster this computer founded through `client`,
 /// as `ployz device pin` would. Through a connection Cloud chose or carries, nothing is
-/// pinned, since only the founder's own report counts.
+/// pinned, since only the founder's own report counts. A different key already pinned
+/// stays unless it is `gave_up`, the key the person chose to start over from.
 ///
 /// # Errors
 ///
-/// Fails when the founder doesn't answer or holds no key it can open with, or the pins
-/// can't be written.
+/// Fails when the founder doesn't answer or holds no key it can open with, when another key
+/// is pinned, or the pins can't be written.
 pub async fn pin_founded(
     client: &mut Client,
     pins: &Pins,
     organization: &str,
+    gave_up: Option<SealingPublicKey>,
 ) -> Result<Option<Pin>, Failure> {
     if !SealTo::direct(client) {
         return Ok(None);
     }
     let pin = entry_pin(client).await?;
+    if let Some(pinned) = pins.get(organization)?
+        && pinned.public_key != pin.public_key
+        && Some(pinned.public_key) != gave_up
+    {
+        return Err(Failure::conflict(format!(
+            "this computer pinned Sealing Key {} for this Organization, and the new Server holds {}; the pin stays",
+            pinned.public_key, pin.public_key
+        )));
+    }
     pins.set(organization, pin.clone())?;
     Ok(Some(pin))
+}
+
+/// The key this computer pinned for `organization`, when it differs from `awaited`, the
+/// key Cloud asks a new Server to wait for. Recovering it would hand that Server, and the
+/// pin it would then make, a key Cloud chose.
+///
+/// # Errors
+///
+/// Fails when the pins can't be read.
+pub fn pinned_other_than(
+    pins: &Pins,
+    organization: &str,
+    awaited: SealingPublicKey,
+) -> Result<Option<Pin>, PinError> {
+    Ok(pins
+        .get(organization)?
+        .filter(|pin| pin.public_key != awaited))
 }
 
 /// The pin an entry's own report gives.

@@ -665,6 +665,7 @@ mod tests {
             upgrade: None,
             token: None,
             sealing: None,
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
             removed_grants: Vec::new(),

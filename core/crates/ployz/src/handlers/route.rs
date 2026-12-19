@@ -99,9 +99,13 @@ pub(super) async fn connect_full(
     };
     let Access::Cloud(credential) = access else {
         let signed_out = matches!(access, Access::Direct { signed_out: true });
-        return local.map_err(|error| signed_out_unless_configured(error.into(), signed_out));
+        let mut client =
+            local.map_err(|error| signed_out_unless_configured(error.into(), signed_out))?;
+        crate::recovery_copy::offer(None, &mut client, &config).await;
+        return Ok(client);
     };
-    if let Ok(client) = local {
+    if let Ok(mut client) = local {
+        crate::recovery_copy::offer(Some(&credential), &mut client, &config).await;
         return Ok(client);
     }
     let mut access = cloud::account::server_access(&credential, false).await?;
@@ -118,7 +122,7 @@ pub(super) async fn connect_full(
             }
         })?
         .ok_or_else(no_servers)?;
-    crate::recovery_copy::offer(&credential, &mut client, &config).await;
+    crate::recovery_copy::offer(Some(&credential), &mut client, &config).await;
     Ok(client)
 }
 
@@ -456,12 +460,14 @@ pub(super) async fn connect_or_none(
             };
             if let Some(client) = dialed.as_mut() {
                 let config = super::config_path(matches)?;
-                crate::recovery_copy::offer(&credential, client, &config).await;
+                crate::recovery_copy::offer(Some(&credential), client, &config).await;
             }
             Ok(dialed)
         }
         Access::Direct { signed_out } => {
-            Ok(Some(direct_client(matches, context, signed_out).await?))
+            let mut client = direct_client(matches, context, signed_out).await?;
+            crate::recovery_copy::offer(None, &mut client, &super::config_path(matches)?).await;
+            Ok(Some(client))
         }
     }
 }

@@ -2020,6 +2020,7 @@ fn machine_upgrade_request_and_receipt_have_one_typed_wire_contract() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
     };
     let encoded = serde_json::to_value(&details).unwrap();

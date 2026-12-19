@@ -337,7 +337,7 @@ fn device_signer(root: &ArgMatches) -> Result<Signer, Error> {
     }
 }
 
-fn now_secs() -> u64 {
+pub(super) fn now_secs() -> u64 {
     u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0)
 }
 

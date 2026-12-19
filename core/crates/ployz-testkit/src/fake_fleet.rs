@@ -81,6 +81,10 @@ pub struct FleetMachine {
     /// The Sealing Key it holds, reported by Inspect and in its row.
     #[serde(default)]
     pub sealing: Option<ployz_core::SealingPublicKey>,
+    /// The Sealing Key's secret as 64 hex digits, in place of `sealing`, for a Server that
+    /// wraps a recovery copy of it.
+    #[serde(default)]
+    pub sealing_secret: Option<String>,
     /// A daemon from before SetClusterDoors: it neither advertises the capability nor
     /// serves the route.
     #[serde(default)]
@@ -680,6 +684,7 @@ struct MachineState {
     copies: Vec<CopyState>,
     upgrades: Vec<MachineUpgradeAttempt>,
     sealing: Option<ployz_core::Sealing>,
+    sealing_secret: Option<[u8; 32]>,
 }
 
 struct ContainerState {
@@ -948,6 +953,7 @@ impl Fleet {
                         upgrade: machine.upgrades.last().cloned(),
                         token: None,
                         sealing: machine.sealing,
+                        recovery_holders: None,
                         founding: Default::default(),
                     }
                     .into(),
@@ -1202,6 +1208,22 @@ impl Fleet {
                 MirrorAsk::Land { .. } => unary(VolumeMirrors::Landed.into()),
                 MirrorAsk::List => Err(unimplemented("mirror_volume")),
             },
+            RpcRequestBody::WrapRecoveryCopy(request) => {
+                let machine = self.by_id(target)?;
+                let (Some(secret), Some(ployz_core::Sealing::Held { public_key })) =
+                    (machine.sealing_secret, machine.sealing)
+                else {
+                    return Err(unimplemented("wrap_recovery_copy"));
+                };
+                let declaration = request
+                    .declaration
+                    .open()
+                    .map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
+                let copy =
+                    ployz_core::recovery_copy::copy(&secret, &public_key, &declaration.recipient)
+                        .map_err(|_| tonic::Status::invalid_argument("low-order recipient"))?;
+                unary(ployz_core::WrapRecoveryCopyResponse { copy }.into())
+            }
             other => Err(unimplemented(other.command())),
         }
     }
@@ -1466,6 +1488,16 @@ impl MachineState {
                 role: CopyRole::Writer,
             })
             .collect();
+        let sealing_secret = machine
+            .sealing_secret
+            .as_deref()
+            .map(|hex| {
+                ployz_core::hex::decode::<32>(hex).ok_or_else(|| FakeFleetError::Container {
+                    name: machine.name.to_string(),
+                    reason: "sealing_secret is not 64 hex digits".into(),
+                })
+            })
+            .transpose()?;
         Ok(Self {
             name: machine.name,
             id: machine.id,
@@ -1484,9 +1516,15 @@ impl MachineState {
                 .collect(),
             copies,
             upgrades: Vec::new(),
-            sealing: machine
-                .sealing
+            sealing: sealing_secret
+                .map(|secret| {
+                    ployz_core::SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(
+                        &secret,
+                    ))
+                })
+                .or(machine.sealing)
                 .map(|public_key| ployz_core::Sealing::Held { public_key }),
+            sealing_secret,
         })
     }
 

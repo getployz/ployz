@@ -476,6 +476,7 @@ pub async fn sealed_channel(
                 storage: None,
                 upgrade: None,
                 sealing,
+                recovery_holders: None,
                 token: None,
                 grants: Vec::new(),
             })

@@ -1152,6 +1152,7 @@ impl FakeMachine for DeployService {
             upgrade: None,
             token: None,
             sealing: self.sealing,
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         })
