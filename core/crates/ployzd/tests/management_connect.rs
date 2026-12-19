@@ -2408,8 +2408,6 @@ fn refused(failure: CallError) -> ployz_core::RpcError {
 /// one asks, on the connection itself, before it reads anything from GitHub.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
-    use tokio::io::AsyncWriteExt as _;
-
     let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
     let (_dir, owner, local) = participating().await;
     let endpoint = management::bind(
@@ -2446,7 +2444,11 @@ async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
             let reply = recv.read_to_end(1 << 20).await.unwrap();
             match serde_json::from_slice(&reply).unwrap() {
                 ployz_core::RuleRunnerReply::Refused(error) => error.code,
-                other => panic!("an unauthenticated request was answered: {other:?}"),
+                other @ (ployz_core::RuleRunnerReply::CheckedIn(_)
+                | ployz_core::RuleRunnerReply::Granted(_)
+                | ployz_core::RuleRunnerReply::Ensured(_)) => {
+                    panic!("an unauthenticated request was answered: {other:?}")
+                }
             }
         }
     };
