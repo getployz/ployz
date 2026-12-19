@@ -127,7 +127,7 @@ impl Runner {
             {
                 return Ok(None);
             }
-            reply => reply.map_err(refused)?,
+            reply => reply.map_err(Error::from)?,
         };
         let RuleRunnerReply::CheckedIn(checked_in) = reply else {
             return Err(BuildCommandError::Rule(
@@ -162,11 +162,6 @@ pub(super) fn ips(machine: &RuleMachine) -> Vec<IpAddr> {
         .iter()
         .map(std::net::SocketAddr::ip)
         .collect()
-}
-
-/// A Server's refusal as this command's error.
-pub(super) fn refused(error: RpcError) -> Error {
-    Error::from(error)
 }
 
 /// One Service of a rule, built and pushed to every Server of the rule.
@@ -236,7 +231,7 @@ pub(super) async fn build_service(
             reader: runner.reader.clone(),
         }));
         let reply = until_cancelled(cancellation, async {
-            runner.ask(machine, &request).await.map_err(refused)
+            runner.ask(machine, &request).await.map_err(Error::from)
         })
         .await?;
         let RuleRunnerReply::Granted(minted) = reply else {

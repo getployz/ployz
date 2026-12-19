@@ -28,7 +28,7 @@ use ployz_core::{
 use tokio::sync::Mutex;
 
 use super::BuildCommandError;
-use super::rule::{Built, Runner, refused};
+use super::rule::{Built, Runner};
 use crate::handlers::Error;
 
 /// How long each Server's lease lives without a renewal.
@@ -203,21 +203,14 @@ pub(super) async fn roll_out(
             .into());
         }
         Err(LeaseError::Refused { machine, source }) => {
-            return Err(refused(source)
+            return Err(Error::from(source)
                 .context(format!("Server {machine} refused this run's Deploy lease")));
         }
     };
     let unreached = leases.unreached().clone();
     let leases = Mutex::new(leases);
     let failures = {
-        let deploy = replace_everywhere(
-            runner,
-            &rule.namespace,
-            machines,
-            (first, built),
-            run,
-            &leases,
-        );
+        let deploy = replace_everywhere(runner, &rule.namespace, machines, built, run, &leases);
         tokio::pin!(deploy);
         loop {
             tokio::select! {
@@ -240,11 +233,14 @@ async fn replace_everywhere(
     runner: &Runner,
     namespace: &Namespace,
     machines: &BTreeMap<MachineId, RuleMachine>,
-    (first, built): (&Built, &[Built]),
+    built: &[Built],
     run: &DeploymentLogId,
     leases: &Mutex<Leases>,
 ) -> Vec<String> {
     let mut failures = Vec::new();
+    let Some(first) = built.first() else {
+        return failures;
+    };
     let mut listed = BTreeMap::new();
     for (id, machine) in machines {
         let Some(lease) = leases.lock().await.lease(id) else {
