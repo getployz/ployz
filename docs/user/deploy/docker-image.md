@@ -34,9 +34,9 @@ Write the image the way `docker pull` takes it. Without a tag, Ployz uses `lates
 
 For a service that [reaches your data](deployments.md#deploy-from-an-approved-device), your
 servers run only an image pinned by digest, deployed with `ployz deploy` from an
-[approved device](../servers/manage-servers.md#what-needs-an-approved-device). For a tag on a public
+[approved device](../servers/devices-and-keys.md#what-needs-an-approved-device). For a tag on a public
 registry, such as `nginx:1.27`, `ployz deploy` asks the registry for the
-tag's digest and pins it for you. An image the registry won't show without credentials needs
+tag's digest and pins it. An image the registry won't show without credentials needs
 the digest written, such as `ghcr.io/acme/web@sha256:…`. See
 [Deploy from an approved device](deployments.md#deploy-from-an-approved-device).
 
@@ -117,7 +117,7 @@ image's digest. Turning Auto-update on deploys nothing by itself, and Auto-updat
 you staged.
 
 A service with no volume and no secrets follows its tag right away. When your servers need an
-[approved device](../servers/manage-servers.md#what-needs-an-approved-device), a service that
+[approved device](../servers/devices-and-keys.md#what-needs-an-approved-device), a service that
 reaches a volume or a secret follows its tag only under a rule for its repository. Until it has
 one, Auto-update says **Starts with your next deploy.** and the bottom bar offers **Deploy** even
 with nothing to save. That deploy's passkey prompt signs the rule, and the sheet says

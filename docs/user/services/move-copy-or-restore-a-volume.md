@@ -141,7 +141,7 @@ volume shows "web-1 isn't answering".
 > [restore a backup into a new volume](backups.md#restore-a-backup) and check which writes it
 > holds. Keep the old copies until you have.
 
-On 0.4, an owner or admin [forgets the server](../servers/manage-servers.md#forget-a-server-that-is-gone),
+On 0.4, an owner or admin [forgets the server](../servers/remove-a-server.md#forget-a-server-that-is-gone),
 then fails over to the mirror with the newest point with `ployz volume failover data` and
 deploys. It asks first and names the writes that may be lost.
 

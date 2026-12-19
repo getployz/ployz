@@ -43,7 +43,7 @@ Examples:
   sudo ployz key add pk1_eyJraW5kIjoi…
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key ls
 
@@ -57,7 +57,7 @@ ployz key ls [OPTIONS]
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key rm
 
@@ -80,7 +80,7 @@ Examples:
   ployz key rm mmg42klgyq
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key rotate
 
@@ -105,7 +105,7 @@ Examples:
   ployz key rotate mmg42klgyq
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key scope
 
@@ -135,4 +135,4 @@ Examples:
   ployz key scope mmg42klgyq --add-volume db/data
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).

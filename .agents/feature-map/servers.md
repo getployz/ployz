@@ -134,7 +134,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon
-- **Docs:** servers/manage-servers.md#servers-waiting-to-join
+- **Docs:** servers/manage-servers.md#see-what-runs-on-a-server
 
 ### SRV-24 Members are refused Server access through Cloud
 - **Surface:** CLI
@@ -143,7 +143,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server `--cloud` (second signed-in member CLI)
 - **Compat:** CLI→Cloud
-- **Docs:** servers/manage-servers.md#reach-a-server-from-the-cli
+- **Docs:** servers/devices-and-keys.md#reach-your-servers-from-the-cli
 
 ### SRV-25 Request and approve a device
 - **Surface:** CLI
@@ -152,7 +152,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon, CLI→Cloud: Servers on 0.3.5+ refuse a ≤0.3.4 CLI's `exec` through Cloud with `needs Full access`
-- **Docs:** servers/manage-servers.md#approve-a-device
+- **Docs:** servers/devices-and-keys.md#approve-a-device
 
 ### SRV-26 List and remove devices and passkeys for good
 - **Surface:** CLI
@@ -161,7 +161,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone) or local Cloud
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon: 0.3 Servers don't keep the full removed key (`not marked removed` on retry)
-- **Docs:** servers/manage-servers.md#approve-a-device
+- **Docs:** servers/devices-and-keys.md#approve-a-device
 
 ### SRV-27 Pin your Cluster's key before sealing through Cloud
 - **Surface:** CLI
@@ -170,7 +170,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud: absent in 0.3.19
-- **Docs:** servers/manage-servers.md#pin-your-clusters-key
+- **Docs:** servers/devices-and-keys.md#pin-your-clusters-key
 
 ### SRV-28 Add a passkey and make servers trust it
 - **Surface:** dashboard
@@ -179,7 +179,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1–2 Machines · Volumes: none · Cloud: local Cloud · External: a WebAuthn authenticator
 - **Drive:** verify-dashboard SERVERS=1; verify-server
 - **Compat:** Cloud→Server: 0.3 Servers have no passkeys
-- **Docs:** servers/manage-servers.md#add-a-passkey
+- **Docs:** servers/devices-and-keys.md#add-a-passkey
 
 ### SRV-29 Make a CI or agent key
 - **Surface:** CLI
@@ -188,7 +188,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) for `--volume` · Cloud: no (Standalone) or local Cloud
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon: absent in 0.3.19; silent (CI) deploys need `parent-versions.v1` on every Server, so a mixed cluster with a 0.3 Server refuses them
-- **Docs:** servers/manage-servers.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
 
 ### SRV-30 Narrow or widen a key's scope
 - **Surface:** CLI
@@ -197,7 +197,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/manage-servers.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
 
 ### SRV-31 Rotate a CI or agent key
 - **Surface:** CLI
@@ -206,7 +206,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/manage-servers.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
 
 ### SRV-32 Remove a leaked CI or agent key
 - **Surface:** CLI
@@ -215,7 +215,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-service-floor
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/manage-servers.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
 
 ### SRV-33 Change a server's name, labels, roles, public IP or build concurrency
 - **Surface:** CLI
@@ -313,7 +313,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server `--cloud`
 - **Compat:** CLI→Cloud: absent in 0.3.19
-- **Docs:** servers/manage-servers.md#list-and-rename-regions (`region ls` is documented here although the coverage scan missed it)
+- **Docs:** servers/manage-servers.md#rename-a-region (`region ls` is documented here although the coverage scan missed it)
 
 ### SRV-44 Rename a region in the dashboard
 - **Surface:** dashboard
@@ -322,7 +322,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** none
-- **Docs:** servers/manage-servers.md#list-and-rename-regions
+- **Docs:** servers/manage-servers.md#rename-a-region
 
 ### SRV-45 Upgrade every server that's behind from the Servers page
 - **Surface:** dashboard
@@ -331,7 +331,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines on an older release (`verify-cluster up --daemon <older>`) · Volumes: none · Cloud: local Cloud · External: a channel pointer newer than the Servers (`PLOYZ_CHANNEL_URL` test channel)
 - **Drive:** verify-dashboard SERVERS=2 plus verify-server; verify-upgrade-attempt
 - **Compat:** upgrade: channels keep 0.3.x on 0.3.x, so a 0.3.19 Cluster is never offered 0.4 here
-- **Docs:** servers/manage-servers.md#upgrade-ployz-on-a-server
+- **Docs:** servers/upgrade-servers.md#upgrade-every-server
 
 ### SRV-46 Upgrade servers automatically on the Release Channel
 - **Surface:** daemon
@@ -340,7 +340,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines on an older release · Volumes: none · Cloud: local Cloud · External: a channel release ≥3 days old (test channel)
 - **Drive:** verify-server; verify-dashboard MAIL=1; verify-upgrade-attempt
 - **Compat:** upgrade: no 0.3 Server reaches 0.4 by channel
-- **Docs:** servers/manage-servers.md#turn-on-automatic-upgrades
+- **Docs:** servers/upgrade-servers.md#turn-on-automatic-upgrades
 
 ### SRV-47 Upgrade one server from its page
 - **Surface:** dashboard
@@ -349,7 +349,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine on an older release · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1; verify-upgrade-attempt
 - **Compat:** upgrade
-- **Docs:** servers/manage-servers.md#upgrade-one-server
+- **Docs:** servers/upgrade-servers.md#upgrade-one-server
 
 ### SRV-48 Choose Stable or Beta releases
 - **Surface:** dashboard
@@ -358,7 +358,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** CLI→Cloud: a Cloud-published command, so a 0.3.19 CLI that reads the published manifest gets it from main Cloud too
-- **Docs:** servers/manage-servers.md#choose-stable-or-beta-releases
+- **Docs:** servers/upgrade-servers.md#choose-stable-or-beta-releases
 
 ### SRV-49 Upgrade servers from the CLI through Cloud
 - **Surface:** CLI
@@ -367,7 +367,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines on an older release · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server; verify-upgrade-attempt
 - **Compat:** CLI→Cloud, upgrade
-- **Docs:** servers/manage-servers.md#upgrade-from-the-cli
+- **Docs:** servers/upgrade-servers.md#upgrade-from-the-cli
 
 ### SRV-50 Upgrade or downgrade to an exact version over SSH
 - **Surface:** CLI
@@ -376,7 +376,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server ("Roll one Server", `power off`); verify-upgrade-attempt
 - **Compat:** CLI→daemon, upgrade: the 0.3.19 → 0.4 path is by exact version only, enforces at once, and every Service needs one signed deploy after (PLOY-12; no docs page describes it)
-- **Docs:** servers/manage-servers.md#upgrade-from-the-cli
+- **Docs:** servers/upgrade-servers.md#upgrade-from-the-cli
 
 ### SRV-51 Refuse an unsigned release and use test download mirrors
 - **Surface:** daemon
@@ -385,7 +385,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone) · External: a mirror of release assets (draft-release copy)
 - **Drive:** verify-server
 - **Compat:** upgrade
-- **Docs:** servers/manage-servers.md#upgrade-from-the-cli
+- **Docs:** servers/upgrade-servers.md#upgrade-from-the-cli
 
 ### SRV-52 Features name the server that needs an upgrade
 - **Surface:** CLI
@@ -394,7 +394,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines on mixed releases (`--daemon machine-2=<older>`) · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2
 - **Compat:** CLI→daemon, Cloud→Server: the mixed 0.3.19/0.4 cell (M3)
-- **Docs:** servers/manage-servers.md#servers-on-different-versions
+- **Docs:** servers/upgrade-servers.md#servers-on-different-versions
 
 ### SRV-53 Upgrade a server too old for the relay over SSH or on the server
 - **Surface:** CLI
@@ -403,7 +403,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1–2 Machines on 0.2.4 or 0.3.0-beta.6 (cached release) · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** upgrade, CLI→daemon
-- **Docs:** servers/manage-servers.md#servers-on-02-or-030-beta6-and-earlier
+- **Docs:** servers/upgrade-servers.md#upgrade-a-server-ployz-cloud-cant-reach
 
 ### SRV-54 Remove a server from the dashboard
 - **Surface:** dashboard
@@ -412,7 +412,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2; verify-member-removal
 - **Compat:** Cloud→Server
-- **Docs:** servers/manage-servers.md#remove-a-server
+- **Docs:** servers/remove-a-server.md#remove-a-server
 
 ### SRV-55 Remove a server from the CLI
 - **Surface:** CLI
@@ -421,7 +421,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone) and local Cloud
 - **Drive:** verify-server; verify-member-removal
 - **Compat:** CLI→daemon, CLI→Cloud: removal through a Server older than 0.3.4 names the Server's ID instead
-- **Docs:** servers/manage-servers.md#remove-a-server
+- **Docs:** servers/remove-a-server.md#remove-a-server
 
 ### SRV-56 Forget an offline server from the dashboard
 - **Surface:** dashboard
@@ -430,7 +430,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines (one `power off`) · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2 plus verify-server `power off`; verify-member-removal
 - **Compat:** Cloud→Server
-- **Docs:** servers/manage-servers.md#forget-a-server-that-is-gone
+- **Docs:** servers/remove-a-server.md#forget-a-server-that-is-gone
 
 ### SRV-57 Forget a dead server from the CLI
 - **Surface:** CLI
@@ -439,7 +439,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines (one powered off, or management ports dropped per verify-server "Running but unreachable to forget") · Volumes: Managed (ZFS) · Cloud: local Cloud and Standalone
 - **Drive:** verify-server; verify-member-removal
 - **Compat:** CLI→Cloud, Server↔Server: a forgotten Server on 0.3.9 or earlier can put itself back on the list
-- **Docs:** servers/manage-servers.md#forget-a-server-that-is-gone
+- **Docs:** servers/remove-a-server.md#forget-a-server-that-is-gone
 
 ### SRV-58 A forgotten server stays out
 - **Surface:** daemon
@@ -448,7 +448,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone) or local Cloud
 - **Drive:** verify-server (`partition on/off`); verify-member-removal
 - **Compat:** Server↔Server: 0.3.17+ for a Server forgotten mid-join
-- **Docs:** servers/manage-servers.md#forget-a-server-that-is-gone
+- **Docs:** servers/remove-a-server.md#forget-a-server-that-is-gone
 
 ### SRV-59 Add a removed or forgotten server back with a reset
 - **Surface:** CLI
@@ -457,7 +457,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-member-removal
 - **Compat:** Server↔Server: the re-added Server must run 0.3.10+
-- **Docs:** troubleshooting/servers.md#a-forgotten-server-is-refused-when-you-add-it-again
+- **Docs:** troubleshooting/servers.md#the-server-is-already-initialised
 
 ### SRV-60 Forget every server after deleting them at the provider
 - **Surface:** dashboard
@@ -466,7 +466,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1–2 Machines (stopped with `systemctl stop ployz.socket ployz` or powered off) · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1 plus verify-server
 - **Compat:** Cloud→Server
-- **Docs:** servers/manage-servers.md#forget-servers-you-deleted
+- **Docs:** servers/remove-a-server.md#forget-servers-you-deleted
 
 ### SRV-61 Reset a founding attempt that never finished
 - **Surface:** dashboard
@@ -493,7 +493,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1–2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** CLI→Cloud
-- **Docs:** servers/manage-servers.md#clean-up-after-a-deleted-environment
+- **Docs:** servers/remove-a-server.md#clean-up-after-a-deleted-environment
 
 ### SRV-64 Get and rotate the recovery code
 - **Surface:** CLI

@@ -45,7 +45,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** deploy/deployments.md#deploy-your-changes
+- **Docs:** deploy/deployments.md#when-a-deploy-removes-services
 
 ### DEP-06 A full deploy prunes services the environment doesn't hold
 - **Surface:** CLI
@@ -54,7 +54,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server (`partition on` for the skip)
 - **Compat:** none
-- **Docs:** deploy/deployments.md#deploy-your-changes
+- **Docs:** deploy/deployments.md#when-a-deploy-removes-services
 
 ### DEP-07 A CI key can't prune, and an agent's prune asks first
 - **Surface:** CLI
@@ -63,7 +63,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
 - **Compat:** CLI→Cloud
-- **Docs:** deploy/deployments.md#deploy-your-changes
+- **Docs:** deploy/deployments.md#when-a-deploy-removes-services
 
 ### DEP-08 Removing a service while a Server is down
 - **Surface:** CLI
@@ -72,7 +72,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 3 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** Server↔Server
-- **Docs:** deploy/deployments.md#deploy-your-changes
+- **Docs:** deploy/deployments.md#when-a-deploy-removes-services
 
 ### DEP-09 Save changes without deploying
 - **Surface:** dashboard
@@ -81,7 +81,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** none
-- **Docs:** deploy/deployments.md#deploy-your-changes
+- **Docs:** deploy/deployments.md#save-without-deploying
 
 ### DEP-10 Discard one staged change or all of them
 - **Surface:** CLI
@@ -90,7 +90,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-dashboard for the buttons
 - **Compat:** none
-- **Docs:** deploy/deployments.md#deploy-your-changes
+- **Docs:** deploy/deployments.md#discard-changes
 
 ### DEP-11 A deploy skips Not set secrets and broken references
 - **Surface:** CLI
@@ -99,7 +99,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** deploy/deployments.md#deploy-your-changes
+- **Docs:** deploy/deployments.md#what-a-deploy-ships
 
 ### DEP-12 Recreate every container of a deploy
 - **Surface:** CLI
@@ -144,7 +144,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server --cloud; verify-approval-binding; verify-service-floor
 - **Compat:** Cloud→Server: 0.3.19 Servers ignore `versions` and run unsigned specs
-- **Docs:** deploy/deployments.md#deploy-from-the-dashboard
+- **Docs:** deploy/deployments.md#deploy-from-an-approved-device
 
 ### DEP-17 Deploy from a Device without a terminal
 - **Surface:** CLI
@@ -153,7 +153,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
 - **Compat:** none: Servers check the same signed versions as an answered prompt
-- **Docs:** deploy/deployments.md#deploy-without-a-terminal
+- **Docs:** deploy/deployments.md#deploy-from-an-approved-device
 
 ### DEP-18 Deploy from CI with a CI key
 - **Surface:** CLI
@@ -180,7 +180,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server (`--daemon machine-1=0.4.0-beta.2`)
 - **Compat:** CLI→daemon: probes `ployz.container.signed-version.v1`; beta.2 Servers lack it
-- **Docs:** deploy/deployments.md#upgrade-servers-before-you-sign
+- **Docs:** deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once
 
 ### DEP-21 After a Server upgrade, old containers need one signed deploy
 - **Surface:** daemon
@@ -189,7 +189,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server ("Roll one Server"); verify-service-floor
 - **Compat:** upgrade: 0.3.19→0.4 enforces at once; every service needs one signed deploy
-- **Docs:** deploy/deployments.md#after-a-server-upgrade-deploy-each-service-once
+- **Docs:** deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once
 
 ### DEP-22 Deploy from the dashboard with a passkey
 - **Surface:** dashboard
@@ -198,7 +198,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud · External: a passkey the Servers trust
 - **Drive:** verify-dashboard SERVERS=1; verify-approval-binding
 - **Compat:** Cloud→Server
-- **Docs:** deploy/deployments.md#deploy-from-the-dashboard
+- **Docs:** deploy/deployments.md#deploy-your-changes
 
 ### DEP-23 Forget older versions
 - **Surface:** CLI
@@ -288,7 +288,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1; verify-runner-standing
 - **Compat:** none
-- **Docs:** deploy/deployments.md#when-another-deployment-is-running
+- **Docs:** deploy/follow-a-deployment.md#when-another-deployment-is-running
 
 ### DEP-33 Follow a deployment on its page
 - **Surface:** dashboard
@@ -297,7 +297,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** Cloud→Server
-- **Docs:** deploy/deployments.md#follow-a-deployment
+- **Docs:** deploy/follow-a-deployment.md#watch-a-deployment
 
 ### DEP-34 Cleanup of old replicas after a dashboard deploy
 - **Surface:** dashboard
@@ -306,7 +306,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2; verify-runner-standing
 - **Compat:** Cloud→Server
-- **Docs:** deploy/deployments.md#cleanup
+- **Docs:** deploy/follow-a-deployment.md#when-old-replicas-are-left-running
 
 ### DEP-35 List and inspect deployments from the CLI
 - **Surface:** CLI
@@ -324,7 +324,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: before 0.3.10 an unrecognized-membership Server printed its ID and exited 0
-- **Docs:** troubleshooting/deployments.md#following-a-deploy-in-the-cli
+- **Docs:** troubleshooting/deployments.md#my-deploy-exited-with-code-3
 
 ### DEP-37 Cancel a deployment
 - **Surface:** CLI
@@ -432,7 +432,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server (fault build for exact timing); verify-runner-standing
 - **Compat:** upgrade: a Server on an earlier release keeps the connection open and the deploy hangs on `still waiting:`
-- **Docs:** troubleshooting/deployments.md#ployz-restarted-on-a-server-during-my-deploy
+- **Docs:** troubleshooting/deployments.md#my-deploy-lost-its-connection-to-a-server
 
 ### DEP-49 Deploy a directory with ployz up
 - **Surface:** CLI, hidden: the `PLOYZ_STORE` test mode only. Anywhere else `ployz up` refuses with `ployz up isn't supported` before it creates anything

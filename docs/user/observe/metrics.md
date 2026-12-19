@@ -148,7 +148,7 @@ A missing number shows as not measured, never as zero.
   ages out. A server holds numbers it couldn't send for a while and sends them when Cloud is
   back, but a long outage leaves a gap in the charts. The gap shows as **Not measured**.
 - **A server on an older Ployz sends no metrics.** Upgrade it to see its numbers. See
-  [Upgrade Ployz on a server](../servers/manage-servers.md#upgrade-ployz-on-a-server).
+  [Upgrade servers](../servers/upgrade-servers.md).
 - **Plain Docker volumes aren't measured**, and neither are files a service writes outside its
   volumes. Use a managed volume to see its usage.
 - **Readings from before the 0.4 release are gone.** Servers kept their own history before, and

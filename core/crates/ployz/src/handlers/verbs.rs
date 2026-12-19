@@ -379,55 +379,55 @@ pub(crate) const DEVICE_APPROVE: Verb = Verb::local(
     device::approve_command,
     Run::Result(device::approve),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/devices-and-keys.md");
 pub(crate) const DEVICE_LS: Verb = Verb::local(
     "device ls",
     Never,
     device::list_command,
     Run::Result(device::list),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/devices-and-keys.md");
 pub(crate) const DEVICE_PIN: Verb = Verb::cloud(
     "device pin",
     Never,
     device::pin_command,
     Run::Result(device::pin),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/devices-and-keys.md");
 pub(crate) const DEVICE_RM: Verb = Verb::local(
     "device rm",
     Always,
     device::remove_command,
     Run::Result(device::remove),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/devices-and-keys.md");
 pub(crate) const KEY_ADD: Verb =
     Verb::local("key add", Always, key::add_command, Run::Result(key::add))
-        .docs("servers/manage-servers.md");
+        .docs("servers/devices-and-keys.md");
 pub(crate) const KEY_LS: Verb =
     Verb::local("key ls", Never, key::list_command, Run::Result(key::list))
-        .docs("servers/manage-servers.md");
+        .docs("servers/devices-and-keys.md");
 pub(crate) const KEY_RM: Verb = Verb::local(
     "key rm",
     Always,
     key::remove_command,
     Run::Result(key::remove),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/devices-and-keys.md");
 pub(crate) const KEY_ROTATE: Verb = Verb::local(
     "key rotate",
     Always,
     key::rotate_command,
     Run::Events(key::rotate),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/devices-and-keys.md");
 pub(crate) const KEY_SCOPE: Verb = Verb::local(
     "key scope",
     Always,
     key::scope_command,
     Run::Result(key::scope),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/devices-and-keys.md");
 pub(crate) const DIFF: Verb = Verb::cloud(
     "diff",
     Never,
@@ -952,7 +952,7 @@ pub(crate) const SERVER_CLEAN: Verb = Verb::cloud(
     server::clean::command,
     Run::Result(server::clean::clean),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/remove-a-server.md");
 pub(crate) const SERVER_DRAIN: Verb = Verb::cloud(
     "server drain",
     Depends,
@@ -966,7 +966,7 @@ pub(crate) const SERVER_FORGET: Verb = Verb::cloud(
     server::forget::command,
     Run::Result(server::forget::forget),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/remove-a-server.md");
 pub(crate) const SERVER_JOINS: Verb = Verb::cloud(
     "server joins",
     Never,
@@ -995,7 +995,7 @@ pub(crate) const SERVER_RM: Verb = Verb::cloud(
     server::remove_command,
     Run::Result(server::remove),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/remove-a-server.md");
 pub(crate) const SERVER_SET: Verb = Verb::cloud(
     "server set",
     Depends,
@@ -1016,7 +1016,7 @@ pub(crate) const SERVER_UPGRADE: Verb = Verb::cloud(
     server::upgrade_command,
     Run::Result(server::upgrade),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/upgrade-servers.md");
 pub(crate) const SERVER_VOLUMES: Verb = Verb::cloud(
     "server volumes",
     Depends,
@@ -1030,7 +1030,7 @@ pub(crate) const SERVER_UPGRADE_POLICY_SET: Verb = Verb::cloud(
     server::upgrade_policy::set_command,
     Run::Result(server::upgrade_policy::set),
 )
-.docs("servers/manage-servers.md");
+.docs("servers/upgrade-servers.md");
 pub(crate) const SERVICE_ADD: Verb = Verb::cloud(
     "service add",
     Never,

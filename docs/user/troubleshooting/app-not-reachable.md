@@ -314,10 +314,10 @@ See [Private networking](../services/private-networking.md).
 
 - **Scripts get JSON.** A request with `Accept: application/json` gets the same code as JSON,
   like `{"error":{"status":503,"code":"NOT_RUNNING",…}}`, and other clients get plain text.
-  Every error page carries a request id, also in the `ployz-request-id` header. Include it when
-  you report a problem.
+  Every error page carries a request id, also in the `ployz-request-id` header. Include it in
+  bug reports.
 - **A redirect fails the health check.** Point **Healthcheck path** at a page your app serves
-  directly. See [Deployments](../deploy/deployments.md).
+  directly; see [health checks](../deploy/zero-downtime.md).
 - **Private names stay inside one environment.** In a copy, reference
   `${{ api.PLOYZ_PRIVATE_DOMAIN }}` rather than typing the name. To reach another environment's
   service, set its address as a plain value, like `ployz set web.env.API_HOST=api.internal.example`.

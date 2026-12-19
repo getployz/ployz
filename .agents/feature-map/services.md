@@ -2,7 +2,7 @@
 
 What a user does with one Service and what its Servers do with it on their own: adding, renaming and deleting Services, every Service setting (source, networking, scale, deploy behavior), variables and sealed secrets, Configs, database presets, replicas and regions, and runtime control (restart, stop, start, `exec`, `ps`, `port-forward`). Environments, Copies and Sync are in [environments.md](environments.md); Deploy itself, history and zero-downtime in [deploy.md](deploy.md); domains in [networking.md](networking.md); Volumes in [volumes.md](volumes.md).
 
-Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemon entries, and verify-dashboard `SERVERS=1` (or `SERVERS=3` for regions) for dashboard ones. On a verify run, `ployz …` below means `scripts/verify-cluster cli "$run" -- …`, and run `docker inspect` on a Machine with `scripts/verify-cluster exec "$run" machine-1 sudo docker …`. Dashboard handles are in `.agents/skills/verify-dashboard/features/canvas-and-inspector.md`. Staged changes reach the Servers only through a Deploy: dashboard **Deploy** asks for a passkey (deploy/deployments.md#deploy-from-the-dashboard), so when the browser can't sign, deploy with `ployz deploy` from the approved device instead. scaling.md and regions.md still say the Servers refuse a dashboard Deploy outright, which contradicts deployments.md: report it as a docs finding.
+Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemon entries, and verify-dashboard `SERVERS=1` (or `SERVERS=3` for regions) for dashboard ones. On a verify run, `ployz …` below means `scripts/verify-cluster cli "$run" -- …`, and run `docker inspect` on a Machine with `scripts/verify-cluster exec "$run" machine-1 sudo docker …`. Dashboard handles are in `.agents/skills/verify-dashboard/features/canvas-and-inspector.md`. Staged changes reach the Servers only through a Deploy: dashboard **Deploy** asks for a passkey (deploy/deployments.md#deploy-your-changes), so when the browser can't sign, deploy with `ployz deploy` from the approved device instead.
 
 ### SVC-01 Add a service from an image, a repository or nothing
 - **Surface:** dashboard
@@ -569,7 +569,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-service-floor
 - **Compat:** Server upgrade: after 0.3→0.4 every Service needs one signed deploy before its containers can be started again (#4557, #4458)
-- **Docs:** deploy/deployments.md#after-a-server-upgrade-deploy-each-service-once
+- **Docs:** deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once
 
 ### SVC-64 Run replicas on the servers a row picks
 - **Surface:** CLI
