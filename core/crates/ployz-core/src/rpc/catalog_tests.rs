@@ -11,7 +11,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "describe_contract",
         "ployz.rpc.describe-contract.v1",
         "Always",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -19,7 +19,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "inspect",
         "ployz.machine.inspect.v1",
         "Always",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -163,7 +163,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_machines",
         "ployz.machine.list.v1",
         "Always",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -219,7 +219,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_containers",
         "ployz.container.list.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -227,7 +227,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "inspect_container",
         "ployz.container.inspect.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -251,7 +251,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "inspect_storage",
         "ployz.storage.inspect.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -259,7 +259,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_volumes",
         "ployz.volume.list.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -267,7 +267,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_kept_volumes",
         "ployz.volume.kept.list.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -283,7 +283,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "inspect_volume_copy",
         "ployz.volume.copy.inspect.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -315,7 +315,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_trash",
         "ployz.volume.trash.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -355,7 +355,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_snapshots",
         "ployz.volume.snapshot.list.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -379,7 +379,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_previews",
         "ployz.preview.list.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -387,7 +387,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_images",
         "ployz.image.list.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -475,7 +475,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "list_deploy_history",
         "ployz.service.deploy-history.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -491,7 +491,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "read_live_routes",
         "ployz.serving.routes.live.v1",
         "Cluster",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -499,7 +499,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "read_routed_addresses",
         "ployz.serving.routed-addresses.v1",
         "Cluster",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -507,7 +507,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "read_routed_copies",
         "ployz.serving.routed.v1",
         "Cluster",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -579,7 +579,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "read_cluster_name",
         "ployz.cluster.name.read.v1",
         "Cluster",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -603,7 +603,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "metrics_live",
         "ployz.metrics.live.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "Unary",
     ),
     (
@@ -683,7 +683,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "tail_logs",
         "ployz.logs.tail.v1",
         "Container",
-        "Operator",
+        "ReadOnly",
         "ServerStreaming",
     ),
     (
@@ -691,7 +691,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "runtime_changes",
         "ployz.runtime.changes.v1",
         "Cluster",
-        "Operator",
+        "ReadOnly",
         "ServerStreaming",
     ),
     (
@@ -746,6 +746,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.container.preview-rule.v1", "Always"),
     ("ployz.container.selected-commit.v1", "Always"),
     ("ployz.authority.scoped-keys.v1", "Always"),
+    ("ployz.authority.client-keys.v1", "Always"),
     ("ployz.authority.parent-versions.v1", "Always"),
     ("ployz.authority.key-prior.v1", "Always"),
     ("ployz.container.replaces.v1", "Container"),
