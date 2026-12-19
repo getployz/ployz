@@ -187,7 +187,7 @@ Codex's reviews of PR #3845 reproduced these on the real code at the sync commit
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features --locked -E 'test(/^upgrade_attempt::/)' --no-capture
 ```
 
-The code as it is has 30667 states and the fix 39909. `current_code_breaks_only_the_finding` and `the_fix_answers_from_the_receipt` print them. Each story prints under its test's name. CI runs `ployz-verify` in its workspace nextest run.
+The code as it is has 28576 states and the fix 37349. `current_code_breaks_only_the_finding` and `the_fix_answers_from_the_receipt` print them. Each story prints under its test's name. CI runs `ployz-verify` in its workspace nextest run.
 
 The run is green when all 26 tests pass, in under a second. Read them as six groups.
 
@@ -256,7 +256,7 @@ A scratch test inside `upgrade_attempt::tests` can call the module's private hel
 cd core && cargo nextest run -p ployz-verify -E 'test(=upgrade_attempt::tests::scratch)' --no-capture
 ```
 
-It adds to the 26 tests that the full run counts. The snippet below prints 12494 states, then `BUSY_ONLY_WHILE_LIVE` and `RECEIPT_FINAL` breaking and `NO_MUTATION_BESIDE_A_LIVE_WORKER` holding, as the guard table says for `settle_reuses_snapshot`. Its `breaks` then prints an 8-step story that ends in daemon start's `clear_active`.
+It adds to the 26 tests that the full run counts. The snippet below prints 32492 states, then `BUSY_ONLY_WHILE_LIVE` and `RECEIPT_FINAL` breaking and `NO_MUTATION_BESIDE_A_LIVE_WORKER` holding, as the guard table says for `settle_reuses_snapshot`. Its `breaks` then prints an 8-step story that ends in daemon start's `clear_active`.
 
 ```rust
     #[test]
