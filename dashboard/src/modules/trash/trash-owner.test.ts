@@ -9,7 +9,7 @@ import {
   trashEntryTitle,
   type TrashOwnershipContext,
 } from "./trash-owner";
-import { type OwnedNamespace, type Trashed } from "#/modules/config-store/store-view-types";
+import { type OwnedNamespace, type Trashed } from "./trash-owner";
 
 const makeEntry = (overrides: Partial<TrashEntry> = {}): TrashEntry => ({
   id: "a".repeat(26),

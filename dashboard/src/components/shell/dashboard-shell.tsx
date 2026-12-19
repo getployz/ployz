@@ -115,7 +115,7 @@ export function DashboardShell({
               {gated}
             </div>
           </main>
-          <AgentColumn organizationSlug={scope.organizationSlug} collectionScope={collectionScope} page={page} chat={chat} onChat={onChat} dock={setDock} />
+          <AgentColumn organizationSlug={scope.organizationSlug} page={page} chat={chat} onChat={onChat} dock={setDock} />
         </div>
         <PhoneTabBar places={places} organization={organization} />
       </div>

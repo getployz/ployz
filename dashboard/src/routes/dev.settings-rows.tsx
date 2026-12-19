@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { GlobeIcon, LockIcon, XIcon } from "lucide-react";
 import { RowWarning } from "#/components/settings/row-warning";
-import { SettingsDisclosure } from "./_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/settings-disclosure";
 import { SettingsField, SettingsGroup } from "#/components/settings/settings-group";
 import { SettingsEmpty, SettingsForm, SettingsFormField, SettingsList, SettingsListAdd, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsAddButton, SettingsDanger, SettingsFoot, SettingsRow, SettingsSection, SettingsWorkspace } from "#/components/settings/settings-section";
@@ -147,9 +146,6 @@ function Gallery() {
           <SettingsField label="Path" commit="confirm" control={<Input aria-label="Path" defaultValue="/health" />} />
           <SettingsField label="Timeout" commit="confirm" control={<Input aria-label="Timeout" data-changed defaultValue="30s" />} />
         </SettingsGroup>
-        <SettingsDisclosure label="Cron schedule" hint="Run on a timer instead of always." addLabel="Cron schedule" configured={false}>
-          {() => <SettingsRow label="Cron schedule" commit="confirm" control={<Input aria-label="Cron schedule" placeholder="*/5 * * * *" />} />}
-        </SettingsDisclosure>
         <SettingsWorkspace label="Config file" hint="Mounted at /etc/app.toml." tools={<Button variant="outline" size="sm">Upload</Button>}>
           <pre className="w-full rounded-md bg-muted p-3 font-mono text-xs">port = 8080{"\n"}workers = 4</pre>
         </SettingsWorkspace>

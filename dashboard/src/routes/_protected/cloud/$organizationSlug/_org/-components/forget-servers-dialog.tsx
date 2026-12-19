@@ -4,7 +4,7 @@ import { refusalFor } from "#/modules/organization/permissions";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { DeletionDialog } from "#/components/deletion-dialog";
-import { type DeletionItem } from "#/modules/config-store/deletion";
+import { type DeletionItem } from "#/components/deletion-items";
 import { forgetServersServerFn, previewForgetServersServerFn } from "#/modules/machines/forget-servers.functions";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { useClusterReleased } from "#/providers/runtime-provider";

@@ -3,7 +3,7 @@ import type { ActivityEvent, EventsAnswer, EventsQuery } from "@ployz/sdk";
 import { type SQL, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { refused } from "#/lib/refusal";
-import type { StoreResult } from "#/modules/config-store/store.contract";
+import type { StoreResult } from "#/lib/refusal";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { refusedFor } from "#/modules/operations/gate.server";
 import { Database } from "#/server/database.server";

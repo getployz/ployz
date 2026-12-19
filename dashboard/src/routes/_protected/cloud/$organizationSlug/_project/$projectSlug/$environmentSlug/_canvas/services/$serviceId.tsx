@@ -1,39 +1,24 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { namespaceForPlace } from "@ployz/sdk/config";
-import { Schema } from "effect";
-import { requireStoreEnvironment } from "#/modules/config-store/store.route-data";
-import { streamRemoteUptime } from "#/modules/uptime/uptime.route-data";
-import {
-  CanvasInspectorError,
-  CanvasInspectorPending,
-} from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorRouteStates";
-import { serviceSearchSchema } from "./$serviceId/-components/service-pages";
-import { StoreServiceDrawer } from "./$serviceId/-components/StoreServiceDrawer";
-import { DEFAULT_RANGE } from "#/lib/time-range";
-import { serviceUptimeQueryOptions } from "#/modules/uptime/uptime.queries";
+import { createFileRoute, useLoaderData } from "@tanstack/react-router";
+import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
+import { useEnvironmentServices } from "#/modules/live-cluster/ui/live-environment";
+import { ServiceInspector } from "#/modules/live-cluster/ui/service-inspector";
+import { CanvasInspectorError, CanvasInspectorPending } from "../../-components/CanvasInspectorRouteStates";
 
 export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId",
 )({
-  validateSearch: Schema.toStandardSchemaV1(serviceSearchSchema),
-  loaderDeps: ({ search }) => ({ tab: search.tab, from: search.from, to: search.to }),
-  loader: async ({ params, context, deps }) => {
-    await requireStoreEnvironment(context, params);
-    const scope = { organizationSlug: params.organizationSlug, namespace: namespaceForPlace(params.projectSlug, params.environmentSlug) };
-    if (deps.tab === "monitoring") {
-      streamRemoteUptime(context, params.organizationSlug, serviceUptimeQueryOptions(scope, params.serviceId, { from: deps.from ?? DEFAULT_RANGE.from, to: deps.to ?? DEFAULT_RANGE.to }));
-    }
-  },
-  remountDeps: ({ params }) => ({
-    organizationSlug: params.organizationSlug,
-    projectSlug: params.projectSlug,
-    environmentSlug: params.environmentSlug,
-  }),
   pendingComponent: CanvasInspectorPending,
   errorComponent: () => <CanvasInspectorError noun="Service" />,
   component: RouteComponent,
 });
 
 function RouteComponent() {
-  return <StoreServiceDrawer params={Route.useParams()} />;
+  const params = Route.useParams();
+  const { namespace } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const services = useEnvironmentServices(namespace);
+  if (services === null) return <CanvasInspectorPending />;
+  const service = services.find((candidate) => candidate.key === params.serviceId);
+  if (service === undefined) return <CanvasInspectorError noun="Service" />;
+  // Each Service keeps its own fields, so a staged edit on one never shows on another.
+  return <ServiceInspector key={`${service.key}:${JSON.stringify(service.edits)}`} params={params} namespace={namespace} service={service} />;
 }

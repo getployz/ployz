@@ -72,7 +72,7 @@ export const importArchivedDrafts = Effect.fn("ArchiveImport.import")(function* 
   const environment = rows.find((row) => row.source === "config_environment");
   const staged = rows.flatMap((row) => row.source === "config_staged" ? Option.toArray(readStaged(row.payload)).map(({ key }) => key) : []);
   if (environment === undefined || environment.environmentId === null || staged.length === 0) {
-    return { kind: "none", message: "The old Config Store had nothing staged for this Environment." } satisfies Imported;
+    return { kind: "none", message: "Nothing was staged for this Environment before 0.5." } satisfies Imported;
   }
   const sourceKey = `${SOURCE}${environment.environmentId}`;
   const earlier = yield* proposalFrom(organizationId, sourceKey);
@@ -80,12 +80,12 @@ export const importArchivedDrafts = Effect.fn("ArchiveImport.import")(function* 
   const specs = yield* installedSpecs(organizationId, namespace);
   if (specs === null) return { kind: "unreachable", message: `${SERVERS_UNANSWERED_MESSAGE} Nothing was imported.` } satisfies Imported;
   const working = readEnvironment(environment.payload);
-  if (Option.isNone(working)) return { kind: "none", message: "The old Config Store's draft for this Environment can't be read." } satisfies Imported;
+  if (Option.isNone(working)) return { kind: "none", message: "This Environment's earlier draft can't be read." } satisfies Imported;
   const names = lineageNames(rows.flatMap((row) => row.source === "config_saved" ? Option.toArray(readSaved(row.payload)) : []));
   const { patch, skipped } = convertArchivedDraft(namespace, working.value.working, staged, specs, names);
   const { proposal, made } = yield* propose(organizationId, {
     patch,
-    title: "Staged in the Config Store before 0.5",
+    title: "Staged before 0.5",
     author: { kind: "import" },
     sourceKey,
     skipped,

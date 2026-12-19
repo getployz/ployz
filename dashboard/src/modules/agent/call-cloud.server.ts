@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { CloudQuery, ServersAnswer } from "@ployz/sdk";
 import { Clock, Effect } from "effect";
-import { type StoreResult } from "#/modules/config-store/store.contract";
+import { type StoreResult } from "#/lib/refusal";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
 import { githubBranches, githubCommits, githubConnection } from "#/modules/github/github-cli.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";

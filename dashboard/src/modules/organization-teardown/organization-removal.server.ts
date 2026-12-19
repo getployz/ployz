@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { releaseClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
 import type { OperationAsked } from "#/modules/operations/asked";
 import type { Gate } from "#/modules/operations/gate.server";
-import type { StoreResult } from "#/modules/config-store/store.contract";
+import type { StoreResult } from "#/lib/refusal";
 import type { StoreRefusal } from "#/lib/refusal";
 import { requireAccess } from "#/modules/organization/access.server";
 import { decide, denied } from "#/modules/policy/decide";

@@ -1,48 +1,42 @@
-import {
-  Background,
-  BackgroundVariant,
-  ReactFlow,
-  ReactFlowProvider,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { createFileRoute } from "@tanstack/react-router";
-import { Schema } from "effect";
-import { intentOf, IntentSearch } from "#/modules/onboarding/intent";
-import { ServiceCreateCommand } from "./-components/service-create/service-create-command";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { DashboardPage } from "#/components/dashboard-page";
+import { environmentNameProblem } from "#/components/shell/create-environment-dialog";
+import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
+import { Button } from "#/components/ui/button";
+import { Field, FieldError, FieldLabel } from "#/components/ui/field";
+import { Input } from "#/components/ui/input";
 
 export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_project/new",
 )({
   staticData: { section: "projects" },
-  validateSearch: Schema.toStandardSchemaV1(IntentSearch),
   component: RouteComponent,
 });
 
+/** A new Project is a name: it exists once a Service runs in one of its Environments, so this opens its empty canvas. */
 function RouteComponent() {
   const { organizationSlug } = Route.useParams();
-  const intent = intentOf(Route.useSearch());
-
+  const navigate = useNavigate();
+  const [project, setProject] = useState("");
+  const [shown, setShown] = useState<string | null>(null);
+  const typed = project.trim();
   return (
-    <div className="relative flex h-full items-center justify-center overflow-hidden p-4">
-      <div className="pointer-events-none absolute inset-0" aria-hidden="true">
-        <ReactFlowProvider>
-          <ReactFlow
-            nodes={[]}
-            edges={[]}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            panOnDrag={false}
-            zoomOnScroll={false}
-            proOptions={{ hideAttribution: true }}
-          >
-            <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          </ReactFlow>
-        </ReactFlowProvider>
-      </div>
-      <div className="relative flex w-full max-w-md flex-col gap-4">
-        <h1 className="text-2xl font-semibold">New project</h1>
-        <ServiceCreateCommand organizationSlug={organizationSlug} intent={intent} />
-      </div>
-    </div>
+    <DashboardPage width="content" title="New project">
+      <form className="flex max-w-md flex-col gap-4" onSubmit={(event) => {
+        event.preventDefault();
+        const problem = typed === "" ? "Name it first." : environmentNameProblem(typed, "production");
+        if (problem !== null) return setShown(problem);
+        void navigate(getDashboardDestination({ kind: "environment", organizationSlug, projectSlug: typed, environmentSlug: "production" }, "architecture"));
+      }}>
+        <Field data-invalid={shown !== null}>
+          <FieldLabel htmlFor="project-name">Name</FieldLabel>
+          <Input id="project-name" className="font-mono" autoFocus value={project} placeholder="shop"
+            onChange={(event) => { setProject(event.target.value); setShown(null); }} />
+          {shown !== null ? <FieldError>{shown}</FieldError> : null}
+        </Field>
+        <div><Button type="submit">Create project</Button></div>
+      </form>
+    </DashboardPage>
   );
 }

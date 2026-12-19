@@ -13,16 +13,16 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><Agent client={client} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><Agent /></QueryClientProvider>);
 }
 
 /** The top bar's Agent button and the column beside the page, sharing the Organization route's `chat` search param. */
-function Agent({ client }: { client: QueryClient }) {
+function Agent() {
   const [chat, setChat] = useState<string>();
   return (
     <>
       <AgentButton organizationSlug="acme" chat={chat} onChat={setChat} />
-      <AgentColumn organizationSlug="acme" collectionScope={{ queryClient: client, sessionId: "s", userId: "u" }}
+      <AgentColumn organizationSlug="acme"
         page={{ page: "architecture" }} chat={chat} onChat={setChat} />
     </>
   );

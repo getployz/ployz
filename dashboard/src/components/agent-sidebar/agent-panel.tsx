@@ -7,7 +7,6 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remend from "remend";
 import { ArrowUpIcon, HistoryIcon, SquareIcon, SquarePenIcon } from "lucide-react";
-import type { CollectionScope } from "#/collections/scope";
 import { Bubble, BubbleContent } from "#/components/ui/bubble";
 import { Button } from "#/components/ui/button";
 import { RelativeTime } from "#/components/relative-time";
@@ -34,7 +33,6 @@ import { ToolCard, toolOutcome, ToolStep } from "./tool-row";
 
 type PanelProps = {
   organizationSlug: string;
-  scope: CollectionScope;
   /** Where the member is; each message carries it, so the agent reads "this service" as the one on screen. */
   page: PageContext;
   threadId: string;
@@ -45,10 +43,10 @@ type PanelProps = {
 };
 
 /** One agent conversation; the sidebar picks the thread, and switching Organization or thread swaps in a fresh connection. */
-export default function AgentPanel({ organizationSlug, scope, page, threadId, onChat, dock }: PanelProps) {
+export default function AgentPanel({ organizationSlug, page, threadId, onChat, dock }: PanelProps) {
   return (
     <section aria-label="Ployz agent" className="flex h-full min-h-0 flex-col bg-background">
-      <Conversation key={`${organizationSlug}/${threadId}`} organizationSlug={organizationSlug} scope={scope} page={page} threadId={threadId}
+      <Conversation key={`${organizationSlug}/${threadId}`} organizationSlug={organizationSlug} page={page} threadId={threadId}
         onChat={onChat} dock={dock} />
     </section>
   );
@@ -105,9 +103,8 @@ function ChatHistory({ organizationSlug, threadId, onChat }: {
 /** The chat client reports a refused request only as "HTTP error! status: 403 …"; a 403 means the thread in the link is another member's. */
 const refused = (error: Error | undefined) => error !== undefined && /\bstatus: (\d+)/.exec(error.message)?.[1] === "403";
 
-function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }: {
+function Conversation({ organizationSlug, page, threadId, onChat, dock }: {
   organizationSlug: string;
-  scope: CollectionScope;
   page: PageContext;
   threadId: string;
   onChat: (threadId: string) => void;
@@ -163,7 +160,7 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
             )}
             {chat.messages.map((message) => (
               <MessageScrollerItem key={message.id} messageId={message.id}>
-                <Turn organizationSlug={organizationSlug} scope={scope} message={message} />
+                <Turn message={message} />
               </MessageScrollerItem>
             ))}
             {chat.isLoading && !replying(chat.messages) && (
@@ -259,11 +256,7 @@ const replying = (messages: readonly UIMessage[]) =>
   messages.slice(messages.map(({ role }) => role).lastIndexOf("user") + 1).some(({ parts }) => parts.some(shows));
 
 /** One turn of the conversation. */
-export function Turn({ organizationSlug, scope, message }: {
-  organizationSlug: string;
-  scope: CollectionScope;
-  message: UIMessage;
-}) {
+export function Turn({ message }: { message: UIMessage }) {
   if (message.role === "user") {
     const text = typedText(message.parts, "\n");
     return (
@@ -300,7 +293,7 @@ export function Turn({ organizationSlug, scope, message }: {
     return [{
       kind: "step", key: part.id, call: ended,
       node: <ToolStep name={part.name} outcome={outcome} done={done} />,
-      card: <ToolCard organizationSlug={organizationSlug} scope={scope} outcome={outcome} />,
+      card: <ToolCard outcome={outcome} />,
     } as const];
   });
   const runs: (Block | Steps)[] = [];

@@ -1,6 +1,5 @@
 import { createContext, useEffect, useState, type Ref } from "react";
 import { SparklesIcon } from "lucide-react";
-import type { CollectionScope } from "#/collections/scope";
 import { readStored, writeStored } from "#/hooks/use-stored-state";
 import type { PageContext } from "#/modules/agent/page-context";
 import { Button } from "#/components/ui/button";
@@ -35,9 +34,8 @@ export function AgentButton({ organizationSlug, chat, onChat }: {
  * The panel loads on first hover or open and renders as soon as it arrives. A lazy Suspense boundary would hold it back
  * for React's 300 ms reveal throttle.
  */
-export function AgentColumn({ organizationSlug, collectionScope, page, chat, onChat, dock }: {
+export function AgentColumn({ organizationSlug, page, chat, onChat, dock }: {
   organizationSlug: string;
-  collectionScope: CollectionScope;
   page: PageContext;
   chat: string | undefined;
   onChat: (thread: string | undefined) => void;
@@ -56,7 +54,7 @@ export function AgentColumn({ organizationSlug, collectionScope, page, chat, onC
   return (
     <aside className="z-30 flex min-h-0 flex-col bg-background max-wf-nav:absolute max-wf-nav:inset-0 min-wf-nav:w-96 min-wf-nav:shrink-0 min-wf-nav:border-l">
       {AgentPanel && (
-        <AgentPanel organizationSlug={organizationSlug} scope={collectionScope} page={page} threadId={chat} dock={dock}
+        <AgentPanel organizationSlug={organizationSlug} page={page} threadId={chat} dock={dock}
           onChat={onChat} />
       )}
     </aside>
