@@ -1,4 +1,4 @@
-import type { PatchConflict } from "@ployz/sdk";
+import type { Patch, PatchConflict } from "@ployz/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { placeOf } from "@ployz/sdk/config";
 import { Schema } from "effect";
@@ -11,7 +11,7 @@ import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
-import { pinSpecs, prepare, signVersions } from "../deploy-plan";
+import { firstCopiesOf, pinSpecs, prepare, signVersions } from "../deploy-plan";
 import { stagedCount } from "../environment-model";
 import type { LiveNamespace } from "../live-cluster";
 import { handOffDeployServerFn, pinTagsServerFn } from "../live-cluster.functions";
@@ -67,14 +67,21 @@ export function DeployBar({ namespace, live }: { namespace: string; live: LiveNa
   );
 }
 
-function DeployDialog({ namespace, live, onClose }: { namespace: string; live: LiveNamespace; onClose: () => void }) {
+/**
+ * What a passkey signs for `namespace`, then the hand-off that rolls it out. It signs every staged change, or only
+ * `only`, a part of staging such as the new Services that make a template's Volumes.
+ */
+export function DeployDialog({ namespace, live, only, onClose }: { namespace: string; live: LiveNamespace; only?: Patch; onClose: () => void }) {
   const { organizationSlug, sealed } = useLiveCluster();
   const fleet = useFleet();
   const { patch } = useStaging(namespace);
   const queryClient = useQueryClient();
   // What the dialog shows is what it signs and what leaves staging: later edits wait for the next Deploy.
-  const [shown] = useState(() => patch);
+  const [shown] = useState(() => only ?? patch);
   const [prepared] = useState(() => prepare(shown, live, sealed));
+  const running = new Set(live.installed.map((spec) => spec.name));
+  const firstCopies = prepared.kind === "ready" ? firstCopiesOf(namespace, prepared.specs, running) : {};
+  const serverName = (id: string) => fleet?.servers.find((server) => server.id === id)?.name ?? id;
   const tags = prepared.kind === "ready" ? prepared.tags : [];
   const pins = useMutation({
     mutationFn: () => tags.length === 0 ? Promise.resolve([]) : pinTagsServerFn({ data: { organizationSlug, tags: [...tags] } }),
@@ -95,7 +102,7 @@ function DeployDialog({ namespace, live, onClose }: { namespace: string; live: L
       );
       await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""),
-        plan: JSON.stringify({ specs: pinned.specs, versions }), removals: [...prepared.removals], firstCopies: {}, shipped: JSON.stringify(shown),
+        plan: JSON.stringify({ specs: pinned.specs, versions }), removals: [...prepared.removals], firstCopies, shipped: JSON.stringify(shown),
       } });
     },
     onSuccess: () => {
@@ -128,6 +135,17 @@ function DeployDialog({ namespace, live, onClose }: { namespace: string; live: L
             {!live.complete ? <p className="text-sm text-warning">{live.unanswered.map((server) => server.name).join(", ")} didn't answer. A service there may change too.</p> : null}
             <SignedLines lines={prepared.lines} />
             <ConfigContents patch={shown} />
+            {Object.keys(firstCopies).length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <p className="text-sm font-medium">New volumes</p>
+                <p className="text-sm text-muted-foreground">Each starts on the server its signed birth names. The deploy stops if any server holds a copy already or doesn't answer.</p>
+                <ul className="flex flex-col gap-0.5 text-sm">
+                  {Object.entries(firstCopies).map(([volume, server]) => (
+                    <li key={volume} className="min-w-0 break-all"><span className="font-mono text-xs">{volume}</span> on <span className="font-medium">{serverName(server)}</span></li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {pins.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(pins.error, "Couldn't read each image's digest.")}</p> : null}
             {pinned !== null && !pinned.ok ? <p role="alert" className="text-sm text-destructive">{pinned.why}</p> : null}
             {pinned?.ok && pinned.specs.length > 0 ? (

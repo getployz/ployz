@@ -66,6 +66,26 @@ export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: Reado
   return { ok: true, specs: pinned, pins: [...byTag].map(([tag, image]) => ({ tag, image })) };
 }
 
+/**
+ * Each Volume a new Service in the signed specs gives a birth naming its first Server, keyed by the name the Servers give it,
+ * `{namespace}_{volume}` as `Namespace::volume_name` builds it. The drive leases every Server and refuses a copy found
+ * anywhere else before the first writer starts; the Servers hold each copy to the signed birth either way.
+ */
+export function firstCopiesOf(namespace: string, specs: ReadonlyArray<RequestedServiceSpec>, running: ReadonlySet<string>) {
+  const copies: Array<readonly [string, string]> = [];
+  for (const spec of specs) {
+    // A running Service's Volumes have their first copy already, wherever they have moved since.
+    if (running.has(spec.name)) continue;
+    for (const volume of spec.volumes ?? []) {
+      const { source } = volume;
+      if (source.kind === "provisioned" && source.birth?.first_on !== undefined) {
+        copies.push([`${namespace}_${source.name}`, source.birth.first_on]);
+      }
+    }
+  }
+  return Object.fromEntries(copies);
+}
+
 /** How long a Deploy's passkey answer stays open on the Servers. */
 const WINDOW_MS = 10 * 60_000;
 

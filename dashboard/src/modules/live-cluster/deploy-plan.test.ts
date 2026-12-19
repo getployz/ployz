@@ -1,6 +1,6 @@
 import type { RequestedServiceSpec } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
-import { pinSpecs } from "./deploy-plan";
+import { firstCopiesOf, pinSpecs } from "./deploy-plan";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
@@ -27,5 +27,23 @@ describe("pinSpecs", () => {
 
   it("refuses a tag Cloud didn't pin", () => {
     expect(pinSpecs([spec("nginx:1.29")], [])).toMatchObject({ ok: false });
+  });
+});
+
+describe("firstCopiesOf", () => {
+  const SERVER = "0".repeat(26);
+  const mounting = (name: string, volume: string): RequestedServiceSpec => ({
+    ...spec("postgres:17"), name,
+    volumes: [{ reference: volume, source: { kind: "provisioned", name: volume, maximum_bytes: 1, labels: {}, birth: {
+      namespace: "shop--prod", name: volume, made_at: 1, nonce: "n", first_on: SERVER,
+    } } }],
+  } as RequestedServiceSpec);
+
+  it("names each new Volume as the Servers name it, so the drive leases the copy the birth starts", () => {
+    expect(firstCopiesOf("shop--prod", [mounting("postgres", "postgres-data")], new Set())).toEqual({ "shop--prod_postgres-data": SERVER });
+  });
+
+  it("leaves out a running Service's Volumes, whose first copy exists wherever it moved since", () => {
+    expect(firstCopiesOf("shop--prod", [mounting("postgres", "postgres-data")], new Set(["postgres"]))).toEqual({});
   });
 });

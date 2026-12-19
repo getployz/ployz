@@ -63,6 +63,7 @@ const SPINNER_FILES = {
   "routes/_protected/cloud/passkey.tsx": "the browser's passkey prompt and its filing in flight",
   "routes/connect.tsx": "consent answer in flight",
   "modules/live-cluster/ui/connect-gate.tsx": "the passkey prompt approving this visit, then each Server trusting its key",
+  "modules/live-cluster/ui/add-template.tsx": "sealing a template's secrets and staging its services",
   "modules/live-cluster/ui/deploy-bar.tsx": "each tag's digest being read, then the passkey prompt and the hand-off of a Deploy",
 };
 

@@ -5,6 +5,7 @@ import { toErrorMessage } from "#/lib/error-message";
 import { canvasServices } from "../environment-model";
 import { useFleet, useLiveNamespace, useStaging } from "../live-cluster-provider";
 import { AddService } from "./add-service";
+import { AddTemplate } from "./add-template";
 import { DeployBar } from "./deploy-bar";
 import { EnvironmentCanvas } from "./environment-canvas";
 
@@ -41,7 +42,10 @@ export function LiveEnvironment({ namespace, children }: { namespace: string; ch
             {live.data.unanswered.map((server) => `${server.name} didn't answer: ${server.problem}`).join(" ")}
           </p>
         ) : null}
-        <div className="absolute top-3 left-3 z-10"><AddService namespace={namespace} taken={new Set(services.map((service) => service.name))} /></div>
+        <div className="absolute top-3 left-3 z-10 flex gap-2">
+          <AddService namespace={namespace} taken={new Set(services.map((service) => service.name))} />
+          <AddTemplate namespace={namespace} live={live.data} taken={new Set(services.map((service) => service.name))} />
+        </div>
         {services.length === 0 && live.data.volumes.length === 0
           ? <p className="flex h-full items-center justify-center text-sm text-muted-foreground">Nothing runs here yet.</p>
           : <EnvironmentCanvas services={services} volumes={live.data.volumes} serverName={serverName} />}
