@@ -13,7 +13,6 @@ for (const file of ["package.json", ...manifest.files, "ployz-sdk.node"]) {
 // Rung 1: load the shipped WASM config and native RPC binding, outside the source package.
 const require = createRequire(new URL("../.output/server/index.mjs", import.meta.url));
 assert.equal(typeof require("@ployz/sdk").connect, "function");
-assert.equal(typeof require("@ployz/sdk").openConfigStore, "function");
 // Node finds ESM named imports by scanning index.js, and the scan stops at the first export whose value is not a bare name.
 const named = Object.keys(await import(pathToFileURL(require.resolve("@ployz/sdk")).href)).filter((key) => key !== "default" && key !== "module.exports");
 assert.deepEqual(named.sort(), Object.keys(require("@ployz/sdk")).sort());

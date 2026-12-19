@@ -293,8 +293,7 @@ def cli_environment(run, *, as_caller=False):
     if "cloud" in run:
         environment.update(PLOYZ_CONFIG=str(device_config(run)), PLOYZ_CLOUD_URL=run["cloud"]["url"])
     else:
-        environment.update(PLOYZ_CONFIG=str(directory / "private" / "config.yaml"), PLOYZ_CONTEXT="verify",
-                           PLOYZ_STORE="sqlite:" + str(directory / "private" / "store.sqlite"))
+        environment.update(PLOYZ_CONFIG=str(directory / "private" / "config.yaml"), PLOYZ_CONTEXT="verify")
     ployz = Path(directory, "artifacts", *(["runtime", run["cli"]] if run.get("cli") else []), "ployz")
     return str(ployz), environment, directory / "workspace"
 

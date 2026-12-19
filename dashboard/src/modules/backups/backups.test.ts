@@ -1,6 +1,6 @@
-import type { VolumeListing } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { type BackedUpVolume, eligibleVolumes, withUnprotected } from "./backups";
+import { type VolumeListing } from "#/modules/config-store/store-view-types";
 
 const environment = { project: "shop", environment: "production" };
 

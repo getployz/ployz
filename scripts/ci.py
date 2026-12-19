@@ -51,24 +51,6 @@ def after_merge(paths):
     return selected
 
 
-# Everything the Store group's tests compile or read: ployz-store and ployz-agent-tools, their path
-# dependencies, the docs ployz-agent-tools embeds, and two fixtures.
-STORE_INPUTS = (
-    "core/crates/ployz-store/", "core/crates/ployz-agent-tools/", "core/crates/ployz-core/", "core/crates/ployz-decide/",
-    "core/crates/ployz-model/", "core/crates/ployz-authority/",
-    "docs/user/", "templates/",
-    "core/crates/ployz/tests/fixtures/published-manifest.json",
-)
-
-
-def store_postgres(paths):
-    """Whether rust-tests reruns the Store group's tests on Postgres; their result can't change otherwise."""
-    return select_normal(paths) == EVERYTHING or any(
-        path.startswith(STORE_INPUTS) or path.startswith("core/.cargo/") or Path(path).name in {"Cargo.toml", "Cargo.lock"}
-        for path in paths
-    )
-
-
 def release_inputs_changed(paths):
     # Batches keep a huge diff under the kernel's argument length limit.
     return any(
@@ -260,15 +242,14 @@ def main():
         # The queue runs what a PR runs, on the PR merged with main and the entries ahead of it.
         # A manual quick run covers every normal check, without release/cluster work.
         if args.base and set(args.base) != {"0"}:
-            paths = changed_paths(args.base, args.head)
-            selected, postgres = select(paths), store_postgres(paths)
+            selected = select(changed_paths(args.base, args.head))
         else:
-            selected, postgres = NORMAL, True
+            selected = NORMAL
         output = json.dumps(sorted(selected))
         print(output)
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a") as file:
-                file.write(f"jobs={output}\npostgres={str(postgres).lower()}\n")
+                file.write(f"jobs={output}\n")
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
                 file.write("| Check | Selection |\n|---|---|\n")

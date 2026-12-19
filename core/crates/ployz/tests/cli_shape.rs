@@ -180,7 +180,6 @@ fn run_json_with<V: AsRef<std::ffi::OsStr>>(
         .env_remove("PLOYZ_CONNECT")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-        .env_remove("PLOYZ_STORE")
         .envs(envs.iter().map(|(name, value)| (name, value)))
         .output()
         .unwrap();
@@ -283,7 +282,6 @@ fn an_unreadable_config_fails_the_same_way_for_every_command() {
             .env_remove("PLOYZ_CONNECT")
             .env_remove("PLOYZ_KEY")
             .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-            .env_remove("PLOYZ_STORE")
             .output()
             .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -401,7 +399,6 @@ fn human_output(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
         .env_remove("PLOYZ_CONNECT")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-        .env_remove("PLOYZ_STORE")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
         .envs(env.iter().copied())
@@ -412,8 +409,7 @@ fn human_output(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
 #[test]
 fn usage_errors_exit_2() {
     for args in [
-        &["explain", "web.restart_policy"][..],
-        &["cloud", "reset"],
+        &["cloud", "reset"][..],
         &[
             "build",
             "--grant",
@@ -439,21 +435,15 @@ fn usage_errors_exit_2() {
 }
 
 #[test]
-fn a_ci_or_agent_key_without_an_environment_is_refused_before_anything_is_read() {
-    for args in [
-        &["key", "add", "--ci", "--name", "github-actions", "--json"][..],
-        &["login", "--agent", "--json"],
-        &["key", "scope", "mmg42klgyq", "--json"],
-    ] {
-        let (code, json, stderr) = run_json(args);
-        assert_eq!(code, Some(2), "{args:?}: {stderr}");
-        assert_eq!(
-            json.pointer("/error/code").unwrap(),
-            "invalid_argument",
-            "{json}"
-        );
-        assert!(message(&json).contains("--env"), "{json}");
-    }
+fn an_agent_key_without_an_environment_is_refused_before_anything_is_read() {
+    let (code, json, stderr) = run_json(&["login", "--agent", "--json"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(
+        json.pointer("/error/code").unwrap(),
+        "invalid_argument",
+        "{json}"
+    );
+    assert!(message(&json).contains("--env"), "{json}");
 }
 
 #[test]
@@ -505,17 +495,6 @@ fn founding_a_standalone_cluster_with_json_needs_its_name() {
         "{json}"
     );
     assert!(message(&json).contains("--cluster-name"), "{json}");
-}
-
-#[test]
-fn a_cut_valid_list_still_names_the_closest_setting() {
-    let (code, stderr) = run_human(&["explain", "web.restart_policy"]);
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(
-        stderr.contains("\ndid you mean restartPolicy?\nvalid: "),
-        "{stderr}"
-    );
-    assert_eq!(stderr.matches("valid:").count(), 1, "{stderr}");
 }
 
 #[test]
@@ -717,9 +696,7 @@ fn cloud_commands_act_with_a_ci_key_or_the_signed_in_device() {
     for args in [
         &["org", "ls", "--json"][..],
         &["github", "ls", "--json"],
-        // Store and live commands fail the same way instead of naming a config file.
-        &["get", "--json"],
-        &["deploy", "--json"],
+        // Live commands fail the same way instead of naming a config file.
         &["server", "ls", "--json"],
         &["ps", "--json"],
         &["logs", "--json"],
@@ -760,35 +737,6 @@ fn cloud_commands_act_with_a_ci_key_or_the_signed_in_device() {
         "invalid_argument",
         "{json}"
     );
-}
-
-#[test]
-fn server_clean_signed_in_refuses_another_clusters_servers() {
-    let token = [
-        ("PLOYZ_KEY", KEY),
-        ("PLOYZ_CLOUD_URL", "http://127.0.0.1:1"),
-    ];
-    for args in [
-        &["server", "clean", "--context", "staging", "--json"][..],
-        &[
-            "server",
-            "clean",
-            "--namespace",
-            "stray",
-            "--context",
-            "staging",
-            "--json",
-        ],
-        &["server", "clean", "--connect", "10.0.0.1:4317", "--json"],
-    ] {
-        let (code, json, _) = run_json_with(args, &token);
-        assert_eq!(code, Some(2), "{args:?}: {json}");
-        assert_eq!(
-            message(&json),
-            "server clean reads your Organization's Servers; drop --context and --connect",
-            "{args:?}"
-        );
-    }
 }
 
 /// What the fake Cloud answers: the Servers it can't reach, those that refused it, and the
@@ -1087,50 +1035,6 @@ fn a_non_http_cloud_url_names_where_it_came_from() {
     assert!(stderr.contains("--cloud-url takes a host"), "{stderr}");
 }
 
-#[test]
-fn explaining_a_setting_name_alone_describes_it_for_any_service() {
-    for typed in ["memLimit", "memlimit", "MEMLIMIT"] {
-        let output = human_output(&["explain", typed], &[]);
-        assert_eq!(output.status.code(), Some(0), "{typed}");
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(stdout.contains("SERVICE.memLimit"), "{stdout}");
-    }
-    let output = human_output(&["explain", "web.restartpolicy"], &[]);
-    assert_eq!(output.status.code(), Some(0));
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains("web.restartPolicy")
-    );
-    let output = human_output(&["explain", "web"], &[]);
-    assert_ne!(output.status.code(), Some(0));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("is no Setting"), "{stderr}");
-    let output = human_output(&["explain", "mounts"], &[]);
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("SERVICE.mounts.VOLUME"), "{stderr}");
-}
-
-#[test]
-fn a_store_url_that_is_not_unicode_is_a_usage_error() {
-    use std::os::unix::ffi::OsStrExt;
-
-    let store = std::ffi::OsStr::from_bytes(b"sqlite:/tmp/\xff.db");
-    let (code, json, stderr) =
-        run_json_with(&["project", "ls", "--json"], &[("PLOYZ_STORE", store)]);
-    assert_eq!(code, Some(2), "{stderr}");
-    assert_eq!(
-        json.pointer("/error/code"),
-        Some(&serde_json::json!("invalid_argument")),
-        "{json}"
-    );
-    assert_eq!(
-        json.pointer("/error/message"),
-        Some(&serde_json::json!("PLOYZ_STORE must be valid Unicode")),
-        "{json}"
-    );
-}
-
 fn message(json: &serde_json::Value) -> &str {
     json.pointer("/error/message")
         .and_then(serde_json::Value::as_str)
@@ -1160,7 +1064,6 @@ fn a_daemon_that_hangs_up_is_one_json_error_on_piped_stdout() {
         .env_remove("PLOYZ_CONNECT")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-        .env_remove("PLOYZ_STORE")
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1480,18 +1383,6 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
     (
         "BuildCommandError::NotAtCommit.0",
         "text the build runner composes from the Build Grant Cloud signed",
-    ),
-    (
-        "BuildCommandError::StateLeft.0",
-        "Docker's or the local build state's error, read on this computer",
-    ),
-    (
-        "BuildCommandError::Unbuilt.0",
-        "Service names Ployz Cloud's check-in gave this run",
-    ),
-    (
-        "BuildCommandError::Unreported.0",
-        "Ployz Cloud's answer to the build's report",
     ),
     (
         "BuildCommandError::Sealed.0",
@@ -1965,68 +1856,6 @@ fn no_error_message_repeats_raw_text_from_the_command_line() {
 }
 
 #[test]
-fn results_on_stdout_side_channel_on_stderr() {
-    let home = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| {
-        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_ployz"))
-            .arg("--why=test")
-            .args(args)
-            .env("HOME", home.path())
-            .env_remove("XDG_CONFIG_HOME")
-            .env("PLOYZ_CONFIG", home.path().join("config.yaml"))
-            .env(
-                "PLOYZ_STORE",
-                format!("sqlite:{}", home.path().join("store.db").display()),
-            )
-            .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-            .env_remove("PLOYZ_KEY")
-            .env_remove("PLOYZ_PROJECT")
-            .env_remove("PLOYZ_ENV")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
-        (
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
-    };
-    run(&["project", "new", "shop"]);
-
-    let (stdout, stderr) = run(&["service", "add", "web", "--image", "nginx:1"]);
-    assert!(stdout.starts_with("Staged new Service web"), "{stdout}");
-    assert_eq!(stderr, "next: ployz deploy\n");
-
-    let (stdout, stderr) = run(&["service", "ls"]);
-    assert_eq!(
-        stdout,
-        "SERVICE\tPRIVATE DNS\tSOURCE\tNEXT DEPLOY\nweb\tweb\timage\tcreate\n"
-    );
-    assert_eq!(stderr, "");
-
-    let (stdout, stderr) = run(&["service", "inspect", "web"]);
-    assert!(stdout.starts_with("service = web\n"), "{stdout}");
-    assert!(
-        stdout.contains("\nimage = \"nginx:1\" (no default)\n"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("\nreplicas = 1 (default)\n"), "{stdout}");
-    assert!(stdout.contains("\ndomains = "), "{stdout}");
-    assert_eq!(stderr, "");
-
-    let (stdout, stderr) = run(&["volume", "ls"]);
-    assert_eq!(
-        stdout,
-        "VOLUME\tSTORAGE\tSHARED WRITES\tMOUNTS\tDEPLOYED\tNEXT DEPLOY\tSERVER\tUSED\tMIRRORS\n"
-    );
-    assert_eq!(stderr, "No Volumes in production yet.\n");
-
-    let (stdout, stderr) = run(&["--json", "service", "ls"]);
-    let listed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert!(listed.is_object(), "{stdout}");
-    assert_eq!(stderr, "");
-}
-
-#[test]
 fn logs_reads_a_window_or_a_deployment_running_or_not() {
     for args in [
         &["ployz", "logs", "web", "--since", "2h"][..],
@@ -2140,7 +1969,6 @@ fn ingress_use_with_stdin_and(
         .env_remove("PLOYZ_CONNECT")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-        .env_remove("PLOYZ_STORE")
         .envs(envs.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2149,51 +1977,6 @@ fn ingress_use_with_stdin_and(
         .unwrap();
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
-}
-
-#[test]
-fn a_cloudflare_api_token_goes_to_cloud_once_with_its_zone_and_is_never_printed() {
-    let secret = "cf-api-token-that-must-not-echo";
-    let output = ingress_use_with_stdin(
-        &[
-            "--json",
-            "ingress",
-            "use",
-            "public",
-            "--cloudflare-token-stdin",
-        ],
-        secret.as_bytes(),
-    );
-    assert_eq!(output.status.code(), Some(2));
-
-    let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let cloud = fake_cloud(routes.clone(), FakeCloud::default());
-    let output = ingress_use_with_stdin_and(
-        &[
-            "--json",
-            "ingress",
-            "use",
-            "tunnel",
-            "--cloudflare-token-stdin",
-            "--zone",
-            "example.com",
-        ],
-        format!("{secret}\n").as_bytes(),
-        &[("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)],
-    );
-    let printed = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_ne!(output.status.code(), Some(0), "{printed}");
-    assert!(!printed.contains(secret), "{printed}");
-    assert_eq!(
-        routes.lock().unwrap().clone(),
-        [format!(
-            r#"POST /api/cli/cloudflare-setup {{"token":"{secret}","zone":"example.com"}}"#
-        )]
-    );
 }
 
 #[test]
@@ -2284,5 +2067,45 @@ fn the_sdk_does_not_reach_up_into_the_cli() {
         found.is_empty(),
         "the SDK is the library tier and the CLI presents it; move what these share into the SDK:\n{}",
         found.join("\n")
+    );
+}
+
+// Catches a directory linked before the Store went stopping every direct command there.
+#[test]
+fn a_linked_directory_still_reaches_the_cluster() {
+    let home = tempfile::tempdir().unwrap();
+    let links = std::collections::BTreeMap::from([(
+        home.path().to_str().unwrap().to_owned(),
+        serde_json::json!({"project": "shop", "environment": "production"}),
+    )]);
+    std::fs::write(
+        home.path().join("links.json"),
+        serde_json::to_vec(&links).unwrap(),
+    )
+    .unwrap();
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_ployz"))
+        .args([
+            "--why=test",
+            "--json",
+            "--connect",
+            "tcp://127.0.0.1:9",
+            "ps",
+        ])
+        .arg("--ployz-config")
+        .arg(home.path().join("config.yaml"))
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("PLOYZ_PROJECT")
+        .env_remove("PLOYZ_ENV")
+        .env_remove("PLOYZ_KEY")
+        .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json.pointer("/error/code"),
+        Some(&serde_json::json!("unavailable")),
+        "{json}"
     );
 }

@@ -5,19 +5,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::cluster::Carried;
 use ployz_core::{
-    ContainerLocator, ContainerWant, Namespace, NewContainer, ResolvedServiceSpec, RunTarget,
-    ServiceName,
+    ContainerLocator, ContainerWant, Namespace, ResolvedServiceSpec, RunTarget, ServiceName,
     authority::{
         BuiltImageDigest, CommitAuthority, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion,
         Signed, SourceBuilt, VerifiedBuild, version::MAX_PRESENTED,
     },
 };
-use ployz_store::{ConfigStore, OrganizationId, Trusted, VersionsQuery, VersionsView};
-
-use crate::cloud::account::Credential;
-use crate::cluster::Carried;
-use crate::failure::Failure;
 
 /// The signatures a client hands each Server with a Container change.
 #[derive(Clone, Debug, Default)]
@@ -46,110 +41,6 @@ enum Versions {
     /// A Deploy's: the versions of each Service it creates, by the digest each signs. A
     /// copy carries those of its own spec's digest and the parentless ones they edit.
     ByService(BTreeMap<ServiceName, Vec<Kept>>),
-    /// A drain's: each moved copy runs its own spec, so its versions are read from the
-    /// Config Store when the drain reaches it.
-    Kept(KeptVersions),
-}
-
-/// The Config Store that keeps an Organization's signed versions: one in this process, or
-/// Cloud's, read as this CLI's credential. Cloud can withhold a version but not forge one:
-/// each Server checks every signature against the keys it trusts.
-#[derive(Clone)]
-pub enum KeptVersions {
-    Local {
-        store: Arc<ConfigStore>,
-        organization: OrganizationId,
-    },
-    Cloud(Arc<Credential>),
-}
-
-impl std::fmt::Debug for KeptVersions {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Local { organization, .. } => formatter
-                .debug_struct("KeptVersions::Local")
-                .field("organization", organization)
-                .finish_non_exhaustive(),
-            Self::Cloud(credential) => formatter
-                .debug_struct("KeptVersions::Cloud")
-                .field("cloud", &credential.cloud())
-                .finish_non_exhaustive(),
-        }
-    }
-}
-
-impl KeptVersions {
-    #[must_use]
-    pub fn new(store: Arc<ConfigStore>, organization: OrganizationId) -> Self {
-        Self::Local {
-            store,
-            organization,
-        }
-    }
-
-    /// Every version kept for the spec `new` asks for, by the digest its Server checks,
-    /// the newest verified build of its image when a rule built it, and a Server's answer
-    /// for its image when a Server built it from a signed source. A Store that doesn't
-    /// answer gives none, and a Server that needs one refuses.
-    async fn of(&self, new: &NewContainer) -> Carried {
-        self.read(&new.slot.namespace, &new.resolved_spec).await
-    }
-
-    async fn read(&self, namespace: &Namespace, spec: &ResolvedServiceSpec) -> Carried {
-        let Some(query) = kept_query(namespace, spec) else {
-            return Carried::default();
-        };
-        let read = async {
-            let mut view = self.versions(query.clone()).await?;
-            view.built = view.built.filter(|built| runs_built(built, spec));
-            if let Some(digest) =
-                (view.built.as_ref()).and_then(|built| digest(namespace, spec, Some(built)))
-            {
-                let signed = self
-                    .versions(VersionsQuery {
-                        digest,
-                        image: None,
-                        ..query
-                    })
-                    .await?
-                    .versions;
-                match signed.is_empty() {
-                    true => view.built = None,
-                    false => view.versions = signed,
-                }
-            }
-            Ok::<_, Failure>(view)
-        };
-        match read.await {
-            Ok(view) => Carried {
-                rule: view.rule,
-                versions: view.versions,
-                source_built: view.built.map(|built| *built),
-            },
-            Err(error) => {
-                tracing::warn!(%error, service = %spec.name, "could not read a copy's signed versions");
-                Carried::default()
-            }
-        }
-    }
-
-    async fn versions(&self, query: VersionsQuery) -> Result<VersionsView, Failure> {
-        match self {
-            Self::Local {
-                store,
-                organization,
-            } => {
-                let organization = organization.clone();
-                crate::sdk::store_call(store, move |store| store.versions(&organization, &query))
-                    .await
-                    .map_err(Failure::from)
-            }
-            Self::Cloud(credential) => crate::cloud::account::StoreClient::Cloud(credential)
-                .read(&query, &Trusted::default())
-                .await
-                .map_err(Failure::from),
-        }
-    }
 }
 
 fn digest(
@@ -166,18 +57,6 @@ fn digest(
 
 fn runs_built(built: &SourceBuilt, spec: &ResolvedServiceSpec) -> bool {
     BuiltImageDigest::named_by(&spec.container.image) == Some(built.image)
-}
-
-/// What the Config Store keeps for `spec` is read by: the digest a Server checks, and the
-/// image a rule may have built. None for a spec with no digest.
-#[must_use]
-pub fn kept_query(namespace: &Namespace, spec: &ResolvedServiceSpec) -> Option<VersionsQuery> {
-    Some(VersionsQuery {
-        namespace: namespace.clone(),
-        service: spec.name.clone(),
-        digest: PayloadDigest::of(&spec.to_requested(), namespace).ok()?,
-        image: BuiltImageDigest::named_by(&spec.container.image),
-    })
 }
 
 /// The proof each Service an automatic deploy rule built carries to every Server, in
@@ -230,28 +109,6 @@ impl RuleProofs {
             .iter()
             .filter(|(_, kept)| kept.proof.evidence == RuleEvidence::Registry)
             .map(|(service, _)| service)
-    }
-
-    /// The verified build a Server issued for each Service, with the claim it covers.
-    #[must_use]
-    pub fn issued(&self) -> BTreeMap<ServiceName, ployz_store::VerifiedClaim> {
-        let issued = self
-            .issued
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        issued
-            .iter()
-            .filter_map(|(service, verified)| {
-                let kept = self.rules.get(service)?;
-                Some((
-                    service.clone(),
-                    ployz_store::VerifiedClaim {
-                        claim: kept.proof.claim.clone()?,
-                        verified: *verified,
-                    },
-                ))
-            })
-            .collect()
     }
 
     /// The proof a change of `want` carries: its Service's, none for a Service no rule
@@ -316,16 +173,6 @@ impl Approvals {
         }
     }
 
-    /// Read each new creation's versions from `kept` by the digest of its own spec.
-    #[must_use]
-    pub fn kept(kept: KeptVersions) -> Self {
-        Self {
-            proofs: RuleProofs::default(),
-            versions: Versions::Kept(kept),
-            built: BTreeMap::new(),
-        }
-    }
-
     pub fn note_source_built(&mut self, service: ServiceName, built: SourceBuilt) {
         self.built.insert(service, built);
     }
@@ -375,13 +222,6 @@ impl Approvals {
                     .collect();
                 (versions, built.cloned())
             }
-            (
-                ContainerWant::Running {
-                    container: RunTarget::New(new),
-                    ..
-                },
-                Versions::Kept(kept),
-            ) => return kept.of(new).await,
             (
                 ContainerWant::Running { .. }
                 | ContainerWant::Held { .. }

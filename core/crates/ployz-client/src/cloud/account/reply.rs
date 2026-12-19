@@ -10,12 +10,12 @@ use crate::cloud;
 use crate::cloud::http::{Effect, read_reply};
 use crate::cloud::login::LoginError;
 
-/// Why a Config Store call over HTTPS failed.
+/// Why a Cloud call over HTTPS failed.
 #[derive(Debug)]
 pub enum StoreCallError {
-    /// The Store refused the command or query, exactly as it would in-process.
+    /// Cloud refused the call with an RPC error.
     Refused(RpcError),
-    /// Cloud or the credential failed before the Store answered.
+    /// Cloud or the credential failed before Cloud answered.
     Cloud(LoginError),
     Stopped(crate::failure::Failure),
 }

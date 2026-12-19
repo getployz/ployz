@@ -1,5 +1,6 @@
-import type { BuildStatus, BuildView, DeploymentView, FailedAt, NodeOutcome, NodeStatus, RowPhase, ServerWait, ServerRow, ServerStep } from "@ployz/sdk";
+import type { BuildStatus } from "#/modules/config-store/store-view-types";
 import { buildInterrupted, buildNodeId, nodeLight, shownNodeStatus, type NodeLight, type ShownNodeStatus } from "#/modules/config-store/store-deployments";
+import { type BuildView, type DeploymentView, type FailedAt, type NodeOutcome, type NodeStatus, type RowPhase, type ServerWait, type ServerRow, type ServerStep } from "#/modules/config-store/store-view-types";
 
 /** Unix seconds over a node's rows; `finished` stays null until every row finished. */
 export type RunTiming = { started: number; finished: number | null };

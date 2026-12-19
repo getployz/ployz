@@ -1,13 +1,12 @@
 import "@tanstack/react-start/server-only";
-import type { Answer, Ask, CatalogQuery, JsonValue, Place, CommandRun, Write } from "@ployz/sdk";
+import type { Answer, Ask, JsonValue, CommandRun, Write } from "@ployz/sdk";
 import { Cause, Effect, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { agentStart, CATALOG, finish } from "#/modules/agent/agent-tools";
 import { callCloud } from "#/modules/agent/call-cloud.server";
-import { type PagePlace, placeForCall } from "#/modules/agent/page-context";
+import type { PagePlace } from "#/modules/agent/page-context";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
-import { catalogRefusal, readTemplateIndex, readTemplateSpec, type TemplateCatalogError } from "#/modules/template-catalog/template-catalog.server";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { refused } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
@@ -50,7 +49,7 @@ export type AgentTool = {
 
 const keyed = (schema: JsonObject) => Schema.is(Schema.Struct({ properties: Schema.Struct({ request_key: Schema.Unknown }) }))(schema);
 
-/** What every tool asks of its caller, so each call says what it is for. The same text is on `ployz mcp`'s tools. */
+/** What every tool asks of its caller, so each call says what it is for. */
 export const INTENT_DESCRIPTION = "Why are you calling this tool? Describe the goal in general terms, and refer to people by role (\"a customer\") rather than by name. Leave out personal and identifying information.";
 export const INTENT_REFUSAL = "Say why you are calling this tool. Send `intent`, a short sentence on the goal this call serves.";
 
@@ -83,9 +82,6 @@ export const AGENT_TOOLS: ReadonlyArray<AgentTool> = [
 
 const KNOWN_TOOLS = new Set(AGENT_TOOLS.map((tool) => tool.name));
 
-const placeOf = (caller: AgentCaller, page: PagePlace): Place =>
-  ({ ...placeForCall(page), store: { at: "cloud", organization: caller.organization.id } });
-
 const answered = (result: StoreResult<unknown>): Answer =>
   result.ok ? { value: projectJsonValue(result.value) ?? null } : { error: result.refusal };
 
@@ -97,32 +93,12 @@ const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
   return { error: { code, message, details: { ...asRecord(details), ...said } } } satisfies Answer;
 });
 
-/** The template catalog's answer to an agent's read, as the CLI's MCP host reads it. */
-const catalogAnswer = (query: CatalogQuery): Effect.Effect<StoreResult<unknown>> => {
-  const read: Effect.Effect<unknown, TemplateCatalogError> = query.query === "index"
-    ? readTemplateIndex().pipe(Effect.map((templates) => ({ templates })))
-    : readTemplateSpec(query.id, query.variant);
-  return read.pipe(
-    Effect.map((value): StoreResult<unknown> => ({ ok: true, value })),
-    Effect.catch((error) => Effect.succeed<StoreResult<unknown>>({ ok: false, refusal: catalogRefusal(error) })),
-  );
-};
-
-/** What a Store read or write answers: Cloud keeps no Store, so the agent reaches Projects through ployz. */
-const NO_STORE: Answer = { error: refused("unavailable", "Cloud doesn't hold Projects anymore. Use ployz against your Servers.").refusal };
-
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
-  if (ask.at === "store") return NO_STORE;
   if (ask.at === "command") return yield* ran(caller, ask.ask);
-  if (ask.at === "catalog") return answered(yield* catalogAnswer(ask.ask));
   return answered(yield* callCloud(caller, { ask: ask.ask }));
 });
 
-const agentWrite = (caller: AgentCaller) => (write: Write) => Effect.gen(function* () {
-  if (write.at === "store") return NO_STORE;
-  if (write.at === "command") return yield* ran(caller, write.write);
-  return answered(yield* callCloud(caller, { act: write.write }));
-});
+const agentWrite = (caller: AgentCaller) => (write: Write) => ran(caller, write.write);
 
 /** The reason an agent gave for a call, and the input without it; null when it gave none, or only blanks. */
 export const takeIntent = (input: JsonValue) => {
@@ -181,5 +157,5 @@ export const runAgentCall = Effect.fn("Agent.runCall")(function* (caller: AgentC
 });
 
 const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call: AgentCall) {
-  return done(yield* finish(agentStart(call.tool, call.input, placeOf(caller, call.page), call.key), agentRead(caller), agentWrite(caller)));
+  return done(yield* finish(agentStart(call.tool, call.input, call.key), agentRead(caller), agentWrite(caller)));
 });

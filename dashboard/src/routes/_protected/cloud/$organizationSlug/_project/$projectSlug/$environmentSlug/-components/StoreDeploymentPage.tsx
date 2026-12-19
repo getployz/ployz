@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import type { DeploymentView } from "@ployz/sdk";
 import { ArrowLeftIcon, CircleSlashIcon, CircleXIcon, MoreVerticalIcon } from "lucide-react";
 import { toast } from "sonner";
 import { DeletionDialog } from "#/components/deletion-dialog";
@@ -31,6 +30,7 @@ import { RunTimeline } from "./deployments/RunTimeline";
 import { failedAt, terminalMessage, working } from "#/modules/config-store/deployments/run-waterfall";
 import { deploymentDestination, nodeDestination, type RunSearch } from "#/modules/config-store/deployments/run-search";
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
+import { type DeploymentView } from "#/modules/config-store/store-view-types";
 
 /**
  * One Config Store Deployment's Run, the CLI's or this dashboard's: a short status, a message only when it ended

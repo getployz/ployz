@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { ServiceListing } from "@ployz/sdk";
 import type { CanvasGroup } from "#/modules/canvas/canvas-groups";
 import type { CanvasPosition } from "#/modules/canvas/canvas-positions";
 import { rowId } from "#/test/ids";
@@ -31,6 +30,7 @@ import {
   type GroupMemberNodeRect,
   type GroupRemovalLeafNode,
 } from "./group-layout";
+import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
 function makeGroup(overrides: Partial<CanvasGroup> & Pick<CanvasGroup, "id" | "name">): CanvasGroup {
   return {

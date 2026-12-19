@@ -12,20 +12,16 @@ use clap::{ArgMatches, parser::ValueSource};
 use crossterm::terminal;
 use ployz_core::{
     ContainerId, ContainerSelector, EnvironmentValues, ExecRequestFrame, ExecResponseFrame,
-    FanoutSelector, Hint, LogBody, LogEntry, LogLevel, LogOrigin, LogsOptions, Namespace,
-    RpcErrorCode, ServiceSelector, at_levels, log_level, select_service,
+    FanoutSelector, Hint, LogBody, LogEntry, LogLevel, LogOrigin, LogsOptions, RpcErrorCode,
+    ServiceSelector, at_levels, log_level, select_service,
 };
-use ployz_store::{DeploymentId, NamespaceQuery};
 use tokio::io::copy_bidirectional;
 
 use crate::{
     cli::{base, log_flags, many, positional, switch, trailing, value},
-    cloud::account::StoreCallError,
-    cloud::login::LoginError,
     context::Transport,
     operator::{
         OperatorError, asked_machines, exec_container_stopped, exec_options,
-        history::{self, StoredLine, StoredStream},
         input::{
             ExecMode, ProxyPorts, ServiceArg, parse_log_time, parse_proxy_ports,
             parse_service_args, parse_tail,
@@ -36,7 +32,7 @@ use crate::{
 };
 
 use super::{
-    Error, cancellation_on_ctrl_c, leaf_matches, store::scoped, string_values, with_client,
+    Error, cancellation_on_ctrl_c, leaf_matches, place::scoped, string_values, with_client,
     with_full_client, with_reader,
 };
 
@@ -194,149 +190,15 @@ pub(super) fn container_column_asked(error: clap::Error, args: &[OsString]) -> c
     )
 }
 
-/// The Namespace the addressed Project and Environment run in, so a bare Service name
-/// means that Environment's Service. `None` keeps the whole Cluster in view: nothing
-/// was asked for, and no Config Store is reachable, it has no Project yet, or
-/// `--connect`/`--context` name a Cluster directly.
-pub(super) fn scope(root: &ArgMatches) -> Result<Option<Scoped>, Error> {
-    let leaf = leaf_matches(root);
-    let environment = super::store::environment(leaf)?;
-    let asked = environment.project.is_some() || environment.environment.is_some();
-    let direct = crate::cli::connection(leaf).is_some()
-        || matches!(leaf.try_get_one::<String>("context"), Ok(Some(_)));
-    if !asked && direct && !super::store::local_mode() {
-        return Ok(None);
+/// Refuse a command that names a Project or Environment: only the Config Store said
+/// which Namespace each runs in. Without one, the whole Cluster is in view. A directory
+/// link names none: one made before the Store went must not stop every command there.
+pub(super) fn refuse_scope(root: &ArgMatches) -> Result<(), Error> {
+    let at = crate::scope::Scope::flags(leaf_matches(root))?.at();
+    match at.project.is_some() || at.environment.is_some() {
+        true => Err(super::unavailable::place()),
+        false => Ok(()),
     }
-    let Some(store) = super::store::reachable(root)? else {
-        return if asked {
-            Err(LoginError::SignedOut.into())
-        } else {
-            Ok(None)
-        };
-    };
-    match store.try_read(&NamespaceQuery { environment }) {
-        Ok(view) => Ok(Some(view.into())),
-        Err(StoreCallError::Refused(error)) if !asked && error.code == RpcErrorCode::NotFound => {
-            Ok(None)
-        }
-        Err(error) => Err(store.fail(error)),
-    }
-}
-
-/// The Namespace a live command acts in, and its Services' runtime names by the
-/// names they have now.
-#[derive(Clone)]
-pub(super) struct Scoped {
-    pub(super) project: ployz_store::ProjectName,
-    /// The Environment's name, for a refusal that names it.
-    pub(super) environment: ployz_store::EnvironmentName,
-    pub(super) namespace: Namespace,
-    pub(super) services:
-        std::collections::BTreeMap<ployz_core::ServiceName, ployz_core::ServiceName>,
-    /// Every Service in Working State, deployed or not; `None` when the Store did
-    /// not say, so no name is known to be wrong.
-    pub(super) authored: Option<std::collections::BTreeSet<ployz_core::ServiceName>>,
-}
-
-impl From<ployz_store::NamespaceView> for Scoped {
-    fn from(view: ployz_store::NamespaceView) -> Self {
-        Self {
-            project: view.environment.project,
-            environment: view.environment.name,
-            namespace: view.namespace,
-            services: view.services,
-            authored: view.authored,
-        }
-    }
-}
-
-impl Scoped {
-    /// The name a Service has now, for the runtime name its Containers carry.
-    pub(super) fn service_name<'a>(
-        &'a self,
-        runtime: &'a ployz_core::ServiceName,
-    ) -> &'a ployz_core::ServiceName {
-        self.services
-            .iter()
-            .find_map(|(name, other)| (other == runtime).then_some(name))
-            .unwrap_or(runtime)
-    }
-
-    /// The bare Service Name in `selector` this Environment has neither deployed nor
-    /// authored. A removed Service is one, and may still have retained logs.
-    pub(super) fn unknown(&self, selector: &ServiceSelector) -> Option<ployz_core::ServiceName> {
-        let authored = self.authored.as_ref()?;
-        if ployz_core::ServiceId::parse(selector.as_str()).is_ok() {
-            return None;
-        }
-        let name = match ployz_core::QualifiedService::parse(selector.as_str()) {
-            Ok(qualified) if qualified.namespace == self.namespace => qualified.name,
-            Ok(_) => return None,
-            Err(_) => ployz_core::ServiceName::parse(selector.as_str()).ok()?,
-        };
-        let deployed = self.services.contains_key(&name)
-            || self.services.values().any(|runtime| *runtime == name);
-        (!deployed && !authored.contains(&name)).then_some(name)
-    }
-
-    pub(super) fn not_kept(&self, name: &ployz_core::ServiceName) -> Error {
-        Error::not_found(format!(
-            "{name} is not in Environment {}, and its logs are not kept. Ployz Cloud keeps the logs of removed Services; sign in to read them.",
-            self.environment
-        ))
-        .hint(self.valid_hint())
-    }
-
-    pub(super) fn no_service(&self, name: &ployz_core::ServiceName) -> Error {
-        Error::not_found(format!(
-            "No Service named {name} in Environment {}",
-            self.environment
-        ))
-        .hint(self.valid_hint())
-    }
-
-    fn valid_hint(&self) -> Option<Hint> {
-        let valid = self
-            .services
-            .keys()
-            .chain(self.authored.iter().flatten())
-            .map(ToString::to_string)
-            .collect::<std::collections::BTreeSet<_>>();
-        (!valid.is_empty()).then(|| Hint::valid(valid))
-    }
-}
-
-/// `selector` in `scoped`: a bare Service Name becomes that Namespace's Service, by
-/// its runtime name, so a renamed Service is still found.
-pub(super) fn in_scope(
-    selector: ServiceSelector,
-    scoped: Option<&Scoped>,
-) -> Result<ServiceSelector, Error> {
-    let Some(scoped) = scoped else {
-        return Ok(selector);
-    };
-    let runtime = ployz_core::ServiceName::parse(selector.as_str())
-        .ok()
-        .and_then(|name| scoped.services.get(&name))
-        .map(|runtime| ServiceSelector::parse(runtime.to_string()))
-        .transpose()?;
-    Ok(runtime
-        .unwrap_or(selector)
-        .with_namespace(&scoped.namespace)?)
-}
-
-/// [`in_scope`] for a command that acts on what runs now, which a Service the
-/// Environment does not have cannot be.
-pub(super) fn current(
-    selector: ServiceSelector,
-    scoped: Option<&Scoped>,
-) -> Result<ServiceSelector, Error> {
-    if let Some(scoped) = scoped
-        && let Some(name) = scoped.unknown(&selector)
-    {
-        return Err(scoped.no_service(&name));
-    }
-    in_scope(selector, scoped)
 }
 
 pub fn exec(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
@@ -345,10 +207,8 @@ pub fn exec(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, E
         .get_one::<String>("service")
         .cloned()
         .ok_or_else(|| Error::usage("Service selector is required"))?;
-    let service = current(
-        ServiceSelector::parse(typed.clone())?,
-        scope(root)?.as_ref(),
-    )?;
+    refuse_scope(root)?;
+    let service = ServiceSelector::parse(typed.clone())?;
     let container = leaf
         .get_one::<String>("container")
         .filter(|selector| !selector.is_empty())
@@ -568,363 +428,48 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
     let named = string_values(leaf, "service-or-container");
     let options = log_options(leaf)?;
     if leaf.get_flag("history") {
-        return history_logs(root, &named, &options, out).map(|()| out.end());
+        return Err(super::unavailable::feature("ployz logs --history"));
     }
-    let store = leaf
-        .get_one::<String>("deployment")
-        .is_some()
-        .then(|| super::store::store(root))
-        .transpose()?;
-    let deployment = store
-        .as_ref()
-        .map(|store| super::deploy::deployment_id(leaf, store, "deployment"))
-        .transpose()?;
-    if let Some(id) = deployment.as_ref().filter(|_| leaf.get_flag("build")) {
-        return build_logs(root, id, &named, out.one_object());
+    if leaf.get_one::<String>("deployment").is_some() {
+        return Err(super::unavailable::feature("ployz logs --deployment"));
     }
-    // A Deployment names its Environment, whatever the scope says.
-    let namespace = match (&deployment, &store) {
-        (Some(id), Some(store)) => {
-            let view = store.read(&ployz_store::DeploymentQuery { id: id.clone() })?;
-            Some(Scoped {
-                project: view.environment.project,
-                environment: view.environment.name,
-                namespace: view.namespace,
-                services: view.runtime_names,
-                authored: None,
-            })
-        }
-        _ => scope(root)?,
-    };
+    refuse_scope(root)?;
     let args = parse_service_args(&named)?;
-    // Only Cloud keeps a removed Service's lines, and a stream of them would never end.
-    let removed = namespace.as_ref().map_or_else(Vec::new, |scoped| {
-        args.iter()
-            .filter_map(|arg| scoped.unknown(&arg.service))
-            .collect::<Vec<_>>()
-    });
-    if let (Some(scoped), Some(name)) = (&namespace, removed.first())
-        && options.follow
-    {
-        return Err(scoped.no_service(name));
-    }
-    let args = args
-        .into_iter()
-        .filter(|arg| {
-            namespace
-                .as_ref()
-                .is_none_or(|scoped| scoped.unknown(&arg.service).is_none())
-        })
-        .map(|arg| {
-            Ok(ServiceArg {
-                service: in_scope(arg.service, namespace.as_ref())?,
-                ..arg
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
     let machines = parse_fanout_selectors(string_values(leaf, "machine"))?;
     let utc = leaf.get_flag("utc");
     let read = LogsOptions {
         tail: docker_tail(leaf, &options),
         ..options
     };
-    let fallback = super::cloud_read::LogsAsked {
-        scoped: namespace.clone(),
-        named: &named,
-        deployment: deployment.clone(),
-        tail: options.tail,
-        since_nanos: options.since_nanos,
-        levels: levels(leaf),
-        unservable: options.follow
-            || options.until_unix_seconds.is_some()
-            || !machines.is_empty()
-            || args.iter().any(|arg| !arg.containers.is_empty()),
-    };
-    if args.is_empty() && !removed.is_empty() {
-        return removed_logs(
-            root,
-            namespace.as_ref(),
-            &removed,
-            &read,
-            &machines,
-            utc,
-            out,
-        )
-        .map(|()| out.end());
-    }
-    let (reading_read, reading_machines) = (read.clone(), machines.clone());
     let reading_levels = levels(leaf);
-    let asked_services = args
-        .iter()
-        .filter_map(|arg| ployz_core::QualifiedService::parse(arg.service.as_str()).ok())
-        .collect::<Vec<_>>();
-    let nothing_running = std::rc::Rc::new(std::cell::Cell::new(false));
-    let reading_nothing = nothing_running.clone();
     let credential = with_reader(root, |client| {
         Box::pin(async move {
             let cancellation = cancellation_on_ctrl_c();
             let _parent = cancellation.clone().drop_guard();
-            let deployment = deployment.as_ref().map(DeploymentId::as_str);
-            let namespace = namespace.as_ref().map(|scoped| &scoped.namespace);
             let reading = Reading {
-                machines: &reading_machines,
+                machines: &machines,
                 args: &args,
-                namespace,
-                deployment,
                 utc,
                 levels: &reading_levels,
-                nothing_running: &reading_nothing,
                 out,
             };
-            reading.run(client, reading_read, cancellation).await
+            reading.run(client, read, cancellation).await
         })
-    });
-    let credential = match credential {
-        Err(error)
-            if nothing_running.get() && !fallback.unservable && !asked_services.is_empty() =>
-        {
-            // A Service the Environment has whose containers are gone, as a failed deploy
-            // leaves it: Cloud may still hold what it printed. Cloud reads one Environment,
-            // so a name in another Namespace keeps the error.
-            return match fallback.scoped.as_ref().and_then(|scoped| {
-                let names = asked_services
-                    .iter()
-                    .map(|asked| (asked.namespace == scoped.namespace).then(|| asked.name.clone()))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(kept_in_cloud(root, scoped, &names, &read, utc, out))
-            }) {
-                Some(Ok(Some(outcome))) => outcome.map(|()| out.end()),
-                Some(Ok(None) | Err(_)) | None => Err(error),
-            };
-        }
-        credential => credential?,
-    };
-    if let Some(credential) = credential {
-        return super::cloud_read::logs(&credential, fallback, out.one_object());
+    })?;
+    match credential {
+        Some(_) => Err(super::unavailable::feature(
+            "Reading logs through Ployz Cloud",
+        )),
+        None => Ok(out.end()),
     }
-    if removed.is_empty() {
-        return Ok(out.end());
-    }
-    removed_logs(
-        root,
-        fallback.scoped.as_ref(),
-        &removed,
-        &read,
-        &machines,
-        utc,
-        out,
-    )
-    .map(|()| out.end())
-}
-
-/// `--history`: what Ployz Cloud stored of the Environment's logs, searched with `--grep`,
-/// without asking a Server.
-fn history_logs(
-    root: &ArgMatches,
-    named: &[String],
-    options: &LogsOptions,
-    out: crate::ui::Lines,
-) -> Result<(), Error> {
-    let leaf = leaf_matches(root);
-    let runtime = super::runtime()?;
-    let Some(credential) = super::route::signed_in(&runtime, leaf)? else {
-        return Err(Error::usage(
-            "--history reads the logs Ployz Cloud stored; sign in with ployz login",
-        ));
-    };
-    let scoped = scope(root)?
-        .ok_or_else(|| Error::usage("Name the Environment with --project and --env"))?;
-    let services = named
-        .iter()
-        .map(|named| {
-            if named.contains(':') {
-                return Err(Error::usage(
-                    "Ployz Cloud stores logs by Service, not by container; drop the container",
-                ));
-            }
-            let name = ployz_core::ServiceName::parse(named.as_str())
-                .map_err(|refused| Error::usage(refused.to_string()))?;
-            Ok(scoped.services.get(&name).cloned().unwrap_or(name))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let wanted = string_values(leaf, "machine");
-    // A Server's ID needs no lookup, so it still reads while every Server is down.
-    let servers = if wanted
-        .iter()
-        .any(|wanted| ployz_core::MachineId::parse(wanted.as_str()).is_err())
-    {
-        super::cloud_read::servers(&credential)?.servers
-    } else {
-        Vec::new()
-    };
-    let machines = wanted
-        .iter()
-        .map(|wanted| {
-            if let Ok(id) = ployz_core::MachineId::parse(wanted.as_str()) {
-                return Ok(id);
-            }
-            let named = servers
-                .iter()
-                .filter(|server| server.name.as_str() == wanted.as_str())
-                .collect();
-            match ployz_core::NameMatches::from_matches(named) {
-                ployz_core::NameMatches::One(server) => Ok(server.machine),
-                ployz_core::NameMatches::None => {
-                    let known = servers
-                        .iter()
-                        .map(|server| server.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    Err(Error::usage(format!(
-                        "No Server named {wanted}; valid: {known}"
-                    )))
-                }
-                several @ ployz_core::NameMatches::Ambiguous { .. } => {
-                    Err(crate::volume::mirror::ambiguous(
-                        wanted,
-                        several.iter().map(|server| server.machine),
-                    ))
-                }
-            }
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let stored = super::cloud_read::stored_logs(
-        &credential,
-        &scoped,
-        &super::cloud_read::StoredAsked {
-            services: &services,
-            machines: &machines,
-            search: leaf.get_one::<String>("grep").map(String::as_str),
-            want: usize::try_from(docker_tail(leaf, options)).unwrap_or(history::READ_ALL),
-            since: options.since_nanos,
-            until: options
-                .until_unix_seconds
-                .map(|until| until.saturating_mul(NANOS)),
-            levels: &levels(leaf),
-        },
-    )?;
-    if stored.lines.is_empty() {
-        crate::ui::note("Ployz Cloud stored no line that matches");
-    }
-    let utc = leaf.get_flag("utc");
-    for line in &stored.lines {
-        out.put(&Stored { line, utc })?;
-    }
-    Ok(())
-}
-
-fn removed_logs(
-    root: &ArgMatches,
-    scoped: Option<&Scoped>,
-    removed: &[ployz_core::ServiceName],
-    options: &LogsOptions,
-    machines: &[FanoutSelector],
-    utc: bool,
-    out: crate::ui::Lines,
-) -> Result<(), Error> {
-    let scoped =
-        scoped.ok_or_else(|| Error::usage("Name the Environment with --project and --env"))?;
-    let runtime = super::runtime()?;
-    let Some(credential) = super::route::cloud_runs(&runtime, leaf_matches(root))? else {
-        return Err(removed.first().map_or_else(
-            || Error::usage("Name a Service"),
-            |name| scoped.not_kept(name),
-        ));
-    };
-    if !machines.is_empty() {
-        return Err(Error::usage(
-            "Ployz Cloud keeps the logs of a removed Service for the whole Environment; drop --machine",
-        ));
-    }
-    let want = usize::try_from(options.tail).map_or(history::READ_ALL, |lines| lines);
-    let until = options
-        .until_unix_seconds
-        .map(|until| until.saturating_mul(NANOS));
-    let stored = super::cloud_read::stored_logs(
-        &credential,
-        scoped,
-        &super::cloud_read::StoredAsked {
-            services: removed,
-            machines: &[],
-            search: None,
-            want,
-            since: options.since_nanos,
-            until,
-            levels: &levels(leaf_matches(root)),
-        },
-    )?;
-    let Some(first) = stored.missing.first() else {
-        for line in &stored.lines {
-            out.put(&Stored { line, utc })?;
-        }
-        return Ok(());
-    };
-    if stored.lines.is_empty() {
-        return Err(scoped.no_service(first));
-    }
-    for line in &stored.lines {
-        out.put(&Stored { line, utc })?;
-    }
-    for name in &stored.missing {
-        crate::ui::warn(format!(
-            "No Service named {name} in Environment {}",
-            scoped.environment
-        ));
-    }
-    Err(crate::failure::Failure::partial())
-}
-
-/// Print what Ployz Cloud kept of `names`, when it holds a line. `None` when this CLI has no
-/// Cloud or Cloud holds nothing, so the caller's own error stands.
-fn kept_in_cloud(
-    root: &ArgMatches,
-    scoped: &Scoped,
-    names: &[ployz_core::ServiceName],
-    options: &LogsOptions,
-    utc: bool,
-    out: crate::ui::Lines,
-) -> Result<Option<Result<(), Error>>, Error> {
-    let runtime = super::runtime()?;
-    let Some(credential) = super::route::cloud_runs(&runtime, leaf_matches(root))? else {
-        return Ok(None);
-    };
-    let want = usize::try_from(options.tail).map_or(history::READ_ALL, |lines| lines);
-    let stored = super::cloud_read::stored_logs(
-        &credential,
-        scoped,
-        &super::cloud_read::StoredAsked {
-            services: names,
-            machines: &[],
-            search: None,
-            want,
-            since: options.since_nanos,
-            until: None,
-            levels: &levels(leaf_matches(root)),
-        },
-    )?;
-    if stored.lines.is_empty() {
-        return Ok(None);
-    }
-    for line in &stored.lines {
-        out.put(&Stored { line, utc })?;
-    }
-    Ok(Some(if stored.missing.is_empty() {
-        Ok(())
-    } else {
-        Err(crate::failure::Failure::partial())
-    }))
 }
 
 /// What one `ployz logs` reads from Docker, across the Servers it asks.
 struct Reading<'a> {
     machines: &'a [FanoutSelector],
     args: &'a [ServiceArg],
-    namespace: Option<&'a Namespace>,
-    deployment: Option<&'a str>,
     utc: bool,
     levels: &'a [LogLevel],
-    /// Set when the first look found no container to read, so the caller may ask Cloud.
-    nothing_running: &'a std::cell::Cell<bool>,
     out: crate::ui::Lines,
 }
 
@@ -961,10 +506,10 @@ impl Reading<'_> {
                 client,
                 &scope,
                 self.args,
-                self.namespace,
+                None,
                 options.clone(),
                 round.clone(),
-                self.deployment,
+                None,
             )
             .await;
             let inputs = match opened {
@@ -981,19 +526,7 @@ impl Reading<'_> {
                     }
                     Vec::new()
                 }
-                Err(error) => {
-                    self.nothing_running.set(
-                        first
-                            && matches!(
-                                error,
-                                OperatorError::NotRunning { .. }
-                                    | OperatorError::Selector(_)
-                                    | OperatorError::NoServices
-                                    | OperatorError::NoContainersOnMachines { .. }
-                            ),
-                    );
-                    return Err(error.into());
-                }
+                Err(error) => return Err(error.into()),
             };
             let deployments = scope.deployments();
             printed.borrow_mut().begin_round();
@@ -1122,58 +655,6 @@ impl Reading<'_> {
     }
 }
 
-/// Print Deployment `id`'s build logs: each Service in `named`, or every build.
-fn build_logs(
-    root: &ArgMatches,
-    id: &DeploymentId,
-    named: &[String],
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    let store = super::store::store(root)?;
-    let services = if named.is_empty() {
-        store
-            .read(&ployz_store::DeploymentQuery { id: id.clone() })?
-            .builds
-            .into_iter()
-            .map(|build| build.service)
-            .collect()
-    } else {
-        super::store::service_names(leaf_matches(root), "service-or-container")?
-    };
-    let builds = services
-        .into_iter()
-        .map(|service| {
-            store.read(&ployz_store::BuildLogQuery {
-                deployment: id.clone(),
-                service,
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    out.reply(&serde_json::json!({ "builds": builds }), || {
-        if builds.is_empty() {
-            crate::ui::note("That Deployment built nothing.");
-        }
-        for build in &builds {
-            crate::ui::stream(format_args!(
-                "== {} from {}: {}",
-                build.build.service,
-                build
-                    .build
-                    .commit
-                    .as_ref()
-                    .map_or("the upload", ployz_store::CommitSha::as_str),
-                if build.build.is_interrupted() {
-                    "interrupted".to_owned()
-                } else {
-                    super::store::word(&build.build.status)
-                }
-            ));
-            crate::ui::stream(format_args!("{}", build.log));
-        }
-    })
-    .map_err(Into::into)
-}
-
 pub fn machine_logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let services = leaf
@@ -1224,7 +705,7 @@ pub fn port_forward(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::u
             .cloned()
             .ok_or_else(|| Error::usage("Service selector is required"))?,
     )?;
-    let service = current(service, scope(root)?.as_ref())?;
+    refuse_scope(root)?;
     let ports = parse_proxy_ports(
         leaf.get_one::<String>("port")
             .ok_or_else(|| Error::usage("port is required"))?,
@@ -1387,63 +868,6 @@ fn docker_tail(matches: &ArgMatches, options: &LogsOptions) -> i32 {
         options.tail
     } else {
         -1
-    }
-}
-
-struct Stored<'a> {
-    line: &'a StoredLine,
-    utc: bool,
-}
-
-impl Stored<'_> {
-    fn stderr(&self) -> bool {
-        self.line.stream == StoredStream::Stderr
-    }
-
-    fn message(&self) -> &str {
-        let message = self.line.message.as_str();
-        message
-            .strip_suffix('\n')
-            .map_or(message, |text| text.strip_suffix('\r').unwrap_or(text))
-    }
-
-    fn with<R>(&self, read: impl FnOnce(&LogLine<'_>) -> R) -> R {
-        let container = self.line.container();
-        read(&LogLine {
-            time_ns: self.line.timestamp,
-            machine: self.line.machine_name.as_str(),
-            label: self.line.service.as_str(),
-            service: Some(self.line.service.as_str()),
-            container: container.as_ref(),
-            deployment: None,
-            hook: None,
-        })
-    }
-}
-
-impl crate::ui::Item for Stored<'_> {
-    fn value(&self) -> Option<serde_json::Value> {
-        let text = self.message();
-        Some(self.with(|view| {
-            view.json(serde_json::json!({
-                "stream": if self.stderr() { "stderr" } else { "stdout" },
-                "level": log_level(text.as_bytes()),
-                "line": text,
-                "message": format!("{text}\n"),
-            }))
-        }))
-    }
-
-    fn text(&self) -> Option<(Vec<u8>, crate::ui::Std)> {
-        let prefix = self.with(|view| view.prefix(self.utc));
-        Some((
-            format!("{prefix}{}\n", self.message()).into_bytes(),
-            if self.stderr() {
-                crate::ui::Std::Err
-            } else {
-                crate::ui::Std::Out
-            },
-        ))
     }
 }
 
@@ -2119,76 +1543,6 @@ mod scope_tests {
         assert!(!printed.skip(&line('c', 50)));
     }
 
-    /// The Namespace view a Store answers, as JSON, so an older Store's reply can
-    /// leave out `authored`.
-    fn scoped(authored: Option<&[&str]>) -> Scoped {
-        let mut view = serde_json::json!({
-            "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "project": "shop",
-                "name": "production",
-                "revision": 1,
-            },
-            "namespace": "shop-production",
-            "services": { "api2": "api" },
-        });
-        if let (Some(authored), Some(fields)) = (authored, view.as_object_mut()) {
-            fields.insert("authored".into(), serde_json::json!(authored));
-        }
-        serde_json::from_value::<ployz_store::NamespaceView>(view)
-            .unwrap()
-            .into()
-    }
-
-    fn resolve(scoped: &Scoped, selector: &str) -> Result<String, Error> {
-        current(ServiceSelector::parse(selector).unwrap(), Some(scoped))
-            .map(|selector| selector.to_string())
-    }
-
-    #[test]
-    fn a_service_is_found_by_its_runtime_name_and_a_typo_is_refused() {
-        let scoped = scoped(Some(&["api2", "worker"]));
-        assert_eq!(resolve(&scoped, "api2").unwrap(), "shop-production/api");
-        assert_eq!(
-            resolve(&scoped, "worker").unwrap(),
-            "shop-production/worker"
-        );
-        assert_eq!(resolve(&scoped, "other-ns/api2").unwrap(), "other-ns/api2");
-        // Qualified by this Environment's Namespace, a removed Service is as unknown as its bare name.
-        assert_eq!(
-            resolve(&scoped, "shop-production/web")
-                .unwrap_err()
-                .to_string(),
-            "No Service named web in Environment production"
-        );
-        assert_eq!(
-            resolve(&scoped, "shop-production/api").unwrap(),
-            "shop-production/api"
-        );
-        let id = "a".repeat(32);
-        assert_eq!(resolve(&scoped, &id).unwrap(), id);
-        let typo = resolve(&scoped, "web").unwrap_err();
-        assert_eq!(
-            typo.to_string(),
-            "No Service named web in Environment production"
-        );
-        assert_eq!(typo.hints(), [Hint::valid(["api2", "worker"])]);
-        // A removed Service's retained logs still read under its bare name.
-        assert_eq!(
-            in_scope(ServiceSelector::parse("web").unwrap(), Some(&scoped))
-                .unwrap()
-                .to_string(),
-            "shop-production/web"
-        );
-    }
-
-    #[test]
-    fn an_older_store_that_does_not_list_authored_services_refuses_no_name() {
-        let scoped = scoped(None);
-        assert_eq!(resolve(&scoped, "web").unwrap(), "shop-production/web");
-        assert_eq!(resolve(&scoped, "api2").unwrap(), "shop-production/api");
-    }
-
     fn live_of(hook: Option<&str>, body: LogBody) -> LogEntry {
         LogEntry {
             metadata: ployz_core::LogMetadata {
@@ -2204,33 +1558,6 @@ mod scope_tests {
             timestamp_unix_nanos: 1_700_000_000_123_456_789,
             body,
         }
-    }
-
-    const TIME: i64 = 1_700_000_000_123_456_789;
-
-    #[test]
-    fn a_stored_line_and_a_live_line_name_the_same_json_fields() {
-        let id = ContainerId::parse("c".repeat(64)).unwrap();
-        let stored = LogLine {
-            time_ns: TIME,
-            machine: "machine-1",
-            label: "web",
-            service: Some("web"),
-            container: Some(&id),
-            deployment: None,
-            hook: None,
-        }
-        .json(serde_json::Value::Null);
-        let live = log_line(
-            &live_of(None, LogBody::Stdout(b"hi\n".to_vec())),
-            &HashMap::new(),
-        )
-        .unwrap();
-        let shared = |line: &serde_json::Value| {
-            ["timestamp", "ts", "machine", "service", "container_id"]
-                .map(|field| line[field].clone())
-        };
-        assert_eq!(shared(&stored), shared(&live));
     }
 
     #[test]

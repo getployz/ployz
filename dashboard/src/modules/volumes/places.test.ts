@@ -1,7 +1,7 @@
-import type { VolumeListing } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { recoveryService } from "#/modules/volumes/places";
+import { type VolumeListing } from "#/modules/config-store/store-view-types";
 
 const volume = (fields: Partial<VolumeListing>) => asTestDouble<VolumeListing>()({ mounts: [], deployed: true, change: null, ...fields });
 

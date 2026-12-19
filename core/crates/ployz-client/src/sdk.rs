@@ -29,48 +29,27 @@ use ployz_core::{
     RuntimeChangesRequest, VolumeRemoval, op,
 };
 
-pub use payloads::{generated_files, template_spec_declarations};
+pub use payloads::generated_files;
 
 pub mod agent;
 mod build;
 mod deploy;
-mod github_build;
 mod keys;
 mod logs;
 mod metrics;
-mod observe;
 mod payloads;
 pub mod preparation;
 pub mod preparation_failure;
 pub mod prepare;
-mod preview;
-mod run_support;
 mod running;
 mod sealed;
 pub mod stderr_log;
-mod store_call;
-mod store_runner;
 mod trash;
-mod volume_start;
 pub use build::{BuildOutcome, OutsideBuild};
 pub use deploy::ImageCleanup;
-pub use github_build::{
-    GithubCheckIn, GithubFinish, GithubKey, GithubLook, GithubReported, GithubStart, RuleAsk,
-    RuleCheckIn, RuleGranted, github_check_in, github_finish, github_report, github_rule_check_ins,
-    github_rule_grant, github_start,
-};
 pub use keys::KeyTrustAnswer;
-pub use observe::{observe_copies, observe_running, observe_volumes};
-pub use preview::{
-    PreviewFailed, PreviewHomes, PreviewOn, PreviewsSwept, close_unheld_previews,
-    observe_preview_homes, observe_signers,
-};
 pub use running::Running;
-pub use store_call::store_call;
-pub use store_runner::RunLease;
-pub use store_runner::{Sources, run_deployment, run_deployment_expecting};
 pub use trash::{RestoreFailure, TrashRestores};
-pub use volume_start::{VolumeStartFields, VolumeStartProof, VolumeStartQuery, volume_start_proof};
 
 /// Cancellable preparation whose progress is retained until read, within a byte budget.
 pub type RunningPreparation = Running<PreparedDeploy>;
@@ -156,11 +135,11 @@ impl<T> Dialed<T> {
 
 pub use crate::volume::mirror::{HandedTo, Kept, Placed, Places};
 
-/// A Volume as `volume_places` and the Mirror calls take it: the name the Config Store
-/// gives it and its Docker Volume.
+/// A Volume as `volume_places` and the Mirror calls take it: its name and its Docker
+/// Volume.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, Serialize, TS)]
 pub struct PlacesQuery {
-    pub name: ployz_store::VolumeName,
+    pub name: ployz_core::VolumeName,
     pub docker_volume: ployz_core::DockerVolumeName,
     /// For a moved Volume, the Docker Volume of the one it moved from, whose Server's
     /// Baton record names where it was handed.
@@ -363,77 +342,6 @@ pub async fn connect_expecting(
         return Err(RpcError::invalid_argument("connections must not be empty").into());
     }
     Ok(dial(connections, connector, expect).await?)
-}
-
-/// Drain `machine` within `scope` on one of `connections`, as
-/// [`Session::drain_machine`], handing each Server, with each copy it moves there, the
-/// signed versions `store` keeps in `organization` for that copy's own spec. With
-/// `expect`, only a Server whose Cluster holds that Sealing public key answers.
-///
-/// # Errors
-/// Returns `invalid_argument` for no `connections`, the connection's error when no
-/// Server can be reached, or what [`Session::drain_machine`] returns.
-pub async fn drain_machine_kept(
-    connections: Vec<Connection>,
-    expect: Option<crate::connect::ClusterExpectation>,
-    (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
-    (machine, scope): (&str, &crate::drain::DrainScope),
-) -> Result<crate::drain::DrainReport, RpcError> {
-    let session = connect_expecting(
-        connections,
-        Arc::new(crate::connect::SystemConnector::default()),
-        expect,
-    )
-    .await?;
-    let approvals =
-        crate::deploy::Approvals::kept(crate::deploy::KeptVersions::new(store, organization));
-    let report = match session.client() {
-        Ok(client) => session.drain_with(machine, scope, client, approvals).await,
-        Err(error) => Err(error),
-    };
-    session.close().await;
-    report
-}
-
-/// Move the copy of `service` (`namespace/name`) on `from` to `to` over `connections`,
-/// start-first, with the signed versions `store` keeps for `organization`, so the
-/// destination admits the copy's spec even when it never ran it. Past `deadline` the move
-/// is cancelled: it ends at its next safe point and still answers.
-///
-/// # Errors
-/// Returns `invalid_argument` for no `connections` or a malformed `service`, `to` or
-/// `from`, the connection's error when no Server can be reached, or the move's refusal.
-pub async fn move_copy_kept(
-    connections: Vec<Connection>,
-    expect: Option<crate::connect::ClusterExpectation>,
-    (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
-    (service, to, from): (&str, &str, &str),
-    deadline: std::time::Duration,
-) -> Result<crate::service_move::ServiceMoveReport, RpcError> {
-    let session = connect_expecting(
-        connections,
-        Arc::new(crate::connect::SystemConnector::default()),
-        expect,
-    )
-    .await?;
-    let approvals =
-        crate::deploy::Approvals::kept(crate::deploy::KeptVersions::new(store, organization));
-    let cancel = session.inner.cancel.clone();
-    let timer = tokio::spawn(async move {
-        tokio::time::sleep(deadline).await;
-        cancel.cancel();
-    });
-    let report = match session.client() {
-        Ok(client) => {
-            session
-                .move_with((service, to, from), client, approvals)
-                .await
-        }
-        Err(error) => Err(error),
-    };
-    timer.abort();
-    session.close().await;
-    report
 }
 
 /// Every Server holding a copy of `service` (`namespace/name`) the Engine would move, and
@@ -1163,33 +1071,6 @@ impl Session {
         self.until_closed(client.remove_volumes(request)).await
     }
 
-    /// Which Machines hold each of the Docker Volumes `sought`, naming every Machine
-    /// that did not answer.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed or listing
-    /// Machines fails.
-    pub async fn observe_volumes(
-        &self,
-        sought: Vec<ployz_core::DockerVolumeName>,
-    ) -> Result<ployz_store::VolumeObservation, RpcError> {
-        let mut client = self.client()?;
-        self.until_closed(client.observe_volumes(sought)).await
-    }
-
-    /// Every Service running on a Machine that answered, by Namespace, naming every
-    /// Machine that did not answer.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed or listing
-    /// Machines fails.
-    pub async fn observe_running(&self) -> Result<ployz_store::RunningObservation, RpcError> {
-        let mut client = self.client()?;
-        self.until_closed(client.observe_running()).await
-    }
-
     /// Every copy of every Volume on every Machine, by role, naming every Machine that
     /// did not answer.
     ///
@@ -1493,47 +1374,16 @@ impl Session {
         machine: &str,
         scope: &crate::drain::DrainScope,
     ) -> Result<crate::drain::DrainReport, RpcError> {
-        self.drain_with(
-            machine,
-            scope,
-            self.client()?,
-            crate::deploy::Approvals::default(),
-        )
-        .await
-    }
-
-    async fn move_with(
-        &self,
-        (service, to, from): (&str, &str, &str),
-        mut client: Client,
-        approvals: crate::deploy::Approvals,
-    ) -> Result<crate::service_move::ServiceMoveReport, RpcError> {
-        let service = ployz_core::QualifiedService::parse(service)
-            .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
-        let to = resolve_target(to)?;
-        let from = resolve_target(from)?;
-        client
-            .move_copy(
-                &(&service).into(),
-                &to,
-                Some(&from),
-                approvals,
-                &self.inner.cancel,
-            )
-            .await
-            .map_err(RpcError::from)
-    }
-
-    async fn drain_with(
-        &self,
-        machine: &str,
-        scope: &crate::drain::DrainScope,
-        mut client: Client,
-        approvals: crate::deploy::Approvals,
-    ) -> Result<crate::drain::DrainReport, RpcError> {
+        let mut client = self.client()?;
         let target = resolve_target(machine)?;
         client
-            .drain(&target, scope, approvals, &self.inner.cancel, &mut |_| {})
+            .drain(
+                &target,
+                scope,
+                crate::deploy::Approvals::default(),
+                &self.inner.cancel,
+                &mut |_| {},
+            )
             .await
             .map_err(RpcError::from)
     }

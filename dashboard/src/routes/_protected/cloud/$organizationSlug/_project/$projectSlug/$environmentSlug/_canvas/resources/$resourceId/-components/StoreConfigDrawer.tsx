@@ -3,7 +3,6 @@ import { useRef, useState } from "react";
 import { Schema } from "effect";
 import { useBlocker, useLoaderData, useNavigate } from "@tanstack/react-router";
 import { AlertTriangleIcon, EllipsisIcon, LockIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import type { ConfigItemView, ConfigListing, DiffView, EnvironmentRef, ServiceListing } from "@ployz/sdk";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
   AlertDialogTitle,
@@ -44,6 +43,7 @@ import { ConfigFilePermissionsDialog } from "./ConfigFilePermissionsDialog";
 import { useConfigFileEditor } from "./config-file-editor-loader";
 import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { configNodePath } from "#/modules/config-store/setting-paths";
+import { type ConfigItemView, type ConfigListing, type DiffView, type EnvironmentRef, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 
 const SHOWN_REFUSALS = ["invalid", "conflict"] as const;

@@ -1,9 +1,10 @@
 import { Schema } from "effect";
-import type { BatchCommand, Change, ConfigCommand, JsonValue } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import type { JsonObject } from "#/db/tables";
 import { asRecord } from "#/lib/json";
 import type { StoreRefusal } from "#/lib/refusal";
 import { envPath } from "#/modules/config-store/setting-paths";
+import { type BatchCommand, type Change, type ConfigCommand } from "#/modules/config-store/store-view-types";
 
 const holdsText = Schema.is(Schema.Struct({ secret: Schema.String }));
 const holdsCredential = Schema.is(Schema.Struct({ value: Schema.Struct({ secret: Schema.String }) }));

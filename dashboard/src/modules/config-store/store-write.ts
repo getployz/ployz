@@ -1,6 +1,6 @@
-import type { Change, ConfigCommand, ConfigWritten, EnvironmentRef } from "@ployz/sdk";
 import { toast } from "sonner";
 import { StoreRefused } from "#/lib/refusal";
+import { type Change, type ConfigCommand, type ConfigWritten, type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 /** Edits to one Environment's Settings, applied at once and saved in the background. */
 export type StoreEdit = {

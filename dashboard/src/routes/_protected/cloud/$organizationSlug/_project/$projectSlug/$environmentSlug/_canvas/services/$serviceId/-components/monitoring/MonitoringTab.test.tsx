@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
   createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider,
 } from "@tanstack/react-router";
-import type { JsonValue, MachineId, ServiceListing, ServiceSettingChange } from "@ployz/sdk";
+import type { JsonValue, MachineId, ServiceSettingChange } from "@ployz/sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import { needsProduction, type NeedsProduction } from "#/modules/billing/billing";
@@ -13,6 +13,7 @@ import type { Gap, MetricRead, ServiceHistory, ServiceOnServer, ServicePoint } f
 import { rangeLabel } from "#/lib/time-range";
 import type { IncidentObservation, ServiceUptime } from "#/modules/uptime/uptime-status";
 import { MonitoringTab } from "./MonitoringTab";
+import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

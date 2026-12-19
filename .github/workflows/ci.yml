@@ -54,7 +54,6 @@ jobs:
       actions: write
     outputs:
       jobs: ${{ steps.select.outputs.jobs }}
-      postgres: ${{ steps.select.outputs.postgres }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -173,44 +172,6 @@ jobs:
             exit 1
           fi
 
-  template-catalog:
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions: {}
-    env:
-      KACHE_S3_ACCESS_KEY_ID: ''
-      KACHE_S3_SECRET_ACCESS_KEY: ''
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: templates/template-spec.d.ts
-          sparse-checkout-cone-mode: false
-      - uses: actions/checkout@v4
-        with:
-          repository: getployz/templates
-          ref: main
-          path: templates-catalog
-          persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-        with:
-          package_json_file: templates-catalog/package.json
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24
-      - name: Build the catalog against this commit's template types
-        working-directory: templates-catalog
-        env:
-          PLOYZ_CHECKOUT: ${{ github.workspace }}
-        run: pnpm install --frozen-lockfile && pnpm typecheck && pnpm build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: template-catalog
-          path: templates-catalog/dist
-          retention-days: 7
-
   # Each shard builds one group of crates on its own runner and runs half of their tests:
   # the job is bound by the runner's 4 cores. Groups build without workspace-wide feature
   # unification, so a group sees only the features its own crates turn on.
@@ -219,7 +180,7 @@ jobs:
     defaults:
       run:
         working-directory: core
-    needs: [changes, template-catalog]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -229,28 +190,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [cli, daemon, store]
+        group: [cli, daemon]
         half: [1, 2]
         include:
           # Every crate the other groups leave out, so a new crate's tests run here.
           - group: cli
-            packages: --workspace --exclude ployzd --exclude ployzd-api --exclude ployzd-core --exclude ployzd-volplugin --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
+            packages: --workspace --exclude ployzd --exclude ployzd-api --exclude ployzd-core --exclude ployzd-volplugin --exclude ployz-verify
             node: true
           - group: daemon
             packages: -p ployzd -p ployzd-api -p ployzd-core -p ployzd-volplugin
-          # The Store suites, and the agent tools' that drive a Store, on SQLite, then on Postgres.
-          - group: store
-            packages: -p ployz-store -p ployz-agent-tools
-            postgres: true
-    services:
-      postgres:
-        # An empty image starts no service.
-        image: ${{ matrix.postgres && needs.changes.outputs.postgres == 'true' && 'postgres:16-alpine' || '' }}
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        # Docker's 64 MB /dev/shm can run out over the suite's thousand databases.
-        options: --health-cmd pg_isready --health-interval 2s --health-retries 15 --shm-size=256m
     steps:
       - uses: actions/checkout@v4
       # Some hosted runners have started with too little free disk for the build, kache and the Postgres suites
@@ -296,30 +244,6 @@ jobs:
         env:
           PLOYZ_CONFIG: ${{ runner.temp }}/hostile-ployz-config.yaml
         run: cargo test --doc ${{ matrix.packages }} --all-features --locked
-      - uses: actions/download-artifact@v4
-        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
-        with:
-          name: template-catalog
-          path: ${{ runner.temp }}/template-catalog
-      - name: Plan every template in the catalog built against this commit
-        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
-        env:
-          PLOYZ_BUILT_CATALOG: ${{ runner.temp }}/template-catalog
-        run: cargo run --locked -p ployz-store --example check_template_catalog -- "$PLOYZ_BUILT_CATALOG"
-      # A throwaway server: durability only slows each test's new database.
-      - name: Stop the test Postgres syncing to disk
-        if: matrix.postgres && needs.changes.outputs.postgres == 'true'
-        run: >-
-          docker exec ${{ job.services.postgres.id }} psql -U postgres -q
-          -c 'ALTER SYSTEM SET fsync = off'
-          -c 'ALTER SYSTEM SET synchronous_commit = off'
-          -c 'ALTER SYSTEM SET full_page_writes = off'
-          -c 'SELECT pg_reload_conf()'
-      - name: Store tests on Postgres
-        if: matrix.postgres && needs.changes.outputs.postgres == 'true'
-        env:
-          PLOYZ_STORE_TEST_POSTGRES: postgres://postgres:postgres@127.0.0.1:5432
-        run: cargo nextest run ${{ matrix.packages }} --partition hash:${{ matrix.half }}/2 --all-features --locked
       - name: Check the missing SSH prerequisite
         if: matrix.group == 'cli' && matrix.half == 1 && !cancelled()
         env:

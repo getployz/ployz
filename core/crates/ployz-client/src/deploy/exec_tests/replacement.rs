@@ -1702,7 +1702,7 @@ async fn a_replacement_copy_found_unhealthy_while_its_server_left_is_removed() {
         "{error:?}"
     );
     assert_eq!(
-        ployz_store::Failure::of(&error, &[]).reason,
+        ployz_core::deploy_progress::Failure::of(&error, &[]).reason,
         "Server lc-3 was removed while the deploy ran"
     );
     assert!(client.brought_in().is_empty());

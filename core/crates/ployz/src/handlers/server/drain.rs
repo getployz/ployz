@@ -1,31 +1,20 @@
-//! `ployz server drain`: the CLI's face on [`crate::drain`]. It reads the owned Namespaces
-//! from its Config Store, streams a line per step, and prints the report as `--json`.
+//! `ployz server drain`: the CLI's face on [`crate::drain`]. It streams a line per step
+//! and prints the report as `--json`.
 
 use crate::drain::DrainClientExt as _;
 use std::collections::BTreeMap;
 
 use clap::ArgMatches;
-use ployz_core::{
-    Hint, Machine, MachineName, MachineTarget, QualifiedService, RpcError, RpcErrorCode,
-};
-use ployz_store::NamespacesQuery;
-use reqwest::Method;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use ployz_core::{Hint, MachineName, MachineTarget, QualifiedService, RpcError};
+use serde_json::Value;
 
 use super::target;
-use crate::cloud;
-use crate::cloud::account::Credential;
 use crate::deploy::Approvals;
 use crate::drain::{
     DrainError, DrainOutcome, DrainReport, DrainScope, DrainStep, Move, MoveFailure, OldCopyEnd,
     Remaining, ServiceDrain, ServicesRole, StayReason, Stop, Unconfirmed,
 };
-use crate::handlers::{Error, leaf_matches, route, runtime, store};
-
-/// How long `server drain` follows its drain: Cloud lets one run for a day after it
-/// starts, moving Volumes all that time, and one may wait its turn first.
-pub(super) const DRAIN_FOLLOW: std::time::Duration = std::time::Duration::from_secs(25 * 60 * 60);
+use crate::handlers::{Error, leaf_matches, route};
 
 const NOTHING_MOVES_BACK: &str = "Turning the services role back on does not move anything back.";
 
@@ -36,43 +25,22 @@ pub(in crate::handlers) fn drain(
     let matches = leaf_matches(root);
     let selector = target(matches, "server")?;
     let target = MachineTarget::parse(selector)?;
-    let runtime = runtime()?;
-    if let Some(credential) = super::super::route::cloud_runs(&runtime, matches)? {
-        let machine = super::cloud_machine(&runtime, matches, selector)?;
-        let report = through_cloud(&runtime, &credential, &machine)?;
-        let server = &report.server;
-        show(DrainStep::ServicesOff {
-            server,
-            role: report.services_role,
-        });
-        for service in &report.services {
-            show(DrainStep::Service { server, service });
-        }
-        return render(&report, out);
-    }
-    drop(runtime);
-    // Store reads block on their own runtime, so they run before the Cluster's.
-    let store = store::reachable(root)?;
-    let scope = scope(matches, store.as_ref())?;
-    // The Config Store keeps what each Device signed: Cloud's when signed in, else this
-    // CLI's own. Each Server a copy moves to checks those versions, as a Cloud drain hands
-    // them on.
-    let kept = store.map(|store| store.into_backend().kept_versions());
+    let scope = DrainScope::EveryNamespace;
     let context = matches.get_one::<String>("context").map(String::as_str);
+    let device = super::holds_device_key(matches)?;
     crate::handlers::runtime()?.block_on(async {
-        let mut client = route::connect(matches, context).await?;
-        let approvals = match kept {
-            Some(kept) => Approvals::kept(kept),
-            None => {
-                let unsigned = crate::drain::needing_versions(&mut client, &target, &scope)
-                    .await
-                    .map_err(|error| refusal(matches, error))?;
-                if !unsigned.is_empty() {
-                    return Err(unsigned_moves(matches, selector, &unsigned));
-                }
-                Approvals::default()
+        let mut client = route::connect_full(matches, context).await?;
+        if !signs_moves(&client, device) {
+            let unsigned = crate::drain::needing_versions(&mut client, &target, &scope)
+                .await
+                .map_err(|error| refusal(matches, error))?;
+            if !unsigned.is_empty() {
+                return Err(unsigned_moves(selector, &unsigned));
             }
-        };
+        }
+        // As the SDK's drain does: each Server takes a moved copy as this Device's, so
+        // the drain carries no signed versions.
+        let approvals = Approvals::default();
         let cancellation = crate::cancellation::on_ctrl_c();
         let report = client
             .drain(&target, &scope, approvals, &cancellation, &mut show)
@@ -80,32 +48,6 @@ pub(in crate::handlers) fn drain(
             .map_err(|error| refusal(matches, error))?;
         render(&report, out)
     })
-}
-
-fn through_cloud(
-    runtime: &tokio::runtime::Runtime,
-    credential: &Credential,
-    machine: &Machine,
-) -> Result<DrainReport, Error> {
-    let key = uuid::Uuid::new_v4().to_string();
-    let id = runtime.block_on(cloud::account::start_run(
-        credential,
-        Method::POST,
-        &format!("servers/{}/drain", machine.id),
-        &json!({ "server_name": machine.name }),
-        cloud::http::Carried::key(&key),
-    ))?;
-    #[derive(Deserialize)]
-    struct Finished {
-        report: DrainReport,
-    }
-    let settled = runtime.block_on(cloud::account::follow_operation_for::<Finished>(
-        credential,
-        &format!("server-drains/{id}"),
-        &format!("Draining Server {}", machine.name),
-        DRAIN_FOLLOW,
-    ))?;
-    Ok(settled.finished()?.report)
 }
 
 fn show(step: DrainStep<'_>) {
@@ -186,41 +128,28 @@ fn incomplete(report: &DrainReport) -> Error {
     Error::partial()
 }
 
-/// Namespaces some Project owns, when a Config Store is reachable. Standalone Clusters
-/// have none, so every user Namespace counts there.
-fn scope(matches: &ArgMatches, store: Option<&store::Store<'_>>) -> Result<DrainScope, Error> {
-    let Some(store) = store else {
-        return Ok(DrainScope::EveryNamespace);
-    };
-    // A Cloud Store owns the signed-in Organization's Namespaces; another Cluster
-    // reached through --context or --connect is not that Organization's.
-    if matches!(store.backend(), store::Backend::Cloud(..)) && route::names_cluster(matches) {
-        return Ok(DrainScope::EveryNamespace);
+/// Whether this caller can sign the copies a drain moves. Only a Device signs a user
+/// Service's new copy, so a Management connection dialled as this CLI's Device can, as the
+/// SDK's drain does. SSH and the local socket create only system Services, and any other
+/// Management connection, a CI, agent or Cloud-minted key's, is an Operator. Plain TCP
+/// says nothing about its caller, so its Server decides.
+fn signs_moves(client: &crate::connect::Client, device: bool) -> bool {
+    use crate::context::Transport;
+    match client.connection().transport() {
+        Transport::Management(_) => device,
+        Transport::Tcp(_) => true,
+        Transport::Ssh { .. } | Transport::Unix(_) => false,
     }
-    Ok(DrainScope::Owned {
-        namespaces: store
-            .read(&NamespacesQuery {})?
-            .namespaces
-            .into_iter()
-            .map(|owned| owned.namespace)
-            .collect(),
-    })
 }
 
-/// The refusal for a drain with no Config Store to read signed versions from, before it
-/// turns anything off: each of `services` would move to a Server that may refuse it unsigned.
-fn unsigned_moves(matches: &ArgMatches, server: &str, services: &[QualifiedService]) -> Error {
+/// The refusal, before anything is turned off, for a drain whose `services` would move to
+/// a Server that refuses them unsigned, from a caller that can't sign them.
+fn unsigned_moves(server: &str, services: &[QualifiedService]) -> Error {
     let named: Vec<String> = services.iter().map(ToString::to_string).collect();
-    Error::detailed(
-        RpcErrorCode::Unauthenticated,
-        format!(
-            "Nothing drained from {server}: a signed-out ployz can't read the signatures {} \
-             may need on another server.",
-            named.join(", "),
-        ),
-        json!({ "server": server, "services": named }),
-    )
-    .hint(Hint::Next(crate::cli::rerun(matches, &["login"])))
+    crate::handlers::unavailable::feature(&format!(
+        "Moving {} off {server} other than as an approved Device",
+        named.join(", ")
+    ))
 }
 
 /// A Drain's error as the CLI reports it. One that left services off names the command

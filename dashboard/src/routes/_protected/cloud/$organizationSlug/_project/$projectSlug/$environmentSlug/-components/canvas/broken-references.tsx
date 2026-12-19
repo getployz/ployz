@@ -1,7 +1,7 @@
-import type { BrokenReference } from "@ployz/sdk";
 import { AlertTriangleIcon } from "lucide-react";
 import { Item, ItemActions, ItemContent, ItemGroup, ItemTitle } from "#/components/ui/item";
 import { brokenAt, brokenWhy } from "#/modules/config-store/store-broken";
+import { type BrokenReference } from "#/modules/config-store/store-view-types";
 
 /** Details' list after the changes: each reference the changes leave broken, and why. */
 export function BrokenReferences({ broken }: { broken: readonly BrokenReference[] }) {

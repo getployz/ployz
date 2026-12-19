@@ -7,15 +7,10 @@ use std::path::{Path, PathBuf};
 pub(crate) use ployz_client::shown::{
     ExistingPath, Label, Minted, Shown, is_placeholder, may_hold_user_info, placeholder_in,
 };
-use ployz_core::config::{ValuePart, parse_variable_template};
 use ployz_core::{
     ClusterName, ConfigFileName, ConfigName, DomainPrefix, IngressHost, MachineId, MachineLabelKey,
     MachineRelease, Namespace, SealingPublicKey, ServiceName, StorageChoice, StoragePreparation,
     TrashId,
-};
-use ployz_store::{
-    BranchName, EnvironmentName, PlainValue, ProjectName, RegionName, RepositoryName,
-    ReviewVersion, SettingPath, VolumeName,
 };
 use url::Url;
 
@@ -109,46 +104,12 @@ impl fmt::Display for ConfigPath {
     }
 }
 
-/// A value of Ployz references alone, such as `${{ db.PLOYZ_PRIVATE_DOMAIN }}`.
-#[derive(Clone, Debug)]
-pub(crate) struct References(String);
-
-impl References {
-    /// None when any text was typed around the references or one names no Service.
-    pub(crate) fn parse(typed: &str) -> Option<Self> {
-        let parsed = parse_variable_template(typed, |name, _| {
-            ServiceName::parse(name).ok().map(|_| name.to_owned())
-        });
-        let only = !parsed.parts.is_empty()
-            && parsed
-                .parts
-                .iter()
-                .all(|part| matches!(part, ValuePart::Ref { .. }));
-        only.then(|| Self(typed.to_owned()))
-    }
-}
-
-impl fmt::Display for References {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
 /// A choice the command tree declares, compiled or published by Cloud.
 pub(crate) struct Choice<'a>(pub(crate) &'a clap::builder::PossibleValue);
 
 impl fmt::Display for Choice<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.0.get_name())
-    }
-}
-
-/// A `--patch` whose every value validated as its Setting's type, as JSON again.
-pub(crate) struct PlainPatch(pub(crate) serde_json::Map<String, serde_json::Value>);
-
-impl fmt::Display for PlainPatch {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        serde_json::Value::Object(self.0.clone()).fmt(formatter)
     }
 }
 
@@ -169,7 +130,6 @@ public!(
     ExistingPath,
     ConfigPath,
     NameGlob,
-    References,
     u16,
     u32,
     u64,
@@ -190,25 +150,18 @@ public!(
     MachineRelease,
     StorageChoice,
     StoragePreparation,
-    BranchName,
-    EnvironmentName,
-    ProjectName,
-    RegionName,
-    RepositoryName,
+    ployz_core::EnvironmentName,
+    ployz_core::ProjectName,
     crate::context::SshDestination,
-    ReviewVersion,
     TrashId,
-    VolumeName,
-    SettingPath,
-    PlainValue,
-    PlainPatch,
+    ployz_core::VolumeName,
     SealingPublicKey,
     ployz_core::first_key::LineKey,
 );
 
 #[cfg(test)]
 mod tests {
-    use super::{References, Shown};
+    use super::Shown;
 
     /// A URL shows whole only when it is where it points and nothing else; otherwise an
     /// error names each part withheld, and a command has none to run.
@@ -268,23 +221,6 @@ mod tests {
                 redacted,
                 "{typed}"
             );
-        }
-    }
-
-    /// References alone show; text typed beside them, or in place of a Service's name,
-    /// makes the value one to withhold.
-    #[test]
-    fn a_value_shows_only_when_it_is_references_alone() {
-        for (typed, shown) in [
-            ("${{ db.PLOYZ_PRIVATE_DOMAIN }}", true),
-            ("${{ db.PLOYZ_PRIVATE_DOMAIN }}${{ PORT }}", true),
-            ("${{ db.PLOYZ_PRIVATE_DOMAIN }}:5432", false),
-            ("EXAMPLE=${{ db.PLOYZ_PRIVATE_DOMAIN }}", false),
-            ("${{ EXAMPLE_token.KEY }}", false),
-            ("EXAMPLE", false),
-            ("", false),
-        ] {
-            assert_eq!(References::parse(typed).is_some(), shown, "{typed}");
         }
     }
 }

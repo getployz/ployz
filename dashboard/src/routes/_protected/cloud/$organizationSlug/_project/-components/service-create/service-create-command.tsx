@@ -4,7 +4,6 @@ import { preloadGithubRepos } from "#/modules/github/github.collection";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TemplateSpec } from "@ployz/sdk";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { BlocksIcon, ChevronRightIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -63,6 +62,7 @@ import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks
 import { resolvePublicGithubRepositoryServerFn } from "#/modules/github/github.functions";
 import { imageHttpPortServerFn } from "#/modules/onboarding/onboarding.functions";
 import type { Intent } from "#/modules/onboarding/intent";
+import { type TemplateSpec } from "#/modules/config-store/store-view-types";
 
 type Panel = { kind: CreatePanel } | { kind: "template-configure"; template: TemplateSpec };
 

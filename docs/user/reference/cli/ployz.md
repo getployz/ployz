@@ -63,11 +63,11 @@ Every command takes these flags:
 | [`ployz recover`](recover.md) | Open the Sealing Key with a recovery code |
 | [`ployz recovery`](recovery.md) | Back up the Sealing Key with a recovery code |
 | [`ployz region`](region.md) | List and rename regions |
-| [`ployz schema`](schema.md) | Print the settings catalog as JSON Schema, with every command at the root: all of it, one Service, or one Setting |
+| [`ployz schema`](schema.md) | Print every command as JSON |
 | [`ployz server`](server.md) | Manage Servers |
 | [`ployz service`](service.md) | Manage services |
 | [`ployz set`](set.md) | Stage Setting values |
-| [`ployz status`](status.md) | Show who you are, where commands act, and what is staged, deploying or needs attention |
+| [`ployz status`](status.md) | Show who you are, where commands act, and this host's Machine |
 | [`ployz template`](template.md) | Browse and install application templates |
 | [`ployz trash`](trash.md) | List, restore and delete Projects and Environments in Trash |
 | [`ployz unset`](unset.md) | Return Settings to their defaults |

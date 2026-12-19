@@ -1,29 +1,24 @@
 use crate::cloud;
-use crate::cluster::{Call, Deadline};
 use clap::ArgMatches;
 use ployz_core::{
-    DescribeContractRequest, Hint, LiveServices, Machine, MachineId, MachineTarget,
-    QualifiedService, RpcError, RpcErrorCode, op,
+    Hint, LiveServices, Machine, MachineId, MachineTarget, QualifiedService, RpcError, RpcErrorCode,
 };
 
 use super::super::route::Reached;
 use super::super::runtime;
-use super::forget::{already_forgotten, cloud_forgot, no_cloud_row};
+use super::forget::already_forgotten;
 use super::{ConnectionOptions, target};
 use crate::cli::Rerun;
-use crate::cloud::account::{Credential, Release, StoreCallError};
-use crate::cloud::login::{CredentialStore, LoginError};
+use crate::cloud::login::CredentialStore;
 use crate::cluster::{CloudHold, DeadConfirmed, Reply, refuse_last_managed};
 use crate::connect::Client;
 use crate::drain::{movable_services_on, replicated_services_on};
 use crate::handlers::{
     Error,
     data_loss::{VolumeLabels, refusal_from_rpc, volume_label},
-    leaf_matches, store,
+    leaf_matches,
 };
-use ployz_core::authority::{RemovalApproval, RemovalTerms, Signed, Signer, SignerKey, Timestamp};
 use ployz_core::{DataLoss, EnvironmentValues};
-use ployz_store::{EnvironmentRef, NamespacesQuery, VolumesQuery, docker_volume};
 use serde_json::json;
 
 /// Which command asked. Both take the Server out of the Cluster and revoke its keys,
@@ -56,14 +51,6 @@ impl Removal {
         match self {
             Self::Remove => "Removed",
             Self::Forget => "Forgot",
-        }
-    }
-
-    /// How Cloud's progress line names it.
-    fn following(self) -> &'static str {
-        match self {
-            Self::Remove => "removing",
-            Self::Forget => "forgetting",
         }
     }
 }
@@ -115,15 +102,12 @@ fn refuse_without_device(
     ))
 }
 
-/// What `selected` is when a removal starts: the Cluster as the entry lists it, the entry
-/// the CLI talks to, and what the Cluster holds of the Server.
+/// What `selected` is when a removal starts: the Cluster as the entry lists it, and what
+/// the Cluster holds of the Server.
 struct Chosen {
     machines: Vec<ployz_core::MachineObservation>,
     selected: Machine,
-    current: MachineId,
-    hold: CloudHold,
     reply: Reply,
-    by_device: bool,
 }
 
 impl Chosen {
@@ -140,8 +124,6 @@ impl Chosen {
 
 /// What the Cluster says the removal touches.
 struct Surveyed {
-    /// Cloud, when it manages the Server and so removes it itself.
-    cloud: Option<Credential>,
     observed: ployz_core::ObservedDataLoss,
     movable: Vec<QualifiedService>,
     short: LeftShort,
@@ -153,14 +135,6 @@ struct Confirmed {
     labels: VolumeLabels,
     /// This command again, which asks again.
     retry: Rerun,
-}
-
-/// Where the removal went after the operator confirmed.
-enum Started {
-    /// Cloud's run to follow, or none when the CLI removes it itself.
-    Run(Option<String>),
-    /// Cloud has no row for the Server.
-    CloudHasNone(RpcError),
 }
 
 fn leave(
@@ -198,20 +172,16 @@ fn leave(
         let machines = client.machines().await?;
         let observation = crate::cluster::visible_machine(&machine_target, &machines)?;
         let selected = observation.machine.clone();
-        let mut current = client
-            .call::<op::DescribeContract>(DescribeContractRequest {}, Call::read())
-            .await?
-            .machine_id;
-        // Another Server forgets this one. The CLI asks it as a Device, so only the last
-        // Server goes through Cloud. A coding agent's removal always goes through Cloud,
-        // whose Server removals setting decides whether a person says yes first.
+        // Another Server forgets this one, asked as a Device. A coding agent never removes
+        // a Server: a person says yes first.
         #[expect(
             clippy::disallowed_methods,
-            reason = "authority: an agent removes a Server only through Cloud's setting"
+            reason = "authority: an agent never removes a Server"
         )]
         let by_device = machines.len() > 1 && !crate::ui::agent_issued();
         let mut switched = false;
         if by_device {
+            let current;
             (client, current, switched) = super::super::route::connect_full_avoiding(
                 matches,
                 options.context(),
@@ -220,7 +190,11 @@ fn leave(
             .await?;
             refuse_without_device(&client, &machines, &selected, current, removal, matches)?;
         }
-        let hold = refuse_last_managed(&client, &machines, selected.id).await?;
+        if refuse_last_managed(&client, &machines, selected.id).await? == CloudHold::Last {
+            return Err(super::super::unavailable::through_cloud(
+                "Removing the last Server Ployz Cloud manages",
+            ));
+        }
         let reply = client.reply(observation).await?;
         if let (Reply::Gone(unchecked), true) = (&reply, switched) {
             return Err(unchecked.clone().into());
@@ -228,27 +202,23 @@ fn leave(
         Ok::<_, Error>(Chosen {
             machines,
             selected,
-            current,
-            hold,
             reply,
-            by_device,
         })
     })?;
     if let Reply::Gone(_) = &chosen.reply {
         return already_forgotten(&chosen.selected, out);
     }
-    let surveyed = runtime.block_on(survey(removal, matches, &mut client, &chosen))?;
+    let surveyed = runtime.block_on(survey(&mut client, &chosen))?;
     #[expect(
         clippy::disallowed_methods,
         reason = "authority: without Cloud to ask a person, an agent can't remove a Server"
     )]
     let agent = crate::ui::agent_issued();
-    if agent && surveyed.cloud.is_none() {
+    if agent {
         return Err(Error::detailed(
             RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
             format!(
-                "{} Server {} needs a person here, since Ployz Cloud doesn't manage this \
-                 cluster to ask one. A person runs this. No changes made.",
+                "{} Server {} needs a person here. A person runs this. No changes made.",
                 removal.doing(),
                 chosen.selected.name
             ),
@@ -256,59 +226,18 @@ fn leave(
         ));
     }
     warn_before(matches, &chosen, &surveyed);
-    // The Store reads block on their own runtime, so they run between the two.
     let confirmed = confirm(removal, root, &client, &chosen, &surveyed)?;
-    let started = start(removal, (root, &runtime), &chosen, &surveyed, &confirmed)?;
-    let run = match started {
-        Started::Run(run) => run,
-        Started::CloudHasNone(refused) => {
-            return runtime.block_on(cloud_forgot(&mut client, &chosen.selected, refused, out));
-        }
-    };
-    let release = runtime.block_on(depart(
-        removal,
-        &mut client,
-        &chosen,
-        &surveyed,
-        &confirmed,
-        &run,
-    ))?;
-    if chosen.by_device && *client.connection_source() == crate::context::ConnectionSource::Cloud {
+    runtime.block_on(depart(&mut client, &chosen, &confirmed))?;
+    if *client.connection_source() == crate::context::ConnectionSource::Cloud {
         runtime.block_on(drop_from_cloud(matches, &chosen.selected));
     }
-    report(
-        removal, &options, &chosen, &surveyed, &confirmed, release, out,
-    )
+    report(removal, &options, &chosen, &surveyed, &confirmed, out)
 }
 
-async fn survey(
-    removal: Removal,
-    matches: &ArgMatches,
-    client: &mut Client,
-    chosen: &Chosen,
-) -> Result<Surveyed, Error> {
+async fn survey(client: &mut Client, chosen: &Chosen) -> Result<Surveyed, Error> {
     let Chosen {
-        machines,
-        selected,
-        current,
-        hold,
-        by_device,
-        ..
+        machines, selected, ..
     } = chosen;
-    let entry = machines
-        .iter()
-        .find(|observed| observed.machine.id == *current)
-        .map_or_else(
-            || current.to_string(),
-            |observed| observed.machine.name.to_string(),
-        );
-    let cloud = if *by_device {
-        None
-    } else if *hold == CloudHold::Last || cloud_manages(&*client, *current, &entry).await? {
-        Some(cloud_removal(matches, selected, removal).await?)
-    } else {
-        None
-    };
     // A Server that doesn't answer can't list what it holds.
     let observed = if chosen.dead() {
         ployz_core::ObservedDataLoss {
@@ -330,7 +259,6 @@ async fn survey(
     };
     let short = left_short(&selected.id, &live, last);
     Ok(Surveyed {
-        cloud,
         observed,
         movable,
         short,
@@ -368,15 +296,8 @@ fn confirm(
 ) -> Result<Confirmed, Error> {
     let selected = &chosen.selected;
     let observed = &surveyed.observed;
-    let labels = volume_labels(
-        root,
-        &observed
-            .data_loss
-            .iter()
-            .map(DataLoss::name)
-            .collect::<Vec<_>>(),
-    );
-    if surveyed.cloud.is_none() {
+    let labels = VolumeLabels::new();
+    {
         let mut lines = Vec::new();
         if chosen.dead() {
             lines.push(format!(
@@ -410,110 +331,12 @@ fn confirm(
     })
 }
 
-/// Cloud's removal, once the person says yes to what Cloud asks.
-fn start(
-    removal: Removal,
-    (root, runtime): (&ArgMatches, &tokio::runtime::Runtime),
-    chosen: &Chosen,
-    surveyed: &Surveyed,
-    confirmed: &Confirmed,
-) -> Result<Started, Error> {
+/// Take the Server out: the CLI has another Server forget it. The last Server has no
+/// other: only this CLI's context lets go of it.
+async fn depart(client: &mut Client, chosen: &Chosen, confirmed: &Confirmed) -> Result<(), Error> {
     let selected = &chosen.selected;
-    let Some(credential) = &surveyed.cloud else {
-        return Ok(Started::Run(None));
-    };
-    let key = uuid::Uuid::new_v4().to_string();
-    let signed = device_approval(leaf_matches(root), chosen)?;
-    let started = crate::yes::answered(leaf_matches(root), &confirmed.retry, |approval| {
-        let signed = approval.and(signed.as_ref());
-        let carried = cloud::http::Carried {
-            key: Some(&key),
-            approval,
-        };
-        runtime.block_on(async {
-            match removal {
-                Removal::Remove => cloud::account::start_removal(
-                    credential,
-                    selected,
-                    &confirmed.confirmation,
-                    signed,
-                    carried,
-                )
-                .await
-                .map(Ok),
-                Removal::Forget => {
-                    match cloud::account::start_forget(credential, selected, signed, carried).await
-                    {
-                        Err(StoreCallError::Refused(refused)) if no_cloud_row(&refused) => {
-                            Ok(Err(refused))
-                        }
-                        started => started.map(Ok),
-                    }
-                }
-            }
-        })
-    })
-    .map_err(|error| crate::handlers::deploy::linked::held(error, leaf_matches(root)))?;
-    Ok(match started {
-        Ok(id) => Started::Run(Some(id)),
-        Err(refused) => Started::CloudHasNone(refused),
-    })
-}
-
-fn device_approval(
-    matches: &ArgMatches,
-    chosen: &Chosen,
-) -> Result<Option<cloud::account::DeviceApproval>, Error> {
-    let key = crate::device::key::path(&crate::handlers::config_path(matches)?);
-    let (false, Some(secret), Some(cluster)) = (
-        chosen.last(),
-        crate::device::key::load(&key)?,
-        ployz_core::cluster_sealing_key(chosen.machines.iter().map(|observed| &observed.machine)),
-    ) else {
-        return Ok(None);
-    };
-    let signer = Signer::from_seed(&secret);
-    let approval = RemovalApproval::drafted(&RemovalTerms {
-        cluster,
-        machine: chosen.selected.id,
-        operation: ployz_core::OperationId::random(),
-        issued_at: Timestamp::now(),
-        signer: SignerKey::Device(signer.public().into()),
-    });
-    Signed::sign(&approval, &signer)
-        .map(Some)
-        .map_err(Error::command)
-}
-
-/// Take the Server out: Cloud follows its run, or the CLI has another Server forget it.
-/// The last Server has no other: without Cloud, only this CLI's context lets go of it.
-async fn depart(
-    removal: Removal,
-    client: &mut Client,
-    chosen: &Chosen,
-    surveyed: &Surveyed,
-    confirmed: &Confirmed,
-    run: &Option<String>,
-) -> Result<Option<Release>, Error> {
-    let selected = &chosen.selected;
-    if let (Some(credential), Some(id)) = (&surveyed.cloud, run) {
-        let removed =
-            cloud::account::follow_removal(credential, &selected.name, removal.following(), id)
-                .await?;
-        match &removed.release {
-            Release::Kept { reason } => {
-                crate::ui::warn(format!("Cloud keeps its hold on the Cluster: {reason}"));
-            }
-            Release::Unrecognized => crate::ui::warn(
-                "Cloud removed the Server, but this version of Ployz can't tell whether Cloud \
-                 still holds the Cluster. Upgrade Ployz to see it.",
-            ),
-            Release::OthersRemain | Release::Released => {}
-        }
-        return Ok(Some(removed.release));
-    }
     if chosen.last() {
-        return Ok(None);
+        return Ok(());
     }
     // The loss is read again as the removal runs: a Volume whose other copy went since
     // the operator looked needs naming too.
@@ -543,7 +366,7 @@ async fn depart(
             }
             error.hint(confirmed.retry.clone())
         })?;
-    Ok(None)
+    Ok(())
 }
 
 async fn drop_from_cloud(matches: &ArgMatches, selected: &Machine) {
@@ -570,18 +393,12 @@ fn report(
     chosen: &Chosen,
     surveyed: &Surveyed,
     confirmed: &Confirmed,
-    release: Option<Release>,
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let selected = &chosen.selected;
     let Surveyed {
         observed, short, ..
     } = surveyed;
-    let known = release
-        .as_ref()
-        .filter(|release| **release != Release::Unrecognized);
-    let cloud_released = known.map(|release| *release == Release::Released);
-    let cloud_kept = known.map(|release| matches!(release, Release::Kept { .. }));
     crate::ui::stream(format_args!("{} Server {}.", removal.done(), selected.name));
     for loss in &observed.data_loss {
         crate::ui::stream(format_args!(
@@ -590,15 +407,7 @@ fn report(
             selected.name
         ));
     }
-    if cloud_released == Some(true) {
-        crate::ui::stream(
-            "Cloud let go of the Cluster: this Organization has no Server now. Its Environments keep their config; nothing runs until you add a Server.",
-        );
-    }
     let still_running = chosen.last() && !chosen.dead();
-    if cloud_released == Some(true) {
-        crate::ui::hint(&Hint::Next("ployz server add".into()));
-    }
     for warning in short.warnings() {
         crate::ui::warn(warning);
     }
@@ -612,10 +421,10 @@ fn report(
         "data_loss": observed.data_loss,
         "under_replicated": short.under_replicated,
         "no_copies": short.no_copies,
-        "cloud_released": cloud_released,
-        "cloud_kept": cloud_kept,
+        "cloud_released": null,
+        "cloud_kept": null,
         "still_running": still_running,
-        "next": (cloud_released == Some(true)).then_some("ployz server add"),
+        "next": null,
     }))?;
     let config = options.load_or_empty_config().map_err(|error| {
         Error::from(error).context("Server removed; local context cleanup failed.")
@@ -633,64 +442,6 @@ fn report(
             .map_err(|error| error.context("Server removed; local context cleanup failed."))?;
     }
     Ok(done)
-}
-
-/// Cloud manages this Server, so Cloud removes it through its durable removal and drops
-/// its own hold: its row for it, and the Cluster with its last Server. That needs a
-/// Cloud credential; without one nothing happens.
-async fn cloud_removal(
-    matches: &ArgMatches,
-    selected: &Machine,
-    removal: Removal,
-) -> Result<Credential, Error> {
-    let store = CredentialStore::beside(&crate::handlers::config_path(matches)?);
-    match cloud::account::from_env(&store).await {
-        Ok(credential) => Ok(credential),
-        Err(LoginError::SignedOut) => Err(Error::coded(
-            RpcErrorCode::Conflict,
-            format!(
-                "Cloud manages Server {}, so Cloud {} it and drops its hold on it. \
-                 Sign in to Cloud first, or remove it from the dashboard. No changes made.",
-                selected.name,
-                match removal {
-                    Removal::Remove => "removes",
-                    Removal::Forget => "forgets",
-                }
-            ),
-        )
-        .hint(Hint::Next("ployz login".into()))),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Whether Cloud manages this Cluster: the entry Server, which always answers, holds
-/// Cloud's key. Cloud holds every Server it enrolled, so it removes any of them itself
-/// and drops its row. Holders that can't be read refuse: they may be Cloud's.
-async fn cloud_manages(
-    client: &crate::connect::Client,
-    entry: MachineId,
-    name: &str,
-) -> Result<bool, Error> {
-    let details = client
-        .call_shared::<op::Inspect>(
-            ployz_core::InspectRequest::default(),
-            Call::once()
-                .to(&MachineTarget::from(&entry))
-                .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
-        .map_err(|error| {
-            Error::caused(
-                RpcErrorCode::Unavailable,
-                format!("Cannot read who manages Server {name}. No changes made."),
-                error,
-            )
-        })?;
-    Ok(details
-        .management_clients
-        .iter()
-        .any(ployz_core::ManagementClientLabel::is_cloud))
 }
 
 /// The warning that the Server runs Services a drain could move off it, with the drain
@@ -779,85 +530,6 @@ fn left_short(removed: &MachineId, live: &LiveServices<RpcError>, last: bool) ->
     short
 }
 
-/// Each of the `docker` Volumes that keeps a Volume's data, by that Volume's name, so
-/// the list speaks Volume names. Best effort: without a
-/// reachable Store, or for a Docker Volume no Environment owns, the Docker name stays.
-fn volume_labels(root: &ArgMatches, docker: &[&str]) -> VolumeLabels {
-    let mut owners = Vec::new();
-    if docker.is_empty() {
-        return VolumeLabels::new();
-    }
-    let Ok(Some(store)) = store::reachable(root) else {
-        return VolumeLabels::new();
-    };
-    let Ok(owned) = store.try_read(&NamespacesQuery {}) else {
-        return VolumeLabels::new();
-    };
-    for owned in owned.namespaces {
-        let prefix = format!("{}_", owned.namespace);
-        if !docker.iter().any(|name| name.starts_with(&prefix)) {
-            continue;
-        }
-        let environment = EnvironmentRef {
-            project: Some(owned.project.clone()),
-            environment: Some(owned.environment.clone()),
-        };
-        let Ok(view) = store.try_read(&VolumesQuery { environment }) else {
-            continue;
-        };
-        for listing in view.volumes {
-            if let Ok(volume) = docker_volume(&owned.namespace, listing.volume.id.as_str())
-                && docker.contains(&volume.as_str())
-            {
-                owners.push(VolumeOwner {
-                    docker: volume.to_string(),
-                    project: owned.project.to_string(),
-                    environment: owned.environment.to_string(),
-                    volume: listing.volume.name.to_string(),
-                });
-            }
-        }
-    }
-    qualified_labels(&owners)
-}
-
-/// A Volume some Environment keeps on a Docker Volume.
-struct VolumeOwner {
-    docker: String,
-    project: String,
-    environment: String,
-    volume: String,
-}
-
-/// Each Docker Volume by the shortest name that means one Volume: `VOLUME`, else
-/// `ENVIRONMENT/VOLUME`, else `PROJECT/ENVIRONMENT/VOLUME`. So one accepted name never
-/// covers a Volume of another Environment.
-fn qualified_labels(owners: &[VolumeOwner]) -> VolumeLabels {
-    let unique = |name: &dyn Fn(&VolumeOwner) -> String, owner: &VolumeOwner| {
-        owners
-            .iter()
-            .filter(|other| name(other) == name(owner))
-            .all(|other| {
-                (&other.project, &other.environment) == (&owner.project, &owner.environment)
-            })
-    };
-    let bare = |owner: &VolumeOwner| owner.volume.clone();
-    let in_environment = |owner: &VolumeOwner| format!("{}/{}", owner.environment, owner.volume);
-    owners
-        .iter()
-        .map(|owner| {
-            let label = if unique(&bare, owner) {
-                bare(owner)
-            } else if unique(&in_environment, owner) {
-                in_environment(owner)
-            } else {
-                format!("{}/{}/{}", owner.project, owner.environment, owner.volume)
-            };
-            (owner.docker.clone(), label)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use ployz_core::{
@@ -867,41 +539,9 @@ mod tests {
     };
     use serde_json::json;
 
-    use super::{
-        VolumeOwner, left_short, movable_services_on, qualified_labels, replicated_services_on,
-        running_services,
-    };
+    use super::{left_short, movable_services_on, replicated_services_on, running_services};
     use crate::drain::services_on;
     use ployz_core::Hint;
-
-    #[test]
-    fn a_volume_name_two_environments_share_is_qualified_by_environment() {
-        let owner = |docker: &str, project: &str, environment: &str, volume: &str| VolumeOwner {
-            docker: docker.into(),
-            project: project.into(),
-            environment: environment.into(),
-            volume: volume.into(),
-        };
-        let labels = qualified_labels(&[
-            owner("a_vol-1", "shop", "production", "data"),
-            owner("b_vol-2", "shop", "staging", "data"),
-            owner("c_vol-3", "blog", "staging", "data"),
-            owner("a_vol-4", "shop", "production", "logs"),
-        ]);
-        assert_eq!(
-            labels.get("a_vol-1").map(String::as_str),
-            Some("production/data")
-        );
-        assert_eq!(
-            labels.get("b_vol-2").map(String::as_str),
-            Some("shop/staging/data")
-        );
-        assert_eq!(
-            labels.get("c_vol-3").map(String::as_str),
-            Some("blog/staging/data")
-        );
-        assert_eq!(labels.get("a_vol-4").map(String::as_str), Some("logs"));
-    }
 
     #[test]
     fn services_on_names_services_with_a_service_container_on_that_machine() {

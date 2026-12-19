@@ -1,5 +1,4 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
-import type { EnvironmentRef, ServiceListing } from "@ployz/sdk";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { isDatabaseTemplate } from "#/modules/template-catalog/template-catalog";
@@ -10,6 +9,7 @@ import {
   ENVIRONMENT_INDEX_ROUTE_TO,
   ENVIRONMENT_ROUTE_FROM,
 } from "#/lib/environment-routes";
+import { type EnvironmentRef, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 function useCloseService() {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });

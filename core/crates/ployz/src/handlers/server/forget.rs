@@ -4,14 +4,13 @@
 use crate::cloud;
 use crate::ui::Next;
 use clap::{ArgMatches, Command};
-use ployz_core::{Machine, RpcError, RpcErrorCode};
+use ployz_core::Machine;
 use serde_json::json;
 
 use super::super::{Error, config_path, leaf_matches, runtime};
 use crate::cli::{Rerun, base, positional};
 use crate::cloud::account::{Credential, ForgetCheck, ObservedServer, ServersForgotten};
 use crate::cloud::login::CredentialStore;
-use crate::connect::Client;
 use ployz_core::Hint;
 
 pub(crate) fn command(command: Command) -> Command {
@@ -21,8 +20,8 @@ pub(crate) fn command(command: Command) -> Command {
     )
     .long_about(
         "Forget a Server: take it out of the Cluster and revoke its keys, as ployz server \
-         rm does. It lists the Volumes only that Server holds and asks yes or no. When Cloud \
-         manages the Server, Cloud forgets it even with --context or --connect.\n\n\
+         rm does. It lists the Volumes only that Server holds and asks yes or no. Another \
+         Server takes it out, so run it from an approved device or over SSH on a Server.\n\n\
          Without a Server, forget every Server of the Organization when they were \
          deleted. Cloud tries each Server first, waiting up to ten seconds for it, and \
          refuses while any answers. Projects, settings and Deployment history stay; \
@@ -112,40 +111,6 @@ async fn unanswered(credential: &Credential, selector: &str) -> Result<String, E
     Ok(check.organization)
 }
 
-/// Cloud has no row left for the Server: another forget may have just finished.
-pub(super) fn no_cloud_row(refused: &RpcError) -> bool {
-    refused.code == RpcErrorCode::NotFound
-}
-
-/// Cloud refused to forget `selected` as no Server of its own. The entry that listed it
-/// says whether it is gone: another forget finished, or Cloud and the Cluster disagree.
-pub(super) async fn cloud_forgot(
-    client: &mut Client,
-    selected: &Machine,
-    refused: RpcError,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    let listed = client
-        .machines()
-        .await?
-        .iter()
-        .any(|observed| observed.machine.id == selected.id);
-    if listed {
-        return Err(Error::caused(
-            RpcErrorCode::NotFound,
-            format!(
-                "Cloud has no Server {} to forget, but the Cluster still lists it. If another \
-                 forget of it just finished, the Cluster may not have caught up yet. No changes \
-                 made.",
-                selected.name
-            ),
-            refused,
-        )
-        .hint(Hint::Inspect("ployz server ls".into())));
-    }
-    already_forgotten(selected, out)
-}
-
 /// The result of a forget of a Server another forget already took out.
 pub(super) fn already_forgotten(
     selected: &Machine,
@@ -182,20 +147,11 @@ fn finished(
             check.organization,
             server_names(check)
         ));
-        crate::ui::stream(format_args!(
-            "Volume data they held can't be recovered: {}.",
-            volumes(check)
-        ));
+        crate::ui::stream(format_args!("Volume data they held can't be recovered."));
         crate::ui::stream(format_args!(
             "Cloud deleted the Organization's enrollment tokens with them, so make a new one \
              for each Server you add: ployz server add --command."
         ));
-        if !forgotten.cancelled.is_empty() {
-            crate::ui::stream(format_args!(
-                "Cancelled {} Deployment(s) that might still have run.",
-                forgotten.cancelled.len()
-            ));
-        }
         crate::ui::hint(&Hint::Next("ployz server add".into()));
     })
     .map_err(Into::into)
@@ -203,15 +159,6 @@ fn finished(
 
 fn server_names(check: &ForgetCheck) -> String {
     listed(check.servers.iter().map(|server| server.name.clone()))
-}
-
-fn volumes(check: &ForgetCheck) -> String {
-    listed(
-        check
-            .volumes
-            .iter()
-            .map(|lost| format!("{}/{}/{}", lost.project, lost.environment, lost.volume)),
-    )
 }
 
 fn listed(names: impl Iterator<Item = String>) -> String {
@@ -232,18 +179,13 @@ mod tests {
             "servers": servers.iter().enumerate().map(|(at, name)| serde_json::json!({
                 "id": format!("{at}").repeat(32), "name": name, "reach": "didnt_answer",
             })).collect::<Vec<_>>(),
-            "volumes": [],
         });
         let (forgets, forgot) = std::sync::mpsc::channel();
         let cloud = crate::cloud::account::testing::fake_cloud(move |route, body| match route {
             "GET /api/cli/forget-servers" => (200, check.clone()),
             "POST /api/cli/forget-servers" => {
                 forgets.send(body.to_owned()).unwrap();
-                let mut forgotten = check.clone();
-                if let Some(fields) = forgotten.as_object_mut() {
-                    fields.insert("cancelled".into(), serde_json::json!([]));
-                }
-                (200, forgotten)
+                (200, check.clone())
             }
             other => panic!("unexpected {other}"),
         });
@@ -280,99 +222,13 @@ mod tests {
     async fn one_of_several_servers_that_do_not_answer_points_at_forgetting_them_all() {
         let (credential, forgot) = cloud_with(&["web-1", "web-2"]);
         let error = unanswered(&credential, "web-1").await.unwrap_err().report();
-        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert_eq!(error.code, ployz_core::RpcErrorCode::Conflict);
         assert_eq!(
             error.details.get("next"),
             Some(&serde_json::json!("ployz server forget"))
         );
         let missing = unanswered(&credential, "db-1").await.unwrap_err().report();
-        assert_eq!(missing.code, RpcErrorCode::NotFound);
+        assert_eq!(missing.code, ployz_core::RpcErrorCode::NotFound);
         assert!(forgot.try_recv().is_err());
-    }
-
-    /// An entry that lists `machines` and answers nothing else.
-    async fn listing(
-        machines: Vec<ployz_core::Machine>,
-    ) -> (
-        crate::connect::Client,
-        tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
-    ) {
-        crate::connect::test_support::rpc_client(
-            move |rpc: tonic::Request<ployz_core::OpaquePayload>| {
-                let machines = machines.clone();
-                async move {
-                    let body = rpc.into_inner().decode_request().unwrap().body;
-                    assert!(
-                        matches!(body, ployz_core::RpcRequestBody::ListMachines(_)),
-                        "{body:?}"
-                    );
-                    let list = ployz_core::MachineList {
-                        enrollment: None,
-                        machines: machines
-                            .into_iter()
-                            .map(|machine| {
-                                ployz_core::MachineObservation::new(
-                                    machine,
-                                    ployz_core::MembershipObservation::Up,
-                                )
-                            })
-                            .collect(),
-                    };
-                    Ok(tonic::Response::new(
-                        ployz_core::RpcResponse::from(list).encode().unwrap(),
-                    ))
-                }
-            },
-        )
-        .await
-    }
-
-    /// A forget racing another forget's Cloud step, #3646: Cloud no longer has the Server,
-    /// and the entry no longer lists it, so it was already forgotten.
-    #[tokio::test]
-    async fn a_server_cloud_and_the_entry_both_dropped_was_already_forgotten() {
-        let selected = crate::global_fixtures::machine('b', "machine-2");
-        let (mut client, server) =
-            listing(vec![crate::global_fixtures::machine('a', "machine-1")]).await;
-
-        let forgot = cloud_forgot(
-            &mut client,
-            &selected,
-            RpcError::not_found("No such Server."),
-            crate::ui::Answer::granted(),
-        )
-        .await;
-
-        assert!(forgot.is_ok(), "{forgot:?}");
-        server.abort();
-    }
-
-    /// Cloud has no such Server, but the entry still lists it: not proof it is gone.
-    #[tokio::test]
-    async fn a_server_the_entry_still_lists_is_not_called_forgotten() {
-        let selected = crate::global_fixtures::machine('b', "machine-2");
-        let (mut client, server) = listing(vec![
-            crate::global_fixtures::machine('a', "machine-1"),
-            selected.clone(),
-        ])
-        .await;
-
-        let report = cloud_forgot(
-            &mut client,
-            &selected,
-            RpcError::not_found("No such Server."),
-            crate::ui::Answer::granted(),
-        )
-        .await
-        .unwrap_err()
-        .report();
-
-        assert_eq!(report.code, RpcErrorCode::NotFound);
-        assert!(
-            report.message.contains("Server machine-2"),
-            "{}",
-            report.message
-        );
-        server.abort();
     }
 }

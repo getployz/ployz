@@ -12,6 +12,7 @@ mod resource_changes;
 mod runtime_outcome;
 mod service;
 mod service_changes;
+pub mod service_settings;
 mod start_command;
 mod sync;
 mod validation;

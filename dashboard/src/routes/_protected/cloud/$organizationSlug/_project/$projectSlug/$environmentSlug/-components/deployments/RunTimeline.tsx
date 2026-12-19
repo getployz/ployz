@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import { useNow } from "#/lib/use-now";
-import type { DeploymentView, NodeOutcome } from "@ployz/sdk";
 import { ArrowLeftIcon, ChevronRightIcon, GlobeIcon, Maximize2Icon, Minimize2Icon, ServerIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { Button } from "#/components/ui/button";
@@ -12,6 +11,7 @@ import {
 } from "#/modules/config-store/deployments/run-steps";
 import { makeRunWaterfall, runGroups, type RunGroup, type RunRow } from "#/modules/config-store/deployments/run-waterfall";
 import { RunNodeBody, ServiceLogs, runNodeIcons, runNodeKinds, runNodeStatus } from "./RunPanel";
+import { type DeploymentView, type NodeOutcome } from "#/modules/config-store/store-view-types";
 
 const groupNames = { problems: "Problems", running: "Running", queued: "Queued", done: "Done", other: "Didn't run" } satisfies Record<RunGroup, string>;
 const ROW = "grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)_3.5rem] items-center gap-x-3 px-3 @5xl:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_5rem]";

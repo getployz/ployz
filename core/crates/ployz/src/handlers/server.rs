@@ -12,8 +12,6 @@ use ployz_core::{
     MachineUpdate, PublicIpUpdate, RpcError, RpcErrorCode, SelectedEndpoint, UpdateMachineRequest,
     op,
 };
-
-use ployz_store::region_key;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -38,7 +36,6 @@ pub(super) mod forget;
 mod helpers;
 pub(crate) mod init;
 pub(super) mod joins;
-mod moving;
 pub(crate) mod provision;
 mod remove;
 mod show;
@@ -81,24 +78,7 @@ pub(super) fn holds_device_key(matches: &ArgMatches) -> Result<bool, Error> {
     Ok(crate::device::key::load(&key)?.is_some())
 }
 
-/// The Server `selector` names, for a Cloud route, among the Servers Cloud's dial sees.
-/// An id resolves there too, since only the Engine knows the name prose says.
-pub(super) fn cloud_machine(
-    runtime: &tokio::runtime::Runtime,
-    matches: &ArgMatches,
-    selector: &str,
-) -> Result<ployz_core::Machine, Error> {
-    runtime.block_on(async {
-        let mut client = route::connect(matches, None).await?;
-        let machines = client.machines().await?;
-        let selector = MachineTarget::parse(selector)?;
-        Ok(crate::cluster::visible_machine(&selector, &machines)?
-            .machine
-            .clone())
-    })
-}
-
-/// The Servers Cloud's dial sees, as [`cloud_machine`] picks among them.
+/// The Servers Cloud's dial sees.
 pub(super) fn servers(matches: &ArgMatches) -> Result<Vec<ployz_core::MachineObservation>, Error> {
     super::runtime()?.block_on(async {
         let mut client = route::connect(matches, None).await?;
@@ -173,25 +153,10 @@ pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     // `--yes` reads nothing: on the `--wg-endpoint` path the Cluster may be too degraded to list.
     let ask = (update.accepts_ingress == Some(false) && !matches.get_flag("yes"))
         .then(|| Rerun::again(root).switch("yes"));
-    let moving = match moving::region_to(&update) {
-        Some(region) => Some((region, moving::owned(root)?)),
-        None => None,
-    };
     let Some(address) = seed else {
         return with_client(root, |client| {
             let ask = ask.clone();
             Box::pin(async move {
-                if let Some((region, owned)) = &moving {
-                    moving::confirm(
-                        client,
-                        &recovery,
-                        &selector,
-                        region,
-                        update.accepts_services,
-                        owned,
-                    )
-                    .await?;
-                }
                 if let Some(yes) = ask {
                     let machines = client.machines().await?;
                     let doors = open_doors(client, &machines).await?;
@@ -204,24 +169,11 @@ pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     super::runtime()?.block_on(async {
         let context = matches.get_one::<String>("context").map(String::as_str);
         // Ask before seeding: a refusal leaves every Server unchanged.
-        if moving.is_some() || ask.is_some() {
+        if let Some(yes) = ask {
             let mut client = route::connect(matches, context).await?;
-            if let Some((region, owned)) = &moving {
-                moving::confirm(
-                    &mut client,
-                    &recovery,
-                    &selector,
-                    region,
-                    update.accepts_services,
-                    owned,
-                )
-                .await?;
-            }
-            if let Some(yes) = ask {
-                let machines = client.machines().await?;
-                let doors = open_doors(&client, &machines).await?;
-                confirm_ingress_off(&machines, &doors, &selector, yes)?;
-            }
+            let machines = client.machines().await?;
+            let doors = open_doors(&client, &machines).await?;
+            confirm_ingress_off(&machines, &doors, &selector, yes)?;
         }
         let entries = route::entries(matches, context).await?;
         let connector = crate::cli::connector(matches);
@@ -861,6 +813,12 @@ fn parse_update(matches: &ArgMatches) -> Result<MachineUpdate, Error> {
     Ok(update)
 }
 
+/// `value` in lowercase, when that is a region key.
+fn region_key(value: &str) -> Result<ployz_core::Region, ployz_core::RpcError> {
+    ployz_core::Region::parse(value.to_owned())
+        .map_err(|_| ployz_core::RpcError::invalid_argument(ployz_core::Region::KEY_RULE))
+}
+
 pub(super) fn parse_policy(matches: &ArgMatches) -> Result<MachineUpdate, Error> {
     let mut label_changes = std::collections::BTreeMap::new();
     for (key, value) in parse_label_add(matches)? {
@@ -982,7 +940,7 @@ pub(super) fn list_command(command: Command) -> Command {
 
 pub(super) fn remove_command(command: Command) -> Command {
     base(command, "Remove a Server")
-                .long_about("Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. It lists the Volumes only that Server holds and asks yes or no; --yes answers it. Without a terminal or --yes it fails with exit 4, naming what goes. When Cloud manages the Server, Cloud removes it even with --context or --connect.")
+                .long_about("Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. It lists the Volumes only that Server holds and asks yes or no; --yes answers it. Without a terminal or --yes it fails with exit 4, naming what goes. Another Server takes it out, so run it from an approved device or over SSH on a Server. Removing the last Server Ployz Cloud manages isn't available.")
                 .arg(positional("server", true).help("Server name or ID"))
                 .arg(crate::cli::yes("Remove without asking"))
 }
@@ -1008,26 +966,21 @@ pub(super) fn set_command(command: Command) -> Command {
 }
 
 pub(super) fn upgrade_command(command: Command) -> Command {
-    base(command, "Upgrade the daemon on explicitly selected Servers, one at a time, or every Server behind")
-                .long_about("Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships. Signed in to Cloud without --context or --connect, Cloud runs each upgrade along the Organization's Release Channel; an exact version needs --context. --all has Cloud upgrade every Server behind the Release Channel, one at a time, as the dashboard's Upgrade does, and follows each to its outcome; Ctrl-C stops following, not the upgrade.")
+    base(command, "Upgrade the daemon on explicitly selected Servers, one at a time")
+                .long_about("Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships.")
                 .arg_required_else_help(true)
                 .arg(
-                    positional("version", false)
-                        .required_unless_present("all")
+                    positional("version", true)
                         .value_name("VERSION")
                         .value_parser(ployz_core::MachineRelease::parse_for_install)
-                        .help("stable, beta, or an exact version on this release line; with --all, the Release Channel [default: the Organization's]"),
+                        .help("stable, beta, or an exact version on this release line"),
                 )
                 .arg(
-                    positional("server", false)
-                        .required_unless_present("all")
+                    positional("server", true)
                         .num_args(1..)
                         .action(ArgAction::Append)
                         .help("Server name or ID, in upgrade order"),
                 )
-                .arg(switch("all", None).conflicts_with_all(["server", "allow-downgrade"]).help(
-                    "Upgrade every Server behind the Release Channel through Cloud",
-                ))
                 .arg(switch("allow-downgrade", None).help(
                     "Move a Server to an older version than it runs without asking",
                 ))

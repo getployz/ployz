@@ -4,7 +4,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "r
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import type { Change, EnvironmentRef, EnvironmentView, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry, VolumeListing } from "@ployz/sdk";
+import type { JsonValue, SealedLogin, ServiceSettingChange } from "@ployz/sdk";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { useRegionOptions } from "#/modules/machines/server-regions.hooks";
@@ -67,6 +67,7 @@ import { DEFAULT_RANGE } from "#/lib/time-range";
 import { usePrefetchServiceUptime, useUptimeEnabled } from "#/modules/uptime/uptime.queries";
 import { MonitoringTab } from "./monitoring/MonitoringTab";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
+import { type Change, type EnvironmentRef, type EnvironmentView, type ServiceListing, type SettingRow, type TemplateIndexEntry, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 const StoreServiceVariablesTab = lazy(() => import("./StoreServiceVariablesTab").then(({ StoreServiceVariablesTab }) => ({ default: StoreServiceVariablesTab })));
 

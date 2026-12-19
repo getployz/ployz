@@ -1,5 +1,6 @@
-import type { Change, JsonValue } from "@ployz/sdk";
-import catalog from "@ployz/sdk/catalog.json";
+import type { JsonValue } from "@ployz/sdk";
+import catalog from "./store-catalog.json";
+import { type Change } from "#/modules/config-store/store-view-types";
 
 export type ServiceSettingName = keyof typeof catalog.$defs.service.properties;
 
@@ -20,7 +21,7 @@ export type SettingSchema = {
 
 /**
  * A Service Setting's label, help text and bounds from the settings catalog: the same words `ployz explain` prints.
- * The catalog is generated from core's Setting types and ships with the SDK.
+ * The catalog was generated from core's Setting types; it is frozen here until PR-19.
  */
 export function serviceSetting<S extends ServiceSettingName>(name: S): (typeof catalog.$defs.service.properties)[S] {
   return catalog.$defs.service.properties[name];

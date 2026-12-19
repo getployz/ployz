@@ -1,7 +1,8 @@
-import type { Change, ConfigCommand, DiffView, EnvironmentRef, EnvironmentView, ServiceListing, SettingRow, VolumeListing, VolumeKind } from "@ployz/sdk";
+import type { VolumeKind } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { settingRowsByService, settingText } from "./store-services";
 import { isMountSetting, mountPath, mountVolumeOf } from "./setting-paths";
+import { type Change, type ConfigCommand, type DiffView, type EnvironmentRef, type EnvironmentView, type ServiceListing, type SettingRow, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 /** Mounts `volume` on `service` at `path`, or detaches it (`null`), which keeps the Volume and its data. */
 export function mountChange(service: string, volume: string, path: string | null): Change {

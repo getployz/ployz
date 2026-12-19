@@ -3,8 +3,7 @@ import { decryptSecretValue } from "#/utils/encrypted-secret.server";
 
 const encryptionSecret = "test-encryption-secret";
 
-// Sealed by the Rust Config Store (`ployz-store`'s sealing) with the same secret; its
-// tests open vectors sealed here, so both directions stay byte-compatible.
+// Sealed by the Rust Config Store with the same secret: what it sealed must still open here.
 describe("Config Store sealing vectors", () => {
   const vectors = [
     {

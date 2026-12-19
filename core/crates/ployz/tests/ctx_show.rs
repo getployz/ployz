@@ -43,7 +43,6 @@ fn ctx_with(
         .env_remove("PLOYZ_CONNECT")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")
-        .env_remove("PLOYZ_STORE")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9");
     if json {
@@ -107,7 +106,7 @@ fn token_ctx_keeps_the_unknown_organization_and_cloud_route() {
         "{stdout}"
     );
     assert!(stdout.contains("servers = via cloud\n"), "{stdout}");
-    assert_eq!(stderr, "next: ployz link --project PROJECT\n");
+    assert_eq!(stderr, "");
     let json: serde_json::Value = serde_json::from_slice(
         &ctx(
             true,
@@ -156,15 +155,12 @@ fn signed_out_with_a_project_and_standalone_context_has_no_hint() {
 }
 
 #[test]
-fn signed_out_with_direct_connection_keeps_the_link_hint() {
+fn signed_out_with_direct_connection_has_no_hint() {
     let args = ["--connect", "tcp://127.0.0.1:1"];
     let human = ctx_with(false, None, &args, None, None, &[], false);
     let stdout = String::from_utf8(human.stdout).unwrap();
     assert!(stdout.contains("servers = via connect\n"), "{stdout}");
-    assert_eq!(
-        String::from_utf8(human.stderr).unwrap(),
-        "next: ployz link --project PROJECT\n"
-    );
+    assert_eq!(String::from_utf8(human.stderr).unwrap(), "");
     let json: serde_json::Value =
         serde_json::from_slice(&ctx_with(true, None, &args, None, None, &[], false).stdout)
             .unwrap();
@@ -172,10 +168,7 @@ fn signed_out_with_direct_connection_keeps_the_link_hint() {
         json.pointer("/servers/via"),
         Some(&serde_json::json!("connect"))
     );
-    assert_eq!(
-        json.pointer("/next"),
-        Some(&serde_json::json!("ployz link --project PROJECT"))
-    );
+    assert_eq!(json.pointer("/next"), None);
 }
 
 #[test]
@@ -203,15 +196,12 @@ fn signed_out_with_context_override_and_project_has_no_hint() {
 }
 
 #[test]
-fn stored_device_login_keeps_organization_and_link_hint() {
+fn stored_device_login_keeps_organization() {
     let cloud = r#"{"state":"signed_in","cloud":"http://127.0.0.1:9","token":"example-token","account":{"id":"user-1","email":"user@example.com","name":"Example"},"organization":{"id":"org-1","slug":"example"}}"#;
     let human = ctx_with(false, None, &[], None, Some(cloud), &[], false);
     let stdout = String::from_utf8(human.stdout).unwrap();
     assert!(stdout.contains("organization = example\n"), "{stdout}");
-    assert_eq!(
-        String::from_utf8(human.stderr).unwrap(),
-        "next: ployz link --project PROJECT\n"
-    );
+    assert_eq!(String::from_utf8(human.stderr).unwrap(), "");
     let json: serde_json::Value =
         serde_json::from_slice(&ctx_with(true, None, &[], None, Some(cloud), &[], false).stdout)
             .unwrap();
@@ -223,8 +213,5 @@ fn stored_device_login_keeps_organization_and_link_hint() {
         json.pointer("/credential"),
         Some(&serde_json::json!("device"))
     );
-    assert_eq!(
-        json.pointer("/next"),
-        Some(&serde_json::json!("ployz link --project PROJECT"))
-    );
+    assert_eq!(json.pointer("/next"), None);
 }

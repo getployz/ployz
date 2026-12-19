@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import type { BrokenReference } from "@ployz/sdk";
 import { brokenAt, brokenFiles, brokenVariables, brokenWhy } from "./store-broken";
+import { type BrokenReference } from "#/modules/config-store/store-view-types";
 
 const removed: BrokenReference = { service: "sentry", variable: "REDIS_URL", reads: "PLOYZ_PRIVATE_DOMAIN", missing: "service", from: "redis" };
 const unset: BrokenReference = { service: "sentry", variable: "REDIS_URL", reads: "PASSWORD", missing: "variable", from: "redis" };

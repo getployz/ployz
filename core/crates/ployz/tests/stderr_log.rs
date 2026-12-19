@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-const CHILD: &str = "PLOYZ_STORE_STDERR_LOG_CHILD";
+const CHILD: &str = "PLOYZ_STDERR_LOG_CHILD";
 
 #[test]
 fn install_writes_each_store_warning_to_stderr_as_one_redacted_json_line() {
@@ -12,14 +12,14 @@ fn install_writes_each_store_warning_to_stderr_as_one_redacted_json_line() {
         ployz::sdk::stderr_log::install();
         ployz::sdk::stderr_log::install();
         tracing::warn!(
-            target: "ployz_store::branch::follow",
+            target: "ployz_core::branch::follow",
             branch = "00000000-0000-4000-8000-00000000000a",
             code = "unavailable",
             error = "canceling statement due to lock timeout\nDETAIL: fake-detail-3786",
             value = "plain-secret-3786",
             "couldn't seal values below a Branch"
         );
-        tracing::info!(target: "ployz_store", "an info line");
+        tracing::info!(target: "ployz_core", "an info line");
         return;
     }
     let out = Command::new(std::env::current_exe().unwrap())
@@ -44,7 +44,7 @@ fn install_writes_each_store_warning_to_stderr_as_one_redacted_json_line() {
         panic!("{stderr}")
     };
     assert_eq!(line["level"], "WARN");
-    assert_eq!(line["target"], "ployz_store::branch::follow");
+    assert_eq!(line["target"], "ployz_core::branch::follow");
     assert_eq!(line["message"], "couldn't seal values below a Branch");
     assert_eq!(
         line["fields"],

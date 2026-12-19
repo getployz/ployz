@@ -1,5 +1,6 @@
-import type { BucketApproval, BucketBackups, ListedBackup, VolumeListing } from "@ployz/sdk";
+import type { BucketApproval, BucketBackups, ListedBackup } from "@ployz/sdk";
 import { dockerVolumeName } from "#/modules/runtime/naming";
+import { type VolumeListing } from "#/modules/config-store/store-view-types";
 
 
 export type BackupTier = "hourly" | "daily" | "weekly" | "monthly";

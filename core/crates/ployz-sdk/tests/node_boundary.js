@@ -51,26 +51,6 @@ test("startConnections takes an absent or null expectation as none", () => {
   pending.cancel();
 });
 
-for (const [name, call] of [
-  ["observeVolumes", (connections, expect) => binding.observeVolumes(connections, [], expect)],
-  ["observeCopies", (connections, expect) => binding.observeCopies(connections, expect)],
-  ["observeRunning", (connections, expect) => binding.observeRunning(connections, expect)],
-]) {
-  test(`${name} rejects with the refusal for the first argument that fails`, async () => {
-    const run = rpc(call);
-    await assert.rejects(run("not a list", null), invalid(MALFORMED));
-    if (!unixAccepted) await assert.rejects(run([{ unix: "/run/ployz.sock" }], null), invalid(MALFORMED));
-    await assert.rejects(run(tcp, { sealingPublicKey: "not-a-key" }), invalid(EXPECT));
-    await assert.rejects(run("not a list", { sealingPublicKey: "not-a-key" }), invalid(MALFORMED));
-  });
-}
-
-test("observeVolumes refuses a Docker Volume name after its Connections and expectation", async () => {
-  const run = rpc((connections, sought, expect) => binding.observeVolumes(connections, sought, expect));
-  await assert.rejects(run(tcp, [""], null), invalid("invalid Docker Volume name"));
-  await assert.rejects(run(tcp, [""], { sealingPublicKey: "not-a-key" }), invalid(EXPECT));
-});
-
 test("RuntimeRows refuses a broken stream order and keeps its fold for the reconnect", () => {
   const rows = new RuntimeRows();
   const apply = change => rows.apply(change);

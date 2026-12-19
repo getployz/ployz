@@ -1,4 +1,4 @@
-import type { ConfigQuery } from "@ployz/sdk";
+import { type ConfigQuery } from "#/modules/config-store/store-view-types";
 
 /**
  * The Config Store queries the Store answers only after Cloud looks at the Cluster (`domain-evidence.server.ts`): a

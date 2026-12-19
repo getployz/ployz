@@ -204,10 +204,9 @@ fn as_device(
 }
 
 /// Signed out with no context or local daemon: the fix is signing in, not a config file.
-/// The hidden test Store is never signed in, so it keeps the cause.
 fn signed_out_unless_configured(error: Error, signed_out: bool) -> Error {
     let no_config = matches!(error.context_error(), Some(ContextError::NoConfig));
-    if signed_out && no_config && !super::store::local_mode() {
+    if signed_out && no_config {
         LoginError::SignedOut.into()
     } else {
         error
@@ -419,30 +418,22 @@ pub(super) async fn reach(
         .map_err(|unreached| unreached.error)
 }
 
-/// Why [`reach_or_silent`] reached no Server, and whether that is because none answered.
+/// Why [`reach_or_silent`] reached no Server.
 pub(super) struct Unreached {
     pub(super) error: Error,
-    pub(super) silent: Option<Silent>,
 }
 
 impl From<Error> for Unreached {
     fn from(error: Error) -> Self {
-        Self {
-            error,
-            silent: None,
-        }
+        Self { error }
     }
 }
 
-/// [`reach`], telling a connection no Server answered apart from other failures. A route
-/// that enters by a Unix socket is never [`Silent`]: that is this host's own daemon, which
-/// `status` reports as this Server.
+/// [`reach`], with the failure that reached no Server.
 pub(super) async fn reach_or_silent(
     matches: &ArgMatches,
     context: Option<&str>,
 ) -> Result<Option<Reach>, Unreached> {
-    let direct = crate::cli::connection(matches);
-    let config = super::config_path(matches)?;
     let signed_out = match access(matches, context).await? {
         Access::Cloud(credential) => {
             let access = match cloud::account::server_access(&credential, false).await {
@@ -454,7 +445,6 @@ pub(super) async fn reach_or_silent(
                 }
                 Err(error) => return Err(Error::from(error).into()),
             };
-            let socket = by_socket(&access.connections);
             let dialed = match dial(matches, access).await {
                 Err(error) if cleared_holder(&error) => {
                     match cloud::account::server_access(&credential, true).await {
@@ -466,35 +456,15 @@ pub(super) async fn reach_or_silent(
             };
             return match dialed {
                 Ok(client) => Ok(client.map(Reach::Dial)),
-                Err(error) => Err(Unreached::of(error, socket)),
+                Err(error) => Err(error.into()),
             };
         }
         Access::Direct { signed_out } => signed_out,
     };
-    let socket = crate::connect::resolve_connections(
-        &config,
-        direct,
-        context,
-        &ployz_core::MachineLayout::production().socket(),
-    )
-    .is_ok_and(|selected| by_socket(&selected.connections));
     match direct_client(matches, context, signed_out).await {
         Ok(client) => Ok(Some(Reach::Dial(client))),
-        Err(error) => Err(Unreached::of(error, socket)),
+        Err(error) => Err(error.into()),
     }
-}
-
-impl Unreached {
-    fn of(error: Error, socket: bool) -> Self {
-        let silent = if socket { None } else { Silent::of(&error) };
-        Self { error, silent }
-    }
-}
-
-fn by_socket(connections: &[crate::context::Connection]) -> bool {
-    connections
-        .iter()
-        .any(|connection| matches!(connection.transport(), crate::context::Transport::Unix(_)))
 }
 
 /// What a forget reaches.
@@ -775,85 +745,6 @@ fn relayed(error: &ConnectError) -> bool {
     matches!(error, ConnectError::AllFailed { relayed: true, .. })
 }
 
-/// The Servers of a Cluster none of whose Servers answered, by name where the failure
-/// says which, empty when it doesn't, and whether it asked through Ployz Cloud's relay.
-pub(super) struct Silent {
-    names: Vec<String>,
-    relayed: bool,
-}
-
-impl Silent {
-    /// Whether `error` is a connection no Server answered: Servers Cloud knows that
-    /// didn't, or a dial whose every connection went unanswered. `None` when a daemon
-    /// answered, or the failure is about something else, such as Cloud itself.
-    pub(super) fn of(error: &Error) -> Option<Self> {
-        if let Some(ConnectFailure::Unanswered { servers, relayed }) = error.connect_failure() {
-            return Some(Self {
-                names: servers.clone(),
-                relayed: *relayed,
-            });
-        }
-        let ConnectError::AllFailed {
-            reached: false,
-            attempts,
-            server,
-            relayed,
-            ..
-        } = error.connect_error()?
-        else {
-            return None;
-        };
-        // With more than one connection, the one Server named is only the last tried.
-        Some(Self {
-            names: if *attempts == 1 {
-                server.iter().cloned().collect()
-            } else {
-                Vec::new()
-            },
-            relayed: *relayed,
-        })
-    }
-
-    pub(super) fn names(&self) -> &[String] {
-        &self.names
-    }
-
-    /// What to check, for the Server or Servers named.
-    pub(super) fn next(&self) -> &'static str {
-        match (self.names.as_slice(), self.relayed) {
-            ([_], false) => "Check that its Ployz daemon is running.",
-            (_, false) => "Check that the Ployz daemon is running on your Servers.",
-            ([_], true) => {
-                "Check that it is online, its Ployz daemon is running, and its outgoing https \
-                 isn't filtered."
-            }
-            (_, true) => {
-                "Check that your Servers are online, their Ployz daemon is running, and their \
-                 outgoing https isn't filtered."
-            }
-        }
-    }
-}
-
-impl std::fmt::Display for Silent {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let through = if self.relayed {
-            " through Ployz Cloud"
-        } else {
-            ""
-        };
-        match self.names.as_slice() {
-            [] => write!(formatter, "No Server is answering{through}"),
-            [one] => write!(formatter, "Server {one} isn't answering{through}"),
-            many => write!(
-                formatter,
-                "None of your Servers is answering{through} ({})",
-                super::joined(many)
-            ),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -898,10 +789,7 @@ mod tests {
         assert!(connect_full(leaf, None).await.is_err());
         assert!(connect_or_none(leaf, None).await.is_err());
         assert!(entries(leaf, None).await.is_err());
-        let Err(unreached) = reach_or_silent(leaf, None).await else {
-            panic!("a broken login reached a Server");
-        };
-        assert!(unreached.silent.is_none());
+        assert!(reach_or_silent(leaf, None).await.is_err());
         assert!(matches!(
             access(leaf, Some("prod")).await,
             Ok(Access::Direct { signed_out: false })
@@ -994,59 +882,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn silent_servers_are_named_as_cloud_names_them() {
-        let matches = crate::cli::command()
-            .try_get_matches_from(["ployz", "status"])
-            .unwrap();
-        let (held, gone) = ("a".repeat(32), "b".repeat(32));
-        let access = |unreachable: Vec<&String>| -> cloud::account::ServerAccess {
-            serde_json::from_value(json!({
-                "connections": [
-                    { "machine_id": held, "unix": "/nonexistent/ployz-test/daemon.sock" }
-                ],
-                "unreachable": unreachable,
-                "names": { held.clone(): "web-1" },
-            }))
-            .unwrap()
-        };
-        let silent = |access| async {
-            let Err(error) = dial(leaf_matches(&matches), access).await else {
-                panic!("dialed a Server that is not there");
-            };
-            Silent::of(&error).expect("no Server answered")
-        };
-
-        let one = silent(access(Vec::new())).await;
-        assert_eq!(one.to_string(), "Server web-1 isn't answering");
-        assert_eq!(one.next(), "Check that its Ployz daemon is running.");
-        let both = silent(access(vec![&gone])).await;
-        assert_eq!(
-            both.to_string(),
-            format!("None of your Servers is answering (web-1, {gone})")
-        );
-        assert_eq!(both.names(), ["web-1".to_owned(), gone]);
-    }
-
-    #[test]
-    fn a_server_silent_through_cloud_may_be_offline_or_filtered() {
-        let error = Error::from(ConnectError::AllFailed {
-            selection: crate::context::ConnectionSource::Cloud,
-            attempts: 1,
-            server: Some("machine-1".into()),
-            relayed: true,
-            retry: ployz_core::Retry::AfterRestart,
-            reached: false,
-            last: None,
-        });
-        let silent = Silent::of(&error).expect("no Server answered");
-        assert_eq!(
-            format!("{silent}. {}", silent.next()),
-            "Server machine-1 isn't answering through Ployz Cloud. Check that it is online, its \
-             Ployz daemon is running, and its outgoing https isn't filtered."
-        );
-    }
-
-    #[tokio::test]
     async fn a_cluster_whose_servers_all_fail_to_answer_comes_back_unanswered() {
         let matches = crate::cli::command()
             .try_get_matches_from(["ployz", "server", "forget", "web-1"])
@@ -1116,7 +951,6 @@ mod tests {
         );
         assert_eq!(report.details.get("unreachable"), Some(&json!([gone])));
         assert!(!servers_unanswered(&error), "{report:?}");
-        assert!(Silent::of(&error).is_none(), "{report:?}");
     }
 
     #[test]

@@ -1,8 +1,9 @@
-import type { DomainRow, Rollout, RowId, ServiceListing } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import type { RuntimeContainerRecord } from "#/modules/runtime/runtime.collection";
 import { chipWord, containerTrouble, deployChip, issuesLabel, issuesTone, nodeLabel, nodeIssues, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, type RuntimeLens, type ServiceIssue } from "./node-status";
 import { issuesText } from "./node-status-view";
+import { type DomainRow, type Rollout, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 const service: ServiceListing = { source: "image", change: null, applied: true, rollout: null, template: null, id: "web", row: "web:node" as RowId, name: "web", private_dns: "web" };
 /** A Service no Deploy confirmed yet. */

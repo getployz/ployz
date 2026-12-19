@@ -9,7 +9,6 @@ const expectRpcError = require("./expect-rpc-error");
 const addon = process.env.PLOYZ_SDK_ADDON;
 const pkg = process.env.PLOYZ_SDK_PACKAGE;
 const socketDirectory = process.env.PLOYZ_SOCKET_DIRECTORY;
-const connectionsFor = (id) => [{ unix: path.join(socketDirectory, `${id}.sock`) }];
 const machineId = process.env.PLOYZ_MACHINE_ID;
 const machineA = process.env.PLOYZ_MACHINE_A;
 const machineB = process.env.PLOYZ_MACHINE_B;
@@ -52,10 +51,6 @@ function volume(machine, name) {
 }
 
 (async () => {
-  // Malformed input is refused before any Server is dialed.
-  await expectRpc(() => sdk.observeVolumes("not connections", ["data"]), "invalid_argument");
-  await expectRpc(() => sdk.observeVolumes(connectionsFor(machineId), [""]), "invalid_argument");
-
   if (typeof sdk.Client.prototype.removeVolumes !== "function") {
     throw new Error("Client.removeVolumes must be a method");
   }

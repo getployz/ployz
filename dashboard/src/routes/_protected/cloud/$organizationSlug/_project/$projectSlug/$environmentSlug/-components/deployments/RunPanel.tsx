@@ -1,6 +1,5 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
-import type { DeploymentView, ServerRow } from "@ployz/sdk";
 import { ContainerLogs } from "../logs/container-logs";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { LatestButton, LogEmpty } from "../logs/log-scroll";
@@ -14,6 +13,7 @@ import { buildLabel, rowLabel, rowLight, rowStopped, rowTiming, type OutcomeRunN
 import { BoxIcon, DatabaseIcon, FolderIcon, HammerIcon, type LucideIcon } from "lucide-react";
 import { RunningTime } from "#/components/relative-time";
 import { formatDuration } from "#/utils/relative-time";
+import { type DeploymentView, type ServerRow } from "#/modules/config-store/store-view-types";
 
 export const runNodeIcons = {
   build: HammerIcon, service: BoxIcon, volume: DatabaseIcon, config: FolderIcon, untargeted: BoxIcon,

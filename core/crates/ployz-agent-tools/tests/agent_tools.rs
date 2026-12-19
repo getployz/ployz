@@ -2,10 +2,7 @@
 
 use std::path::PathBuf;
 
-use ployz_agent_tools::{
-    DESCRIPTION, INSTRUCTIONS, Place, Step, StoreAt, TITLE, ToolResult, catalog, start,
-};
-use ployz_store::OrganizationId;
+use ployz_agent_tools::{DESCRIPTION, INSTRUCTIONS, Step, TITLE, ToolResult, catalog, start};
 use serde_json::{Value, json};
 
 const CAP_BYTES: usize = 82_500;
@@ -146,21 +143,8 @@ fn descriptions_say_what_a_tool_does_and_name_at_most_one_other() {
 // Every input struct is `deny_unknown_fields`, written by hand or by `tool_input!`.
 #[test]
 fn every_tool_refuses_an_unknown_field_and_names_the_fields_it_has() {
-    let place = Place {
-        project: None,
-        environment: None,
-        store: StoreAt::Cloud {
-            organization: OrganizationId::parse("org").unwrap(),
-        },
-    };
     for tool in catalog(&[]) {
-        let (step, _) = start(
-            &tool.name,
-            json!({ "unknown_probe": 1 }),
-            &place,
-            "probe-0001",
-            &[],
-        );
+        let (step, _) = start(&tool.name, json!({ "unknown_probe": 1 }), "probe-0001", &[]);
         let Step::Done {
             result: ToolResult::Refused(refusal),
         } = step

@@ -4,7 +4,7 @@
 // .node binary. Nitro/Vinxi emit this file as ESM without CJS module globals.
 const native = require([".", "ployz-sdk.node"].join("/"));
 
-const { RpcError, throwRpcError, withRpcError, rpc, forward, bindAll } = require("./wrap.js");
+const { RpcError, throwRpcError, withRpcError, rpc, forward } = require("./wrap.js");
 const runtimeLogs = require("./runtime-logs.js");
 
 class Client {
@@ -259,15 +259,6 @@ async function connect(options) {
   }
 }
 
-async function openConfigStore(url, sealingSecret) {
-  return bindAll(await withRpcError(native.openConfigStore(url, sealingSecret)), native.ConfigStore);
-}
-
-const observeVolumes = rpc(native.observeVolumes);
-const observeCopies = rpc(native.observeCopies);
-const observeRunning = rpc(native.observeRunning);
-const observePreviewHomes = rpc(native.observePreviewHomes);
-const observeSigners = rpc(native.observeSigners);
 const allocateEnrollment = rpc(native.allocateEnrollment);
 const machineUpgradeAttemptId = rpc(native.machineUpgradeAttemptId);
 const ployzVersion = rpc(native.ployzVersion);
@@ -290,12 +281,6 @@ forward(RuntimeRows, native.RuntimeRows, []);
 // Shorthand entries only: Node's CommonJS export lexer stops at the first non-identifier value, and every name it
 // misses is unavailable to `import { name } from "@ployz/sdk"`.
 module.exports = {
-  openConfigStore,
-  observeVolumes,
-  observeCopies,
-  observeRunning,
-  observePreviewHomes,
-  observeSigners,
   allocateEnrollment,
   machineUpgradeAttemptId,
   ployzVersion,

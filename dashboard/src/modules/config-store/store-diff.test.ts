@@ -1,7 +1,8 @@
-import type { DiffView, JsonValue, ServiceSettingChange } from "@ployz/sdk";
+import type { JsonValue, ServiceSettingChange } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { withoutSealedBefore } from "#/modules/config-store/store-diff";
+import { type DiffView } from "#/modules/config-store/store-view-types";
 
 it("keeps no plain value of a variable the reviewed change seals, as the Store keeps none once that change saves", () => {
   const change = (path: string, before: JsonValue, after: JsonValue): ServiceSettingChange =>

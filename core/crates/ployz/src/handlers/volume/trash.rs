@@ -1,23 +1,19 @@
 use crate::cluster::ClientExt as _;
+use crate::volume::restore::copies;
 use std::path::PathBuf;
 
 use chrono::DateTime;
-use clap::{ArgAction, ArgMatches, Command, parser::ValueSource};
-use ployz_core::authority::{
-    SignerKey, Timestamp, TrashAction, TrashApproval, TrashIntoApproval, TrashIntoTerms, TrashTerms,
-};
+use clap::{ArgAction, ArgMatches, Command};
+use ployz_core::authority::{SignerKey, Timestamp, TrashAction, TrashApproval, TrashTerms};
 use ployz_core::{
-    BirthNonce, ContainerAction, DockerVolumeName, EmptyTrashRequest, EnvironmentValues, Hint,
-    ListTrashRequest, MachineId, MachineLayout, ProvisionedVolumeMaximumBytes, Replace,
-    RestoreTrashRequest, RpcErrorCode, SealingPublicKey, ServiceObservation, TrashEmptied,
-    TrashEntry, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, TrashRestoredInto,
-    UnreadableTrash, VolumeBirth, op,
+    ContainerAction, DockerVolumeName, EmptyTrashRequest, EnvironmentValues, Hint,
+    ListTrashRequest, MachineId, MachineLayout, Replace, RestoreTrashRequest, RpcErrorCode,
+    SealingPublicKey, ServiceObservation, TrashEmptied, TrashEntry, TrashId, TrashList, TrashPlace,
+    TrashRestore, TrashRestored, UnreadableTrash, op,
 };
-use ployz_store::{NamespacesQuery, OwnedNamespace};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::restore::copies;
 use crate::cli::{Rerun, base, config_path, positional};
 use crate::cloud;
 use crate::cloud::account::Credential;
@@ -26,7 +22,7 @@ use crate::cluster::{Call, Deadline};
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
-use crate::handlers::{Error, leaf_matches, runtime, store};
+use crate::handlers::{Error, leaf_matches, runtime};
 use crate::sdk::TrashRestores;
 use crate::ui::{Cell, Table};
 
@@ -43,18 +39,11 @@ pub(in crate::handlers) fn list_command(command: Command) -> Command {
 }
 
 pub(in crate::handlers) fn restore_command(command: Command) -> Command {
-    store::scoped(base(
+    base(
         command,
         "Put deleted Volume data back from a Server's Trash",
-    ))
-    .arg(id_arg(true).help("Trash entry ID, from ployz volume trash ls"))
-    .arg(
-        clap::Arg::new("into")
-            .long("into")
-            .value_name("NAME")
-            .conflicts_with_all(["replace", "even-with-data"])
-            .help("Restore this Trash entry as a new Volume in an Environment"),
     )
+    .arg(id_arg(true).help("Trash entry ID, from ployz volume trash ls"))
     .arg(
         clap::Arg::new("replace")
             .long("replace")
@@ -175,14 +164,6 @@ pub(in crate::handlers) fn restore(
     let id = *matches
         .get_one::<TrashId>("id")
         .ok_or_else(|| Error::usage("ID is required"))?;
-    if matches.contains_id("into") {
-        return restore_into(root, matches, id, out);
-    }
-    if matches.value_source("project") == Some(ValueSource::CommandLine)
-        || matches.value_source("env") == Some(ValueSource::CommandLine)
-    {
-        return Err(Error::usage("--project and --env only apply with --into."));
-    }
     let replace = matches.get_flag("replace").then(|| {
         if matches.get_flag("even-with-data") {
             Replace::Any
@@ -198,10 +179,7 @@ pub(in crate::handlers) fn restore(
         };
         Ok::<_, Error>((server, restored))
     })?;
-    let (note, next) = match restored.place {
-        TrashPlace::Root if replace.is_none() => volume_next(root, &restored.name),
-        TrashPlace::Root | TrashPlace::Slot | TrashPlace::Copy => (None, Vec::new()),
-    };
+    let next: Vec<String> = Vec::new();
     out.reply(
         &json!({ "server": server.name, "restored": restored, "next": next }),
         || {
@@ -224,209 +202,6 @@ pub(in crate::handlers) fn restore(
                     "The copy it replaced is in {}'s Trash as {replaced} for 7 days.",
                     server.name
                 ));
-            }
-            if let Some(note) = &note {
-                crate::ui::note(note);
-            }
-            for next in &next {
-                crate::ui::hint(&Hint::Next(next.clone()));
-            }
-        },
-    )
-    .map_err(Into::into)
-}
-
-const DEFAULT_RESTORE_BOUND_BYTES: u64 = 5_000_000_000;
-const MIN_RESTORE_BOUND_BYTES: u64 = 1_000_000;
-
-#[derive(Deserialize)]
-struct RestoredIntoOutput {
-    restored: TrashRestoredInto,
-}
-
-fn restore_trash_bound(entry: &TrashEntry) -> Result<ProvisionedVolumeMaximumBytes, Error> {
-    let base = entry
-        .bound_bytes
-        .unwrap_or_else(|| entry.used_bytes.max(DEFAULT_RESTORE_BOUND_BYTES));
-    let bytes = base.max(entry.used_bytes).max(MIN_RESTORE_BOUND_BYTES);
-    ProvisionedVolumeMaximumBytes::try_from(bytes).map_err(Error::command)
-}
-
-fn restore_into_next(
-    project: &ployz_store::ProjectName,
-    environment: &ployz_store::EnvironmentName,
-    volume: &ployz_store::VolumeName,
-) -> Vec<String> {
-    let scope = format!(
-        "--project {} --env {}",
-        shell_words::quote(project.as_str()),
-        shell_words::quote(environment.as_str()),
-    );
-    vec![
-        format!("ployz set SERVICE.mounts.{volume}=/path {scope}"),
-        format!("ployz deploy {scope}"),
-    ]
-}
-
-fn restore_into(
-    root: &ArgMatches,
-    matches: &ArgMatches,
-    id: TrashId,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    let into_name = store::volume_name(matches, "into")?;
-    let server_name = matches
-        .get_one::<String>("server")
-        .ok_or_else(|| Error::usage("--into restores through Ployz Cloud; pass --server NAME."))?;
-    let environment = store::environment(matches)?;
-    let store = store::store(root)?;
-    let runtime = runtime()?;
-    let server = runtime.block_on(through_cloud(root, server_name))?;
-    let Reach::Cloud(cloud) = &server.reach else {
-        unreachable!("through_cloud always returns Reach::Cloud");
-    };
-    let entry = cloud
-        .trash
-        .entries
-        .iter()
-        .find(|entry| entry.id == id)
-        .ok_or_else(|| {
-            Error::not_found(format!("{}'s Trash holds no entry {id}.", server.name)).hint(
-                Hint::Inspect(format!(
-                    "ployz volume trash ls --server {}",
-                    shell_words::quote(&server.name)
-                )),
-            )
-        })?;
-    let cluster = cloud.cluster.ok_or_else(|| {
-        Error::unavailable("Couldn't read your cluster's key. Try again. Nothing was restored.")
-    })?;
-    let signing = cloud.signing("Nothing was restored.")?;
-    let bound = restore_trash_bound(entry)?;
-    let at = Timestamp::from_millis(
-        u64::try_from(entry.trashed_at.max(0))
-            .unwrap_or(0)
-            .saturating_mul(1000),
-    )
-    .map_err(Error::command)?;
-    let entry_name = entry.name.to_string();
-    let (made_at, nonce) = (
-        Timestamp::now(),
-        BirthNonce::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
-    );
-    let staged = store.write(&ployz_store::RestoreTrash {
-        id: ployz_store::VolumeId::parse(store::mint())?,
-        environment,
-        name: into_name.clone(),
-        trash_id: id,
-        machine: server.id,
-        source_name: entry_name.clone(),
-        bound,
-        at,
-        made_at,
-        nonce,
-    })?;
-    let signed_approval = (|| -> Result<String, Error> {
-        if staged.birth
-            != (VolumeBirth {
-                namespace: staged.namespace.clone(),
-                name: into_name.to_string(),
-                made_at,
-                nonce,
-                adopts: None,
-                first_on: Some(server.id),
-                restored: true,
-            })
-        {
-            return Err(Error::conflict(format!(
-                "The Store staged {into_name} as another Volume than this computer asked for, so this CLI won't sign it."
-            )));
-        }
-        let approval = TrashIntoApproval::drafted(&TrashIntoTerms {
-            cluster,
-            machine: server.id,
-            id,
-            namespace: staged.namespace.clone(),
-            into: staged.into.clone(),
-            birth: staged.birth.clone(),
-            issued_at: Timestamp::now(),
-            signer: SignerKey::Device(signing.device_key()),
-        });
-        serde_json::to_string(&signing.sign(&approval)?).map_err(Error::command)
-    })();
-    let discard_staged = || {
-        if let Ok(path) =
-            ployz_store::SettingPath::parse(&format!("volumes.{}", staged.volume.name))
-        {
-            let _ = store.try_write(&ployz_store::Discard {
-                paths: Vec::new(),
-                environment: ployz_store::EnvironmentRef {
-                    project: Some(staged.environment.project.clone()),
-                    environment: Some(staged.environment.name.clone()),
-                },
-                target: None,
-                path: Some(path),
-                version: None,
-            });
-        }
-    };
-    let approval_json = match signed_approval {
-        Ok(json) => json,
-        Err(error) => {
-            discard_staged();
-            return Err(error);
-        }
-    };
-    let key = uuid::Uuid::new_v4().to_string();
-    let ran = runtime
-        .block_on(crate::published::run_on(
-            &cloud.credential,
-            "server_trash_restore_into",
-            json!({
-                "machine": server.id,
-                "project": staged.environment.project,
-                "environment": staged.environment.name,
-                "bound": bound.get(),
-                "approval": approval_json,
-            }),
-            cloud::http::Carried::key(&key),
-        ))
-        .map_err(|error| {
-            let error: Error = error.into();
-            if !matches!(
-                error.report().code,
-                RpcErrorCode::Unavailable | RpcErrorCode::Internal | RpcErrorCode::Unknown(_)
-            ) {
-                discard_staged();
-            }
-            error
-        })?;
-    let RestoredIntoOutput { restored } =
-        serde_json::from_value(ran.output).map_err(|_| unread())?;
-    let next = restore_into_next(
-        &staged.environment.project,
-        &staged.environment.name,
-        &staged.volume.name,
-    );
-    out.reply(
-        &json!({
-            "server": server.name,
-            "restored": restored,
-            "volume": staged.volume,
-            "environment": staged.environment,
-            "next": next,
-        }),
-        || {
-            crate::ui::stream(format!(
-                "Restored {} from {} into {}/{} as {}. No service mounts it yet.",
-                entry_name,
-                server.name,
-                staged.environment.project,
-                staged.environment.name,
-                staged.volume.name,
-            ));
-            for next in &next {
-                crate::ui::hint(&Hint::Next(next.clone()));
             }
         },
     )
@@ -718,55 +493,6 @@ fn uncertain(root: &ArgMatches, server: &Server, id: TrashId, error: Error) -> E
             ))
             .hint(Rerun::again(root).sudo_as_invoked()),
     }
-}
-
-/// After a deleted Volume comes back: the deployment that mounts it, the discard that keeps
-/// the next deploy from deleting it again, and the save that keeps an automatic deploy from
-/// doing so, in the Project and Environment that own it when a Store says which.
-fn volume_next(root: &ArgMatches, name: &DockerVolumeName) -> (Option<String>, Vec<String>) {
-    let owner = owner(root, name);
-    let (scope, where_) = match &owner {
-        Some(owned) => (
-            format!(
-                " --project {} --env {}",
-                shell_words::quote(owned.project.as_str()),
-                shell_words::quote(owned.environment.as_str())
-            ),
-            format!("In {}/{}", owned.project, owned.environment),
-        ),
-        None => (
-            " --project PROJECT --env ENV".to_owned(),
-            format!(
-                "In the environment whose Namespace is {}",
-                name.as_str()
-                    .split_once('_')
-                    .map_or(name.as_str(), |(namespace, _)| namespace)
-            ),
-        ),
-    };
-    let note = format!(
-        "{where_}, redeploy a deployment from before the removal, then discard the removal. \
-         Review it with `ployz diff` and save it before any automatic deploy runs, or that \
-         deploy deletes the Volume again."
-    );
-    let next = vec![
-        format!("ployz deployment redeploy DEPLOYMENT{scope}"),
-        format!("ployz discard volumes.VOLUME{scope}"),
-        format!("ployz deploy --skip-deploy{scope}"),
-    ];
-    (Some(note), next)
-}
-
-/// The Project and Environment whose Namespace `name` sits in, when this CLI reaches a Store.
-fn owner(root: &ArgMatches, name: &DockerVolumeName) -> Option<OwnedNamespace> {
-    let (namespace, _) = name.as_str().split_once('_')?;
-    let store = crate::handlers::store::reachable(root).ok().flatten()?;
-    store
-        .try_read(&NamespacesQuery {})
-        .ok()?
-        .namespaces
-        .into_iter()
-        .find(|owned| owned.namespace.as_str() == namespace)
 }
 
 /// The IDs `trash empty` names.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { RowId, SettingRow } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import * as selectors from "#/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector";
@@ -11,6 +11,7 @@ import * as commits from "./StoreSourceStrip";
 import { StoreSourceSection, type StoreService } from "./StoreServiceDrawer";
 import * as storeView from "#/modules/config-store/store-view.queries";
 import * as freshness from "#/modules/config-store/store-freshness";
+import { type SettingRow } from "#/modules/config-store/store-view-types";
 
 beforeEach(() => {
   vi.spyOn(storeView, "useStoreView").mockReturnValue({ ok: false, message: "" } as never);

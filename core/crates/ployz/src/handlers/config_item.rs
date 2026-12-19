@@ -3,22 +3,11 @@
 //! rename and delete it. Every change is staged in Working State until a Deploy.
 //! A file reads Service variables as `${{ SERVICE.KEY }}`.
 
-use clap::{ArgAction, ArgMatches, Command};
-use ployz_core::config::{FileMode, ReviewLifecycleKind};
-use ployz_core::{ConfigFileName, ConfigName, ServiceName};
-use ployz_store::{
-    AttachConfig, ConfigId, ConfigItemQuery, ConfigListing, ConfigMountAt, ConfigStaged,
-    ConfigSummary, ConfigsQuery, CreateConfig, DeleteConfig, DetachConfig, PutConfigFile,
-    RemoveConfigFile, RenameConfig,
-};
+use clap::{ArgAction, Command};
+use ployz_core::config::FileMode;
 
-use super::input::{self, InputError, Source};
-use super::shared::staged::{StagedReport, Then};
-use super::store;
-use super::{Error, leaf_matches, required};
+use super::place;
 use crate::cli::{base, positional, switch, value};
-use crate::coded::Coded;
-use crate::ui::{Cell, Fields, Table, Tone};
 
 pub(super) fn group(command: Command) -> Command {
     base(
@@ -29,7 +18,7 @@ pub(super) fn group(command: Command) -> Command {
 }
 
 pub(super) fn create_command(command: Command) -> Command {
-    store::scoped(command.about("Add a Config; staged until you deploy"))
+    place::scoped(command.about("Add a Config; staged until you deploy"))
         .arg(positional("name", true).help("Config name, unique in the Environment"))
         .arg(
             value("mount", None)
@@ -40,7 +29,7 @@ pub(super) fn create_command(command: Command) -> Command {
 }
 
 pub(super) fn put_command(command: Command) -> Command {
-    store::scoped(command.about("Write one file into a Config, from --from or stdin; staged"))
+    place::scoped(command.about("Write one file into a Config, from --from or stdin; staged"))
         .arg(positional("config", true).help("Config name"))
         .arg(
             positional("file", true)
@@ -76,33 +65,33 @@ pub(super) fn put_command(command: Command) -> Command {
 }
 
 pub(super) fn remove_file_command(command: Command) -> Command {
-    store::scoped(command.about("Remove one file from a Config; staged"))
+    place::scoped(command.about("Remove one file from a Config; staged"))
         .arg(positional("config", true).help("Config name"))
         .arg(positional("file", true).help("Path of the file inside the Config"))
 }
 
 pub(super) fn inspect_command(command: Command) -> Command {
-    store::scoped(command.about("Show a Config, its files' text and its mounts"))
+    place::scoped(command.about("Show a Config, its files' text and its mounts"))
         .arg(positional("config", true).help("Config name"))
 }
 
 pub(super) fn list_command(command: Command) -> Command {
-    store::scoped(command.about("List Configs and what the next Deploy does to them"))
+    place::scoped(command.about("List Configs and what the next Deploy does to them"))
 }
 
 pub(super) fn rename_command(command: Command) -> Command {
-    store::scoped(command.about("Rename a Config; its files and mounts stay"))
+    place::scoped(command.about("Rename a Config; its files and mounts stay"))
         .arg(positional("config", true).help("Config name"))
         .arg(positional("name", true).help("Its new name, unique in the Environment"))
 }
 
 pub(super) fn delete_command(command: Command) -> Command {
-    store::scoped(command.about("Remove a Config and unmount it everywhere"))
+    place::scoped(command.about("Remove a Config and unmount it everywhere"))
         .arg(positional("config", true).help("Config name"))
 }
 
 pub(super) fn mount_command(command: Command) -> Command {
-    store::scoped(command.about("Mount a Config into a Service at a directory"))
+    place::scoped(command.about("Mount a Config into a Service at a directory"))
         .arg(positional("service", true).help("Service name"))
         .arg(positional("config", true).help("Config name"))
         .arg(positional("dir", false).help("Absolute directory, like /etc/nginx/conf.d"))
@@ -110,7 +99,7 @@ pub(super) fn mount_command(command: Command) -> Command {
 }
 
 pub(super) fn unmount_command(command: Command) -> Command {
-    store::scoped(command.about("Unmount a Config from a Service"))
+    place::scoped(command.about("Unmount a Config from a Service"))
         .arg(positional("service", true).help("Service name"))
         .arg(positional("config", true).help("Config name"))
 }
@@ -120,329 +109,4 @@ fn id_flag(name: &'static str, help: &'static str) -> clap::Arg {
         .value_name("ID")
         .value_parser(clap::value_parser!(u32))
         .help(help)
-}
-
-pub(super) fn create(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let mounts = matches
-        .get_many::<String>("mount")
-        .into_iter()
-        .flatten()
-        .map(|mount| {
-            let (service, dir) = mount
-                .split_once(':')
-                .and_then(|(service, dir)| Some((ServiceName::parse(service).ok()?, dir)))
-                .ok_or_else(|| {
-                    Error::usage("Expected --mount SERVICE:/DIR, like web:/etc/sentry")
-                })?;
-            Ok(ConfigMountAt {
-                service,
-                dir: dir.to_owned(),
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let created = store::store(root)?.write(&CreateConfig {
-        id: ConfigId::parse(store::mint())?,
-        environment: store::environment(matches)?,
-        name: config_name(matches, "name")?,
-        mounts,
-    })?;
-    staged(matches, out, &created, "Staged new Config", "")
-}
-
-pub(super) fn put(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let source = matches
-        .get_one::<String>("from")
-        .map_or(Source::Stdin, |from| Source::of(from));
-    let input = input::read(source, "a Config file").map_err(|error| match error {
-        InputError::Unreadable {
-            source: Source::Path(path),
-            error,
-        } => Error::caused(error.code(), format!("Can't read --from {path}"), error),
-        other @ (InputError::Unreadable { .. }
-        | InputError::TooLong { .. }
-        | InputError::NotText { .. }) => other.into(),
-    })?;
-    let file = file_name(matches)?;
-    let content = input.text().map_err(|_| {
-        Error::usage(format!(
-            "{file}: a Config file is UTF-8 text; this one is binary"
-        ))
-    })?;
-    let mode = if matches.get_flag("executable") {
-        Some(FileMode::EXECUTABLE)
-    } else {
-        matches.get_one::<FileMode>("mode").copied()
-    };
-    let config = config_name(matches, "config")?;
-    let unchanged = format!(
-        "Config {config} already holds {} as given",
-        crate::ui::escaped(&file.to_string())
-    );
-    let put = store::store(root)?.write(&PutConfigFile {
-        environment: store::environment(matches)?,
-        config,
-        file,
-        content,
-        mode,
-        uid: matches.get_one("uid").copied(),
-        gid: matches.get_one("gid").copied(),
-    })?;
-    staged(matches, out, &put, "Staged Config", &unchanged)
-}
-
-pub(super) fn remove_file(
-    root: &ArgMatches,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let removed = store::store(root)?.write(&RemoveConfigFile {
-        environment: store::environment(matches)?,
-        config: config_name(matches, "config")?,
-        file: file_name(matches)?,
-    })?;
-    staged(matches, out, &removed, "Staged Config", "")
-}
-
-pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let view = store::store(root)?.read(&ConfigsQuery {
-        environment: store::environment(matches)?,
-    })?;
-    let mut table = Table::new(
-        ["CONFIG", "FILES", "MOUNTS", "NEXT DEPLOY"],
-        format!("No Configs in {} yet.", view.environment.name),
-    );
-    for listing in &view.configs {
-        table.row([
-            Cell::from(listing.config.name.to_string()),
-            Cell::from(files_word(&listing.config)),
-            Cell::from(mounts_word(&listing.mounts)),
-            next_deploy(listing)
-                .map_or_else(|| Cell::from(""), |word| Cell::status(word, Tone::Change)),
-        ]);
-    }
-    out.list(&view, &table).map_err(Into::into)
-}
-
-fn next_deploy(listing: &ConfigListing) -> Option<String> {
-    if !listing.deployed && listing.change != Some(ReviewLifecycleKind::Delete) {
-        return Some("new".to_owned());
-    }
-    if let Some(change) = &listing.change {
-        return Some(super::store::word(change));
-    }
-    let mounts: Vec<String> = listing
-        .mount_changes
-        .iter()
-        .map(|change| match (&change.before, &change.after) {
-            (None, _) => format!("mount on {}", change.service),
-            (_, None) => format!("unmount from {}", change.service),
-            (Some(_), Some(_)) => format!("move on {}", change.service),
-        })
-        .collect();
-    (!mounts.is_empty()).then(|| mounts.join(", "))
-}
-
-pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let view = store::store(root)?.read(&ConfigItemQuery {
-        environment: store::environment(matches)?,
-        config: config_name(matches, "config")?.into(),
-    })?;
-    let listing = &view.config;
-    let mut record = Fields::new()
-        .field("config", &listing.config.name)
-        .field("id", &listing.config.id);
-    if let Some(word) = next_deploy(listing) {
-        record.push("next deploy", word);
-    }
-    for mount in &listing.mounts {
-        record.push(
-            "mounted by",
-            format_args!("{} at {}", mount.service, mount.dir),
-        );
-    }
-    out.reply(&view, || {
-        crate::ui::record(&record);
-        for file in &listing.config.files {
-            crate::ui::stream(format_args!(
-                "\n{} ({}, mode {}, uid {}, gid {})",
-                crate::ui::escaped(&file.name.to_string()),
-                ployz_core::Bytes(file.bytes as u64),
-                file.mode,
-                file.uid,
-                file.gid
-            ));
-            if let Some(text) = view.contents.get(&file.name) {
-                crate::ui::stream(text);
-            }
-        }
-    })
-    .map_err(Into::into)
-}
-
-pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let renamed = store::store(root)?.write(&RenameConfig {
-        environment: store::environment(matches)?,
-        config: config_name(matches, "config")?,
-        name: config_name(matches, "name")?,
-    })?;
-    let unchanged = format!("Config {} already has that name", renamed.config.name);
-    staged(
-        matches,
-        out,
-        &renamed,
-        "Staged rename of Config",
-        &unchanged,
-    )
-}
-
-pub(super) fn delete(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let deleted = store::store(root)?.write(&DeleteConfig {
-        environment: store::environment(matches)?,
-        config: config_name(matches, "config")?,
-    })?;
-    staged(matches, out, &deleted, "Staged delete of Config", "")
-}
-
-pub(super) fn mount(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let dir = mount_dir(matches)?;
-    let service = store::service_name(matches, "service")?;
-    let mounted = store::store(root)?.write(&AttachConfig {
-        environment: store::environment(matches)?,
-        service: service.clone(),
-        config: config_name(matches, "config")?,
-        dir,
-    })?;
-    let unchanged = format!(
-        "{service} already mounts Config {} there",
-        mounted.config.name
-    );
-    staged(matches, out, &mounted, "Staged mount of Config", &unchanged)
-}
-
-/// `DIR`, or for `config add`'s `SERVICE:/DIR` typed here, the order this takes.
-fn mount_dir(matches: &ArgMatches) -> Result<String, Error> {
-    if let Some(dir) = matches.get_one::<String>("dir") {
-        return Ok(dir.clone());
-    }
-    let words =
-        ["service", "config"].map(|id| matches.get_one::<String>(id).map_or("", String::as_str));
-    let split = |word: &str| {
-        word.split_once(":/")
-            .map(|(service, dir)| (service.to_owned(), format!("/{dir}")))
-    };
-    let (service, config, dir) = match (split(words[0]), split(words[1])) {
-        (_, Some((service, dir))) => (service, words[0], dir),
-        (Some((service, dir)), None) => (service, words[1], dir),
-        (None, None) => return Err(Error::usage("dir is required")),
-    };
-    Err(Error::usage(format!(
-        "config mount takes SERVICE CONFIG DIR: ployz config mount {service} {config} {dir}"
-    )))
-}
-
-pub(super) fn unmount(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let service = store::service_name(matches, "service")?;
-    let unmounted = store::store(root)?.write(&DetachConfig {
-        environment: store::environment(matches)?,
-        service: service.clone(),
-        config: config_name(matches, "config")?,
-    })?;
-    let unchanged = format!("{service} does not mount Config {}", unmounted.config.name);
-    staged(
-        matches,
-        out,
-        &unmounted,
-        "Staged unmount of Config",
-        &unchanged,
-    )
-}
-
-fn files_word(config: &ConfigSummary) -> String {
-    config
-        .files
-        .iter()
-        .map(|file| crate::ui::escaped(&file.name.to_string()))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn mounts_word(mounts: &[ConfigMountAt]) -> String {
-    mounts
-        .iter()
-        .map(|mount| format!("{}:{}", mount.service, mount.dir))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-/// A staged Config change and `ployz diff` to review it. A change that was already
-/// so says nothing changed and why: `unchanged`.
-fn staged(
-    matches: &ArgMatches,
-    out: crate::ui::Answer,
-    result: &ConfigStaged,
-    what: &str,
-    unchanged: &str,
-) -> Result<crate::ui::Done, Error> {
-    // A person is never told the next command here; `--json` carries it.
-    let (_, done) = StagedReport::of(
-        matches,
-        result,
-        format!("{what} {}", result.config.name),
-        unchanged.to_owned(),
-        Then::Diff,
-    )
-    .reply_changes(out, || {
-        for file in &result.config.files {
-            crate::ui::stream(format_args!(
-                "  {} ({}, mode {})",
-                crate::ui::escaped(&file.name.to_string()),
-                ployz_core::Bytes(file.bytes as u64),
-                file.mode
-            ));
-        }
-    })?;
-    Ok(done)
-}
-
-fn config_name(matches: &ArgMatches, arg: &str) -> Result<ConfigName, Error> {
-    ConfigName::parse(required(matches, arg)?).map_err(|_| {
-        Error::usage(
-            "Expected a Config name: up to 63 lowercase letters, digits and -, starting and ending with a letter or digit, like sentry",
-        )
-    })
-}
-
-fn file_name(matches: &ArgMatches) -> Result<ConfigFileName, Error> {
-    ConfigFileName::parse(required(matches, "file")?).map_err(|_| {
-        Error::usage(
-            "Expected a file path inside the Config: up to 4 segments, none empty, . or .., like conf.d/site.conf",
-        )
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_mount_written_as_service_colon_dir_names_the_order_mount_takes() {
-        let refused = |args: &[&str]| {
-            let matches = mount_command(Command::new("mount"))
-                .try_get_matches_from(std::iter::once("mount").chain(args.iter().copied()))
-                .unwrap();
-            mount_dir(&matches).unwrap_err().to_string()
-        };
-        let hint = "config mount takes SERVICE CONFIG DIR: ployz config mount web app /etc/app";
-        assert_eq!(refused(&["app", "web:/etc/app"]), hint);
-        assert_eq!(refused(&["web:/etc/app", "app"]), hint);
-        assert_eq!(refused(&["web", "app"]), "dir is required");
-    }
 }

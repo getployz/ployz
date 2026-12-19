@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { ZapIcon } from "lucide-react";
-import type { ConfigCommand, DomainRow, JsonValue, ServiceSettingChange } from "@ployz/sdk";
+import type { JsonValue, ServiceSettingChange } from "@ployz/sdk";
 import { useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { CatchBoundary, Link, type ErrorComponentProps } from "@tanstack/react-router";
 import { RouteErrorAlert } from "#/components/route-error-alert";
@@ -21,6 +21,7 @@ import { failureReason } from "#/components/store-write/use-commit-hold";
 import type { CustomDomain } from "./CustomDomainDialog";
 import { DomainTitle, PendingActions, PublicDomainRow, storeStatusView } from "./domain-row";
 import type { LoginChange, LoginSource } from "./domain-login";
+import { type ConfigCommand, type DomainRow } from "#/modules/config-store/store-view-types";
 
 const ManagedDomainDialog = lazy(() => import("./ManagedDomain").then(({ ManagedDomainDialog }) => ({ default: ManagedDomainDialog })));
 const CustomDomainDialog = lazy(() => import("./CustomDomainDialog").then(({ CustomDomainDialog }) => ({ default: CustomDomainDialog })));

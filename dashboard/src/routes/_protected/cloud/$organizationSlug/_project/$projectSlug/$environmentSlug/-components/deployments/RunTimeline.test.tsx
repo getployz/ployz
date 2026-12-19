@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from "@testing-library/react";
-import type { DeploymentView } from "@ployz/sdk";
 import { afterEach, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { machineId } from "#/test/ids";
 import { makeRunGraph } from "#/modules/config-store/deployments/run-graph";
 import { RunTimeline } from "./RunTimeline";
+import { type DeploymentView } from "#/modules/config-store/store-view-types";
 
 afterEach(cleanup);
 

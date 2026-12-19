@@ -127,8 +127,8 @@ image makes when no volume is mounted at its data directory, stay on the drained
 `ployz server volumes web-1` lists them, and
 [`prune`](../services/services.md#delete-the-volumes-a-server-kept) deletes them.
 
-Signed out, `ployz server drain` moves nothing that might need a signature on another server, and
-asks you to run `ployz login` first.
+`ployz server drain` moves copies as your approved device. Over SSH or a key, it moves
+nothing that might need a signature elsewhere.
 
 ### Services with a volume
 

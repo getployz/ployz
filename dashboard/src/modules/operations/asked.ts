@@ -1,5 +1,6 @@
-import type { DestructiveEffect, JsonValue, OperationVerb } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import type { Operation } from "#/modules/policy/decide";
+import { type DestructiveEffect, type OperationVerb } from "#/modules/config-store/store-view-types";
 
 /** An operation as a person says yes to it: what it acts on, its verb and name, and the preview and effects its digest binds. */
 export type OperationAsked = {

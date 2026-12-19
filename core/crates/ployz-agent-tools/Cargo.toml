@@ -14,7 +14,6 @@ path = "tests/integration.rs"
 base64 = "0.22.1"
 hex = "0.4.3"
 ployz-core.workspace = true
-ployz-store.workspace = true
 regex = "1.13.1"
 ring = "0.17.14"
 schemars = "1.2.2"
@@ -25,7 +24,6 @@ ts-rs.workspace = true
 uuid = { version = "1.24.0", features = ["serde", "v4", "v5"] }
 
 [dev-dependencies]
-ployz-store = { workspace = true, features = ["test-support"] }
 tempfile = "3.27.0"
 
 [lints]

@@ -3,10 +3,10 @@ import { renderHook } from "@testing-library/react";
 import { MutationObserver, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { expect, it } from "vitest";
-import type { ConfigCommand } from "@ployz/sdk";
 import { storeWriteKey, useStorePendingNodes } from "./store-pending";
 import { createConfigCommand } from "./store-configs";
 import { createVolumeCommand } from "./store-volumes";
+import { type ConfigCommand } from "#/modules/config-store/store-view-types";
 
 const environment = { project: "shop", environment: "production" };
 const staging = { project: "shop", environment: "staging" };

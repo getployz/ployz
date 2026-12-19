@@ -1,6 +1,7 @@
-import type { HistoryAction, JsonValue, NotSetVariable } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { Schema } from "effect";
 import { listNames } from "#/lib/plural";
+import { type HistoryAction, type NotSetVariable } from "#/modules/config-store/store-view-types";
 
 /** The toast after Undo or Roll back brought sealed variables back without their values. */
 export function notSetToast(action: HistoryAction, notSet: readonly NotSetVariable[]) {

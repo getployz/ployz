@@ -1,6 +1,7 @@
-import type { DeploymentView, RowTransition, ServerRow, StepName as AnyStepName } from "@ployz/sdk";
+import type { StepName as AnyStepName } from "@ployz/sdk";
 import { rowTiming, type RunGraph, type RunNode } from "./run-graph";
 import { formatRunSpan } from "./run-waterfall";
+import { type DeploymentView, type RowTransition, type ServerRow } from "#/modules/config-store/store-view-types";
 
 /** What a row was doing between two of its recorded states. */
 export type SpanKind = "waiting" | "pull" | "create" | "start" | "health" | "hook" | "switch" | "stop" | "remove" | "rollback";

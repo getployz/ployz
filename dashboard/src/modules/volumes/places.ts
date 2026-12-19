@@ -1,6 +1,7 @@
 import { lossMoment } from "#/utils/relative-time";
-import type { Placed, Places, VolumeListing } from "@ployz/sdk";
+import type { Placed, Places } from "@ployz/sdk";
 import { bytesText } from "#/lib/size";
+import { type VolumeListing } from "#/modules/config-store/store-view-types";
 
 export function usedText({ usage }: Places) {
   if (usage === null) return null;

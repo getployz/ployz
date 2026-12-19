@@ -20,7 +20,7 @@ mod approvals;
 pub mod cleanup;
 mod exec;
 mod machine_calls;
-pub use approvals::{Approvals, KeptVersions, RuleProofs, kept_query};
+pub use approvals::{Approvals, RuleProofs};
 pub use exec::{MoveEnd, MoveError, health_error, move_container};
 pub use machine_calls::{
     Answer, Approved, CopyLifecycle, MachineOperations, ProxyPlacement, RestartTolerant,

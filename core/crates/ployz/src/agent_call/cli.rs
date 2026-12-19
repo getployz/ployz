@@ -178,7 +178,7 @@ mod tests {
     fn the_next_line_is_the_same_command_with_why_added_and_no_secret() {
         assert_eq!(
             refused(&["set", "web.env.TOKEN=hunter2", "--env", "staging"]),
-            "ployz --why '<the goal this command serves>' set 'web.env.TOKEN=<VALUE>' --env staging"
+            "ployz --why '<the goal this command serves>' set '<PATH=VALUE>' --env staging"
         );
         assert_eq!(
             refused(&["--connect", "ssh://root:hunter2@203.0.113.7", "status"]),

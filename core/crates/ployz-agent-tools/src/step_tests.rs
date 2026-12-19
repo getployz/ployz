@@ -1,4 +1,3 @@
-use super::super::{WAIT_CAP_SECONDS, catalog};
 use super::*;
 
 #[test]
@@ -13,22 +12,6 @@ fn the_limits_read_the_same_in_every_place_that_states_them() {
         refusal.contains(&format!("{min} to {max} letters")),
         "{refusal}"
     );
-
-    let (mut keyed, mut waited) = (0, 0);
-    for tool in catalog(&[]) {
-        let properties = tool.input_schema.pointer("/properties");
-        if let Some(key) = properties.and_then(|found| found.get("request_key")) {
-            keyed += 1;
-            let pattern = format!("\"pattern\":\"{}\"", RequestKey::PATTERN);
-            assert!(key.to_string().contains(&pattern), "{}: {key}", tool.name);
-        }
-        if let Some(wait) = properties.and_then(|found| found.get("wait_seconds")) {
-            waited += 1;
-            let cap = wait.get("maximum").and_then(Value::as_f64);
-            assert_eq!(cap, Some(f64::from(WAIT_CAP_SECONDS)), "{}", tool.name);
-        }
-    }
-    assert!(keyed > 0 && waited > 0, "{keyed} keyed, {waited} waiting");
 }
 
 #[test]
@@ -65,30 +48,6 @@ fn the_effective_key_is_the_given_one_else_stable_per_call_key() {
     assert_eq!(first, RequestKey::effective(None, "call-1"));
     assert_ne!(first, RequestKey::effective(None, "call-2"));
     assert!(RequestKey::parse(first.as_str()).is_ok());
-}
-
-#[test]
-fn accepted_loss_needs_volumes_and_the_version() {
-    assert!(matches!(
-        AcceptedLoss::from_input(Vec::new(), None),
-        Ok(None)
-    ));
-    assert!(matches!(
-        AcceptedLoss::from_input(Vec::new(), Some("v1".to_owned())),
-        Ok(None)
-    ));
-    let Err(Stop::Refuse(refusal)) = AcceptedLoss::from_input(vec!["data".to_owned()], None) else {
-        panic!("loss without a version is refused");
-    };
-    assert_eq!(refusal.field.as_deref(), Some("version"));
-    let Ok(Some(loss)) = AcceptedLoss::from_input(vec!["data".to_owned()], Some("v1".to_owned()))
-    else {
-        panic!("loss with a version is accepted");
-    };
-    assert_eq!(
-        (loss.volumes, loss.version),
-        (vec!["data".to_owned()], "v1".to_owned())
-    );
 }
 
 #[test]
@@ -137,27 +96,7 @@ fn an_attempt_is_derived_from_tool_and_key() {
 }
 
 #[test]
-fn a_cloud_call_refuses_unknown_fields_at_any_depth() {
-    let key = RequestKey::parse("drain-0001").unwrap();
-    let act = serde_json::json!({
-        "attempt": AttemptId::derive("server_drain", &key).to_string(),
-        "digest": "00".repeat(32),
-        "action": { "action": "drain", "server": { "machine": "a".repeat(32), "name": "alpha" } },
-    });
-    assert!(serde_json::from_value::<Act>(act.clone()).is_ok());
-    for path in ["", "/action", "/action/server"] {
-        let mut extra = act.clone();
-        extra
-            .pointer_mut(path)
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .insert("dry_run".into(), true.into());
-        assert!(
-            serde_json::from_value::<Act>(extra).is_err(),
-            "unknown field at `{path}`"
-        );
-    }
+fn a_cloud_call_refuses_unknown_fields() {
     let query = serde_json::json!({ "query": "servers", "only": null, "dry_run": true });
     assert!(serde_json::from_value::<CloudQuery>(query).is_err());
 }

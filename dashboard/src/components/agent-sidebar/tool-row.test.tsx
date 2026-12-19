@@ -3,12 +3,13 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import type { DeploymentView, JsonValue } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { afterEach, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { deploymentQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { ToolCard, toolOutcome, ToolStep } from "./tool-row";
+import { type DeploymentView } from "#/modules/config-store/store-view-types";
 
 afterEach(() => { cleanup(); });
 

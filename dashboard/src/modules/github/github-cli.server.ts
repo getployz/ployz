@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView } from "@ployz/sdk";
+import type { GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView } from "#/modules/github/github-read";
 import { Context, Effect, Layer } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import { accessFor } from "#/modules/github/github-access";

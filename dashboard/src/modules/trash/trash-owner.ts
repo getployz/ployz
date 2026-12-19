@@ -1,5 +1,6 @@
-import type { BornVolume, MachineId, OwnedNamespace, TrashEntry, Trashed, VolumeListing } from "@ployz/sdk";
+import type { MachineId, TrashEntry } from "@ployz/sdk";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
+import { type BornVolume, type OwnedNamespace, type Trashed, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 export type TrashOwner =
   | {

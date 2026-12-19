@@ -1,10 +1,5 @@
 import type * as native from "./generated/native";
 import type {
-  ConfigQuery,
-  ConfigTrusted,
-  ConfigView,
-  BuildStatus,
-  GithubSettled,
   DeployEvent,
   DeployIntent,
   DeployOutcome,
@@ -46,11 +41,6 @@ export {
   agentTools,
   allocateEnrollment,
   machineUpgradeAttemptId,
-  observeCopies,
-  observePreviewHomes,
-  observeRunning,
-  observeSigners,
-  observeVolumes,
   pinImages,
   ployzVersion,
   RuntimeRows,
@@ -295,13 +285,3 @@ export interface Client extends Omit<native.Client, WrappedClientMethods> {
 }
 export declare const Client: { new (inner: native.Client): Client; prototype: Client };
 
-/** One Config Store; every call acts in one Organization and rejects with RpcError. */
-export interface ConfigStore extends Omit<native.ConfigStore, "read"> {
-  /** The view of the same name as the query. */
-  read<Q extends ConfigQuery>(organization: string, query: Q, trusted?: ConfigTrusted): Promise<Extract<ConfigView, { view: Q["query"] }>>;
-}
-export type GithubStart = { kind: "reused" } | { kind: "dispatch"; runner: string } | { kind: "skipped"; message: string } | { kind: "follow"; workflow: string; workflow_ref: string; commit: string } | { kind: "approved"; workflow: string; workflow_ref: string; branch?: string; commit: string };
-export type GithubCheckIn = ({ grant: string } | { machine: string }) & { commit: string; fingerprint: string; ployzVersion: string; deployment: PreparationInput["deployment"] };
-export type GithubFinish = "waiting" | { ended: GithubSettled };
-/** Calls run off the JavaScript thread, a few at once; a slow or queued call rejects `unavailable`. */
-export declare function openConfigStore(url: string, sealingSecret: string): Promise<ConfigStore>;

@@ -3,11 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { NamedRegion } from "@ployz/sdk";
 import { serverStatus } from "#/modules/machines/server-status";
 import type { Server } from "#/modules/machines/use-servers";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { ServerRow } from "./server-row";
+import { type NamedRegion } from "#/modules/config-store/store-view-types";
 
 beforeEach(() => {
   // Narrow list: the meter cell is hidden and never reads, so these rows show only what the Runtime says.

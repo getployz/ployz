@@ -1,6 +1,5 @@
 import { Suspense, type ReactNode } from "react";
 import { shortSha } from "#/lib/short-sha";
-import type { ServiceListing } from "@ployz/sdk";
 import { Link, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { ListRowSkeletons, ShowMore } from "./show-more";
@@ -14,6 +13,7 @@ import { requireView, servicesQuery, useStoreDeployments, useStoreView } from "#
 import { DashboardPage } from "#/components/dashboard-page";
 import { deploymentDestination, type RunOrigin } from "#/modules/config-store/deployments/run-search";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
+import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
 /** The Config Store's Deployments of the Environment, the CLI's and this dashboard's alike. */
 export function DeploymentsList({ service }: { service: string | null }) {

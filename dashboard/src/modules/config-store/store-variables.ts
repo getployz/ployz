@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import type { Change, DomainRow, EnvironmentRef, EnvironmentView, RowId, SecretValue, ServiceListing, SettingRow } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import { getManagedServiceExports } from "#/modules/variables/managed-service-exports";
 import type { ReferenceTarget } from "#/modules/variables/variable-autocomplete";
 import { variableNameFold, type VariableRecord, type VariableWriter } from "#/modules/variables/variables";
@@ -8,6 +8,7 @@ import { SealError } from "#/modules/sealing/seal-error";
 import { serviceSettingRows } from "./store-services";
 import type { useStoreWriter } from "./store-write";
 import { envPath, envSetting } from "./setting-paths";
+import { type Change, type DomainRow, type EnvironmentRef, type EnvironmentView, type SecretValue, type ServiceListing, type SettingRow } from "#/modules/config-store/store-view-types";
 
 const VARIABLE = /^env\.([^.]+)$/u;
 const isText = Schema.is(Schema.String);

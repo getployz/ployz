@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ConfigCommand, DiscardTarget, EnvironmentRef } from "@ployz/sdk";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { editFailedSince, reviewMoving, useStoreBusy, waitForPendingEdits, writeMark } from "#/modules/config-store/store-pending";
@@ -8,6 +7,7 @@ import { StoreRefused } from "#/lib/refusal";
 import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store/use-volume-loss-check";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
+import { type ConfigCommand, type DiscardTarget, type EnvironmentRef } from "#/modules/config-store/store-view-types";
 type Action = "deploy" | "publish";
 /** A Deploy's own words: what it ships (optional; the Store trims it). */
 type Message = string | null;

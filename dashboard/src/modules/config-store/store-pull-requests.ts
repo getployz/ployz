@@ -1,4 +1,4 @@
-import type { PrPlansQuery, PullRequestQuery, PullRequestRef } from "@ployz/sdk";
+import { type PrPlansQuery, type PullRequestQuery, type PullRequestRef } from "#/modules/config-store/store-view-types";
 
 /** A Project's PR plans: one per repository its Services deploy from through the GitHub App. */
 export function prPlansQuery(project: string): { query: "pr_plans" } & PrPlansQuery {

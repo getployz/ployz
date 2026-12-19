@@ -1,6 +1,6 @@
-import type { DiffView, NodeChange } from "@ployz/sdk";
 import { Schema } from "effect";
 import { holds } from "#/modules/support-access/support-view";
+import { type DiffView, type NodeChange } from "#/modules/config-store/store-view-types";
 
 const isSealed = Schema.is(Schema.Struct({ secret: Schema.Boolean }));
 

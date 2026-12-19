@@ -1,4 +1,5 @@
-import type { EnvironmentListing, EnvironmentRemoval, RowId, SyncRow } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
+import { type EnvironmentListing, type EnvironmentRemoval, type SyncRow } from "#/modules/config-store/store-view-types";
 
 /** The rows by node, in the Store's order: a section each. */
 export function syncSections(rows: readonly SyncRow[]) {

@@ -1,15 +1,13 @@
 //! What a tool answers: a value, or a refusal that says what to call instead.
 //! Store errors are mapped here, so no CLI text or echoed value reaches an agent.
 
-use ployz_core::{RpcError, RpcErrorCode};
+use ployz_core::RpcErrorCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use ts_rs::TS;
 
 use super::ToolId;
-use super::step::{DashboardPage, Fix};
-use ployz_store::followup::{FollowUp, Place};
-use ployz_store::{Confirmation, DestructiveEffect};
+use super::step::Fix;
 
 /// A tool's answer: a value, a call [`Held`] on a person, or a [`Refusal`] that says
 /// what to call instead.
@@ -172,7 +170,7 @@ impl Call {
     /// Whether a refusal leaves this retry out: none was set, or its input holds a
     /// secret's text, which no refusal hands back (#3346), whatever it refused.
     fn withheld(&self) -> bool {
-        self.is_same() || ployz_store::holds_secret_text(&self.input)
+        self.is_same() || holds_secret_text(&self.input)
     }
 }
 
@@ -246,29 +244,8 @@ impl Refusal {
         Self::new(RpcErrorCode::NotFound, message)
     }
 
-    pub(crate) fn conflict(message: impl Into<String>) -> Self {
-        Self::new(RpcErrorCode::Conflict, message)
-    }
-
     pub(crate) fn internal(message: impl Into<String>) -> Self {
         Self::new(RpcErrorCode::Internal, message)
-    }
-
-    /// Asked of Cloud on a local Store: nothing here can answer it.
-    pub(crate) fn not_here(next: Option<Call>) -> Self {
-        Self {
-            next: next.into_iter().collect(),
-            ..Self::new(
-                RpcErrorCode::from("not_here"),
-                "This needs Ployz Cloud; a local Config Store cannot answer it",
-            )
-            .with_fix(&Fix::UseCloud)
-        }
-    }
-
-    pub(crate) fn with_next(mut self, next: Call) -> Self {
-        self.next.push(next);
-        self
     }
 
     pub(crate) fn with_valid<'a>(mut self, valid: impl IntoIterator<Item = &'a str>) -> Self {
@@ -284,10 +261,6 @@ impl Refusal {
     pub(crate) fn with_retry(mut self, retry: Call) -> Self {
         self.retry = retry;
         self
-    }
-
-    pub(crate) fn with_fix(self, fix: &Fix) -> Self {
-        self.with_detail("fix", json!(fix))
     }
 
     pub(crate) fn with_detail(mut self, key: &str, value: Value) -> Self {
@@ -335,254 +308,61 @@ impl Refusal {
     }
 }
 
-/// A Store error for `call` as a refusal, `writes` saying what the write did.
-pub(crate) fn from_store(error: RpcError, call: &Call, writes: Writes) -> Refusal {
-    from_store_with(error, call, writes, retry)
+/// Whether `value` holds a secret's plain text: text anywhere under a `secret`
+/// field, whatever its other fields and however deep.
+fn holds_secret_text(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(field, value)| {
+            (field == "secret" && holds_text(value)) || holds_secret_text(value)
+        }),
+        Value::Array(items) => items.iter().any(holds_secret_text),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
+    }
 }
 
-/// A Store error for `call` as a refusal whose confirmation, if it is one, is
-/// retried as `retry` builds it: each tool takes the Volumes to accept its own way.
-pub(crate) fn from_store_with(
-    error: RpcError,
-    call: &Call,
-    writes: Writes,
-    retry: impl FnOnce(&Confirmation, &Call) -> Call,
-) -> Refusal {
-    let code = error.code.clone();
-    let details = error.details;
-    let mut refusal = Refusal::new(code.clone(), sanitize(&error.message, &code));
-    refusal.writes = writes;
-    refusal.did_you_mean = details
-        .get("did_you_mean")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let projects = details.get("projects");
-    if projects.is_some() {
-        refusal.field = Some("project".into());
+fn holds_text(value: &Value) -> bool {
+    match value {
+        Value::String(_) => true,
+        Value::Object(fields) => fields.values().any(holds_text),
+        Value::Array(items) => items.iter().any(holds_text),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
-    refusal.valid = projects
-        .or_else(|| details.get("valid_children"))
-        .and_then(Value::as_array)
-        .map(|valid| {
-            valid
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    match FollowUp::of(&details).map(told) {
-        Some(Told::Call(call)) => refusal.next.push(call),
-        Some(Told::Fix(fix)) => refusal = refusal.with_fix(&fix),
-        Some(Told::Nothing) | None => {}
-    }
-    if let Some(url) = details.get("claim_url").and_then(Value::as_str) {
-        refusal = refusal.with_fix(&Fix::Claim { url: url.into() });
-    }
-    if details.get("proposal_id").is_some() {
-        for key in ["proposal_id", "url", "status"] {
-            if let Some(value) = details.get(key) {
-                refusal = refusal.with_detail(key, value.clone());
-            }
-        }
-    }
-    if details.get("settled") == Some(&Value::Bool(true)) {
-        refusal = refusal.with_detail("settled", Value::Bool(true));
-    }
-    if code == RpcErrorCode::ConfirmationRequired {
-        refusal.retry = retry(&Confirmation::of(&details), call);
-    }
-    refusal
 }
 
-/// The call again accepting the Volumes `confirmation` names, at the version it
-/// binds, each passed on as the refusal wrote it. Only a confirmation's retry may
-/// accept loss: the one the Store named.
-fn retry(confirmation: &Confirmation, call: &Call) -> Call {
-    retry_accepting(
-        confirmation,
-        call,
-        confirmation
-            .written_accept
-            .clone()
-            .unwrap_or_else(|| json!([])),
-    )
-}
-
-/// The call again with `accept` as the Volumes to accept, at the version the
-/// refusal wrote.
-pub(crate) fn retry_accepting(confirmation: &Confirmation, call: &Call, accept: Value) -> Call {
-    let mut input = call.input.clone();
-    if let Value::Object(fields) = &mut input {
-        fields.insert("accept_volume_loss".into(), accept);
-        fields.insert(
-            "version".into(),
-            confirmation.written_version.clone().unwrap_or(Value::Null),
-        );
-    }
-    Call::new(&call.tool, input)
-}
-
-#[derive(Deserialize)]
-struct AskedYou {
-    who: String,
-    approval: String,
-    asked: String,
-    #[serde(default)]
-    effects: Vec<Value>,
-    #[serde(default)]
-    loses: Option<String>,
-}
-
-/// An act Cloud asks the member about, as a refusal that names what it destroys and
-/// whose retry is the same call carrying their yes as `approve`. None for any other
-/// refusal, and for a call that already carried that yes.
-pub(crate) fn asked_you(error: &RpcError, call: &Call) -> Option<Refusal> {
-    if error.code.as_str() != ployz_core::APPROVAL_REQUIRED_CODE {
-        return None;
-    }
-    let asked = serde_json::from_value::<AskedYou>(error.details.clone())
-        .ok()
-        .filter(|asked| asked.who == "you")?;
-    let carried = call.input.get("approve").and_then(Value::as_str);
-    if carried == Some(asked.approval.as_str()) {
-        return None;
-    }
-    let destroys = asked
-        .effects
-        .iter()
-        .filter_map(|effect| serde_json::from_value::<DestructiveEffect>(effect.clone()).ok())
-        .map(|effect| format!("{} {}", effect.kind.verb(), effect.name))
-        .collect::<Vec<_>>();
-    let mut message = match carried {
-        Some(_) => "What this does changed since the member's yes. ".to_owned(),
-        None => String::new(),
+/// The closest of `options` to a mistyped `input`, if any is close: same letters
+/// ignoring case and `-`/`_`, or a small edit distance. Never applied, only suggested.
+pub(crate) fn did_you_mean<'a>(
+    input: &str,
+    options: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let squash = |text: &str| {
+        text.chars()
+            .filter(|c| !matches!(c, '-' | '_'))
+            .flat_map(char::to_lowercase)
+            .collect::<Vec<_>>()
     };
-    message.push_str(&format!(
-        "Nothing ran: {} needs the member's yes.",
-        asked.asked
-    ));
-    if !destroys.is_empty() {
-        message.push_str(&format!(" It {}.", destroys.join(", ")));
-    }
-    if let Some(loses) = &asked.loses {
-        message.push(' ');
-        message.push_str(loses);
-    }
-    message.push_str(" Show the member what it destroys; only on their yes, make the retry call.");
-    let mut input = call.input.clone();
-    if let Value::Object(fields) = &mut input {
-        fields.insert("approve".into(), asked.approval.into());
-    }
-    Some(Refusal::new(error.code.clone(), message).with_retry(Call::new(&call.tool, input)))
+    let input = squash(input);
+    options
+        .into_iter()
+        .map(|option| (distance(&input, &squash(option)), option))
+        .filter(|(distance, _)| *distance <= (input.len() / 3).max(2))
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, option)| option)
 }
 
-/// A Store message up to any CLI clause it carries: the next tool says it instead.
-fn sanitize(message: &str, code: &RpcErrorCode) -> String {
-    let cut = ["ployz ", "--"]
-        .iter()
-        .filter_map(|marker| message.find(marker))
-        .min();
-    let Some(cut) = cut else {
-        return message.to_owned();
-    };
-    let head = message.get(..cut).unwrap_or_default();
-    let head = head
-        .rfind([':', ';', '('])
-        .and_then(|at| head.get(..at))
-        .unwrap_or(head)
-        .trim_end_matches([' ', ',', '.', ':', ';', '(', '`', '\'', '"']);
-    match head.is_empty() {
-        true => format!("The Config Store refused this call ({code})"),
-        false => head.to_owned(),
-    }
-}
-
-/// What an agent is told of a [`FollowUp`].
-enum Told {
-    Call(Call),
-    Fix(Fix),
-    /// No tool call does what the follow-up does, or it is a person's to run.
-    Nothing,
-}
-
-fn told(follow_up: FollowUp) -> Told {
-    let open = |page| Told::Fix(Fix::OpenDashboard { page });
-    let place =
-        |place: &Place| json!({ "project": place.project, "environment": place.environment });
-    match follow_up {
-        FollowUp::ServerAdd { .. } => Told::Fix(Fix::ConnectServers),
-        FollowUp::ServerClean { .. } => open(DashboardPage::Servers),
-        FollowUp::SetRegistryCredential { .. }
-        | FollowUp::SetStopFirst { .. }
-        | FollowUp::RenameVariable { .. }
-        | FollowUp::PatchHealthcheck { .. } => open(DashboardPage::Variables),
-        FollowUp::EnvironmentNew { .. } | FollowUp::EnvironmentSync { .. } => {
-            open(DashboardPage::Environments)
+fn distance(a: &[char], b: &[char]) -> usize {
+    let mut previous = (0..=b.len()).collect::<Vec<_>>();
+    for (i, x) in a.iter().enumerate() {
+        let mut current = vec![i + 1];
+        for ((y, above_left), above) in b.iter().zip(&previous).zip(previous.iter().skip(1)) {
+            let left = current.last().copied().unwrap_or_default();
+            current.push(
+                (above_left + usize::from(x != y))
+                    .min(above + 1)
+                    .min(left + 1),
+            );
         }
-        FollowUp::ProjectNew => Told::Call(Call::to(ToolId::ProjectCreate, json!({}))),
-        FollowUp::ProjectList => Told::Call(Call::to(ToolId::EnvironmentShow, json!({}))),
-        FollowUp::EnvironmentList { project } | FollowUp::ShowProject { project } => Told::Call(
-            Call::to(ToolId::EnvironmentShow, json!({ "project": project })),
-        ),
-        FollowUp::ShowEnvironment { place: at } | FollowUp::VolumeInspect { place: at, .. } => {
-            Told::Call(Call::to(ToolId::EnvironmentShow, place(&at)))
-        }
-        FollowUp::GithubList { repository } => Told::Call(Call::to(
-            ToolId::Github,
-            json!({ "repository": repository }),
-        )),
-        FollowUp::GithubConnect => Told::Call(Call::to(ToolId::Github, json!({}))),
-        FollowUp::Deploy { .. } => Told::Call(Call::to(ToolId::DeployInput, json!({}))),
-        FollowUp::DeploymentList { place: at } => {
-            Told::Call(Call::to(ToolId::DeploymentList, place(&at)))
-        }
-        FollowUp::Diff { place: at } => Told::Call(Call::to(ToolId::Review, place(&at))),
-        FollowUp::DomainAdd { service } => {
-            Told::Call(Call::to(ToolId::DomainSet, json!({ "service": service })))
-        }
-        FollowUp::VolumeAllowSharedWrites { volume, place: at } => Told::Call(Call::to(
-            ToolId::VolumeUpdate,
-            json!({
-                "project": at.project,
-                "environment": at.environment,
-                "volume": volume,
-                "shared_writes": true,
-            }),
-        )),
-        // A removal is never proposed to a call that did not ask for one.
-        FollowUp::DomainRemove { .. } | FollowUp::Remove { .. } => Told::Nothing,
-        // volume_add takes no shared writes.
-        FollowUp::VolumeAdd { .. } => Told::Nothing,
-        FollowUp::SyncThenSetSecret { .. } | FollowUp::UpdateClient { .. } => Told::Nothing,
+        previous = current;
     }
+    previous.last().copied().unwrap_or_default()
 }
-
-/// Settings agents reach for that are not Settings, and the tool that owns each.
-pub const NOT_SETTINGS: &[(&str, ToolId)] = &[
-    ("managedHostnames", ToolId::DomainSet),
-    ("customHostnames", ToolId::DomainSet),
-    ("domains", ToolId::DomainSet),
-    ("hostnames", ToolId::DomainSet),
-    ("volumes", ToolId::VolumeAdd),
-];
-
-/// The tool that owns `key` when it is no Setting.
-pub(crate) fn not_setting(key: &str) -> Option<ToolId> {
-    NOT_SETTINGS
-        .iter()
-        .find(|(name, _)| *name == key)
-        .map(|(_, tool)| *tool)
-}
-
-/// The sentence for a key that lives in another tool.
-pub(crate) fn not_setting_sentence(tool: ToolId) -> String {
-    match tool == ToolId::DomainSet {
-        true => "Domains are not Service Settings; add and change them with domain_set".to_owned(),
-        false => format!("That is not a Service Setting; use {}", tool.name()),
-    }
-}
-
-#[cfg(test)]
-#[path = "refusal_tests.rs"]
-mod tests;

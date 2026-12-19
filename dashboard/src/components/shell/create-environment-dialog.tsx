@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import type { ConfigCommand, NotSetVariable } from "@ployz/sdk";
 import { useStillHere } from "#/hooks/use-still-here";
 import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
 import { Button } from "#/components/ui/button";
@@ -31,6 +30,7 @@ import { listNames, plural } from "#/lib/plural";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
+import { type ConfigCommand, type NotSetVariable } from "#/modules/config-store/store-view-types";
 
 /** What a Copy says it left behind: its secrets arrive Not set, by name. */
 function copiedToast(notSet: readonly NotSetVariable[]) {

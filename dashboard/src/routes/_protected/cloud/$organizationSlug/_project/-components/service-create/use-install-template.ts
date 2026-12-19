@@ -2,15 +2,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { DeleteOperationItemNotFoundError } from "@tanstack/query-db-collection";
 import { Schema } from "effect";
 import { toast } from "sonner";
-import type {
-  Batch,
-  ConfigCommand,
-  JsonValue,
-  PlannedTemplateGroup,
-  TemplateDomainChoice,
-  TemplateSecretSlot,
-  TemplateSpec,
-} from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { getCanvasGroupsCollection, getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { toErrorMessage } from "#/lib/error-message";
@@ -39,6 +31,7 @@ import {
   writeLatestCanvasPositions,
 } from "../../$projectSlug/$environmentSlug/-components/canvas/useCanvasPositionMutation";
 import type { CreatedService, NewServicePlacement } from "./useServiceCreator";
+import { type Batch, type ConfigCommand, type PlannedTemplateGroup, type TemplateDomainChoice, type TemplateSecretSlot, type TemplateSpec } from "#/modules/config-store/store-view-types";
 
 export type InstallTemplateOptions = {
   template: TemplateSpec;

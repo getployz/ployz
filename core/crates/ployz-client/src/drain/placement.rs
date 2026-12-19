@@ -1,6 +1,6 @@
 //! Placement convergence: move one replicated Service's Containers off Machines that no
-//! longer admit it, one at a time and start-first. No hooks, no Deployment record, no
-//! Config Store writes, and each moved Container keeps the image ID and gen it ran.
+//! longer admit it, one at a time and start-first. No hooks, no Deployment record, and
+//! each moved Container keeps the image ID and gen it ran.
 //!
 //! A move runs on rotation: the replacement starts Pending on its destination and goes In,
 //! every live proxy lists it, and only then does the old copy go Out, unlisted and Gone.

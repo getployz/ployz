@@ -49,9 +49,13 @@ pub(super) fn org_build_order_command(command: Command) -> Command {
     command
                 .about("Show or set which Builders build Git Services, in turn")
                 .long_about("Show or set the Organization's Build Order: which Builders a Git Service's build tries, in turn, after its Preferred Builder (SERVICE.preferredBuilder). A change applies to the next build. auto tries GitHub first, skipping it at once where the repository has no ployz-build.yml workflow.")
-                .arg(positional("order", false).value_parser(PossibleValuesParser::new(
-                    std::iter::once("auto").chain(ployz_store::BuildOrder::ALL.map(ployz_store::BuildOrder::as_str)),
-                )).help("The Build Order to set; without it, shows the current one"))
+                .arg(positional("order", false).value_parser(PossibleValuesParser::new([
+                    "auto",
+                    "servers-only",
+                    "github-then-servers",
+                    "servers-then-github",
+                    "github-only",
+                ])).help("The Build Order to set; without it, shows the current one"))
 }
 
 pub(super) fn org_leave_command(command: Command) -> Command {
@@ -135,39 +139,6 @@ pub(super) fn org_list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, E
         &serde_json::json!({ "organizations": organizations }),
         &table,
     )
-    .map_err(Into::into)
-}
-
-pub(super) fn org_build_order(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
-    let order = leaf_matches(root).get_one::<String>("order");
-    let store = super::store::store(root)?;
-    let view = match order {
-        None => store.read(&ployz_store::BuildOrderQuery {})?,
-        Some(order) => {
-            let build_order = ployz_store::BuildOrder::named(order);
-            store.write(&ployz_store::SetBuildOrder { build_order })?
-        }
-    };
-    let builders = view
-        .builders
-        .iter()
-        .map(|builder| match builder {
-            ployz_store::Builder::Github => "GitHub",
-            ployz_store::Builder::Servers => "your servers",
-        })
-        .collect::<Vec<_>>()
-        .join(", then ");
-    let mut json = serde_json::to_value(&view).expect("a Build Order is JSON");
-    if let (Some(_), Some(fields)) = (order, json.as_object_mut()) {
-        fields.insert("immediate".to_owned(), serde_json::json!(true));
-    }
-    out.reply(&json, || match (order, view.build_order) {
-        (Some(_), _) => ui::stream(format_args!(
-            "Builds try {builders} from the next build on."
-        )),
-        (None, None) => ui::stream(format_args!("Auto: builds try {builders}.")),
-        (None, Some(_)) => ui::stream(format_args!("Builds try {builders}.")),
-    })
     .map_err(Into::into)
 }
 

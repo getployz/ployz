@@ -13,7 +13,7 @@ export const isAction = (name: string): name is Inspected => ACTIONS.some((actio
 const isPermission = (action: Inspected): action is Permission => PERMISSIONS.some((permission) => permission === action);
 const isStoreChange = (action: Inspected): action is StoreChange => STORE_CHANGES.some((change) => change === action);
 
-/** The permission the Store checks for each change, restated from `needs` in ployz-store's command.rs. */
+/** The permission each change needs, as the Config Store's `needs` said. */
 const STORE_NEEDS = {
   save: "changes:stage",
   sync: "changes:stage",

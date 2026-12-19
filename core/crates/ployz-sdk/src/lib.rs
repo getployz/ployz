@@ -1,11 +1,9 @@
 //! Napi package `@ployz/sdk`. Public payloads are derived from the Rust wire types
 //! (`ployz_client::sdk::generated_files`, written by the `sdk-generated` bin).
 //!
-//! The handwritten façade wraps the native Cloud session, the Config Store, and the
-//! agent tools.
+//! The handwritten façade wraps the native Cloud session and the agent tools.
 pub mod agent;
 mod boundary;
-pub mod config_store;
 
 use boundary::{
     call_to_napi, from_js, from_js_echo, invalid_argument, parse_connections, parse_expect,

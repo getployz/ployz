@@ -1,6 +1,7 @@
-import type { ConfigCommand, JsonValue, RowId } from "@ployz/sdk";
+import type { JsonValue, RowId } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { agentSecretRefusal } from "./agent-secrets";
+import { type ConfigCommand } from "#/modules/config-store/store-view-types";
 
 const production = { project: "shop", environment: "production" };
 const preview = { project: "shop", environment: "pr-1" };

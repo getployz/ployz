@@ -563,12 +563,7 @@ impl From<ui::PromptError> for Failure {
 impl From<crate::cloud::account::StoreCallError> for Failure {
     fn from(error: crate::cloud::account::StoreCallError) -> Self {
         match error {
-            crate::cloud::account::StoreCallError::Refused(mut error) => {
-                if error.code == RpcErrorCode::Conflict {
-                    ployz_store::Stale::keep_version(&mut error.details);
-                }
-                error.into()
-            }
+            crate::cloud::account::StoreCallError::Refused(error) => error.into(),
             crate::cloud::account::StoreCallError::Cloud(error) => error.into(),
             crate::cloud::account::StoreCallError::Stopped(failure) => failure,
         }

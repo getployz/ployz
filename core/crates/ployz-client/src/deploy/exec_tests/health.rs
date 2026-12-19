@@ -930,7 +930,7 @@ async fn a_start_that_failed_while_its_server_left_is_cleaned_up_as_ever() {
     assert_eq!(answered.code, RpcErrorCode::Internal);
     assert_eq!(answered.message, "detail temporarily unavailable");
     assert_eq!(
-        ployz_store::Failure::of(&error, &[]).reason,
+        ployz_core::deploy_progress::Failure::of(&error, &[]).reason,
         "Server lc-3 was removed while the deploy ran"
     );
     client.assert_done();
@@ -977,7 +977,7 @@ async fn a_copy_found_unhealthy_while_its_server_left_is_removed_and_the_removal
             departing: Some(departure()),
         }
     );
-    let failure = ployz_store::Failure::of(&error, &[]);
+    let failure = ployz_core::deploy_progress::Failure::of(&error, &[]);
     assert_eq!(
         failure.reason,
         "Server lc-3 was removed while the deploy ran"

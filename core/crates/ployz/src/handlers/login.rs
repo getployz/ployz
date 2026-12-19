@@ -68,7 +68,7 @@ pub(super) fn login(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::
     let matches = leaf_matches(root);
     own_login("login", matches.get_flag("agent"))?;
     if matches.get_flag("agent") {
-        return agent::login(root, out.answer());
+        return Err(super::unavailable::feature("ployz login --agent"));
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let stored = readable_cloud(&store, "Replacing it.")?;

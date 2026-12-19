@@ -23,7 +23,5 @@ pub const LOGIN: &str = "PLOYZ_LOGIN";
 pub const ENVIRONMENT: &str = "PLOYZ_ENV";
 /// The Project authoring commands address, as `--project`.
 pub const PROJECT: &str = "PLOYZ_PROJECT";
-/// Hidden test mode: host the Config Store in-process (`sqlite:PATH`). Not for users.
-pub const STORE: &str = "PLOYZ_STORE";
 /// Hidden test mode: seconds a followed Deployment sits queued before the follow says why.
 pub const DEPLOY_UNCLAIMED_SECONDS: &str = "PLOYZ_DEPLOY_UNCLAIMED_SECONDS";

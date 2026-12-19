@@ -4,6 +4,6 @@ import { cliRoute } from "#/server/api-route";
 
 export const Route = createFileRoute("/api/cli/agent/ask")({
   server: {
-    handlers: cliRoute({ POST: ({ request }) => handleAgentRequest(request, "ask") }),
+    handlers: cliRoute({ POST: ({ request }) => handleAgentRequest(request) }),
   },
 });

@@ -2,7 +2,6 @@ import { memo, use } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowUpCircleIcon, LockIcon } from "lucide-react";
-import type { DomainRow } from "@ployz/sdk";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
@@ -29,6 +28,7 @@ import {
   useCanvasNodeUnreachable,
   type CanvasNodeStore,
 } from "./canvas-node-store";
+import { type DomainRow } from "#/modules/config-store/store-view-types";
 
 type StoreServiceCardProps = StoreCanvasService & { selected: boolean; compact?: boolean; className: string };
 

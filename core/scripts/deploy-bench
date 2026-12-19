@@ -25,8 +25,8 @@ Anything else, such as slow-fsync:80 or slow-docker:500, is a daemon fault point
 /run/ployz/fault: it fires only on a daemon built with verify-faults, and slow-fsync slows
 only the daemon's own syncs, about a fifth of a slow disk's.
 
-It runs `ployz` from PATH, or PLOYZ_BIN, so the Cloud it is signed in to, or PLOYZ_STORE and
-PLOYZ_CONTEXT, pick the Environment the way they do for any ployz command.
+It runs `ployz` from PATH, or PLOYZ_BIN, so the Cloud it is signed in to, or PLOYZ_CONTEXT, picks
+the Environment the way it does for any ployz command.
 """
 
 import argparse

@@ -15,7 +15,6 @@ use ployz_core::{
     ServiceObservation, SetClusterDoorsRequest, cluster_sealing_key, derive_services, op,
     seal_platform,
 };
-use ployz_store::{IngressAction, IngressFailure, IngressRepair};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
@@ -696,6 +695,53 @@ fn followed(
         failure: failure.with_diagnostic(diagnostic),
         failed: failed.iter().map(|failed| failed.machine.id).collect(),
     })
+}
+
+/// What a Deploy did to one Server's missing or stopped Ingress Proxy. It only
+/// creates or starts one; it never replaces or removes what runs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct IngressRepair {
+    pub machine: MachineId,
+    pub server: String,
+    pub action: IngressAction,
+    /// Why it isn't running; none once it started.
+    pub failure: Option<IngressFailure>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum IngressAction {
+    Create,
+    Start,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
+}
+
+/// Why a Server's Ingress Proxy didn't start. Users read `cause`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IngressFailure {
+    /// Something else holds port 80 or 443. The Server starts it once they're free.
+    PortTaken {
+        cause: String,
+    },
+    Failed {
+        cause: String,
+    },
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
+}
+
+impl IngressFailure {
+    #[must_use]
+    pub fn cause(&self) -> &str {
+        match self {
+            Self::PortTaken { cause } | Self::Failed { cause } => cause,
+            Self::Unrecognized => "This version of Ployz can't show why. Upgrade Ployz to see it",
+        }
+    }
 }
 
 /// One Server whose Ingress Proxy isn't running after [`follow_roles`].

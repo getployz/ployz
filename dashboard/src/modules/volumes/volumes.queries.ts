@@ -1,6 +1,7 @@
 /** @data-source remote: no Volume places; every read answers unread */
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import type { EnvironmentRef, Places } from "@ployz/sdk";
+import type { Places } from "@ployz/sdk";
+import { type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 type EnvironmentPlaces =
   | { readonly kind: "unread"; readonly message: string }

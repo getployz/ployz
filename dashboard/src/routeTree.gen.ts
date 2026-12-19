@@ -58,7 +58,6 @@ import { Route as ProtectedCloudOrganizationSlugOrgRouteRouteImport } from './ro
 import { Route as ProtectedCloudOrganizationSlugProjectRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/route'
 import { Route as ProtectedCloudAccountIndexRouteImport } from './routes/_protected/cloud/account/index'
 import { Route as ApiAgentOrganizationSlugChatRouteImport } from './routes/api/agent/$organizationSlug/chat'
-import { Route as ApiCliAgentActRouteImport } from './routes/api/cli/agent/act'
 import { Route as ApiCliAgentAskRouteImport } from './routes/api/cli/agent/ask'
 import { Route as ApiCliAgentCallsRouteImport } from './routes/api/cli/agent/calls'
 import { Route as ApiCliCloudResetRouteImport } from './routes/api/cli/cloud/reset'
@@ -352,11 +351,6 @@ const ApiAgentOrganizationSlugChatRoute =
     path: '/api/agent/$organizationSlug/chat',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiCliAgentActRoute = ApiCliAgentActRouteImport.update({
-  id: '/api/cli/agent/act',
-  path: '/api/cli/agent/act',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiCliAgentAskRoute = ApiCliAgentAskRouteImport.update({
   id: '/api/cli/agent/ask',
   path: '/api/cli/agent/ask',
@@ -672,7 +666,6 @@ export interface FileRoutesByFullPath {
   '/api/enroll/': typeof ApiEnrollIndexRoute
   '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/api/agent/$organizationSlug/chat': typeof ApiAgentOrganizationSlugChatRoute
-  '/api/cli/agent/act': typeof ApiCliAgentActRoute
   '/api/cli/agent/ask': typeof ApiCliAgentAskRoute
   '/api/cli/agent/calls': typeof ApiCliAgentCallsRoute
   '/api/cli/cloud/reset': typeof ApiCliCloudResetRoute
@@ -758,7 +751,6 @@ export interface FileRoutesByTo {
   '/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugIndexRoute
   '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/api/agent/$organizationSlug/chat': typeof ApiAgentOrganizationSlugChatRoute
-  '/api/cli/agent/act': typeof ApiCliAgentActRoute
   '/api/cli/agent/ask': typeof ApiCliAgentAskRoute
   '/api/cli/agent/calls': typeof ApiCliAgentCallsRoute
   '/api/cli/cloud/reset': typeof ApiCliCloudResetRoute
@@ -846,7 +838,6 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_project': typeof ProtectedCloudOrganizationSlugProjectRouteRouteWithChildren
   '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/api/agent/$organizationSlug/chat': typeof ApiAgentOrganizationSlugChatRoute
-  '/api/cli/agent/act': typeof ApiCliAgentActRoute
   '/api/cli/agent/ask': typeof ApiCliAgentAskRoute
   '/api/cli/agent/calls': typeof ApiCliAgentCallsRoute
   '/api/cli/cloud/reset': typeof ApiCliCloudResetRoute
@@ -936,7 +927,6 @@ export interface FileRouteTypes {
     | '/api/enroll/'
     | '/.well-known/oauth-authorization-server/api/auth'
     | '/api/agent/$organizationSlug/chat'
-    | '/api/cli/agent/act'
     | '/api/cli/agent/ask'
     | '/api/cli/agent/calls'
     | '/api/cli/cloud/reset'
@@ -1022,7 +1012,6 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug'
     | '/.well-known/oauth-authorization-server/api/auth'
     | '/api/agent/$organizationSlug/chat'
-    | '/api/cli/agent/act'
     | '/api/cli/agent/ask'
     | '/api/cli/agent/calls'
     | '/api/cli/cloud/reset'
@@ -1109,7 +1098,6 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_project'
     | '/.well-known/oauth-authorization-server/api/auth'
     | '/api/agent/$organizationSlug/chat'
-    | '/api/cli/agent/act'
     | '/api/cli/agent/ask'
     | '/api/cli/agent/calls'
     | '/api/cli/cloud/reset'
@@ -1193,7 +1181,6 @@ export interface RootRouteChildren {
   ApiEnrollIndexRoute: typeof ApiEnrollIndexRoute
   DotwellKnownOauthAuthorizationServerApiAuthRoute: typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   ApiAgentOrganizationSlugChatRoute: typeof ApiAgentOrganizationSlugChatRoute
-  ApiCliAgentActRoute: typeof ApiCliAgentActRoute
   ApiCliAgentAskRoute: typeof ApiCliAgentAskRoute
   ApiCliAgentCallsRoute: typeof ApiCliAgentCallsRoute
   ApiCliCloudResetRoute: typeof ApiCliCloudResetRoute
@@ -1551,13 +1538,6 @@ declare module '@tanstack/react-router' {
       path: '/api/agent/$organizationSlug/chat'
       fullPath: '/api/agent/$organizationSlug/chat'
       preLoaderRoute: typeof ApiAgentOrganizationSlugChatRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/cli/agent/act': {
-      id: '/api/cli/agent/act'
-      path: '/api/cli/agent/act'
-      fullPath: '/api/cli/agent/act'
-      preLoaderRoute: typeof ApiCliAgentActRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/cli/agent/ask': {
@@ -2109,7 +2089,6 @@ const rootRouteChildren: RootRouteChildren = {
   DotwellKnownOauthAuthorizationServerApiAuthRoute:
     DotwellKnownOauthAuthorizationServerApiAuthRoute,
   ApiAgentOrganizationSlugChatRoute: ApiAgentOrganizationSlugChatRoute,
-  ApiCliAgentActRoute: ApiCliAgentActRoute,
   ApiCliAgentAskRoute: ApiCliAgentAskRoute,
   ApiCliAgentCallsRoute: ApiCliAgentCallsRoute,
   ApiCliCloudResetRoute: ApiCliCloudResetRoute,

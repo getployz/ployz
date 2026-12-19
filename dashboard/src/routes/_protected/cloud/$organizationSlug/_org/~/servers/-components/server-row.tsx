@@ -1,4 +1,3 @@
-import type { NamedRegion } from "@ployz/sdk";
 import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
@@ -9,6 +8,7 @@ import type { Server } from "#/modules/machines/use-servers";
 import { runsHere, serviceNames } from "./runs-here";
 import { ServerMeters } from "./server-meters";
 import { DegradedTooltip } from "./server-status-label";
+import { type NamedRegion } from "#/modules/config-store/store-view-types";
 
 /** What a Server row says about itself: a dot always, a visible word only when someone should look. */
 export type ServerRowState = ServerStatus;

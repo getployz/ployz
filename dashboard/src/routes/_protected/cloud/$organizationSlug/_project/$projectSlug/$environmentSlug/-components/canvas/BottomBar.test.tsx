@@ -6,12 +6,12 @@ import {
   createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DeploymentSummary } from "@ployz/sdk";
 import type { ChangeGroup } from "#/modules/config-store/store-deployments";
 import type { Busy } from "#/modules/config-store/store-pending";
 import { asTestDouble } from "#/lib/test-double";
 import { AgentDock } from "#/components/agent-sidebar/agent-sidebar";
 import { BottomBar, BottomBarSlot } from "./BottomBar";
+import { type DeploymentSummary } from "#/modules/config-store/store-view-types";
 
 const [running, queued] = ["aaaa1111-uuid", "aaaa2222-uuid"];
 const deployment = (id: string, status: DeploymentSummary["status"], number: number | null, saved = 1, preparing = false) =>

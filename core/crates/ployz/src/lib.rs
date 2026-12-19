@@ -11,6 +11,7 @@ pub mod cli;
 mod connect_tests;
 pub mod enrollment;
 pub mod handlers;
+mod permission;
 mod published;
 mod scope;
 mod yes;
@@ -20,7 +21,7 @@ pub use ployz_client::{
     cluster_teardown, coded, config_dir, connect, context, deploy, device, dns, drain, env,
     failure, first_key_line, global_catch_up, global_slot, image, ingress, namespace, operator,
     pin_public, private_access, provisioning, recovery_copy, sdk, sealing_backfill, sealing_pin,
-    service_move, setup_report, setup_retry, template_catalog, trace, ui, volume, volume_recovery,
+    service_move, setup_report, setup_retry, trace, ui, volume, volume_recovery,
 };
 
 #[cfg(test)]

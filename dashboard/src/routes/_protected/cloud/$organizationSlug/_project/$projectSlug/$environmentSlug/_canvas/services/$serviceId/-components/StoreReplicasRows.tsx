@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, useHydrated } from "@tanstack/react-router";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
-import type { JsonValue, VolumeListing } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { InfoHint } from "#/components/info-hint";
 import { SHARED_VOLUME_WHY } from "#/modules/volumes/volumes";
 import { SettingsRow } from "#/components/settings/settings-section";
@@ -15,6 +15,7 @@ import type { Write } from "#/modules/config-store/store-write";
 import type { SharedRegion } from "#/modules/config-store/deploy-waits";
 import { DEFAULT_REGION, type RegionOption } from "#/modules/machines/server-regions";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO } from "#/lib/environment-routes";
+import { type VolumeListing } from "#/modules/config-store/store-view-types";
 
 /**
  * A Service's replicas as a row per region: how many run where. A bare count is one row in the Environment's region. A Volume that doesn't allow shared writes fixes the count at 1 and leaves the region to

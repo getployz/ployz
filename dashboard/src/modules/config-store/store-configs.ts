@@ -1,12 +1,9 @@
 import { Schema, SchemaGetter } from "effect";
-import type {
-  AttachConfig, ConfigCommand, ConfigFileSummary, ConfigItemView, ConfigListing, CreateConfig, DiffView, DomainRow, EnvironmentRef, EnvironmentView,
-  PutConfigFile, ServiceListing,
-} from "@ployz/sdk";
 import type { ReferenceValue } from "./config-references";
 import { serviceChanges, serviceSettingRows, settingText } from "./store-services";
 import { serviceVariables, storeManagedExports } from "./store-variables";
 import { configMountPath, configMountSetting } from "./setting-paths";
+import { type AttachConfig, type ConfigCommand, type ConfigFileSummary, type ConfigItemView, type ConfigListing, type CreateConfig, type DiffView, type DomainRow, type EnvironmentRef, type EnvironmentView, type PutConfigFile, type ServiceListing } from "#/modules/config-store/store-view-types";
 
 /** The most text one Config file holds, in bytes; the Store's `MAX_FILE_BYTES`. */
 export const CONFIG_FILE_MAX_BYTES = 256 * 1024;

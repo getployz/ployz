@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { XIcon } from "lucide-react";
-import type { ServiceListing } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
 import { Combobox, ComboboxChip, ComboboxChips, ComboboxChipsInput, ComboboxContent, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxValue, useComboboxAnchor } from "#/components/ui/combobox";
 import { SettingsRow } from "#/components/settings/settings-section";
@@ -11,6 +10,7 @@ import { ENTRYPOINT_MODE, NeedsShell, SHELL_MODE } from "./CommandPrefix";
 import { ServiceCommandField } from "./ServiceCommandField";
 import { SettingsDisclosure } from "./settings-disclosure";
 import type { StoreService } from "./StoreServiceDrawer";
+import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
 export function StoreStartCommand({ state, railpack }: { state: StoreService; railpack: boolean }) {
   const row = state.rows.get("startCommand");

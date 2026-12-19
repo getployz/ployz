@@ -35,7 +35,6 @@ const origin = "http://localhost:3000";
 const REDIRECT = "http://127.0.0.1:9999/callback";
 const ORGANIZATION = "00000000-0000-4000-8000-00000000a801";
 const OTHER_ORGANIZATION = "00000000-0000-4000-8000-00000000a806";
-const SHOP = { project: "shop", environment: "production" };
 const MCP = `${origin}/mcp`;
 
 /** Form fields with the absent ones left out, as a client that omits a parameter sends them. */
@@ -360,15 +359,14 @@ it.live("a connected agent lists the tools, and a refused call leaves the next o
       icons: [{ src: `${origin}/assets/logo-mark.svg`, mimeType: "image/svg+xml", sizes: ["any"] }],
     });
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["environment_show", "service_add", "deploy"]));
-    expect(tools.find((tool) => tool.name === "deploy")?.inputSchema.properties).not.toHaveProperty("approval");
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["docs", "uptime", "org_member_role"]));
+    expect(tools.find((tool) => tool.name === "org_member_remove")?.inputSchema.properties).not.toHaveProperty("approval");
     // Every tool asks why it is called, and the feedback tool, which is not a call into Ployz, does not.
     for (const tool of tools.filter(({ name }) => name !== "send_feedback")) expect(tool.inputSchema, tool.name).toMatchObject({ properties: { intent: { type: "string" } }, required: expect.arrayContaining(["intent"]) });
     expect(tools.map((tool) => tool.name)).toContain("send_feedback");
     const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations;
-    expect(hints("deploy")).toMatchObject({ readOnlyHint: false, destructiveHint: true });
-    expect(hints("service_add")).toMatchObject({ readOnlyHint: false, destructiveHint: false });
-    expect(hints("environment_show")).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(hints("org_member_remove")).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(hints("docs")).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(hints("org_member_role")).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(hints("uptime")).toMatchObject({ readOnlyHint: true, idempotentHint: true, openWorldHint: true });
     // A host shows a title and decides what to confirm from the hints, so no tool leaves one for it to guess.
@@ -379,8 +377,8 @@ it.live("a connected agent lists the tools, and a refused call leaves the next o
     expect(unlabelled.map((tool) => tool.name)).toEqual([]);
     for (const tool of tools) expect(tool.outputSchema, tool.name).toMatchObject({ type: "object", required: ["ok"] });
 
-    const refused = yield* agent.call("environment_show", SHOP);
-    expect(refused).toMatchObject({ isError: true, body: { ok: false, refusal: { code: "unavailable" } } });
+    const refused = yield* agent.call("docs", { query: "no-such-page.md" });
+    expect(refused).toMatchObject({ isError: true, body: { ok: false, refusal: { code: "not_found" } } });
     const thanked = yield* Effect.promise(() => agent.client.callTool({ name: "send_feedback", arguments: { type: "missing_capability", message: "I could not read Shop." } }));
     expect(thanked).toMatchObject({ isError: false, structuredContent: { ok: true } });
   }).pipe(Effect.scoped), 30_000);
@@ -390,7 +388,7 @@ it.live("a call that does not say why it is made is refused, and feedback needs 
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     for (const said of [null, "   "]) {
-      expect(yield* agent.call("environment_show", SHOP, said)).toMatchObject({
+      expect(yield* agent.call("docs", { query: "logs" }, said)).toMatchObject({
         isError: true,
         body: { ok: false, refusal: { code: "invalid_argument", message: INTENT_REFUSAL } },
       });
@@ -418,7 +416,7 @@ it.live("a call missing an argument is refused in the tools' own shape, not the 
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    for (const name of ["project_create", "docs"]) {
+    for (const name of ["org_member_role", "docs"]) {
       const refused = yield* Effect.promise(() => agent.client.callTool({ name, arguments: { intent: "Test the tool." } }));
       expect(refused).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", writes: "none" } } });
     }
@@ -428,8 +426,8 @@ it.live("an approval its schema doesn't take is refused before anything is writt
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    for (const tool of ["discard", "deploy"]) {
-      const refused = yield* Effect.promise(() => agent.client.callTool({ name: tool, arguments: { intent: "Test the tool.", ...SHOP, approval: 42 } }));
+    for (const tool of ["org_member_role", "org_member_remove"]) {
+      const refused = yield* Effect.promise(() => agent.client.callTool({ name: tool, arguments: { intent: "Test the tool.", approval: 42 } }));
       expect(refused).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", writes: "none" } } });
     }
   }).pipe(Effect.scoped), 30_000);
@@ -451,8 +449,8 @@ it.live("a call refused before it runs is recorded once as a failed call under t
     const shop: Shop = { ...real, run: (effect) => real.run(effect.pipe(Effect.provideService(McpAnalytics, sink))) };
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const refused: ReadonlyArray<readonly [string, JsonObject]> = [
-      ["deploy", { ...SHOP, approval: 42 }],
-      ["service_add", { ...SHOP, name: "cache", image: "redis:7", request_key: "!!" }],
+      ["org_member_remove", { approval: 42 }],
+      ["docs", { query: 7 }],
       ["send_feedback", { type: "bug", message: "deploy hung" }],
     ];
     for (const [tool, args] of refused) {
@@ -471,18 +469,6 @@ it.live("a call refused before it runs is recorded once as a failed call under t
 
 /** A JSON key a person's approval would leave behind: the signed bundle, a grant, a signature or the browser's key. */
 
-
-it.live("a keyed tool's call without a request key is refused naming request_key, so a resend of it can't run twice", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    const resend = () => Effect.promise(() => agent.client.callTool({ name: "deploy", arguments: { intent: "Test the tool.", ...SHOP } }));
-    const unkeyed = { isError: true, structuredContent: { ok: false, refusal: {
-      code: "invalid_argument", field: "request_key", writes: "none",
-      retry: { tool: "deploy", input: { ...SHOP, request_key: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/) } },
-    } } };
-    expect([yield* resend(), yield* resend()]).toMatchObject([unkeyed, unkeyed]);
-  }).pipe(Effect.scoped), 30_000);
 
 it.live("revoking the grant turns its token away, and connecting again issues one that works while the old stays refused", () =>
   Effect.gen(function* () {
@@ -1159,7 +1145,7 @@ it.live("a self-hosted Cloud names its own address as the resource and issuer, a
     }
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["environment_show", "deploy", "send_feedback"]));
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["docs", "uptime", "send_feedback"]));
     const thanked = yield* Effect.promise(() => agent.client.callTool({ name: "send_feedback", arguments: { type: "issue", message: "Self-hosted works." } }));
     expect(thanked).toMatchObject({ isError: false, structuredContent: { ok: true } });
   }).pipe(Effect.scoped), 30_000);

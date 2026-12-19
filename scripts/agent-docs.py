@@ -11,7 +11,6 @@ GRANDFATHERED_DESCRIPTION_CEILINGS = {
     "verify-acme-issuance": 1427,
     "verify-approval-binding": 1613,
     "verify-bridge-notes": 1170,
-    "verify-build-handoff": 1574,
     "verify-caddy-load": 1291,
     "verify-drain-copy": 1093,
     "verify-machine-order": 1077,
@@ -19,7 +18,6 @@ GRANDFATHERED_DESCRIPTION_CEILINGS = {
     "verify-published-acks": 1493,
     "verify-region-placement": 1119,
     "verify-retired-fence": 1149,
-    "verify-runner-standing": 1430,
     "verify-upgrade-attempt": 1565,
     "verify-volume-delete": 1035,
 }

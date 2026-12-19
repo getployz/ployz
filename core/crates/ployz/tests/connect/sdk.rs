@@ -448,22 +448,6 @@ async fn node_smoke_covers_connect_about_preview_run_and_close() {
 }
 
 #[tokio::test]
-async fn node_store_seams_refuse_malformed_input() {
-    UnixSession::start()
-        .await
-        .assert_sdk_script("node_store.js", MachineId::random(), &[])
-        .await;
-}
-
-#[tokio::test]
-async fn node_agent_sweep_answers_every_tool_past_u32() {
-    UnixSession::start()
-        .await
-        .assert_sdk_script("node_agent_sweep.js", MachineId::random(), &[])
-        .await;
-}
-
-#[tokio::test]
 async fn node_agent_asks_the_servers() {
     let description = advertised_description();
     let session = UnixSession::start().await;
@@ -484,14 +468,6 @@ async fn node_agent_asks_the_servers() {
     let _machine = session.spawn_fleet(description.machine_id, service).await;
     session
         .assert_sdk_script("node_agent.js", description.machine_id, &[])
-        .await;
-}
-
-#[tokio::test]
-async fn node_configs_round_trip_through_the_store() {
-    UnixSession::start()
-        .await
-        .assert_sdk_script("node_configs.js", MachineId::random(), &[])
         .await;
 }
 

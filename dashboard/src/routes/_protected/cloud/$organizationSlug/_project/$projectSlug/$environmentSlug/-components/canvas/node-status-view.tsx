@@ -1,5 +1,4 @@
 import { type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, useState } from "react";
-import type { ReviewLifecycleKind } from "@ployz/sdk";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CloudOffIcon, TriangleAlertIcon } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
@@ -11,6 +10,7 @@ import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, type EnvironmentR
 import { cn } from "#/lib/utils";
 import { SERVICE_PAGES, type ServicePage } from "../../_canvas/services/$serviceId/-components/service-pages";
 import { issuesLabel, issuesTone, leadIssue, stagedWord, type DeployChipState, type RuntimeLine, type ServiceIssue, type StagedColour, type Tone } from "./node-status";
+import { type ReviewLifecycleKind } from "#/modules/config-store/store-view-types";
 
 /** Pink keys on `data-changed`, as the no-hand-drawn-staged lint rule requires, so a tray using `surface` sets it too. */
 export const STAGED_CLASSES = {

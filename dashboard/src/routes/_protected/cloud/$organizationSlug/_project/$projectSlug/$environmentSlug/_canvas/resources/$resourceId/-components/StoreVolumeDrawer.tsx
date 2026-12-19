@@ -4,7 +4,6 @@ import { useMemo, type ReactNode } from "react";
 import { Schema } from "effect";
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Trash2Icon } from "lucide-react";
-import type { DiffView, EnvironmentRef, EnvironmentView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
@@ -39,6 +38,7 @@ import { useStoreChangeActions } from "#/routes/_protected/cloud/$organizationSl
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { volumeNodePath } from "#/modules/config-store/setting-paths";
+import { type DiffView, type EnvironmentRef, type EnvironmentView, type ServiceListing, type VolumeListing } from "#/modules/config-store/store-view-types";
 
 type StoreVolume = { organizationSlug: string; environment: EnvironmentRef; volume: VolumeListing };
 

@@ -10,7 +10,6 @@ import {
 } from "react";
 import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { useHydrated, useNavigate, useRouter } from "@tanstack/react-router";
-import type { DomainRow, EnvironmentRef } from "@ployz/sdk";
 import {
   ENVIRONMENT_RESOURCE_ROUTE_TO,
   ENVIRONMENT_SERVICE_ROUTE_TO,
@@ -24,6 +23,7 @@ import { environmentCrashesQueryOptions } from "#/modules/metrics/metrics.querie
 import { environmentUptimeQueryOptions, useUptimeEnabled } from "#/modules/uptime/uptime.queries";
 import { placesQuery, type VolumePlaces } from "#/modules/volumes/volumes.queries";
 import { containerTrouble, LOOP_QUIET_MS, TROUBLE_WINDOW_MS, type ContainerTrouble } from "./node-status";
+import { type DomainRow, type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 const NO_DOMAINS: readonly DomainRow[] = [];
 const LOADING_PLACES: VolumePlaces = { status: "loading" };

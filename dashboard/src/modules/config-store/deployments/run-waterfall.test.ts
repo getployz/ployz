@@ -1,9 +1,10 @@
-import type { ContainerId, DeploymentView, MachineId, NodeOutcome, ServerRow } from "@ployz/sdk";
+import type { ContainerId, MachineId } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { machineId } from "#/test/ids";
 import { makeRunGraph } from "./run-graph";
 import { makeRunWaterfall, terminalMessage } from "./run-waterfall";
+import { type DeploymentView, type NodeOutcome, type ServerRow } from "#/modules/config-store/store-view-types";
 
 const at = { machine_id: machineId("1"), server: "s001", started_at: 100, finished_at: 120, history: null };
 const done: ServerRow = { ...at, state: "completed" };

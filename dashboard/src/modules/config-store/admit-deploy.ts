@@ -1,4 +1,4 @@
-import type { ConfigCommand, EnvironmentRef } from "@ployz/sdk";
+import { type ConfigCommand, type EnvironmentRef } from "#/modules/config-store/store-view-types";
 
 export type AdmitDeploy = Extract<ConfigCommand, { command: "admit"; admit: "deploy" }>;
 

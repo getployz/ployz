@@ -24,8 +24,8 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 /// What filters the lines instead of [`DEFAULT`], in `EnvFilter` syntax.
 pub const FILTER: &str = "PLOYZ_SDK_LOG";
 
-/// Warnings and errors from the Store, and from the Deploys Cloud runs through it.
-const DEFAULT: &str = "ployz_store=warn,ployz=warn,ployz_core=warn,ployz_sdk=warn";
+/// Warnings and errors from the engine and the SDK.
+const DEFAULT: &str = "ployz=warn,ployz_core=warn,ployz_sdk=warn";
 
 /// The messages a line keeps: each a warning's fixed text.
 const MESSAGES: &[&str] = &[
@@ -261,7 +261,7 @@ mod tests {
     fn a_warning_is_one_json_line_with_its_level_target_message_and_fields() {
         let line = one(|| {
             tracing::warn!(
-                target: "ployz_store::branch::pair",
+                target: "ployz_core::branch::pair",
                 branch = "00000000-0000-4000-8000-00000000000a",
                 code = "unavailable",
                 error = "canceling statement due to lock timeout",
@@ -269,10 +269,7 @@ mod tests {
             );
         });
         assert_eq!(line.get("level"), Some(&json!("WARN")));
-        assert_eq!(
-            line.get("target"),
-            Some(&json!("ployz_store::branch::pair"))
-        );
+        assert_eq!(line.get("target"), Some(&json!("ployz_core::branch::pair")));
         assert_eq!(
             line.get("message"),
             Some(&json!(
@@ -292,7 +289,7 @@ mod tests {
     #[test]
     fn only_the_fields_it_names_keep_their_text() {
         let line = one(|| {
-            tracing::warn!(target: "ployz_store", volume = "pg-data", value = "fake-value-3786", "couldn't delete a removed Volume's data");
+            tracing::warn!(target: "ployz_core", volume = "pg-data", value = "fake-value-3786", "couldn't delete a removed Volume's data");
         });
         assert_eq!(
             line.get("fields"),
@@ -304,7 +301,7 @@ mod tests {
     fn a_formatted_field_is_redacted_except_row_ids() {
         let line = one(|| {
             tracing::warn!(
-                target: "ployz_store",
+                target: "ployz_core",
                 error = ?"fake-debug-3786",
                 branch = %"fake-display-3786",
                 rows = ?["web:variables.TOKEN"],
@@ -325,7 +322,7 @@ mod tests {
     fn each_text_keeps_its_first_line_only() {
         let line = one(|| {
             tracing::warn!(
-                target: "ployz_store",
+                target: "ployz_core",
                 error = "duplicate key value violates unique constraint\nDETAIL: Key (k)=(fake-row-3786) already exists.",
                 "first\nsecond"
             );
@@ -337,7 +334,7 @@ mod tests {
         // Not one of the known messages, so it never shows, on either line.
         assert_eq!(line.get("message"), Some(&json!("[redacted]")));
         let long = "x".repeat(LONGEST + 10);
-        let line = one(|| tracing::warn!(target: "ployz_store", error = long.as_str(), "x"));
+        let line = one(|| tracing::warn!(target: "ployz_core", error = long.as_str(), "x"));
         assert_eq!(
             line.pointer("/fields/error")
                 .and_then(Value::as_str)
@@ -349,7 +346,7 @@ mod tests {
     #[test]
     fn only_warnings_from_the_store_and_what_it_runs_on_are_written() {
         let lines = logged(|| {
-            tracing::info!(target: "ployz_store", "an info");
+            tracing::info!(target: "ployz_core", "an info");
             tracing::warn!(target: "hyper", "another crate");
             tracing::warn!(target: "ployz::sdk::store_runner", "deploy");
             tracing::warn!(target: "ployz_core::rpc", "core");
@@ -368,7 +365,7 @@ mod tests {
 
     #[test]
     fn an_unset_empty_or_unparsable_filter_falls_back_to_warnings() {
-        for directives in [None, Some(""), Some("  "), Some("ployz_store=nonsense")] {
+        for directives in [None, Some(""), Some("  "), Some("ployz_core=nonsense")] {
             let filter = filter(directives.map(str::to_owned));
             assert_eq!(
                 filter.to_string(),
@@ -377,18 +374,18 @@ mod tests {
             );
         }
         assert_eq!(
-            filter(Some("ployz_store=debug".to_owned())).to_string(),
-            "ployz_store=debug"
+            filter(Some("ployz_core=debug".to_owned())).to_string(),
+            "ployz_core=debug"
         );
     }
 
     #[test]
     fn a_message_shows_only_when_it_is_a_known_text_and_the_line_says_where_it_was_logged() {
         let lines = logged(|| {
-            tracing::warn!(target: "ployz_store", "couldn't delete a removed Volume's data");
-            tracing::warn!(target: "ployz_store", "failed: {}", "plain-secret-3786");
-            tracing::warn!(target: "ployz_store", message = ?"plain-secret-3786");
-            tracing::warn!(target: "ployz_store", message = "plain-secret-3786");
+            tracing::warn!(target: "ployz_core", "couldn't delete a removed Volume's data");
+            tracing::warn!(target: "ployz_core", "failed: {}", "plain-secret-3786");
+            tracing::warn!(target: "ployz_core", message = ?"plain-secret-3786");
+            tracing::warn!(target: "ployz_core", message = "plain-secret-3786");
         });
         let messages: Vec<&Value> = lines
             .iter()
@@ -425,7 +422,7 @@ mod tests {
         .with_causes(vec!["plain-secret-3786".to_owned()]);
         let lines = logged(|| {
             tracing::warn!(
-                target: "ployz_store",
+                target: "ployz_core",
                 value = "plain-secret-3786",
                 secret = "sealed-ciphertext-3786",
                 details = ?sealed.details,
@@ -434,7 +431,7 @@ mod tests {
                 "couldn't seal values below a Branch"
             );
             tracing::warn!(
-                target: "ployz_store",
+                target: "ployz_core",
                 error = sealed.message.as_str(),
                 code = sealed.code.as_str(),
                 "couldn't seal values below a Branch"

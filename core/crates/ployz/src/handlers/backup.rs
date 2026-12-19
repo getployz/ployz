@@ -216,7 +216,11 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let runtime = runtime()?;
     let mut client = runtime.block_on(route::connect(
         matches,
-        super::volume::snapshot::context(matches),
+        matches
+            .try_get_one::<String>("context")
+            .ok()
+            .flatten()
+            .map(String::as_str),
     ))?;
     let listed = runtime.block_on(listed(&mut client, "ployz backup list"))?;
     let now = chrono::Utc::now();

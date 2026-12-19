@@ -7,7 +7,7 @@ import { buttonVariants } from "#/components/ui/button-variants";
 import { Spinner } from "#/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
 import { SettingsListItem } from "#/components/settings/settings-list";
-import type { DnsRecord, DomainRow } from "@ployz/sdk";
+import { type DnsRecord, type DomainRow } from "#/modules/config-store/store-view-types";
 
 export function DomainTitle({
   hostname,
