@@ -308,6 +308,9 @@ async fn refuse_remote(
             return Some(ployz_core::caused_status(tonic::Code::Unavailable, &error).into_http());
         }
     }
+    if let Err(error) = local.refuse_lapsed_client(&remote).await {
+        return Some(ployz_core::caused_status(tonic::Code::Unauthenticated, &error).into_http());
+    }
     let record = local.record();
     let allowed = if verification {
         record.admits_management_client(&remote)

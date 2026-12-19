@@ -1076,6 +1076,7 @@ impl Device {
                 PasskeyApprover::Device { code } => format!("device {code}"),
                 PasskeyApprover::Server => format!("on {server}"),
                 PasskeyApprover::Routed => format!("routed to {server}"),
+                PasskeyApprover::Passkey { code } => format!("passkey {code}"),
                 PasskeyApprover::Unknown => "unknown".to_owned(),
             };
             if !labels.contains(&label) {

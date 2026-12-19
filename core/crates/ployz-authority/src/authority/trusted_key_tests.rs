@@ -300,7 +300,7 @@ fn an_inspect_answer_from_a_newer_daemon_keeps_the_passkeys_it_can_read() {
     set_field(
         &mut newer,
         &["approved_by"],
-        serde_json::json!({ "by": "passkey", "code": "aaaaaaaaaa" }),
+        serde_json::json!({ "by": "quorum", "code": "aaaaaaaaaa" }),
     );
     set_field(
         &mut newer,
