@@ -141,6 +141,7 @@ IPs.
   starts **Not set** in each copy until you set it in the copy's **Variables**.
 - **Redis can lose its last minute of writes** if it crashes.
 - **Deleting a database deletes its data.** Deleting its service in the dashboard also deletes
-  its volume, unless another service mounts it. The deploy asks you to confirm first.
+  its volume, unless another service mounts it. The deploy asks you to confirm first. A database
+  without a volume shows **No volume** in its **Settings**: its data is lost on redeploy.
 
 Next: [test changes in a preview environment](../environments/preview-environments.md).

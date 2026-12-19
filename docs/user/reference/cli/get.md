@@ -18,4 +18,4 @@ ployz get [OPTIONS] [path]
 | `<path>` | SERVICE, SERVICE.SETTING or SERVICE.env.KEY. |
 | `--all` | Include Settings at their default across the Environment. |
 
-See [services/settings.md](../../services/settings.md).
+See [reference/service-settings.md](../../reference/service-settings.md).

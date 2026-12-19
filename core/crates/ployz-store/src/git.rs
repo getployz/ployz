@@ -135,7 +135,7 @@ impl GitSetting {
             Self::Branch => Spec {
                 name: "branch",
                 label: "Branch",
-                description: "The branch the Service builds. Ployz checks it exists.",
+                description: "The branch the Service builds, at first the repository's default. Ployz checks it exists.",
                 field: "source.branch",
                 access: None,
                 core: Some(Setting::Branch),

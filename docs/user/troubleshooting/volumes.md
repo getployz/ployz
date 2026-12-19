@@ -81,7 +81,7 @@ empty. Until the pool is back, a deploy creates no new managed volume, since the
 earlier volume with the same name, and removes no volume, since the pool may hold its data.
 
 Reconnect the disk, then deploy again: Ployz imports the pool on its own. Services on `web-2` that
-use the volume start again on their own once the pool is back, unless their [restart policy](../services/settings.md#restart-policy) is **Never**:
+use the volume start again on their own once the pool is back, unless their [restart policy](../reference/service-settings.md#restart-policy) is **Never**:
 start those with `ployz service start`. To check the pool by hand, run
 `sudo zpool status` on `web-2`.
 
@@ -201,7 +201,7 @@ A server running Ployz 0.4.0-beta.2 or earlier replaces such a copy with a full 
 Ployz Cloud asks you to upgrade it first. See
 [Ployz asks you to upgrade a server first](#ployz-asks-you-to-upgrade-a-server-first).
 
-A mirror last refreshed by a Ployz before 0.3.0, such as a 0.3.0 beta, has no record of what it
+A mirror last refreshed by a Ployz before 0.3.0 has no record of what it
 received, so Ployz counts it as a copy that may hold such writes. Once its writer drops that
 mirror's newest snapshot, every refresh stops with this message. Ployz before 0.3.0 is outside the
 stable promise: delete the mirror with `ployz volume mirror rm`, then mirror again.

@@ -6,6 +6,8 @@
 pub(crate) mod edit;
 mod path;
 pub(crate) mod query;
+#[cfg(test)]
+mod reference;
 mod region;
 mod secret;
 
@@ -204,7 +206,7 @@ impl ServiceSetting {
             Self::CpuLimit => Spec {
                 name: "cpuLimit",
                 label: "CPU limit",
-                description: "Most vCPUs each replica may use. Unset means no limit.",
+                description: "Most vCPUs each replica may use. It reserves nothing, so leave the Server room. Unset means no limit.",
                 field: "cpuLimit",
                 access: Some(access!(cpu_limit)),
                 core: Some(Setting::CpuLimit),
@@ -218,7 +220,7 @@ impl ServiceSetting {
             Self::Healthcheck => Spec {
                 name: "healthcheck",
                 label: "Healthcheck",
-                description: "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
+                description: "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300, up to 3600). Text sets the path. Unset turns it off, along with the image's own check.",
                 field: "healthcheck",
                 access: Some(access!(healthcheck)),
                 core: Some(Setting::Healthcheck),
@@ -296,7 +298,7 @@ impl ServiceSetting {
             Self::MaxRetries => Spec {
                 name: "maxRetries",
                 label: "Max retries",
-                description: "How often an on-failure restart policy restarts a replica.",
+                description: "How often an on-failure restart policy restarts a replica before it stays stopped.",
                 field: "maxRetries",
                 access: Some(access!(max_retries)),
                 core: Some(Setting::MaxRetries),
@@ -361,7 +363,7 @@ impl ServiceSetting {
             Self::PreDeployCommand => Spec {
                 name: "preDeployCommand",
                 label: "Pre-deploy command",
-                description: "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell.",
+                description: "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell. Turn it off and the next Deploy removes the old pre-deploy containers.",
                 field: "preDeployCommand",
                 access: Some(access!(pre_deploy_command)),
                 core: Some(Setting::PreDeployCommand),
@@ -402,7 +404,7 @@ impl ServiceSetting {
             Self::After => Spec {
                 name: "after",
                 label: "Start after",
-                description: "Services, by private address, that start healthy before this one.",
+                description: "Services, by private address, that start healthy before this one. Services its variables reference are waited for already. Deploying only this Service doesn't wait for a repository Service the Deploy leaves out. A Service can't wait for itself, or for one that waits for it.",
                 field: "after",
                 access: Some(Access {
                     read: |config| match config.after.as_slice() {
@@ -440,7 +442,7 @@ impl ServiceSetting {
             Self::PreDeployTimeout => Spec {
                 name: "preDeployTimeout",
                 label: "Pre-deploy timeout",
-                description: "Seconds the pre-deploy command may run before the Deploy fails.",
+                description: "Seconds the pre-deploy command may run before the Deploy fails. Raise it for a slow first migration.",
                 field: "preDeployTimeout",
                 access: Some(Access {
                     read: |config| {
@@ -467,7 +469,7 @@ impl ServiceSetting {
             },
             Self::PrivateDns => Spec {
                 name: "privateDns",
-                label: "Private DNS",
+                label: "Private address",
                 description: "The name other Services in the Environment reach it at, as NAME.internal. Renaming the Service keeps it. Unset returns it to the Service's name.",
                 field: "privateDns",
                 access: Some(access!(private_dns)),
@@ -541,7 +543,7 @@ impl ServiceSetting {
             Self::RestartPolicy => Spec {
                 name: "restartPolicy",
                 label: "Restart policy",
-                description: "When a stopped replica restarts.",
+                description: "When a stopped replica restarts: unless-stopped, unless you stopped it; on-failure, only after an error, so a finished task stays stopped; always, whenever it stops; no, never. A replica you or Ployz stopped stays stopped under any policy, even when its Server restarts.",
                 field: "restartPolicy",
                 access: Some(access!(restart_policy)),
                 core: Some(Setting::RestartPolicy),
@@ -632,7 +634,7 @@ impl ServiceSetting {
             Self::StopSignal => Spec {
                 name: "stopSignal",
                 label: "Stop signal",
-                description: "Auto: SIGTERM when a start command runs in place of the image's, else the image's. Any case, with or without SIG.",
+                description: "Auto: SIGTERM when a start command runs in place of the image's, else the image's. Choose SIGTERM for a queue worker that finishes its job on it. Any case, with or without SIG.",
                 field: "stopSignal",
                 access: Some(access!(stop_signal)),
                 core: Some(Setting::StopSignal),
@@ -646,7 +648,7 @@ impl ServiceSetting {
             Self::StopGracePeriod => Spec {
                 name: "stopGracePeriod",
                 label: "Stop grace period",
-                description: "Seconds a replica gets to stop before it's killed.",
+                description: "Seconds a replica gets to stop before it's killed. Raise it for workers with long jobs.",
                 field: "stopGracePeriod",
                 // The default is stored as unset, so a document that names it reads as one that doesn't.
                 access: Some(Access {
