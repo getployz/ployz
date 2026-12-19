@@ -8,7 +8,7 @@ whatever your service writes there is still there after deploys and restarts. Us
 uploads, a SQLite file or a database's data. [Databases](databases.md) come with one.
 
 Think of a volume as a disk plugged into one of your servers: every service that mounts it
-runs on that server. To keep a copy on a second server, move it or restore it, see
+runs on that server. To copy it to a second server, move it or restore it, see
 [Mirror, move or restore a volume](move-copy-or-restore-a-volume.md).
 
 ## Add a volume

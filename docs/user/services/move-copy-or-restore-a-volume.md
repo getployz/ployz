@@ -28,8 +28,8 @@ command again pulls at once. A volume can have a mirror on as many servers as yo
 
 ## Check on a mirror
 
-**Mirrors** lists the server that writes the volume and each mirror with its state, as does
-`ployz volume mirror ls data`:
+**Mirrors** lists the server that writes the volume and each mirror with its state.
+`ployz volume mirror ls data` lists the mirrors:
 
 | State | What it means |
 | --- | --- |
@@ -96,8 +96,8 @@ The move is refused, and `db` keeps running on `web-1`, when:
   [When a volume is outside the region](regions.md#when-a-volume-is-outside-the-region).
 
 A [drain](../servers/manage-servers.md#services-with-a-volume) leaves a service with a volume
-where it is, so move each one yourself. If a move stops partway, see
-[Troubleshooting volumes](../troubleshooting/volumes.md#a-move-failed-partway).
+where it is, so move each one yourself. If a move is refused for another reason or stops partway,
+see [Troubleshooting volumes](../troubleshooting/volumes.md).
 
 ## Restore a snapshot
 
@@ -122,7 +122,7 @@ already holds other data, discard the restored volume and roll back again.
 ## Restore a backup
 
 A restore from your [backup bucket](backups.md) makes a new volume from a backup, on the server
-you pick:
+you pick in the volume's **Backups**, or from the CLI:
 
 ```sh
 ployz volume restore --backup <digest> --into data-restored
