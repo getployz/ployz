@@ -18,12 +18,13 @@ use ployz_core::{
     AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
     ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
-    CopyRotation, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason,
-    ImagePulled, ImagesRemoved, KeptVolumes, KeptVolumesRemoved, ListKeptVolumesRequest,
+    CopyRotation, DeployHistory, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened,
+    ImageIngestReason, ImagePulled, ImagesRemoved, KeptVolumes, KeptVolumesRemoved,
+    ListDeployHistoryRequest, ListKeptVolumesRequest, ListServiceVersionsRequest,
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
     PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
     RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
-    RunRotation, RunTarget, StopOptions, VolumeRemoved,
+    RunRotation, RunTarget, ServiceVersions, StopOptions, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1119,6 +1120,38 @@ impl LocalMachine {
     ) -> Result<KeptVolumes, Error> {
         Ok(KeptVolumes {
             volumes: self.docker()?.lifecycle().kept_volumes().await?,
+        })
+    }
+
+    /// The signed versions this Machine kept for a Service, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
+    pub async fn list_service_versions(
+        &self,
+        request: ListServiceVersionsRequest,
+    ) -> Result<ServiceVersions, Error> {
+        let specs = self.docker()?.specs();
+        Ok(ServiceVersions {
+            versions: (specs.kept_versions(request.service_id).await)
+                .map_err(crate::docker::Error::from)?,
+        })
+    }
+
+    /// How this Machine's recent creations of a Service's copies ended, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
+    pub async fn list_deploy_history(
+        &self,
+        request: ListDeployHistoryRequest,
+    ) -> Result<DeployHistory, Error> {
+        let specs = self.docker()?.specs();
+        Ok(DeployHistory {
+            deploys: (specs.deploy_history(request.service_id).await)
+                .map_err(crate::docker::Error::from)?,
         })
     }
 

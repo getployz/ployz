@@ -1141,3 +1141,55 @@ async fn a_trash_restore_is_fenced_on_the_volume_its_entry_was() {
         "{calls:?}"
     );
 }
+
+/// What a drain hands another Server for a copy a CI edit admitted: the edit and the
+/// version a person signed that it edits, never a version of another spec the Deploy
+/// carried beside them.
+#[tokio::test]
+async fn a_ci_edits_kept_versions_carry_its_parent_and_admit_the_spec_again_alone() {
+    let fixture = fixture().await;
+    trust(&fixture, grant(&fixture, None, Vec::new(), 1)).await;
+    let spec = opening_shared(&fixture);
+    let now = Timestamp::now();
+    let root = root(&fixture, &spec, now, false);
+    let edit = ServiceVersion {
+        cluster: fixture.cluster,
+        namespace: app(),
+        service: ServiceName::parse("api").unwrap(),
+        digest: PayloadDigest::of(&requested(&spec), &app()).unwrap(),
+        signed_at: now,
+        signer: SignerKey::Device(ci().public().into()),
+        proposal: None,
+        forget_older: false,
+        parent: Some(root.open().unwrap().digest),
+        from: Some(ployz_core::authority::Start::of(&requested(&approved(
+            &spec,
+        )))),
+    };
+    let edit = Signed::sign(&edit, &ci()).unwrap();
+    let other = version(&fixture, &mounting_data(), &fixture.signer, now, false);
+    let operator = fixture.machine.clone().at_operator_scope();
+    let admitted = operator
+        .admit_spec(
+            &want(&spec),
+            None,
+            &[other, edit.clone(), root.clone()],
+            Admit::Check,
+        )
+        .await
+        .unwrap()
+        .expect("a creation");
+    let kept = admitted
+        .kept()
+        .expect("versions admitted it")
+        .signed
+        .clone();
+    assert_eq!(kept, [edit, root]);
+
+    let stored: Vec<Signed<ServiceVersion>> =
+        serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+    let again = operator
+        .admit_spec(&want(&spec), None, &stored, Admit::Check)
+        .await;
+    assert!(matches!(again, Ok(Some(_))), "{again:?}");
+}

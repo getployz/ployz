@@ -21,7 +21,7 @@ pub mod cleanup;
 mod exec;
 pub mod lease;
 mod machine_calls;
-pub use approvals::{Approvals, RuleProofs};
+pub use approvals::{Approvals, KeptVersions, RuleProofs};
 pub use exec::{MoveEnd, MoveError, health_error, move_container};
 pub use machine_calls::{
     Answer, Approved, CopyLifecycle, MachineOperations, ProxyPlacement, RestartTolerant,

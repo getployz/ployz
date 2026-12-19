@@ -382,6 +382,8 @@ impl MachineRpc for MachineService {
         renew_deploy_lease,
         release_deploy_lease,
         break_deploy_lease,
+        list_service_versions,
+        list_deploy_history,
     }
 
     async fn describe_contract(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1382,6 +1384,7 @@ impl MachineService {
         local: LocalMachine,
         request: ployz_core::EnsureContainerRequest,
     ) -> Answer {
+        let creation = Creation::of(&request.want);
         let admitted = match local
             .admit_spec(
                 &request.want,
@@ -1392,10 +1395,25 @@ impl MachineService {
             .await
         {
             Ok(admitted) => admitted,
-            Err(error) => return local_error(error),
+            Err(error) => {
+                if let Some(creation) = creation {
+                    creation
+                        .record(
+                            &local,
+                            ployzd_core::docker::outcome_of(Err(error.to_string())),
+                        )
+                        .await;
+                }
+                return local_error(error);
+            }
         };
         let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
         let ensured = Box::pin(local.ensure_container(request.want, admitted)).await;
+        if let Some(creation) = creation {
+            let outcome =
+                ployzd_core::docker::outcome_of(ensured.as_ref().map_err(ToString::to_string));
+            creation.record(&local, outcome).await;
+        }
         finish(ensured.map(|ensured| match ensured {
             ployz_core::EnsuredContainer::Ensured {
                 now,
@@ -1410,6 +1428,59 @@ impl MachineService {
             },
             refused @ ployz_core::EnsuredContainer::Refused { .. } => refused,
         }))
+    }
+}
+
+/// A new Service copy an ensure asks for, which leaves a row in its Service's deploy
+/// history however the ensure ends.
+struct Creation {
+    service_id: ployz_core::ServiceId,
+    deployment_id: Option<ployz_core::DeploymentLogId>,
+    digest: Option<ployz_core::authority::PayloadDigest>,
+}
+
+impl Creation {
+    fn of(want: &ployz_core::ContainerWant) -> Option<Self> {
+        let ployz_core::ContainerWant::Running {
+            container: ployz_core::RunTarget::New(new),
+            ..
+        } = want
+        else {
+            return None;
+        };
+        (new.slot.kind == ployz_core::ContainerKind::ServiceContainer).then(|| Self {
+            service_id: new.resolved_spec.service_id,
+            deployment_id: new.deployment_id.clone(),
+            digest: ployz_core::authority::PayloadDigest::of(
+                &new.resolved_spec.to_requested(),
+                &new.slot.namespace,
+            )
+            .ok(),
+        })
+    }
+
+    /// History is a record, not a step: a write that fails leaves the ensure's answer as
+    /// it was.
+    async fn record(self, local: &LocalMachine, outcome: ployz_core::CreationOutcome) {
+        let Some(containers) = local.containers() else {
+            return;
+        };
+        let record = ployz_core::DeployRecord {
+            at: ployz_core::authority::Timestamp::now(),
+            deployment_id: self.deployment_id,
+            digest: self.digest,
+            outcome,
+        };
+        if let Err(error) = containers
+            .specs()
+            .record_deploy(self.service_id, record)
+            .await
+        {
+            tracing::warn!(
+                error = %ployz_core::error_chain::inline(&error),
+                "could not record a creation in its Service's deploy history"
+            );
+        }
     }
 }
 

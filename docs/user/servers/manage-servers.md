@@ -127,8 +127,14 @@ image makes when no volume is mounted at its data directory, stay on the drained
 `ployz server volumes web-1` lists them, and
 [`prune`](../services/services.md#delete-the-volumes-a-server-kept) deletes them.
 
-`ployz server drain` moves copies as your approved device. Over SSH or a key, it moves
-nothing that might need a signature elsewhere.
+`ployz server drain` moves copies as your approved device. Over SSH or a key, it sends each
+copy with the signed version your servers kept of it: each server keeps the last 10 signed
+versions of every service it ran. When no server keeps one your servers still accept, because
+its key was removed or its versions were forgotten, the drain changes nothing:
+
+```text
+error: shop--production/api can't move off web-1: no Server keeps a signed version of what runs there that your Servers still accept. Drain it from an approved Device.
+```
 
 ### Services with a volume
 

@@ -1,0 +1,100 @@
+//! What one Server keeps of each Service it ran: the signed versions that admitted its
+//! creations, and how its recent creations ended. Each list holds at most
+//! [`KEPT_PER_SERVICE`] rows per [`ServiceId`], newest first, and outlives the Service's
+//! last copy on the Server.
+//!
+//! A kept version is a replay of statements a person signed. Every Server that takes one
+//! checks each signature against the keys it trusts, so whoever reads these can withhold
+//! a version but can't forge one.
+
+use crate::{
+    ContainerId, ContainerRefusalReason, DeploymentLogId, Namespace, ResolvedServiceSpec,
+    ServiceId,
+    authority::{PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// How many versions, and how many deploy outcomes, a Server keeps per Service.
+pub const KEPT_PER_SERVICE: u32 = 10;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ListServiceVersionsRequest {
+    pub service_id: ServiceId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServiceVersions {
+    /// Newest first: the version this Server last created a copy under leads.
+    pub versions: Vec<KeptServiceVersion>,
+}
+
+/// One spec this Server created a copy of under signed versions, with those versions.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct KeptServiceVersion {
+    /// The digest the versions sign.
+    pub digest: PayloadDigest,
+    pub namespace: Namespace,
+    pub spec: ResolvedServiceSpec,
+    /// The versions of `digest` the creation carried, with the parentless ones they edit,
+    /// which a creation of `spec` on another Server carries again.
+    pub signed: Vec<Signed<ServiceVersion>>,
+    /// The Server's answer for the source `spec`'s image was built from, when the versions
+    /// sign that source rather than the image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_built: Option<SourceBuilt>,
+    /// The tag `spec`'s image was pinned from: `nginx:1.29-alpine` of
+    /// `nginx:1.29-alpine@sha256:…`. `None` for an image named by digest alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_tag: Option<String>,
+    /// When this Server last created a copy under it, on its own clock.
+    pub kept_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ListDeployHistoryRequest {
+    pub service_id: ServiceId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct DeployHistory {
+    /// Newest first.
+    pub deploys: Vec<DeployRecord>,
+}
+
+/// One creation of a Service's copy this Server was asked for, and how it ended.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct DeployRecord {
+    /// On this Server's clock.
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deployment_id: Option<DeploymentLogId>,
+    /// `None` for a spec with no digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest: Option<PayloadDigest>,
+    pub outcome: CreationOutcome,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum CreationOutcome {
+    /// The copy runs, healthy or with no health to wait for.
+    Started {
+        container_id: ContainerId,
+    },
+    /// The copy started and failed its healthcheck.
+    Unhealthy {
+        container_id: ContainerId,
+    },
+    Refused {
+        reason: ContainerRefusalReason,
+    },
+    /// Admission refused the spec, or the create failed.
+    Failed {
+        message: String,
+    },
+}

@@ -24,8 +24,8 @@ use futures_util::stream::FuturesUnordered;
 use futures_util::{FutureExt, StreamExt};
 use ployz_core::{
     ContainerKind, CopyRotation, EnvironmentValues, LiveServices, Machine, MachineId, MachineName,
-    MachineTarget, MachineUpdate, Namespace, QualifiedService, RpcError, RpcErrorCode, ServiceMode,
-    UpdateMachineRequest, op,
+    MachineTarget, MachineUpdate, Namespace, QualifiedService, ResolvedServiceSpec, RpcError,
+    RpcErrorCode, ServiceMode, UpdateMachineRequest, op,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -446,9 +446,9 @@ impl DrainClientExt for Client {
     }
 }
 
-/// The Services a Drain of `target` within `scope` could move onto another Server, where a
-/// new copy may need a signed version. Reads only, so a signed-out caller can refuse before
-/// the Drain changes anything.
+/// The copies on `target` a Drain within `scope` could move onto another Server, where
+/// each new copy may need a signed version for its spec, one per Service and spec. Reads
+/// only, so a caller that can't sign refuses before the Drain changes anything.
 ///
 /// # Errors
 ///
@@ -457,19 +457,40 @@ pub async fn needing_versions(
     client: &mut Client,
     target: &MachineTarget,
     scope: &DrainScope,
-) -> Result<Vec<QualifiedService>, DrainError> {
+) -> Result<Vec<(QualifiedService, ResolvedServiceSpec)>, DrainError> {
     let machines = client.machines().await?;
     let server = visible_machine(target, &machines)
         .map_err(|error| DrainError::Unchanged(Stop::Refused(error)))?
         .machine
         .clone();
     let snapshot = client.deploy_snapshot(machines).await?;
-    unsigned_moves(snapshot, &server.id, scope).map_err(|detail| {
+    let copies: Vec<(QualifiedService, ResolvedServiceSpec)> = snapshot
+        .containers
+        .iter()
+        .filter(|container| {
+            container.machine_id == server.id && container.kind == ContainerKind::ServiceContainer
+        })
+        .map(|container| {
+            let service = QualifiedService::new(
+                container.namespace.clone(),
+                container.resolved_spec.name.clone(),
+            );
+            (service, container.resolved_spec.clone())
+        })
+        .collect();
+    let services = unsigned_moves(snapshot, &server.id, scope).map_err(|detail| {
         DrainError::Unchanged(Stop::Unobservable {
             server: server.name,
             detail,
         })
-    })
+    })?;
+    let mut moving = Vec::new();
+    for copy in copies {
+        if services.contains(&copy.0) && !moving.contains(&copy) {
+            moving.push(copy);
+        }
+    }
+    Ok(moving)
 }
 
 /// [`needing_versions`] on `snapshot`, taken before the Drain turns `server`'s role off.
