@@ -99,7 +99,7 @@ ployz server clean [OPTIONS]
 | `--namespace <NAMESPACE>` | The Namespace to remove; without it, lists them. |
 | `-y, --yes` | Remove it without asking. |
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/remove-a-server.md](../../servers/remove-a-server.md).
 
 ## ployz server drain
 
@@ -134,7 +134,7 @@ ployz server forget [OPTIONS] [server]
 | `<server>` | Server name or ID; omit to forget every Server. |
 | `-y, --yes` | Forget without asking. |
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/remove-a-server.md](../../servers/remove-a-server.md).
 
 ## ployz server joins
 
@@ -197,7 +197,7 @@ ployz server rm [OPTIONS] <server>
 | `<server>` | Server name or ID. |
 | `-y, --yes` | Remove without asking. |
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/remove-a-server.md](../../servers/remove-a-server.md).
 
 ## ployz server set
 
@@ -256,7 +256,7 @@ ployz server upgrade [OPTIONS] [VERSION] [server]...
 | `--all` | Upgrade every Server behind the Release Channel through Cloud. |
 | `--allow-downgrade` | Move a Server to an older version than it runs without asking. |
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/upgrade-servers.md](../../servers/upgrade-servers.md).
 
 ## ployz server volumes
 
@@ -298,7 +298,7 @@ ployz server upgrade-policy set [OPTIONS]
 | `--channel <channel>` | The Release Channel every upgrade follows. One of `stable`, `beta`. |
 | `--automatic <automatic>` | Whether Servers behind the channel upgrade on their own. One of `true`, `false`. |
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/upgrade-servers.md](../../servers/upgrade-servers.md).
 
 ## ployz server upgrade-policy show
 

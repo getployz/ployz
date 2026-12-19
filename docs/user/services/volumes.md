@@ -173,7 +173,7 @@ lost", and that the mirror can take over once web-1 is forgotten. Under **Live**
 
 1. Wait if web-1 is coming back. When it answers again, its services start and nothing is lost.
 2. If it's gone for good, an owner or admin
-   [forgets it](../servers/manage-servers.md#forget-a-server-that-is-gone) on its server page.
+   [forgets it](../servers/remove-a-server.md#forget-a-server-that-is-gone) on its page.
    Copies links there.
 3. Fail over to the mirror:
 

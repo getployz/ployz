@@ -1177,7 +1177,7 @@ pub enum ConnectError {
     #[error(
         "This Server runs Ployz 0.2 or a 0.3.0 beta up to beta.6, which this release can't reach through the relay. \
          Upgrade it over SSH: ployz server upgrade stable SERVER --connect ssh://USER@HOST. \
-         Docs: ployz docs servers/manage-servers.md"
+         Docs: ployz docs servers/upgrade-servers.md"
     )]
     OlderMachine,
     #[error("local ssh client not found; install an ssh client")]

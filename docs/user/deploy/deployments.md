@@ -148,7 +148,7 @@ ployz deploy
 ## Deploy from an approved device
 
 A server runs a service that reaches your data only from a spec an
-[approved device](../servers/manage-servers.md#what-needs-an-approved-device) or
+[approved device](../servers/devices-and-keys.md#what-needs-an-approved-device) or
 [your passkey](#deploy-from-the-dashboard) signed, or under an
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push). A service reaches data
 when it opens a sealed value, mounts a volume, pulls its image with a login, or asks for more of
@@ -379,8 +379,8 @@ with their passkey. Under a coding agent it names only the link, and with `--for
 
 A CI key ships a new image, variables and start command of a version a person approved, without
 a device. Make one from your approved device with `ployz key add --ci --env ENV`; see
-[Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key). It prints
-`PLOYZ_KEY=...` once. Store that value as a secret in your CI, and deploy with `--image`. The key
+[Add a CI or agent key](../servers/devices-and-keys.md#add-a-ci-or-agent-key). It prints
+`PLOYZ_KEY=...` once. Store it as a secret in your CI, and deploy with `--image`. The key
 also acts in Ployz Cloud, so CI needs no other secret:
 
 ```yaml
@@ -578,7 +578,7 @@ A version someone already signed needs no prompt: a change of only replicas, pla
 limits, and a rollback or redeploy of a signed deployment.
 
 Every server must trust your passkey. **Security** shows which ones do; see
-[Add a passkey](../servers/manage-servers.md#add-a-passkey). Before it asks,
+[Add a passkey](../servers/devices-and-keys.md#add-a-passkey). Before it asks,
 Deploy stops and says why, and deploys nothing, when:
 
 - a service pulls a private tag: `web pulls a private tag. Write its image by digest (image@sha256:…).`
