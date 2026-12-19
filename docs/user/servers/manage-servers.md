@@ -98,8 +98,8 @@ and badges what won't move:
   [Move a service off `deploy.mode: global`](../troubleshooting/servers.md#move-a-service-off-deploymode-global).
 
 The drain turns services off for the server, then moves each service to your other servers, one at
-a time. Each new replica runs the same image and serves before the old one stops, so your app stays
-up. Pre-deploy commands don't run, and nothing is deployed. You can leave the page while it runs.
+a time. Each new replica runs the same image and serves before the old one stops. Pre-deploy
+commands don't run. You can leave the page while it runs.
 
 Drains in one organization run one at a time: a second one reads **Queued · Waiting on web-1**. If
 your servers don't answer when a drain's turn comes, it reads **Waiting for your servers to answer**
@@ -127,14 +127,8 @@ image makes when no volume is mounted at its data directory, stay on the drained
 `ployz server volumes web-1` lists them, and
 [`prune`](../services/services.md#delete-the-volumes-a-server-kept) deletes them.
 
-`ployz server drain` moves copies as your approved device. Over SSH or a key, it sends each
-copy with the signed version your servers kept of it: each server keeps the last 10 signed
-versions of every service it ran. When no server keeps one your servers still accept, because
-its key was removed or its versions were forgotten, the drain changes nothing:
-
-```text
-error: shop--production/api can't move off web-1: no Server keeps a signed version of what runs there that your Servers still accept. Drain it from an approved Device.
-```
+`ployz server drain` moves copies as your approved device. Over SSH or a key, it hands on the
+signed versions your servers keep, and moves nothing if none is still valid.
 
 ### Services with a volume
 
