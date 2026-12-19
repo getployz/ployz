@@ -6048,6 +6048,40 @@ async fn a_fenced_replace_removes_an_old_copy_a_proxy_still_lists() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_copy_a_rename_left_waits_to_be_unlisted_under_its_own_name() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let renamed = QualifiedService::new(test_namespace(), ServiceName::parse("renamed").unwrap());
+    let mut replacement = global_replacement(&machine, &old, UpdateOrder::StartFirst);
+    if let DeployOperation::ReplaceContainer(replacement) = &mut replacement {
+        replacement.spec.name = renamed.name.clone();
+    }
+    // Proxies still list the old copy under api, the name it routes under.
+    let client = Scripted {
+        withheld: BTreeMap::from([(api(), usize::MAX)]),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let plan = crate::deploy::DeployPlan::for_execution_test(vec![replacement], test_namespace())
+        .with_machine_names(&[machine])
+        .with_skips_proxy_wait(&[renamed]);
+
+    super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_scale_down_retiring_one_copy_skips_the_wait() {
     let (first_server, second) = (machine('1'), machine('2'));
     let (kept, removed) = (container('a'), container('b'));

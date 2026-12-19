@@ -479,7 +479,12 @@ pub(super) async fn publish_group<C: MachineOperations>(
         .await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
+            // The wait was read under the Service's name; a copy a rename left routing
+            // under another waits to be unlisted under its own.
+            Ok(Ok(sent))
+                if copy.service == *service
+                    && proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) =>
+            {
                 fenced.push(copy);
             }
             Ok(Ok(_)) => unlisting.push(copy),

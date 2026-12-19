@@ -253,10 +253,10 @@ fn skips_proxy_wait(
     let mut retired: BTreeMap<QualifiedService, BTreeSet<ContainerId>> = BTreeMap::new();
     for operation in operations {
         let retiring = match operation {
-            DeployOperation::ReplaceContainer(replacement) => Some((
-                QualifiedService::new(namespace.clone(), replacement.spec.name.clone()),
-                replacement.old_container_id,
-            )),
+            // Under the name the retiring copy routes under, which its unlisting is read by.
+            DeployOperation::ReplaceContainer(replacement) => services
+                .get(&replacement.old_container_id)
+                .map(|service| (service.clone(), replacement.old_container_id)),
             DeployOperation::RemoveContainer {
                 container_id,
                 purpose: ployz_core::RemoveContainerPurpose::Rollout,

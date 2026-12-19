@@ -383,15 +383,21 @@ pub(super) async fn remove_container<C: MachineOperations>(
         return Ok(Ran::default());
     }
     let empty = EmptyPolicy::from(purpose);
-    let proxy_wait = shared
-        .plan
-        .proxy_wait(
-            client,
-            Observer::Machine(copy.machine_id),
-            &group,
-            &shared.listed.get(&group).unwrap_or_default(),
-        )
-        .await;
+    // The skip reads routes under one name; a copy a rename left routing under another
+    // waits to be unlisted under its own.
+    let proxy_wait = if copy.service == group {
+        shared
+            .plan
+            .proxy_wait(
+                client,
+                Observer::Machine(copy.machine_id),
+                &group,
+                &shared.listed.get(&group).unwrap_or_default(),
+            )
+            .await
+    } else {
+        cleanup::ProxyWait::UntilUnlisted
+    };
     let unreached = shared
         .gens
         .unreached(client, &observed.service_key(), cancellation)
