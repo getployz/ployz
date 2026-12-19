@@ -60,7 +60,7 @@ ployz server add [OPTIONS] [destination]
 | `--ingress-closed` | Start the new Cluster with ports 80 and 443 closed, when this Server starts one; open a Door after with ployz ingress use. |
 | `--reset` | Reset an initialized Server before enrollment. |
 | `--abandon-sealing-key <SEALING_KEY>` | Start a new Cluster in place of the one with this Sealing Key, which you no longer have; its sealed values can't be opened again. |
-| `--show-recovery-code` | Print the recovery code under --json when founding a Cluster. |
+| `--show-recovery-code` | Print a recovery code when founding a Cluster; this computer keeps a copy of the key either way. |
 | `--trust-passkey <CODE>` | Trust this passkey of yours on the Cluster this Server founds; repeat for more. Its code is on Security in Ployz Cloud. |
 | `--no-passkeys` | Found the Cluster without trusting your passkeys; approve one later with ployz device approve. |
 | `--bucket <URL>` | Found the Cluster awaiting the Sealing Key backed up in this bucket, as https://&lt;endpoint>/&lt;bucket>; then run ployz recover --bucket. |
