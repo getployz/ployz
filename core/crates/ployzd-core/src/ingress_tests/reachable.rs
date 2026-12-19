@@ -588,6 +588,7 @@ fn a_renamed_copy_serves_the_hostname_its_service_owns() {
             parts.resolved_spec.name = ployz_core::ServiceName::parse("api2").unwrap();
         })
         .unwrap();
+    let ids = BTreeSet::from([old.container_id, renamed.container_id]);
 
     let pass = pass([old, renamed], &[], &ProxyRoutes::new());
 
@@ -596,4 +597,7 @@ fn a_renamed_copy_serves_the_hostname_its_service_owns() {
         Some(BTreeSet::from([1, 2])),
         "the renamed copy is left out of the site its Service owns"
     );
+    // Each copy is acked under the name it routes as, so a Deploy waiting on the renamed
+    // copy's routes hears it.
+    assert_eq!(pass.acked, ids);
 }

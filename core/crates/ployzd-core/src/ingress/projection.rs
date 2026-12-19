@@ -422,12 +422,14 @@ pub(super) fn dials(
         .sites
         .iter()
         .filter_map(|site| {
-            let owner = &site.publication.as_ref()?.owner;
+            // By Service: a copy a rename left routing under another name serves the site
+            // its Service owns, and is dialed under the name it routes as.
+            let owner = &site.publication.as_ref()?.owner_key;
             let door = (listeners == Listeners::WithDoor)
                 .then(|| site.door())
                 .flatten();
             let endpoints = site.public().chain(door.into_iter().flatten());
-            Some(endpoints.map(move |endpoint| (owner, endpoint.address)))
+            Some(endpoints.map(move |endpoint| (owner.clone(), endpoint.address)))
         })
         .flatten()
         .collect();
@@ -436,7 +438,9 @@ pub(super) fn dials(
         .filter_map(|(service, route)| {
             let addresses: BTreeMap<_, _> = route
                 .iter()
-                .filter(|serving| proxied.contains(&(service, serving.address())))
+                .filter(|serving| {
+                    proxied.contains(&(serving.as_observation().service_key(), serving.address()))
+                })
                 .map(|serving| (serving.as_observation().container_id, serving.address()))
                 .collect();
             (!addresses.is_empty()).then(|| (service.clone(), addresses))
