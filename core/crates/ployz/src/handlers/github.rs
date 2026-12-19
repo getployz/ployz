@@ -174,7 +174,7 @@ pub(super) fn list_command(command: Command) -> Command {
                 .arg(
                     value("branch", None)
                         .requires("repository")
-                        .help("List this branch's newest commits, to deploy one with ployz deploy SERVICE --at SHA"),
+                        .help("List this branch's newest commits"),
                 )
 }
 

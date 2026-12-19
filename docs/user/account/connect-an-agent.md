@@ -11,8 +11,8 @@ On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
 A coding agent on your computer, such as Claude Code or Codex, should use **Local MCP**,
-[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools), instead. It can stage and deploy,
-while **Remote MCP** only reads and proposes; see
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools), instead. It reads your servers
+directly, while **Remote MCP** reads through Ployz Cloud; see
 [Deploy with AI agents](deploy-with-ai-agents.md).
 
 ## Connect
@@ -32,14 +32,12 @@ pick it.
 
 ## What it can do
 
-<!-- TODO(PR-19): name where the dashboard shows the visitor key and its trust command. -->
-
 The agent reads your servers live: which servers you have, what each service runs, and a
 service's latest logs, with every variable value scrubbed. It also reads the log and metric
 history Ployz Cloud keeps. It can't change anything on your servers.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
-you run the command the dashboard gives you on an
+you run the command under **Settings → Agents** in your organization on an
 [approved device](../servers/devices-and-keys.md#what-needs-an-approved-device):
 
 ```sh

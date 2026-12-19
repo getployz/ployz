@@ -7,6 +7,8 @@ Ployz builds your app on one of your own servers, or on GitHub Actions in your a
 Out of the box, builds run on your servers. Add Ployz's workflow file to a repository and its
 builds move to GitHub Actions, which takes the load off your servers.
 
+<!-- TODO(PR-19): nothing on main signs a rule yet; the dashboard's deploy does once PR-19 lands. -->
+
 Either way, a push builds only under an
 [automatic deploy rule](../deploy/github.md#deploy-on-push) you signed, and each server checks
 the build against that rule before it runs it.
@@ -46,11 +48,9 @@ and the variables it reads.
 > servers would. Your servers open them only for that run, and the build log hides them. To keep
 > your secrets off GitHub, leave the workflow out and build on your servers.
 
-When the run can't build, it fails and says why:
-
-- `No automatic deploy rule on this Cluster builds this repository.` Deploy a service from the
-  repository once to sign its rule.
-- A server refuses the build because the rule changed or ended since. Deploy again to sign it.
+Until a rule for the repository is on, a run ends without building and says
+`No automatic deploy rule on this Cluster builds this repository.` A run a server refuses, such as
+one for a rule that changed or ended since, fails and says why.
 
 ## When a build fails
 

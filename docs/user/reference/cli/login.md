@@ -7,7 +7,7 @@ description: "Sign this device in to Ployz Cloud and approve it on your servers"
 
 Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.
 
-With --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it. Calls made with it always count as an agent's, so what it stages in Ployz Cloud waits for a person to deploy.
+With --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it, and calls made with it always count as an agent's.
 
 ```sh
 ployz login [OPTIONS]

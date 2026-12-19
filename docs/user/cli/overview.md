@@ -48,8 +48,9 @@ sign-ins. CI keys and connected agents keep working.
 The sign-in is saved in `~/.config/ployz`, or in `$XDG_CONFIG_HOME/ployz` when
 `XDG_CONFIG_HOME` is an absolute path. Set `PLOYZ_CONFIG` to a file path to keep a separate one.
 
-Commands act on your only project and its default environment. With more than one, add
-`--project my-app --env production`, or set `PLOYZ_PROJECT` and `PLOYZ_ENV`.
+Commands that stage and deploy, such as `ployz set` and `ployz deploy`, act on your only project
+and its default environment. With more than one, add `--project my-app --env production`, or set
+`PLOYZ_PROJECT` and `PLOYZ_ENV`.
 `ployz ctx` shows where commands act from here. In a directory with no project linked, it asks Cloud
 which projects there are: it names your only project, says the organization has none yet, or says
 it has several. If Cloud doesn't answer within a few seconds, it shows `(none)`.
@@ -146,11 +147,10 @@ The tools read what your servers run, show the diff, and stage changes: a new im
 command, replica count or variable, a new service from an image, or a removal. They act as you,
 straight against your servers, the same as the CLI.
 
-By default the agent only stages, and you run `ployz deploy`. Start it with
-`ployz mcp --deploys allow` to let it deploy too, signed by this computer's device key. Even then,
-a person runs `ployz deploy` for a deploy that removes a service, and for changes staged in Ployz
-Cloud. Signed in to Ployz Cloud, what the agent stages becomes a proposal a person takes into the
-draft. No tool sets a secret: you run `ployz set web.env.KEY --secret` yourself.
+By default the agent only stages, and you run `ployz deploy`. Signed in to Ployz Cloud, what the
+agent stages becomes a proposal a person takes into the draft. Without Ployz Cloud, start it with
+`ployz mcp --deploys allow` to let it deploy what it staged on this computer, signed by this
+computer's device key; a person still runs `ployz deploy` for a deploy that removes a service. No tool sets a secret: you run `ployz set web.env.KEY --secret` yourself.
 
 ### Log an agent in
 
@@ -298,14 +298,6 @@ connect another. `ployz github ls acme/web --branch main` lists that branch's ne
 CI deploys your code through [Deploy on push](../deploy/github.md#deploy-on-push): Ployz's
 workflow builds each push on GitHub Actions and deploys it straight to your servers, under the
 rule you signed. It needs no secret.
-
-A CI key reads from Ployz Cloud in CI, such as logs and metrics. Make it from your approved
-device and store the line it prints as the secret `PLOYZ_KEY`:
-
-```sh
-# On your computer: a key for staging. PLOYZ_KEY is shown once, so copy it.
-ployz key add --ci --env staging --name github-actions
-```
 
 Always pass `--project` in CI. Ployz ignores spaces and newlines around `PLOYZ_KEY`, as a paste
 into a secret or `.env` file often leaves. A value that isn't a key fails, and Ployz never prints
@@ -568,8 +560,7 @@ landed, such as `ployz diff`. Check there before you
 run it again. With `--json` the error's `details` says `"writes": "unknown"`. When Cloud
 can't be reached at all, the error says `Could not reach Cloud` and nothing changed.
 
-A command that deletes something, such as `ployz deploy` removing a service, shows what goes and
-asks `Remove web from shop--production? [y/N]`. Anything but y, or Ctrl-C, cancels. `--yes` answers ahead. Without a
+A command that deletes something, such as `ployz server rm`, shows what goes and asks first. Anything but y, or Ctrl-C, cancels. `--yes` answers ahead. Without a
 terminal, in CI, with `--json`, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
 prints the command to run again with `--yes`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
 a name or the storage choice in `ployz server add`, exit 4 with `choice_required` and name the flag or argument that chooses. `ployz server add` on a server whose Docker it can't use asks before replacing it; `--replace-docker` answers ahead, and without a terminal it exits 4 and prints the command again with `--replace-docker`. Its `--json` error lists every problem in `details.blockers` and sets `details.fix` to `replace_docker` when that flag fixes them all. A `deploy` that removes a service asks yes or no in a

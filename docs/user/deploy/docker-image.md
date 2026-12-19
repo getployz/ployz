@@ -56,8 +56,9 @@ service [follows its tag](#deploy-each-new-image-of-a-tag):
   the tag points to now. `ployz deploy` does this even with nothing staged.
 - **Rolling back** runs the digest that version ran, and never asks the registry again. See
   [History and rollback](history-and-rollback.md).
-- If the registry doesn't answer when a deploy pins a tag, the deploy fails and nothing changes.
-- A private image runs as written. Write it by digest to pin it.
+- If the registry doesn't answer, the deploy warns that the tag wasn't checked for a newer image
+  and keeps the image the service runs.
+- A private image needs its digest written, such as `ghcr.io/acme/web@sha256:…`.
 
 To keep a record of each release, give it its own tag, like `1.5.0` or the Git commit, and change
 **Container image** to it. For a private image, write the new digest.

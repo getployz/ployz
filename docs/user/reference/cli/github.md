@@ -64,7 +64,7 @@ ployz github ls [OPTIONS] [repository]
 | Argument | What it does |
 | --- | --- |
 | `<repository>` | OWNER/REPO: list its branches. |
-| `--branch <branch>` | List this branch's newest commits, to deploy one with ployz deploy SERVICE --at SHA. |
+| `--branch <branch>` | List this branch's newest commits. |
 
 See [deploy/github.md](../../deploy/github.md).
 
