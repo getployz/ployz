@@ -151,7 +151,7 @@
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/service-settings-sections.ts",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreCommandFields.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx",
-      "core/crates/ployz-store/src/git.rs"
+      "core/crates/ployz-model/src/config/service_settings/mod.rs"
     ]
   },
   "service-settings-deploy.png": {
@@ -160,7 +160,7 @@
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreCommandFields.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/HealthcheckField.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx",
-      "core/crates/ployz-store/src/git.rs"
+      "core/crates/ployz-model/src/config/service_settings/mod.rs"
     ]
   },
   "service-settings-networking.png": {
