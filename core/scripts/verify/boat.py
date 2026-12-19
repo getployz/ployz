@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import releases
 import shlex
 import shutil
 import signal
@@ -22,6 +23,7 @@ import threading
 import time
 import uuid
 
+# Boat's plain Ubuntu after prepare-guest.sh with SNAPSHOT_RELEASE; prepare() saves it again when the account lost it.
 SNAPSHOT = "ployz-verify-024"
 # The release ployzd install put in SNAPSHOT; Machines booting it skip the install.
 SNAPSHOT_RELEASE = "0.2.4"
@@ -42,7 +44,7 @@ BOOTSTRAP = REGISTRY / "bootstrap"
 BAKED = "ployz-verify-boat-"
 # A Boat snapshot drops images no container uses, so BAKE leaves a created, never started holder per image.
 # Boat restores containers after boot, so the holders stay; tmpfs over each image VOLUME keeps them volume-free.
-# Boat keeps 10 named snapshots per account; bakes past the newest few are removed.
+# Bakes past the newest few are removed, and SNAPSHOT never is. NAMED is at most the account's named snapshot allowance.
 KEEP_BAKED = 3
 NAMED = 10
 BAKE_NAME = re.compile(re.escape(BAKED) + "[0-9a-f]{10}")
@@ -1182,6 +1184,30 @@ systemctl start docker ployz.service $observe
             time.sleep(2)
         raise RuntimeError("SSH did not answer from a new boot within 240 s")
 
+    def base(self):
+        """Save SNAPSHOT from Boat's plain Ubuntu as incus.py makes its image: prepare-guest.sh installs SNAPSHOT_RELEASE."""
+        print(f"Saving Boat snapshot {SNAPSHOT}, the base every bake starts from (the account has none).", file=sys.stderr)
+        artifacts = BOOTSTRAP / "base"
+        releases.acquire(SNAPSHOT_RELEASE, self.commands, artifacts)
+        maker = Provider(dict(id="base-" + uuid.uuid4().hex[:10], manifest=str(artifacts / "cluster.json"),
+                              owner=self.run.get("owner", {}), image=None), self.commands, self.core)
+        maker.private = BOOTSTRAP
+        node = dict(name="base")
+        try:
+            maker.create()
+            sandbox = maker.launch(node)
+            if not maker.place(node["name"], json.loads(maker.boat("info", sandbox).stdout)["sandbox"]):
+                raise RuntimeError("Boat placed the base sandbox on a node PLOYZ_VERIFY_BOAT_AVOID_NODES names")
+            maker.install_key(node, sandbox)
+            maker.wait_agent(node)
+            maker.push(node, artifacts / "ployzd", "/opt/ployz-verify/ployzd")
+            maker.push(node, self.core / "scripts" / "verify" / "prepare-guest.sh", "/opt/ployz-verify/prepare-guest.sh")
+            maker.exec(node, ["env", *releases.mirror_environment(), "bash", "/opt/ployz-verify/prepare-guest.sh",
+                              SNAPSHOT_RELEASE], timeout=1200)
+            self.boat("snapshot", sandbox, SNAPSHOT, timeout=1800)
+        finally:
+            maker.destroy()
+
     def prepare(self):
         if not shutil.which(cli()[0]):
             raise RuntimeError(f"Boat CLI not found: {cli()[0]}; install it or set BOAT_CLI")
@@ -1205,6 +1231,8 @@ systemctl start docker ployz.service $observe
                 if not self.boat("snapshot", "rm", name, check=False).returncode:
                     ours.remove(name)
                     forget_fingerprints(name)
+            if not any(snapshot["name"] == SNAPSHOT and snapshot["status"] == "ready" for snapshot in named):
+                self.base()
             # The name hashes this host's bootstrap key, so it is ours even if the save outlives a timeout here.
             write(BAKES, list(dict.fromkeys([*ours, self.run["image"]])))
             print(f"Baking Boat snapshot {self.run['image']} (first run of this recipe only).", file=sys.stderr)

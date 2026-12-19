@@ -293,6 +293,7 @@ class Registry(unittest.TestCase):
         boat.write(ledger, [*bakes, bakes[2]])
         boat.write(boat.registry("live"), dict(run="live", image=bakes[0], sandboxes={}))
         named = [dict(name=name, status="ready", createdAt=f"2026-10-{name[-10:-8]}") for name in bakes]
+        named.append(dict(name=boat.SNAPSHOT, status="ready", createdAt="2026-10-01"))
         removed = []
 
         def fake(*args, check=True, **kwargs):
