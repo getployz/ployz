@@ -101,6 +101,9 @@ where
     let (sender, connection) = http2::Builder::new(Local)
         .initial_stream_window_size(RPC_STREAM_WINDOW_BYTES)
         .initial_connection_window_size(RPC_CONNECTION_WINDOW_BYTES)
+        // h2 times each stream it reset with `Instant::now()`, which panics in the
+        // browser; with no reset kept, a cancelled stream's late frames are ignored instead.
+        .max_concurrent_reset_streams(0)
         .handshake(Io {
             inner: io,
             chunk: Box::new([0; READ_CHUNK]),

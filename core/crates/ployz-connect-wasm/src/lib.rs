@@ -15,8 +15,8 @@ use iroh::{
     endpoint::{Connection, presets},
 };
 use ployz_core::{
-    DEFAULT_RELAY_URL, DescribeContractRequest, MANAGEMENT_ALPN, MachineRpcClient,
-    ManagementCapability, OpaquePayload, RpcRequest, op, separation,
+    CommandPath, DEFAULT_RELAY_URL, LogBody, LogEntry, MANAGEMENT_ALPN, MachineRpcClient,
+    ManagementCapability, OpaquePayload, PROTOCOL_MAJOR, RpcError, command_path, op, separation,
 };
 use serde_json::Value;
 use std::{cell::RefCell, rc::Rc, task::Poll};
@@ -108,12 +108,12 @@ async fn open(
         .await
         .map_err(Failure::unreachable)?;
     let origin = Uri::from_static(ORIGIN);
-    let probe = op::DescribeContract::into_request(DescribeContractRequest {})
-        .encode()
-        .map_err(Failure::Answer)?;
-    MachineRpcClient::with_origin(service.clone(), origin.clone())
+    let probe = envelope("describe_contract", Value::Object(serde_json::Map::new()))?;
+    let answer = MachineRpcClient::with_origin(service.clone(), origin.clone())
         .describe_contract(probe)
-        .await?;
+        .await?
+        .into_inner();
+    answer_payload(&answer)?;
     let grpc = Grpc::with_origin(service, origin).accept_compressed(CompressionEncoding::Gzip);
     Ok((grpc, h2_ended))
 }
@@ -130,15 +130,14 @@ impl Machine {
         let request = request(&command, &payload);
         wasm_bindgen_futures::future_to_promise(async move {
             let unary = async move {
-                let (mut grpc, request) = (grpc?, request?);
-                let path = request
-                    .body
-                    .answered_once_path()
-                    .ok_or(Failure::Streams(request.body.command()))?;
+                let (mut grpc, (path, envelope)) = (grpc?, request?);
+                let CommandPath::AnsweredOnce(path) = path else {
+                    return Err(Failure::Streams(command));
+                };
                 grpc.ready().await.map_err(Failure::unreachable)?;
                 let answer = grpc
                     .unary(
-                        tonic::Request::new(request.encode().map_err(Failure::Answer)?),
+                        tonic::Request::new(envelope),
                         PathAndQuery::from_static(path),
                         ProstCodec::<OpaquePayload, OpaquePayload>::default(),
                     )
@@ -160,22 +159,23 @@ impl Machine {
         let request = request(&command, &payload);
         wasm_bindgen_futures::future_to_promise(async move {
             let opened = async {
-                let (mut grpc, request) = (grpc?, request?);
-                if request.body.answered_once_path().is_some() {
-                    return Err(Failure::AnsweredOnce(request.body.command()));
-                }
+                let (mut grpc, (path, envelope)) = (grpc?, request?);
+                let CommandPath::Streamed(path) = path else {
+                    return Err(Failure::AnsweredOnce(command));
+                };
                 grpc.ready().await.map_err(Failure::unreachable)?;
-                Ok(grpc
+                let frames = grpc
                     .server_streaming(
-                        tonic::Request::new(request.encode().map_err(Failure::Answer)?),
-                        PathAndQuery::from_static(request.body.path()),
+                        tonic::Request::new(envelope),
+                        PathAndQuery::from_static(path),
                         ProstCodec::<OpaquePayload, OpaquePayload>::default(),
                     )
                     .await?
-                    .into_inner())
+                    .into_inner();
+                Ok(Stream::new(frames, FrameKind::of(path), connection.clone()))
             };
             match opened.await {
-                Ok(frames) => Ok(Stream::new(frames, connection).into()),
+                Ok(stream) => Ok(stream.into()),
                 Err(error) => Err(Failure::on(&connection, error).into()),
             }
         })
@@ -205,18 +205,64 @@ impl Machine {
     }
 }
 
+/// How a stream's frames are laid out on the wire.
+#[derive(Clone, Copy)]
+enum FrameKind {
+    /// A [`LogEntry`]: a kind byte, a JSON header, then the raw output.
+    Log,
+    Json,
+}
+
+impl FrameKind {
+    fn of(path: &str) -> Self {
+        if path == op::TailLogs::PATH {
+            Self::Log
+        } else {
+            Self::Json
+        }
+    }
+
+    /// The frame as JavaScript, or `None` for a heartbeat.
+    fn decode(self, frame: &OpaquePayload) -> Result<Option<JsValue>, Failure> {
+        let value = match self {
+            Self::Json => frame.decode_json().map_err(Failure::Answer)?,
+            Self::Log => {
+                let entry = LogEntry::decode(frame).map_err(Failure::Log)?;
+                let (key, text) = match entry.body {
+                    LogBody::Heartbeat => return Ok(None),
+                    LogBody::Stdout(bytes) => {
+                        ("stdout", String::from_utf8_lossy(&bytes).into_owned())
+                    }
+                    LogBody::Stderr(bytes) => {
+                        ("stderr", String::from_utf8_lossy(&bytes).into_owned())
+                    }
+                    LogBody::Error(message) => ("error", message),
+                };
+                serde_json::json!({
+                    "metadata": entry.metadata,
+                    "timestamp_unix_nanos": entry.timestamp_unix_nanos,
+                    key: text,
+                })
+            }
+        };
+        Ok(Some(to_js(&value)))
+    }
+}
+
 /// The frames of a streaming Machine RPC.
 #[wasm_bindgen]
 pub struct Stream {
     frames: Rc<RefCell<Option<Streaming<OpaquePayload>>>>,
+    kind: FrameKind,
     cancelled: Rc<Notify>,
     connection: Connection,
 }
 
 impl Stream {
-    fn new(frames: Streaming<OpaquePayload>, connection: Connection) -> Self {
+    fn new(frames: Streaming<OpaquePayload>, kind: FrameKind, connection: Connection) -> Self {
         Self {
             frames: Rc::new(RefCell::new(Some(frames))),
+            kind,
             cancelled: Rc::new(Notify::new()),
             connection,
         }
@@ -225,38 +271,40 @@ impl Stream {
 
 #[wasm_bindgen]
 impl Stream {
-    /// The next frame, or `undefined` once the stream ended or was cancelled.
+    /// The next frame, or `undefined` once the stream ended or was cancelled. A log
+    /// stream's frame is `{ metadata, timestamp_unix_nanos }` with one of `stdout`,
+    /// `stderr` or `error`; any other stream's is its JSON.
     pub fn next(&self) -> js_sys::Promise {
         let frames = Rc::clone(&self.frames);
         let cancelled = Rc::clone(&self.cancelled);
+        let kind = self.kind;
         let connection = self.connection.clone();
         wasm_bindgen_futures::future_to_promise(async move {
             // Held outside the cell while it waits, so `cancel` never meets a borrow.
             let Some(mut stream) = frames.borrow_mut().take() else {
                 return Ok(JsValue::UNDEFINED);
             };
-            let frame = {
-                let mut message = std::pin::pin!(stream.message());
-                let mut cancel = std::pin::pin!(cancelled.notified());
-                std::future::poll_fn(|cx| {
-                    if cancel.as_mut().poll(cx).is_ready() {
-                        return Poll::Ready(Ok(None));
-                    }
-                    message.as_mut().poll(cx)
-                })
-                .await
-            };
-            match frame {
-                Ok(Some(frame)) => {
+            loop {
+                let frame = {
+                    let mut message = std::pin::pin!(stream.message());
+                    let mut cancel = std::pin::pin!(cancelled.notified());
+                    std::future::poll_fn(|cx| {
+                        if cancel.as_mut().poll(cx).is_ready() {
+                            return Poll::Ready(Ok(None));
+                        }
+                        message.as_mut().poll(cx)
+                    })
+                    .await
+                };
+                let frame = match frame {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => return Ok(JsValue::UNDEFINED),
+                    Err(status) => return Err(Failure::on(&connection, status.into()).into()),
+                };
+                if let Some(value) = kind.decode(&frame)? {
                     *frames.borrow_mut() = Some(stream);
-                    serde_json::from_slice::<Value>(&frame.json)
-                        .map(|frame| to_js(&frame))
-                        .map_err(|error| {
-                            Failure::Answer(ployz_core::CodecError::DecodeJson(error)).into()
-                        })
+                    return Ok(value);
                 }
-                Ok(None) => Ok(JsValue::UNDEFINED),
-                Err(status) => Err(Failure::on(&connection, status.into()).into()),
             }
         })
     }
@@ -268,34 +316,54 @@ impl Stream {
     }
 }
 
-/// The request envelope for `command`, checked against its typed payload before it leaves.
-fn request(command: &str, payload: &JsValue) -> Result<RpcRequest, Failure> {
-    let payload: Value = if payload.is_undefined() || payload.is_null() {
+/// Where `command` goes, and its envelope. The payload passes through as given: the
+/// Machine checks it, and decoding it here would ship every request type to the browser.
+fn request(command: &str, payload: &JsValue) -> Result<(CommandPath, OpaquePayload), Failure> {
+    let path = command_path(command).ok_or_else(|| Failure::UnknownCommand(command.to_owned()))?;
+    let payload = if payload.is_undefined() || payload.is_null() {
         Value::Object(serde_json::Map::new())
     } else {
         let text = js_sys::JSON::stringify(payload)
             .map_err(|_| Failure::Request("the payload is not JSON".into()))?;
         serde_json::from_str(&String::from(text)).map_err(|error| Failure::Request(error.into()))?
     };
-    let envelope = OpaquePayload::from_json(&serde_json::json!({
-        "protocol_major": ployz_core::PROTOCOL_MAJOR,
+    Ok((path, envelope(command, payload)?))
+}
+
+fn envelope(command: &str, payload: Value) -> Result<OpaquePayload, Failure> {
+    OpaquePayload::from_json(&serde_json::json!({
+        "protocol_major": PROTOCOL_MAJOR,
         "command": command,
         "payload": payload,
     }))
-    .map_err(Failure::Answer)?;
-    envelope
-        .decode_request()
-        .map_err(|error| Failure::Request(error.into()))
+    .map_err(Failure::Answer)
 }
 
-/// A response envelope's payload, or the Machine's refusal as the failure.
+/// A response envelope's payload, or the Machine's refusal as the failure. Only the
+/// envelope is read, for the same reason [`request`] leaves the payload alone.
 fn answer_payload(answer: &OpaquePayload) -> Result<JsValue, Failure> {
-    let response = answer.decode_response().map_err(Failure::Answer)?;
-    if let ployz_core::RpcResponseBody::Error(error) = response.body {
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        protocol_major: u32,
+        kind: String,
+        #[serde(default)]
+        payload: Value,
+    }
+    let envelope: Envelope = answer.decode_json().map_err(Failure::Answer)?;
+    if envelope.protocol_major != PROTOCOL_MAJOR {
+        return Err(Failure::Answer(
+            ployz_core::CodecError::UnsupportedProtocolMajor {
+                requested: envelope.protocol_major,
+                supported: PROTOCOL_MAJOR,
+            },
+        ));
+    }
+    if envelope.kind == "error" {
+        let error: RpcError = serde_json::from_value(envelope.payload)
+            .map_err(|error| Failure::Answer(ployz_core::CodecError::DecodeJson(error)))?;
         return Err(Failure::Remote(error));
     }
-    let wire: Value = answer.decode_json().map_err(Failure::Answer)?;
-    Ok(to_js(wire.get("payload").unwrap_or(&Value::Null)))
+    Ok(to_js(&envelope.payload))
 }
 
 fn to_js(value: &Value) -> JsValue {

@@ -16,10 +16,12 @@ pub(crate) enum Failure {
     RelayUrl(#[source] Box<dyn std::error::Error>),
     #[error("The request is not a Machine RPC request.")]
     Request(#[source] Box<dyn std::error::Error>),
+    #[error("No Machine RPC is named `{0}`.")]
+    UnknownCommand(String),
     #[error("The command `{0}` answers once; call it with `call`.")]
-    AnsweredOnce(&'static str),
+    AnsweredOnce(String),
     #[error("The command `{0}` streams; open it with `stream`.")]
-    Streams(&'static str),
+    Streams(String),
     #[error("Couldn't reach the Machine through the relay.")]
     Unreachable(#[source] Box<dyn std::error::Error>),
     #[error("The Machine refused this Management Capability.")]
@@ -30,6 +32,8 @@ pub(crate) enum Failure {
     Cleared,
     #[error("The Machine's answer is unreadable.")]
     Answer(#[source] ployz_core::CodecError),
+    #[error("The Machine's log frame is unreadable.")]
+    Log(#[source] ployz_core::StreamProtocolError),
     #[error("{}", .0.message)]
     Remote(RpcError),
 }
@@ -61,6 +65,7 @@ impl Failure {
             Self::Capability(_)
             | Self::RelayUrl(_)
             | Self::Request(_)
+            | Self::UnknownCommand(_)
             | Self::AnsweredOnce(_)
             | Self::Streams(_) => (RpcErrorCode::InvalidArgument, Value::Null),
             Self::Unreachable(_) => (RpcErrorCode::Unavailable, Value::Null),
@@ -76,7 +81,7 @@ impl Failure {
                 RpcErrorCode::Unauthenticated,
                 json!({ "management_client": "cleared" }),
             ),
-            Self::Answer(_) => (RpcErrorCode::Internal, Value::Null),
+            Self::Answer(_) | Self::Log(_) => (RpcErrorCode::Internal, Value::Null),
         };
         RpcError::caused(code, self).with_details(details)
     }

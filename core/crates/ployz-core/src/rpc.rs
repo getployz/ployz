@@ -333,6 +333,18 @@ macro_rules! define_request_body {
             }
         )+
 
+        /// Where a request command is dispatched, read from its name alone, for a client
+        /// that passes payloads through without decoding them.
+        #[must_use]
+        pub fn command_path(command: &str) -> Option<CommandPath> {
+            match command {
+                $(stringify!($unary_method) => Some(CommandPath::AnsweredOnce(<op::$unary_variant as Rpc>::PATH)),)+
+                $(stringify!($progress_method) => Some(CommandPath::AnsweredOnce(<op::$progress_variant as Rpc>::PATH)),)+
+                $(stringify!($stream_method) => Some(CommandPath::Streamed(op::$stream_variant::PATH)),)+
+                _ => None,
+            }
+        }
+
         impl RpcRequestBody {
             #[must_use]
             pub fn command(&self) -> &'static str {
@@ -340,15 +352,6 @@ macro_rules! define_request_body {
                     $(Self::$unary_variant(_) => stringify!($unary_method),)+
                     $(Self::$progress_variant(_) => stringify!($progress_method),)+
                     $(Self::$stream_variant(_) => stringify!($stream_method),)+
-                }
-            }
-
-            #[must_use]
-            pub fn path(&self) -> &'static str {
-                match self {
-                    $(Self::$unary_variant(_) => <op::$unary_variant as Rpc>::PATH,)+
-                    $(Self::$progress_variant(_) => <op::$progress_variant as Rpc>::PATH,)+
-                    $(Self::$stream_variant(_) => op::$stream_variant::PATH,)+
                 }
             }
 
@@ -362,6 +365,13 @@ macro_rules! define_request_body {
             }
         }
     };
+}
+
+/// The gRPC path of a request command, by how the Machine answers it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandPath {
+    AnsweredOnce(&'static str),
+    Streamed(&'static str),
 }
 
 /// One Machine RPC answered once, unary or progress, generated from the catalog. The associated `Response` is the
