@@ -5,11 +5,6 @@
 //! else. A check-in token names the Cluster and is spent here. A grant's is spent too. A
 //! deploy's names the build and is never spent, so one token admits the build on every
 //! Server of the rule.
-//!
-//!   check_in: token ─▶ audience ─▶ install? ─▶ held rules of the repository ─▶ claims
-//!     ─▶ branch head ─▶ spend
-//!   grant: held rule ─▶ admit_rule_grant
-//!   deploy, run_hook: held rule ─▶ RuleProof online ─▶ admit_spec as an Operator ─▶ create
 
 use ployz_core::{
     CheckedInRule, ContainerKind, ContainerWant, EnsuredContainer, MANAGEMENT_PORT,
@@ -36,7 +31,7 @@ use crate::{
     },
 };
 
-/// Why this Server refused a runner's request before any rule check ran.
+/// Why this Server refused a runner's request when no rule's own check did.
 #[derive(Debug, thiserror::Error)]
 pub enum RuleRunnerRefusal {
     #[error("This GitHub token is not a check-in token for this Cluster.")]
@@ -68,8 +63,9 @@ impl LocalMachine {
     /// # Errors
     /// [`Error::RuleProofRefused`] for a token GitHub did not sign or whose claims no held
     /// rule matches, [`Error::RuleRunnerRefused`] for another Cluster's token, a rule this
-    /// Server won't hold or none held, [`Error::RuleGrantRefused`] for a stale commit or a
-    /// spent token, and [`Error::RuleHeadUnread`] when GitHub doesn't answer for the head.
+    /// Server won't hold or none held, [`Error::RuleGrantRefused`] for a brought rule no
+    /// trusted key signed, a stale commit or a spent token, and [`Error::RuleHeadUnread`]
+    /// when GitHub doesn't answer for the head.
     pub async fn rule_check_in(
         &self,
         request: &RuleCheckIn,
@@ -178,8 +174,8 @@ impl LocalMachine {
         })
     }
 
-    /// Hold `held` for the Cluster, once it is signed by a key trusted now, builds
-    /// `repository`, and fits. Holding the same generation again changes nothing.
+    /// Holding the same rule again changes nothing, and a different one of no newer
+    /// generation is refused.
     async fn hold_rule(&self, held: HeldRule, repository: u64) -> Result<(), Error> {
         let record = self.record();
         let cluster = record
@@ -361,6 +357,7 @@ fn rule_machines(record: &LocalMachineRecord, rule: &AutoDeployRule) -> Vec<Rule
                 .into_iter()
                 .chain(machine.advertised_endpoints.iter().map(|end| end.0.ip()))
                 .collect();
+            ips.sort_unstable();
             ips.dedup();
             RuleMachine {
                 id: machine.id,

@@ -401,7 +401,6 @@ impl LocalMachineStore {
         self.record.set_assignments_for_test(machines);
     }
 
-    /// The Cluster this Machine belongs to is the one whose Sealing Key a test put in place.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_membership_cluster_for_test(&mut self, cluster: ployz_core::SealingPublicKey) {
         self.commit::<_, StoreError>(|record| {

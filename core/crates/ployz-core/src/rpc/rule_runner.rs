@@ -61,7 +61,6 @@ pub struct RuleCheckIn {
     pub install: Option<Box<RuleInstall>>,
 }
 
-/// A signed rule and the spec of each of its Services.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleInstall {

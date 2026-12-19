@@ -5,7 +5,6 @@
 //! The connection proves no key, so nothing here trusts the caller. Every request
 //! carries a GitHub token that `local_machine::rule_runner` checks before this Server
 //! asks GitHub anything else, and only a rule a person signed admits what it asks.
-//! Few runners connect at once, so the connections served at once are capped.
 
 use std::{sync::Arc, time::Duration};
 
@@ -66,7 +65,6 @@ pub(super) fn runners() -> Arc<Semaphore> {
     Arc::new(Semaphore::new(MAX_RUNNERS))
 }
 
-/// Serve one runner connection until it closes or the daemon stops.
 pub(super) async fn serve(
     connection: Connection,
     runners: Arc<Semaphore>,
@@ -131,7 +129,6 @@ async fn answer(mut send: SendStream, mut recv: RecvStream, local: &LocalMachine
     }
 }
 
-/// Answer one request, every check against `github` at `now`.
 pub(crate) async fn handle(
     request: RuleRunnerRequest,
     local: &LocalMachine,
@@ -202,7 +199,6 @@ fn refusal(code: RpcErrorCode, message: &str) -> RuleRunnerReply {
     RuleRunnerReply::Refused(RpcError::new(code, message))
 }
 
-/// What a runner reads of a refusal: its text, which names no secret, and a code.
 fn refused(error: &Error) -> RpcError {
     #[expect(
         clippy::wildcard_enum_match_arm,
@@ -217,7 +213,14 @@ fn refused(error: &Error) -> RpcError {
         Error::RuleHeadUnread(_) | Error::NotParticipating | Error::DockerUnavailable => {
             RpcErrorCode::Unavailable
         }
-        _ => RpcErrorCode::Internal,
+        _ => {
+            // The caller proved no key, so it learns nothing of this Server's insides.
+            tracing::warn!(error = %ployz_core::error_chain::row(error), "a rule runner's request failed");
+            return RpcError::new(
+                RpcErrorCode::Internal,
+                "This Server couldn't answer the request. Its log says why.",
+            );
+        }
     };
     RpcError::new(code, ployz_core::error_chain::row(error))
 }

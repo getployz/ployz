@@ -161,7 +161,6 @@ impl Fixture {
         self.machine.rule_check_in(request, github, now()).await
     }
 
-    /// Admit `request` as a runner's deploy of `kind`, checked against `github`.
     async fn runner_deploy(
         &self,
         request: &RuleRunnerDeploy,
