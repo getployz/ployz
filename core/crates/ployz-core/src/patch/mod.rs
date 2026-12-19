@@ -445,8 +445,8 @@ pub fn edits_to(
     edit(
         old.restart != new.restart,
         Edit::Restart(Change {
-            from: old.restart.clone(),
-            to: new.restart.clone(),
+            from: old.restart,
+            to: new.restart,
         }),
     );
     edit(
@@ -467,7 +467,7 @@ pub fn edits_to(
     edit(
         replicas_was != replicas_now,
         Edit::Replicas(Change {
-            from: replicas_was.clone(),
+            from: replicas_was,
             to: replicas_now,
         }),
     );
@@ -583,7 +583,21 @@ impl ConfigFiles {
                 Ok(())
             }
             Edit::ConfigMounts(change) => change.land(&mut self.mounts),
-            _ => Ok(()),
+            Edit::Image(_)
+            | Edit::Command(_)
+            | Edit::Entrypoint(_)
+            | Edit::Var { .. }
+            | Edit::SealedIdentity(_)
+            | Edit::Healthcheck(_)
+            | Edit::Resources(_)
+            | Edit::Restart(_)
+            | Edit::StopTimeout(_)
+            | Edit::StopSignal(_)
+            | Edit::Replicas(_)
+            | Edit::Placement(_)
+            | Edit::Ports(_)
+            | Edit::PreDeploy(_)
+            | Edit::Update(_) => Ok(()),
         }
     }
 
@@ -615,7 +629,21 @@ pub fn land_edits(edits: &[Edit], spec: &mut RequestedServiceSpec) -> Landed {
                 touches_configs = true;
                 files.land(edit)
             }
-            _ => edit.land(spec),
+            Edit::Image(_)
+            | Edit::Command(_)
+            | Edit::Entrypoint(_)
+            | Edit::Var { .. }
+            | Edit::SealedIdentity(_)
+            | Edit::Healthcheck(_)
+            | Edit::Resources(_)
+            | Edit::Restart(_)
+            | Edit::StopTimeout(_)
+            | Edit::StopSignal(_)
+            | Edit::Replicas(_)
+            | Edit::Placement(_)
+            | Edit::Ports(_)
+            | Edit::PreDeploy(_)
+            | Edit::Update(_) => edit.land(spec),
         };
         if result.is_err() {
             landed.moved.insert(edit.field());

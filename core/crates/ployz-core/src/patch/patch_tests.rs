@@ -407,8 +407,20 @@ fn config_files_and_mounts_land_together_and_must_agree_after() {
         result.moved.is_empty() && result.invalid_configs.is_none(),
         "{result:?}"
     );
-    assert_eq!(added.configs()[0].content, b"port = 80");
-    assert_eq!(added.config_mounts()[0].config_name, "app.toml");
+    assert_eq!(
+        added
+            .configs()
+            .first()
+            .map(|config| config.content.as_slice()),
+        Some(b"port = 80".as_slice())
+    );
+    assert_eq!(
+        added
+            .config_mounts()
+            .first()
+            .map(|mount| mount.config_name.as_str()),
+        Some("app.toml")
+    );
 }
 
 /// A rollback is the edits from what runs to the kept spec: they land to exactly that spec,
