@@ -816,6 +816,7 @@ mod tests {
             telemetry: None,
             token: None,
             sealing: Some(ployz_core::Sealing::Held { public_key: held }),
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         }

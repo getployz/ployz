@@ -43,6 +43,12 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("sealing-keys.json")
     }
 
+    /// This computer's copies of each Cluster's Sealing Key, sealed to its Device key.
+    #[must_use]
+    pub fn sealing_key_copies(self) -> PathBuf {
+        self.0.with_file_name("sealing-key-copies.json")
+    }
+
     #[must_use]
     pub fn recovery_copies(self) -> PathBuf {
         self.0.with_file_name("recovery-copies.json")

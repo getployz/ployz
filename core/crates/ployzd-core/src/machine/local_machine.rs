@@ -109,6 +109,7 @@ mod consumption;
 mod container;
 pub mod deploy_lease;
 mod forget;
+mod holder_copies;
 mod ingress_doors;
 mod login;
 mod preview_close;
@@ -724,6 +725,16 @@ impl LocalMachine {
         } else {
             None
         };
+        let recovery_holders = match &sealing {
+            Some(ployz_core::Sealing::Held { .. }) => match self.recovery_holders().await {
+                Ok(holders) => Some(holders.into_iter().map(|holder| holder.code).collect()),
+                Err(error) => {
+                    tracing::warn!(%error, "could not read who holds a copy of the Sealing Key");
+                    None
+                }
+            },
+            _ => None,
+        };
         let rtts = if request.include_rtts && record.phase() == LocalMachinePhase::Participating {
             let samples = self
                 .machines
@@ -753,6 +764,7 @@ impl LocalMachine {
             upgrade,
             token,
             sealing,
+            recovery_holders,
         })
     }
 

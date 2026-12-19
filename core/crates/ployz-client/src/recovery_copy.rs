@@ -1,3 +1,8 @@
+//! This computer's copy of each Cluster's Sealing Key, sealed to its Device key and kept
+//! beside `device.key`, so `ployz recover` on it brings the key back with no code and no
+//! Cloud. Signed in, the copy also goes to Cloud.
+
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,6 +20,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
 use thiserror::Error as ThisError;
+use zeroize::Zeroizing;
 
 use sha2::{Digest as _, Sha256};
 
@@ -30,6 +36,8 @@ use crate::device::key::{self, KeyError};
 
 const COPIES: &str = "recovery-copies";
 const OFFER_WITHIN: Duration = Duration::from_secs(10);
+/// A local copy's recipient names no Organization, so it opens with or without Cloud.
+const NO_ORGANIZATION: &str = "";
 
 #[derive(Debug, ThisError)]
 pub enum CopyError {
@@ -43,48 +51,150 @@ pub enum CopyError {
     Unsigned(#[from] CanonicalError),
     #[error("this computer's recovery copy doesn't open to the Sealing Key the Server awaits")]
     Unopenable,
+    #[error("this computer's recovery copies at {0} can't be read")]
+    Damaged(String),
+    #[error("this computer's recovery copy couldn't be saved")]
+    Unsaved(#[source] std::io::Error),
     #[error("the Sealing Key can't be sealed to this Server's WireGuard key")]
     HandOff,
 }
 
-pub async fn offer(credential: &Credential, client: &mut Client, config: &Path) {
-    let Credential::Device(signed_in) = credential else {
+/// This computer's copies, by the Sealing public key each holds.
+struct LocalCopies(std::path::PathBuf);
+
+impl LocalCopies {
+    fn beside(config: &Path) -> Self {
+        Self(ConfigDir::new(config).sealing_key_copies())
+    }
+
+    fn read(&self) -> Result<BTreeMap<SealingPublicKey, RecoveryCopy>, CopyError> {
+        match std::fs::read(&self.0) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|_| CopyError::Damaged(self.0.display().to_string())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(_) => Err(CopyError::Damaged(self.0.display().to_string())),
+        }
+    }
+
+    fn keep(&self, sealing_key: SealingPublicKey, copy: &RecoveryCopy) -> Result<(), CopyError> {
+        let mut copies = self.read().unwrap_or_default();
+        copies.insert(sealing_key, copy.clone());
+        let contents = serde_json::to_vec(&copies).map_err(|error| {
+            CopyError::Unsaved(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+        })?;
+        crate::atomic_file::replace(&self.0, &contents, crate::atomic_file::OWNER_ONLY)
+            .map_err(|error| CopyError::Unsaved(error.into()))
+    }
+}
+
+/// Keep a copy of the Cluster's Sealing Key on this computer when it has none, and
+/// signed in, hand it to Cloud once. Only a full-access Device makes one: a CI or agent
+/// key never does, and a Server refuses a declaration from any other key.
+pub async fn offer(credential: Option<&Credential>, client: &mut Client, config: &Path) {
+    if crate::ci_key::from_env().is_some() {
         return;
-    };
+    }
     let Some(Sealing::Held {
         public_key: sealing_key,
     }) = client.entry_sealing()
     else {
         return;
     };
+    match tokio::time::timeout(OFFER_WITHIN, keep(credential, client, config, sealing_key)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::debug!(%error, "no recovery copy made"),
+        Err(_) => tracing::debug!("no recovery copy made in time"),
+    }
+}
+
+async fn keep(
+    credential: Option<&Credential>,
+    client: &mut Client,
+    config: &Path,
+    sealing_key: SealingPublicKey,
+) -> Result<(), CopyError> {
+    let Some(seed) = key::load(&key::path(config))? else {
+        return Ok(());
+    };
+    let local = LocalCopies::beside(config);
+    let held = local.read().unwrap_or_default().remove(&sealing_key);
+    let copy = match held {
+        Some(copy) => copy,
+        None => {
+            let copy = wrap(&seed, client, sealing_key).await?;
+            local.keep(sealing_key, &copy)?;
+            copy
+        }
+    };
+    if let Some(credential @ Credential::Device(signed_in)) = credential {
+        upload(credential, signed_in, &seed, sealing_key, &copy, config).await?;
+    }
+    Ok(())
+}
+
+async fn wrap(
+    seed: &[u8; 32],
+    client: &mut Client,
+    sealing_key: SealingPublicKey,
+) -> Result<RecoveryCopy, CopyError> {
+    let signer = Signer::from_seed(seed);
+    let (issued_at, expires_at) = window();
+    let declaration = RecoveryDeclaration {
+        holder: HolderRef::Device {
+            key: DeviceKey::from(signer.public()),
+        },
+        recipient: DeviceRecipient::derive(seed, NO_ORGANIZATION, &sealing_key).recipient(),
+        sealing_key,
+        issued_at,
+        expires_at,
+    };
+    let wrapped = client
+        .call::<op::WrapRecoveryCopy>(
+            WrapRecoveryCopyRequest {
+                declaration: Signed::sign(&declaration, &signer)?,
+            },
+            Call::converging(),
+        )
+        .await?;
+    Ok(wrapped.copy)
+}
+
+async fn upload(
+    credential: &Credential,
+    signed_in: &SignedIn,
+    seed: &[u8; 32],
+    sealing_key: SealingPublicKey,
+    copy: &RecoveryCopy,
+    config: &Path,
+) -> Result<(), CopyError> {
     let notes = ConfigDir::new(config).recovery_copies();
     let note = session_copy_note(signed_in, sealing_key);
     let mut noted = read_notes(&notes);
     if noted.contains(&note) {
-        return;
+        return Ok(());
     }
-    let made = tokio::time::timeout(
-        OFFER_WITHIN,
-        make(credential, signed_in, client, config, sealing_key),
+    cloud::account::call::<serde::de::IgnoredAny>(
+        credential,
+        Method::POST,
+        COPIES,
+        Some(&json!({
+            "device": DeviceKey::from(Signer::from_seed(seed).public()),
+            "sealing_public_key": sealing_key,
+            "copy": copy,
+        })),
     )
-    .await;
-    match made {
-        Ok(Ok(true)) => {
-            noted.push(note);
-            let written = serde_json::to_vec(&noted)
-                .map_err(std::io::Error::other)
-                .and_then(|contents| {
-                    crate::atomic_file::replace(&notes, &contents, crate::atomic_file::OWNER_ONLY)
-                        .map_err(std::io::Error::from)
-                });
-            if let Err(error) = written {
-                tracing::debug!(%error, "couldn't note the recovery copy");
-            }
-        }
-        Ok(Ok(false)) => {}
-        Ok(Err(error)) => tracing::debug!(%error, "no recovery copy made"),
-        Err(_) => tracing::debug!("no recovery copy made in time"),
+    .await?;
+    noted.push(note);
+    let written = serde_json::to_vec(&noted)
+        .map_err(std::io::Error::other)
+        .and_then(|contents| {
+            crate::atomic_file::replace(&notes, &contents, crate::atomic_file::OWNER_ONLY)
+                .map_err(std::io::Error::from)
+        });
+    if let Err(error) = written {
+        tracing::debug!(%error, "couldn't note the recovery copy");
     }
+    Ok(())
 }
 
 fn session_copy_note(signed_in: &SignedIn, sealing_key: SealingPublicKey) -> String {
@@ -107,65 +217,19 @@ fn read_notes(path: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn make(
-    credential: &Credential,
-    signed_in: &SignedIn,
-    client: &mut Client,
-    config: &Path,
-    sealing_key: SealingPublicKey,
-) -> Result<bool, CopyError> {
-    let Some(seed) = key::load(&key::path(config))? else {
-        return Ok(false);
-    };
-    let signer = Signer::from_seed(&seed);
-    let device = DeviceKey::from(signer.public());
-    if held_copy(credential, device, sealing_key).await?.is_some() {
-        return Ok(true);
-    }
-    let (issued_at, expires_at) = window();
-    let declaration = RecoveryDeclaration {
-        holder: HolderRef::Device { key: device },
-        recipient: DeviceRecipient::derive(&seed, &signed_in.organization.id, &sealing_key)
-            .recipient(),
-        sealing_key,
-        issued_at,
-        expires_at,
-    };
-    let wrapped = client
-        .call::<op::WrapRecoveryCopy>(
-            WrapRecoveryCopyRequest {
-                declaration: Signed::sign(&declaration, &signer)?,
-            },
-            Call::converging(),
-        )
-        .await?;
-    cloud::account::call::<serde::de::IgnoredAny>(
-        credential,
-        Method::POST,
-        COPIES,
-        Some(&json!({
-            "device": device,
-            "sealing_public_key": sealing_key,
-            "copy": wrapped.copy,
-        })),
-    )
-    .await?;
-    Ok(true)
-}
-
 pub const RECOVER_LINE: &str = "ployz recover --connect ssh://root@HOST";
 
+/// Hand the Server that awaits recovery the Sealing Key from this computer's copy, or
+/// signed in from its copy in Cloud. `None` when this computer holds no copy of the
+/// awaited key.
+///
+/// # Errors
+/// [`CopyError::Unopenable`] or [`CopyError::Damaged`] for a copy that doesn't open to
+/// the awaited key, and the Server's refusal of the hand-off.
 pub async fn recover(
     client: &mut Client,
     config: &Path,
 ) -> Result<Option<SealingPublicKey>, CopyError> {
-    let credential = match cloud::account::from_env(&CredentialStore::beside(config)).await {
-        Ok(credential @ Credential::Device(_)) => credential,
-        _ => return Ok(None),
-    };
-    let Credential::Device(signed_in) = &credential else {
-        return Ok(None);
-    };
     let Some(seed) = key::load(&key::path(config))? else {
         return Ok(None);
     };
@@ -181,19 +245,12 @@ pub async fn recover(
     else {
         return Ok(None);
     };
-    let signer = Signer::from_seed(&seed);
-    let device = DeviceKey::from(signer.public());
-    let Some(copy) = held_copy(&credential, device, awaited).await? else {
+    let Some(secret) = opened_copy(&seed, config, awaited).await? else {
         return Ok(None);
     };
-    let secret = DeviceRecipient::derive(&seed, &signed_in.organization.id, &awaited)
-        .open(&copy, &awaited)
-        .map_err(|_| CopyError::Unopenable)?;
-    if SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret)) != awaited {
-        return Err(CopyError::Unopenable);
-    }
     let sealed =
         hand_off(&secret, &awaited, &details.public_key).map_err(|_| CopyError::HandOff)?;
+    let signer = Signer::from_seed(&seed);
     let (issued_at, expires_at) = window();
     let statement = Recover {
         machine: details.id,
@@ -212,6 +269,55 @@ pub async fn recover(
         )
         .await?;
     Ok(Some(recovered.public_key))
+}
+
+/// The awaited key from this computer's copy, else from its copy in Cloud. A copy made
+/// before copies were kept locally names the Organization it was made in.
+async fn opened_copy(
+    seed: &[u8; 32],
+    config: &Path,
+    awaited: SealingPublicKey,
+) -> Result<Option<Zeroizing<[u8; 32]>>, CopyError> {
+    if let Some(copy) = LocalCopies::beside(config).read()?.remove(&awaited) {
+        return open(seed, &[NO_ORGANIZATION], &copy, awaited).map(Some);
+    }
+    let credential = match cloud::account::from_env(&CredentialStore::beside(config)).await {
+        Ok(credential @ Credential::Device(_)) => credential,
+        _ => return Ok(None),
+    };
+    let Credential::Device(signed_in) = &credential else {
+        return Ok(None);
+    };
+    let device = DeviceKey::from(Signer::from_seed(seed).public());
+    let Some(copy) = held_copy(&credential, device, awaited).await? else {
+        return Ok(None);
+    };
+    open(
+        seed,
+        &[NO_ORGANIZATION, &signed_in.organization.id],
+        &copy,
+        awaited,
+    )
+    .map(Some)
+}
+
+fn open(
+    seed: &[u8; 32],
+    organizations: &[&str],
+    copy: &RecoveryCopy,
+    awaited: SealingPublicKey,
+) -> Result<Zeroizing<[u8; 32]>, CopyError> {
+    organizations
+        .iter()
+        .find_map(|organization| {
+            DeviceRecipient::derive(seed, organization, &awaited)
+                .open(copy, &awaited)
+                .ok()
+        })
+        .filter(|secret| {
+            SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(secret)) == awaited
+        })
+        .ok_or(CopyError::Unopenable)
 }
 
 async fn held_copy(
@@ -240,3 +346,7 @@ fn window() -> (UnixSeconds, UnixSeconds) {
         UnixSeconds::from_secs(now.as_secs() + MAX_LIFETIME_SECONDS),
     )
 }
+
+#[cfg(test)]
+#[path = "recovery_copy_tests.rs"]
+mod tests;

@@ -774,6 +774,7 @@ impl FakeMachine for JoinDaemon {
                 first_key: None,
             }),
             sealing,
+            recovery_holders: None,
             founding: *self.inner.founding.lock().unwrap(),
             grants: Vec::new(),
         })

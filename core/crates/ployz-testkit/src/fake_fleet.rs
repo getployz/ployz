@@ -948,6 +948,7 @@ impl Fleet {
                         upgrade: machine.upgrades.last().cloned(),
                         token: None,
                         sealing: machine.sealing,
+                        recovery_holders: None,
                         founding: Default::default(),
                     }
                     .into(),

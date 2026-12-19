@@ -229,6 +229,11 @@ pub(crate) fn key_copy_key() -> Path {
     Path::from("ployz/sealing-key")
 }
 
+/// Where a passkey's or Device's copy of the Sealing Key is kept, by its holder code.
+pub(crate) fn holder_copy_key(holder: ployz_core::DeviceCode) -> Path {
+    Path::from(format!("ployz/sealing-key-copies/{holder}"))
+}
+
 pub(crate) fn record_key() -> Path {
     Path::from("ployz/bucket-record")
 }

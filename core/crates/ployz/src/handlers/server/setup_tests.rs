@@ -58,6 +58,7 @@ fn departing() -> ployz_core::MachineDetails {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     }
@@ -338,6 +339,7 @@ async fn restarting_cluster_store(
                     upgrade: None,
                     token: None,
                     sealing: None,
+                    recovery_holders: None,
                     founding: Default::default(),
                     grants: Vec::new(),
                 }),
@@ -430,6 +432,7 @@ fn join_readiness_stderr(test: &str, joining_first: bool) -> Option<String> {
                             upgrade: None,
                             token: None,
                             sealing: None,
+                            recovery_holders: None,
                             founding: Default::default(),
                             grants: Vec::new(),
                         })

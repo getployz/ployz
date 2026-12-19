@@ -86,6 +86,11 @@ pub struct MachineDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub sealing: Option<crate::Sealing>,
+    /// The passkeys and Devices this Machine knows hold a copy of the Sealing Key, by
+    /// holder code. Present only on a Machine that holds the key and knows its holders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub recovery_holders: Option<Vec<crate::DeviceCode>>,
     /// Present only when the request asked for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]

@@ -140,6 +140,7 @@ async fn readiness_refuses_another_machine_of_the_selection() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -208,6 +209,7 @@ async fn readiness_waits_through_the_enrollment_connection() {
             upgrade: None,
             token: None,
             sealing: None,
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         };
@@ -326,6 +328,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -497,6 +500,7 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
             upgrade: None,
             token: None,
             sealing: None,
+            recovery_holders: None,
             founding: Default::default(),
             grants: Vec::new(),
         };
@@ -633,6 +637,7 @@ fn a_forgotten_server_rejoining_through_cloud_is_reset_first() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -703,6 +708,7 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             upgrade: None,
             token: None,
             sealing: local_key,
+            recovery_holders: None,
             grants: Vec::new(),
         };
         let join = Join {
@@ -796,6 +802,7 @@ fn a_rerun_resumes_a_join_already_under_way_for_the_assigned_machine() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };
@@ -919,6 +926,7 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
         upgrade: None,
         token: None,
         sealing: None,
+        recovery_holders: None,
         founding: Default::default(),
         grants: Vec::new(),
     };

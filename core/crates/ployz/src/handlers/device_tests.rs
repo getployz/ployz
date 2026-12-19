@@ -194,6 +194,7 @@ async fn cluster(
                         telemetry: None,
                         token: None,
                         sealing: None,
+                        recovery_holders: None,
                         founding: Default::default(),
                         grants: Vec::new(),
                     })
@@ -727,6 +728,7 @@ async fn fleet(
                         telemetry: None,
                         token: None,
                         sealing: None,
+                        recovery_holders: None,
                         founding: Default::default(),
                         grants: Vec::new(),
                     })
@@ -982,6 +984,7 @@ async fn raced(
                         telemetry: None,
                         token: None,
                         sealing: None,
+                        recovery_holders: None,
                         founding: Default::default(),
                         grants: Vec::new(),
                     })
