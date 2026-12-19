@@ -23,17 +23,41 @@ use wasm_bindgen::prelude::*;
 #[derive(serde::Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum ConfigRequest {
-    ParseSetting { value: serde_json::Value },
-    ParseEnvFile { text: String },
-    ParseRegion { value: String },
-    ParseRegionName { value: String },
-    FirstServerRegion { servers: Vec<ServerRegion> },
-    ParseGenerator { value: String },
-    MakeKeypair { value: String, seed: [u8; 32] },
-    TemplateTokens { text: String },
-    NamespaceForPlace { project: String, environment: String },
-    PlaceOf { namespace: String },
-    EnvironmentId { namespace: String },
+    ParseSetting {
+        value: serde_json::Value,
+    },
+    ParseEnvFile {
+        text: String,
+    },
+    ParseRegion {
+        value: String,
+    },
+    ParseRegionName {
+        value: String,
+    },
+    FirstServerRegion {
+        servers: Vec<ServerRegion>,
+    },
+    ParseGenerator {
+        value: String,
+    },
+    MakeKeypair {
+        value: String,
+        seed: [u8; 32],
+    },
+    TemplateTokens {
+        text: String,
+    },
+    NamespaceForPlace {
+        project: String,
+        environment: String,
+    },
+    PlaceOf {
+        namespace: String,
+    },
+    EnvironmentId {
+        namespace: String,
+    },
 }
 
 /// A Server's Machine Subnet, when its join was approved and its `region` label value, as a
@@ -125,8 +149,8 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
             project,
             environment,
         } => {
-            let project =
-                ProjectName::parse(project).map_err(|error| refused("project", &error.to_string()))?;
+            let project = ProjectName::parse(project)
+                .map_err(|error| refused("project", &error.to_string()))?;
             let environment = EnvironmentName::parse(environment)
                 .map_err(|error| refused("environment", &error.to_string()))?;
             Namespace::for_place(&project, &environment)
@@ -138,10 +162,9 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
                     )
                 })
         }
-        ConfigRequest::PlaceOf { namespace } => Ok(serde_json::to_value(
-            parse_namespace(namespace)?.place(),
-        )
-        .expect("a place is JSON")),
+        ConfigRequest::PlaceOf { namespace } => {
+            Ok(serde_json::to_value(parse_namespace(namespace)?.place()).expect("a place is JSON"))
+        }
         ConfigRequest::EnvironmentId { namespace } => Ok(serde_json::Value::String(
             parse_namespace(namespace)?.environment_id().to_string(),
         )),
