@@ -135,7 +135,7 @@ fn record_sealed(config: &std::path::Path, value: &EnvValue) -> Result<(), Error
         .append(true)
         .mode(0o600)
         .open(&record)?;
-    writeln!(file, "{}", super::deploy::run::sealed_digest(value))?;
+    writeln!(file, "{}", ployz_core::patch::confirm::sealed_digest(value))?;
     Ok(())
 }
 
@@ -420,6 +420,6 @@ mod tests {
         let record = ployz_client::config_dir::ConfigDir::new(&config).sealed_here();
         let mode = std::fs::metadata(record).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        assert!(sealed_here(&config).contains(&super::super::deploy::run::sealed_digest(&value)));
+        assert!(sealed_here(&config).contains(&ployz_core::patch::confirm::sealed_digest(&value)));
     }
 }

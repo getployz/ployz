@@ -164,7 +164,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             authoring
                 .staging
                 .update(namespace, |patch| {
-                    super::deploy::run::drop_shipped(patch, &staged, &mounting);
+                    ployz_core::patch::drop_shipped(patch, &staged, &mounting);
                     Ok::<_, Error>(())
                 })
                 .await?;
