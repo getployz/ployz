@@ -1835,18 +1835,18 @@ fn volume_handovers(
             })
             .collect()
     };
+    let services = snapshot.services_in(&intent.namespace);
     let mut handovers = Vec::new();
     for container in snapshot.containers.iter().filter(|container| {
         container.namespace == intent.namespace
             && container.kind == ployz_core::ContainerKind::ServiceContainer
-            && applied.contains(container.service_name())
             && !retiring.contains(&container.service_key())
     }) {
-        let Some(from) = intent
-            .target
-            .iter()
-            .find(|spec| spec.name == *container.service_name())
-        else {
+        // The spec this Deploy gives the copy's Service, whatever name the copy routes under.
+        let Some(from) = intent.target.iter().find(|spec| {
+            applied.contains(&spec.name)
+                && resolved_id(&services, &spec.name) == Some(container.service_id())
+        }) else {
             continue;
         };
         let kept = mounted(from);
@@ -2557,12 +2557,16 @@ fn obsolete_services(intent: &DeployIntent, services: &[ServiceObservation]) -> 
     services
         .iter()
         .filter(|service| {
-            !declared.iter().any(|name| {
-                ployz_core::service_for_name(services, name)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|resolved| resolved.service_id == service.service_id)
-            })
+            // Two Services serving one declared name both stay: the Deploy refuses that name,
+            // and removing either would delete someone's Service.
+            !declared
+                .iter()
+                .any(|name| match ployz_core::service_for_name(services, name) {
+                    Ok(resolved) => {
+                        resolved.is_some_and(|resolved| resolved.service_id == service.service_id)
+                    }
+                    Err((first, second)) => [first, second].contains(&service.service_id),
+                })
         })
         .map(ServiceObservation::key)
         .collect()
