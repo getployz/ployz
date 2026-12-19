@@ -1172,8 +1172,6 @@ pub enum PlanError {
     NoEligibleMachines { constraints: EliminatingConstraints },
     #[error("service mode cannot be changed")]
     ServiceModeCannotChange,
-    /// Two Services with different IDs already hold this name in the Namespace, so a
-    /// Deploy would split its traffic between them, or retire someone's Service.
     #[error(
         "{service} is the name of two Services here, {first} and {second}, so a deploy would split its traffic. Remove the one you no longer want with ployz service rm <old-service-id>, then deploy again. Nothing changed."
     )]

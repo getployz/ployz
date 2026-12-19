@@ -617,13 +617,12 @@ impl Lifecycle {
         let _pinned = self.specs.pin_configs(spec)?;
         mounts.extend(docker_config_mounts(&self.specs, spec).await?);
         mounts.extend(image_tmpfs);
-        let result = match self.slot_taken(&creating).await {
-            Ok(replaced) => {
-                self.create_and_record(&creating, body, reused, replaced)
-                    .await
-            }
-            Err(error) => Err(error),
-        };
+        let result = async {
+            let replaced = self.checked_replaces(&creating).await?;
+            self.create_and_record(&creating, body, reused, replaced)
+                .await
+        }
+        .await;
         if result.is_err()
             && let Err(error) = self.specs.garbage_collect_configs().await
         {
@@ -805,15 +804,10 @@ impl Lifecycle {
         })
     }
 
-    /// The copy whose slot this creation takes: the one the caller names, a Container of
-    /// the same Service ID and kind on this Machine. The spec's write records it only if it
-    /// is In or Held then, so it is what the slot routes.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a named copy this Machine no longer holds, or one of another Service or
-    /// kind, so a create planned from a stale view makes nothing.
-    async fn slot_taken(&self, creating: &Creating<'_>) -> Result<Option<ContainerId>, Error> {
+    async fn checked_replaces(
+        &self,
+        creating: &Creating<'_>,
+    ) -> Result<Option<ContainerId>, Error> {
         let Some(&replaced) = creating.replaces else {
             return Ok(None);
         };
@@ -1362,7 +1356,7 @@ impl Lifecycle {
 
     /// Whether `retiree`'s anonymous volumes go with it. Only when the removal names the
     /// Container it relies on, this Machine recorded when it made that Container that it
-    /// takes `retiree`'s place (see [`Self::slot_taken`]), and that Container runs, In or
+    /// takes `retiree`'s place (see [`Self::checked_replaces`]), and that Container runs, In or
     /// Held, and no stop is taking it out of routing. That Container is a copy of the same
     /// Service, whose claim the caller holds exclusive and every rotation write, removal
     /// and stopping mark of it takes, so none lands between this read and the removal. A

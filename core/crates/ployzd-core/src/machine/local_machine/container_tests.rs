@@ -3166,7 +3166,6 @@ mod anonymous_volumes {
             }
         }
 
-        /// Ask for a new Container as [`Self::create`] does, and return the answer.
         async fn ensure(
             &self,
             (service, kind): (&str, ContainerKind),
@@ -3367,7 +3366,6 @@ mod anonymous_volumes {
         let removed = machine.run(("api", Copy), "removed", None).await;
         machine.remove(removed, None).await;
         let elsewhere = there.run(("api", Copy), "elsewhere", None).await;
-        // Another Service, another kind, a copy already gone, and one on another Server.
         for (replacement, key, replaces) in [
             (("web", Copy), "web", old),
             (("api", Hook), "hook", old),
