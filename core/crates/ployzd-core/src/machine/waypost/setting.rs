@@ -404,7 +404,7 @@ impl LocalMachineRecord {
             return admission;
         }
         let mut floor = 0;
-        for prior in priors.flatten() {
+        for prior in priors.clone().flatten() {
             match (&prior.value, self.membership_cluster) {
                 (Value::Bucket(approval), Some(cluster)) => {
                     let Ok(held) = bucket::installed(approval, cluster) else {
@@ -431,8 +431,16 @@ impl LocalMachineRecord {
             }),
             Value::Ingress { member, .. } => *member == item.author,
             // Current trust decides whether it counts when read, as a bucket's does.
+            // A restatement of the one rule every head holds settles Servers that each
+            // held it on their own, and changes nothing.
             Value::Rule(held) => self.membership_cluster.is_some_and(|cluster| {
-                held.fits(cluster).is_ok_and(|body| body.generation > floor)
+                held.fits(cluster).is_ok_and(|body| {
+                    body.generation > floor
+                        || (body.generation == floor
+                            && priors.clone().flatten().all(
+                                |prior| matches!(&prior.value, Value::Rule(prior) if prior == held),
+                            ))
+                })
             }),
             Value::Witness {
                 withdrawal,

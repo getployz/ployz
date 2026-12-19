@@ -31,8 +31,10 @@ pub(super) const MAX_RUNNERS: usize = 16;
 const MAX_STREAMS: usize = 4;
 /// How long a runner's connection may sit with no request before its slot is freed.
 const IDLE: Duration = Duration::from_secs(15);
-/// How long a runner may take to send a whole request.
+/// How long a runner may take to send a whole request, or to take its reply.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest one runner connection is served, so no client keeps a slot for good.
+const LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// Close code for a runner turned away while [`MAX_RUNNERS`] are served.
 pub const RULE_RUNNER_BUSY: VarInt = VarInt::from_u32(0x60);
 
@@ -79,10 +81,12 @@ pub(super) async fn serve(
         return;
     };
     let streams = Arc::new(Semaphore::new(MAX_STREAMS));
+    let ends = tokio::time::Instant::now() + LIFETIME;
     let mut served = tokio::task::JoinSet::new();
     loop {
-        let (send, recv) = tokio::select! {
+        let (mut send, recv) = tokio::select! {
             () = shutdown.cancelled() => break,
+            () = tokio::time::sleep_until(ends) => break,
             _ = served.join_next(), if !served.is_empty() => continue,
             accepted = tokio::time::timeout(IDLE, connection.accept_bi()) => match accepted {
                 Ok(Ok(stream)) => stream,
@@ -91,8 +95,13 @@ pub(super) async fn serve(
                 Err(_) => continue,
             },
         };
-        let Ok(permit) = Arc::clone(&streams).acquire_owned().await else {
-            break;
+        let permit = tokio::select! {
+            () = shutdown.cancelled() => break,
+            permit = tokio::time::timeout(REQUEST_TIMEOUT, Arc::clone(&streams).acquire_owned()) => permit,
+        };
+        let Ok(Ok(permit)) = permit else {
+            let _ = send.reset(VarInt::from_u32(0));
+            continue;
         };
         let (local, builds) = (local.clone(), Arc::clone(&builds));
         served.spawn(async move {
@@ -131,9 +140,13 @@ async fn answer(mut send: SendStream, mut recv: RecvStream, local: &LocalMachine
     let Ok(bytes) = serde_json::to_vec(&reply) else {
         return;
     };
-    if send.write_all(&bytes).await.is_ok() && send.finish().is_ok() {
-        let _ = send.stopped().await;
-    }
+    // A runner that never takes its reply frees the stream once the wait is up.
+    let _ = tokio::time::timeout(REQUEST_TIMEOUT, async {
+        if send.write_all(&bytes).await.is_ok() && send.finish().is_ok() {
+            let _ = send.stopped().await;
+        }
+    })
+    .await;
 }
 
 pub(crate) async fn handle(
@@ -150,11 +163,11 @@ pub(crate) async fn handle(
             .map(RuleRunnerReply::CheckedIn),
         RuleRunnerRequest::Grant(grant) => return mint(&grant, local, builds, github, now).await,
         RuleRunnerRequest::Deploy(deploy) => local
-            .rule_runner_deploy(*deploy, ContainerKind::ServiceContainer)
+            .rule_runner_deploy(*deploy, ContainerKind::ServiceContainer, github, now)
             .await
             .map(|ensured| RuleRunnerReply::Ensured(Box::new(ensured))),
         RuleRunnerRequest::RunHook(hook) => local
-            .rule_runner_deploy(*hook, ContainerKind::PreDeployHook)
+            .rule_runner_deploy(*hook, ContainerKind::PreDeployHook, github, now)
             .await
             .map(|ensured| RuleRunnerReply::Ensured(Box::new(ensured))),
     };
@@ -229,5 +242,12 @@ fn refused(error: &Error) -> RpcError {
             );
         }
     };
-    RpcError::new(code, ployz_core::error_chain::row(error))
+    // GitHub's own error, such as the request it failed on, stays in this Server's log.
+    let message = if let Error::RuleHeadUnread(head) = error {
+        tracing::warn!(error = %ployz_core::error_chain::row(error), "a rule runner's branch head was not read");
+        format!("{error}: {head}.")
+    } else {
+        ployz_core::error_chain::row(error)
+    };
+    RpcError::new(code, message)
 }

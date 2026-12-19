@@ -322,6 +322,24 @@ async fn a_check_in_is_refused_before_github_is_asked_for_anything_it_need_not_b
     let fixture = fixture().await;
     let (_, install) = fixture.runner_rule(&fixture.runner_spec(&fixture.sealed("db")));
     let aud = ployz_core::check_in_audience(&fixture.cluster);
+    // Nothing held or brought: no token can matter, so not even its keys are fetched.
+    let unverifiable = Counted {
+        github: crate::machine::local_machine::rule_grant::FixedGithub {
+            keys: crate::github::oidc::KeySet::default(),
+            ..github(commit())
+        },
+        private: false,
+        heads: AtomicUsize::new(0),
+    };
+    assert_eq!(
+        why(fixture
+            .check_in(
+                &check_in_with(token(&aud, "nothing", |_| {}), None),
+                &unverifiable
+            )
+            .await),
+        "runner NoRule"
+    );
     fixture
         .check_in(
             &check_in_with(token(&aud, "install", |_| {}), Some(install)),
@@ -387,7 +405,7 @@ async fn a_check_in_needs_the_branch_head_and_a_fresh_token() {
     fixture.check_in(&read, &private).await.unwrap();
     assert_eq!(
         why(fixture.check_in(&read, &private).await),
-        "replayed",
+        "runner Replayed",
         "a check-in token used twice"
     );
 }
@@ -698,4 +716,83 @@ async fn a_grant_is_only_for_a_run_of_the_rules_own_repository() {
         .rule_runner_grant(&request(token(&grant_aud, "own", |_| {})), &github, now())
         .await
         .unwrap();
+}
+
+/// A request that names a held rule writes nothing until GitHub signed its token for that
+/// rule: with the consumption log gone, a bad token is still refused as a bad token.
+#[tokio::test]
+async fn a_runner_without_a_github_token_reaches_no_record() {
+    let fixture = fixture().await;
+    let spec = fixture.runner_spec(&fixture.sealed("db"));
+    let (rule, install) = fixture.runner_rule(&spec);
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "check-in", |_| {}), Some(install)),
+            &counted(commit()),
+        )
+        .await
+        .unwrap();
+    fixture.machine.approvals.close();
+    let forged = GithubToken::new("x".to_owned());
+    let grant = RuleRunnerGrant {
+        rule: rule.rule,
+        token: forged.clone(),
+        service: web(),
+        commit: commit(),
+        authority: CommitAuthority::Head,
+        recipient: recipient(),
+        holder: holder(),
+        repository: ployz_core::BuildGrantRepository::parse("ployz-build/web").unwrap(),
+        sealed: Some(fixture.record.clone()),
+        reader: None,
+    };
+    let github = counted(commit());
+    assert_eq!(
+        why(fixture
+            .machine
+            .rule_runner_grant(&grant, &github, now())
+            .await),
+        "token"
+    );
+    let built = fixture.runner_built(&rule);
+    for (kind, slot) in [
+        (ContainerKind::ServiceContainer, "service_container"),
+        (ContainerKind::PreDeployHook, "pre_deploy_hook"),
+    ] {
+        let deploy = RuleRunnerDeploy {
+            rule: rule.rule,
+            token: forged.clone(),
+            claim: built.clone(),
+            want: want(slot, &spec),
+            reader: None,
+        };
+        assert_eq!(
+            why(fixture
+                .machine
+                .rule_runner_deploy(deploy, kind, &github, now())
+                .await),
+            "token"
+        );
+    }
+    // A check-in token is GitHub's, but names no build: refused before any record too.
+    let check_in_token = RuleRunnerDeploy {
+        rule: rule.rule,
+        token: token(&aud, "as-deploy", |_| {}),
+        claim: built,
+        want: want("service_container", &spec),
+        reader: None,
+    };
+    assert_eq!(
+        why(fixture
+            .machine
+            .rule_runner_deploy(
+                check_in_token,
+                ContainerKind::ServiceContainer,
+                &github,
+                now()
+            )
+            .await),
+        "Audience"
+    );
 }

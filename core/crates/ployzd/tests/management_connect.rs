@@ -2473,3 +2473,63 @@ async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
     shutdown.cancel();
     server.await.unwrap();
 }
+
+/// A runner that never opens its receive window holds no stream slot and no shutdown: the
+/// Server stops serving it once the daemon stops, though every slot waits on its replies.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_runner_that_takes_no_reply_lets_the_server_shut_down() {
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let (_dir, owner, local) = participating().await;
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let machine = EndpointAddr::new(endpoint.id()).with_relay_url(relay_url.clone());
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let client = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::custom([relay_url.clone()]))
+        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        .clear_ip_transports()
+        .transport_config(
+            iroh::endpoint::QuicTransportConfig::builder()
+                .stream_receive_window(VarInt::from_u32(0))
+                .build(),
+        )
+        .bind()
+        .await
+        .unwrap();
+    let connection = client
+        .connect(machine, ployz_core::RULE_RUNNER_ALPN)
+        .await
+        .unwrap();
+    // One more request than a connection may have in flight, none of whose replies fit.
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        let (mut send, recv) = connection.open_bi().await.unwrap();
+        send.write_all(b"{").await.unwrap();
+        send.finish().unwrap();
+        held.push((send, recv));
+    }
+    // real-wait: no event shows the Server accepting a stream; give it time to take all five.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    shutdown.cancel();
+    // Well inside the 10 s a reply may wait, so shutdown itself must end the wait.
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the Server stops serving a runner that takes no reply")
+        .unwrap();
+    drop(held);
+}

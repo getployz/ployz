@@ -38,6 +38,8 @@ pub enum RuleRunnerRefusal {
     Audience,
     #[error("This Server holds no automatic deploy rule for this repository.")]
     NoRule,
+    #[error("This check-in token was already used here. Ask GitHub for a new one.")]
+    Replayed,
     #[error("This Server holds no automatic deploy rule {0}.")]
     UnknownRule(RuleId),
     #[error("This Server won't hold the rule: {0}.")]
@@ -73,12 +75,14 @@ impl LocalMachine {
         now: Timestamp,
     ) -> Result<RuleCheckedIn, Error> {
         let record = self.record();
-        let key = self.held_sealing_key(record.phase());
-        let (cluster, key) = match (self.held_sealing(record.phase()), key) {
-            (Some(Sealing::Held { public_key }), Some(key)) => (public_key, key),
-            _ => return Err(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity)),
-        };
+        let cluster = record
+            .membership_cluster
+            .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
         record.machine().ok_or(Error::NotParticipating)?;
+        // With nothing held or brought no token can matter, so GitHub isn't asked.
+        if request.install.is_none() && record.held_rules().is_empty() {
+            return Err(refused(RuleRunnerRefusal::NoRule));
+        }
         let claims = github
             .verify(request.token.as_str(), now)
             .await
@@ -160,7 +164,13 @@ impl LocalMachine {
                     cluster,
                     &QualifiedService::new(first.namespace.clone(), service.name.clone()),
                 ),
-                Error::RuleGrantRefused,
+                |refusal| {
+                    if refusal == AuthorityRefusal::ProofReplayed {
+                        refused(RuleRunnerRefusal::Replayed)
+                    } else {
+                        Error::RuleGrantRefused(refusal)
+                    }
+                },
                 &claims.jti,
                 claims.exp,
                 now,
@@ -183,10 +193,19 @@ impl LocalMachine {
             rules = matched.len(),
             "a rule runner checked in"
         );
+        let attest = match (
+            self.held_sealing(record.phase()),
+            self.held_sealing_key(record.phase()),
+        ) {
+            (Some(Sealing::Held { public_key }), Some(key)) if public_key == cluster => {
+                key.attest().attest()
+            }
+            _ => return Err(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity)),
+        };
         Ok(RuleCheckedIn {
             machine: record.id(),
             cluster,
-            attest: key.attest().attest(),
+            attest,
             rules: matched
                 .into_iter()
                 .map(|(held, rule)| CheckedInRule {
@@ -211,6 +230,8 @@ impl LocalMachine {
         now: Timestamp,
     ) -> Result<(AdmittedRule, ployz_core::RuleGrant), Error> {
         let held = self.held(request.rule)?;
+        self.runner_token(&held, &request.token, &request.authority, github, now)
+            .await?;
         let grant = ployz_core::RuleGrant {
             rule: held.signed,
             proof: request.token.clone(),
@@ -273,8 +294,21 @@ impl LocalMachine {
         &self,
         request: RuleRunnerDeploy,
         kind: ContainerKind,
+        github: &impl Github,
+        now: Timestamp,
     ) -> Result<EnsuredContainer, Error> {
         let proof = self.rule_runner_proof(&request, kind)?;
+        let held = self.held(request.rule)?;
+        let claims = self
+            .runner_token(&held, &request.token, &request.claim.authority, github, now)
+            .await?;
+        if request.claim.audience().ok().as_deref() != Some(claims.aud.as_str()) {
+            return Err(Error::RuleDeployRefused(
+                super::rule_deploy::RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch {
+                    field: MismatchField::Audience,
+                }),
+            ));
+        }
         let local = self.clone().at(Call::daemon_for_operator());
         local.refuse_departing()?;
         let admitted = local
@@ -298,6 +332,33 @@ impl LocalMachine {
         })
     }
 
+    /// The claims of a runner's `token` for `held`, checked before anything is written:
+    /// GitHub signed it, for the rule's repository, branch, workflow and builder.
+    async fn runner_token(
+        &self,
+        held: &HeldRule,
+        token: &ployz_core::GithubToken,
+        authority: &CommitAuthority,
+        github: &impl Github,
+        now: Timestamp,
+    ) -> Result<ployz_core::authority::GithubClaims, Error> {
+        let record = self.record();
+        let cluster = record
+            .membership_cluster
+            .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
+        let mut budget = Budget::default();
+        let trusted = record.trusted_keys();
+        let charged = budget
+            .charge(&held.signed, &trusted)
+            .map_err(Error::RuleGrantRefused)?;
+        let (rule, _) =
+            verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
+        github
+            .claims(&rule, token.as_str(), authority, now)
+            .await
+            .map_err(Error::RuleProofRefused)
+    }
+
     fn held(&self, rule: RuleId) -> Result<HeldRule, Error> {
         self.record()
             .held_rule(rule)
@@ -308,7 +369,11 @@ impl LocalMachine {
 
 /// Refuse a rule a runner brings to hold unless a key trusted now signed it, it builds
 /// `repository`, it fits, and it is newer than any Servers hold. The same rule again passes.
-fn check_hold(record: &LocalMachineRecord, held: &HeldRule, repository: u64) -> Result<(), Error> {
+pub(crate) fn check_hold(
+    record: &LocalMachineRecord,
+    held: &HeldRule,
+    repository: u64,
+) -> Result<(), Error> {
     let cluster = record
         .membership_cluster
         .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
@@ -329,22 +394,23 @@ fn check_hold(record: &LocalMachineRecord, held: &HeldRule, repository: u64) -> 
         .map_err(Error::RuleGrantRefused)?;
     verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
     // Every head counts here, so a removed signer or a conflict never blocks a newer rule.
-    match record.rule_heads(held.rule) {
-        heads if heads.iter().any(|head| head == held) => Ok(()),
-        heads => match heads
-            .iter()
-            .filter_map(|head| head.body().ok())
-            .map(|head| head.generation)
-            .max()
+    let heads = record.rule_heads(held.rule);
+    let newest = heads
+        .iter()
+        .filter_map(|head| head.body().ok())
+        .map(|head| head.generation)
+        .max();
+    match newest {
+        Some(newest)
+            if newest > body.generation
+                || (newest == body.generation && !heads.iter().any(|head| head == held)) =>
         {
-            Some(newest) if newest >= body.generation => {
-                Err(refused(RuleRunnerRefusal::Install(RuleRefusal::Older {
-                    held: newest,
-                    offered: body.generation,
-                })))
-            }
-            _ => Ok(()),
-        },
+            Err(refused(RuleRunnerRefusal::Install(RuleRefusal::Older {
+                held: newest,
+                offered: body.generation,
+            })))
+        }
+        _ => Ok(()),
     }
 }
 
