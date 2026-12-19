@@ -215,6 +215,14 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
         };
         let mut fields = BTreeMap::new();
         leaves("", &with_config_text(draft), &secret, &mut fields);
+        // Each file as `config_shown` says it, with hosts from its whole text, never noted
+        // again from the shortened text.
+        for (index, config) in draft.configs().iter().enumerate() {
+            fields.insert(
+                format!("configs.{index}.content"),
+                config_shown(&config.content),
+            );
+        }
         let mut plain = BTreeMap::new();
         leaves("", &json!(plain_draft(&draft.name)), &secret, &mut plain);
         for (path, value) in fields {
@@ -539,15 +547,14 @@ pub fn changed(
     leaves(field, from, secret, &mut was);
     leaves(field, to, secret, &mut now);
     let paths: BTreeSet<&String> = was.keys().chain(now.keys()).collect();
+    let said = |leaves: &BTreeMap<String, String>, path: &str| {
+        leaves.get(path).cloned().unwrap_or_else(|| "-".to_owned())
+    };
+    // An unset field reads `-` whether absent or null, so a line is a difference a person sees.
     paths
         .into_iter()
-        .filter(|path| was.get(*path) != now.get(*path))
-        .map(|path| {
-            let said = |leaves: &BTreeMap<String, String>| {
-                leaves.get(path).cloned().unwrap_or_else(|| "-".to_owned())
-            };
-            (path.clone(), said(&was), said(&now))
-        })
+        .map(|path| (path.clone(), said(&was, path), said(&now, path)))
+        .filter(|(_, from, to)| from != to)
         .collect()
 }
 
@@ -607,14 +614,9 @@ pub fn edit_shown(edit: &Edit, secret: Secret<'_>) -> Vec<(String, String, Strin
         Edit::Update(change) => pair(json!(change.from), json!(change.to)),
         Edit::Config { from, to, .. } => {
             let say = |content: &Option<Vec<u8>>| {
-                content.as_deref().map_or_else(
-                    || "-".to_owned(),
-                    |content| {
-                        let shown = config_shown(content);
-                        let hosts = host_note(&shown);
-                        format!("{shown}{hosts}")
-                    },
-                )
+                content
+                    .as_deref()
+                    .map_or_else(|| "-".to_owned(), config_shown)
             };
             vec![(setting.clone(), say(from), say(to))]
         }
@@ -628,9 +630,9 @@ const CONFIG_ENDS: usize = 3;
 const CONFIG_LINE_CHARS: usize = 200;
 
 /// A config file's content as a person reads it before signing: its size and digest, which
-/// name every byte, then its text, whole when short, else its first and last lines, the
-/// lines a person reads joined by ` ⏎ `, so a host note finds each URL. Binary content shows
-/// only its size and digest.
+/// name every byte, then its text, whole when short, else its first and last lines, joined by
+/// ` ⏎ `, then the host of every URL anywhere in it. Binary content shows only its size and
+/// digest.
 #[must_use]
 pub fn config_shown(content: &[u8]) -> String {
     use sha2::Digest as _;
@@ -657,13 +659,21 @@ pub fn config_shown(content: &[u8]) -> String {
         0 => "empty".to_owned(),
         count if count <= CONFIG_ENDS * 2 => said(&lines),
         count => format!(
-            "{} ⏎ … {} more lines … ⏎ {}",
+            "{} ⏎ … {} more {} … ⏎ {}",
             said(lines.get(..CONFIG_ENDS).unwrap_or_default()),
             count - CONFIG_ENDS * 2,
+            if count - CONFIG_ENDS * 2 == 1 {
+                "line"
+            } else {
+                "lines"
+            },
             said(lines.get(count - CONFIG_ENDS..).unwrap_or_default()),
         ),
     };
-    format!("{} bytes, sha256 {short}: {body}", content.len())
+    // Hosts from the whole file, line by line, never from what shows: the elided middle and a
+    // clipped line's cut can each hide or change a URL's host.
+    let hosts = host_note(&lines.join(" ⏎ "));
+    format!("{} bytes, sha256 {short}: {body}{hosts}", content.len())
 }
 
 /// ` (host: a, b)` naming the host of every URL in `text`, as the WHATWG URL parser the

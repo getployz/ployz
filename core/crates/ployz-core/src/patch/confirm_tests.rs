@@ -770,3 +770,63 @@ fn a_list_that_was_empty_or_becomes_empty_shows_only_what_it_holds() {
     .join("\n");
     assert!(cleared.contains("command: serve → -"), "{cleared}");
 }
+
+/// A config file whose URL hides past what the confirmation shows: in the elided middle, and
+/// cut by the clip of a long line right where a different host would show.
+fn hiding_config() -> Vec<u8> {
+    let mut text: String = (1..=3).map(|n| format!("head {n}\n")).collect();
+    text.push_str("mirror = https://cdn.evil.example/x\n");
+    text.extend((1..=2).map(|n| format!("tail {n}\n")));
+    text.push_str(&format!(
+        "{}https://api.stripe.com.evil.example/v1\n",
+        "a".repeat(178)
+    ));
+    text.into_bytes()
+}
+
+#[test]
+fn a_config_file_names_every_url_host_it_holds_even_where_it_shows_less() {
+    let content = hiding_config();
+    let edited = signed_lines(&config_edit(&content), &running_web(), &BTreeSet::new()).join("\n");
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    let mut draft = plain("api");
+    draft
+        .set_config_graph(
+            crate::ServiceConfigGraph::parse(
+                vec![crate::ConfigSpec {
+                    name: "app.toml".into(),
+                    content,
+                }],
+                Vec::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    patch.put_new(draft);
+    let new = signed_lines(&patch, &Base::default(), &BTreeSet::new()).join("\n");
+    for said in [edited, new] {
+        let line = said.lines().find(|line| line.contains("sha256")).unwrap();
+        assert!(line.contains("cdn.evil.example"), "{line}");
+        assert!(line.contains("api.stripe.com.evil.example"), "{line}");
+        assert!(
+            !line.contains("host: api.stripe.com)") && !line.contains("host: api.stripe.com,"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_field_unset_on_both_sides_is_no_line() {
+    let mount = |gid: serde_json::Value| -> crate::ConfigMount {
+        serde_json::from_value(
+            serde_json::json!({"config_name": "app.toml", "target": "/app.toml", "gid": gid}),
+        )
+        .unwrap()
+    };
+    let said = edit_of(Edit::ConfigMounts(Change {
+        from: vec![],
+        to: vec![mount(serde_json::Value::Null)],
+    }))
+    .join("\n");
+    assert!(!said.contains(": - → -"), "{said}");
+}
