@@ -122,12 +122,12 @@ describe("the App's authority held in Cloud", () => {
     await expect(local((authority) => authority.readToken(7))).rejects.toMatchObject({ code: "invalid_response", operation: "installation_token" });
   });
 
-  it("dispatches the build workflow with a token for that one repository, and names its own Cloud", async () => {
+  it("dispatches the build workflow with a token for that one repository and only the inputs Cloud set", async () => {
     const sent = acmeWeb(GITHUB_BUILD_WORKFLOW);
     const run = await local((authority) => authority.dispatchBuild({ installationId: 7, repositoryId: 42, branch: "main", inputs: { build: "b", runner: "ubuntu-latest" } }));
     expect(run).toEqual({ runId: 9001, runUrl: "https://github.com/acme/web/actions/runs/9001", headSha: HEAD, workflowRef: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main" });
     expect(minted(sent)).toEqual([{ permissions: { contents: "read", actions: "write" }, repository_ids: [42] }]);
-    expect(sent.at(-1)?.body).toEqual({ ref: "refs/heads/main", inputs: { build: "b", runner: "ubuntu-latest", cloud: "http://localhost:3000" }, return_run_details: true });
+    expect(sent.at(-1)?.body).toEqual({ ref: "refs/heads/main", inputs: { build: "b", runner: "ubuntu-latest" }, return_run_details: true });
   });
 
   it("dispatches a repository's own edit of the build workflow, and reads no file to decide", async () => {

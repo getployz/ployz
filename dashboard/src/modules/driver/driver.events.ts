@@ -1,0 +1,36 @@
+import { Schema } from "effect";
+import { githubBranchNameSchema, githubExactShaSchema, githubIdSchema, githubNonEmptyStringSchema } from "#/modules/github/github-ingestion.contracts";
+import { defineEvent } from "#/modules/inngest/define-event";
+
+/**
+ * What one drive asks. A signed plan carries specs and the versions a person signed for them, which every Server checks;
+ * a push names the commit and the installation Cloud reads it through; a tag follow names nothing.
+ */
+export const DriveAsk = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("signed"),
+    namespace: githubNonEmptyStringSchema,
+    specs: Schema.Array(Schema.Unknown),
+    versions: Schema.Array(Schema.Unknown),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("push"),
+    installationId: githubIdSchema,
+    repositoryId: githubIdSchema,
+    repository: githubNonEmptyStringSchema,
+    branch: githubBranchNameSchema,
+    commit: githubExactShaSchema,
+  }),
+  Schema.Struct({ kind: Schema.Literal("follow") }),
+]);
+export type DriveAsk = typeof DriveAsk.Type;
+
+/**
+ * One drive in one Organization. `key` names the request it answers (a webhook delivery, a hand-off, a follow slot), so
+ * sending it again for that request starts nothing new.
+ */
+export const driveRequested = defineEvent({
+  name: "driver/deploy.requested",
+  schema: Schema.Struct({ organizationId: githubNonEmptyStringSchema, key: githubNonEmptyStringSchema, ask: DriveAsk }),
+  id: ({ organizationId, key }) => `drive:${organizationId}:${key}`,
+});

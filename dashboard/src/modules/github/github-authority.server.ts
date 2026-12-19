@@ -80,7 +80,6 @@ export type GithubReadScope = { readonly repositoryIds?: ReadonlyArray<number>; 
 
 export type GithubBuildDispatch = GithubRepositoryRef & {
   readonly branch: string;
-  /** `cloud` is not one: whoever holds the authority fills it with this Cloud's origin. */
   readonly inputs: { readonly build: string; readonly runner?: string; readonly commit?: string };
 };
 
@@ -138,7 +137,7 @@ export interface GithubAuthorityService {
   /**
    * Dispatch the rule's `ployz-build.yml` on its branch with `commit` as input; the grant Machine checks the commit
    * against what the person signed. Cloud holding the key dispatches any file there, as a hand-written rule file names
-   * its own Cloud. The minter dispatches only the rule template, and fills `cloud` itself.
+   * its own Cloud. The minter dispatches only the rule template.
    */
   readonly dispatchApprovedBuild: (input: GithubApprovedDispatch) => Effect.Effect<{ readonly runId: number; readonly runUrl: string }, Failure>;
   /** A run that already finished can't be cancelled; that's fine. */
@@ -286,7 +285,6 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
 }) {
   const config = yield* AppConfig;
   const { origins, appId, appClientId } = config.github;
-  const cloud = config.app.url.origin;
   /** GitHub's answer when it succeeded. */
   const respond = Effect.fn("GithubAuthority.respond")(function* (input: {
     operation: GithubObservationOperation; token: string | null; path: `/${string}`; method?: "POST" | "PATCH" | "DELETE"; body?: unknown; origin?: string; accept?: string;
@@ -396,7 +394,7 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
     const inputs = Object.fromEntries(Object.entries(input.inputs).filter((entry): entry is [string, string] => entry[1] !== undefined));
     const run = yield* call(dispatchedSchema, {
       operation, token, method: "POST", path: `/repositories/${input.repositoryId}/actions/workflows/${GITHUB_BUILD_WORKFLOW_FILE}/dispatches`,
-      body: { ref: `refs/heads/${input.branch}`, inputs: { ...inputs, cloud }, return_run_details: true },
+      body: { ref: `refs/heads/${input.branch}`, inputs, return_run_details: true },
     });
     return { runId: run.workflow_run_id, runUrl: run.html_url, headSha: head, workflowRef: `${repository.full_name}/${GITHUB_BUILD_WORKFLOW_PATH}@refs/heads/${input.branch}` };
   });

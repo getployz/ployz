@@ -6,11 +6,14 @@ import { Inngest } from "inngest";
 import type { JsonValue } from "#/db/schema";
 import { InngestClient } from "#/modules/inngest/client";
 import { AppConfig } from "#/server/config.server";
-import { DatabaseLive } from "#/server/database.server";
+import { Database, DatabaseLive } from "#/server/database.server";
+import { sql } from "drizzle-orm";
 import { postgresTestDatabase } from "#/test/postgres";
 import { handleGithubWebhookRequest } from "./-webhook.handler";
 
 const webhookSecret = "github-webhook-secret";
+const SHOP = "00000000-0000-4000-8000-000000000001";
+const LAB = "00000000-0000-4000-8000-000000000002";
 
 function request(event: string, deliveryId: string, payload: JsonValue) {
   const body = JSON.stringify(payload);
@@ -111,11 +114,39 @@ it.live(
         assert.strictEqual(sent.length, 2);
         assert.match(JSON.stringify(sent[1]), /delivery-repositories-added/);
 
-        const push = yield* handleGithubWebhookRequest(
-          request("push", "delivery-push", { installation: { id: 17 }, repository: { id: 42 } }),
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`insert into organization(id,name,slug) values(${SHOP},'Shop','shop'),(${LAB},'Lab','lab')`);
+        yield* drizzle.execute(sql`insert into github_installation(installation_id,account_login,account_type) values(17,'acme','Organization')`);
+        yield* drizzle.execute(sql`insert into organization_github_installation(organization_id,installation_id,connected_github_login) values(${SHOP},17,'ada'),(${LAB},17,'ada')`);
+        const branchPush = {
+          ref: "refs/heads/main",
+          after: "a".repeat(40),
+          installation: { id: 17 },
+          repository: { id: 42, full_name: "acme/web" },
+        };
+        // GitHub redelivers a push under its first delivery ID: each Organization's drive keeps its ID, so the
+        // redelivery starts nothing new.
+        for (const _ of [1, 2]) {
+          const push = yield* handleGithubWebhookRequest(request("push", "delivery-push", branchPush));
+          assert.strictEqual(push.status, 200);
+        }
+        const drives = sent.slice(2).map((event) => (event as { id: string }).id);
+        assert.deepStrictEqual(drives.sort(), [
+          `drive:${SHOP}:push:delivery-push`, `drive:${SHOP}:push:delivery-push`,
+          `drive:${LAB}:push:delivery-push`, `drive:${LAB}:push:delivery-push`,
+        ]);
+        for (const quiet of [
+          { ...branchPush, ref: "refs/tags/v1" },
+          { ...branchPush, deleted: true, after: "0".repeat(40) },
+        ]) {
+          assert.strictEqual((yield* handleGithubWebhookRequest(request("push", "delivery-quiet", quiet))).status, 200);
+        }
+        assert.strictEqual(sent.length, 6);
+        assert.strictEqual(
+          (yield* handleGithubWebhookRequest(request("push", "delivery-push-malformed", { installation: { id: 17 } }))).status,
+          422,
         );
-        assert.strictEqual(push.status, 200);
-        assert.strictEqual(sent.length, 2);
+        sent.splice(2);
 
         const rejected = yield* handleGithubWebhookRequest(
           request("installation", "delivery-malformed", { action: "created", installation: { id: 17 } }),

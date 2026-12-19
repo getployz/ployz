@@ -35,6 +35,16 @@ const githubInstallationRepositoriesPayloadSchema = Schema.Struct({
   }),
 });
 
+/** A push as Ployz reads it: the branch or tag it moved, the commit it moved to, and the repository. */
+const githubPushPayloadSchema = Schema.Struct({
+  ref: githubNonEmptyStringSchema,
+  after: githubNonEmptyStringSchema,
+  deleted: Schema.optional(Schema.Boolean),
+  installation: Schema.Struct({ id: githubIdSchema }),
+  repository: Schema.Struct({ id: githubIdSchema, full_name: githubNonEmptyStringSchema }),
+});
+export type GithubPushWebhook = typeof githubPushPayloadSchema.Type;
+
 export const githubInstallationWebhookEventDataSchema = Schema.Struct({
   deliveryId: githubNonEmptyStringSchema,
   ...githubInstallationPayloadSchema.fields,
@@ -90,4 +100,18 @@ export function decodeGithubInstallationRepositoriesPayload<Input>(
           message: "Malformed GitHub installation repositories payload.",
         }),
       );
+}
+
+/** The branch a push moved and the commit it moved to, or null for a tag or a deleted branch, which deploy nothing. */
+export function decodeGithubBranchPush<Input>(
+  payload: Input,
+): Result.Result<{ readonly branch: string; readonly push: GithubPushWebhook } | null, GithubWebhookContractError> {
+  const decoded = Schema.decodeUnknownResult(githubPushPayloadSchema)(payload);
+  if (Result.isFailure(decoded)) {
+    return Result.fail(new GithubWebhookContractError({ code: "malformed_payload", message: "Malformed GitHub push payload." }));
+  }
+  const push = decoded.success;
+  const branch = push.ref.startsWith("refs/heads/") ? push.ref.slice("refs/heads/".length) : null;
+  if (branch === null || push.deleted === true || /^0+$/.test(push.after)) return Result.succeed(null);
+  return Result.succeed({ branch, push });
 }
