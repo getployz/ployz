@@ -735,3 +735,38 @@ fn a_new_service_s_config_file_reads_as_one_line_not_one_per_byte() {
     assert!(said.contains("port = 80"), "{said}");
     assert!(!said.contains("configs.0.content.0"), "{said}");
 }
+
+fn edit_of(edit: Edit) -> Vec<String> {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    patch.stage(
+        ServiceId::parse(WEB).unwrap(),
+        ServiceName::parse("web").unwrap(),
+        edit,
+    );
+    signed_lines(&patch, &running_web(), &BTreeSet::new())
+}
+
+#[test]
+fn a_list_that_was_empty_or_becomes_empty_shows_only_what_it_holds() {
+    let domain = serde_json::from_value(serde_json::json!({
+        "mode": "ingress", "hostname": "shop.example.com", "load_balancer_port": 443,
+        "container_port": 8080, "http_protocol": "http",
+    }))
+    .unwrap();
+    let added = edit_of(Edit::Ports(Change {
+        from: vec![],
+        to: vec![domain],
+    }))
+    .join("\n");
+    assert!(
+        added.contains("ports.0.hostname: - → shop.example.com"),
+        "{added}"
+    );
+    assert!(!added.contains(" ports: "), "{added}");
+    let cleared = edit_of(Edit::Command(Change {
+        from: vec!["serve".into()],
+        to: vec![],
+    }))
+    .join("\n");
+    assert!(cleared.contains("command: serve → -"), "{cleared}");
+}

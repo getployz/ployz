@@ -497,6 +497,8 @@ pub fn leaves(path: &str, value: &Value, secret: Secret<'_>, into: &mut BTreeMap
         Value::String(text) => {
             into.insert(path.to_owned(), format!("{text}{}", host_note(text)));
         }
+        // An empty list holds nothing to sign, so it shows as absent: `-`, never an empty value.
+        Value::Array(items) if items.is_empty() => {}
         Value::Array(items) if items.iter().all(Value::is_string) => {
             let words: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
             // Each host from its element as an app gets it, never from the quoted line.
