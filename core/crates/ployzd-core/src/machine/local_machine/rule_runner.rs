@@ -39,21 +39,21 @@ use crate::{
 /// Why this Server refused a runner's request before any rule check ran.
 #[derive(Debug, thiserror::Error)]
 pub enum RuleRunnerRefusal {
-    #[error("the GitHub token is not a check-in token for this Cluster")]
+    #[error("This GitHub token is not a check-in token for this Cluster.")]
     Audience,
     #[error("This Server holds no automatic deploy rule for this repository.")]
     NoRule,
     #[error("This Server holds no automatic deploy rule {0}.")]
     UnknownRule(RuleId),
-    #[error("This Server won't hold the rule: {0}")]
+    #[error("This Server won't hold the rule: {0}.")]
     Install(RuleRefusal),
-    #[error("the rule to hold builds another repository than the token's")]
+    #[error("The rule to hold builds another repository than the token's run.")]
     InstallRepository,
     #[error(transparent)]
     Conflict(SettingConflict),
-    #[error("a deploy creates a new Service Container, and run_hook a new pre-deploy hook")]
+    #[error("A deploy creates a new Service Container, and run_hook a new pre-deploy hook.")]
     Kind,
-    #[error("a runner's creation names no image ID; this Server checks the image itself")]
+    #[error("A runner's creation names no image ID. This Server checks the image itself.")]
     Pinned,
 }
 

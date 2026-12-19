@@ -78,25 +78,25 @@ pub(crate) struct HeldRule {
 /// Why a Server won't hold a rule.
 #[derive(Debug, thiserror::Error, Eq, PartialEq)]
 pub enum RuleRefusal {
-    #[error("the rule's body is not an automatic deploy rule")]
+    #[error("its body is not an automatic deploy rule")]
     Body,
-    #[error("the rule names another rule ID")]
+    #[error("its body names another rule ID")]
     Id,
-    #[error("the rule is for another Cluster")]
+    #[error("it is for another Cluster")]
     Cluster,
     #[error("a preview rule's specs can't be held yet")]
     Preview,
-    #[error("the specs don't match the Services the rule approves")]
+    #[error("its specs don't match the Services it approves")]
     Services,
-    #[error("the spec of {0} doesn't match the template the rule approves")]
+    #[error("the spec of {0} doesn't match the template it approves")]
     Template(ServiceName),
     #[error(
-        "the rule and its specs take {} KiB, and a Cluster holds at most {} KiB per rule. Move large config files out of the specs.",
+        "it and its specs take {} KiB, and a Cluster holds at most {} KiB per rule; move large config files out of the specs",
         .0.div_ceil(1024),
         MAX_RULE_BYTES / 1024
     )]
     TooLarge(usize),
-    #[error("Servers already hold generation {held} of this rule, newer than {offered}")]
+    #[error("Servers already hold generation {held}, newer than {offered}")]
     Older { held: u64, offered: u64 },
 }
 
