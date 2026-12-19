@@ -1522,24 +1522,22 @@ mod tests {
         let runtime = unix_daemon_describing(socket, contract, move |body| {
             let counted = counted.clone();
             async move {
-                match body {
-                    RpcRequestBody::Inspect(_) => {
-                        Ok(RpcResponse::from(inspected(machine_id, held)))
-                    }
-                    RpcRequestBody::WrapRecoveryCopy(request) => {
-                        counted.fetch_add(1, Ordering::SeqCst);
-                        let copy = ployz_core::recovery_copy::copy(
-                            &secret,
-                            &held,
-                            &request.declaration.open().unwrap().recipient,
-                        )
-                        .unwrap();
-                        Ok(RpcResponse::from(ployz_core::WrapRecoveryCopyResponse {
-                            copy,
-                        }))
-                    }
-                    other => panic!("unexpected request: {other:?}"),
+                if let RpcRequestBody::Inspect(_) = body {
+                    return Ok(RpcResponse::from(inspected(machine_id, held)));
                 }
+                let RpcRequestBody::WrapRecoveryCopy(request) = body else {
+                    panic!("unexpected request: {body:?}");
+                };
+                counted.fetch_add(1, Ordering::SeqCst);
+                let copy = ployz_core::recovery_copy::copy(
+                    &secret,
+                    &held,
+                    &request.declaration.open().unwrap().recipient,
+                )
+                .unwrap();
+                Ok(RpcResponse::from(ployz_core::WrapRecoveryCopyResponse {
+                    copy,
+                }))
             }
         });
         (runtime, wraps)
@@ -1574,8 +1572,13 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let copy: ployz_core::RecoveryCopy =
-            serde_json::from_value(kept[held.to_string()]["copy"].clone()).unwrap();
+        let copy: ployz_core::RecoveryCopy = serde_json::from_value(
+            kept.get(held.to_string())
+                .and_then(|held| held.get("copy"))
+                .cloned()
+                .unwrap(),
+        )
+        .unwrap();
         let opened = ployz_core::recovery_copy::DeviceRecipient::derive(&seed, "", &held)
             .open(&copy, &held)
             .unwrap();

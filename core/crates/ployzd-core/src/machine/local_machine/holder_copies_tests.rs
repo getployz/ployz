@@ -14,15 +14,11 @@ fn device(seed: u8) -> ([u8; 32], DeclaredHolder, SealingKey) {
     (secret, declared, key)
 }
 
-fn copies(
-    bucket: &Bucket,
-) -> impl std::future::Future<Output = Vec<object_store::path::Path>> + '_ {
-    async move {
-        bucket
-            .list(&object_store::path::Path::from("ployz/sealing-key-copies"))
-            .await
-            .unwrap()
-    }
+async fn copies(bucket: &Bucket) -> Vec<object_store::path::Path> {
+    bucket
+        .list(&object_store::path::Path::from("ployz/sealing-key-copies"))
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
