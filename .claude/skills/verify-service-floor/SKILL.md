@@ -41,7 +41,7 @@ A check holds to the floor it read. A forget acknowledged between a passing read
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^service_floor::/)' --no-capture
 ```
 
-Green is 13 passing tests. `no_approval_below_the_floor_is_used_once_the_floor_is_read` and `a_picked_commit_is_held_to_the_floor_at_both_times` check every property and reach every `sometimes`; the first takes about 20 s, and `each_creation_after_the_forget_needs_the_decision_it_witnesses`, which explores the whole model three times, about 45 to 60 s on a shared machine. Each mutation test breaks its property:
+Green is 11 passing tests. `no_approval_below_the_floor_is_used_once_the_floor_is_read` and `a_picked_commit_is_held_to_the_floor_at_both_times` check every property and reach every `sometimes`; the first takes about 30 s, and `each_creation_after_the_forget_needs_the_decision_it_witnesses`, which explores the whole model three times, about 45 to 60 s on a shared machine. Each mutation test breaks its property:
 
 - `the_recheck_reads_the_floor`: `still_holds` and `Standing::admits` skip the floor.
 - `a_verified_build_reads_the_floor_too`: `rule_floor` runs only for a build checked online. The recheck still refuses the create, so this guard spares only the pull.
