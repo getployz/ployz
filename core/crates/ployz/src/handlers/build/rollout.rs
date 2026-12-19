@@ -332,7 +332,21 @@ async fn replace_everywhere(
             .iter()
             .any(|copy| copy.kind == ContainerKind::ServiceContainer)
         {
-            Vec::new()
+            // A global Service runs on every Server: fill one that holds none.
+            if service.template.mode == ServiceMode::Global {
+                listed
+                    .iter()
+                    .filter(|(_, (_, copies))| {
+                        !copies.iter().any(|copy| {
+                            copy.service == service.service
+                                && copy.kind == ContainerKind::ServiceContainer
+                        })
+                    })
+                    .map(|(id, _)| *id)
+                    .collect()
+            } else {
+                Vec::new()
+            }
         } else {
             // No copy listed anywhere is evidence of none only when every Server answered.
             let answered = listed.keys().copied().collect();
