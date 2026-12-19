@@ -67,6 +67,7 @@ const organizationOwnedWithoutChangeLog = {
   organization_recovery_copy: "Each passkey's or Device's copy of the Organization's Sealing Key, read only by the copy setup and Recover server functions and the CLI's recovery-copies route; no view reads it, so it needs no change log.",
   sealing_key_owner: "The Organization each Sealing public key is recorded for, read only when a pairing records its key; no view reads it, so it needs no change log.",
   anonymous_teardown: "How long a lapsed agent sandbox has waited on its Servers, read only by its teardown; no view reads it, so it needs no change log.",
+  config_store_archive: "The dropped Config Store's drafts, Sealed variables, Deployments and builds, copied once by the migration that dropped it and read by nothing yet, so it needs no change log.",
   environment_place: "Each Environment's names and Namespace, read only by uptime alerts, crash mail and the salts route; no view reads it, so it needs no change log.",
   analytics_site: "Each Environment's analytics switch and time zone, read by the Analytics page and the salts route as Remote Reads; no view reads it, so it needs no change log.",
   analytics_salt: "The daily salts that hash visitors, read only by the salts route and the sweep that forgets closed days; no view reads it, so it needs no change log.",
