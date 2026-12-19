@@ -12,8 +12,8 @@ export const environmentCanvasGroup = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    // No foreign key: an Environment lives only in the Config Store's tables.
-    environmentId: uuid("environment_id").notNull(),
+    // The Environment, as its Namespace `{project}--{environment}`.
+    namespace: text("namespace").notNull(),
     parentGroupId: uuid("parent_group_id").references((): AnyPgColumn => environmentCanvasGroup.id, { onDelete: "set null" }),
     name: text("name").notNull(),
     color: text("color").notNull().default("neutral"),
@@ -22,8 +22,9 @@ export const environmentCanvasGroup = pgTable(
     updatedAt,
   },
   (table) => [
-    index("environment_canvas_group_environment_id_idx").on(
-      table.environmentId,
+    index("environment_canvas_group_namespace_idx").on(
+      table.organizationId,
+      table.namespace,
     ),
     index("environment_canvas_group_organization_id_idx").on(
       table.organizationId,
@@ -44,8 +45,8 @@ export const environmentCanvasNodePosition = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    // No foreign key: an Environment lives only in the Config Store's tables.
-    environmentId: uuid("environment_id").notNull(),
+    // The Environment, as its Namespace `{project}--{environment}`.
+    namespace: text("namespace").notNull(),
     resourceType: text("resource_type").notNull(),
     resourceId: text("resource_id").notNull(),
     x: integer("x").notNull(),
@@ -55,9 +56,10 @@ export const environmentCanvasNodePosition = pgTable(
     updatedAt,
   },
   (table) => [
-    unique().on(table.environmentId, table.resourceType, table.resourceId),
-    index("environment_canvas_node_position_environment_id_idx").on(
-      table.environmentId,
+    unique().on(table.organizationId, table.namespace, table.resourceType, table.resourceId),
+    index("environment_canvas_node_position_namespace_idx").on(
+      table.organizationId,
+      table.namespace,
     ),
     index("environment_canvas_node_position_organization_id_idx").on(
       table.organizationId,

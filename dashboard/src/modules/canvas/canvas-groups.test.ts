@@ -42,47 +42,47 @@ describe("canvas group boundary schemas", () => {
   it("refuses invalid colors, out-of-range names, and group-as-member resource types", () => {
     expect(Schema.is(createCanvasGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       name: "Backend",
       color: "blue",
     })).toBe(true);
 
     expect(Schema.is(createCanvasGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       name: "Backend",
       color: "magenta",
     })).toBe(false);
 
     expect(Schema.is(createCanvasGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       name: "",
     })).toBe(false);
 
     expect(Schema.is(createCanvasGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       name: "x".repeat(81),
     })).toBe(false);
 
     expect(Schema.is(createCanvasGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       name: "Backend",
       members: [{ resourceType: "group", resourceId: NODE }],
     })).toBe(false);
 
     expect(Schema.is(assignCanvasNodesToGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       groupId: GROUP,
       nodes: [{ resourceType: "group", resourceId: NODE }],
     })).toBe(false);
 
     expect(Schema.is(updateCanvasGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       groupId: GROUP,
       color: "invalid",
     })).toBe(false);
@@ -91,7 +91,7 @@ describe("canvas group boundary schemas", () => {
   it("accepts group resourceType for positions and releasedPositions", () => {
     expect(Schema.is(updateCanvasPositionSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       resourceType: "group",
       resourceId: GROUP,
       x: 120,
@@ -100,7 +100,7 @@ describe("canvas group boundary schemas", () => {
 
     expect(Schema.is(removeCanvasGroupSchema)({
       organizationSlug: "acme",
-      environmentId: ENV,
+      namespace: ENV,
       groupId: GROUP,
       releasedPositions: [
         { resourceType: "service", resourceId: NODE, x: 10, y: 20 },

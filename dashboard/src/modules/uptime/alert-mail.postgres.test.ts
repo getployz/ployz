@@ -7,7 +7,6 @@ import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
 import type { Polar } from "#/modules/billing/polar-provider.server";
-import { environmentPlace } from "#/modules/environment-places/tables";
 import type { InngestClient } from "#/modules/inngest/client";
 import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
@@ -22,7 +21,6 @@ import { holdProduction, hostedPolar } from "#/test/billing";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000e401";
-const ENVIRONMENT = "00000000-0000-4000-8000-00000000e403";
 const SERVICE = "00000000-0000-4000-8000-00000000e404";
 
 const evidence = {
@@ -57,11 +55,10 @@ const setup = Effect.fn(function* (billing?: "free" | "production") {
     if (bob === undefined) throw new Error("no Bob");
     yield* drizzle.insert(member).values({ userId: bob.id, organizationId: ORGANIZATION, role: "member" });
     yield* drizzle.insert(notificationPreference).values({ userId: bob.id, type: "uptime", channel: "none" });
-    yield* drizzle.insert(environmentPlace).values({ organizationId: ORGANIZATION, environmentId: ENVIRONMENT, namespace: "shop-production", project: "shop", environment: "production" });
   }).pipe(Effect.orDie));
   const [check] = yield* query<{ id: string }>(sql`
-    insert into uptime_check (organization_id, name, url, environment_id, service_id)
-    values (${ORGANIZATION}, 'web', 'https://web.acme.test/health', ${ENVIRONMENT}, ${SERVICE}) returning id`);
+    insert into uptime_check (organization_id, name, url, namespace, service_id)
+    values (${ORGANIZATION}, 'web', 'https://web.acme.test/health', 'shop--production', ${SERVICE}) returning id`);
   if (check === undefined) throw new Error("no check");
 
   /** Runs one of the control plane's `$n` statements with `values` bound as its parameters. */

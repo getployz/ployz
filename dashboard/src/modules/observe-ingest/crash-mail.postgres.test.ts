@@ -4,7 +4,6 @@ import { Deferred, Effect, Fiber } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
 import type { MailMessage } from "#/modules/mail/mail.events";
-import { environmentPlace } from "#/modules/environment-places/tables";
 import { claimCrashMail, pruneCrashEvents } from "#/modules/observe-ingest/crash-mail.server";
 import { notification } from "#/modules/notifications/tables";
 import { crashEvent } from "#/modules/observe-ingest/tables";
@@ -13,7 +12,6 @@ import { machineId } from "#/test/ids";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f301";
-const ENVIRONMENT = "00000000-0000-4000-8000-00000000f303";
 const MACHINE = machineId("0");
 const WEB = "c".repeat(32);
 const NAMES = new Map([[MACHINE, "web-1"]]);
@@ -25,11 +23,7 @@ const setup = Effect.fn(function* () {
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
   yield* provide(seedStoreOrganization(ORGANIZATION, { name: "Acme", slug: "acme" }));
   yield* provide(enrollStoreServer(ORGANIZATION));
-  const namespace = "shop-prod";
-  yield* provide(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    yield* drizzle.insert(environmentPlace).values({ organizationId: ORGANIZATION, environmentId: ENVIRONMENT, namespace, project: "shop", environment: "production" });
-  }).pipe(Effect.orDie));
+  const namespace = "shop--production";
 
   let count = 0;
   const crash = (at: string, last: { exitCode: number | null; oom: boolean } = { exitCode: 1, oom: false }) =>

@@ -16,7 +16,6 @@ import { removeOrganization, removeOrganizationAsMember } from "#/modules/organi
 import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { Ployz, type PloyzService } from "#/modules/runtime/ployz.server";
 import { organizationSupportAccess } from "#/modules/support-access/tables";
-import { environmentPlace } from "#/modules/environment-places/tables";
 import { analyticsGoal, analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
 import { makeSecretEncryption } from "#/utils/encrypted-secret.server";
@@ -134,23 +133,21 @@ describe("removeOrganization", () => {
       .map((row) => row.id) as [string];
     await harness.db.insert(organization).values([{ id: GONE, name: "Gone", slug: "analytics-gone" }, { id: KEPT, name: "Kept", slug: "analytics-kept" }]);
     await harness.db.insert(member).values({ userId: ana, organizationId: GONE, role: "owner" });
-    const environments = { [GONE]: "env-gone", [KEPT]: "env-kept" };
-    for (const [organizationId, environmentId] of Object.entries(environments)) {
-      await harness.db.insert(environmentPlace).values({ organizationId, environmentId, namespace: `${environmentId}-ns`, project: "shop", environment: "production" });
-      await harness.db.insert(analyticsSite).values({ organizationId, environmentId, enabled: true });
-      await harness.db.insert(analyticsSalt).values({ organizationId, environmentId, day: "2026-12-18", salt: Buffer.alloc(32, 1) });
-      await harness.db.insert(analyticsGoal).values({ environmentId, name: "Signup", pathPattern: "/signup" });
+    // Both Organizations count visits to an Environment of the same name, so their rows share a Namespace.
+    for (const organizationId of [GONE, KEPT]) {
+      await harness.db.insert(analyticsSite).values({ organizationId, namespace: "shop--production", enabled: true });
+      await harness.db.insert(analyticsSalt).values({ organizationId, namespace: "shop--production", day: "2026-12-18", salt: Buffer.alloc(32, 1) });
+      await harness.db.insert(analyticsGoal).values({ organizationId, namespace: "shop--production", name: "Signup", pathPattern: "/signup" });
     }
 
     expect(await removeOwned(ana, GONE, "analytics-gone")).toMatchObject({ ok: true, value: { removed: true } });
 
     const left = async () => [
-      (await harness.db.select({ id: analyticsSite.environmentId }).from(analyticsSite)).map((row) => row.id),
-      (await harness.db.select({ id: analyticsSalt.environmentId }).from(analyticsSalt)).map((row) => row.id),
-      (await harness.db.select({ id: analyticsGoal.environmentId }).from(analyticsGoal)).map((row) => row.id),
-      (await harness.db.select({ id: environmentPlace.environmentId }).from(environmentPlace)).map((row) => row.id),
+      (await harness.db.select({ id: analyticsSite.organizationId }).from(analyticsSite)).map((row) => row.id),
+      (await harness.db.select({ id: analyticsSalt.organizationId }).from(analyticsSalt)).map((row) => row.id),
+      (await harness.db.select({ id: analyticsGoal.organizationId }).from(analyticsGoal)).map((row) => row.id),
     ];
-    expect(await left()).toEqual([["env-kept"], ["env-kept"], ["env-kept"], ["env-kept"]]);
+    expect(await left()).toEqual([[KEPT], [KEPT], [KEPT]]);
   });
 
   it("moves each session acting in it to its user's next Organization, or none", async () => {

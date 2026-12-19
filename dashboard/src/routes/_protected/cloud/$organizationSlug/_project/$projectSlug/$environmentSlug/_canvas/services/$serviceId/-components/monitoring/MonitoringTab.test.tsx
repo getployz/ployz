@@ -76,7 +76,7 @@ async function open({ shown = uptime(), change, checker = true, read = metrics()
   const projectGroup = createRoute({ getParentRoute: () => organization, id: "_project", component: Outlet });
   const environment = createRoute({
     getParentRoute: () => projectGroup, path: "$projectSlug/$environmentSlug",
-    loader: () => ({ environmentId: "env", store }),
+    loader: () => ({ namespace: "env", store }),
     component: () => (
       <MonitoringTab organizationSlug="acme" checksUptime={checker} service={{ id: "api", name: "api" } as ServiceListing} range={range}
         onRange={() => {}} vcpuLimit={null} volume={null} placedOn={placedOn} healthcheck={{ value: { path: "/health", timeoutSeconds: 30 }, change, set }} />

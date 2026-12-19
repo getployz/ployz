@@ -126,7 +126,7 @@ function nameSchema(service: ServiceListing, services: readonly ServiceListing[]
  * through the Environment's queue; a rename or removal is staged like any other change.
  */
 export function StoreServiceDrawer({ params }: { params: { organizationSlug: string; projectSlug: string; environmentSlug: string; serviceId: string } }) {
-  const { store, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const { store, namespace: environment } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationSlug } = params;
   const canvas = requireView(useStoreView(organizationSlug, canvasQuery(store)));
   const { tab, from = DEFAULT_RANGE.from, to = DEFAULT_RANGE.to } = useSearch({ from: SERVICE_ROUTE_FROM });
@@ -140,7 +140,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const domains = domainsView?.ok ? domainsView.value.domains : [];
   const writer = useStoreWriter(organizationSlug);
   const range = { from, to };
-  const prefetchUptime = usePrefetchServiceUptime({ organizationSlug, environmentId }, params.serviceId);
+  const prefetchUptime = usePrefetchServiceUptime({ organizationSlug, namespace: environment }, params.serviceId);
   const uptimeEnabled = useUptimeEnabled(organizationSlug);
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);

@@ -58,9 +58,9 @@ const cloud = (servers: "answering" | "unreachable" | { answers: boolean } | { c
 const seeded = Effect.fn(function* (expiresAt: Date, has: { server?: boolean } = {}) {
   const { userId } = yield* seedAnonymousStoreOrganization(ORGANIZATION, expiresAt);
   const { drizzle } = yield* Database;
-  yield* drizzle.insert(analyticsSite).values({ organizationId: ORGANIZATION, environmentId: ENVIRONMENT, enabled: true });
-  yield* drizzle.insert(analyticsSalt).values({ organizationId: ORGANIZATION, environmentId: ENVIRONMENT, day: "2026-10-17", salt: Buffer.from("salt") });
-  yield* drizzle.insert(uptimeCheck).values({ id: CHECK, organizationId: ORGANIZATION, name: "web", url: "https://web.example.test/", environmentId: ENVIRONMENT, serviceId: SERVICE });
+  yield* drizzle.insert(analyticsSite).values({ organizationId: ORGANIZATION, namespace: ENVIRONMENT, enabled: true });
+  yield* drizzle.insert(analyticsSalt).values({ organizationId: ORGANIZATION, namespace: ENVIRONMENT, day: "2026-10-17", salt: Buffer.from("salt") });
+  yield* drizzle.insert(uptimeCheck).values({ id: CHECK, organizationId: ORGANIZATION, name: "web", url: "https://web.example.test/", namespace: ENVIRONMENT, serviceId: SERVICE });
   yield* drizzle.insert(uptimeIncident).values({ id: INCIDENT, organizationId: ORGANIZATION, checkId: CHECK, checkRevision: 1, openedAt: new Date(), openedBy: { status: 503 } });
   yield* drizzle.insert(organizationChangeLog).values({ organizationId: ORGANIZATION, sourceTable: "organization", changedIds: [], deletedIds: [], allRows: true });
   if (has.server) {

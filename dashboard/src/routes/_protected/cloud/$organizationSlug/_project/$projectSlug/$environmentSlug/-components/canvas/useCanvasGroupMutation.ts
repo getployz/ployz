@@ -63,7 +63,7 @@ type AssignNodesPayload = {
 export function useCanvasGroupMutation(params: {
   organizationId: string;
   organizationSlug: string;
-  environmentId: string;
+  namespace: string;
   groups: readonly CanvasGroup[];
 }) {
   const scope = useCollectionScope();
@@ -81,7 +81,7 @@ export function useCanvasGroupMutation(params: {
       groupsCollection.insert({
         id: input.id,
         organizationId: params.organizationId,
-        environmentId: params.environmentId,
+        namespace: params.namespace,
         parentGroupId: input.parentGroupId ?? null,
         name: input.resolvedName,
         color: input.color ?? "neutral",
@@ -105,7 +105,7 @@ export function useCanvasGroupMutation(params: {
           positionsCollection.insert({
             id: crypto.randomUUID(),
             organizationId: params.organizationId,
-            environmentId: params.environmentId,
+            namespace: params.namespace,
             resourceType: "group",
             resourceId: input.id,
             x,
@@ -130,7 +130,7 @@ export function useCanvasGroupMutation(params: {
           positionsCollection.insert({
             id: crypto.randomUUID(),
             organizationId: params.organizationId,
-            environmentId: params.environmentId,
+            namespace: params.namespace,
             resourceType: member.resourceType,
             resourceId: member.resourceId,
             x: Math.round(member.x ?? 0),
@@ -154,7 +154,7 @@ export function useCanvasGroupMutation(params: {
       const [answer] = await Promise.allSettled([createGroupFn({
         data: {
           organizationSlug: params.organizationSlug,
-          environmentId: params.environmentId,
+          namespace: params.namespace,
           id: input.id,
           name: input.resolvedName,
           parentGroupId: input.parentGroupId,
@@ -203,7 +203,7 @@ export function useCanvasGroupMutation(params: {
           positionsCollection.insert({
             id: crypto.randomUUID(),
             organizationId: params.organizationId,
-            environmentId: params.environmentId,
+            namespace: params.namespace,
             resourceType: pos.resourceType,
             resourceId: pos.resourceId,
             x: nextX,
@@ -219,7 +219,7 @@ export function useCanvasGroupMutation(params: {
       const [answer] = await Promise.allSettled([updateGroupFn({
         data: {
           organizationSlug: params.organizationSlug,
-          environmentId: params.environmentId,
+          namespace: params.namespace,
           groupId: input.groupId,
           name: input.name,
           color: input.color,
@@ -254,7 +254,7 @@ export function useCanvasGroupMutation(params: {
       const now = new Date();
 
       for (const group of groupsCollection.toArray) {
-        if (group.environmentId === params.environmentId && group.parentGroupId === input.groupId) {
+        if (group.namespace === params.namespace && group.parentGroupId === input.groupId) {
           groupsCollection.update(group.id, (draft) => {
             draft["parentGroupId"] = promotedParentId;
             draft["updatedAt"] = now;
@@ -263,7 +263,7 @@ export function useCanvasGroupMutation(params: {
       }
 
       for (const position of positionsCollection.toArray) {
-        if (position.environmentId === params.environmentId && position.groupId === input.groupId) {
+        if (position.namespace === params.namespace && position.groupId === input.groupId) {
           const key = canvasPositionKey(position);
           positionsCollection.update(key, (draft) => {
             draft["groupId"] = promotedParentId;
@@ -293,7 +293,7 @@ export function useCanvasGroupMutation(params: {
       const [answer] = await Promise.allSettled([removeGroupFn({
         data: {
           organizationSlug: params.organizationSlug,
-          environmentId: params.environmentId,
+          namespace: params.namespace,
           groupId: input.groupId,
           releasedPositions: input.releasedPositions ? [...input.releasedPositions] : undefined,
         },
@@ -326,7 +326,7 @@ export function useCanvasGroupMutation(params: {
           positionsCollection.insert({
             id: crypto.randomUUID(),
             organizationId: params.organizationId,
-            environmentId: params.environmentId,
+            namespace: params.namespace,
             resourceType: node.resourceType,
             resourceId: node.resourceId,
             x: Math.round(node.x ?? 0),
@@ -342,7 +342,7 @@ export function useCanvasGroupMutation(params: {
       const [answer] = await Promise.allSettled([assignNodesFn({
         data: {
           organizationSlug: params.organizationSlug,
-          environmentId: params.environmentId,
+          namespace: params.namespace,
           groupId: input.groupId,
           nodes: [...input.nodes],
         },

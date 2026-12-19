@@ -352,7 +352,7 @@ const ciToken = Effect.fn(function* (as: As, body: CliBody) {
 const fullToken = Effect.fn(function* (as: As, body: CliBody) {
   const made = yield* ciToken(as, body);
   const id = made.json.token?.id ?? assert.fail(made.text);
-  yield* (yield* Database).drizzle.update(organizationToken).set({ permissions: null, environmentId: null }).where(eq(organizationToken.id, id));
+  yield* (yield* Database).drizzle.update(organizationToken).set({ permissions: null, namespace: null }).where(eq(organizationToken.id, id));
   return made;
 });
 
@@ -2233,17 +2233,17 @@ it.live(
         });
         const read = yield* mint();
         yield* drizzle.update(organizationToken)
-          .set({ permissions: permissionsOf("owner").filter((held) => held.endsWith(":read")), environmentId: null })
+          .set({ permissions: permissionsOf("owner").filter((held) => held.endsWith(":read")), namespace: null })
           .where(eq(organizationToken.id, read.id));
         const reader = read.secret;
         const deployer = yield* mint();
         yield* drizzle.update(organizationToken)
-          .set({ permissions: [...permissionsOf("owner").filter((held) => held.endsWith(":read")), "changes:stage", "changes:deploy", "services:control"], environmentId: "00000000-0000-4000-8000-0000000022ff" })
+          .set({ permissions: [...permissionsOf("owner").filter((held) => held.endsWith(":read")), "changes:stage", "changes:deploy", "services:control"], namespace: "shop--production" })
           .where(eq(organizationToken.id, deployer.id));
         // Holds each Organization-wide write below, but only for staging: none of them lands in an Environment.
         const scoped = yield* mint();
         yield* drizzle.update(organizationToken)
-          .set({ permissions: ["github:connect", "approvals:answer", "servers:shell"], environmentId: "00000000-0000-4000-8000-0000000022ff" })
+          .set({ permissions: ["github:connect", "approvals:answer", "servers:shell"], namespace: "shop--production" })
           .where(eq(organizationToken.id, scoped.id));
 
         const [owner] = yield* drizzle.select({ userId: member.userId }).from(member).where(eq(member.organizationId, alice.organization.id));

@@ -24,7 +24,7 @@ afterAll(async () => {
 
 async function createCheck() {
   const { rows } = await harness.pool.query<{ id: string }>(
-    `insert into uptime_check (organization_id, name, url, environment_id, service_id)
+    `insert into uptime_check (organization_id, name, url, namespace, service_id)
      values ($1, 'web', 'https://example.com/', gen_random_uuid()::text, gen_random_uuid()::text) returning id`,
     [organizationId],
   );

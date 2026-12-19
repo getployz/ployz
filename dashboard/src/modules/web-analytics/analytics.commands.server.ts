@@ -1,11 +1,13 @@
 import "@tanstack/react-start/server-only";
+import { eq } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { refusal, refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
-import { findEnvironment } from "#/modules/environment-places/environment-places.server";
+import { type EnvironmentPlace, findEnvironment } from "#/modules/places/places";
 import type { Caller } from "#/modules/identity/actor";
 import { refusedFor } from "#/modules/operations/gate.server";
 import { landsIn } from "#/modules/policy/decide";
+import { Database } from "#/server/database.server";
 import type { Conflict, Forbidden, Validation } from "#/server/public-error";
 import type { RequestSample, RouteRow } from "./requests/routes";
 import {
@@ -20,6 +22,7 @@ import {
   REQUEST_WINDOWS,
   sortRoutes,
 } from "./ui/analytics-model";
+import { analyticsSite } from "./tables";
 import { createGoal, deleteGoal, readAnalyticsView, readApiView, readErrorsView, turnOnAnalytics } from "./ui/analytics.server";
 
 const ROWS = 10;
@@ -92,13 +95,18 @@ type Shown = typeof Shown.Type;
 const Place = Schema.Struct({ project: Schema.String, environment: Schema.String });
 const GoalOf = Schema.Struct({ project: Schema.String, environment: Schema.String, name: Schema.String, path: Schema.String });
 
-type Place = { readonly id: string; readonly project: string; readonly environment: string };
+type Place = EnvironmentPlace;
 
-const placeOf = (caller: Caller, scope: EnvironmentScope) =>
-  findEnvironment(caller.organization.id, scope).pipe(Effect.map((found) =>
-    found.ok ? { ok: true, place: { id: found.found.environmentId, project: found.found.project, environment: found.found.environment } satisfies Place } as const : found));
+/** The Environment `scope` names among those the Organization has analytics for, or any it names outright. */
+const placeOf = (caller: Caller, scope: EnvironmentScope) => Effect.gen(function* () {
+  const { drizzle } = yield* Database;
+  const sites = yield* drizzle.select({ namespace: analyticsSite.namespace }).from(analyticsSite)
+    .where(eq(analyticsSite.organizationId, caller.organization.id));
+  const found = findEnvironment(sites.map((site) => site.namespace), scope);
+  return found.ok ? { ok: true, place: found.found } as const : found;
+});
 
-const scopeOf = (caller: Caller, place: Place) => ({ organizationSlug: caller.organization.slug, environmentId: place.id });
+const scopeOf = (caller: Caller, place: Place) => ({ organizationSlug: caller.organization.slug, namespace: place.namespace });
 
 const CLOSED = {
   "self-host-off": ["analytics_off", "Analytics is off. Set ANALYTICS_ENABLED=true on this Cloud and restart it to count visits."],
@@ -315,7 +323,7 @@ export const analyticsShow = defineCommand({
       const removed = yield* removeGoal(caller, place, input.goal);
       return removed.ok ? written(mode, removed) : removed;
     }
-    const held = refusedFor(caller, "metrics:read", landsIn(place.id));
+    const held = refusedFor(caller, "metrics:read", landsIn(place.namespace));
     if (held !== null) return held;
     return mode === "web" || mode === "goals"
       ? yield* readWeb(caller, place, mode, input.range ?? DEFAULT_RANGE)

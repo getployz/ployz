@@ -12,7 +12,7 @@ const markersOf = (read: MetricRead<EnvironmentCrashes>, serviceId: string) => (
  * or Cloud keeping no metrics leave the card as it was. Expiry runs against the clock, not the
  * read, so a marker expires on time while refetches fail and the last read stays cached.
  */
-export function useContainerTrouble(scope: { organizationSlug: string; environmentId: string }, serviceId: string) {
+export function useContainerTrouble(scope: { organizationSlug: string; namespace: string }, serviceId: string) {
   const select = useCallback((read: MetricRead<EnvironmentCrashes>) => markersOf(read, serviceId), [serviceId]);
   const { data: markers = NO_MARKERS, dataUpdatedAt } = useQuery({ ...environmentCrashesQueryOptions(scope), select });
   const [tick, setTick] = useState(Date.now);

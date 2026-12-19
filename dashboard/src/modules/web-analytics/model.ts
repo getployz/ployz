@@ -3,7 +3,6 @@ export const RETENTION_DAYS = 30;
 /** An Environment's site: its Organization and the namespaces its Services run in decide which rows are its own. */
 export type Site = {
   readonly organizationId: string;
-  readonly environmentId: string;
   readonly timezone: string;
   readonly namespaces: ReadonlyArray<string>;
 };

@@ -18,7 +18,7 @@ it("toasts Cloud's words when Check now is refused, and a fallback when it sent 
     .mockRejectedValueOnce({ reason: "offline" });
   const queryClient = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useRequestUptimeProbe({ organizationSlug: "acme", environmentId: "env" }, "web"), { wrapper });
+  const { result } = renderHook(() => useRequestUptimeProbe({ organizationSlug: "acme", namespace: "env" }, "web"), { wrapper });
 
   act(() => result.current.mutate());
   await waitFor(() => expect(error).toHaveBeenCalledWith("No uptime check."));
@@ -41,7 +41,7 @@ it("reads the Service's probe as pending before Cloud answers, and puts it back 
   queryClient.setQueryData(day, uptime);
   queryClient.setQueryData(other, uptime);
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useRequestUptimeProbe({ organizationSlug: "acme", environmentId: "env" }, "web"), { wrapper });
+  const { result } = renderHook(() => useRequestUptimeProbe({ organizationSlug: "acme", namespace: "env" }, "web"), { wrapper });
 
   act(() => result.current.mutate());
   await waitFor(() => expect(queryClient.getQueryData<ServiceUptime>(day)?.probe).toMatchObject({ answered: false }));
@@ -57,7 +57,7 @@ it.each([[true, "api.acme.dev"], [false, null]])("reads a Service's open inciden
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(organizationKeys.state("acme"), { uptimeEnabled });
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useUnreachableHost({ organizationSlug: "acme", environmentId: "env" }, "api"), { wrapper });
+  const { result } = renderHook(() => useUnreachableHost({ organizationSlug: "acme", namespace: "env" }, "api"), { wrapper });
 
   await waitFor(() => {
     expect(result.current).toBe(host);

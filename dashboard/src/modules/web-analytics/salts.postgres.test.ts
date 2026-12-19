@@ -2,15 +2,16 @@ import { it } from "@effect/vitest";
 import { and, asc, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { expect } from "vitest";
-import { environmentPlace } from "#/modules/environment-places/tables";
 import { ackSalts, pruneSalts, saltWindow, setSiteAnalytics, siteDay, withholdToday } from "#/modules/web-analytics/salts.server";
 import { analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
+import { organization } from "#/modules/organization/tables";
 import { Database } from "#/server/database.server";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f401";
-const PRODUCTION = "00000000-0000-4000-8000-00000000f403";
-const STAGING = "00000000-0000-4000-8000-00000000f404";
+const OTHER = "00000000-0000-4000-8000-00000000f4ff";
+const PRODUCTION = "shop--production";
+const STAGING = "shop--staging";
 
 it("a Sydney day is 23 hours on the first Sunday of October and starts at its own midnight", () => {
   expect(saltWindow("2026-10-03", "Australia/Sydney")).toEqual({ start: Date.UTC(2026, 9, 2, 14) / 1000, end: Date.UTC(2026, 9, 3, 14) / 1000 });
@@ -41,26 +42,17 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { ANA
   const services = yield* storeTestCloud({ env });
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
   yield* provide(seedStoreOrganization(ORGANIZATION, { name: "Acme", slug: "acme" }));
-  const places = new Map([["production", "shop-prod"], ["staging", "shop-staging"]]);
-  yield* provide(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    yield* drizzle.insert(environmentPlace).values([
-      { organizationId: ORGANIZATION, environmentId: PRODUCTION, namespace: "shop-prod", project: "shop", environment: "production" },
-      { organizationId: ORGANIZATION, environmentId: STAGING, namespace: "shop-staging", project: "shop", environment: "staging" },
-    ]);
-  }).pipe(Effect.orDie));
-  const namespace = (environment: string) => places.get(environment);
-  const days = (environmentId: string) => provide(Effect.gen(function* () {
+  const days = (namespace: string, organizationId = ORGANIZATION) => provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return yield* drizzle.select({ day: analyticsSalt.day, salt: analyticsSalt.salt }).from(analyticsSalt)
-      .where(and(eq(analyticsSalt.organizationId, ORGANIZATION), eq(analyticsSalt.environmentId, environmentId)))
+      .where(and(eq(analyticsSalt.organizationId, organizationId), eq(analyticsSalt.namespace, namespace)))
       .orderBy(asc(analyticsSalt.day));
   }).pipe(Effect.orDie));
-  return { provide, namespace, days };
+  return { provide, days };
 });
 
 it.live("turning a site on issues today and the next two days, and only on sites reach the ack", () => Effect.gen(function* () {
-  const { provide, namespace, days } = yield* setup();
+  const { provide, days } = yield* setup();
   expect(yield* provide(ackSalts(ORGANIZATION))).toEqual({ sites: [] });
   yield* provide(setSiteAnalytics(ORGANIZATION, PRODUCTION, { enabled: true, timezone: "Australia/Sydney" }));
   yield* provide(setSiteAnalytics(ORGANIZATION, STAGING, { enabled: false }));
@@ -70,8 +62,7 @@ it.live("turning a site on issues today and the next two days, and only on sites
   expect(yield* days(STAGING)).toEqual([]);
 
   const ack = yield* provide(ackSalts(ORGANIZATION));
-  expect(namespace("production")).toBeDefined();
-  expect(ack.sites.map((site) => site.namespace)).toEqual([namespace("production")]);
+  expect(ack.sites.map((site) => site.namespace)).toEqual([PRODUCTION]);
   expect(ack.sites[0]?.salts.map(({ day, start, end }) => ({ day, start, end })))
     .toEqual(issued.map((day) => ({ day, ...saltWindow(day, "Australia/Sydney") })));
   for (const { salt } of ack.sites[0]?.salts ?? []) {
@@ -106,7 +97,7 @@ it.live("an ack adds the next two days for an on site, and carries yesterday's s
     const { drizzle } = yield* Database;
     yield* drizzle.delete(analyticsSalt).where(eq(analyticsSalt.day, day(2)));
     yield* drizzle.insert(analyticsSalt).values([-2, -1].map((offset) => ({
-      organizationId: ORGANIZATION, environmentId: PRODUCTION, day: day(offset), salt: Buffer.alloc(32, offset + 10),
+      organizationId: ORGANIZATION, namespace: PRODUCTION, day: day(offset), salt: Buffer.alloc(32, offset + 10),
     })));
   }).pipe(Effect.orDie));
   const ack = yield* provide(ackSalts(ORGANIZATION));
@@ -120,21 +111,31 @@ it.live("an unknown time zone is refused", () => Effect.gen(function* () {
   expect(refused._tag).toBe("Validation");
 }), 60_000);
 
-it.live("an environment that is gone, or another organization's, is refused and gets no site or salts", () => Effect.gen(function* () {
+it.live("a Namespace that spells no Environment is refused and gets no site or salts", () => Effect.gen(function* () {
   const { provide, days } = yield* setup();
-  yield* provide(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    yield* drizzle.delete(environmentPlace).where(eq(environmentPlace.environmentId, STAGING));
-  }).pipe(Effect.orDie));
-  const gone = yield* provide(Effect.flip(setSiteAnalytics(ORGANIZATION, STAGING, { enabled: true })));
-  const foreign = yield* provide(Effect.flip(setSiteAnalytics("00000000-0000-4000-8000-00000000f4ff", PRODUCTION, { enabled: true })));
-  expect([gone._tag, foreign._tag]).toEqual(["NotFound", "NotFound"]);
-  expect(yield* days(STAGING)).toEqual([]);
+  const bare = yield* provide(Effect.flip(setSiteAnalytics(ORGANIZATION, "shop-production", { enabled: true })));
+  expect(bare._tag).toBe("NotFound");
+  expect(yield* days("shop-production")).toEqual([]);
   const sites = yield* provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return yield* drizzle.select().from(analyticsSite);
   }).pipe(Effect.orDie));
   expect(sites).toEqual([]);
+}), 60_000);
+
+it.live("two Organizations with the same Environment name each get their own salts", () => Effect.gen(function* () {
+  const { provide, days } = yield* setup();
+  yield* provide(Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    yield* drizzle.insert(organization).values({ id: OTHER, name: "Other", slug: "other" });
+  }).pipe(Effect.orDie));
+  yield* provide(setSiteAnalytics(ORGANIZATION, PRODUCTION, { enabled: true }));
+  yield* provide(setSiteAnalytics(OTHER, PRODUCTION, { enabled: true }));
+  const [mine, theirs] = [yield* days(PRODUCTION), yield* days(PRODUCTION, OTHER)];
+  expect(mine).toHaveLength(3);
+  expect(theirs).toHaveLength(3);
+  expect(mine.map(({ salt }) => Buffer.from(salt).toString("hex"))).not.toEqual(theirs.map(({ salt }) => Buffer.from(salt).toString("hex")));
+  expect((yield* provide(ackSalts(OTHER))).sites.map((site) => site.namespace)).toEqual([PRODUCTION]);
 }), 60_000);
 
 it.live("a Self-hosted Cloud without ANALYTICS_ENABLED acks no salts, even for an on site", () => Effect.gen(function* () {
@@ -152,7 +153,7 @@ it.live("pruning keeps the salts from two UTC days back onward", () => Effect.ge
   yield* provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     yield* drizzle.insert(analyticsSalt).values([-4, -3, -2, -1].map((offset) => ({
-      organizationId: ORGANIZATION, environmentId: PRODUCTION, day: day(offset), salt: Buffer.alloc(32, offset + 10),
+      organizationId: ORGANIZATION, namespace: PRODUCTION, day: day(offset), salt: Buffer.alloc(32, offset + 10),
     })));
   }).pipe(Effect.orDie));
   yield* provide(pruneSalts(new Date(now)));

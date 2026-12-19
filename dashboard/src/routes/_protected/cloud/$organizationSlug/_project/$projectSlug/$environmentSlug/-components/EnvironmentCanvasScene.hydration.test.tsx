@@ -13,9 +13,9 @@ import { getDbClient, type CollectionScope } from "#/collections/scope";
 import { canvasPositionKey, type CanvasPosition } from "#/modules/canvas/canvas-positions";
 import { orgStoreSeed, orgStoreTableNames } from "#/test/org-store-tables";
 
-const environmentId = "6f1c3f1e-9c0e-4d2a-8a53-7d8a0b7e4c21";
+const namespace = "6f1c3f1e-9c0e-4d2a-8a53-7d8a0b7e4c21";
 const position: CanvasPosition = {
-  id: "a1a0d7c4-2a4b-4c1e-9d7f-3e2b1c0a9f58", organizationId: "c2f0b1e9-7d3a-4b6c-8e5f-1a2b3c4d5e6f", environmentId,
+  id: "a1a0d7c4-2a4b-4c1e-9d7f-3e2b1c0a9f58", organizationId: "c2f0b1e9-7d3a-4b6c-8e5f-1a2b3c4d5e6f", namespace,
   resourceType: "service", resourceId: "d3e4f5a6-b7c8-4d9e-8f0a-1b2c3d4e5f60", x: 10, y: 20, groupId: null, createdAt: new Date(0), updatedAt: new Date(0),
 };
 type Positions = ReturnType<typeof positionsCollection>;
@@ -31,8 +31,8 @@ function positionsCollection(scope: CollectionScope, read: (since: string | unde
 
 function positionsQuery(positions: Positions) {
   return {
-    queryKey: ["canvas-positions", positions.id, environmentId],
-    query: (q: InitialQueryBuilder) => q.from({ position: positions }).where(({ position }) => eq(position.environmentId, environmentId)).select(({ position }) => position),
+    queryKey: ["canvas-positions", positions.id, namespace],
+    query: (q: InitialQueryBuilder) => q.from({ position: positions }).where(({ position }) => eq(position.namespace, namespace)).select(({ position }) => position),
   };
 }
 

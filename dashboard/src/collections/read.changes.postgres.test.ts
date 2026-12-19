@@ -13,7 +13,7 @@ import {
 } from "#/test/postgres";
 
 type PositionRow = { id: string; resourceId: string; x: number; organizationId: string };
-type Organization = { id: string; slug: string; userId: string; environmentId: string };
+type Organization = { id: string; slug: string; userId: string; namespace: string };
 
 /** The change log horizon in a collection cursor, which also names its Organization. */
 const horizonOf = (cursor: string) => cursor.slice(cursor.indexOf(".") + 1);
@@ -26,7 +26,7 @@ describe("incremental canvas position reads from the Organization change log", (
   const sql = (text: string, values: unknown[] = []) => harness.pool.query(text, values);
 
   async function createOrganization(slug: string): Promise<Organization> {
-    const organization = { id: randomUUID(), slug, userId: randomUUID(), environmentId: randomUUID() };
+    const organization = { id: randomUUID(), slug, userId: randomUUID(), namespace: randomUUID() };
     await sql("insert into organization (id, name, slug) values ($1, $2, $2)", [organization.id, slug]);
     await sql("insert into \"user\" (id, email, name) values ($1, $2, $2)", [organization.userId, `${slug}@example.test`]);
     await sql("insert into member (user_id, organization_id, role) values ($1, $2, 'owner')", [organization.userId, organization.id]);
@@ -36,9 +36,9 @@ describe("incremental canvas position reads from the Organization change log", (
   /** One statement, so one change log row per Organization. Returns each position's Service id. */
   async function createPositions(organization: Organization, count: number) {
     const result = await harness.pool.query<{ resource_id: string }>(`
-      insert into environment_canvas_node_position (organization_id, environment_id, resource_type, resource_id, x, y)
+      insert into environment_canvas_node_position (organization_id, namespace, resource_type, resource_id, x, y)
       select $1, $2, 'service', gen_random_uuid(), 0, 0 from generate_series(1, $3) returning resource_id
-    `, [organization.id, organization.environmentId, count]);
+    `, [organization.id, organization.namespace, count]);
     return result.rows.map((row) => row.resource_id);
   }
 
@@ -221,7 +221,7 @@ describe("every Org Store collection reads its changes from the Organization cha
   let harness: PostgresTestHarness;
   const organizationId = randomUUID();
   const userId = randomUUID();
-  const environmentId = randomUUID();
+  const namespace = randomUUID();
   const slug = `every-${randomUUID().slice(0, 8)}`;
 
   const sql = (text: string, values: unknown[] = []) => harness.pool.query(text, values);
@@ -236,10 +236,10 @@ describe("every Org Store collection reads its changes from the Organization cha
     await sql("insert into organization (id, name, slug) values ($1, $2, $2)", [organizationId, slug]);
     await sql("insert into \"user\" (id, email, name) values ($1, $2, $2)", [userId, `${userId}@example.test`]);
     await sql("insert into member (user_id, organization_id, role) values ($1, $2, 'owner')", [userId, organizationId]);
-    await sql("insert into environment_canvas_node_position (organization_id, environment_id, resource_type, resource_id, x, y) values ($1, $2, 'volume', gen_random_uuid(), 1, 2)",
-      [organizationId, environmentId]);
-    await sql("insert into environment_canvas_group (organization_id, environment_id, name) values ($1, $2, 'Backend')",
-      [organizationId, environmentId]);
+    await sql("insert into environment_canvas_node_position (organization_id, namespace, resource_type, resource_id, x, y) values ($1, $2, 'volume', gen_random_uuid(), 1, 2)",
+      [organizationId, namespace]);
+    await sql("insert into environment_canvas_group (organization_id, namespace, name) values ($1, $2, 'Backend')",
+      [organizationId, namespace]);
     await sql("insert into organization_pairing (organization_id, encrypted_pairing_secret, founder_claim_machine_id, founder_public_key) values ($1, '{}', $2, 'key')",
       [organizationId, "0".repeat(32)]);
     await sql("insert into organization_cluster_domain (organization_id, endpoint, name, encrypted_token, reserved_at, lease_renewed_at) values ($1, 'https://dns.example.test/', 'acme.ployz.test', '{}', now(), now())",

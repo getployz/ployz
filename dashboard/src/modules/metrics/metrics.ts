@@ -4,7 +4,7 @@ import { RangeEdge } from "#/lib/time-range";
 
 export const ReadServiceMetricsInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: Schema.NonEmptyString,
+  namespace: Schema.NonEmptyString,
   service: Schema.NonEmptyString,
   from: RangeEdge,
   to: RangeEdge,
@@ -13,7 +13,7 @@ export type ReadServiceMetricsInput = typeof ReadServiceMetricsInput.Type;
 
 export const ReadEnvironmentCrashesInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: Schema.NonEmptyString,
+  namespace: Schema.NonEmptyString,
   from: RangeEdge,
   to: RangeEdge,
 });

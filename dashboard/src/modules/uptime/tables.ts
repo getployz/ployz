@@ -41,8 +41,8 @@ export const uptimeCheck = pgTable(
     // The config fence: incident open and close apply only at the revision the detector judged.
     revision: integer("revision").default(1).notNull(),
     source: text("source").default("service").notNull().$type<"service">(),
-    // The Service's Environment and its own id, as the Config Store minted them; `environment_place` names the Environment.
-    environmentId: text("environment_id").notNull(),
+    // The Service's Environment, as its Namespace `{project}--{environment}`, and the Service's own id.
+    namespace: text("namespace").notNull(),
     serviceId: text("service_id").notNull(),
     // When a deploy or Check now last asked for a probe. Writing it leaves revision alone, so it never closes an incident.
     probeRequestedAt: timestamptz("probe_requested_at"),
@@ -55,7 +55,7 @@ export const uptimeCheck = pgTable(
     index("uptime_check_organization_idx").on(table.organizationId),
     // The target of the children's composite foreign keys: a child row can't name another organization's check.
     uniqueIndex("uptime_check_id_organization_idx").on(table.id, table.organizationId),
-    uniqueIndex("uptime_check_service_idx").on(table.environmentId, table.serviceId),
+    uniqueIndex("uptime_check_service_idx").on(table.organizationId, table.namespace, table.serviceId),
     check("uptime_check_name_check", sql`length(${table.name}) between 1 and 128`),
     // A backstop only; the URL parser in the write path is the real gate.
     check("uptime_check_url_check", sql`${table.url} ~ '^https?://[^/?#@[:space:]]+([/?]|$)' and length(${table.url}) <= 2048`),

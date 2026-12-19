@@ -1,6 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { MachineId, MachineTarget, Signed, TrashList, UnreadableTrash } from "@ployz/sdk";
-import { eq } from "drizzle-orm";
+import type { MachineId, MachineTarget, Signed, TrashEntry, TrashList, UnreadableTrash } from "@ployz/sdk";
 import { Effect, Option, Schema } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import type { Actor } from "#/modules/identity/actor";
@@ -9,8 +8,8 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
-import { environmentPlace } from "#/modules/environment-places/tables";
-import { Database } from "#/server/database.server";
+import { environmentOf } from "#/modules/places/places";
+import { parseDockerVolumeName } from "#/modules/runtime/naming";
 import { Conflict, Validation } from "#/server/public-error";
 import { classifyTrashEntry, type EnrichedTrashEntry, guardRestoreEntryMessage, type TrashOwnershipContext } from "./trash-owner";
 
@@ -85,19 +84,21 @@ const readTrash = (session: PloyzSession, machine: MachineTarget) => session.lis
 const supportsRestoreInto = (capabilities: readonly string[] | undefined) =>
   capabilities !== undefined && capabilities.includes(requirements.trashRestoreInto.capability);
 
-/** Each Namespace's Environment, as Cloud last knew it. Cloud doesn't know which Volumes it holds or what is in Org Trash. */
-export const loadOwnershipContext = Effect.fn("Trash.ownership")(function* (organizationId: string) {
-  const { drizzle } = yield* Database;
-  const namespaces = yield* drizzle.select({ namespace: environmentPlace.namespace, project: environmentPlace.project, environment: environmentPlace.environment })
-    .from(environmentPlace).where(eq(environmentPlace.organizationId, organizationId));
-  return { namespaces, trashed: [], volumesByNamespace: new Map() } satisfies TrashOwnershipContext;
-});
+/** The Environment each entry's Namespace spells. Cloud doesn't know which Volumes it holds or what is in Org Trash. */
+function ownershipOf(entries: readonly Pick<TrashEntry, "name">[]): TrashOwnershipContext {
+  const namespaces = entries.flatMap((entry) => {
+    const namespace = parseDockerVolumeName(entry.name)?.namespace;
+    const place = namespace === undefined ? null : environmentOf(namespace);
+    return place === null || namespace === undefined ? [] : [{ namespace, ...place }];
+  });
+  return { namespaces, trashed: [], volumesByNamespace: new Map() };
+}
 
 function enrichEntries(
   trash: TrashList,
   server: { readonly id: MachineId; readonly name: string; readonly canRestoreInto: boolean },
-  ownership: TrashOwnershipContext,
 ): readonly EnrichedTrashEntry[] {
+  const ownership = ownershipOf(trash.entries);
   return trash.entries.map((entry) => ({
     entry,
     server,
@@ -113,10 +114,9 @@ export const listServerTrash = Effect.fn("Trash.list")(function* (
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
   const session = yield* connected(organization.id);
   if (session === null) return { kind: "unread", message: SERVERS_UNANSWERED_MESSAGE } satisfies ServerTrash;
-  const [trash, listed, ownership] = yield* Effect.all([
+  const [trash, listed] = yield* Effect.all([
     readTrash(session, input.machineId),
     session.listMachines().pipe(Effect.orElseSucceed(() => ({ machines: [] }))),
-    loadOwnershipContext(organization.id),
   ]);
   if (trash.kind === "unread") return trash satisfies ServerTrash;
   const matched = listed.machines.find(({ machine }) => machine.id === input.machineId)?.machine;
@@ -124,13 +124,13 @@ export const listServerTrash = Effect.fn("Trash.list")(function* (
   const server = { id: input.machineId, name: matched?.name ?? input.machineId, canRestoreInto };
   return {
     kind: "listed",
-    entries: enrichEntries(trash.trash, server, ownership),
+    entries: enrichEntries(trash.trash, server),
     unreadable: trash.trash.unreadable,
     canRestoreInto,
   } satisfies ServerTrash;
 }, Effect.scoped);
 
-/** Every Server's Trash in the Organization, classified against Config Store ownership. */
+/** Every Server's Trash in the Organization, each entry named by the Environment its Namespace spells. */
 export const listOrganizationTrash = Effect.fn("Trash.listOrganization")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string },
@@ -143,10 +143,7 @@ export const listOrganizationTrash = Effect.fn("Trash.listOrganization")(functio
       unreadableServers: [{ id: "cluster", name: "Your servers", message: SERVERS_UNANSWERED_MESSAGE }],
     } satisfies OrganizationTrash;
   }
-  const [listed, ownership] = yield* Effect.all([
-    session.listMachines().pipe(Effect.result),
-    loadOwnershipContext(organization.id),
-  ]);
+  const listed = yield* session.listMachines().pipe(Effect.result);
   if (listed._tag === "Failure") {
     return {
       entries: [],
@@ -176,7 +173,7 @@ export const listOrganizationTrash = Effect.fn("Trash.listOrganization")(functio
             canRestoreInto: supportsRestoreInto(machine.runtime.capabilities),
           };
           return {
-            entries: enrichEntries(trash.trash, server, ownership),
+            entries: enrichEntries(trash.trash, server),
             unreadable: null,
           };
         }),
@@ -215,10 +212,8 @@ export const restoreTrashIn = <E, C = E>(
     const ids = yield* approvalIdsOf(signed);
     return yield* withSession(organizationId, (session) =>
       Effect.gen(function* () {
-        const [trash, ownership] = yield* Effect.all([
-          session.listTrash(machineId).pipe(Effect.mapError(refusal)),
-          loadOwnershipContext(organizationId),
-        ]);
+        const trash = yield* session.listTrash(machineId).pipe(Effect.mapError(refusal));
+        const ownership = ownershipOf(trash.entries);
         for (const id of ids) {
           const entry = trash.entries.find((candidate) => candidate.id === id);
           if (entry === undefined) continue;

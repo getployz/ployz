@@ -1,4 +1,5 @@
 import { createFileRoute, useLoaderData } from "@tanstack/react-router";
+import { namespaceForPlace } from "@ployz/sdk/config";
 import { Schema } from "effect";
 import { streamRemote } from "#/collections/route-data";
 import { requireStoreEnvironment } from "#/modules/config-store/store.route-data";
@@ -13,8 +14,8 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_proje
   validateSearch: Schema.toStandardSchemaV1(analyticsSearchSchema),
   loaderDeps: ({ search }) => withDefaults(search),
   loader: async ({ params, context, deps }) => {
-    const environment = await requireStoreEnvironment(context, params);
-    const scope = { organizationSlug: params.organizationSlug, environmentId: environment.id };
+    await requireStoreEnvironment(context, params);
+    const scope = { organizationSlug: params.organizationSlug, namespace: namespaceForPlace(params.projectSlug, params.environmentSlug) };
     const read = { window: deps.window, service: deps.service };
     streamRemote(context, deps.view === "api" ? apiViewQueryOptions(scope, read)
       : deps.view === "errors" ? errorsViewQueryOptions(scope, read)
@@ -25,12 +26,12 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_proje
 
 function RouteComponent() {
   const { organizationSlug } = Route.useParams();
-  const { environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const { namespace } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const search = withDefaults(Route.useSearch());
   const navigate = Route.useNavigate();
   return (
     <DashboardPage width="content" title="Analytics">
-      <AnalyticsPage scope={{ organizationSlug, environmentId }} search={search} onSearch={(next) => navigate({ search: toUrlSearch(next) })} />
+      <AnalyticsPage scope={{ organizationSlug, namespace }} search={search} onSearch={(next) => navigate({ search: toUrlSearch(next) })} />
     </DashboardPage>
   );
 }

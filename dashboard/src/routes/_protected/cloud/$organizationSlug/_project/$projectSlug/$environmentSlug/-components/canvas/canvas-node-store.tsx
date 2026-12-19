@@ -90,7 +90,7 @@ type NodeDataSnapshot = {
 
 type CanvasRouteMeta = {
   params: EnvironmentRouteParams;
-  environmentId: string;
+  namespace: string;
   environment: EnvironmentRef;
   navigate: ReturnType<typeof useNavigate>;
   preloadNode: (kind: "service" | "resource", nodeId: string) => void;
@@ -122,7 +122,7 @@ function createCanvasNodeStore(initial: NodeDataSnapshot, initialRoute: CanvasRo
 
   return {
     get params() { return route.params; },
-    get environmentId() { return route.environmentId; },
+    get namespace() { return route.namespace; },
     get environment() { return route.environment; },
     get navigate() { return route.navigate; },
     preloadNode: (kind: "service" | "resource", nodeId: string) => route.preloadNode(kind, nodeId),
@@ -228,12 +228,12 @@ export const CanvasNodeStoreContext = createContext<CanvasNodeStore | null>(null
  */
 export function CanvasNodeStoreProvider({
   params,
-  environmentId,
+  namespace,
   environment,
   children,
 }: {
   params: EnvironmentRouteParams;
-  environmentId: string;
+  namespace: string;
   environment: EnvironmentRef;
   children: ReactNode;
 }) {
@@ -241,7 +241,7 @@ export function CanvasNodeStoreProvider({
   const navigate = useNavigate();
   const router = useRouter();
   const hydrated = useHydrated();
-  const scope = { organizationSlug, environmentId };
+  const scope = { organizationSlug, namespace };
   const domainsView = useCachedStoreView(organizationSlug, domainsQuery(environment));
   const marks = usePendingMarks(organizationSlug);
   const uptimeEnabled = useUptimeEnabled(organizationSlug);
@@ -328,7 +328,7 @@ export function CanvasNodeStoreProvider({
   const nextSnapshot = computeSnapshot();
   const routeMeta: CanvasRouteMeta = {
     params,
-    environmentId,
+    namespace,
     environment,
     navigate,
     preloadNode: (kind, nodeId) => {

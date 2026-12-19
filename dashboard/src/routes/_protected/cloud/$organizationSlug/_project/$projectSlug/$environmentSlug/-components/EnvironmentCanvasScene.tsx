@@ -121,14 +121,14 @@ function canvasStore(
 
 function CanvasFlowShell({
   organizationId,
-  environmentId,
+  namespace,
   canvasPositions,
   canvasGroups,
   placements,
   store,
 }: {
   organizationId: string;
-  environmentId: string;
+  namespace: string;
   canvasPositions: CanvasPosition[];
   canvasGroups: CanvasGroup[];
   placements: CanvasPlacement[];
@@ -136,7 +136,7 @@ function CanvasFlowShell({
 }) {
   const router = useRouter();
   const [initial] = useState(() => {
-    const nodes = buildStoreNodes(store, canvasPositions, environmentId, { groups: canvasGroups });
+    const nodes = buildStoreNodes(store, canvasPositions, namespace, { groups: canvasGroups });
     const edges = buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, null);
     const selectedNodeId = selectedNodeIdFromMatches(router.state.matches);
     return {
@@ -161,7 +161,7 @@ function CanvasFlowShell({
     >
       <CanvasFlow
         organizationId={organizationId}
-        environmentId={environmentId}
+        namespace={namespace}
         canvasPositions={canvasPositions}
         canvasGroups={canvasGroups}
         placements={placements}
@@ -176,19 +176,19 @@ function CanvasFlowShell({
 const CanvasWithData = memo(function CanvasWithData() {
   const scope = useCollectionScope();
   const { organizationSlug, projectSlug, environmentSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const { store: ref, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const { store: ref, namespace } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationId } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
   const canvasResult = useStoreView(organizationSlug, canvasQuery(ref));
   const positions = getCanvasPositionsCollection(organizationSlug, scope);
   const { data: positionRows } = useLiveSuspenseQuery({
-    queryKey: ["canvas-positions", positions.id, environmentId],
-    query: (q) => q.from({ position: positions }).where(({ position }) => eq(position.environmentId, environmentId))
+    queryKey: ["canvas-positions", positions.id, namespace],
+    query: (q) => q.from({ position: positions }).where(({ position }) => eq(position.namespace, namespace))
       .select(({ position }) => position),
   });
   const groupsCollection = getCanvasGroupsCollection(organizationSlug, scope);
   const { data: groupRows } = useLiveSuspenseQuery({
-    queryKey: ["canvas-groups", groupsCollection.id, environmentId],
-    query: (q) => q.from({ group: groupsCollection }).where(({ group }) => eq(group.environmentId, environmentId))
+    queryKey: ["canvas-groups", groupsCollection.id, namespace],
+    query: (q) => q.from({ group: groupsCollection }).where(({ group }) => eq(group.namespace, namespace))
       .select(({ group }) => group),
   });
   const hydrated = useHydrated();
@@ -219,7 +219,7 @@ const CanvasWithData = memo(function CanvasWithData() {
     <CanvasFlowShell
       key={`${projectSlug}/${environmentSlug}`}
       organizationId={organizationId}
-      environmentId={environmentId}
+      namespace={namespace}
       canvasPositions={canvasPositions}
       canvasGroups={canvasGroups}
       placements={placements}

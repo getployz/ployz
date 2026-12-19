@@ -1,4 +1,5 @@
 import { useCollectionScope } from "#/collections/use-collection-scope";
+import { namespaceForPlace } from "@ployz/sdk/config";
 import { useStillHere } from "#/hooks/use-still-here";
 import { preloadGithubRepos } from "#/modules/github/github.collection";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -331,7 +332,7 @@ function TemplatePanel({
 type CreationTarget = {
   projectSlug: string;
   environmentSlug: string;
-  environmentId: string;
+  namespace: string;
   canvasPosition: { x: number; y: number };
   canvasGroupId?: string | null;
 };
@@ -398,7 +399,7 @@ function useServiceCreateActions({
     const listed = await fetchStoreView(props.organizationSlug, collectionScope, environmentsQuery(props.projectSlug));
     const environment = listed.environments.find((row) => row.name === props.environmentSlug);
     if (!environment) throw new Error("Environment not found");
-    return { projectSlug: props.projectSlug, environmentSlug: environment.name, environmentId: environment.id,
+    return { projectSlug: props.projectSlug, environmentSlug: environment.name, namespace: namespaceForPlace(props.projectSlug, environment.name),
       canvasPosition: props.canvasPosition, canvasGroupId: props.canvasGroupId ?? null };
   }
 
@@ -417,7 +418,7 @@ function useServiceCreateActions({
       const written = await storeWriter.commit(region === null ? create : { ...create, region });
       if (written.written !== "project") throw new Error("The Store didn't create the project.");
       return { projectSlug: written.project.name, environmentSlug: written.environment.name,
-        environmentId: written.environment.id, canvasPosition: { x: 0, y: 0 } };
+        namespace: namespaceForPlace(written.project.name, written.environment.name), canvasPosition: { x: 0, y: 0 } };
     })();
     createdProjectRef.current = made;
     return made;
@@ -446,7 +447,7 @@ function useServiceCreateActions({
       const target = props.mode === "service" ? await serviceModeTarget(props) : await createProjectTarget(source);
       const created = await create({
         store: { project: target.projectSlug, environment: target.environmentSlug },
-        environmentId: target.environmentId,
+        namespace: target.namespace,
         position: target.canvasPosition,
         groupId: target.canvasGroupId ?? null,
       });

@@ -5,7 +5,8 @@ import { serviceVariables, storeManagedExports, storeReferenceTargets, storeVari
 import { variableReferrers } from "#/modules/variables/variable-template";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
 import { useSealing } from "#/modules/sealing/use-sealing";
-import { Link } from "@tanstack/react-router";
+import { Link, useLoaderData } from "@tanstack/react-router";
+import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { BracesIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import { buttonVariants } from "#/components/ui/button-variants";
@@ -43,10 +44,11 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
 }) {
   const store = useStoreWriter(organizationSlug);
   const sealing = useSealing(organizationSlug);
+  const { environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const rows = serviceSettingRows(settings, service.name);
   const variables = serviceVariables(rows, service.id, changes, brokenVariables(broken, service.name));
   const writer = storeVariableWriter(store, environment, service.name, variables,
-    { prepare: sealing.prepare, target: { environment: settings.environment.id, service: service.id } });
+    { prepare: sealing.prepare, target: { environment: environmentId, service: service.id } });
   const referrers = useMemo(() => variableReferrers(settings), [settings]);
   const valueTargets = useMemo(() => storeReferenceTargets(settings, services, service.id, domains), [settings, services, service.id, domains]);
   const serviceNames = useMemo(() => services.map((listed) => listed.name), [services]);

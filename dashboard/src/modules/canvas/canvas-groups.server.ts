@@ -53,18 +53,18 @@ function dedupeByPositionKey<T extends { readonly resourceType: string; readonly
   return [...byKey.values()];
 }
 
-const lockEnvironmentGroupHierarchy = (organizationId: string, environmentId: string) =>
+const lockEnvironmentGroupHierarchy = (organizationId: string, namespace: string) =>
   Effect.gen(function* () {
     const database = yield* Database;
-    const lockKey = `canvas-group:${organizationId}:${environmentId}`;
+    const lockKey = `canvas-group:${organizationId}:${namespace}`;
     yield* database.drizzle.execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0::bigint))`,
     );
   });
 
-const lockEnvironmentGroupParents = (organizationId: string, environmentId: string) =>
+const lockEnvironmentGroupParents = (organizationId: string, namespace: string) =>
   Effect.gen(function* () {
-    yield* lockEnvironmentGroupHierarchy(organizationId, environmentId);
+    yield* lockEnvironmentGroupHierarchy(organizationId, namespace);
     const database = yield* Database;
     const rows = yield* database.drizzle
       .select({
@@ -74,7 +74,7 @@ const lockEnvironmentGroupParents = (organizationId: string, environmentId: stri
       .from(environmentCanvasGroup)
       .where(and(
         eq(environmentCanvasGroup.organizationId, organizationId),
-        eq(environmentCanvasGroup.environmentId, environmentId),
+        eq(environmentCanvasGroup.namespace, namespace),
       ))
       .orderBy(environmentCanvasGroup.id)
       .for("update");
@@ -101,7 +101,7 @@ function collectDescendantGroupIds(parents: ReadonlyMap<string, string | null>, 
 
 const upsertNodeGroupMemberships = (
   organizationId: string,
-  environmentId: string,
+  namespace: string,
   groupId: string | null,
   nodes: readonly CanvasGroupMemberInput[],
 ) =>
@@ -119,7 +119,7 @@ const upsertNodeGroupMemberships = (
         .insert(environmentCanvasNodePosition)
         .values({
           organizationId,
-          environmentId,
+          namespace,
           resourceType: node.resourceType,
           resourceId: node.resourceId,
           x: Math.round(node.x ?? 0),
@@ -129,7 +129,8 @@ const upsertNodeGroupMemberships = (
         })
         .onConflictDoUpdate({
           target: [
-            environmentCanvasNodePosition.environmentId,
+            environmentCanvasNodePosition.organizationId,
+            environmentCanvasNodePosition.namespace,
             environmentCanvasNodePosition.resourceType,
             environmentCanvasNodePosition.resourceId,
           ],
@@ -151,7 +152,7 @@ export const createCanvasGroup = Effect.fn("Canvas.createGroup")(function* (acto
   const name = yield* normalizeGroupName(input.name);
   return yield* withMutationResult(Effect.gen(function* () {
     const database = yield* Database;
-    const parents = yield* lockEnvironmentGroupParents(organization.id, input.environmentId);
+    const parents = yield* lockEnvironmentGroupParents(organization.id, input.namespace);
     const parentGroupId = input.parentGroupId ?? null;
     if (parentGroupId !== null) {
       if (input.id !== undefined && parentGroupId === input.id) return yield* cycleRefusal();
@@ -166,7 +167,7 @@ export const createCanvasGroup = Effect.fn("Canvas.createGroup")(function* (acto
 
     const values: typeof environmentCanvasGroup.$inferInsert = {
       organizationId: organization.id,
-      environmentId: input.environmentId,
+      namespace: input.namespace,
       parentGroupId,
       name,
       color: input.color ?? "neutral",
@@ -201,7 +202,7 @@ export const createCanvasGroup = Effect.fn("Canvas.createGroup")(function* (acto
           .set({ parentGroupId: group.id, updatedAt: sql`now()` })
           .where(and(
             eq(environmentCanvasGroup.organizationId, organization.id),
-            eq(environmentCanvasGroup.environmentId, input.environmentId),
+            eq(environmentCanvasGroup.namespace, input.namespace),
             inArray(environmentCanvasGroup.id, childGroupIds),
           ))
           .returning();
@@ -214,7 +215,7 @@ export const createCanvasGroup = Effect.fn("Canvas.createGroup")(function* (acto
         .insert(environmentCanvasNodePosition)
         .values({
           organizationId: organization.id,
-          environmentId: input.environmentId,
+          namespace: input.namespace,
           resourceType: "group",
           resourceId: group.id,
           x,
@@ -224,7 +225,8 @@ export const createCanvasGroup = Effect.fn("Canvas.createGroup")(function* (acto
         })
         .onConflictDoUpdate({
           target: [
-            environmentCanvasNodePosition.environmentId,
+            environmentCanvasNodePosition.organizationId,
+            environmentCanvasNodePosition.namespace,
             environmentCanvasNodePosition.resourceType,
             environmentCanvasNodePosition.resourceId,
           ],
@@ -237,7 +239,7 @@ export const createCanvasGroup = Effect.fn("Canvas.createGroup")(function* (acto
     }
 
     const members = input.members && input.members.length > 0
-      ? yield* upsertNodeGroupMemberships(organization.id, input.environmentId, group.id, input.members)
+      ? yield* upsertNodeGroupMemberships(organization.id, input.namespace, group.id, input.members)
       : [];
 
     return { group, position, members, childGroups };
@@ -253,7 +255,7 @@ export const updateCanvasGroup = Effect.fn("Canvas.updateGroup")(function* (acto
   return yield* withMutationResult(Effect.gen(function* () {
     const database = yield* Database;
     if (input.parentGroupId !== undefined) {
-      const parents = yield* lockEnvironmentGroupParents(organization.id, input.environmentId);
+      const parents = yield* lockEnvironmentGroupParents(organization.id, input.namespace);
       if (!parents.has(input.groupId)) return yield* groupNotFound();
       if (input.parentGroupId !== null) {
         if (input.parentGroupId === input.groupId) return yield* cycleRefusal();
@@ -263,7 +265,7 @@ export const updateCanvasGroup = Effect.fn("Canvas.updateGroup")(function* (acto
         }
       }
     } else {
-      yield* lockEnvironmentGroupHierarchy(organization.id, input.environmentId);
+      yield* lockEnvironmentGroupHierarchy(organization.id, input.namespace);
     }
 
     const updateSet: PgUpdateSetSource<typeof environmentCanvasGroup> = {
@@ -280,7 +282,7 @@ export const updateCanvasGroup = Effect.fn("Canvas.updateGroup")(function* (acto
       .where(and(
         eq(environmentCanvasGroup.id, input.groupId),
         eq(environmentCanvasGroup.organizationId, organization.id),
-        eq(environmentCanvasGroup.environmentId, input.environmentId),
+        eq(environmentCanvasGroup.namespace, input.namespace),
       ))
       .returning();
     if (!row) return yield* groupNotFound();
@@ -298,7 +300,7 @@ export const updateCanvasGroup = Effect.fn("Canvas.updateGroup")(function* (acto
           .insert(environmentCanvasNodePosition)
           .values({
             organizationId: organization.id,
-            environmentId: input.environmentId,
+            namespace: input.namespace,
             resourceType: pos.resourceType,
             resourceId: pos.resourceId,
             x,
@@ -308,7 +310,8 @@ export const updateCanvasGroup = Effect.fn("Canvas.updateGroup")(function* (acto
           })
           .onConflictDoUpdate({
             target: [
-              environmentCanvasNodePosition.environmentId,
+              environmentCanvasNodePosition.organizationId,
+              environmentCanvasNodePosition.namespace,
               environmentCanvasNodePosition.resourceType,
               environmentCanvasNodePosition.resourceId,
             ],
@@ -332,7 +335,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "project:edit");
   return yield* withMutationResult(Effect.gen(function* () {
     const database = yield* Database;
-    const parents = yield* lockEnvironmentGroupParents(organization.id, input.environmentId);
+    const parents = yield* lockEnvironmentGroupParents(organization.id, input.namespace);
     if (!parents.has(input.groupId)) {
       return { removed: false, childGroups: [], positions: [] };
     }
@@ -344,7 +347,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
       .set({ parentGroupId, updatedAt: sql`now()` })
       .where(and(
         eq(environmentCanvasGroup.organizationId, organization.id),
-        eq(environmentCanvasGroup.environmentId, input.environmentId),
+        eq(environmentCanvasGroup.namespace, input.namespace),
         eq(environmentCanvasGroup.parentGroupId, input.groupId),
       ))
       .returning();
@@ -354,7 +357,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
       .set({ groupId: parentGroupId, updatedAt: sql`now()` })
       .where(and(
         eq(environmentCanvasNodePosition.organizationId, organization.id),
-        eq(environmentCanvasNodePosition.environmentId, input.environmentId),
+        eq(environmentCanvasNodePosition.namespace, input.namespace),
         eq(environmentCanvasNodePosition.groupId, input.groupId),
       ))
       .returning();
@@ -369,7 +372,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
           .from(environmentCanvasNodePosition)
           .where(and(
             eq(environmentCanvasNodePosition.organizationId, organization.id),
-            eq(environmentCanvasNodePosition.environmentId, input.environmentId),
+            eq(environmentCanvasNodePosition.namespace, input.namespace),
             inArray(environmentCanvasNodePosition.groupId, [...promotedDescendantGroupIds]),
           ));
 
@@ -390,7 +393,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
           .insert(environmentCanvasNodePosition)
           .values({
             organizationId: organization.id,
-            environmentId: input.environmentId,
+            namespace: input.namespace,
             resourceType: "group",
             resourceId: released.resourceId,
             x,
@@ -400,7 +403,8 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
           })
           .onConflictDoUpdate({
             target: [
-              environmentCanvasNodePosition.environmentId,
+              environmentCanvasNodePosition.organizationId,
+              environmentCanvasNodePosition.namespace,
               environmentCanvasNodePosition.resourceType,
               environmentCanvasNodePosition.resourceId,
             ],
@@ -419,7 +423,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
         .set({ x, y, updatedAt: sql`now()` })
         .where(and(
           eq(environmentCanvasNodePosition.organizationId, organization.id),
-          eq(environmentCanvasNodePosition.environmentId, input.environmentId),
+          eq(environmentCanvasNodePosition.namespace, input.namespace),
           eq(environmentCanvasNodePosition.resourceType, released.resourceType),
           eq(environmentCanvasNodePosition.resourceId, released.resourceId),
         ))
@@ -431,7 +435,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
       .delete(environmentCanvasNodePosition)
       .where(and(
         eq(environmentCanvasNodePosition.organizationId, organization.id),
-        eq(environmentCanvasNodePosition.environmentId, input.environmentId),
+        eq(environmentCanvasNodePosition.namespace, input.namespace),
         eq(environmentCanvasNodePosition.resourceType, "group"),
         eq(environmentCanvasNodePosition.resourceId, input.groupId),
       ));
@@ -441,7 +445,7 @@ export const removeCanvasGroup = Effect.fn("Canvas.removeGroup")(function* (acto
       .where(and(
         eq(environmentCanvasGroup.id, input.groupId),
         eq(environmentCanvasGroup.organizationId, organization.id),
-        eq(environmentCanvasGroup.environmentId, input.environmentId),
+        eq(environmentCanvasGroup.namespace, input.namespace),
       ));
 
     return { removed: true, childGroups, positions: [...positionsByKey.values()] };
@@ -457,11 +461,11 @@ export const assignCanvasNodesToGroup = Effect.fn("Canvas.assignNodesToGroup")(f
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "project:edit");
   return yield* withMutationResult(Effect.gen(function* () {
-    yield* lockEnvironmentGroupHierarchy(organization.id, input.environmentId);
+    yield* lockEnvironmentGroupHierarchy(organization.id, input.namespace);
     if (input.groupId !== null) {
-      yield* assertCanvasGroupsInEnvironment(organization.id, input.environmentId, [input.groupId]);
+      yield* assertCanvasGroupsInEnvironment(organization.id, input.namespace, [input.groupId]);
     }
-    return yield* upsertNodeGroupMemberships(organization.id, input.environmentId, input.groupId, input.nodes);
+    return yield* upsertNodeGroupMemberships(organization.id, input.namespace, input.groupId, input.nodes);
   }));
 });
 
@@ -478,12 +482,12 @@ export type EnvironmentResourceIds = {
  */
 export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups")(function* (
   organizationId: string,
-  environmentId: string,
+  namespace: string,
   discarded: EnvironmentResourceIds,
 ) {
   return yield* withMutationResult(Effect.gen(function* () {
     const database = yield* Database;
-    const parents = yield* lockEnvironmentGroupParents(organizationId, environmentId);
+    const parents = yield* lockEnvironmentGroupParents(organizationId, namespace);
     const memberRows = yield* database.drizzle
       .select({
         id: environmentCanvasNodePosition.id,
@@ -494,7 +498,7 @@ export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups
       .from(environmentCanvasNodePosition)
       .where(and(
         eq(environmentCanvasNodePosition.organizationId, organizationId),
-        eq(environmentCanvasNodePosition.environmentId, environmentId),
+        eq(environmentCanvasNodePosition.namespace, namespace),
         inArray(environmentCanvasNodePosition.resourceType, ["service", "volume", "config"]),
       ));
 
@@ -521,7 +525,7 @@ export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups
       .delete(environmentCanvasNodePosition)
       .where(and(
         eq(environmentCanvasNodePosition.organizationId, organizationId),
-        eq(environmentCanvasNodePosition.environmentId, environmentId),
+        eq(environmentCanvasNodePosition.namespace, namespace),
         inArray(environmentCanvasNodePosition.id, discardedRows.map((row) => row.id)),
       ));
 
@@ -536,7 +540,7 @@ export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups
         .delete(environmentCanvasNodePosition)
         .where(and(
           eq(environmentCanvasNodePosition.organizationId, organizationId),
-          eq(environmentCanvasNodePosition.environmentId, environmentId),
+          eq(environmentCanvasNodePosition.namespace, namespace),
           eq(environmentCanvasNodePosition.resourceType, "group"),
           inArray(environmentCanvasNodePosition.resourceId, removedGroupIds),
         ));
@@ -545,7 +549,7 @@ export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups
         .delete(environmentCanvasGroup)
         .where(and(
           eq(environmentCanvasGroup.organizationId, organizationId),
-          eq(environmentCanvasGroup.environmentId, environmentId),
+          eq(environmentCanvasGroup.namespace, namespace),
           inArray(environmentCanvasGroup.id, removedGroupIds),
         ));
     }

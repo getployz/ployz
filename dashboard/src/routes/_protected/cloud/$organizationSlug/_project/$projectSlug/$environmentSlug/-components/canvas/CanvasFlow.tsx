@@ -138,7 +138,7 @@ type ActiveDragSession = {
 
 type CanvasFlowProps = {
   organizationId: string;
-  environmentId: string;
+  namespace: string;
   canvasPositions: CanvasPosition[];
   canvasGroups: CanvasGroup[];
   /** The nodes drawn without a stored place, where they are drawn; the canvas keeps those places. */
@@ -154,7 +154,7 @@ export const CanvasFlow = memo(function CanvasFlow(props: CanvasFlowProps) {
   return (
     <CanvasNodeStoreProvider
       params={params}
-      environmentId={props.environmentId}
+      namespace={props.namespace}
       environment={environment}
     >
       <CanvasFlowContent {...props} />
@@ -164,7 +164,7 @@ export const CanvasFlow = memo(function CanvasFlow(props: CanvasFlowProps) {
 
 const CanvasFlowContent = memo(function CanvasFlowContent({
   organizationId,
-  environmentId,
+  namespace,
   canvasPositions,
   canvasGroups,
   placements,
@@ -204,7 +204,7 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   const initialMountRef = useRef({
     store,
     canvasPositions,
-    environmentId,
+    namespace,
     canvasGroups,
     nodes: initialNodes,
     edges: initialEdges,
@@ -220,18 +220,18 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
         editingGroupId === null &&
         store === init.store &&
         canvasPositions === init.canvasPositions &&
-        environmentId === init.environmentId &&
+        namespace === init.namespace &&
         canvasGroups === init.canvasGroups
       ) {
         return init.nodes;
       }
-      return buildStoreNodes(store, canvasPositions, environmentId, {
+      return buildStoreNodes(store, canvasPositions, namespace, {
         groups: canvasGroups,
         activeGroupId: effectiveActiveGroupId,
         editingGroupId,
       });
     },
-    [graphShown, store, canvasPositions, environmentId, canvasGroups, effectiveActiveGroupId, editingGroupId],
+    [graphShown, store, canvasPositions, namespace, canvasGroups, effectiveActiveGroupId, editingGroupId],
   ));
 
   const syncedNodesRef = useRef<CanvasResourceNode[]>(canvasNodes);
@@ -300,11 +300,11 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   const groupMutation = useCanvasGroupMutation({
     organizationId,
     organizationSlug: params.organizationSlug,
-    environmentId,
+    namespace,
     groups: canvasGroups,
   });
 
-  useKeepPlacements(params.organizationSlug, environmentId, placements);
+  useKeepPlacements(params.organizationSlug, namespace, placements);
 
   const { sizeOf } = useMemo(() => nodeSizes(store), [store]);
 
@@ -378,7 +378,7 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
     const rect = boundsSource.get(leavingGroupId);
     if (!rect) return;
     savePositionsBatch([{
-      environmentId,
+      namespace,
       resourceType: "group",
       resourceId: leavingGroupId,
       x: rect.x,
@@ -471,7 +471,7 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
         const rect = currentBounds.get(groupId);
         if (rect) {
           savePositionsBatch([{
-            environmentId,
+            namespace,
             resourceType: "group",
             resourceId: groupId,
             x: rect.x,
@@ -635,14 +635,14 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
           if (dx !== 0 || dy !== 0) {
             updates.push(
               {
-                environmentId,
+                namespace,
                 resourceType: "group",
                 resourceId: node.id,
                 x: Math.round(worldPos.x),
                 y: Math.round(worldPos.y),
               },
               ...(session?.descendantPositions ?? []).map((desc) => ({
-                environmentId,
+                namespace,
                 resourceType: desc.resourceType,
                 resourceId: desc.resourceId,
                 x: Math.round(desc.x + dx),
@@ -658,7 +658,7 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
               const oldRect = hitBounds.get(oldParentId);
               if (oldRect) {
                 updates.push({
-                  environmentId,
+                  namespace,
                   resourceType: "group",
                   resourceId: oldParentId,
                   x: oldRect.x,
@@ -705,7 +705,7 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
         const startPos = session?.startWorldPos;
         if (!startPos || nextX !== Math.round(startPos.x) || nextY !== Math.round(startPos.y)) {
           savePositionsBatch([{
-            environmentId,
+            namespace,
             resourceType: member.resourceType,
             resourceId: member.resourceId,
             x: nextX,
@@ -751,9 +751,9 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   const [serviceCreatorOpened, setServiceCreatorOpened] = useState(false);
   if (creator.open === "service" && !serviceCreatorOpened) setServiceCreatorOpened(true);
   const openCreated = useOpenCreatedService(params);
-  const createBlankService = useBlankServiceCreator(params, environmentId, effectiveActiveGroupId);
-  const createVolume = useVolumeCreator(params.organizationSlug, environmentId, effectiveActiveGroupId);
-  const createConfig = useConfigCreator(params, environmentId, effectiveActiveGroupId);
+  const createBlankService = useBlankServiceCreator(params, namespace, effectiveActiveGroupId);
+  const createVolume = useVolumeCreator(params.organizationSlug, namespace, effectiveActiveGroupId);
+  const createConfig = useConfigCreator(params, namespace, effectiveActiveGroupId);
 
   const breadcrumbChain = useMemo(
     () => groupAncestorChain(canvasGroups, effectiveActiveGroupId),

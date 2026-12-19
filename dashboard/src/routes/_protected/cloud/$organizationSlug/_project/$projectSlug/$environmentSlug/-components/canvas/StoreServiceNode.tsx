@@ -66,9 +66,9 @@ function StoreServiceCardFromStore({ nodeStore, ...props }: StoreServiceCardProp
 function StoreServiceCardStandalone(props: StoreServiceCardProps) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const navigate = useNavigate();
-  const { store, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const { store, namespace } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { name, leaving } = usePendingNode("service", props.service.name);
-  const scope = { organizationSlug: params.organizationSlug, environmentId };
+  const scope = { organizationSlug: params.organizationSlug, namespace };
   const streamedDataShown = useHydrated();
   const incident = useUnreachableHost(scope, props.service.id);
   const unreachable = streamedDataShown ? incident : null;

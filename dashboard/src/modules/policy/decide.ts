@@ -142,7 +142,7 @@ export const beyondEnvironment = (environment: string | null | undefined, lands:
   return lands !== "organization" && lands.environment === environment ? null : OUTSIDE_ENVIRONMENT;
 };
 
-/** Where a use in Environment `environment` (an ID) lands: the Organization when it names none. */
+/** Where a use in Environment `environment` (its Namespace) lands: the Organization when it names none. */
 export const landsIn = (environment: string | null | undefined): Lands =>
   environment === undefined || environment === null ? "organization" : { environment };
 
