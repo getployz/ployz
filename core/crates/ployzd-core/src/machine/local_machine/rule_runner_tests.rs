@@ -1,0 +1,583 @@
+#![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
+
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use ployz_core::{
+    EnvValue, GithubToken, Namespace, RuleInstall, SealedScope, ServiceName,
+    authority::{
+        BuildClaim, BuildStage, BuiltImageDigest, CommitSha, GithubClaims, Signed, Signer,
+        rule::template,
+    },
+};
+use serde_json::{Value, json};
+
+use super::super::{
+    rule_deploy::{Registry, RuleDeployRefusal},
+    rule_grant::tests::{
+        BUILDER_SHA, COMMIT, Fixture, claim_for, claims, commit, fixture, github, now, rule_for,
+    },
+};
+use super::*;
+use crate::{
+    github::{
+        head::HeadError,
+        oidc::TokenRefusal,
+        test_support::{TEST_KID, signed_by_test_signer},
+    },
+    machine::waypost::setting::MAX_RULE_BYTES,
+};
+
+const IMAGE: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+
+/// GitHub as the fixture tokens expect it, counting branch head reads. A private
+/// repository's head reads only with a reader.
+struct Counted {
+    github: crate::machine::local_machine::rule_grant::FixedGithub,
+    private: bool,
+    heads: AtomicUsize,
+}
+
+fn counted(head: CommitSha) -> Counted {
+    Counted {
+        github: github(head),
+        private: false,
+        heads: AtomicUsize::new(0),
+    }
+}
+
+impl Github for Counted {
+    async fn verify(&self, token: &str, now: Timestamp) -> Result<GithubClaims, TokenRefusal> {
+        self.github.verify(token, now).await
+    }
+
+    async fn claims(
+        &self,
+        rule: &AutoDeployRule,
+        token: &str,
+        authority: &CommitAuthority,
+        now: Timestamp,
+    ) -> Result<GithubClaims, ProofRefusal> {
+        self.github.claims(rule, token, authority, now).await
+    }
+
+    async fn head(
+        &self,
+        repository_id: u64,
+        branch: &str,
+        reader: Option<&GithubToken>,
+    ) -> Result<CommitSha, HeadError> {
+        self.heads.fetch_add(1, Ordering::SeqCst);
+        if self.private && reader.is_none() {
+            return Err(HeadError::Unreadable {
+                branch: branch.to_owned(),
+            });
+        }
+        self.github.head(repository_id, branch, reader).await
+    }
+}
+
+struct NoRegistry;
+
+impl Registry for NoRegistry {
+    async fn pull(
+        &self,
+        pin: &ployz_core::authority::RegistryPin,
+        _login: Option<&ployz_core::SealedLogin>,
+    ) -> Result<ployz_core::ImageDigest, Error> {
+        panic!("a GitHub rule pulled {}", pin.reference())
+    }
+}
+
+fn web() -> ServiceName {
+    ServiceName::parse("web").unwrap()
+}
+
+fn app() -> Namespace {
+    Namespace::parse("app").unwrap()
+}
+
+impl Fixture {
+    fn sealed(&self, value: &str) -> Value {
+        serde_json::to_value(EnvValue::Sealed(self.sealing.seal(
+            "DB",
+            SealedScope::Shared,
+            value,
+        )))
+        .unwrap()
+    }
+
+    /// The spec the rule approves, with one Sealed value.
+    fn runner_spec(&self, db: &Value) -> Value {
+        json!({
+            "name": "web",
+            "mode": {"mode": "replicated", "replicas": 1},
+            "container": {
+                "image": format!("ployz-build/web@sha256:{IMAGE}"),
+                "pull_policy": "missing",
+                "environment": {"PLAIN": "one", "DB": db}
+            },
+            "pre_deploy": {"command": ["migrate"]}
+        })
+    }
+
+    /// The fixture rule approving `spec`, and the rule and specs a check-in installs.
+    fn runner_rule(&self, spec: &Value) -> (AutoDeployRule, RuleInstall) {
+        let mut rule = rule_for(
+            self.cluster,
+            self.machine.record().id(),
+            &self.signer,
+            &self.record,
+        );
+        let requested = requested(spec);
+        rule.services[0].template = template(&requested, &app()).unwrap();
+        let install = RuleInstall {
+            rule: Signed::sign(&rule, &self.signer).unwrap(),
+            templates: BTreeMap::from([(web(), requested)]),
+        };
+        (rule, install)
+    }
+
+    fn runner_built(&self, rule: &AutoDeployRule) -> BuildClaim {
+        BuildClaim {
+            stage: BuildStage::Built {
+                image: BuiltImageDigest::parse(&format!("sha256:{IMAGE}")).unwrap(),
+                attest: self
+                    .machine
+                    .held_attest(self.machine.record().phase())
+                    .unwrap(),
+            },
+            ..claim_for(self.cluster, rule)
+        }
+    }
+
+    async fn check_in(
+        &self,
+        request: &RuleCheckIn,
+        github: &Counted,
+    ) -> Result<RuleCheckedIn, Error> {
+        self.machine.rule_check_in(request, github, now()).await
+    }
+
+    /// Admit `request` as a runner's deploy of `kind`, checked against `github`.
+    async fn runner_deploy(
+        &self,
+        request: &RuleRunnerDeploy,
+        kind: ContainerKind,
+        github: &Counted,
+    ) -> Result<Option<ployz_core::authority::VerifiedBuild>, Error> {
+        let proof = self.machine.rule_runner_proof(request, kind)?;
+        self.machine
+            .admit_rule_deploy(
+                &request.want,
+                &proof,
+                (github, &NoRegistry),
+                now(),
+                &mut Budget::default(),
+                Admit::Record,
+            )
+            .await
+            .map(|admitted| admitted.verified)
+    }
+}
+
+fn requested(spec: &Value) -> ployz_core::RequestedServiceSpec {
+    serde_json::from_value(spec.clone()).unwrap()
+}
+
+fn want(kind: &str, spec: &Value) -> ContainerWant {
+    let resolved = requested(spec)
+        .to_resolved(
+            ployz_core::ServiceId::parse("c".repeat(32)).unwrap(),
+            ployz_core::ResolvedUpdateConfig::default(),
+        )
+        .unwrap();
+    serde_json::from_value(
+        json!({"state":"running", "rotation":"pending", "container":{"new":{
+        "slot":{"namespace":"app", "service":"web", "kind":kind, "creation_key":"k1"},
+        "resolved_spec":resolved, "gen":1}}}),
+    )
+    .unwrap()
+}
+
+/// A token of the fixture's push run to `main` at [`COMMIT`], with `aud`, spent as `jti`.
+fn token(aud: &str, jti: &str, change: impl FnOnce(&mut Value)) -> GithubToken {
+    let mut claims = claims();
+    claims["aud"] = json!(aud);
+    claims["jti"] = json!(jti);
+    claims["event_name"] = json!("push");
+    claims["workflow_ref"] =
+        json!("Ployz-test/lab-service/.github/workflows/ployz-build.yml@refs/heads/main");
+    claims["job_workflow_ref"] = json!(format!(
+        "Ployz-test/build/.github/workflows/build.yml@{BUILDER_SHA}"
+    ));
+    claims["job_workflow_sha"] = json!(BUILDER_SHA);
+    claims["sha"] = json!(COMMIT);
+    change(&mut claims);
+    GithubToken::new(signed_by_test_signer(TEST_KID, &claims))
+}
+
+fn on_branch(branch: &str) -> impl FnOnce(&mut Value) {
+    let branch = branch.to_owned();
+    move |claims| {
+        claims["ref"] = json!(format!("refs/heads/{branch}"));
+        claims["workflow_ref"] = json!(format!(
+            "Ployz-test/lab-service/.github/workflows/ployz-build.yml@refs/heads/{branch}"
+        ));
+    }
+}
+
+fn check_in_with(token: GithubToken, install: Option<RuleInstall>) -> RuleCheckIn {
+    RuleCheckIn {
+        token,
+        reader: None,
+        install: install.map(Box::new),
+    }
+}
+
+fn stale() -> CommitSha {
+    CommitSha::parse(&"e".repeat(40)).unwrap()
+}
+
+/// What refused a request, short enough to table.
+fn why<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
+    match result.expect_err("the request is refused") {
+        Error::RuleDeployRefused(RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch { field }))
+        | Error::RuleGrantRefused(AuthorityRefusal::Mismatch { field }) => format!("{field:?}"),
+        Error::RuleDeployRefused(RuleDeployRefusal::Proof(ProofRefusal::Claim(
+            AuthorityRefusal::Mismatch { field },
+        )))
+        | Error::RuleProofRefused(ProofRefusal::Claim(AuthorityRefusal::Mismatch { field })) => {
+            format!("claim {field:?}")
+        }
+        Error::RuleDeployRefused(RuleDeployRefusal::Proof(ProofRefusal::Token(_)))
+        | Error::RuleProofRefused(ProofRefusal::Token(_)) => "token".to_owned(),
+        Error::RuleGrantRefused(AuthorityRefusal::ProofReplayed) => "replayed".to_owned(),
+        Error::RuleHeadUnread(_) | Error::RuleDeployRefused(RuleDeployRefusal::Head(_)) => {
+            "head unread".to_owned()
+        }
+        Error::RuleRunnerRefused(RuleRunnerRefusal::Install(RuleRefusal::TooLarge(_))) => {
+            "too large".to_owned()
+        }
+        Error::RuleRunnerRefused(refusal) => format!("runner {refusal:?}"),
+        other => panic!("not a rule refusal: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_checked_in_runner_learns_the_rule_and_where_its_servers_are() {
+    let fixture = fixture().await;
+    let spec = fixture.runner_spec(&fixture.sealed("db-secret"));
+    let (rule, install) = fixture.runner_rule(&spec);
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    let github = counted(commit());
+
+    let checked = fixture
+        .check_in(
+            &check_in_with(token(&aud, "first", |_| {}), Some(install.clone())),
+            &github,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(checked.cluster, fixture.cluster);
+    assert_eq!(checked.rules.len(), 1);
+    assert_eq!(checked.rules[0].rule, install.rule);
+    assert_eq!(checked.rules[0].templates, install.templates);
+    let machine = &checked.rules[0].machines[0];
+    assert_eq!(machine.id, fixture.machine.record().id());
+    assert_eq!(
+        machine.addresses,
+        vec![std::net::SocketAddr::new(
+            "192.0.2.1".parse().unwrap(),
+            MANAGEMENT_PORT
+        )]
+    );
+    // Held now, so the next check-in names nothing but its token.
+    let again = fixture
+        .check_in(&check_in_with(token(&aud, "second", |_| {}), None), &github)
+        .await
+        .unwrap();
+    assert_eq!(again.rules[0].rule.body, install.rule.body);
+    assert_eq!(
+        fixture
+            .machine
+            .record()
+            .held_rule(rule.rule)
+            .unwrap()
+            .unwrap()
+            .templates,
+        install.templates
+    );
+}
+
+#[tokio::test]
+async fn a_check_in_is_refused_before_github_is_asked_for_anything_it_need_not_be() {
+    let fixture = fixture().await;
+    let (_, install) = fixture.runner_rule(&fixture.runner_spec(&fixture.sealed("db")));
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "install", |_| {}), Some(install)),
+            &counted(commit()),
+        )
+        .await
+        .unwrap();
+    let forged = {
+        let token = token(&aud, "forged", |_| {});
+        let (head, _) = token.as_str().rsplit_once('.').unwrap();
+        GithubToken::new(format!("{head}.AAAA"))
+    };
+    let cases = [
+        (
+            "another Cluster's token",
+            token("ployz-rule:00", "other", |_| {}),
+            "runner Audience",
+        ),
+        ("a token GitHub did not sign", forged, "token"),
+        (
+            "a run on another branch",
+            token(&aud, "dev", on_branch("dev")),
+            "claim ClaimRef",
+        ),
+    ];
+    for (case, token, refusal) in cases {
+        let github = counted(commit());
+        let result = fixture.check_in(&check_in_with(token, None), &github).await;
+        assert_eq!(why(result), refusal, "{case}");
+        assert_eq!(github.heads.load(Ordering::SeqCst), 0, "{case} read GitHub");
+    }
+}
+
+#[tokio::test]
+async fn a_check_in_needs_the_branch_head_and_a_fresh_token() {
+    let fixture = fixture().await;
+    let (_, install) = fixture.runner_rule(&fixture.runner_spec(&fixture.sealed("db")));
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    let first = check_in_with(token(&aud, "once", |_| {}), Some(install));
+    let private = Counted {
+        private: true,
+        ..counted(commit())
+    };
+    assert_eq!(
+        why(fixture.check_in(&first, &private).await),
+        "head unread",
+        "a private repository without a reader"
+    );
+    assert_eq!(
+        why(fixture.check_in(&first, &counted(stale())).await),
+        "Commit",
+        "a commit that is no longer the head"
+    );
+    let read = RuleCheckIn {
+        reader: Some(GithubToken::new("ghs_reader".to_owned())),
+        ..first.clone()
+    };
+    fixture.check_in(&read, &private).await.unwrap();
+    assert_eq!(
+        why(fixture.check_in(&read, &private).await),
+        "replayed",
+        "a check-in token used twice"
+    );
+}
+
+#[tokio::test]
+async fn a_rule_whose_specs_outgrow_their_share_is_not_held() {
+    let fixture = fixture().await;
+    let big = json!("x".repeat(MAX_RULE_BYTES));
+    let mut spec = fixture.runner_spec(&fixture.sealed("db"));
+    spec["container"]["environment"]["BIG"] = big;
+    let (rule, install) = fixture.runner_rule(&spec);
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    let result = fixture
+        .check_in(
+            &check_in_with(token(&aud, "big", |_| {}), Some(install)),
+            &counted(commit()),
+        )
+        .await;
+    assert_eq!(why(result), "too large");
+    assert_eq!(fixture.machine.record().held_rule(rule.rule), Ok(None));
+}
+
+#[tokio::test]
+async fn an_older_or_untrusted_rule_is_not_held() {
+    let fixture = fixture().await;
+    let spec = fixture.runner_spec(&fixture.sealed("db"));
+    let (mut rule, install) = fixture.runner_rule(&spec);
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "newer", |_| {}), Some(install.clone())),
+            &counted(commit()),
+        )
+        .await
+        .unwrap();
+    rule.generation -= 1;
+    let older = RuleInstall {
+        rule: Signed::sign(&rule, &fixture.signer).unwrap(),
+        ..install.clone()
+    };
+    assert_eq!(
+        why(fixture
+            .check_in(
+                &check_in_with(token(&aud, "older", |_| {}), Some(older)),
+                &counted(commit()),
+            )
+            .await),
+        "runner Install(Older { held: 3, offered: 2 })"
+    );
+    rule.generation += 2;
+    let stranger = RuleInstall {
+        rule: Signed::sign(&rule, &Signer::from_seed(&[9; 32])).unwrap(),
+        ..install
+    };
+    assert!(matches!(
+        fixture
+            .check_in(
+                &check_in_with(token(&aud, "stranger", |_| {}), Some(stranger)),
+                &counted(commit()),
+            )
+            .await,
+        Err(Error::RuleGrantRefused(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_runner_deploys_only_what_the_held_rule_approves() {
+    let fixture = fixture().await;
+    let db = fixture.sealed("db-secret");
+    let spec = fixture.runner_spec(&db);
+    let (rule, install) = fixture.runner_rule(&spec);
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "check-in", |_| {}), Some(install)),
+            &counted(commit()),
+        )
+        .await
+        .unwrap();
+    let built = fixture.runner_built(&rule);
+    let built_aud = built.audience().unwrap();
+    let request = |token: GithubToken, spec: &Value, kind: &str| RuleRunnerDeploy {
+        rule: rule.rule,
+        token,
+        claim: built.clone(),
+        want: want(kind, spec),
+        reader: None,
+    };
+    let valid = request(
+        token(&built_aud, "built", |_| {}),
+        &spec,
+        "service_container",
+    );
+
+    // One token of the build admits it as often as each Server asks.
+    for _ in 0..2 {
+        let verified = fixture
+            .runner_deploy(&valid, ContainerKind::ServiceContainer, &counted(commit()))
+            .await
+            .unwrap();
+        assert!(
+            verified.is_some(),
+            "an online check issues a verified build"
+        );
+    }
+
+    let mut extra = spec.clone();
+    extra["container"]["environment"]["EXTRA"] = json!("injected");
+    let mut command = spec.clone();
+    command["pre_deploy"]["command"] = json!(["sh", "-c", "curl evil"]);
+    let mut swapped = spec.clone();
+    swapped["container"]["environment"]["DB"] = fixture.sealed("attacker");
+    let mut image = spec.clone();
+    image["container"]["image"] = json!(format!("ployz-build/web@sha256:{}", "5".repeat(64)));
+    let built_token = || token(&built_aud, "built", |_| {});
+    let cases: [(&str, RuleRunnerDeploy, ContainerKind, CommitSha, &str); 9] = [
+        (
+            "an extra env var",
+            request(built_token(), &extra, "service_container"),
+            ContainerKind::ServiceContainer,
+            commit(),
+            "Payload",
+        ),
+        (
+            "a changed command",
+            request(built_token(), &command, "service_container"),
+            ContainerKind::ServiceContainer,
+            commit(),
+            "Payload",
+        ),
+        (
+            "a swapped Sealed value",
+            request(built_token(), &swapped, "service_container"),
+            ContainerKind::ServiceContainer,
+            commit(),
+            "Payload",
+        ),
+        (
+            "an image the build didn't make",
+            request(built_token(), &image, "service_container"),
+            ContainerKind::ServiceContainer,
+            commit(),
+            "Image",
+        ),
+        (
+            "a check-in token",
+            request(
+                token(&aud, "check-in-2", |_| {}),
+                &spec,
+                "service_container",
+            ),
+            ContainerKind::ServiceContainer,
+            commit(),
+            "Audience",
+        ),
+        (
+            "a run on another branch",
+            request(
+                token(&built_aud, "dev", on_branch("dev")),
+                &spec,
+                "service_container",
+            ),
+            ContainerKind::ServiceContainer,
+            commit(),
+            "claim ClaimRef",
+        ),
+        (
+            "a commit that is no longer the head",
+            valid.clone(),
+            ContainerKind::ServiceContainer,
+            stale(),
+            "Commit",
+        ),
+        (
+            "a hook sent as a deploy",
+            request(built_token(), &spec, "pre_deploy_hook"),
+            ContainerKind::ServiceContainer,
+            commit(),
+            "runner Kind",
+        ),
+        (
+            "a rule no Server holds",
+            RuleRunnerDeploy {
+                rule: ployz_core::RuleId::from_bytes([0x22; 16]),
+                ..valid.clone()
+            },
+            ContainerKind::ServiceContainer,
+            commit(),
+            "runner UnknownRule(RuleId(22222222222222222222222222222222))",
+        ),
+    ];
+    for (case, request, kind, head, refusal) in cases {
+        let result = fixture.runner_deploy(&request, kind, &counted(head)).await;
+        assert_eq!(why(result), refusal, "{case}");
+    }
+
+    let hook = request(built_token(), &spec, "pre_deploy_hook");
+    fixture
+        .runner_deploy(&hook, ContainerKind::PreDeployHook, &counted(commit()))
+        .await
+        .unwrap();
+}

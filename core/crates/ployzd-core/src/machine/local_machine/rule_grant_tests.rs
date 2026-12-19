@@ -67,6 +67,12 @@ pub async fn fixture() -> Fixture {
         data_dir.0.join("sealing.key"),
     )
     .unwrap();
+    store.set_membership_cluster_for_test(
+        crate::sealing_key::SealingKey::load(&data_dir.0)
+            .unwrap()
+            .unwrap()
+            .public_key(),
+    );
     let owner = RecordOwner::spawn(store).unwrap();
     let signer = Signer::from_seed(&[7; 32]);
     let device = DeviceKey::from(signer.public());

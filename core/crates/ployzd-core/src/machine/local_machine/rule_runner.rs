@@ -373,3 +373,7 @@ fn rule_machines(record: &LocalMachineRecord, rule: &AutoDeployRule) -> Vec<Rule
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "rule_runner_tests.rs"]
+mod tests;
