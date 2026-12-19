@@ -149,6 +149,7 @@ pub(super) async fn enter_chosen(
         ConnectionSource::Direct | ConnectionSource::LocalSocket | ConnectionSource::Cloud => None,
     };
     let chosen = Routes::chosen(selected.connections.clone(), single);
+    let own = selected.connections.clone();
     let remembered = context
         .as_deref()
         .map(|context| of_this_cluster(&selected.connections, remembered(config, context)))
@@ -169,7 +170,8 @@ pub(super) async fn enter_chosen(
     };
     let peers = match client.machines().await {
         Ok(listed) => {
-            let peers = Peer::listed(&listed);
+            let still_listed = listed.iter().map(|observed| observed.machine.id).collect();
+            let peers = kept(Peer::listed(&listed), &still_listed, &remembered, &own);
             if let Some(context) = &context
                 && peers != remembered
             {
@@ -180,6 +182,31 @@ pub(super) async fn enter_chosen(
         Err(_) => remembered,
     };
     Ok(client.with_routes(chosen.from_directory(&peers, device)))
+}
+
+/// The Servers to remember after a listing: those it names with an identity, then each
+/// remembered one it still names without one, as it names an entry it can't reach, and each
+/// remembered one the context's own connections name. One listing never forgets the Server
+/// the context enters by, so the next command can still fail over.
+fn kept(
+    mut fresh: Vec<Peer>,
+    still_listed: &std::collections::BTreeSet<ployz_core::MachineId>,
+    remembered: &[Peer],
+    own: &[Connection],
+) -> Vec<Peer> {
+    for peer in remembered {
+        let held = still_listed.contains(&peer.machine_id)
+            || own.iter().any(|connection| names(connection, peer));
+        if held
+            && !fresh
+                .iter()
+                .any(|known| known.machine_id == peer.machine_id)
+        {
+            fresh.push(peer.clone());
+        }
+    }
+    fresh.sort_by_key(|peer| peer.machine_id);
+    fresh
 }
 
 /// `remembered`, or none when no connection names one of them: a context that now reaches
@@ -1160,6 +1187,41 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o077, 0);
+    }
+
+    #[test]
+    fn directory_discovery_keeps_an_entry_a_failover_listing_names_without_an_identity() {
+        let peer = |hex: char| Peer {
+            machine_id: ployz_core::MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+            name: ployz_core::MachineName::parse(format!("machine-{hex}")).unwrap(),
+            identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+            addresses: vec!["203.0.113.1".parse().unwrap()],
+        };
+        let own = [
+            Connection::ssh(crate::context::SshDestination::parse("root@a").unwrap())
+                .with_machine_id(peer('a').machine_id),
+        ];
+        let remembered = [peer('a'), peer('b'), peer('c'), peer('d')];
+        // b answered the failover; the entry a is down, listed with no identity; d left.
+        let still_listed = [peer('a'), peer('b'), peer('c')]
+            .map(|peer| peer.machine_id)
+            .into_iter()
+            .collect();
+
+        let after = kept(vec![peer('b'), peer('c')], &still_listed, &remembered, &own);
+
+        assert_eq!(after, [peer('a'), peer('b'), peer('c')]);
+        assert_eq!(
+            of_this_cluster(&own, after.clone()),
+            after,
+            "the next command must still fail over"
+        );
+        let gone = std::collections::BTreeSet::new();
+        assert_eq!(
+            kept(Vec::new(), &gone, &remembered, &own),
+            [peer('a')],
+            "the Server the context enters by is never forgotten"
+        );
     }
 
     #[test]
