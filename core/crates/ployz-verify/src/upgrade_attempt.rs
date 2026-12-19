@@ -38,8 +38,8 @@
 //! same order: it writes Interrupted before its `clear_active`.
 //!
 //! Every write of the receipt or the marker happens under the installation lock: the
-//! request's (`request`), the worker's, `settle`'s, a resend's `record_services_down` and
-//! the callers of `reconcile_locked` above. `try_mutation` reads the marker while holding the
+//! request's (`request`), the worker's, `settle`'s and the
+//! callers of `reconcile_locked` above. `try_mutation` reads the marker while holding the
 //! lock shared (`ployzd_core::installer::upgrade::Error`), so no write lands between its two reads. Readers that run without
 //! the lock (`settle`'s first receipt read and its `worker_state`) are separate model
 //! steps, and another process can step between them.
@@ -110,7 +110,6 @@ enum Holder {
     Reader,
     /// `ployzd install`.
     Install,
-    /// A resend's `record_services_down`.
     Readiness,
 }
 
@@ -256,12 +255,7 @@ enum Readiness {
     /// (`ployzd_core::machine::local_machine::upgrade`) runs `start_refused`'s `try_mutation`
     /// (`ployzd_core::docker::refused`) next. Busy returns Running{Readiness} and writes nothing.
     Restart,
-    /// `start_refused` started the refused Containers and dropped its guard, and
-    /// `failed_starts` found one that did not start: `record_services_down` runs
-    /// `try_installation` and reads the receipt next.
     RecordRead,
-    /// `record_services_down` holds the lock and read this attempt's Succeeded; it writes
-    /// Failed{Readiness} next and drops the lock.
     RecordWrite,
 }
 
@@ -377,8 +371,6 @@ enum Branch {
     /// `settle_upgrade`'s `try_mutation` answered Busy, and the resend returns
     /// Running{Readiness} without a write.
     ReadinessBusy,
-    /// `record_services_down`'s `try_installation` answered Busy, and the resend returns
-    /// Running{Readiness} without a write.
     RecordBusy,
     /// `record_services_down` found another attempt's receipt and returned it.
     RecordFindsAnother,
@@ -562,7 +554,6 @@ struct Broken {
     /// The daemon serves again after a kill without daemon start's `reconcile`
     /// (`Daemon::start`, before it serves).
     serves_before_reconcile: bool,
-    /// `record_services_down` reads and writes the receipt without `try_installation`.
     records_without_lock: bool,
 }
 
@@ -1309,8 +1300,7 @@ impl UpgradeAttempt {
 
     /// A resend's `settle_upgrade` (`ployzd_core::machine::local_machine::upgrade`) after
     /// `replay` returned Succeeded: `start_refused`'s `try_mutation`
-    /// (`ployzd_core::docker::refused`), then `record_services_down`'s read and write of the
-    /// receipt under the installation lock.
+    /// (`ployzd_core::docker::refused`), then `record_services_down`.
     fn readiness_step(&self, state: &mut State, at: Readiness) {
         match at {
             Readiness::Restart => {
@@ -2085,13 +2075,18 @@ fn readiness_reads_as(
         Readiness::RecordRead if after.took == Some(Branch::RecordBusy) => {
             "Resend: a Service did not start again; record_services_down's try_installation answers Busy, and the resend answers Running{Readiness} and writes nothing (`ployzd_core::installer::upgrade::record_services_down`)".to_owned()
         }
-        Readiness::RecordRead if after.took == Some(Branch::RecordFindsAnother) => format!(
-            "Resend: a Service did not start again; record_services_down {}reads another attempt's receipt and returns it (`ployzd_core::installer::upgrade::record_services_down`)",
-            locks(model)
-        ),
         Readiness::RecordRead => format!(
-            "Resend: a Service did not start again; record_services_down {}reads this attempt's Succeeded (`ployzd_core::installer::upgrade::record_services_down`)",
-            locks(model)
+            "Resend: a Service did not start again; record_services_down {} and reads {} (`ployzd_core::installer::upgrade::record_services_down`)",
+            if model.broken.records_without_lock {
+                "skips try_installation (under Broken)"
+            } else {
+                "takes the installation lock"
+            },
+            if after.took == Some(Branch::RecordFindsAnother) {
+                "another attempt's receipt, and returns it"
+            } else {
+                "this attempt's Succeeded"
+            }
         ),
         Readiness::RecordWrite if after.overwrote_next => {
             "Resend: record_services_down writes Failed{Readiness} over the next attempt's Accepted receipt, without the installation lock (under Broken) (`ployzd_core::installer::upgrade::record_services_down`)".to_owned()
@@ -2104,15 +2099,6 @@ fn readiness_reads_as(
                 " and drops the installation lock"
             }
         ),
-    }
-}
-
-/// Whether `record_services_down` takes the installation lock before its read.
-fn locks(model: &UpgradeAttempt) -> &'static str {
-    if model.broken.records_without_lock {
-        "skips try_installation (under Broken) and "
-    } else {
-        "takes the installation lock and "
     }
 }
 
@@ -2291,13 +2277,6 @@ mod tests {
         );
     }
 
-    /// NIC-980, before `record_services_down` took the installation lock. A resend's
-    /// `replay` returns Succeeded, `settle_upgrade`'s `try_mutation` admits, and
-    /// `record_services_down` reads this attempt's receipt. A new request then takes the
-    /// lock, writes its own Accepted receipt and marker and launches its worker, and the
-    /// resend writes Failed{Readiness} over that receipt. The next attempt's worker finds
-    /// another attempt's receipt and returns NotActive, and no `clear_active` names its
-    /// marker again, so `try_mutation` answers Busy until someone removes it by hand.
     #[test]
     fn a_readiness_record_overwrites_the_next_attempt() {
         let path = breaks(

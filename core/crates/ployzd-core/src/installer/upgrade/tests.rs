@@ -102,8 +102,6 @@ async fn worker_rejects_nonstandard_paths_before_reading_local_state() {
     assert!(!run_dir.exists());
 }
 
-/// NIC-980: a resend's readiness record raced the next upgrade's acceptance and overwrote
-/// its receipt, leaving `.upgrade-active` naming an attempt nothing would clear.
 #[test]
 fn a_readiness_record_waits_for_the_installation_lock() {
     let root = tempfile::tempdir().unwrap();
@@ -124,24 +122,20 @@ fn a_readiness_record_waits_for_the_installation_lock() {
         record_services_down(
             &data_dir,
             &run_dir,
-            stored.attempt.clone(),
+            &stored.attempt,
             "web did not start".to_owned(),
         )
         .unwrap()
     };
 
     let held = admission.try_installation().unwrap();
-    let busy = record();
-    assert_eq!(
-        busy.outcome,
-        MachineUpgradeOutcome::Running {
-            stage: MachineUpgradeStage::Readiness
-        }
-    );
+    assert!(matches!(record(), ServicesDown::InstallationBusy));
     assert_eq!(read(&data_dir).unwrap(), stored);
 
     drop(held);
-    let recorded = record();
+    let ServicesDown::Recorded(recorded) = record() else {
+        panic!("the lock is free");
+    };
     assert_eq!(
         recorded.outcome,
         MachineUpgradeOutcome::Failed {
