@@ -1219,6 +1219,43 @@ mod picks {
     }
 
     #[test]
+    fn a_deploy_of_a_name_two_services_hold_is_refused_naming_both() {
+        let home = MachineObservation::new(machine('1', "server-1"), MembershipObservation::Up);
+        let web = service("web", 1, false);
+        let older = copy(1, &home, "app", &web);
+        let mut newer = copy(2, &home, "app", &web);
+        newer
+            .try_update(|parts| {
+                parts.created_at_unix_nanos = 1;
+                parts.resolved_spec.service_id = service_id('c');
+            })
+            .unwrap();
+        let snapshot = DeploySnapshot {
+            machines: vec![home],
+            containers: vec![older, newer],
+            ..DeploySnapshot::default()
+        };
+        let mut changed = web;
+        changed.container.image = "web:2".into();
+        let intent = DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            &[changed],
+            PlanOptions::default(),
+        );
+
+        let refused = plan_deploy(&intent, &snapshot).unwrap_err();
+
+        assert!(
+            matches!(
+                &refused,
+                crate::deploy::PlanError::NameHeldTwice { first, second, .. }
+                    if [*first, *second] == [service_id('b'), service_id('c')]
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
     fn a_move_that_also_drops_a_copy_reads_every_server() {
         let mut edge = machine('2', "server-2");
         edge.labels

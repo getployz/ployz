@@ -2950,6 +2950,9 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             | Docker::StorageUnobservable,
         ) => ContainerRefusalReason::NotEligible,
         Error::Docker(Docker::SlotNameOccupied(_)) => ContainerRefusalReason::SlotOccupied,
+        Error::Docker(Docker::ReplacedGone(_) | Docker::ReplacedOther(_)) => {
+            ContainerRefusalReason::StaleReplaces
+        }
         Error::Docker(
             Docker::ImagePull(_)
             | Docker::ImageAbsent { .. }

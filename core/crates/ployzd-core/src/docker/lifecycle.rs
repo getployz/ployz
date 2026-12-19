@@ -617,10 +617,13 @@ impl Lifecycle {
         let _pinned = self.specs.pin_configs(spec)?;
         mounts.extend(docker_config_mounts(&self.specs, spec).await?);
         mounts.extend(image_tmpfs);
-        let replaced = self.slot_taken(&creating).await;
-        let result = self
-            .create_and_record(&creating, body, reused, replaced)
-            .await;
+        let result = match self.slot_taken(&creating).await {
+            Ok(replaced) => {
+                self.create_and_record(&creating, body, reused, replaced)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
         if result.is_err()
             && let Err(error) = self.specs.garbage_collect_configs().await
         {
@@ -802,22 +805,34 @@ impl Lifecycle {
         })
     }
 
-    /// The copy whose slot this creation may take: the one the caller names, when it is a
-    /// Container of the same Service and kind on this Machine. The spec's write records it
-    /// only if it is In or Held then, so it is what the slot routes. A copy this Machine
-    /// can't read takes no record, so its volumes stay.
-    async fn slot_taken(&self, creating: &Creating<'_>) -> Option<ContainerId> {
-        let replaced = creating.replaces?;
-        let inspected = self.observation.ensure_managed(replaced).await.ok()?;
-        let labels = ServiceLabels::parse(inspected.labels()?).ok()?;
-        let new = ServiceLabels {
-            identity: ployz_core::QualifiedService::new(
-                creating.namespace.clone(),
-                creating.spec.name.clone(),
-            ),
-            kind: creating.kind,
+    /// The copy whose slot this creation takes: the one the caller names, a Container of
+    /// the same Service ID and kind on this Machine. The spec's write records it only if it
+    /// is In or Held then, so it is what the slot routes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a named copy this Machine no longer holds, or one of another Service or
+    /// kind, so a create planned from a stale view makes nothing.
+    async fn slot_taken(&self, creating: &Creating<'_>) -> Result<Option<ContainerId>, Error> {
+        let Some(&replaced) = creating.replaces else {
+            return Ok(None);
         };
-        (labels == new).then_some(*replaced)
+        let inspected = match self.observation.ensure_managed(&replaced).await {
+            Ok(inspected) => inspected,
+            Err(Error::NotManaged) => return Err(Error::ReplacedOther(replaced)),
+            Err(error) if error.rpc_code() == ployz_core::RpcErrorCode::NotFound => {
+                return Err(Error::ReplacedGone(replaced));
+            }
+            Err(error) => return Err(error),
+        };
+        let labels = inspected.labels().ok_or(Error::NotManaged)?;
+        let same_service = labels::service_pair(labels).is_some_and(|(id, identity)| {
+            id == creating.spec.service_id && identity.namespace == *creating.namespace
+        });
+        if !same_service || ServiceLabels::parse(labels)?.kind != creating.kind {
+            return Err(Error::ReplacedOther(replaced));
+        }
+        Ok(Some(replaced))
     }
 
     /// The image ID `container_id` runs, as Docker resolved it when it made the Container.

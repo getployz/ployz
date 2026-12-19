@@ -75,13 +75,44 @@ fn wire_identity_and_grouping_come_from_each_retained_spec() {
             .insert("ployz.service.hook".into(), "future-hook".into());
     })
     .unwrap();
-    let grouped = crate::derive_services([old, newer, hook]);
-    assert_eq!(grouped.len(), 1);
-    let group = grouped.first().unwrap();
-    assert_eq!(group.identity.to_string(), "app/api");
-    assert_eq!(group.containers.len(), 2);
-    assert_eq!(group.hook_containers.len(), 1);
-    let slot = group.observed_global_slot().unwrap();
+    let grouped = crate::derive_services([old.clone(), newer, hook]);
+    assert_eq!(grouped.len(), 2, "two Service IDs under one name stay two");
+    let first = grouped
+        .iter()
+        .find(|group| group.service_id == old.service_id())
+        .unwrap();
+    assert_eq!(first.containers.len(), 1);
+    assert_eq!(first.hook_containers.len(), 1);
+    let second = grouped
+        .iter()
+        .find(|group| group.service_id != old.service_id())
+        .unwrap();
+    assert_eq!(second.identity.to_string(), "app/api");
+    let slot = second.observed_global_slot().unwrap();
     assert_eq!(slot.identity().to_string(), "app/api");
     assert_eq!(slot.resolved_spec().container.image, "api:new");
+    assert!(matches!(
+        crate::select_service(&grouped, &ServiceSelector::parse("app/api").unwrap()),
+        Err(crate::ServiceSelectorError::NameAmbiguity { .. })
+    ));
+}
+
+#[test]
+fn a_renamed_copy_keeps_its_service_under_the_newest_name() {
+    let old = observation(ContainerKind::ServiceContainer);
+    let mut renamed = old.clone();
+    renamed
+        .try_update(|parts| {
+            parts.container_id = ContainerId::parse("3".repeat(64)).unwrap();
+            parts.created_at_unix_nanos = 1;
+            parts.resolved_spec.name = ServiceName::parse("web").unwrap();
+        })
+        .unwrap();
+    let grouped = crate::derive_services([old.clone(), renamed]);
+    let [service] = grouped.as_slice() else {
+        panic!("one Service ID is one Service, got {grouped:?}");
+    };
+    assert_eq!(service.identity.to_string(), "app/web");
+    assert_eq!(service.service_id, old.service_id());
+    assert_eq!(service.containers.len(), 2);
 }

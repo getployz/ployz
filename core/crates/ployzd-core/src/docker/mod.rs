@@ -1707,6 +1707,10 @@ pub enum Error {
     ContainerNotFound(ContainerId),
     #[error("Docker name '{0}' is occupied by incompatible creation inputs")]
     SlotNameOccupied(String),
+    #[error("container {0}, which the new Container replaces, is no longer on this Server")]
+    ReplacedGone(ContainerId),
+    #[error("container {0}, which the new Container replaces, is a copy of another Service")]
+    ReplacedOther(ContainerId),
     #[error("Docker is still creating a Container named '{0}'")]
     SlotNameStillCreating(String),
     /// A listing adopted the copy from before rotation while a rotation write read it.
@@ -1832,6 +1836,8 @@ impl Error {
             | Self::VolumeHeld { .. }
             | Self::VolumeInUse { .. }
             | Self::SlotNameOccupied(_)
+            | Self::ReplacedGone(_)
+            | Self::ReplacedOther(_)
             | Self::RotationMoved(_)
             | Self::RetentionNameTaken(_)
             | Self::ServicePlacementMismatch

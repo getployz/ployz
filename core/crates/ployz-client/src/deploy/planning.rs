@@ -2753,7 +2753,17 @@ fn plan_one_service<'snapshot>(
     let (machines, away) = spread_machines(&spread, namespace, snapshot, options, order)?;
     spread.wait_for(&away);
     let identity = QualifiedService::new(namespace.clone(), requested.name.clone());
-    let existing = services.iter().find(|service| service.identity == identity);
+    let mut holders = services
+        .iter()
+        .filter(|service| service.identity == identity);
+    let existing = holders.next();
+    if let (Some(first), Some(second)) = (existing, holders.next()) {
+        return Err(PlanError::NameHeldTwice {
+            service: requested.name.clone(),
+            first: first.service_id,
+            second: second.service_id,
+        });
+    }
     let (service_id, current, hooks) = match existing {
         None => (ServiceId::random(), &[][..], &[][..]),
         Some(service) => {

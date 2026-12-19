@@ -3081,8 +3081,9 @@ mod anonymous_volumes {
 
     use ployz_core::{
         AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNow,
-        ContainerWant, CopyRotation, DeploymentLogId, Drain, EnsuredContainer, MachineName,
-        NewContainer, RunRotation, RunTarget, ServiceName, StopOptions,
+        ContainerRefusalReason, ContainerWant, CopyRotation, DeploymentLogId, Drain,
+        EnsuredContainer, MachineName, NewContainer, RunRotation, RunTarget, ServiceName,
+        StopOptions,
     };
 
     use super::*;
@@ -3154,6 +3155,24 @@ mod anonymous_volumes {
             key: &str,
             replaces: Option<ContainerId>,
         ) -> ContainerId {
+            match self.ensure((service, kind), key, replaces).await {
+                EnsuredContainer::Ensured {
+                    now: ContainerNow::Present(observed),
+                    ..
+                } => observed.container_id,
+                other @ (EnsuredContainer::Ensured { .. } | EnsuredContainer::Refused { .. }) => {
+                    panic!("expected {key} running, got {other:?}")
+                }
+            }
+        }
+
+        /// Ask for a new Container as [`Self::create`] does, and return the answer.
+        async fn ensure(
+            &self,
+            (service, kind): (&str, ContainerKind),
+            key: &str,
+            replaces: Option<ContainerId>,
+        ) -> EnsuredContainer {
             let mut resolved_spec = spec_with_sources(vec![]);
             resolved_spec.name = ServiceName::parse(service).unwrap();
             let id = if service == "api" { 'a' } else { 'b' };
@@ -3176,24 +3195,14 @@ mod anonymous_volumes {
                 replaces,
                 source_built: None,
             };
-            let reply = self
-                .local
+            self.local
                 .ensure_full_access(ContainerWant::Running {
                     container: RunTarget::New(new),
                     rotation: RunRotation::Pending,
                     run: None,
                 })
                 .await
-                .unwrap();
-            match reply {
-                EnsuredContainer::Ensured {
-                    now: ContainerNow::Present(observed),
-                    ..
-                } => observed.container_id,
-                other @ (EnsuredContainer::Ensured { .. } | EnsuredContainer::Refused { .. }) => {
-                    panic!("expected {key} running, got {other:?}")
-                }
-            }
+                .unwrap()
         }
 
         /// Record `id` at `rotation`, the write an In, Held or Out want ends with.
@@ -3352,16 +3361,43 @@ mod anonymous_volumes {
     }
 
     #[tokio::test]
-    async fn a_replacement_of_another_service_or_kind_keeps_them() {
-        let machine = Machine::new().await;
-        for (replacement, key) in [(("web", Copy), "web"), (("api", Hook), "hook")] {
-            let old = machine
-                .run(("api", Copy), &format!("{key}-old"), None)
-                .await;
-            let new = machine.run(replacement, key, Some(old)).await;
-            assert!(!machine.remove(old, Some(new)).await, "{key}");
+    async fn a_replacement_naming_a_copy_it_cannot_take_is_refused_and_makes_nothing() {
+        let (machine, there) = (Machine::new().await, Machine::new().await);
+        let old = machine.run(("api", Copy), "old", None).await;
+        let removed = machine.run(("api", Copy), "removed", None).await;
+        machine.remove(removed, None).await;
+        let elsewhere = there.run(("api", Copy), "elsewhere", None).await;
+        // Another Service, another kind, a copy already gone, and one on another Server.
+        for (replacement, key, replaces) in [
+            (("web", Copy), "web", old),
+            (("api", Hook), "hook", old),
+            (("api", Copy), "after-removal", removed),
+            (("api", Copy), "moved", elsewhere),
+        ] {
+            let answer = machine.ensure(replacement, key, Some(replaces)).await;
+            assert!(
+                matches!(
+                    &answer,
+                    EnsuredContainer::Refused { refusal, .. }
+                        if refusal.reason == ContainerRefusalReason::StaleReplaces
+                ),
+                "{key}: {answer:?}"
+            );
         }
+        let made = machine
+            .local
+            .docker()
+            .unwrap()
+            .lifecycle()
+            .list_managed(&machine.local.record().id())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|observed| observed.container_id)
+            .collect::<Vec<_>>();
+        assert_eq!(made, [old], "a refused create made a Container");
         machine.finish();
+        there.finish();
     }
 
     #[tokio::test]
@@ -3410,17 +3446,6 @@ mod anonymous_volumes {
         machine.remove(removed, None).await;
         assert!(!machine.remove(left, Some(removed)).await);
         machine.finish();
-    }
-
-    #[tokio::test]
-    async fn a_replacement_on_another_server_keeps_them() {
-        let (here, there) = (Machine::new().await, Machine::new().await);
-        let old = here.run(("api", Copy), "old", None).await;
-        let moved = there.run(("api", Copy), "moved", Some(old)).await;
-
-        assert!(!here.remove(old, Some(moved)).await);
-        here.finish();
-        there.finish();
     }
 
     #[tokio::test]
