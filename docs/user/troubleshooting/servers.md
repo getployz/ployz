@@ -129,8 +129,8 @@ Either:
 
 ## Cloud no longer takes this enrollment token
 
-You'll see `Cloud no longer takes this enrollment token`, or, from an old install line,
-`Ployz Cloud no longer adds Servers from a Fleet Token.`
+You'll see `Cloud no longer takes this enrollment token`, or, from an old install line or a
+server's check-in, `Ployz Cloud no longer adds Servers from a Fleet Token.`
 
 The token expired (a token works for 24 hours), was mistyped or already used, or your organization's
 servers were forgotten, which voids every earlier token. Click **Add server** on the **Servers**
@@ -174,8 +174,8 @@ pass with `--name` is refused: pass the suggested name and run the command again
 You'll see `This Server is already initialised`, or
 `Server web-2 already participates, but Cloud doesn't list it as joined`.
 
-If an add of this server just stopped partway, run the same command again in a minute. Otherwise
-the server is in a cluster, or partway through joining or leaving one, as a server you
+If the second message follows an add that just stopped partway, run the same command again in a
+minute. Otherwise the server is in a cluster, or partway through joining or leaving one, as a server you
 [removed](../servers/manage-servers.md#remove-a-server) or
 [forgot](../servers/manage-servers.md#forget-a-server-that-is-gone) is when it kept running. The
 token that add used now belongs to the server's old identity, so add it again with `--reset` and a
@@ -287,7 +287,8 @@ If the join says `web-3 won't run` a service, see the next section.
 A service deployed from a Compose file with `deploy.mode: global` by a much older Ployz runs on every
 server. A new server doesn't get it (`web-3 won't run`), a drain stops before it moves anything, and
 a deploy can't give it a replica count (`service mode cannot be changed`). If a drain stopped after
-turning the server's services off, turn **Run services here** back on.
+turning the server's services off, turn **Run services here** back on, or run
+`ployz server set SERVER --accepts-services=true`.
 
 To run it like your other services, remove it and add it back. It's down in between:
 
@@ -296,8 +297,8 @@ To run it like your other services, remove it and add it back. It's down in betw
 2. Delete the service and deploy. Its volumes stay on each server.
 3. Add it back with a replica count and a [volume](../services/volumes.md#add-a-volume) at that
    path, and deploy.
-4. Copy the files from `/var/lib/docker/volumes/NAME/_data` on the old server into the new
-   container with `docker cp`, then remove the old volume with `docker volume rm NAME`.
+4. Copy the files from `/var/lib/docker/volumes/NAME/_data` on the old server to the server
+   `ployz ps` shows for the new container, into it with `docker cp`, then remove the old volume with `docker volume rm NAME`.
 
 ## Another program holds UDP port 51820
 
@@ -323,7 +324,8 @@ port, or take it down.
 
 A `ployz-wg` interface or `ployz` Docker network is left from an earlier install, often after
 `/var/lib/ployz` was deleted, or from something else, and Ployz won't take it over. The message ends
-with the commands that clear it. Clear every leftover, since each start names only the first:
+with the commands that clear it. If something other than Ployz made the network, move its containers
+through whatever deployed them first. Clear every leftover, since each start names only the first:
 
 ```sh
 sudo systemctl stop ployz.socket ployz
@@ -335,9 +337,8 @@ sudo systemctl reset-failed ployz.socket ployz
 sudo systemctl start ployz
 ```
 
-The containers on the network are the apps and web proxy the server ran before; if something else
-made the network, move its containers through whatever deployed them. Removing them stops them, and
-their volume data stays on the disk.
+The containers on the network are the apps and web proxy the server ran before. Removing them stops
+them, and their volume data stays on the disk.
 
 If you deleted `/var/lib/ployz`, your server list shows the old identity as a second row with the
 same name. [Forget it](../servers/manage-servers.md#forget-a-server-that-is-gone) by the ID
@@ -411,11 +412,12 @@ You'll see `This Server runs Ployz 0.5.0. Use a CLI from the same release line.`
 `This Server does not serve this Ployz release line's Machine RPC. Use a CLI from the Server's release line.`
 
 Your `ployz` and your servers are on different release lines, such as 0.4 and 0.5, which can't
-talk to each other. Install the CLI of the version the first message names, and run the command
-again. See [New release lines](../servers/manage-servers.md#new-release-lines).
+talk to each other. With the first message, install the CLI of the version it names. With the
+second, your servers run an older line: `ployz --version` on a server says which, so install that
+release. Then run the command again. See [New release lines](../servers/manage-servers.md#new-release-lines).
 
 ```sh
-curl -fsSL https://ployz.sh | sh -s -- 0.5.0
+curl -fsSL https://ployz.sh | sh -s -- 0.4.6
 ```
 
 When a message says `Update ployz`, your CLI is older than your servers on the same line: run the
