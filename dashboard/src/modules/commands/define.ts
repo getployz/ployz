@@ -5,7 +5,7 @@ import type { JsonObject } from "#/db/tables";
 import { asRecord, asString } from "#/lib/json";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { gateOperation } from "#/modules/operations/gate.server";
-import { type CommandRefusal } from "#/modules/config-store/store.contract";
+import { type CommandRefusal } from "#/lib/refusal";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
 import { type Caller, personSignedIn } from "#/modules/identity/actor";
 import { decide, denied, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";

@@ -1,6 +1,11 @@
 import type { JsonValue } from "@ployz/sdk";
 import type { Operation } from "#/modules/policy/decide";
-import { type DestructiveEffect, type OperationVerb } from "#/modules/config-store/store-view-types";
+import type { DestructiveKind } from "#/modules/policy/decide";
+
+export type OperationVerb = "drain" | "set" | "clean" | "remove" | "forget" | "release" | "mirror" | "sync" | "remove_mirror" | "stop" | "restart" | "move" | "restore" | "rollback" | "resize" | "set_cluster_name" | "set_ingress_doors" | "set_private_access";
+
+/** One thing an operation destroys: its kind, what a person calls it, and the node it is. */
+export type DestructiveEffect = { kind: DestructiveKind; name?: string; node: string; path: string; lost_after?: { at: number } };
 
 /** An operation as a person says yes to it: what it acts on, its verb and name, and the preview and effects its digest binds. */
 export type OperationAsked = {

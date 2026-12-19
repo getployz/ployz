@@ -5,7 +5,6 @@ import {
   createDashboardNavigation,
   getDashboardDestination,
   getDashboardSectionFromStaticData,
-  type DashboardSection,
 } from "#/components/shell/dashboard-navigation-model";
 
 type RegisteredRouteId = RegisteredRouter["routeTree"]["types"]["fileRouteTypes"]["id"];
@@ -41,24 +40,7 @@ describe("dashboard navigation model", () => {
     expect(back.every((place) => !place.current && place.params.organizationSlug === "acme")).toBe(true);
   });
 
-  it("gives only Deployments sections", () => {
-    expect(createDashboardNavigation(environment, { section: "logs" }).places
-      .filter((place) => place.sections.length).map((place) => place.label)).toEqual(["Deployments"]);
-  });
 
-  it("lists Deployments' Runs and Versions, open by the route", () => {
-    const environmentRoute = "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug";
-    const open = (routeId: RegisteredRouteId, section: DashboardSection = "deployments") =>
-      createDashboardNavigation(environment, { section, routeId }).places
-        .find((place) => place.label === "Deployments");
-
-    const runs = open(`${environmentRoute}/deployments/`);
-    expect(runs?.current).toBe(true);
-    expect(runs?.sections.find((item) => item.current)?.label).toBe("Runs");
-    expect(open(`${environmentRoute}/deployments/$deploymentId`)?.sections.find((item) => item.current)?.label).toBe("Runs");
-    expect(open(`${environmentRoute}/deployments/versions`)?.sections.find((item) => item.current)?.label).toBe("Versions");
-    expect(open(`${environmentRoute}/logs`, "logs")?.sections.some((item) => item.current)).toBe(false);
-  });
 
   it("lists Servers' pages, open by the route, the switch under Public networking", () => {
     const serversRoute = "/_protected/cloud/$organizationSlug/_org/~/servers";

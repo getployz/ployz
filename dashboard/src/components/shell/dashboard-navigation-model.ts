@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { linkOptions, type RegisteredRouter } from "@tanstack/react-router";
-import { ENVIRONMENT_DEPLOYMENTS_ROUTE_TO, ENVIRONMENT_INDEX_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
-import { ActivityIcon, Building2Icon, ChartLineIcon, CircleUserRoundIcon, CreditCardIcon, FilePenIcon, HistoryIcon, LayoutGridIcon, PlugIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
+import { ENVIRONMENT_INDEX_ROUTE_TO } from "#/lib/environment-routes";
+import { ActivityIcon, Building2Icon, ChartLineIcon, CircleUserRoundIcon, CreditCardIcon, FilePenIcon, LayoutGridIcon, PlugIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
 
 type RegisteredPath =
   RegisteredRouter["routeTree"]["types"]["fileRouteTypes"]["to"];
@@ -45,7 +45,7 @@ const SERVERS_PAGES = [
 ] as const satisfies ReadonlyArray<{ id: string; label: string; path: RegisteredPath; routes: readonly RegisteredRouteId[] }>;
 
 /** Architecture is the Environment's canvas. */
-const environmentPlaceOrder = ["architecture", "deployments", "logs", "analytics"] as const;
+const environmentPlaceOrder = ["architecture", "logs", "analytics"] as const;
 const environmentRailOrder = environmentPlaceOrder;
 type EnvironmentPlace = (typeof environmentPlaceOrder)[number];
 const environmentPlaces = {
@@ -53,11 +53,6 @@ const environmentPlaces = {
     label: "Architecture",
     icon: WorkflowIcon,
     path: ENVIRONMENT_INDEX_ROUTE_TO,
-  },
-  deployments: {
-    label: "Deployments",
-    icon: HistoryIcon,
-    path: ENVIRONMENT_DEPLOYMENTS_ROUTE_TO,
   },
   logs: {
     label: "Logs",
@@ -163,12 +158,8 @@ export function getDashboardSectionLabel(section: DashboardSection) {
     : organizationDestinations[section].label;
 }
 
-const versionsRouteId: RegisteredRouteId = "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions";
-
 function openSection(section: DashboardSection, search: DashboardSectionSearch, routeId: RegisteredRouteId | undefined) {
   switch (section) {
-    case "deployments":
-      return routeId === versionsRouteId ? "versions" : "runs";
     case "servers":
       return SERVERS_PAGES.find(({ routes }) => routes.some((route: RegisteredRouteId) => route === routeId))?.id ?? "servers";
     case "organization-settings":
@@ -189,13 +180,6 @@ function placeSections(
   open: ReturnType<typeof openSection>,
   billingEnabled: boolean,
 ) {
-  if (scope.kind === "environment" && place === "deployments") {
-    const params = { organizationSlug: scope.organizationSlug, projectSlug: scope.projectSlug, environmentSlug: scope.environmentSlug };
-    return [
-      { label: "Runs", current: open === "runs", ...linkOptions({ to: environmentPlaces.deployments.path, params, search: {} }) },
-      { label: "Versions", current: open === "versions", ...linkOptions({ to: VERSIONS_ROUTE_TO, params, search: {} }) },
-    ];
-  }
   if (scope.kind === "all" && place === "servers") {
     const params = { organizationSlug: scope.organizationSlug };
     return SERVERS_PAGES.map(({ id, label, path }) => ({ label, current: open === id, ...linkOptions({ to: path, params, search: {} }) }));

@@ -1,0 +1,88 @@
+/**
+ * A Deploy from the dashboard, the way `ployz deploy` runs one: land the staged Patch on the specs this browser read
+ * from the Servers, pin each tag, show the person every line the passkey signs, then sign one version per changed
+ * Service in one passkey prompt. Nothing here takes a spec from Cloud: Cloud only names each tag's digest, which must be
+ * that tag by digest, and the person reads the whole reference.
+ */
+import type { Patch, PatchConflict, RequestedServiceSpec, SignedLine, Signed } from "@ployz/sdk";
+import { overlayPatch, signedLines } from "@ployz/sdk/config";
+import type { LiveNamespace } from "./live-cluster";
+
+const DIGEST = /@sha256:[0-9a-f]{64}$/u;
+
+/** Whether `image` names its content, as a Server pulls it. */
+export const byDigest = (image: string) => DIGEST.test(image);
+
+const built = (image: string) => image.startsWith("ployz-build/");
+
+/** Whether `pin` is `tag` pinned to a digest, as `ployz_core::authority::deploy::pins_tag` reads it. */
+export const pinsTag = (tag: string, pin: string) => pin.startsWith(`${tag}@`) && byDigest(pin) && pin.length === tag.length + 72;
+
+export type Prepared =
+  | { readonly kind: "nothing" }
+  | { readonly kind: "conflicts"; readonly conflicts: ReadonlyArray<PatchConflict> }
+  | {
+    readonly kind: "ready";
+    /** What the person reads, each line as `ployz deploy` prints it. */
+    readonly lines: ReadonlyArray<SignedLine>;
+    readonly specs: ReadonlyArray<RequestedServiceSpec>;
+    readonly removals: ReadonlyArray<string>;
+    /** The tags to pin before signing. */
+    readonly tags: ReadonlyArray<string>;
+  };
+
+/** `staged` landed on what this browser read, or why it can't deploy yet. */
+export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>): Prepared {
+  const landed = overlayPatch(staged, live.installed, live.complete);
+  if (landed.conflicts.length > 0) return { kind: "conflicts", conflicts: landed.conflicts };
+  const specs = landed.targets.filter((target) => !target.settled).map((target) => target.spec);
+  if (specs.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
+  const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !built(image)))];
+  return { kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere), specs, removals: landed.removals, tags };
+}
+
+export type Pinned = { readonly ok: true; readonly specs: RequestedServiceSpec[]; readonly pins: ReadonlyArray<{ readonly tag: string; readonly image: string }> }
+  | { readonly ok: false; readonly why: string };
+
+/** `specs` with each tag set to the digest Cloud read for it, refusing any pin that isn't that tag by digest. */
+export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: ReadonlyArray<{ readonly tag: string; readonly image: string }>): Pinned {
+  const byTag = new Map(pins.map((pin) => [pin.tag, pin.image]));
+  for (const [tag, image] of byTag) {
+    if (!pinsTag(tag, image)) return { ok: false, why: `Ployz Cloud named ${image} for ${tag}, which isn't that tag by digest. Nothing was signed.` };
+  }
+  const pinned: RequestedServiceSpec[] = [];
+  for (const spec of specs) {
+    const { image } = spec.container;
+    if (byDigest(image)) {
+      pinned.push(spec);
+      continue;
+    }
+    // A build's name alone would run whatever a later push put under it.
+    if (built(image)) return { ok: false, why: `${spec.name} runs a build no digest names. Deploy it through its automatic deploy rule. Nothing was signed.` };
+    const pin = byTag.get(image);
+    if (pin === undefined) return { ok: false, why: `No digest was read for ${image}. Nothing was signed.` };
+    pinned.push({ ...spec, container: { ...spec.container, image: pin } });
+  }
+  return { ok: true, specs: pinned, pins: [...byTag].map(([tag, image]) => ({ tag, image })) };
+}
+
+/** How long a Deploy's passkey answer stays open on the Servers. */
+const WINDOW_MS = 10 * 60_000;
+
+/**
+ * One version of each spec, signed in one passkey prompt by `sign`, which answers the bundle. Each step rides the
+ * answered bundle, as a Server checks it.
+ */
+export async function signVersions(
+  asked: { readonly cluster: string; readonly namespace: string; readonly specs: ReadonlyArray<RequestedServiceSpec> },
+  sign: (bundle: string) => Promise<Signed>,
+): Promise<Signed[]> {
+  const { patchVersions } = await import("@ployz/sdk/authority");
+  const now = Date.now();
+  const draft = patchVersions({
+    cluster: asked.cluster, namespace: asked.namespace, specs: asked.specs,
+    operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
+  });
+  const bundle = await sign(draft.bundle);
+  return draft.steps.map((step) => ({ body: step.body, signatures: [], proposal: bundle }));
+}

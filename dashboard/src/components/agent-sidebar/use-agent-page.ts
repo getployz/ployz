@@ -1,25 +1,25 @@
 import { useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useMatch, useParams } from "@tanstack/react-router";
 import type { DashboardScope } from "#/components/shell/dashboard-navigation-model";
 import { useDashboardSection } from "#/components/shell/use-dashboard-section";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import type { PageContext } from "#/modules/agent/page-context";
-import { servicesQuery, useCachedStoreView } from "#/modules/config-store/store-view.queries";
+import type { LiveNamespace } from "#/modules/live-cluster/live-cluster";
 
 /**
- * Where the member is, for the agent. The Service is named the way tools take it, read from the Services the Environment
- * route already loaded; until they arrive the page names no Service.
+ * Where the member is, for the agent. The Service is named the way tools take it, read from what this browser last read
+ * of the Environment's Servers; until that arrives the page names no Service.
  */
 export function useAgentPage(scope: DashboardScope): PageContext {
   const page = useDashboardSection();
-  const { serviceId, deploymentId, serverId } = useParams({ strict: false });
+  const queryClient = useQueryClient();
+  const { serviceId, serverId } = useParams({ strict: false });
   const [project, environment] = scope.kind === "environment" ? [scope.projectSlug, scope.environmentSlug] : [];
-  const listed = useCachedStoreView(scope.organizationSlug,
-    serviceId !== undefined && project !== undefined && environment !== undefined ? servicesQuery({ project, environment }) : null);
-  const environmentId = useMatch({ from: ENVIRONMENT_ROUTE_FROM, shouldThrow: false })
-    ?.loaderData?.environmentId;
-  const environment_id = environment === undefined ? undefined : environmentId;
-  const service = listed?.ok ? listed.value.services.find((candidate) => candidate.id === serviceId)?.name : undefined;
-  return useMemo(() => ({ page, project, environment, environment_id, service, deployment: deploymentId, server: serverId }),
-    [page, project, environment, environment_id, service, deploymentId, serverId]);
+  const loaded = useMatch({ from: ENVIRONMENT_ROUTE_FROM, shouldThrow: false })?.loaderData;
+  const environment_id = environment === undefined ? undefined : loaded?.environmentId;
+  const reads = loaded === undefined ? [] : queryClient.getQueriesData<LiveNamespace>({ queryKey: ["live-namespace", loaded.namespace] });
+  const service = reads.flatMap(([, read]) => read?.services ?? []).find((candidate) => candidate.id === serviceId)?.name;
+  return useMemo(() => ({ page, project, environment, environment_id, service, server: serverId }),
+    [page, project, environment, environment_id, service, serverId]);
 }

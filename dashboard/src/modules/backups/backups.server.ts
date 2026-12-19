@@ -9,7 +9,7 @@ import { rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealingRecovery } from "#/modules/sealing/sealing-key.server";
 import { Unavailable, Validation } from "#/server/public-error";
-import { type BackedUpVolume, type BackupsOverview, type BucketTerms, type PasskeyBucketApproval, backupOf, bucketOf, withUnprotected } from "./backups";
+import { type BackedUpVolume, type BackupsOverview, type BucketTerms, type PasskeyBucketApproval, backupOf, bucketOf } from "./backups";
 
 const UNANSWERED = "Your servers didn't answer. Try again.";
 const NO_RECOVERY_CODE = "Make a recovery code first: ployz recovery rotate.";
@@ -55,13 +55,13 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
   return {
     state: "ready",
     bucket: bucketOf(read.listed),
-    volumes: withUnprotected(read.listed.volumes.map((volume): BackedUpVolume => ({
+    volumes: read.listed.volumes.map((volume): BackedUpVolume => ({
       origin: volume.volume,
       name: null,
       environment: null,
       volume: null,
       backups: volume.backups.map(backupOf),
-    })), []),
+    })),
   } satisfies BackupsOverview;
 });
 

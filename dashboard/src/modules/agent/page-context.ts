@@ -12,13 +12,12 @@ export const PageContext = Schema.Struct({
   environment_id: Schema.optional(Value),
   /** The Service's name, the way tools take it. */
   service: Schema.optional(Value),
-  deployment: Schema.optional(Value),
   server: Schema.optional(Value),
 });
 export type PageContext = typeof PageContext.Type;
 
 const TAG = "<dashboard-page ";
-const ORDER = ["page", "project", "environment", "environment_id", "service", "deployment", "server"] as const satisfies ReadonlyArray<keyof PageContext>;
+const ORDER = ["page", "project", "environment", "environment_id", "service", "server"] as const satisfies ReadonlyArray<keyof PageContext>;
 
 const escape = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

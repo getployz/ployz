@@ -8,7 +8,7 @@ import type { PagePlace } from "#/modules/agent/page-context";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
-import type { StoreResult } from "#/modules/config-store/store.contract";
+import type { StoreResult } from "#/lib/refusal";
 import { refused } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
 import type { AgentCaller } from "#/modules/identity/actor";

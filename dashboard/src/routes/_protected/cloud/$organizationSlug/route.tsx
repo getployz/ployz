@@ -7,6 +7,7 @@ import { useOrganizationChanges } from "#/collections/org-changes.stream";
 import { requireOrganizationWithOrgStore } from "#/modules/organization/organization.route-data";
 import { carriedIntent, IntentSearch } from "#/modules/onboarding/intent";
 import { DashboardShell } from "#/components/shell/dashboard-shell";
+import { LiveClusterProvider } from "#/modules/live-cluster/live-cluster-provider";
 import type { DashboardScope } from "#/components/shell/dashboard-navigation-model";
 import { rememberSelectedOrganization, useOrganizationName } from "#/modules/organization/organization-state.queries";
 import { RuntimeProvider } from "#/providers/runtime-provider";
@@ -49,7 +50,9 @@ function RouteComponent() {
 
   return (
     <RuntimeProvider organizationSlug={params.organizationSlug}>
-      <OrganizationLayout />
+      <LiveClusterProvider organizationSlug={params.organizationSlug}>
+        <OrganizationLayout />
+      </LiveClusterProvider>
     </RuntimeProvider>
   );
 }

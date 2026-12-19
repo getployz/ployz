@@ -5,7 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { checkedNow, type EncryptedSecretValue } from "#/db/tables";
 import type { OperationAsked } from "#/modules/operations/asked";
 import type { Gate } from "#/modules/operations/gate.server";
-import type { StoreResult } from "#/modules/config-store/store.contract";
+import type { StoreResult } from "#/lib/refusal";
 import type { StoreRefusal } from "#/lib/refusal";
 import type { Actor } from "#/modules/identity/actor";
 import { decryptPairingSecret, foundingClaimFresh, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";

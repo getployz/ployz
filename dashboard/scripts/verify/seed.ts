@@ -4,14 +4,16 @@
 // `cookie`, `graceCookie` and `linusCookie`). cli-as.sh signs a CLI in with a cookie.
 //
 // Ada Lovelace owns organization `ada`; Grace Hopper is an admin and Linus Torvalds a member there. A fake Server is
-// paired there, with a throwaway Sealing Key no Server holds; nothing answers it. VERIFY_REAL_SERVERS=1 leaves pairing to
-// the real Servers that enroll next.
+// paired there, with a throwaway Sealing Key no Server holds; nothing answers it, and shop--production's inbox holds a
+// staged image change and an agent's proposal. VERIFY_REAL_SERVERS=1 leaves pairing to the real Servers that enroll next.
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { Effect } from "effect";
 import { linkGithubInstallation, upsertCachedGithubRepositories, upsertGithubInstallation } from "#/modules/github/github.repository";
+import { stagePatch } from "@ployz/sdk/config";
+import { propose, saveStaging } from "#/modules/drafts/drafts.server";
 import { InngestClient, type PloyzInngest } from "#/modules/inngest/client";
 import { account, session, user } from "#/modules/identity/tables";
 import { clusterSealingKey, organizationMachine } from "#/modules/machines/tables";
@@ -134,6 +136,19 @@ export const seed = Effect.gen(function* () {
     if (process.env["PLOYZ_VERIFY_RUNTIME"] === "1") {
       yield* syncServerOfflineNotifications(organizationId, { machines: verifyRuntimeMachineRows(), incomplete: [] });
     }
+    // The inbox the CLI and the dashboard share: a change staged on shop's web, and an agent's proposal beside it. No
+    // Server answers the fake one, so the canvas can't land them on anything.
+    const web = "0123456789abcdef0123456789abcdef";
+    yield* saveStaging(organizationId, "shop--production", stagePatch({ namespace: "shop--production" }, {
+      stage: { service_id: web, name: "web", edit: { image: { from: "nginx:1.28-alpine", to: "nginx:1.29-alpine" } } },
+    }), 0, { kind: "person", userId: ada.id });
+    yield* propose(organizationId, {
+      title: "Turn on debug logs",
+      author: { kind: "agent", userId: ada.id, client: "claude" },
+      patch: stagePatch({ namespace: "shop--production" }, {
+        stage: { service_id: web, name: "web", edit: { var: { key: "LOG_LEVEL", from: "info", to: "debug" } } },
+      }),
+    });
   }
 
   // Everyone signed up past the passkey page and finished each Organization's Setup, so pages open as they would for them.

@@ -17,7 +17,7 @@ import { MembersSettings } from "#/routes/_protected/cloud/$organizationSlug/_or
 import { SupportAccessSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/support-access-section";
 import { OrganizationNameSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/organization-name-section";
 import { EnrollmentSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/enrollment-section";
-import { StoreOrganizationDanger } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger";
+import { OrganizationDanger } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/organization-danger";
 import { BackupsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/backups-settings";
 import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings";
 import { organizationTrash } from "#/modules/trash/trash.queries";
@@ -122,7 +122,7 @@ function GeneralSection({ organizationSlug }: { organizationSlug: string }) {
       <OrganizationNameSection organizationSlug={organizationSlug} />
       <EnrollmentSection organizationSlug={organizationSlug} />
       {supportAvailable ? <SupportAccessSection organizationSlug={organizationSlug} /> : null}
-      <StoreOrganizationDanger organizationSlug={organizationSlug} />
+      <OrganizationDanger organizationSlug={organizationSlug} />
     </div>
   );
 }

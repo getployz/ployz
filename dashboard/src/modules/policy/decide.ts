@@ -1,7 +1,11 @@
 import { type Caller, type Credential, OUTSIDE_ENVIRONMENT, throughAgent } from "#/modules/identity/actor";
 import { OPERATIONS } from "#/modules/operations/operations";
 import { can, PERMISSIONS, PERSON_ONLY, type Permission, type PermissionRole, refusalFor, reads } from "#/modules/organization/permissions";
-import { type AskOrAllow, type ConfigCommand, type DestructiveKind } from "#/modules/config-store/store-view-types";
+/** Whether an Organization asks a person first, or allows it. */
+export type AskOrAllow = "ask" | "allow";
+
+/** What a destructive change destroys or stops. */
+export type DestructiveKind = "removes_service" | "deletes_volume" | "detaches_volume" | "removes_domain" | "removes_server" | "removes_member" | "changes_role" | "revokes_invite" | "stops_service" | "restarts_service" | "removes_organization" | "restores_volume";
 
 /**
  * Who acts: a member by role, or Ployz support while the Organization allows it, through a credential, from a surface.
@@ -343,22 +347,3 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
 
 /** What a denial says, or null when the decision allows or asks. */
 export const denied = (decision: Decision) => decision.effect === "deny" ? decision.reason : null;
-
-/** The change a Config Store command is, or null for a write that never asks anyone. */
-export const storeChange = (command: ConfigCommand): StoreChange | null => {
-  switch (command.command) {
-    case "publish":
-      return "save";
-    case "sync":
-    case "remove":
-    case "cancel":
-      return command.command;
-    case "deploy_preview":
-      return "deploy";
-    case "admit":
-      if (command.admit === "latest") return "deploy";
-      return command.admit === "deploy" || command.admit === "retry" || command.admit === "shut_down" ? command.admit : null;
-    default:
-      return null;
-  }
-};

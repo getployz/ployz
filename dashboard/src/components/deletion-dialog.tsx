@@ -19,7 +19,7 @@ import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
 import { useMinute } from "#/hooks/use-minute";
 import { toErrorMessage } from "#/lib/error-message";
-import type { DeletionCheck, DeletionItem } from "#/modules/config-store/deletion";
+import type { DeletionCheck, DeletionItem } from "#/components/deletion-items";
 import { keptAnswer, type Kept } from "#/modules/passkeys/kept-answer";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { lossMoment } from "#/utils/relative-time";
