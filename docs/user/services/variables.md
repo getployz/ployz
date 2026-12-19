@@ -227,7 +227,7 @@ variables, the [variables Ployz provides](#variables-ployz-provides), and other 
 exported variables. Tick **Exported** on a variable to add it to the suggestions; you can type a
 reference to any variable either way.
 
-![The New Variable dialog suggesting postgres's variables as you type a reference](../images/variable-reference.png)
+![The New Variable dialog suggesting postgres.PORT as you type a reference](../images/variable-reference.png)
 
 - A reference reads the service of that name in the same environment. In staging,
   `${{ postgres.DATABASE_URL }}` is staging's database.

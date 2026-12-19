@@ -16,6 +16,12 @@
           "button",
           "Create"
         ]
+      },
+      {
+        "show": [
+          "combobox",
+          "Choose a source"
+        ]
       }
     ]
   },
@@ -73,7 +79,10 @@
         "type": "traefik/whoami"
       },
       {
-        "wait": 3000
+        "show": [
+          "link",
+          "hub.docker.com/r/traefik/whoami"
+        ]
       }
     ]
   },
@@ -167,7 +176,7 @@
         "open": "/cloud/ada/shop/production/settings"
       },
       {
-        "wait": 4000
+        "wait": "a[href$=\"environment=staging\"]"
       },
       {
         "click": "a[href$=\"environment=staging\"]"
@@ -188,7 +197,10 @@
         "open": "/cloud/ada/~/settings"
       },
       {
-        "wait": 4000
+        "show": [
+          "textbox",
+          "Display name"
+        ]
       }
     ]
   },
@@ -211,7 +223,7 @@
         ]
       },
       {
-        "wait": 5000
+        "wait": ".cm-line"
       }
     ],
     "element": [
@@ -299,15 +311,16 @@
       },
       {
         "show": [
-          "textbox",
-          "Stop grace period"
+          "region",
+          "Deploy"
         ]
       }
     ],
     "element": [
       "region",
-      "Resource inspector"
-    ]
+      "Deploy"
+    ],
+    "height": 1200
   },
   {
     "image": "variable-reference.png",
@@ -355,10 +368,13 @@
         ]
       },
       {
-        "type": "${{postgres."
+        "type": "${{postgres.PO"
       },
       {
-        "wait": 2000
+        "show": [
+          "button",
+          "postgres.PORT"
+        ]
       }
     ]
   },
@@ -381,7 +397,7 @@
         ]
       },
       {
-        "wait": 5000
+        "wait": ".cm-line"
       },
       {
         "click": ".cm-content"
@@ -399,7 +415,7 @@
         ]
       },
       {
-        "wait": 2000
+        "text": "3 changes"
       },
       {
         "click": [

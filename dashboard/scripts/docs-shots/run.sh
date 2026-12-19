@@ -1,29 +1,22 @@
 #!/usr/bin/env bash
-# Retakes the docs/user screenshots listed in shots.json on the verify-dashboard seed.
-# Usage: scripts/docs-shots/run.sh [IMAGE...]   every shot the seed can take, or only these
-# A shot whose `needs` names something this run lacks (SERVERS=1, another seed app) is listed and skipped.
-# KEEP=1 leaves the dashboard running afterwards.
 set -euo pipefail
 dash=$(cd "$(dirname "$0")/../.." && pwd)
 shots=$dash/scripts/docs-shots/shots.json
 images=$(cd "$dash/../docs/user/images" && pwd)
 run=$dash/.verify/run
 
+[ ! -f "$run/session" ] || agent-browser --session "$(cat "$run/session")" close > /dev/null
 VERIFY_IDLE_TIMEOUT=0 "$dash/scripts/verify/up.sh" > /dev/null
 [ "${KEEP:-0}" = 1 ] || trap '"$dash/scripts/verify/down.sh" > /dev/null' EXIT
 "$dash/scripts/verify/as.sh" ada > /dev/null
 base=http://localhost:$(sed -n 's/^PORT=//p' "$run/env")
 S=$(cat "$run/session")
 ab() { agent-browser --session "$S" "$@" > /dev/null; }
-ab set viewport 1280 800
-ab set media dark
+ab set media dark reduced-motion
 
-# The first element in page order whose role is $1 and whose accessible name starts with $2, waiting up to 90s for it.
-# A page open across a reseed can stay empty until reloaded, so it reloads once after 20s.
-ref() {
+wait_for_first() {
   local found
-  for second in $(seq 90); do
-    if [ "$second" = 20 ]; then ab reload; fi
+  for _ in $(seq 90); do
     found=$(agent-browser --session "$S" --json snapshot -i | jq -r --arg role "$1" --arg name "$2" '
       .data.refs | to_entries | sort_by(.key[1:] | tonumber)
       | map(select(.value.role == $role and (.value.name | startswith($name)))) | first | .key // empty')
@@ -43,15 +36,19 @@ step() {
     click | show)
       local at
       if [ "$(jq -r type <<< "$value")" = string ]; then at=$(jq -r . <<< "$value")
-      else at=$(ref "$(jq -r '.[0]' <<< "$value")" "$(jq -r '.[1]' <<< "$value")"); fi
+      else at=$(wait_for_first "$(jq -r '.[0]' <<< "$value")" "$(jq -r '.[1]' <<< "$value")"); fi
       if [ "$kind" = click ]; then ab click "$at"; else ab scrollintoview "$at"; fi
       ;;
     press) ab press "$(jq -r . <<< "$value")" ;;
     type) ab keyboard type "$(jq -r . <<< "$value")" ;;
     wait) ab wait "$(jq -r . <<< "$value")" ;;
+    text) ab wait --text "$(jq -r . <<< "$value")" ;;
     *) echo "run.sh: unknown step $kind" >&2; return 1 ;;
   esac
 }
+
+ab open "$base/cloud/ada/shop/production"
+ab wait --text "acme.com" || ab reload
 
 wanted=("$@")
 taken=() skipped=()
@@ -60,13 +57,15 @@ while IFS= read -r shot; do
   if [ ${#wanted[@]} -gt 0 ] && [[ " ${wanted[*]} " != *" $image "* ]]; then continue; fi
   needs=$(jq -r '.needs // [] | join(", ")' <<< "$shot")
   if [ -n "$needs" ]; then skipped+=("$image: needs $needs"); continue; fi
+  ab set viewport 1280 "$(jq -r '.height // 800' <<< "$shot")"
   while IFS= read -r one; do step "$one"; done < <(jq -c '.steps[]' <<< "$shot")
-  ab wait 1500
   case $(jq -r '.element | type' <<< "$shot") in
-    null) ab screenshot "$images/$image" ;;
-    array) ab screenshot "$(ref "$(jq -r '.element[0]' <<< "$shot")" "$(jq -r '.element[1]' <<< "$shot")")" "$images/$image" ;;
-    *) ab screenshot "$(jq -r .element <<< "$shot")" "$images/$image" ;;
+    null) element= ;;
+    array) element=$(wait_for_first "$(jq -r '.element[0]' <<< "$shot")" "$(jq -r '.element[1]' <<< "$shot")") ;;
+    *) element=$(jq -r .element <<< "$shot"); ab wait "$element" ;;
   esac
+  ab wait --fn "document.getAnimations().every(a => a.playState !== 'running')"
+  if [ -n "$element" ]; then ab screenshot "$element" "$images/$image"; else ab screenshot "$images/$image"; fi
   taken+=("$image")
 done < <(jq -c '.[]' "$shots")
 
