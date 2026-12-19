@@ -196,6 +196,9 @@ impl ClientAccess {
 pub struct TrustedClient {
     pub key: ClientKey,
     pub access: ClientAccess,
+    /// When the bundle that trusted it was issued, so an older approval never replaces a
+    /// newer one.
+    pub issued_at: Timestamp,
     pub expires_at: Timestamp,
     pub approved_by: super::trusted_key::PasskeyApprover,
 }

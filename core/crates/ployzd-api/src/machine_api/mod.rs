@@ -317,9 +317,10 @@ async fn refuse_remote(
     if !allowed {
         return Some(tonic::Status::unauthenticated("management credential revoked").into_http());
     }
-    let scope = record
-        .management_scope(&remote)
-        .unwrap_or(ManagementScope::Operator);
+    // An approval that ends between the two reads above holds no scope, never Operator.
+    let Some(scope) = record.management_scope(&remote) else {
+        return Some(tonic::Status::unauthenticated("management credential revoked").into_http());
+    };
     if let Some(refused) = refuse_scope(request.uri().path(), scope) {
         return Some(refused);
     }

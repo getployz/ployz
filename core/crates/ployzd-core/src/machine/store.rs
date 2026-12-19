@@ -1413,7 +1413,9 @@ impl LocalMachineStore {
     }
 
     /// Trust `trusted` as a browser's or visitor's key, in place of an approval it already
-    /// holds. Returns whether the record changed.
+    /// holds that an earlier bundle issued. An approval no newer than the one held changes
+    /// nothing, so a replay of an older one never widens a narrower re-approval. Returns
+    /// whether the record changed.
     ///
     /// # Errors
     /// Returns [`StoreError::KeyRemoved`] for a key this Machine removed, and a storage
@@ -1427,7 +1429,11 @@ impl LocalMachineStore {
             return Err(StoreError::KeyRemoved(KeyRef::Client { key: trusted.key }));
         }
         self.commit_if_changed(|record| {
-            if record.clients.contains(&trusted) {
+            if record
+                .clients
+                .iter()
+                .any(|held| held.key == trusted.key && held.issued_at >= trusted.issued_at)
+            {
                 return Ok(false);
             }
             record.clients.retain(|client| client.key != trusted.key);

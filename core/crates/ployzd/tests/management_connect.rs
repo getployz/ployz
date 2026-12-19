@@ -1141,6 +1141,7 @@ async fn approve_client(
                     TrustedClient {
                         key,
                         access,
+                        issued_at: Timestamp::now(),
                         expires_at: Timestamp::now().plus(lifetime),
                         approved_by: PasskeyApprover::Server,
                     },

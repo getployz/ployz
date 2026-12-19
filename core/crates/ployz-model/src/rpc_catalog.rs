@@ -137,7 +137,7 @@ macro_rules! rpc_catalog {
                 KeepKeyCopy: (keep_key_copy, KeepKeyCopyRequest, KeyCopyKept, KEEP_KEY_COPY_CAPABILITY, "ployz.backup.key-copy.v1", Cluster, Full, WantedState),
                 ReadBucketKeyCopy: (read_bucket_key_copy, ReadBucketKeyCopyRequest, BucketKeyCopyRead, READ_BUCKET_KEY_COPY_CAPABILITY, "ployz.backup.key-copy.read.v1", Always, Full, Read),
                 ReadBucketRecord: (read_bucket_record, ReadBucketRecordRequest, BucketRecordRead, READ_BUCKET_RECORD_CAPABILITY, "ployz.backup.record.read.v1", Cluster, Full, Read),
-                ListBucketBackups: (list_bucket_backups, ListBucketBackupsRequest, BucketBackups, LIST_BUCKET_BACKUPS_CAPABILITY, "ployz.backup.list.v1", Cluster, ReadOnly, Read),
+                ListBucketBackups: (list_bucket_backups, ListBucketBackupsRequest, BucketBackups, LIST_BUCKET_BACKUPS_CAPABILITY, "ployz.backup.list.v1", Cluster, Operator, Read),
                 ReadClusterName: (read_cluster_name, ReadClusterNameRequest, ClusterNamed, READ_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.read.v1", Cluster, ReadOnly, Read),
                 SetClusterName: (set_cluster_name, SetClusterNameRequest, ClusterNamed, SET_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.v1", Cluster, Operator, WantedState),
                 SetClusterDoors: (set_cluster_doors, SetClusterDoorsRequest, ClusterDoorsDeclared, SET_CLUSTER_DOORS_CAPABILITY, "ployz.cluster.doors.v1", Cluster, Operator, WantedState),

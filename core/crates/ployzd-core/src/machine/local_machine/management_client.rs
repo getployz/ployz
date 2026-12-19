@@ -290,6 +290,11 @@ fn removal(code: DeviceCode, removed: bool, by: PasskeyApprover) -> DeviceSet {
     }
 }
 
+/// Whether `key` is a browser's or visitor's here, live or expired.
+fn holds_client(record: &crate::machine::LocalMachineRecord, key: ClientKey) -> bool {
+    record.clients().iter().any(|client| client.key == key)
+}
+
 /// Trust `key` here over the grant `prior` names, approved by `by` under a bundle issued at
 /// `issued_at`, refusing a key that collides with one held by another kind or another
 /// passkey's credential, so a CI or agent key never shares its key with a Device or
@@ -322,6 +327,9 @@ fn trust(
     }
     match key {
         NewKey::Device { key } => {
+            if holds_client(record, ClientKey::from(key)) {
+                return Err(Error::KeyIsClient(code));
+            }
             if record
                 .passkeys()
                 .iter()
@@ -374,7 +382,7 @@ fn trust(
             }
             // A key any other slot holds keeps its connection, so it never becomes a grant
             // that removing it later would leave connected.
-            if record.admits_management_client(&client) {
+            if record.admits_management_client(&client) || holds_client(record, client) {
                 return Err(Error::KeyIsClient(code));
             }
             if record
@@ -423,6 +431,7 @@ fn trust(
                     TrustedClient {
                         key: client,
                         access,
+                        issued_at,
                         expires_at,
                         approved_by: by,
                     },
@@ -1739,6 +1748,45 @@ mod tests {
         };
         assert!(matches!(
             local.key_step(trust_step(&local, device)).await,
+            Err(Error::KeyIsClient(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_older_approval_never_replaces_a_newer_one_and_a_device_never_shares_a_browser_key()
+    {
+        use ployz_core::authority::{ClientAccess, ClientScope};
+        let dir = tempfile::tempdir().unwrap();
+        let local = keyed(dir.path()).await;
+        let browser = |scope| ClientAccess::Browser { scope };
+        let soon = Timestamp::now().plus(10 * 60 * 1000);
+        let (key, wide) = client(browser(ClientScope::Operator), soon);
+        let narrow = NewKey::Client {
+            key,
+            access: browser(ClientScope::ReadOnly),
+            expires_at: soon,
+        };
+        let older = trust_step_at(&local, (wide, None), minutes_ago(2));
+        local
+            .key_step(trust_step_at(&local, (narrow, None), minutes_ago(1)))
+            .await
+            .unwrap();
+        assert_eq!(
+            local.key_step(older).await.unwrap(),
+            DeviceSet::AlreadyApproved {
+                code: KeyRef::Client { key }.code()
+            }
+        );
+        assert_eq!(
+            local.record().management_scope(&key),
+            Some(ManagementScope::ReadOnly)
+        );
+        assert!(matches!(
+            local
+                .set_device(SetDeviceRequest::Approve {
+                    key: DeviceKey::from_bytes(*key.as_bytes()),
+                })
+                .await,
             Err(Error::KeyIsClient(_))
         ));
     }

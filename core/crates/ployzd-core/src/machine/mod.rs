@@ -477,7 +477,11 @@ impl LocalMachineRecord {
     /// Whether this Machine removed `key` for good.
     #[must_use]
     pub fn removes_key(&self, key: &ployz_core::authority::KeyRef) -> bool {
-        self.removed_keys.contains(key)
+        match key {
+            ployz_core::authority::KeyRef::Client { key } => self.removed_clients.contains(key),
+            ployz_core::authority::KeyRef::Signing { .. }
+            | ployz_core::authority::KeyRef::Passkey { .. } => self.removed_keys.contains(key),
+        }
     }
 
     /// Whether this Machine saw the Member with `id`, or with WireGuard key `public_key`,

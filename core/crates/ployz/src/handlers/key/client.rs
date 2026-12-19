@@ -43,7 +43,10 @@ pub(super) fn add(
         let signing = signing(leaf)?;
         let mut client = route::connect_full(leaf, context(leaf)).await?;
         let roster = Roster::read(&mut client).await?;
-        let expires_at = Timestamp::now().plus(access.max_lifetime_millis());
+        // A Server whose clock runs behind this computer's still takes the whole lifetime.
+        let expires_at = Timestamp::now().plus(
+            access.max_lifetime_millis() - ployz_core::authority::validity::CLOCK_SKEW_MILLIS,
+        );
         let trust = KeyChange::Trust {
             key: Box::new(NewKey::Client {
                 key,

@@ -170,7 +170,7 @@ impl LocalMachine {
         }
         let held = record
             .management_scope(&remote)
-            .unwrap_or(ManagementScope::Operator);
+            .ok_or(Error::ManagementRevoked)?;
         Ok(self.call.scope.min(held))
     }
 

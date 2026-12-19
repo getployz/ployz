@@ -471,13 +471,14 @@ where
 /// visitor key expires on this Machine's clock.
 async fn revoked(mut records: watch::Receiver<Arc<LocalMachineRecord>>, remote: ClientKey) {
     loop {
+        if !records.borrow().admits_management_client(&remote) {
+            return;
+        }
         let now = ployz_core::authority::Timestamp::now().as_millis();
         let left = records
             .borrow()
             .client_expires_at(&remote)
-            .map(|at| at.as_millis())
-            .filter(|at| *at > now)
-            .map(|at| Duration::from_millis(at - now));
+            .map(|at| Duration::from_millis(at.as_millis().saturating_sub(now)));
         let expiry = async {
             match left {
                 Some(left) => tokio::time::sleep(left).await,
