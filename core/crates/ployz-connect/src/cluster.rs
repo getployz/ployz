@@ -229,7 +229,7 @@ impl Client {
             false,
             self.session.cluster.as_ref().map(|cluster| &cluster.expect),
         ));
-        let mut client = match route.listed {
+        let mut client = match route.missed_cap {
             None => dial.await?,
             Some(unanswered) if unanswered.load(Ordering::Relaxed) => {
                 return Err(listed_unanswered());

@@ -1036,14 +1036,14 @@ fn directory_discovery_lets_a_route_the_person_names_win_over_a_listed_one() {
         "a listed route took the named Server's place"
     );
     assert!(
-        to_added.listed.is_none(),
+        to_added.missed_cap.is_none(),
         "the named route has no listed cap"
     );
     assert!(
         added
             .to(&machine_id('c').to_string())
             .unwrap()
-            .listed
+            .missed_cap
             .is_some(),
         "c lost its cap"
     );

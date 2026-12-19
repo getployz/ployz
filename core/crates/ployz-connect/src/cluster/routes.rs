@@ -29,7 +29,7 @@ pub(super) struct Route<'a> {
     pub(super) held: &'a Held,
     /// Set once a dial to a Server only an entry's listing named missed [`LISTED_DIAL_CAP`];
     /// `None` for a route the person or Cloud chose.
-    pub(super) listed: Option<&'a AtomicBool>,
+    pub(super) missed_cap: Option<&'a AtomicBool>,
 }
 
 /// The connection to each Server a command may call directly, and whether it reaches
@@ -209,23 +209,22 @@ impl Routes {
         Some(Route {
             connection: self.connections.get(*index)?,
             held,
-            listed: (*index >= self.listed_from).then_some(unanswered),
+            missed_cap: (*index >= self.listed_from).then_some(unanswered),
         })
     }
 
-    /// Drop the held client, and let a listed Server that missed its cap be dialled again: a
-    /// call that waits on a restarting Server redials on purpose.
     pub(super) async fn redial(&self, machine: &str) {
         if let Some(route) = self.to(machine) {
             route.held.lock().await.take();
-            if let Some(unanswered) = route.listed {
+            if let Some(unanswered) = route.missed_cap {
                 unanswered.store(false, std::sync::atomic::Ordering::Relaxed);
             }
         }
     }
 
-    /// These routes with `added`, a connection the person named, in front of any route an
-    /// entry's listing gave its Server. Listed routes to other Servers keep their cap.
+    /// These routes with `added`, a connection the person named, in place of any route an
+    /// entry's listing gave its Server; unchanged when a chosen route already names that
+    /// Server. Listed routes to other Servers keep their cap.
     #[must_use]
     pub fn with_chosen(&self, added: Connection) -> Self {
         let (chosen, listed) = self.connections.split_at(self.listed_from);

@@ -53,8 +53,7 @@ struct Fleet {
     proxies: Mutex<Vec<(MachineId, String)>>,
     /// Machines that refuse a tunnel to this client, as one without Full scope there does.
     refuse_proxy: Vec<MachineId>,
-    /// Machines whose dials hang for now, as a restarting daemon's do.
-    silent: Mutex<Vec<MachineId>>,
+    hanging: Mutex<Vec<MachineId>>,
 }
 
 #[tonic::async_trait]
@@ -62,9 +61,9 @@ impl Connector for Fleet {
     async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
         let machine = *connection.machine_id().unwrap();
         self.dials.lock().unwrap().push(machine);
-        let silent = self.silent.lock().unwrap().contains(&machine);
+        let hanging = self.hanging.lock().unwrap().contains(&machine);
         match self.channels.get(&machine) {
-            Some(channel) if !silent => Ok(channel.clone()),
+            Some(channel) if !hanging => Ok(channel.clone()),
             _ => std::future::pending().await,
         }
     }
@@ -148,7 +147,7 @@ async fn fleet(
         dials: Mutex::default(),
         proxies: Mutex::default(),
         refuse_proxy: Vec::new(),
-        silent: Mutex::default(),
+        hanging: Mutex::default(),
     });
     (fleet, log)
 }
@@ -505,7 +504,7 @@ async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_and_stays_
 async fn a_waiting_call_reaches_a_listed_server_once_it_answers_again() {
     let (a, b) = (id('a'), id('b'));
     let (fleet, _log) = fleet(&[(a, Answer::Lists), (b, Answer::Lists)], &[]).await;
-    fleet.silent.lock().unwrap().push(b);
+    fleet.hanging.lock().unwrap().push(b);
     let entered = client(&fleet, a, &[]).await;
     let listed = Peer {
         machine_id: b,
@@ -521,7 +520,7 @@ async fn a_waiting_call_reaches_a_listed_server_once_it_answers_again() {
     let back = Arc::clone(&fleet);
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-        back.silent.lock().unwrap().clear();
+        back.hanging.lock().unwrap().clear();
     });
     let target = MachineTarget::from(&b);
     client
