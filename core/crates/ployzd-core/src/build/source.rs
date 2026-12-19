@@ -331,7 +331,7 @@ fn deployment_build(
     })
     .map_err(|error| error.message)?;
     let input = prepared
-        .input_of(&service)
+        .input_of(service)
         .ok_or("The deployment doesn't build this service from Git.")?;
     let caller = match (authority, ruled) {
         (SourceAuthority::Signed { source, versions }, _) => {
@@ -349,7 +349,7 @@ fn deployment_build(
             signed.container.image = source.image().map_err(|_| UNSIGNED.to_owned())?;
             signed.mount_graph = signed
                 .mount_graph
-                .scope_to_namespace(&namespace)
+                .scope_to_namespace(namespace)
                 .map_err(|_| UNSIGNED.to_owned())?;
             let update = ResolvedUpdateConfig {
                 order: signed.update.order.unwrap_or(UpdateOrder::StartFirst),
@@ -388,7 +388,7 @@ fn deployment_build(
                     input.service,
                     policy.platforms.clone(),
                     policy.cache,
-                    &namespace,
+                    namespace,
                 )
                 .ok(),
                 None => Some(BuildPolicy::derive(
@@ -399,10 +399,10 @@ fn deployment_build(
                     policy.cache,
                 )),
             };
-            let approved = rule.service(&service).map(|approved| approved.template);
+            let approved = rule.service(service).map(|approved| approved.template);
             let template = match rule.preview {
-                Some(_) => preview_template(input.service, &namespace, false),
-                None => template(input.service, &namespace),
+                Some(_) => preview_template(input.service, namespace, false),
+                None => template(input.service, namespace),
             };
             if derived.as_ref() != Some(&policy) || template.ok() != approved {
                 return Err(UNRULED.into());
