@@ -5,7 +5,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 ### DEP-01 Stage a change and see it counted in the bottom bar
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/shop/production`, open a service, change a setting under **Settings** (handles in [changes-and-deploy.md](../skills/verify-dashboard/features/changes-and-deploy.md))
-- **Proof:** the field turns pink and its hover shows the running value; the bottom bar reads **N changes**; after a reload the change is still there and the running container is unchanged (`ployz ps`); **Auto-deploy**, **Wait for CI**, **Watch paths**, **Preferred Builder** apply at once and are not counted
+- **Proof:** the field turns pink and its hover shows the running value; the bottom bar reads **N changes**; after a reload the change is still there and the running container is unchanged (`ployz ps`)
 - **Needs:** 0 Machines (1 with SERVERS=1 to prove nothing restarted) · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -462,8 +462,8 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-52 Deploy on push
 - **Surface:** dashboard
-- **Reach:** **Auto-deploy** on; send `{"event":"push","installation":7,"repository":"acme/blog","ref":"refs/heads/main"}` to the fake GitHub; then turn **Auto-deploy** off and push again
-- **Proof:** a Deployment appears in **Runs** for the pushed commit shipping saved (not staged) changes; with Auto-deploy off, or another branch pushed, none appears
+- **Reach:** with a signed rule for `acme/blog` on `main`, send `{"event":"push","installation":7,"repository":"acme/blog","ref":"refs/heads/main"}` to the fake GitHub; then push another branch
+- **Proof:** a Server builds the pushed commit under the rule and both Servers run it; a push to another branch deploys nothing
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
 - **Compat:** Cloud→Server
@@ -495,24 +495,6 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Drive:** verify-server --cloud
 - **Compat:** CLI→daemon
 - **Docs:** deploy/github.md#approve-a-rule-for-deploys-on-push
-
-### DEP-56 Wait for CI before a push deploys
-- **Surface:** dashboard
-- **Reach:** **Settings → Source → Wait for CI** on; push; send a `check_suite` `completed` event with `conclusion` `failure`, then `success`
-- **Proof:** the push shows in **Runs** and `ployz deployment ls` as **Waiting for CI** named by commit; a failure reads **CI failed**; passing takes the next deployment number and deploys; a newer push replaces it; a cancelled one stays listed
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
-- **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
-- **Compat:** none
-- **Docs:** deploy/github.md#wait-for-ci
-
-### DEP-57 Deploy only when watched paths change
-- **Surface:** dashboard
-- **Reach:** **Settings → Source → Watch paths** → `apps/web/**` → **Add**; push a commit touching only `README.md`, then one touching `apps/web/x`
-- **Proof:** the first push starts no build for the service; the second does; a force push or a 300-file push deploys every service on the branch
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1, with fixture files)
-- **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
-- **Compat:** none
-- **Docs:** deploy/github.md#deploy-only-when-certain-files-change
 
 ### DEP-58 Deploy one app of a monorepo
 - **Surface:** dashboard

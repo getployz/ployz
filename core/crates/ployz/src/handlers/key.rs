@@ -91,7 +91,7 @@ pub(crate) fn add_command(command: Command) -> Command {
 pub(crate) fn scope_command(command: Command) -> Command {
     scope_args(base(
         command,
-        "Change where a CI or agent key may deploy, on every server",
+        "Change where an agent key may deploy, on every server",
     ))
     .after_help(concat!(
         "The flags name the whole new grant: a volume or name the key holds and the flags ",
@@ -117,10 +117,10 @@ pub(crate) fn scope_command(command: Command) -> Command {
 pub(crate) fn remove_command(command: Command) -> Command {
     base(
         command,
-        "Stop trusting a CI or agent key on every server, for good",
+        "Stop trusting an agent, browser or visitor key on every server, for good",
     )
     .after_help(concat!(
-        "It removes CI and agent keys, and browser and visitor keys typed in full. Remove a ",
+        "It removes agent keys, and browser and visitor keys typed in full. Remove a ",
         "device or passkey with ployz device rm.\n",
         "If the key leaked, deploy on a Device afterwards, answering y.\n\n",
         "Examples:\n",
@@ -130,7 +130,7 @@ pub(crate) fn remove_command(command: Command) -> Command {
 }
 
 pub(crate) fn list_command(command: Command) -> Command {
-    base(command, "List CI and agent keys and where each may deploy")
+    base(command, "List agent keys and where each may deploy")
 }
 
 fn code_arg() -> Arg {
@@ -262,7 +262,7 @@ pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                 "SERVERS",
                 "MISSING ON",
             ],
-            "No CI or agent keys.",
+            "No agent keys.",
         );
         for row in &rows {
             let missing = row
@@ -441,11 +441,13 @@ pub(super) enum Removing {
 impl Removing {
     pub(super) fn answer(self, code: DeviceCode, out: ui::Answer) -> Result<ui::Done, Error> {
         match self {
-            Self::Unread(unread) => out.fanout("servers", &None::<Vec<Answer>>, &unread, || {
-                ui::note(format_args!(
-                    "No server that answered holds a CI or agent key {code}. Nothing was removed."
-                ));
-            }).map_err(Into::into),
+            Self::Unread(unread) => out
+                .fanout("servers", &None::<Vec<Answer>>, &unread, || {
+                    ui::note(format_args!(
+                        "No server that answered holds an agent key {code}. Nothing was removed."
+                    ));
+                })
+                .map_err(Into::into),
             Self::Removed {
                 servers,
                 gaps,
@@ -477,7 +479,7 @@ pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<Removing
         let Some(key) = grant_key(code, &seen)? else {
             if unread.is_complete() {
                 return Err(Error::not_found(format!(
-                    "No server holds a CI or agent key {code}. Nothing was removed."
+                    "No server holds an agent key {code}. Nothing was removed."
                 ))
                 .hint(Hint::Next("ployz key ls".to_owned())));
             }
@@ -554,7 +556,7 @@ fn grant_key(
 ) -> Result<Option<SigningPublicKey>, Error> {
     if seen.iter().any(|(_, seen)| seen.personal) {
         return Err(Error::conflict(format!(
-            "{code} is a device or passkey, not a CI or agent key. Nothing was removed."
+            "{code} is a device or passkey, not an agent key. Nothing was removed."
         ))
         .hint(Hint::Next(format!("ployz device rm {code}"))));
     }

@@ -40,7 +40,7 @@ limit you mention comes with what to do instead.
 ## The reader's route
 
 The docs are a route, not a shelf. A newcomer goes: **deploy your first app** (Quick start) →
-**configure it** (variables, a database) → **test changes** (preview environments) → **get ready
+**configure it** (variables, a database) → **test changes** (a staging environment) → **get ready
 for production**. Reference pages sit beside that route for anyone who jumps straight in.
 
 Each general page has one job, and doesn't repeat the others:

@@ -49,7 +49,7 @@ See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key ls
 
-List CI and agent keys and where each may deploy
+List agent keys and where each may deploy
 
 ```sh
 ployz key ls [OPTIONS]
@@ -63,7 +63,7 @@ See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key rm
 
-Stop trusting a CI or agent key on every server, for good
+Stop trusting an agent, browser or visitor key on every server, for good
 
 ```sh
 ployz key rm [OPTIONS] <code>
@@ -75,7 +75,7 @@ ployz key rm [OPTIONS] <code>
 | `<code>` | The key's code from ployz key ls, or a browser or visitor key in full. |
 
 ```text
-It removes CI and agent keys, and browser and visitor keys typed in full. Remove a device or passkey with ployz device rm.
+It removes agent keys, and browser and visitor keys typed in full. Remove a device or passkey with ployz device rm.
 If the key leaked, deploy on a Device afterwards, answering y.
 
 Examples:
@@ -86,7 +86,7 @@ See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key rotate
 
-Replace a CI or agent key, and redeploy what it signed
+Replace an agent key, and redeploy what it signed
 
 ```sh
 ployz key rotate [OPTIONS] <code>
@@ -109,7 +109,7 @@ Examples:
 
 ## ployz key scope
 
-Change where a CI or agent key may deploy, on every server
+Change where an agent key may deploy, on every server
 
 ```sh
 ployz key scope [OPTIONS] <code>

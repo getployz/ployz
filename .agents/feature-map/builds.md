@@ -1,6 +1,6 @@
 # Builds
 
-How Ployz turns a Git service or an upload into an image: Railpack and Dockerfile builds, build-time variables and sealed values, the network fence around a build, where builds run (your Servers or GitHub Actions), the build order and Preferred Builder, which builds need approval, per-Server build limits, the build cache and its cleanup, and the GitHub connection that feeds all of it. Deploy-on-push, Wait for CI and the automatic deploy rule are in [deploy.md](deploy.md). Verifiers start with `ployz up` on a Standalone Boat Cluster (BLD-01, BLD-09), which always builds on a Server, then a local Cloud with `FAKE_GITHUB=1` for the GitHub entries. The lab has no ARM Machine and no real GitHub Actions runner: BLD-07 and a real Actions build in BLD-18 need them from outside.
+How Ployz turns a Git service or an upload into an image: Railpack and Dockerfile builds, build-time variables and sealed values, the network fence around a build, where builds run (your Servers or GitHub Actions), the build order, which builds need approval, per-Server build limits, the build cache and its cleanup, and the GitHub connection that feeds all of it. Deploy-on-push, Wait for CI and the automatic deploy rule are in [deploy.md](deploy.md). Verifiers start with `ployz up` on a Standalone Boat Cluster (BLD-01, BLD-09), which always builds on a Server, then a local Cloud with `FAKE_GITHUB=1` for the GitHub entries. The lab has no ARM Machine and no real GitHub Actions runner: BLD-07 and a real Actions build in BLD-18 need them from outside.
 
 ### BLD-01 Build an app with Railpack, no Dockerfile
 - **Surface:** CLI
@@ -172,15 +172,6 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
 - **Compat:** CLI→Cloud
 - **Docs:** builds/where-builds-run.md#choose-the-build-order; `ployz org build-order` itself **undocumented** (only --help)
-
-### BLD-21 Prefer a builder for one service
-- **Surface:** CLI
-- **Reach:** `ployz set web.preferredBuilder=machine-1`; `ployz set web --patch '{"preferredBuilder":"github"}'`; a name two Servers share (dashboard **Settings → Build → Preferred Builder**)
-- **Proof:** `ployz get web.preferredBuilder` shows machine-1's ID; the next build logs `Building on machine-1` with no deploy in between (applies at once); a shared name is refused listing both IDs; with **GitHub only** a service preferring a Server still builds on Servers
-- **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-server --cloud
-- **Compat:** none
-- **Docs:** builds/where-builds-run.md#prefer-a-builder-for-one-service
 
 ### BLD-22 Source size, submodule and LFS refusals
 - **Surface:** CLI

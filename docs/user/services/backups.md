@@ -72,7 +72,7 @@ A backup that others build on is kept until they're gone too, and its **kept unt
 that.
 
 These volumes aren't backed up: one that [allows shared writes](volumes.md#share-a-volume), one a
-global service mounts, one in a preview environment, and one no service mounts. Their
+global service mounts, and one no service mounts. Their
 backups stay until their **kept until** date, then go. So do a deleted volume's: you can restore
 them until then.
 

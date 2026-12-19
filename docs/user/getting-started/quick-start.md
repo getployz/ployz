@@ -99,5 +99,5 @@ The service's card turns **Online** and shows the address, like
 
 If the page doesn't load, see [My app isn't reachable](../troubleshooting/app-not-reachable.md).
 
-**Next:** [deploy your own app from GitHub](../deploy/github.md). Connecting GitHub also turns on
-deploy on push, and lets you turn on preview environments.
+**Next:** [deploy your own app from GitHub](../deploy/github.md). Connecting GitHub also lets you
+deploy on push.

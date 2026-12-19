@@ -3,7 +3,7 @@ title: Introduction
 description: What Ployz gives you, who it's for, what you need, what it costs and what you own.
 ---
 
-Ployz gives you what Railway or Heroku give you, Git push deploys, preview environments,
+Ployz gives you what Railway or Heroku give you, Git push deploys, environments,
 databases and https addresses, on Linux servers you own. Think of your servers as your own
 small cloud: you tell Ployz what to run from the dashboard, and your servers run it.
 
@@ -30,7 +30,7 @@ across your servers.
 
 ## Who it's for
 
-You have an app and want a platform's push to deploy, previews and dashboard, without paying a
+You have an app and want a platform's push to deploy, environments and dashboard, without paying a
 platform for the servers. Or you already run a server by hand and miss having a platform.
 
 You can invite your team to an organization as owners, admins or members. A volume lives on one

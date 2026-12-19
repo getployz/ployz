@@ -8,8 +8,8 @@ from the others. Every project starts with one, `production`. Another one, like 
 its own services with its own data, and nothing you do there touches production.
 
 Your servers know an environment by its name, `my-app--staging` for the project `my-app`, so it
-exists once they run something in it. An older environment named with one hyphen, like
-`my-app-staging`, keeps working.
+exists once they run something in it. A project's production made before 0.5, named
+`my-app-production`, keeps working; every other environment starts fresh as `my-app--<env>`.
 
 <!-- TODO(PR-19): reconcile with the browser-direct dashboard's environment switcher and its create and delete flows. -->
 
@@ -43,12 +43,12 @@ ployz service rm web --project my-app --env staging
 ployz deploy --project my-app --env staging
 ```
 
-Once no server runs anything in it, the environment is gone. Its volumes keep their data on their
-servers.
+Once no server runs a service in it, `ployz env ls` no longer lists it. Its volumes, with their
+data, stay on their servers: deleting a volume isn't available in this release.
 
 ### Delete a project
 
-A project is gone once none of its environments runs anything. Delete each of its environments as
-above.
+A project leaves `ployz project ls` once none of its environments runs a service. Delete each of
+its environments as above; their volumes stay on their servers.
 
 Next: [give each environment its own variables](../services/variables.md).

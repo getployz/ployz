@@ -135,13 +135,15 @@ How you say yes depends on where the change starts:
   agent, it never asks. Without `--yes`, it changes nothing, exits 4 with
   `confirmation_required`, and names the command to run again with `--yes`.
 - **In the dashboard**, confirming a dialog is your yes.
-- **From an agent**, a change goes to you as a proposal that lists what it does; nothing runs
-  until you take it and deploy it.
+- **From an agent**, a deploy that removes a service waits for a person to run `ployz deploy`.
+  Signed in to Ployz Cloud, an agent's changes go to you as a proposal; without Cloud, an agent
+  started with `ployz mcp --deploys allow` deploys the rest of what it staged on this computer.
 
 Which commands ask:
 
-- `ployz deploy` asks when it removes a service, and before it signs changes staged in Ployz
-  Cloud. Rolling out a new image or changing variables you staged on this computer never asks.
+- `ployz deploy` asks when it removes a service, and before it signs staged changes: changes
+  staged in Ployz Cloud every time, and changes staged on this computer unless `--yes` answers
+  ahead or there's no terminal to ask in.
 - `ployz org rm` and `ployz server forget` with no server named always ask. So do removing a
   member and changing a member's role.
 - `ployz server rm` and `ployz server forget SERVER` always ask.
@@ -151,13 +153,14 @@ Which commands ask:
 This keeps a well-behaved agent from deleting something by mistake. It doesn't stop a program
 that's trying to get around it: anything that holds your own `ployz` login can say yes to its own
 `ployz` request with `--yes`, as if you'd answered in a terminal. An
-[agent login](../cli/overview.md#log-an-agent-in) can't. Keep
+[agent login](../cli/overview.md#log-an-agent-in) can't: it holds no device key, so it signs no
+deploy at all. Keep
 [backups](../services/backups.md) of data you can't lose.
 
 ## Billing
 
-Ployz is free on your own servers: unlimited servers and projects, preview environments,
-generated https addresses and custom domains. Your hosting provider bills you for the servers.
+Ployz is free on your own servers: unlimited servers and projects, generated https addresses and
+custom domains. Your hosting provider bills you for the servers.
 
 Pay when your cluster is in production. **Production** is $10 a month with two servers included,
 then $5 for each extra server. Production pays for what Ployz Cloud runs for you:

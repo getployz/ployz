@@ -241,8 +241,6 @@ starts its own.
 
   A volume that no service kept in another region uses, on a server outside the region, leaves its
   service waiting [as above](#when-a-volume-is-outside-the-region). The services it shares another volume with deploy meanwhile.
-- **A preview environment runs its one replica in the region with the most replicas**: `syd` for
-  `{"fsn":1,"syd":3}`. When regions tie, it is the first by name.
 - **A drain keeps a replica in its region when the service has a count for that region.** The
   replica moves to another server there, or stays when there is none. If its server's region is
   no longer one the service has a count for, it moves to a server in any region that is. A
