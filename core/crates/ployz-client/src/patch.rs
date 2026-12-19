@@ -188,19 +188,7 @@ impl Fleet for Live<'_> {
         let machines = self.machines.clone();
         let (plan, census) =
             crate::deploy::pipeline::plan_namespace(self.client, intent, machines).await?;
-        let preview = plan.preview();
-        Ok(Planned {
-            touched: preview
-                .operations
-                .iter()
-                .map(|row| row.machine_id)
-                .collect(),
-            births: (preview.volumes_to_create.iter())
-                .filter(|volume| volume.first_copy.is_some())
-                .map(|volume| volume.name.clone())
-                .collect(),
-            plan: (plan, census),
-        })
+        Ok(planned(plan, census))
     }
 
     async fn confirm(
@@ -214,6 +202,20 @@ impl Fleet for Live<'_> {
         Approved::new(self.client.clone(), approvals)
             .confirm(&plan, Some(run), cancellation, progress, None, census)
             .await
+    }
+}
+
+/// What a run must lease for `plan`: every Server it sends a change to, not only those its
+/// operations run on.
+fn planned(plan: DeployPlan, census: CensusTail) -> Planned<(DeployPlan, CensusTail)> {
+    let births = (plan.preview().volumes_to_create.iter())
+        .filter(|volume| volume.first_copy.is_some())
+        .map(|volume| volume.name.clone())
+        .collect();
+    Planned {
+        touched: plan.servers(),
+        births,
+        plan: (plan, census),
     }
 }
 
@@ -342,7 +344,7 @@ async fn plan<F: Fleet>(
         placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
         ..PlanOptions::default()
     };
-    let intent = match overlay.intent(namespace.clone(), options) {
+    let intent = match overlay.intent(&base, namespace.clone(), options) {
         Ok(Some(intent)) => intent,
         Ok(None) => return Ok(None),
         Err(conflicts) => return Err(PatchDeployError::Conflicts(conflicts.to_vec())),

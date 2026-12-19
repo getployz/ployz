@@ -101,3 +101,11 @@ const newer = structuredClone(parity[0].input);
 newer.patch.new[0].container.read_only_root = true;
 assert.throws(() => api.overlayPatch(newer.patch, newer.installed, newer.complete), /doesn't know/);
 assert.throws(() => api.stagePatch(newer.patch, { unstage: { service_id: 'a'.repeat(32) } }), /doesn't know/);
+// Each change a person stages is read in full too: a draft's container, an edit's new value.
+const base = parity[0].input.patch;
+const draft = structuredClone(base.new[0]);
+draft.name = 'cache';
+draft.container.read_only_root = false;
+assert.throws(() => api.stagePatch(base, { put_new: { spec: draft } }), /doesn't know/);
+const healthcheck = { healthcheck: { from: null, to: { state: 'disabled', hardened: true } } };
+assert.throws(() => api.stagePatch(base, { stage: { service_id: 'a'.repeat(32), name: 'web', edit: healthcheck } }));

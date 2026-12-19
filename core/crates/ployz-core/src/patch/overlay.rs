@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{Field, Patch, ServiceChange};
+use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
     DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
@@ -111,6 +111,9 @@ pub enum ConflictKind {
     Unread,
     /// A new Service's name is taken by a running Service with another spec.
     Taken,
+    /// The Service's only edits are its update settings, which a Server takes only with a
+    /// new copy: stage them with a change that starts one.
+    UpdateOnly,
 }
 
 /// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
@@ -139,6 +142,14 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             }
             ServiceChange::Edit { edits, .. } => edits,
         };
+        if edits.iter().all(|edit| matches!(edit, Edit::Update(_))) {
+            overlay.conflicts.push(Conflict {
+                service: installed.name.clone(),
+                service_id: Some(*id),
+                kind: ConflictKind::UpdateOnly,
+            });
+            continue;
+        }
         let mut moved = BTreeSet::new();
         let landed = (installed.specs.iter())
             .map(|spec| {
@@ -243,14 +254,17 @@ impl Overlay {
         self.targets.is_empty() && self.removals.is_empty()
     }
 
-    /// The Deploy of this Overlay: its targets and removals alone, never a prune of what it
-    /// doesn't name. `None` when it changes nothing, since an empty target with nothing
-    /// selected would retire the whole Namespace.
+    /// The Deploy of this Overlay on `base`: its targets and removals alone, never a prune
+    /// of what it doesn't name. Every other Service `base` runs one spec of rides along
+    /// unselected, as what a target's pre-start snapshot or dependency reads. `None` when
+    /// it changes nothing, since an empty target with nothing selected would retire the
+    /// whole Namespace.
     ///
     /// # Errors
     /// The conflicts, when there are any: no part of a Patch deploys while one stands.
     pub fn intent(
         &self,
+        base: &Base,
         namespace: crate::Namespace,
         mut options: PlanOptions,
     ) -> Result<Option<DeployIntent>, &[Conflict]> {
@@ -260,14 +274,24 @@ impl Overlay {
         if self.is_noop() {
             return Ok(None);
         }
-        let target: Vec<_> = self
-            .targets
-            .iter()
-            .map(|target| target.spec.clone())
-            .collect();
-        options.selected = (target.iter().map(|spec| &spec.name))
+        let named: BTreeSet<&ServiceName> = (self.targets.iter())
+            .map(|target| &target.spec.name)
             .chain(&self.removals)
-            .map(|name| ServiceAttempt { name: name.clone() })
+            .collect();
+        options.selected = (named.iter())
+            .map(|name| ServiceAttempt {
+                name: (*name).clone(),
+            })
+            .collect();
+        let unchanged = (base.services.values())
+            .filter(|installed| !named.contains(&installed.name))
+            .filter_map(|installed| match installed.specs.as_slice() {
+                [spec] => Some(spec.to_requested()),
+                _ => None,
+            });
+        let target = (self.targets.iter())
+            .map(|target| target.spec.clone())
+            .chain(unchanged)
             .collect();
         options.removals = ServiceRemovals::from_names(self.removals.iter().cloned());
         options.prune = PruneScope::Removals;

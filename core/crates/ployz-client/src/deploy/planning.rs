@@ -344,6 +344,29 @@ impl DeployPlan {
         &self.operations
     }
 
+    /// Every Server this plan's run sends a change to: each operation's, the source each
+    /// hand-over pulls from, each Server an asked snapshot is taken on, and each Server a
+    /// stop-first hand-off of an earlier run is restored on. A run that leases Servers
+    /// needs all of these.
+    #[must_use]
+    pub fn servers(&self) -> BTreeSet<MachineId> {
+        let operations = self.operations.iter().flat_map(|operation| {
+            let from = if let DeployOperation::ReplaceContainer(replacement) = operation {
+                replacement
+                    .hand_over
+                    .as_ref()
+                    .map(|hand_over| hand_over.from)
+            } else {
+                None
+            };
+            std::iter::once(operation.machine_id()).chain(from)
+        });
+        let asked = (self.facts.asked.values())
+            .flat_map(|asked| asked.volumes.iter().map(|volume| volume.server));
+        let handed_off = (self.facts.handed_off.iter()).map(|(machine_id, ..)| *machine_id);
+        operations.chain(asked).chain(handed_off).collect()
+    }
+
     /// Service graph the executor walks, in execution order.
     #[must_use]
     pub fn groups(&self) -> &[ServiceGroup] {

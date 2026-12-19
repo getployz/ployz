@@ -288,3 +288,80 @@ async fn a_plan_with_nothing_to_do_signs_and_confirms_nothing() {
     assert_eq!(fake.count("acquire"), 0);
     assert_eq!(fake.count("confirm"), 0);
 }
+
+/// A run leases every Server its plan sends to, not only those its operations run on: a
+/// pre-start snapshot of another Service's Volume goes to that Volume's Server, which
+/// refuses an unleased step from a run that holds others.
+#[test]
+fn a_run_leases_the_server_a_pre_start_snapshot_is_taken_on() {
+    use crate::global_fixtures::running_on;
+    let namespace = Namespace::parse("app").unwrap();
+    let edge = crate::global_fixtures::machine('1', "edge");
+    let data = crate::global_fixtures::machine('2', "data");
+    let mut db: ployz_core::RequestedServiceSpec = serde_json::from_value(serde_json::json!({
+        "name": "db",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "postgres:18", "pull_policy": "missing"},
+        "volumes": [{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1_073_741_824}}],
+        "mounts": [{"volume": "data", "target": "/var/lib/postgresql"}],
+    }))
+    .unwrap();
+    db.mount_graph = db.mount_graph.scope_to_namespace(&namespace).unwrap();
+    let db = db
+        .to_resolved(service_id('d'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let mut web = requested(ServiceMode::Replicated {
+        replicas: std::num::NonZeroU32::new(1).unwrap(),
+    });
+    web.name = ServiceName::parse("web").unwrap();
+    let web = web
+        .to_resolved(
+            service_id('a'),
+            ResolvedUpdateConfig {
+                snapshot_before_start: vec![db.name.clone()],
+                ..ResolvedUpdateConfig::default()
+            },
+        )
+        .unwrap();
+    let copy =
+        |machine: &ployz_core::Machine, hex: char, spec: &ployz_core::ResolvedServiceSpec| {
+            let mut copy = running_on(machine, hex);
+            copy.try_update(|parts| parts.resolved_spec = spec.clone())
+                .unwrap();
+            copy
+        };
+    let snapshot = crate::deploy::DeploySnapshot {
+        machines: [&edge, &data]
+            .into_iter()
+            .map(|machine| {
+                ployz_core::MachineObservation::new(
+                    machine.clone(),
+                    ployz_core::MembershipObservation::Up,
+                )
+            })
+            .collect(),
+        containers: vec![copy(&edge, '1', &web), copy(&data, '2', &db)],
+        ..Default::default()
+    };
+    let mut patch = Patch::empty(namespace.clone());
+    patch.stage(
+        service_id('a'),
+        web.name.clone(),
+        Edit::Image(Change {
+            from: web.container.image.clone(),
+            to: "ghcr.io/getployz/api:2".into(),
+        }),
+    );
+    let base = Base::of([&web, &db], true);
+    let intent = ployz_core::patch::overlay(&patch, &base)
+        .intent(&base, namespace, ployz_core::PlanOptions::default())
+        .unwrap()
+        .unwrap();
+    let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
+    let operated: BTreeSet<MachineId> = (plan.preview().operations.iter())
+        .map(|row| row.machine_id)
+        .collect();
+    assert_eq!(operated, BTreeSet::from([edge.id]));
+    let planned = super::planned(plan, crate::deploy::pipeline::CensusTail::default());
+    assert_eq!(planned.touched, BTreeSet::from([edge.id, data.id]));
+}

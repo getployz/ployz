@@ -25,9 +25,10 @@ use crate::{
 };
 
 /// Authored config, so strict: a field or edit this release doesn't know is refused
-/// rather than dropped, and nothing deploys short of what was staged.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(try_from = "PatchWire", into = "PatchWire")]
+/// rather than dropped, and nothing deploys short of what was staged. It is read only
+/// through [`Patch::from_json`], which checks that; it has no `Deserialize`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(into = "PatchWire")]
 #[ts(as = "PatchWire")]
 pub struct Patch {
     namespace: Namespace,
@@ -374,43 +375,35 @@ pub fn refuse_dropped<T: Serialize>(raw: &serde_json::Value, typed: &T) -> Resul
     }
 }
 
-/// The path of the first value in `raw` that `kept` lacks. An empty value left out, as a
-/// field serialized only when set is, carries nothing.
+/// The path of the first value in `raw` that `kept` lacks. A `null` left out, as a field
+/// serialized only when set is, carries nothing. A list is matched as a set: an item named
+/// twice, as a set keeps it once, drops nothing.
 fn dropped(raw: &serde_json::Value, kept: &serde_json::Value) -> Option<String> {
     use serde_json::Value;
     match (raw, kept) {
         (Value::Object(raw), Value::Object(kept)) => {
             raw.iter().find_map(|(key, value)| match kept.get(key) {
                 Some(kept) => dropped(value, kept).map(|at| format!("{key}.{at}")),
-                None if is_empty(value) => None,
+                None if value.is_null() => None,
                 None => Some(key.clone()),
             })
         }
-        (Value::Array(raw), Value::Array(kept)) if raw.len() == kept.len() => raw
-            .iter()
-            .zip(kept)
-            .enumerate()
-            .find_map(|(index, (raw, kept))| dropped(raw, kept).map(|at| format!("{index}.{at}"))),
-        (Value::Array(_), Value::Array(_)) => Some("[]".to_owned()),
+        (Value::Array(raw), Value::Array(kept)) => {
+            raw.iter().enumerate().find_map(|(index, raw)| {
+                let matched = kept.iter().any(|kept| dropped(raw, kept).is_none());
+                (!matched).then(|| {
+                    let deepest = kept.iter().filter_map(|kept| dropped(raw, kept)).next();
+                    format!("{index}.{}", deepest.unwrap_or_default())
+                })
+            })
+        }
         _ => None,
     }
     .map(|at| at.trim_end_matches('.').to_owned())
 }
 
-fn is_empty(value: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match value {
-        Value::Null | Value::Bool(false) => true,
-        Value::Array(items) => items.is_empty(),
-        Value::Object(fields) => fields.is_empty(),
-        Value::Bool(true) | Value::Number(_) | Value::String(_) => false,
-    }
-}
-
-impl TryFrom<PatchWire> for Patch {
-    type Error = PatchError;
-
-    fn try_from(wire: PatchWire) -> Result<Self, Self::Error> {
+impl Patch {
+    fn from_wire(wire: PatchWire) -> Result<Self, PatchError> {
         for change in wire.services.values() {
             let ServiceChange::Edit { name, edits } = change else {
                 continue;
@@ -545,9 +538,7 @@ impl Patch {
     /// no client could stage.
     pub fn from_json(text: &str) -> Result<Self, PatchError> {
         let json = |error| PatchError::Json(std::sync::Arc::new(error));
-        let patch: Self = serde_json::from_str::<PatchWire>(text)
-            .map_err(json)?
-            .try_into()?;
+        let patch = Self::from_wire(serde_json::from_str::<PatchWire>(text).map_err(json)?)?;
         refuse_dropped(&serde_json::from_str(text).map_err(json)?, &patch)?;
         Ok(patch)
     }

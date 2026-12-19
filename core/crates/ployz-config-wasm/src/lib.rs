@@ -681,38 +681,18 @@ pub fn passkey_check_code(key: &str) -> Result<String, JsError> {
     Ok(key.check_code().to_string())
 }
 
-#[derive(serde::Deserialize)]
-struct OverlayInput {
-    patch: Patch,
-    /// The specs of every copy the Servers that answered run in the Patch's Namespace.
-    installed: Vec<ResolvedServiceSpec>,
-    /// Whether every Server answered.
-    complete: bool,
-}
-
-/// Land a Patch on what the Servers run, as `ployz deploy` does.
+/// Land a Patch on the specs of every copy the Servers that answered run in its Namespace,
+/// as `ployz deploy` does. `complete` says every Server answered.
 ///
 /// # Errors
-/// Rejects input that isn't a Patch and the specs it lands on.
+/// Rejects a Patch this release can't read in full, and specs that aren't specs.
 #[wasm_bindgen]
-pub fn overlay_patch(input: &str) -> Result<String, JsError> {
-    let raw: serde_json::Value =
-        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let input: OverlayInput =
-        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    refuse_dropped(
-        raw.pointer("/patch").unwrap_or(&serde_json::Value::Null),
-        &input.patch,
-    )
-    .map_err(|error| JsError::new(&error.to_string()))?;
-    let landed = overlay(&input.patch, &Base::of(&input.installed, input.complete));
+pub fn overlay_patch(patch: &str, installed: &str, complete: bool) -> Result<String, JsError> {
+    let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
+    let installed: Vec<ResolvedServiceSpec> =
+        serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
+    let landed = overlay(&patch, &Base::of(&installed, complete));
     serde_json::to_string(&landed).map_err(|error| JsError::new(&error.to_string()))
-}
-
-#[derive(serde::Deserialize)]
-struct StageInput {
-    patch: Patch,
-    action: PatchAction,
 }
 
 /// One change a person makes to a staged Patch.
@@ -742,35 +722,22 @@ enum PatchAction {
 /// The Patch with one change staged.
 ///
 /// # Errors
-/// Rejects input that isn't a Patch and one change to it.
+/// Rejects a Patch or a change this release can't read in full.
 #[wasm_bindgen]
-pub fn stage_patch(input: &str) -> Result<String, JsError> {
+pub fn stage_patch(patch: &str, action: &str) -> Result<String, JsError> {
+    let refused = |error: PatchError| JsError::new(&error.to_string());
+    let mut patch = Patch::from_json(patch).map_err(refused)?;
     let raw: serde_json::Value =
-        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let StageInput { mut patch, action } =
-        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let dropped = |error: PatchError| JsError::new(&error.to_string());
-    refuse_dropped(
-        raw.pointer("/patch").unwrap_or(&serde_json::Value::Null),
-        &patch,
-    )
-    .map_err(dropped)?;
+        serde_json::from_str(action).map_err(|error| JsError::new(&error.to_string()))?;
+    let action: PatchAction =
+        serde_json::from_str(action).map_err(|error| JsError::new(&error.to_string()))?;
+    let null = serde_json::Value::Null;
     match &action {
         PatchAction::Stage { edit, .. } => {
-            refuse_dropped(
-                raw.pointer("/action/stage/edit")
-                    .unwrap_or(&serde_json::Value::Null),
-                edit,
-            )
-            .map_err(dropped)?;
+            refuse_dropped(raw.pointer("/stage/edit").unwrap_or(&null), edit).map_err(refused)?;
         }
         PatchAction::PutNew { spec } => {
-            refuse_dropped(
-                raw.pointer("/action/put_new/spec")
-                    .unwrap_or(&serde_json::Value::Null),
-                spec,
-            )
-            .map_err(dropped)?;
+            refuse_dropped(raw.pointer("/put_new/spec").unwrap_or(&null), spec).map_err(refused)?;
         }
         PatchAction::Remove { .. } | PatchAction::Unstage { .. } | PatchAction::DropNew { .. } => {}
     }
@@ -820,11 +787,16 @@ mod tests {
     fn a_patch_lands_the_same_natively_as_in_wasm() {
         let parity: serde_json::Value = serde_json::from_str(PARITY).unwrap();
         for case in parity.as_array().unwrap() {
-            let input = case["input"].to_string();
+            let input = &case["input"];
+            let text = |at: &str| input.pointer(at).unwrap().to_string();
             let output = match case["call"].as_str().unwrap() {
-                "overlay_patch" => super::overlay_patch(&input),
-                "stage_patch" => super::stage_patch(&input),
-                "patch_fragment" => super::patch_fragment(&input),
+                "overlay_patch" => super::overlay_patch(
+                    &text("/patch"),
+                    &text("/installed"),
+                    input.pointer("/complete").unwrap().as_bool().unwrap(),
+                ),
+                "stage_patch" => super::stage_patch(&text("/patch"), &text("/action")),
+                "patch_fragment" => super::patch_fragment(&input.to_string()),
                 call => panic!("no call {call}"),
             };
             let output: serde_json::Value = match output {

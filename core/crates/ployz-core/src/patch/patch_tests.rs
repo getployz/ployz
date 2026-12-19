@@ -245,13 +245,22 @@ fn a_newer_release_s_field_anywhere_refuses_the_patch() {
         ("new Service container", "/new/0/container"),
         ("new Service", "/new/0"),
     ] {
-        let mut patch = golden.clone();
-        patch
-            .pointer_mut(at)
-            .and_then(serde_json::Value::as_object_mut)
-            .unwrap()
-            .insert("hardened".into(), true.into());
-        cases.push((case.to_owned(), patch));
+        // An unknown field is refused whatever it holds: `false`, `[]` or `{}` may well
+        // be what turns a newer release's protection on.
+        for value in [
+            serde_json::json!(true),
+            serde_json::json!(false),
+            serde_json::json!([]),
+            serde_json::json!({}),
+        ] {
+            let mut patch = golden.clone();
+            patch
+                .pointer_mut(at)
+                .and_then(serde_json::Value::as_object_mut)
+                .unwrap()
+                .insert("hardened".into(), value.clone());
+            cases.push((format!("{case} {value}"), patch));
+        }
     }
     for (case, patch) in cases {
         assert!(
@@ -259,4 +268,19 @@ fn a_newer_release_s_field_anywhere_refuses_the_patch() {
             "{case} kept a field this release doesn't know"
         );
     }
+}
+
+/// A set-typed list keeps one of each item, so a list naming one twice drops nothing.
+#[test]
+fn a_set_named_twice_is_not_a_dropped_field() {
+    let twice = EVERY_EDIT.replacen(
+        r#""constraints":["node.labels.zone==a"]"#,
+        r#""constraints":["node.labels.zone==a","node.labels.zone==a"]"#,
+        1,
+    );
+    assert_ne!(twice, EVERY_EDIT);
+    assert_eq!(
+        Patch::from_json(&twice).unwrap(),
+        Patch::from_json(EVERY_EDIT).unwrap()
+    );
 }

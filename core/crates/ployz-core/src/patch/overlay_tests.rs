@@ -80,7 +80,11 @@ fn a_base_someone_moved_is_a_conflict_not_an_overwrite() {
         }]
     );
     assert!(overlay.targets.is_empty());
-    assert!(overlay.intent(namespace(), PlanOptions::default()).is_err());
+    assert!(
+        overlay
+            .intent(&base(&[]), namespace(), PlanOptions::default())
+            .is_err()
+    );
 }
 
 #[test]
@@ -162,6 +166,8 @@ fn a_new_service_starts_once_and_then_settles_on_its_pin() {
     assert_eq!(kinds(&replaced), [&ConflictKind::Taken]);
 }
 
+/// What a Patch doesn't name rides along unselected: the planner reads a pre-start
+/// snapshot's or a dependency's Service from the target, and changes none of it.
 #[test]
 fn a_patch_deploys_only_what_it_names() {
     let mut patch = bump();
@@ -169,18 +175,21 @@ fn a_patch_deploys_only_what_it_names() {
     let specs = [
         running(id('a'), &web()),
         running(id('b'), &spec("cron", OLD)),
+        running(id('c'), &spec("db", OLD)),
     ];
-    let intent = overlay(&patch, &base(&specs))
-        .intent(namespace(), PlanOptions::default())
+    let base = base(&specs);
+    let intent = overlay(&patch, &base)
+        .intent(&base, namespace(), PlanOptions::default())
         .unwrap()
         .unwrap();
     let selected: Vec<_> = (intent.options.selected.iter())
         .map(|attempt| attempt.name.clone())
         .collect();
-    assert_eq!(selected, [name("web"), name("cron")]);
+    assert_eq!(selected, [name("cron"), name("web")]);
     assert!(intent.options.removals.contains(&name("cron")));
     assert_eq!(intent.options.prune, PruneScope::Removals);
-    assert_eq!(intent.target.len(), 1);
+    let target: Vec<_> = intent.target.iter().map(|spec| spec.name.clone()).collect();
+    assert_eq!(target, [name("web"), name("db")]);
 }
 
 #[test]
@@ -189,7 +198,10 @@ fn an_empty_overlay_never_becomes_a_deploy() {
         &Patch::empty(namespace()),
         &base(&[running(id('a'), &web())]),
     );
-    assert_eq!(empty.intent(namespace(), PlanOptions::default()), Ok(None));
+    assert_eq!(
+        empty.intent(&base(&[]), namespace(), PlanOptions::default()),
+        Ok(None)
+    );
 }
 
 /// A Server that didn't answer may run a draft's name already, as after a killed Deploy
@@ -201,4 +213,26 @@ fn a_draft_no_answering_server_runs_is_unread_when_one_did_not_answer() {
     let landed = overlay(&patch, &Base::of(&[running(id('a'), &web())], false));
     assert_eq!(kinds(&landed), [&ConflictKind::Unread]);
     assert!(landed.targets.is_empty());
+}
+
+/// Update settings reach a Server only with a new copy, so a Patch changing nothing else
+/// would show pending forever while every Deploy of it does nothing.
+#[test]
+fn an_update_only_edit_is_refused_until_a_change_starts_a_copy() {
+    let running = [running(id('a'), &web())];
+    let from = running[0].to_requested().update;
+    let order = Edit::Update(crate::patch::Change {
+        to: crate::UpdateConfig {
+            order: Some(crate::UpdateOrder::StopFirst),
+            ..from.clone()
+        },
+        from,
+    });
+    let alone = overlay(&edited(vec![order.clone()]), &base(&running));
+    assert_eq!(kinds(&alone), [&ConflictKind::UpdateOnly]);
+    let with_image = overlay(
+        &edited(vec![order, image(OLD, "nginx:1.29-alpine")]),
+        &base(&running),
+    );
+    assert_eq!(kinds(&with_image), Vec::<&ConflictKind>::new());
 }
