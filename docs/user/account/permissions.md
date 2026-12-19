@@ -128,8 +128,7 @@ there. What it ships on its own is in [Deploy with AI agents](deploy-with-ai-age
 A deploy that [removes a service](../deploy/deployments.md#when-a-deploy-removes-services) needs
 a person. Tokens made before CI keys keep their preset until they expire or you revoke them.
 
-Give CI a key for the environment it ships to, with `ployz key add --ci --env ENV`. See
-[Deploy from CI](../cli/overview.md#deploy-from-ci). An agent you connect with
+CI builds and deploys under a rule; see [Deploy from CI](../cli/overview.md#deploy-from-ci). An agent you connect with
 [`ployz login --agent`](../cli/overview.md#log-an-agent-in) gets its own token, which counts as
 an agent and can't approve anything.
 

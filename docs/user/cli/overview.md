@@ -166,8 +166,8 @@ and `--name` work as they do for [CI keys](../servers/devices-and-keys.md). The 
 that organization, expires after 365 days, and shows under **Organization → Tokens** in the
 dashboard.
 
-`ployz mcp`, and any command run with `PLOYZ_LOGIN=agent`, acts as the agent login. It always
-counts as an agent and never reads this computer's
+Once this computer has one, `ployz mcp` and any command run with `PLOYZ_LOGIN=agent` act as the
+agent login. It always counts as an agent and never reads this computer's
 [device key](../servers/devices-and-keys.md#what-needs-an-approved-device), so it never signs a
 deploy for you.
 
@@ -285,6 +285,8 @@ stages a service in a new environment `qa`, and `ployz deploy --env qa` starts i
 
 ## Deploy your code
 
+<!-- TODO(PR-19): nothing on main signs an automatic deploy rule yet; the dashboard's deploy does once PR-19 lands. -->
+
 Ployz builds your code from GitHub under an automatic deploy rule you sign, and every push
 deploys: see [Deploy from GitHub](../deploy/github.md). To deploy a container image instead, set
 it on the service and run `ployz deploy`.
@@ -299,17 +301,7 @@ CI deploys your code through [Deploy on push](../deploy/github.md#deploy-on-push
 workflow builds each push on GitHub Actions and deploys it straight to your servers, under the
 rule you signed. It needs no secret.
 
-Always pass `--project` in CI. Ployz ignores spaces and newlines around `PLOYZ_KEY`, as a paste
-into a secret or `.env` file often leaves. A value that isn't a key fails, and Ployz never prints
-it. A key made before Ployz 0.4 isn't known to Cloud, and an Organization Token (`ployz_…`) no
-longer works, in `PLOYZ_KEY` or the old `PLOYZ_TOKEN`: make a CI key instead.
-
-The key's Cloud token lasts 365 days. It stops working at once if you leave the organization, are
-removed from it, or the organization is deleted. `ployz key rm` stops trusting the key on every
-server and revokes its Cloud token. While `PLOYZ_KEY` is set, Ployz acts with the key even after
-`ployz login`: run `unset PLOYZ_KEY && ployz login` to act as yourself.
-
-Each CI key's and [agent login](#log-an-agent-in)'s Cloud token shows under **Organization →
+Each [agent login](#log-an-agent-in)'s Cloud token shows under **Organization →
 Tokens** in the dashboard and in `ployz org token ls`. Owners and admins see and can revoke every
 token in the organization, members only theirs. `ployz org token rm ID` revokes one by its ID, such
 as another member's agent login.
