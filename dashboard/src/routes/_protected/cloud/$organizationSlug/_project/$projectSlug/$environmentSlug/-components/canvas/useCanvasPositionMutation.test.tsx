@@ -79,7 +79,7 @@ it("places new nodes on the new-project route without an Environment match", asy
 it.each([false, true])("applies committed sibling writes and preserves the batch failure (refresh fails: %s)", async (refreshFails) => {
   const queryClient = new QueryClient();
   let saved: (typeof environmentCanvasNodePosition.$inferSelect)[] = ["service", "volume"].map((resourceType) => ({
-    id: resourceType, resourceType, resourceId: resourceType, organizationId: "org", environmentId: "env",
+    id: resourceType, resourceType, resourceId: resourceType, organizationId: "org", namespace: "env",
     x: 0, y: 0, groupId: null, createdAt: new Date(0), updatedAt: new Date(0),
   }));
   const read = vi.fn(async () => saved);
@@ -123,13 +123,13 @@ it.each([false, true])("applies committed sibling writes and preserves the batch
 });
 
 it("rolls a drop back and shows the server's sentence when its save is refused", async () => {
-  const { collection, toastError, done } = await positions([{ id: "sentry", organizationId: "org", environmentId: "env", resourceType: "config",
+  const { collection, toastError, done } = await positions([{ id: "sentry", organizationId: "org", namespace: "env", resourceType: "config",
     resourceId: "sentry", x: 0, y: 0, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) }]);
   try {
     const { result } = renderHook(() => useCanvasPositionMutation({ organizationId: "org", organizationSlug: "acme",
       projectSlug: "shop", environmentSlug: "production" }));
     act(() => {
-      result.current.savePositionsBatch([{ environmentId: "env", resourceType: "config", resourceId: "sentry", x: 80, y: 80 }]);
+      result.current.savePositionsBatch([{ namespace: "env", resourceType: "config", resourceId: "sentry", x: 80, y: 80 }]);
     });
     const toastOnce = { id: "canvas-position-save" };
     await waitFor(() => {
@@ -137,7 +137,7 @@ it("rolls a drop back and shows the server's sentence when its save is refused",
       expect(collection.get("config:sentry")).toMatchObject({ x: 0, y: 0 });
     });
     // A second refused drop replaces the toast rather than adding one.
-    act(() => result.current.savePositionsBatch([{ environmentId: "env", resourceType: "config", resourceId: "sentry", x: 120, y: 120 }]));
+    act(() => result.current.savePositionsBatch([{ namespace: "env", resourceType: "config", resourceId: "sentry", x: 120, y: 120 }]));
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
     expect(toastError.mock.calls).toEqual([[refusal.message, toastOnce], [refusal.message, toastOnce]]);
     await waitFor(() => expect(collection.get("config:sentry")).toMatchObject({ x: 0, y: 0 }));
@@ -147,15 +147,15 @@ it("rolls a drop back and shows the server's sentence when its save is refused",
 });
 
 it("ignores an older out-of-order position response after a newer drop already committed", async () => {
-  const { collection, done } = await positions([{ id: "web", organizationId: "org", environmentId: "env", resourceType: "service",
+  const { collection, done } = await positions([{ id: "web", organizationId: "org", namespace: "env", resourceType: "service",
     resourceId: "web", x: 0, y: 0, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) }]);
   try {
     const newer: PositionRow = {
-      id: "web", organizationId: "org", environmentId: "env", resourceType: "service", resourceId: "web",
+      id: "web", organizationId: "org", namespace: "env", resourceType: "service", resourceId: "web",
       x: 480, y: 240, groupId: "g-1", createdAt: new Date(0), updatedAt: new Date(2_000),
     };
     const older: PositionRow = {
-      id: "web", organizationId: "org", environmentId: "env", resourceType: "service", resourceId: "web",
+      id: "web", organizationId: "org", namespace: "env", resourceType: "service", resourceId: "web",
       x: 120, y: 96, groupId: null, createdAt: new Date(0), updatedAt: new Date(1_000),
     };
     await writeLatestCanvasPositions(collection, [newer]);
@@ -169,11 +169,11 @@ it("ignores an older out-of-order position response after a newer drop already c
 it("removes a group cleanly whether or not its cached group position row is present", async () => {
   type GroupRow = typeof environmentCanvasGroup.$inferSelect;
   const groupWithPos: GroupRow = {
-    id: "g-with-pos", organizationId: "org", environmentId: "env", parentGroupId: null,
+    id: "g-with-pos", organizationId: "org", namespace: "env", parentGroupId: null,
     name: "With Pos", color: "neutral", collapsed: false, createdAt: new Date(0), updatedAt: new Date(0),
   };
   const groupWithoutPos: GroupRow = {
-    id: "g-without-pos", organizationId: "org", environmentId: "env", parentGroupId: null,
+    id: "g-without-pos", organizationId: "org", namespace: "env", parentGroupId: null,
     name: "Without Pos", color: "blue", collapsed: false, createdAt: new Date(0), updatedAt: new Date(0),
   };
   const queryClient = new QueryClient();
@@ -187,7 +187,7 @@ it("removes a group cleanly whether or not its cached group position row is pres
     queryClient,
     queryKey: ["canvas-positions-remove"],
     queryFn: async (): Promise<PositionRow[]> => [{
-      id: "pos-group", organizationId: "org", environmentId: "env", resourceType: "group", resourceId: "g-with-pos",
+      id: "pos-group", organizationId: "org", namespace: "env", resourceType: "group", resourceId: "g-with-pos",
       x: 100, y: 100, groupId: null, createdAt: new Date(0), updatedAt: new Date(0),
     }],
     getKey: canvasPositionKey,
@@ -206,7 +206,7 @@ it("removes a group cleanly whether or not its cached group position row is pres
     const { result } = renderHook(() => useCanvasGroupMutation({
       organizationId: "org",
       organizationSlug: "acme",
-      environmentId: "env",
+      namespace: "env",
       groups: [groupWithPos, groupWithoutPos],
     }));
 
@@ -241,7 +241,7 @@ it("shows the server's sentence when a new node's place is refused", async () =>
     await router.load();
     render(<RouterProvider router={router} />);
     await screen.findByText("Choose a source");
-    act(() => place({ environmentId: "env", resourceType: "service", resourceId: "web", x: 40, y: 40 }));
+    act(() => place({ namespace: "env", resourceType: "service", resourceId: "web", x: 40, y: 40 }));
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(refusal.message));
     expect(collection.get("service:web")).toBeUndefined();
   } finally {
@@ -253,7 +253,7 @@ it("shows the server's sentence when a new node's place is refused", async () =>
 it("keeps every place the canvas gave unplaced nodes in one write, once, and takes a place stored first", async () => {
   const { collection, done } = await positions([]);
   const stored = (resourceType: string, resourceId: string, x: number, y: number): PositionRow =>
-    ({ id: resourceId, organizationId: "org", environmentId: "env", resourceType, resourceId, x, y, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) });
+    ({ id: resourceId, organizationId: "org", namespace: "env", resourceType, resourceId, x, y, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) });
   // Another tab placed api first; the server keeps that place and answers with it.
   const placeNodes = vi.spyOn(positionFunctions, "placeCanvasNodesServerFn").mockResolvedValue(asTestDouble<never>()({
     data: [stored("service", "web", 0, 0), stored("service", "api", 960, 480)] }));
@@ -276,7 +276,7 @@ it("keeps every place the canvas gave unplaced nodes in one write, once, and tak
     expect(collection.get("service:web")).toMatchObject({ x: 0, y: 0 });
     act(() => rerender());
     expect(placeNodes).toHaveBeenCalledTimes(1);
-    expect(placeNodes.mock.calls[0]?.[0]).toMatchObject({ data: { organizationSlug: "acme", environmentId: "env", nodes: placements } });
+    expect(placeNodes.mock.calls[0]?.[0]).toMatchObject({ data: { organizationSlug: "acme", namespace: "env", nodes: placements } });
   } finally {
     router.history.destroy();
     await done();
@@ -287,7 +287,7 @@ it("writes multi-position batches in one updateCanvasPositionsBatchServerFn call
   const { collection, done } = await positions([]);
   const now = new Date(5_000);
   const stored = (resourceId: string, x: number, y: number): PositionRow => ({
-    id: resourceId, organizationId: "org", environmentId: "env", resourceType: "service", resourceId,
+    id: resourceId, organizationId: "org", namespace: "env", resourceType: "service", resourceId,
     x, y, groupId: null, createdAt: now, updatedAt: now,
   });
   const batchFn = vi.spyOn(positionFunctions, "updateCanvasPositionsBatchServerFn").mockResolvedValue(asTestDouble<never>()({
@@ -302,8 +302,8 @@ it("writes multi-position batches in one updateCanvasPositionsBatchServerFn call
     }));
     act(() => {
       result.current.savePositionsBatch([
-        { environmentId: "env", resourceType: "service", resourceId: "s1", x: 100.4, y: 199.6 },
-        { environmentId: "env", resourceType: "service", resourceId: "s2", x: 300, y: 400 },
+        { namespace: "env", resourceType: "service", resourceId: "s1", x: 100.4, y: 199.6 },
+        { namespace: "env", resourceType: "service", resourceId: "s2", x: 300, y: 400 },
       ]);
     });
     await waitFor(() => {
@@ -314,7 +314,7 @@ it("writes multi-position batches in one updateCanvasPositionsBatchServerFn call
     expect(batchFn.mock.calls[0]?.[0]).toEqual({
       data: {
         organizationSlug: "acme",
-        environmentId: "env",
+        namespace: "env",
         positions: [
           { resourceType: "service", resourceId: "s1", x: 100, y: 200 },
           { resourceType: "service", resourceId: "s2", x: 300, y: 400 },

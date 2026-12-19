@@ -12,6 +12,8 @@ import * as servers from "#/modules/machines/use-servers";
 import type { Gap, MetricRead, ServiceHistory, ServiceOnServer, ServicePoint } from "#/modules/metrics/metrics";
 import { rangeLabel } from "#/lib/time-range";
 import type { IncidentObservation, ServiceUptime } from "#/modules/uptime/uptime-status";
+import { serviceMetricsQueryOptions } from "#/modules/metrics/metrics.queries";
+import { serviceUptimeQueryOptions } from "#/modules/uptime/uptime.queries";
 import { MonitoringTab } from "./MonitoringTab";
 import { type ServiceListing } from "#/modules/config-store/store-view-types";
 
@@ -45,6 +47,7 @@ const metrics = (history: Partial<ServiceHistory> = {}): MetricRead<ServiceHisto
 });
 
 const range = { from: "1h", to: "now" };
+const uptimeKey = [...serviceUptimeQueryOptions({ organizationSlug: "acme", namespace: "env" }, "api", range).queryKey];
 const store = { project: "shop", environment: "production" };
 
 const settled = () => screen.findAllByText(/^(Disk|Metrics aren’t enabled on this Service|Not reporting)$/);
@@ -66,8 +69,8 @@ async function open({ shown = uptime(), change, checker = true, read = metrics()
     state: listed,
     servers: listed === "loading" ? [] : [{ machine: { id: WEB_1 }, name: "web-1" }, { machine: { id: WEB_2 }, name: "web-2" }],
   } as never);
-  queryClient.setQueryData(["uptime", "env", "api", range.from, range.to], shown, { updatedAt: receivedAt });
-  queryClient.setQueryData(["metrics", "env", "api", range.from, range.to], read, { updatedAt: receivedAt });
+  queryClient.setQueryData(uptimeKey, shown, { updatedAt: receivedAt });
+  queryClient.setQueryData([...serviceMetricsQueryOptions({ organizationSlug: "acme", namespace: "env", service: "api", ...range }).queryKey], read, { updatedAt: receivedAt });
   const set = vi.fn((_: JsonValue | null) => Promise.resolve());
 
   const root = createRootRoute({ component: Outlet, loader: () => ({ timeZone: "UTC" }) });
@@ -76,7 +79,7 @@ async function open({ shown = uptime(), change, checker = true, read = metrics()
   const projectGroup = createRoute({ getParentRoute: () => organization, id: "_project", component: Outlet });
   const environment = createRoute({
     getParentRoute: () => projectGroup, path: "$projectSlug/$environmentSlug",
-    loader: () => ({ environmentId: "env", store }),
+    loader: () => ({ namespace: "env", store }),
     component: () => (
       <MonitoringTab organizationSlug="acme" checksUptime={checker} service={{ id: "api", name: "api" } as ServiceListing} range={range}
         onRange={() => {}} vcpuLimit={null} volume={null} placedOn={placedOn} healthcheck={{ value: { path: "/health", timeoutSeconds: 30 }, change, set }} />
@@ -155,7 +158,7 @@ it("offers Production in place of the uptime parts, and keeps every resource cha
   expect(charts()).toEqual(["CPU", "Memory", "Network", "Disk"]);
   expect(screen.getByText("Uptime is part of Production")).toBeDefined();
   expect(screen.getByRole("button", { name: "See Production" }).getAttribute("href")).toBe("/cloud/acme/~/billing");
-  expect(queryClient.getQueryCache().find({ queryKey: ["uptime", "env", "api", range.from, range.to] })?.state.data).toEqual(needsProduction);
+  expect(queryClient.getQueryCache().find({ queryKey: uptimeKey })?.state.data).toEqual(needsProduction);
 });
 
 it("says No readings on each chart, not a zero, when no Server has sampled the Service", async () => {

@@ -19,7 +19,7 @@ export type CanvasGroupNodeData = {
   group: CanvasGroup;
   resourceType: "group";
   resourceId: string;
-  environmentId: string;
+  namespace: string;
   isFrame: boolean;
   bounds: CanvasRect;
   directChildren: CanvasGroupChildPreview[];
@@ -55,14 +55,14 @@ export type MountedVolume = { volume: VolumeListing; sharedWith: string[]; mount
 export type CanvasStoreServiceNode = Node<StoreCanvasService & {
   resourceType: "service";
   resourceId: string;
-  environmentId: string;
+  namespace: string;
 }, "storeService">;
 
 export type CanvasStoreVolumeNode = Node<{
   volume: VolumeListing;
   resourceType: "volume";
   resourceId: string;
-  environmentId: string;
+  namespace: string;
 }, "storeVolume">;
 
 /** A Config no Service here mounts, on the canvas. */
@@ -70,7 +70,7 @@ export type CanvasStoreConfigNode = Node<{
   config: ConfigListing;
   resourceType: "config";
   resourceId: string;
-  environmentId: string;
+  namespace: string;
 }, "storeConfig">;
 
 /** What the canvas draws from the Config Store while it backs this Environment. */

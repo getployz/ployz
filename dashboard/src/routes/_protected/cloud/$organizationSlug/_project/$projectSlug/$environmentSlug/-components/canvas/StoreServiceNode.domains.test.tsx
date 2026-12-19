@@ -43,7 +43,7 @@ async function showCard(read: () => DomainsRead) {
   const organization = createRoute({ getParentRoute: () => protectedRoute, path: "cloud/$organizationSlug", component: Outlet });
   const projectGroup = createRoute({ getParentRoute: () => organization, id: "_project", component: Outlet });
   const environment = createRoute({ getParentRoute: () => projectGroup, path: "$projectSlug/$environmentSlug",
-    loader: () => ({ store, environmentId: "env-id" }), component: () => (
+    loader: () => ({ store, namespace: "env-id" }), component: () => (
       <NodeContextMenu nodes={{ services: [card], unmountedVolumes: [], unmountedConfigs: [] }}>
         <StoreServiceCard {...card} selected={false} className="block" />
       </NodeContextMenu>

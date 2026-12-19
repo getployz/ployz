@@ -9,10 +9,9 @@ import { NotFound, Validation } from "#/server/public-error";
 import { canvasPositionKey, type PlaceCanvasNodesInput, type UpdateCanvasPositionInput, type UpdateCanvasPositionsBatchInput } from "./canvas-positions";
 import { environmentCanvasGroup, environmentCanvasNodePosition } from "./tables";
 
-/** Verifies every requested group exists in the caller's `(organizationId, environmentId)` boundary. */
 export const assertCanvasGroupsInEnvironment = (
   organizationId: string,
-  environmentId: string,
+  namespace: string,
   groupIds: readonly string[],
 ) => Effect.gen(function* () {
   const uniqueIds = [...new Set(groupIds)];
@@ -23,7 +22,7 @@ export const assertCanvasGroupsInEnvironment = (
     .from(environmentCanvasGroup)
     .where(and(
       eq(environmentCanvasGroup.organizationId, organizationId),
-      eq(environmentCanvasGroup.environmentId, environmentId),
+      eq(environmentCanvasGroup.namespace, namespace),
       inArray(environmentCanvasGroup.id, uniqueIds),
     ));
   if (rows.length !== uniqueIds.length) {
@@ -47,7 +46,7 @@ export const updateCanvasPosition = Effect.fn("Canvas.updatePosition")(function*
           userFacing: true,
         });
       }
-      yield* assertCanvasGroupsInEnvironment(organization.id, input.environmentId, [input.groupId]);
+      yield* assertCanvasGroupsInEnvironment(organization.id, input.namespace, [input.groupId]);
     }
     const x = Math.round(input.x);
     const y = Math.round(input.y);
@@ -58,7 +57,7 @@ export const updateCanvasPosition = Effect.fn("Canvas.updatePosition")(function*
       .insert(environmentCanvasNodePosition)
       .values({
         organizationId: organization.id,
-        environmentId: input.environmentId,
+        namespace: input.namespace,
         resourceType: input.resourceType,
         resourceId: input.resourceId,
         x,
@@ -67,7 +66,7 @@ export const updateCanvasPosition = Effect.fn("Canvas.updatePosition")(function*
         updatedAt: sql`now()`,
       })
       .onConflictDoUpdate({
-        target: [environmentCanvasNodePosition.environmentId, environmentCanvasNodePosition.resourceType, environmentCanvasNodePosition.resourceId],
+        target: [environmentCanvasNodePosition.organizationId, environmentCanvasNodePosition.namespace, environmentCanvasNodePosition.resourceType, environmentCanvasNodePosition.resourceId],
         setWhere: eq(environmentCanvasNodePosition.organizationId, organization.id),
         set: updateSet,
       })
@@ -93,7 +92,7 @@ export const updateCanvasPositionsBatch = Effect.fn("Canvas.updatePositionsBatch
       });
     }
     const groupIds = input.positions.flatMap((pos) => pos.groupId != null ? [pos.groupId] : []);
-    yield* assertCanvasGroupsInEnvironment(organization.id, input.environmentId, groupIds);
+    yield* assertCanvasGroupsInEnvironment(organization.id, input.namespace, groupIds);
 
     // Deduplicate by (resourceType, resourceId), keeping the last entry so ON CONFLICT DO UPDATE hits each key once.
     const byKey = new Map<string, UpdateCanvasPositionsBatchInput["positions"][number]>();
@@ -107,7 +106,7 @@ export const updateCanvasPositionsBatch = Effect.fn("Canvas.updatePositionsBatch
       .insert(environmentCanvasNodePosition)
       .values(items.map((pos) => ({
         organizationId: organization.id,
-        environmentId: input.environmentId,
+        namespace: input.namespace,
         resourceType: pos.resourceType,
         resourceId: pos.resourceId,
         x: Math.round(pos.x),
@@ -117,7 +116,8 @@ export const updateCanvasPositionsBatch = Effect.fn("Canvas.updatePositionsBatch
       })))
       .onConflictDoUpdate({
         target: [
-          environmentCanvasNodePosition.environmentId,
+          environmentCanvasNodePosition.organizationId,
+          environmentCanvasNodePosition.namespace,
           environmentCanvasNodePosition.resourceType,
           environmentCanvasNodePosition.resourceId,
         ],
@@ -153,12 +153,12 @@ export const placeCanvasNodes = Effect.fn("Canvas.placeNodes")(function* (actor:
       });
     }
     const groupIds = input.nodes.flatMap((node) => node.groupId != null ? [node.groupId] : []);
-    yield* assertCanvasGroupsInEnvironment(organization.id, input.environmentId, groupIds);
+    yield* assertCanvasGroupsInEnvironment(organization.id, input.namespace, groupIds);
     yield* database.drizzle
       .insert(environmentCanvasNodePosition)
       .values(input.nodes.map((node) => ({
         organizationId: organization.id,
-        environmentId: input.environmentId,
+        namespace: input.namespace,
         resourceType: node.resourceType,
         resourceId: node.resourceId,
         x: Math.round(node.x),
@@ -166,12 +166,12 @@ export const placeCanvasNodes = Effect.fn("Canvas.placeNodes")(function* (actor:
         groupId: node.groupId ?? null,
       })))
       .onConflictDoNothing({
-        target: [environmentCanvasNodePosition.environmentId, environmentCanvasNodePosition.resourceType, environmentCanvasNodePosition.resourceId],
+        target: [environmentCanvasNodePosition.organizationId, environmentCanvasNodePosition.namespace, environmentCanvasNodePosition.resourceType, environmentCanvasNodePosition.resourceId],
       });
     const asked = new Set(input.nodes.map(canvasPositionKey));
     const rows = yield* database.drizzle.select().from(environmentCanvasNodePosition).where(and(
       eq(environmentCanvasNodePosition.organizationId, organization.id),
-      eq(environmentCanvasNodePosition.environmentId, input.environmentId),
+      eq(environmentCanvasNodePosition.namespace, input.namespace),
       inArray(environmentCanvasNodePosition.resourceId, input.nodes.map((node) => node.resourceId)),
     ));
     return rows.filter((row) => asked.has(canvasPositionKey(row)));

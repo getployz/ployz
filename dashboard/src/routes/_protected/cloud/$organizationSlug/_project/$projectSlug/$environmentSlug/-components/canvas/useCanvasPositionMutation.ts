@@ -11,7 +11,7 @@ import { placeCanvasNodesServerFn, updateCanvasPositionServerFn, updateCanvasPos
 import type { CanvasPositionResourceType } from "./types";
 
 export type PositionWrite = {
-  environmentId: string;
+  namespace: string;
   resourceType: CanvasPositionResourceType;
   resourceId: string;
   x: number;
@@ -70,7 +70,7 @@ export function useCanvasPositionMutation(params: {
 
     if (existing) {
       collection.update(collectionKey, (draft) => {
-        draft["environmentId"] = input.environmentId;
+        draft["namespace"] = input.namespace;
         draft["resourceType"] = input.resourceType;
         draft["resourceId"] = input.resourceId;
         draft["x"] = nextX;
@@ -83,7 +83,7 @@ export function useCanvasPositionMutation(params: {
     collection.insert({
       id: crypto.randomUUID(),
       organizationId: params.organizationId,
-      environmentId: input.environmentId,
+      namespace: input.namespace,
       resourceType: input.resourceType,
       resourceId: input.resourceId,
       x: nextX,
@@ -105,7 +105,7 @@ export function useCanvasPositionMutation(params: {
           [updatePosition({
             data: {
               organizationSlug: params.organizationSlug,
-              environmentId: single.environmentId,
+              namespace: single.namespace,
               resourceType: single.resourceType,
               resourceId: single.resourceId,
               x: Math.round(single.x),
@@ -116,17 +116,17 @@ export function useCanvasPositionMutation(params: {
         );
         return;
       }
-      const byEnvironment = new Map<string, PositionWrite[]>();
+      const byNamespace = new Map<string, PositionWrite[]>();
       for (const update of updates) {
-        const list = byEnvironment.get(update.environmentId);
+        const list = byNamespace.get(update.namespace);
         if (list) list.push(update);
-        else byEnvironment.set(update.environmentId, [update]);
+        else byNamespace.set(update.namespace, [update]);
       }
-      const results = await Promise.allSettled([...byEnvironment].map(([environmentId, items]) =>
+      const results = await Promise.allSettled([...byNamespace].map(([namespace, items]) =>
         updatePositionsBatch({
           data: {
             organizationSlug: params.organizationSlug,
-            environmentId,
+            namespace,
             positions: items.map((item) => ({
               resourceType: item.resourceType,
               resourceId: item.resourceId,
@@ -201,7 +201,7 @@ const PLACEMENTS_NOT_SAVED = "The canvas couldn't save where it put new nodes.";
  * draws them. From then on they are stored like a dragged node's, so a drag of one node never moves another. A place
  * another tab or a person stored first wins; a failed save leaves the nodes where they are drawn and says so once.
  */
-export function useKeepPlacements(organizationSlug: string, environmentId: string, placements: readonly CanvasPlacement[]) {
+export function useKeepPlacements(organizationSlug: string, namespace: string, placements: readonly CanvasPlacement[]) {
   const collection = getCanvasPositionsCollection(organizationSlug, useCollectionScope());
   const placeNodes = useServerFn(placeCanvasNodesServerFn);
   const { organizationId } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
@@ -209,12 +209,12 @@ export function useKeepPlacements(organizationSlug: string, environmentId: strin
     onMutate: (nodes) => {
       const now = new Date();
       for (const node of nodes) {
-        collection.insert({ ...node, id: crypto.randomUUID(), organizationId, environmentId, x: Math.round(node.x), y: Math.round(node.y),
+        collection.insert({ ...node, id: crypto.randomUUID(), organizationId, namespace, x: Math.round(node.x), y: Math.round(node.y),
           groupId: node.groupId ?? null, createdAt: now, updatedAt: now });
       }
     },
     mutationFn: async (nodes) => {
-      const [answer] = await Promise.allSettled([placeNodes({ data: { organizationSlug, environmentId, nodes: [...nodes] } })]);
+      const [answer] = await Promise.allSettled([placeNodes({ data: { organizationSlug, namespace, nodes: [...nodes] } })]);
       if (answer.status === "fulfilled") return collection.utils.writeUpsert(answer.value.data);
       // A server function rejects with an encoded PublicError, which TanStack DB would show as "[object Object]".
       if (answer.reason instanceof Error) throw answer.reason;

@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { namespaceForPlace } from "@ployz/sdk/config";
 import { createFileRoute, type ErrorComponentProps } from "@tanstack/react-router";
 import { RouteErrorAlert } from "#/components/route-error-alert";
 import { streamRemote } from "#/collections/route-data";
@@ -19,9 +20,10 @@ export const Route = createFileRoute(
   loader: async ({ params, context }) => {
     // Only the Sealed controls read it, and they show as off until it lands.
     streamRemote(context, sealingQueryOptions(params.organizationSlug), githubWebQueryOptions());
-    const environment = await requireStoreEnvironment(context, params);
+    await requireStoreEnvironment(context, params);
+    const namespace = namespaceForPlace(params.projectSlug, params.environmentSlug);
     // Open uptime incidents add to the canvas ⚠ counts. A failed read leaves them as they were.
-    streamRemoteUptime(context, params.organizationSlug, environmentUptimeQueryOptions({ organizationSlug: params.organizationSlug, environmentId: environment.id }));
+    streamRemoteUptime(context, params.organizationSlug, environmentUptimeQueryOptions({ organizationSlug: params.organizationSlug, namespace }));
   },
   errorComponent: CanvasError,
   component: CanvasLayout,

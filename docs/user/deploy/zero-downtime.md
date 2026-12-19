@@ -111,10 +111,10 @@ web-2 was already down as the deploy started:
 ! If web-2 restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy.
 ```
 
-When web-2 stopped answering during the deploy:
+When web-2 stopped answering mid-deploy:
 
 ```text
-! my-app-production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.
+! my-app--production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.
 ```
 
 Removing a service while a server that may run one of its replicas is down, or Ployz couldn't

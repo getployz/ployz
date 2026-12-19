@@ -1,4 +1,4 @@
-import type { ServiceSettingInput } from './generated/payloads';
+import type { Place, ServiceSettingInput } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -23,3 +23,12 @@ export function makeKeypair(value: string, seed: Uint8Array): { secret: string; 
 
 /** Every `$${{` escape and closed `${{ [service.]KEY }}` reference in `text`, read by the Engine's one reference grammar, at `[from, to)` in string indexes. `service` is null for a bare `${{ KEY }}`; a removed Service reads as its `<deleted …>` token. */
 export function templateTokens(text: string): Array<{ from: number; to: number } & ({ kind: "escape" } | { kind: "ref"; service: string | null; key: string })>;
+
+/** The Namespace of `environment` in `project`: `{project}--{environment}`. Throws an Error whose message says the rule a name or their length broke. */
+export function namespaceForPlace(project: string, environment: string): string;
+
+/** Where `namespace` sits: an Environment of a Project, a preview, Ployz's own, or a bare name shown as it is. */
+export function placeOf(namespace: string): Place;
+
+/** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
+export function environmentId(namespace: string): string;

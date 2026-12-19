@@ -12,7 +12,7 @@ const row = createSelectSchema(environmentCanvasGroup);
 export const canvasGroupSchema = Schema.Struct({
   id: row.fields.id,
   organizationId: row.fields.organizationId,
-  environmentId: row.fields.environmentId,
+  namespace: row.fields.namespace,
   parentGroupId: row.fields.parentGroupId,
   name: row.fields.name,
   color: row.fields.color,
@@ -37,7 +37,7 @@ export type CanvasGroupMemberInput = typeof canvasGroupMemberSchema.Type;
 
 export const createCanvasGroupSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: uuidSchema,
+  namespace: Schema.NonEmptyString,
   id: Schema.optional(uuidSchema),
   name: groupNameSchema,
   parentGroupId: Schema.optional(Schema.NullOr(uuidSchema)),
@@ -62,7 +62,7 @@ export type CanvasGroupPositionUpdate = typeof canvasGroupPositionUpdateSchema.T
 
 export const updateCanvasGroupSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: uuidSchema,
+  namespace: Schema.NonEmptyString,
   groupId: uuidSchema,
   name: Schema.optional(groupNameSchema),
   color: Schema.optional(groupColorSchema),
@@ -74,7 +74,7 @@ export type UpdateCanvasGroupInput = typeof updateCanvasGroupSchema.Type;
 
 export const removeCanvasGroupSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: uuidSchema,
+  namespace: Schema.NonEmptyString,
   groupId: uuidSchema,
   releasedPositions: Schema.optional(Schema.Array(canvasGroupPositionUpdateSchema).check(Schema.isMaxLength(MAX_PLACED_NODES))),
 });
@@ -82,7 +82,7 @@ export type RemoveCanvasGroupInput = typeof removeCanvasGroupSchema.Type;
 
 export const assignCanvasNodesToGroupSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: uuidSchema,
+  namespace: Schema.NonEmptyString,
   groupId: Schema.NullOr(uuidSchema),
   nodes: Schema.Array(canvasGroupMemberSchema).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_PLACED_NODES)),
 });

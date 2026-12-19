@@ -8,7 +8,7 @@ const row = createSelectSchema(environmentCanvasNodePosition);
 export const canvasPositionSchema = Schema.Struct({
   id: row.fields.id,
   organizationId: row.fields.organizationId,
-  environmentId: row.fields.environmentId,
+  namespace: row.fields.namespace,
   resourceType: row.fields.resourceType,
   resourceId: row.fields.resourceId,
   x: row.fields.x,
@@ -31,7 +31,7 @@ export function canvasPositionKey(item: Pick<CanvasPosition, "resourceType" | "r
 
 export const updateCanvasPositionSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: Schema.String.check(Schema.isUUID()),
+  namespace: Schema.NonEmptyString,
   resourceType: Schema.Literals(canvasResourceTypes),
   resourceId: Schema.String.check(Schema.isUUID()),
   x: Schema.Finite,
@@ -45,7 +45,7 @@ export const MAX_PLACED_NODES = 500;
 
 export const updateCanvasPositionsBatchSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: Schema.String.check(Schema.isUUID()),
+  namespace: Schema.NonEmptyString,
   positions: Schema.Array(Schema.Struct({
     resourceType: Schema.Literals(canvasResourceTypes),
     resourceId: Schema.String.check(Schema.isUUID()),
@@ -58,7 +58,7 @@ export type UpdateCanvasPositionsBatchInput = typeof updateCanvasPositionsBatchS
 
 export const placeCanvasNodesSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
-  environmentId: Schema.String.check(Schema.isUUID()),
+  namespace: Schema.NonEmptyString,
   nodes: Schema.Array(Schema.Struct({
     resourceType: Schema.Literals(canvasResourceTypes),
     resourceId: Schema.NonEmptyString.check(Schema.isMaxLength(255)),

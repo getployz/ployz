@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import { type MemberRole, PERMISSIONS, PERSON_ONLY, type Permission, permissionsOf, reads, type SupportShows } from "#/modules/organization/permissions";
 
-/** What a token may do: the permissions it keeps of its maker's, all when null, and the one Environment it may write, by ID. */
 export type TokenGrant = {
   readonly permissions: ReadonlyArray<Permission> | null;
   readonly environment: string | null;
@@ -96,11 +95,9 @@ const heldBy = (caller: Holder): Permission[] => {
 
 export const callerPermissions = (caller: Holder): Permission[] => heldBy(caller);
 
-/** The one Environment a token may write, by ID; undefined for a caller held to none. */
 export const callerEnvironment = (caller: Pick<Caller, "credential">): string | undefined =>
   caller.credential.kind === "token" && caller.credential.grant.environment !== null ? caller.credential.grant.environment : undefined;
 
-/** What a proposal row keeps of the one Environment `caller`'s token may write, by ID; null for a caller held to none. */
 export const heldTo = (caller: Pick<Caller, "credential">): string[] | null => {
   const environment = callerEnvironment(caller);
   return environment === undefined ? null : [environment];

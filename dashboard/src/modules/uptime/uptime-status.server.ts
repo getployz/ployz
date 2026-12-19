@@ -54,7 +54,7 @@ export const readEnvironmentUptime = Effect.fn("Uptime.readEnvironment")(functio
       eq(uptimeIncident.organizationId, organization.id),
       isNull(uptimeIncident.closedAt),
     ))
-    .where(and(eq(uptimeCheck.organizationId, organization.id), eq(uptimeCheck.environmentId, input.environmentId)))
+    .where(and(eq(uptimeCheck.organizationId, organization.id), eq(uptimeCheck.namespace, input.namespace)))
     .orderBy(asc(uptimeCheck.serviceId));
   return rows.map((row): EnvironmentUptimeCheck => ({
     serviceId: row.serviceId,
@@ -74,7 +74,7 @@ const findCheck = Effect.fn("Uptime.findCheck")(function* (organizationId: strin
     .from(uptimeCheck)
     .where(and(
       eq(uptimeCheck.organizationId, organizationId),
-      eq(uptimeCheck.environmentId, input.environmentId),
+      eq(uptimeCheck.namespace, input.namespace),
       eq(uptimeCheck.serviceId, input.serviceId),
     ));
   return check;
@@ -203,7 +203,7 @@ export const requestUptimeProbe = Effect.fn("Uptime.requestProbe")(function* (ac
   const answered = gte(uptimeCheck.probeAnsweredAt, sql`date_trunc('milliseconds', ${uptimeCheck.probeRequestedAt})`);
   yield* drizzle.update(uptimeCheck).set({ probeRequestedAt: sql`now()` }).where(and(
     eq(uptimeCheck.organizationId, organization.id),
-    eq(uptimeCheck.environmentId, input.environmentId),
+    eq(uptimeCheck.namespace, input.namespace),
     eq(uptimeCheck.serviceId, input.serviceId),
     or(isNull(uptimeCheck.probeRequestedAt), lt(uptimeCheck.probeRequestedAt, sql`${checkedNow()} - interval '15 seconds'`), answered),
   ));

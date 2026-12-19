@@ -35,7 +35,7 @@ import { type ServiceListing } from "#/modules/config-store/store-view-types";
 function makeGroup(overrides: Partial<CanvasGroup> & Pick<CanvasGroup, "id" | "name">): CanvasGroup {
   return {
     organizationId: "org-1",
-    environmentId: "env-1",
+    namespace: "env-1",
     parentGroupId: null,
     color: "neutral",
     collapsed: false,

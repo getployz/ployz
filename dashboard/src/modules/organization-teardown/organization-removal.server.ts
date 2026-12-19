@@ -12,8 +12,7 @@ import type { Actor, Caller } from "#/modules/identity/actor";
 import { removeOrganizationMachines } from "#/modules/machines/organization-machines.server";
 import { revokeOrganizationPairing } from "#/modules/machines/pairing-removal.server";
 import { lockOrganizationEnrollment } from "#/modules/machines/pairing-release.server";
-import { eq, inArray } from "drizzle-orm";
-import { environmentPlace } from "#/modules/environment-places/tables";
+import { eq } from "drizzle-orm";
 import { analyticsGoal, analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { session } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
@@ -87,14 +86,9 @@ export const removeOrganizationAsMember = Effect.fn("Organization.removeAsMember
   return yield* removeOrganization({ userId: actor.userId, organization: access.organization, role: "owner" }, access.organization.id);
 });
 
-/** The Organization's analytics: its rows name Environments, not the Organization, so no foreign key drops them. */
 const dropAnalytics = Effect.fn("Organization.dropAnalytics")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
-  const environments = drizzle.select({ environmentId: analyticsSite.environmentId }).from(analyticsSite)
-    .where(eq(analyticsSite.organizationId, organizationId))
-    .union(drizzle.select({ environmentId: environmentPlace.environmentId }).from(environmentPlace)
-      .where(eq(environmentPlace.organizationId, organizationId)));
-  yield* drizzle.delete(analyticsGoal).where(inArray(analyticsGoal.environmentId, environments));
+  yield* drizzle.delete(analyticsGoal).where(eq(analyticsGoal.organizationId, organizationId));
   yield* drizzle.delete(analyticsSalt).where(eq(analyticsSalt.organizationId, organizationId));
   yield* drizzle.delete(analyticsSite).where(eq(analyticsSite.organizationId, organizationId));
 });

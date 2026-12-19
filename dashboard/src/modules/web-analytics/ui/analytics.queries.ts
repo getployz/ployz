@@ -12,7 +12,7 @@ import {
   turnOnAnalyticsServerFn,
 } from "./analytics.functions";
 
-export type AnalyticsScope = { readonly organizationSlug: string; readonly environmentId: string };
+export type AnalyticsScope = { readonly organizationSlug: string; readonly namespace: string };
 export type AnalyticsView = Awaited<ReturnType<typeof readAnalyticsViewServerFn>>;
 export type AnalyticsGoal = Extract<AnalyticsView, { gate: "on" }>["goals"][number];
 export type ApiView = Awaited<ReturnType<typeof readApiViewServerFn>>;
@@ -29,7 +29,7 @@ const requestInput = (scope: AnalyticsScope, read: RequestRead) =>
 
 export function apiViewQueryOptions(scope: AnalyticsScope, read: RequestRead) {
   return queryOptions({
-    queryKey: [...analyticsKeys.requests, scope.environmentId, "api", read.window, read.service ?? null] as const,
+    queryKey: [...analyticsKeys.requests, scope.organizationSlug, scope.namespace, "api", read.window, read.service ?? null] as const,
     queryFn: () => readApiViewServerFn({ data: requestInput(scope, read) }),
     staleTime: 30_000,
   });
@@ -37,7 +37,7 @@ export function apiViewQueryOptions(scope: AnalyticsScope, read: RequestRead) {
 
 export function errorsViewQueryOptions(scope: AnalyticsScope, read: RequestRead) {
   return queryOptions({
-    queryKey: [...analyticsKeys.requests, scope.environmentId, "errors", read.window, read.service ?? null] as const,
+    queryKey: [...analyticsKeys.requests, scope.organizationSlug, scope.namespace, "errors", read.window, read.service ?? null] as const,
     queryFn: () => readErrorsViewServerFn({ data: requestInput(scope, read) }),
     staleTime: 30_000,
   });
@@ -46,7 +46,7 @@ export function errorsViewQueryOptions(scope: AnalyticsScope, read: RequestRead)
 /** The Environment's analytics for one range and page filter, or which gate is closed. */
 export function analyticsViewQueryOptions(scope: AnalyticsScope, range: RangeSpec, page: string | undefined) {
   return queryOptions({
-    queryKey: [...analyticsKeys.all, scope.environmentId, range, page ?? null] as const,
+    queryKey: [...analyticsKeys.all, scope.organizationSlug, scope.namespace, range, page ?? null] as const,
     queryFn: () => readAnalyticsViewServerFn({ data: { ...scope, range, ...(page !== undefined && { page }) } }),
     staleTime: 60_000,
   });
@@ -56,7 +56,7 @@ export function useAnalyticsView(scope: AnalyticsScope, range: RangeSpec, page: 
   return useSuspenseQuery(analyticsViewQueryOptions(scope, range, page)).data;
 }
 
-const viewKey = (scope: AnalyticsScope) => [...analyticsKeys.all, scope.environmentId] as const;
+const viewKey = (scope: AnalyticsScope) => [...analyticsKeys.all, scope.organizationSlug, scope.namespace] as const;
 
 /** Turn on: counts from now, in the browser's time zone unless the Environment already counted in one. */
 export function useTurnOnAnalytics(scope: AnalyticsScope) {
@@ -66,7 +66,7 @@ export function useTurnOnAnalytics(scope: AnalyticsScope) {
     onError: (error) => { toast.error(toErrorMessage(error, "Could not turn on analytics")); },
     onSettled: () => Promise.all([
       queryClient.invalidateQueries({ queryKey: viewKey(scope) }),
-      queryClient.invalidateQueries({ queryKey: [...analyticsKeys.requests, scope.environmentId] }),
+      queryClient.invalidateQueries({ queryKey: [...analyticsKeys.requests, scope.organizationSlug, scope.namespace] }),
     ]),
   });
 }

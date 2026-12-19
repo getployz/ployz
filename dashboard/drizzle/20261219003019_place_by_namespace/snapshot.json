@@ -1,0 +1,914 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "dbe71132-7a0d-4eba-baf9-f19889b80348",
+  "prevIds": [
+    "9ee9267d-8b3c-45ff-9bea-71d7868436c4"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "environment_place"
+      ],
+      "writes": [
+        "s|tbl|public.environment_place",
+        "n|tbl|public.environment_place",
+        "e|tbl|public.environment_place",
+        "n|rel|public.environment_place",
+        "n|type|public.environment_place"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "environment_canvas_node_position"
+      ],
+      "writes": [
+        "s|uq|public.environment_canvas_node_position.environment_canvas_node_position_environment_id_resource_type_resource_id_unique",
+        "n|uq|public.environment_canvas_node_position.environment_canvas_node_position_environment_id_resource_type_resource_id_unique",
+        "e|uq|public.environment_canvas_node_position.environment_canvas_node_position_environment_id_resource_type_resource_id_unique",
+        "n|con|public.environment_canvas_node_position.environment_canvas_node_position_environment_id_resource_type_resource_id_unique",
+        "n|rel|public.environment_canvas_node_position_environment_id_resource_type_resource_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "e|col|public.environment_canvas_node_position.environment_id",
+        "e|col|public.environment_canvas_node_position.resource_type",
+        "e|col|public.environment_canvas_node_position.resource_id"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.environment_canvas_node_position.environment_id.resource_id.resource_type"
+      ]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_canvas_group",
+        "environment_canvas_group_environment_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_canvas_group_environment_id_idx",
+        "n|idx|public.environment_canvas_group_environment_id_idx",
+        "e|idx|public.environment_canvas_group_environment_id_idx",
+        "n|rel|public.environment_canvas_group_environment_id_idx"
+      ],
+      "reads": [
+        "e|tbl|public.environment_canvas_group",
+        "n|sch|public",
+        "e|col|public.environment_canvas_group.environment_id"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_canvas_node_position",
+        "environment_canvas_node_position_environment_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_canvas_node_position_environment_id_idx",
+        "n|idx|public.environment_canvas_node_position_environment_id_idx",
+        "e|idx|public.environment_canvas_node_position_environment_id_idx",
+        "n|rel|public.environment_canvas_node_position_environment_id_idx"
+      ],
+      "reads": [
+        "e|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "e|col|public.environment_canvas_node_position.environment_id"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "analytics_goal",
+        "analytics_goal_environment_path_idx"
+      ],
+      "writes": [
+        "s|idx|public.analytics_goal_environment_path_idx",
+        "n|idx|public.analytics_goal_environment_path_idx",
+        "e|idx|public.analytics_goal_environment_path_idx",
+        "n|rel|public.analytics_goal_environment_path_idx"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_goal",
+        "n|sch|public",
+        "e|col|public.analytics_goal.environment_id",
+        "e|col|public.analytics_goal.path_pattern"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.analytics_goal.environment_id.path_pattern"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_token",
+        "namespace"
+      ],
+      "writes": [
+        "s|col|public.organization_token.namespace",
+        "n|col|public.organization_token.namespace",
+        "e|col|public.organization_token.namespace"
+      ],
+      "reads": [
+        "n|tbl|public.organization_token",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environment_canvas_group",
+        "namespace"
+      ],
+      "writes": [
+        "s|col|public.environment_canvas_group.namespace",
+        "n|col|public.environment_canvas_group.namespace",
+        "e|col|public.environment_canvas_group.namespace"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_group",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environment_canvas_node_position",
+        "namespace"
+      ],
+      "writes": [
+        "s|col|public.environment_canvas_node_position.namespace",
+        "n|col|public.environment_canvas_node_position.namespace",
+        "e|col|public.environment_canvas_node_position.namespace"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "uptime_check",
+        "namespace"
+      ],
+      "writes": [
+        "s|col|public.uptime_check.namespace",
+        "n|col|public.uptime_check.namespace",
+        "e|col|public.uptime_check.namespace"
+      ],
+      "reads": [
+        "n|tbl|public.uptime_check",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "analytics_goal",
+        "organization_id"
+      ],
+      "writes": [
+        "s|col|public.analytics_goal.organization_id",
+        "n|col|public.analytics_goal.organization_id",
+        "e|col|public.analytics_goal.organization_id"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_goal",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "analytics_goal",
+        "namespace"
+      ],
+      "writes": [
+        "s|col|public.analytics_goal.namespace",
+        "n|col|public.analytics_goal.namespace",
+        "e|col|public.analytics_goal.namespace"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_goal",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "analytics_salt",
+        "namespace"
+      ],
+      "writes": [
+        "s|col|public.analytics_salt.namespace",
+        "n|col|public.analytics_salt.namespace",
+        "e|col|public.analytics_salt.namespace"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_salt",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "analytics_site",
+        "namespace"
+      ],
+      "writes": [
+        "s|col|public.analytics_site.namespace",
+        "n|col|public.analytics_site.namespace",
+        "e|col|public.analytics_site.namespace"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_site",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_token",
+        "environment_id"
+      ],
+      "writes": [
+        "s|col|public.organization_token.environment_id",
+        "n|col|public.organization_token.environment_id",
+        "e|col|public.organization_token.environment_id"
+      ],
+      "reads": [
+        "n|tbl|public.organization_token",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environment_canvas_group",
+        "environment_id"
+      ],
+      "writes": [
+        "s|col|public.environment_canvas_group.environment_id",
+        "n|col|public.environment_canvas_group.environment_id",
+        "e|col|public.environment_canvas_group.environment_id"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_group",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environment_canvas_node_position",
+        "environment_id"
+      ],
+      "writes": [
+        "s|col|public.environment_canvas_node_position.environment_id",
+        "n|col|public.environment_canvas_node_position.environment_id",
+        "e|col|public.environment_canvas_node_position.environment_id"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "uptime_check",
+        "environment_id"
+      ],
+      "writes": [
+        "s|col|public.uptime_check.environment_id",
+        "n|col|public.uptime_check.environment_id",
+        "e|col|public.uptime_check.environment_id"
+      ],
+      "reads": [
+        "n|tbl|public.uptime_check",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "analytics_goal",
+        "environment_id"
+      ],
+      "writes": [
+        "s|col|public.analytics_goal.environment_id",
+        "n|col|public.analytics_goal.environment_id",
+        "e|col|public.analytics_goal.environment_id"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_goal",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "analytics_salt",
+        "environment_id"
+      ],
+      "writes": [
+        "s|col|public.analytics_salt.environment_id",
+        "n|col|public.analytics_salt.environment_id",
+        "e|col|public.analytics_salt.environment_id"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_salt",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "analytics_site",
+        "environment_id"
+      ],
+      "writes": [
+        "s|col|public.analytics_site.environment_id",
+        "n|col|public.analytics_site.environment_id",
+        "e|col|public.analytics_site.environment_id"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_site",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_pk",
+      "statementTarget": [
+        "table",
+        "public",
+        "analytics_salt"
+      ],
+      "writes": [
+        "s|pk|public.analytics_salt"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_salt",
+        "n|sch|public",
+        "n|col|public.analytics_salt.organization_id",
+        "n|col|public.analytics_salt.namespace",
+        "n|col|public.analytics_salt.day"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.analytics_salt.day.environment_id.organization_id"
+      ]
+    },
+    {
+      "statementType": "alter_pk",
+      "statementTarget": [
+        "table",
+        "public",
+        "analytics_site"
+      ],
+      "writes": [
+        "s|pk|public.analytics_site"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_site",
+        "n|sch|public",
+        "n|col|public.analytics_site.organization_id",
+        "n|col|public.analytics_site.namespace"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.analytics_site.environment_id.organization_id"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "environment_canvas_node_position"
+      ],
+      "writes": [
+        "s|uq|public.environment_canvas_node_position.environment_canvas_node_position_organization_id_namespace_resource_type_resource_id_unique",
+        "n|uq|public.environment_canvas_node_position.environment_canvas_node_position_organization_id_namespace_resource_type_resource_id_unique",
+        "e|uq|public.environment_canvas_node_position.environment_canvas_node_position_organization_id_namespace_resource_type_resource_id_unique",
+        "n|con|public.environment_canvas_node_position.environment_canvas_node_position_organization_id_namespace_resource_type_resource_id_unique",
+        "n|rel|public.environment_canvas_node_position_organization_id_namespace_resource_type_resource_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "n|col|public.environment_canvas_node_position.organization_id",
+        "n|col|public.environment_canvas_node_position.namespace",
+        "n|col|public.environment_canvas_node_position.resource_type",
+        "n|col|public.environment_canvas_node_position.resource_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_canvas_group",
+        "environment_canvas_group_namespace_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_canvas_group_namespace_idx",
+        "n|idx|public.environment_canvas_group_namespace_idx",
+        "e|idx|public.environment_canvas_group_namespace_idx",
+        "n|rel|public.environment_canvas_group_namespace_idx"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_group",
+        "n|sch|public",
+        "n|col|public.environment_canvas_group.organization_id",
+        "n|col|public.environment_canvas_group.namespace"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_canvas_node_position",
+        "environment_canvas_node_position_namespace_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_canvas_node_position_namespace_idx",
+        "n|idx|public.environment_canvas_node_position_namespace_idx",
+        "e|idx|public.environment_canvas_node_position_namespace_idx",
+        "n|rel|public.environment_canvas_node_position_namespace_idx"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "n|col|public.environment_canvas_node_position.organization_id",
+        "n|col|public.environment_canvas_node_position.namespace"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "analytics_goal",
+        "analytics_goal_namespace_path_idx"
+      ],
+      "writes": [
+        "s|idx|public.analytics_goal_namespace_path_idx",
+        "n|idx|public.analytics_goal_namespace_path_idx",
+        "e|idx|public.analytics_goal_namespace_path_idx",
+        "n|rel|public.analytics_goal_namespace_path_idx"
+      ],
+      "reads": [
+        "n|tbl|public.analytics_goal",
+        "n|sch|public",
+        "n|col|public.analytics_goal.organization_id",
+        "n|col|public.analytics_goal.namespace",
+        "n|col|public.analytics_goal.path_pattern"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "uptime_check",
+        "uptime_check_service_idx"
+      ],
+      "writes": [
+        "s|idx|public.uptime_check_service_idx",
+        "n|idx|public.uptime_check_service_idx",
+        "e|idx|public.uptime_check_service_idx",
+        "n|rel|public.uptime_check_service_idx"
+      ],
+      "reads": [
+        "n|tbl|public.uptime_check",
+        "n|sch|public",
+        "n|col|public.uptime_check.organization_id",
+        "n|col|public.uptime_check.namespace",
+        "n|col|public.uptime_check.service_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_token",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_canvas_group",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_canvas_node_position",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "uptime_check",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "analytics_goal",
+        "name": "organization_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "analytics_goal",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "analytics_salt",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "analytics_site",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_canvas_group",
+        "name": "environment_canvas_group_namespace_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "namespace",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_canvas_node_position",
+        "name": "environment_canvas_node_position_namespace_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "namespace",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "analytics_goal",
+        "name": "analytics_goal_namespace_path_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "namespace",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "path_pattern",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_canvas_node_position",
+        "name": "environment_canvas_node_position_organization_id_namespace_resource_type_resource_id_unique",
+        "nameExplicit": false,
+        "columns": [
+          "organization_id",
+          "namespace",
+          "resource_type",
+          "resource_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"environment_place\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environment_canvas_node_position\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"uptime_check\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"analytics_goal\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"analytics_salt\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"analytics_site\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_token\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environment_canvas_group\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environment_place\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environment_place\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environment_place\",\"namespace\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environment_place\",\"project\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environment_place\",\"environment\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"environment_canvas_node_position_environment_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"analytics_goal_environment_path_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"environment_canvas_group_environment_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"environment_place_namespace_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"environment_place\",\"environment_place_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"environment_place\",\"environment_place_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "uniques\u0000[\"public\",\"environment_canvas_node_position\",\"environment_canvas_node_position_environment_id_resource_type_resource_id_unique\"]"
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"uptime_check_service_idx\"]",
+      "set": {
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "namespace",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "service_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "pks\u0000[\"public\",\"analytics_salt\",\"analytics_salt_pkey\"]",
+      "set": {
+        "columns": [
+          "organization_id",
+          "namespace",
+          "day"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "pks\u0000[\"public\",\"analytics_site\",\"analytics_site_pkey\"]",
+      "set": {
+        "columns": [
+          "organization_id",
+          "namespace"
+        ]
+      }
+    }
+  ]
+}

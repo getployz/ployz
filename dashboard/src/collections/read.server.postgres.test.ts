@@ -141,7 +141,7 @@ it.live(
         yield* database.drizzle.insert(githubRepositoryCache).values([row, { ...row, installationId: 43, name: "private-other" }]);
         assert.deepStrictEqual(yield* listCachedGithubRepositoriesForOrganization(organizationId), [row]);
         assert.deepStrictEqual((yield* listCachedGithubRepositoriesForOrganization(otherOrganizationId)).map((row) => row.name), ["private-other"]);
-        const place = { environmentId: crypto.randomUUID(), resourceType: "service", x: 1, y: 2 };
+        const place = { namespace: crypto.randomUUID(), resourceType: "service", x: 1, y: 2 };
         yield* database.drizzle.insert(environmentCanvasNodePosition).values([
           { ...place, organizationId, resourceId: crypto.randomUUID() },
           { ...place, organizationId: otherOrganizationId, resourceId: crypto.randomUUID() },

@@ -207,7 +207,7 @@ services it signs:
 
 ```text
 Approving automatic deploys for production:
-  namespace   shop-production
+  namespace   shop--production
   repository  acme/web on main
   workflow    .github/workflows/ployz-build.yml, on push and on rebuilds you approve
   builder     getployz/build/.github/workflows/build.yml@338f9275bb08e04068951e81ee81b2a82c383d5c

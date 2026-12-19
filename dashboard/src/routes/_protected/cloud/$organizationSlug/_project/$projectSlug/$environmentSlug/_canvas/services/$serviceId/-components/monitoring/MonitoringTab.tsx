@@ -51,22 +51,22 @@ type MonitoringProps = {
 };
 
 export function MonitoringTab(props: MonitoringProps) {
-  const { environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const scope = { organizationSlug: props.organizationSlug, environmentId };
+  const { namespace } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const scope = { organizationSlug: props.organizationSlug, namespace };
   const queryClient = useQueryClient();
   const prefetchUptime = usePrefetchServiceUptime(scope, props.service.id);
   const prefetch = (range: TimeRange) => {
     prefetchUptime(range);
     void queryClient.prefetchQuery(serviceMetricsQueryOptions({
-      organizationSlug: props.organizationSlug, environmentId, service: props.service.name, from: range.from, to: range.to,
+      organizationSlug: props.organizationSlug, namespace, service: props.service.name, from: range.from, to: range.to,
     }));
   };
   // Start service metrics alongside uptime so nested Suspense boundaries don't serialize them.
   useEffect(() => {
     void queryClient.prefetchQuery(serviceMetricsQueryOptions({
-      organizationSlug: props.organizationSlug, environmentId, service: props.service.name, from: props.range.from, to: props.range.to,
+      organizationSlug: props.organizationSlug, namespace, service: props.service.name, from: props.range.from, to: props.range.to,
     }));
-  }, [queryClient, props.organizationSlug, environmentId, props.service.name, props.range.from, props.range.to]);
+  }, [queryClient, props.organizationSlug, namespace, props.service.name, props.range.from, props.range.to]);
   const toggle = <RangePicker range={props.range} onRange={props.onRange} onHover={prefetch} />;
   return (
     <CatchBoundary getResetKey={() => props.service.id} errorComponent={MonitoringError}>
@@ -320,7 +320,7 @@ function Charts({ organizationSlug, scope, service, range, dimmed, uptime, uptim
 }) {
   const shown = useDeferredValue(range);
   const { data: read } = useSuspenseQuery(serviceMetricsQueryOptions({
-    organizationSlug, environmentId: scope.environmentId, service: service.name, from: shown.from, to: shown.to,
+    organizationSlug, namespace: scope.namespace, service: service.name, from: shown.from, to: shown.to,
   }));
   const serverList = useServerList(organizationSlug);
   const names = new Map(serverList.servers.map((row) => [row.machine.id, row.name]));

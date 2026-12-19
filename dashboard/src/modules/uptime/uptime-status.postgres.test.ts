@@ -50,10 +50,10 @@ function at<A, E>(effect: Effect.Effect<A, E, Database | Polar>, polar: PolarSer
   }).pipe(Effect.provide(TestClock.layer()), Effect.provideService(Polar, polar)));
 }
 
-type Scope = { environmentId: string; serviceId: string };
+type Scope = { namespace: string; serviceId: string };
 
-const environment = async (environmentId: string) => {
-  const checks = await at(readEnvironmentUptime(actor, { organizationSlug: "acme", environmentId }));
+const environment = async (namespace: string) => {
+  const checks = await at(readEnvironmentUptime(actor, { organizationSlug: "acme", namespace }));
   if (isNeedsProduction(checks)) throw new Error("needs Production");
   return checks;
 };
@@ -69,16 +69,16 @@ async function summary(check: Check, from = "1d", to = "now") {
   return uptime;
 }
 
-async function createCheck(organizationId = acme, environmentId = randomUUID()) {
+async function createCheck(organizationId = acme, namespace = randomUUID()) {
   const { rows } = await harness.pool.query<{ id: string; service_id: string }>(
-    `insert into uptime_check (organization_id, name, url, environment_id, service_id, interval_seconds, timeout_ms)
+    `insert into uptime_check (organization_id, name, url, namespace, service_id, interval_seconds, timeout_ms)
      values ($1, 'web', 'https://shop.example.com/', $2, gen_random_uuid()::text, 60, 5000)
      returning id, service_id`,
-    [organizationId, environmentId],
+    [organizationId, namespace],
   );
   const [row] = rows;
   if (row === undefined) throw new Error("no check");
-  return { id: row.id, serviceId: row.service_id, environmentId, organizationId };
+  return { id: row.id, serviceId: row.service_id, namespace, organizationId };
 }
 type Check = Awaited<ReturnType<typeof createCheck>>;
 
@@ -138,7 +138,7 @@ const close = (id: string, closedAt: string) => harness.pool.query(
 describe("uptime status", () => {
   it("reads pending before any probe, up after one, unreachable while an incident is open, and up once it closes", async () => {
     const check = await createCheck();
-    const listed = async () => (await environment(check.environmentId)).map((entry) => entry.openIncidentAt);
+    const listed = async () => (await environment(check.namespace)).map((entry) => entry.openIncidentAt);
     expect((await summary(check)).status).toBe("pending");
 
     await result(check, "eu-west", ago(10 * 60_000), "pass", 120);
@@ -155,10 +155,10 @@ describe("uptime status", () => {
   });
 
   it("lists every check of the environment with when its open incident opened, and no other environment's", async () => {
-    const environmentId = randomUUID();
-    const first = await createCheck(acme, environmentId);
-    const second = await createCheck(acme, environmentId);
-    const quiet = await createCheck(acme, environmentId);
+    const namespace = randomUUID();
+    const first = await createCheck(acme, namespace);
+    const second = await createCheck(acme, namespace);
+    const quiet = await createCheck(acme, namespace);
     const elsewhere = await createCheck();
     await incident(first, ago(2 * HOUR));
     await incident(second, ago(HOUR));
@@ -170,13 +170,13 @@ describe("uptime status", () => {
       { serviceId: second.serviceId, url: "https://shop.example.com/", openIncidentAt: ago(HOUR) },
       { serviceId: quiet.serviceId, url: "https://shop.example.com/", openIncidentAt: null },
     ].sort((a, b) => a.serviceId.localeCompare(b.serviceId));
-    expect(await environment(environmentId)).toEqual(expected);
+    expect(await environment(namespace)).toEqual(expected);
   });
 
   it("reads null for a Service without a check, in every range", async () => {
     const check = await createCheck();
     await hourly(check, "eu-west", hourAgo(2), 4, 0, 0, 120);
-    const unchecked = { environmentId: check.environmentId, serviceId: randomUUID() };
+    const unchecked = { namespace: check.namespace, serviceId: randomUUID() };
     for (const range of RANGES) expect(await service(unchecked, range)).toBeNull();
   });
 });
@@ -425,7 +425,7 @@ describe("probe requests", () => {
     return rows[0];
   };
   const request = (check: Check, organizationSlug = "acme") =>
-    at(requestUptimeProbe(actor, { organizationSlug, environmentId: check.environmentId, serviceId: check.serviceId }));
+    at(requestUptimeProbe(actor, { organizationSlug, namespace: check.namespace, serviceId: check.serviceId }));
   const requestAt = (check: Check, when: string) =>
     harness.pool.query("update uptime_check set probe_requested_at = $2 where id = $1", [check.id, when]);
 
@@ -466,7 +466,7 @@ describe("probe requests", () => {
   it("asks nothing of another organization's check, under either slug", async () => {
     const foreign = await createCheck(other);
     expect(await at(Effect.flip(requestUptimeProbe(actor,
-      { organizationSlug: "other", environmentId: foreign.environmentId, serviceId: foreign.serviceId })))).toMatchObject({ _tag: "NotFound" });
+      { organizationSlug: "other", namespace: foreign.namespace, serviceId: foreign.serviceId })))).toMatchObject({ _tag: "NotFound" });
     await request(foreign);
     expect(await requested(foreign)).toEqual({ at: null, revision: 1 });
   });
@@ -509,7 +509,7 @@ describe("authorization", () => {
 
   it("refuses another organization under its own slug", async () => {
     const foreign = await createCheck(other);
-    const input = { organizationSlug: "other", environmentId: foreign.environmentId, serviceId: foreign.serviceId };
+    const input = { organizationSlug: "other", namespace: foreign.namespace, serviceId: foreign.serviceId };
     expect(await refusal(readEnvironmentUptime(actor, input))).toMatchObject({ _tag: "NotFound" });
     expect(await refusal(readServiceUptime(actor, { ...input, from: "1d", to: "now" }))).toMatchObject({ _tag: "NotFound" });
   });
@@ -519,13 +519,13 @@ describe("authorization", () => {
     await incident(foreign, ago(HOUR));
     await result(foreign, "eu-west", ago(HOUR), "pass", 120);
     await hourly(foreign, "eu-west", hourAgo(2), 4, 0, 0, 120);
-    expect(await environment(foreign.environmentId)).toEqual([]);
+    expect(await environment(foreign.namespace)).toEqual([]);
     for (const range of RANGES) expect(await service(foreign, range)).toBeNull();
   });
 });
 
 describe("Production", () => {
-  const input = (check: Check) => ({ organizationSlug: "acme", environmentId: check.environmentId, serviceId: check.serviceId });
+  const input = (check: Check) => ({ organizationSlug: "acme", namespace: check.namespace, serviceId: check.serviceId });
   const probeRequested = async (check: Check) =>
     (await harness.pool.query<{ at: string | null }>("select probe_requested_at::text as at from uptime_check where id = $1", [check.id])).rows[0]?.at;
   /** Acme's Production state, set for the one test and put back. */
@@ -566,7 +566,7 @@ describe("Production", () => {
 
   it("a Self-hosted Cloud's Organization reads without a billing row", async () => {
     const check = await createCheck();
-    expect(await environment(check.environmentId)).toHaveLength(1);
+    expect(await environment(check.namespace)).toHaveLength(1);
     expect(await service(check)).toMatchObject({ check: { id: check.id } });
   });
 });

@@ -81,7 +81,7 @@ const first = addDays("UTC", today, -3);
 const second = addDays("UTC", today, -2);
 const at = (day: string, time: string) => `${day}T${time}.000000Z`;
 
-const site = (organizationId: string): Site => ({ organizationId, environmentId: randomUUID(), timezone: "UTC", namespaces: [NAMESPACE] });
+const site = (organizationId: string): Site => ({ organizationId, timezone: "UTC", namespaces: [NAMESPACE] });
 const query = (organizationId: string): Query => ({
   site: site(organizationId),
   range: { start: dayStart("UTC", first), end: dayStart("UTC", today) },

@@ -1,4 +1,5 @@
 import { useServerFn } from "@tanstack/react-start";
+import { environmentId } from "@ployz/sdk/config";
 import { DeleteOperationItemNotFoundError } from "@tanstack/query-db-collection";
 import { Schema } from "effect";
 import { toast } from "sonner";
@@ -270,7 +271,7 @@ export function useInstallTemplate(organizationSlug: string) {
     const rollbackGroups = async () => {
       for (const groupId of [...createdGroupIds].reverse()) {
         const removed = await removeCanvasGroupFn({
-          data: { organizationSlug, environmentId: plan.environment.id, groupId },
+          data: { organizationSlug, namespace: target.namespace, groupId },
         }).catch(() => null);
         if (removed) {
           const { childGroups, positions: released } = removed.data;
@@ -289,7 +290,7 @@ export function useInstallTemplate(organizationSlug: string) {
           const created = await createCanvasGroupFn({
             data: {
               organizationSlug,
-              environmentId: plan.environment.id,
+              namespace: target.namespace,
               id,
               name: group.name,
               parentGroupId,
@@ -312,13 +313,13 @@ export function useInstallTemplate(organizationSlug: string) {
       } else {
         const groupId = target.groupId ?? null;
         for (const [id, pos] of positions.services) {
-          place({ environmentId: plan.environment.id, resourceType: "service", resourceId: id, x: pos.x, y: pos.y, groupId });
+          place({ namespace: target.namespace, resourceType: "service", resourceId: id, x: pos.x, y: pos.y, groupId });
         }
         for (const [id, pos] of positions.volumes) {
-          place({ environmentId: plan.environment.id, resourceType: "volume", resourceId: id, x: pos.x, y: pos.y, groupId });
+          place({ namespace: target.namespace, resourceType: "volume", resourceId: id, x: pos.x, y: pos.y, groupId });
         }
         for (const [id, pos] of positions.configs) {
-          place({ environmentId: plan.environment.id, resourceType: "config", resourceId: id, x: pos.x, y: pos.y, groupId });
+          place({ namespace: target.namespace, resourceType: "config", resourceId: id, x: pos.x, y: pos.y, groupId });
         }
       }
     } catch (error) {
@@ -346,7 +347,7 @@ export function useInstallTemplate(organizationSlug: string) {
         const typed = plan.secretSlots.flatMap((slot) => slot.kind.kind === "generated" ? [] : [{ slot, input: slot.kind.inputKey }]);
         return applyTemplateSecrets(plan.batch, typed.map(({ slot }) => slot), new Map(typed.map(({ slot, input }): [string, JsonValue] => {
           const plaintext = secretInputs[input];
-          if (plaintext !== undefined) typedSecrets.keep(plan.environment.id, slot.serviceName, slot.envKey, plaintext);
+          if (plaintext !== undefined) typedSecrets.keep(environmentId(target.namespace), slot.serviceName, slot.envKey, plaintext);
           const rules = inputRules(template.inputs?.find((candidate) => candidate.key === input) ?? {});
           const awaitInput = `${install}:${input}`;
           return [secretSlotKey(slot), rules === undefined ? { awaitInput } : { awaitInput, rules }];
@@ -358,7 +359,7 @@ export function useInstallTemplate(organizationSlug: string) {
           const encrypted = await sealer({
             key: slot.envKey,
             value: made.value,
-            target: { environment: plan.environment.id, service: slot.serviceId },
+            target: { environment: environmentId(target.namespace), service: slot.serviceId },
           });
           const generated = { ...encrypted, generated: slot.kind.generator, replace: true };
           return [secretSlotKey(slot), besidePublic(generated, made)];
@@ -370,7 +371,7 @@ export function useInstallTemplate(organizationSlug: string) {
         const encrypted = await sealer({
           key: slot.envKey,
           value: plaintext,
-          target: { environment: plan.environment.id, service: slot.serviceId },
+          target: { environment: environmentId(target.namespace), service: slot.serviceId },
         });
         return [secretSlotKey(slot), { ...encrypted }];
       }));

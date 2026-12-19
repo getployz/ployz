@@ -4,7 +4,7 @@ import { isNeedsProduction, type NeedsProduction } from "#/modules/billing/billi
 import { refused } from "#/lib/refusal";
 import { defineCommand, WITHIN_CLI_REQUEST } from "#/modules/commands/define";
 import { and, eq } from "drizzle-orm";
-import { findEnvironment } from "#/modules/environment-places/environment-places.server";
+import { findEnvironment } from "#/modules/places/places";
 import type { Caller } from "#/modules/identity/actor";
 import { refusedFor } from "#/modules/operations/gate.server";
 import { Database } from "#/server/database.server";
@@ -19,14 +19,14 @@ const Name = (description: string) => Schema.NonEmptyString.annotate({ descripti
 
 const EnvironmentScope = {
   project: Schema.optionalKey(Name("The Project, by name, e.g. shop. Leave it out when the Organization has only one Project")),
-  environment: Schema.optionalKey(Name("The Environment, by name, e.g. staging. Defaults to the Project's Default Environment")),
+  environment: Schema.optionalKey(Name("The Environment, by name, e.g. staging. Leave it out when the Project has only one")),
 };
 type EnvironmentScope = { readonly project?: string; readonly environment?: string };
 
 const ServiceScope = {
   service: Name("The Service's name, e.g. web. Fails if it has no public address, since nothing checks it"),
   project: Schema.optionalKey(Name("The Service's Project, by name, e.g. shop. Leave it out when the Organization has only one Project")),
-  environment: Schema.optionalKey(Name("The Service's Environment, by name, e.g. staging. Defaults to the Project's Default Environment")),
+  environment: Schema.optionalKey(Name("The Service's Environment, by name, e.g. staging. Leave it out when the Project has only one")),
 };
 type ServiceScope = EnvironmentScope & { readonly service: string };
 
@@ -100,14 +100,20 @@ const NOTHING = {
   series_from: null, series_step_seconds: null, series: [], incidents: [], services: [],
 } satisfies typeof Shown.Type;
 
-/** Each checked Service of `environmentId`, by the name its check keeps. */
-const checkedServices = Effect.fn("Uptime.checkedServices")(function* (organizationId: string, environmentId: string) {
+const checkedNamespaces = Effect.fn("Uptime.checkedNamespaces")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
-  return yield* drizzle.select({ serviceId: uptimeCheck.serviceId, name: uptimeCheck.name }).from(uptimeCheck)
-    .where(and(eq(uptimeCheck.organizationId, organizationId), eq(uptimeCheck.environmentId, environmentId)));
+  const rows = yield* drizzle.selectDistinct({ namespace: uptimeCheck.namespace }).from(uptimeCheck)
+    .where(eq(uptimeCheck.organizationId, organizationId));
+  return rows.map((row) => row.namespace);
 });
 
-const heldOut = (caller: Caller, environmentId: string) => refusedFor(caller, "metrics:read", landsIn(environmentId));
+const checkedServices = Effect.fn("Uptime.checkedServices")(function* (organizationId: string, namespace: string) {
+  const { drizzle } = yield* Database;
+  return yield* drizzle.select({ serviceId: uptimeCheck.serviceId, name: uptimeCheck.name }).from(uptimeCheck)
+    .where(and(eq(uptimeCheck.organizationId, organizationId), eq(uptimeCheck.namespace, namespace)));
+});
+
+const heldOut = (caller: Caller, namespace: string) => refusedFor(caller, "metrics:read", landsIn(namespace));
 
 const regionName = (regions: RegionNames, code: string) => regions[code] ?? code;
 
@@ -181,15 +187,15 @@ const needsProductionRefusal = () =>
   refused("needs_production", "Uptime is part of Production. Ployz keeps checking. Add Production to this Organization to see it.");
 
 const listed = (caller: Caller, input: EnvironmentScope, range: TimeRange) => Effect.gen(function* () {
-  const place = yield* findEnvironment(caller.organization.id, input);
+  const place = findEnvironment(yield* checkedNamespaces(caller.organization.id), input);
   if (!place.ok) return place;
-  const { environmentId } = place.found;
-  const held = heldOut(caller, environmentId);
+  const { namespace } = place.found;
+  const held = heldOut(caller, namespace);
   if (held !== null) return held;
-  const scope = { organizationSlug: caller.organization.slug, environmentId };
+  const scope = { organizationSlug: caller.organization.slug, namespace };
   const checks = yield* readEnvironmentUptime(caller, scope);
   if (isNeedsProduction(checks)) return needsProductionRefusal();
-  const names = new Map((yield* checkedServices(caller.organization.id, environmentId)).map((service) => [service.serviceId, service.name]));
+  const names = new Map((yield* checkedServices(caller.organization.id, namespace)).map((service) => [service.serviceId, service.name]));
   const rows = yield* Effect.forEach(checks, (check) => Effect.gen(function* () {
     const name = names.get(check.serviceId);
     if (name === undefined) return [];
@@ -230,7 +236,7 @@ export const whileChecking = <A extends ServiceUptime | null | NeedsProduction, 
     Effect.flatMap((last) => probeOf(last)?.answered ? read.pipe(Effect.delay("1500 millis")) : Effect.succeed(last)),
   );
 
-const checked = (caller: Caller, scope: { organizationSlug: string; environmentId: string; serviceId: string }, name: string) =>
+const checked = (caller: Caller, scope: { organizationSlug: string; namespace: string; serviceId: string }, name: string) =>
   Effect.gen(function* () {
     yield* requestUptimeProbe(caller, scope);
     const read = yield* whileChecking(readServiceUptime(caller, { ...scope, ...DEFAULT_RANGE }));
@@ -276,14 +282,14 @@ export const uptimeCommand = defineCommand({
     if (input.service === undefined) {
       return input.check === true ? refused("invalid_argument", "Name the Service to check, e.g. ployz uptime web --check true.") : yield* listed(caller, environment, range);
     }
-    const place = yield* findEnvironment(caller.organization.id, environment);
+    const place = findEnvironment(yield* checkedNamespaces(caller.organization.id), environment);
     if (!place.ok) return place;
-    const held = heldOut(caller, place.found.environmentId);
+    const held = heldOut(caller, place.found.namespace);
     if (held !== null) return held;
-    const known = (yield* checkedServices(caller.organization.id, place.found.environmentId)).find((one) => one.name === input.service);
+    const known = (yield* checkedServices(caller.organization.id, place.found.namespace)).find((one) => one.name === input.service);
     if (known === undefined) return notChecked(input.service);
-    const service = { name: known.name, environmentId: place.found.environmentId, serviceId: known.serviceId };
-    const scope = { organizationSlug: caller.organization.slug, environmentId: service.environmentId, serviceId: service.serviceId };
+    const service = { name: known.name, namespace: place.found.namespace, serviceId: known.serviceId };
+    const scope = { organizationSlug: caller.organization.slug, namespace: service.namespace, serviceId: service.serviceId };
     if (input.check === true) return yield* checked(caller, scope, service.name);
     const read = yield* readServiceUptime(caller, { ...scope, ...range });
     if (isNeedsProduction(read)) return needsProductionRefusal();

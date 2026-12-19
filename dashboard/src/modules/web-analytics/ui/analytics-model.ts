@@ -162,7 +162,7 @@ export const goalRate = (goalVisitors: number, visitors: number) => visitors ===
 
 export const viewsPerVisit = (pageviews: number, visits: number) => visits === 0 ? 0 : Math.round((pageviews / visits) * 10) / 10;
 
-const EnvironmentScope = { organizationSlug: Schema.NonEmptyString, environmentId: Schema.NonEmptyString };
+const EnvironmentScope = { organizationSlug: Schema.NonEmptyString, namespace: Schema.NonEmptyString };
 
 export const ReadAnalyticsViewInput = Schema.Struct({ ...EnvironmentScope, range: Schema.String, page: Schema.optional(Schema.String) });
 export type ReadAnalyticsViewInput = typeof ReadAnalyticsViewInput.Type;

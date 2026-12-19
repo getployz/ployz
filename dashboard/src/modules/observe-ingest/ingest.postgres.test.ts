@@ -4,7 +4,6 @@ import { asc, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
-import { environmentPlace } from "#/modules/environment-places/tables";
 import { organizationMachine } from "#/modules/machines/tables";
 import { observePushMessage } from "#/modules/observe-ingest/ingest.server";
 import { verifyManagementSignature } from "#/modules/observe-ingest/machine-signers.server";
@@ -21,8 +20,8 @@ import type { MachineId } from "@ployz/sdk";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f201";
-const PRODUCTION = "00000000-0000-4000-8000-00000000f203";
-const STAGING = "00000000-0000-4000-8000-00000000f204";
+const PRODUCTION = "shop--production";
+const STAGING = "shop--staging";
 const MACHINE = machineId("0");
 
 // The known-answer vector core signs with too (contract "Auth").
@@ -100,16 +99,12 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { ANA
   }).pipe(Effect.orDie));
   const sites = () => Effect.gen(function* () {
     const { drizzle } = yield* Database;
-    yield* drizzle.insert(environmentPlace).values([
-      { organizationId: ORGANIZATION, environmentId: PRODUCTION, namespace: "shop-prod", project: "shop", environment: "production" },
-      { organizationId: ORGANIZATION, environmentId: STAGING, namespace: "shop-staging", project: "shop", environment: "staging" },
-    ]);
     yield* drizzle.insert(analyticsSite).values([
-      { organizationId: ORGANIZATION, environmentId: PRODUCTION, enabled: true, timezone: "Australia/Sydney" },
-      { organizationId: ORGANIZATION, environmentId: STAGING, enabled: false },
+      { organizationId: ORGANIZATION, namespace: PRODUCTION, enabled: true, timezone: "Australia/Sydney" },
+      { organizationId: ORGANIZATION, namespace: STAGING, enabled: false },
     ]);
     yield* drizzle.insert(analyticsSalt).values({
-      organizationId: ORGANIZATION, environmentId: PRODUCTION, day: siteDay("Australia/Sydney", Date.now()), salt: Buffer.alloc(32, 7),
+      organizationId: ORGANIZATION, namespace: PRODUCTION, day: siteDay("Australia/Sydney", Date.now()), salt: Buffer.alloc(32, 7),
     });
   }).pipe(Effect.provide(services), Effect.orDie);
   const breakSalts = () => provide(Effect.gen(function* () {
@@ -129,7 +124,7 @@ it.live("a signed salts request answers the salts of the sites that are on, the 
   const body = yield* Effect.promise(() => answer.json());
   expect(body).toEqual({
     sites: [{
-      namespace: "shop-prod",
+      namespace: PRODUCTION,
       salts: days.map((day) => ({ day, ...saltWindow(day, "Australia/Sydney"), salt: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) })),
     }],
   });

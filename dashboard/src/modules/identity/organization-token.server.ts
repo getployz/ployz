@@ -9,6 +9,7 @@ import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
+import { environmentOf } from "#/modules/places/places";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
 import { DAY_MS } from "#/lib/time-range";
@@ -54,7 +55,7 @@ const insertToken = Effect.fn("OrganizationToken.insert")(function* (input: NewT
     .values({
       ...row,
       permissions: grant.permissions === null ? null : [...grant.permissions],
-      environmentId: grant.environment,
+      namespace: grant.environment,
       secretHash,
     })
     .onConflictDoNothing({ target: organizationToken.secretHash })
@@ -151,7 +152,7 @@ export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller
       kind: organizationToken.kind,
       role: member.role,
       permissions: organizationToken.permissions,
-      environmentId: organizationToken.environmentId,
+      namespace: organizationToken.namespace,
       expiresAt: organizationToken.expiresAt,
     })
     .from(organizationToken)
@@ -164,13 +165,19 @@ export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller
     expired: row.expiresAt <= new Date(),
     role: row.role,
     support: null,
-    credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.environmentId }, made: row.kind },
+    credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.namespace }, made: row.kind },
     via: row.kind,
   } as const;
 });
 
 /** A teammate's name as `scope` carries it: a CLI before 0.3.2 prints `scope` raw, so no control character reaches a terminal. */
 const printable = (name: string) => name.replace(/\p{Cc}/gu, "");
+
+const placeLabel = (namespace: string | null) => {
+  if (namespace === null) return undefined;
+  const place = environmentOf(namespace);
+  return place === null ? namespace : `${place.project}/${place.environment}`;
+};
 
 /** The tokens the Caller can revoke, expired ones included, and the Caller's own signed-in devices. */
 export const listCredentials = Effect.fn("OrganizationToken.list")(function* (caller: Caller) {
@@ -184,7 +191,7 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
       createdAt: organizationToken.createdAt,
       expiresAt: organizationToken.expiresAt,
       permissions: organizationToken.permissions,
-      environmentId: organizationToken.environmentId,
+      namespace: organizationToken.namespace,
       role: member.role,
       owner: { id: user.id, name: user.name, email: user.email },
     })
@@ -210,8 +217,9 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
         name: token.name,
         kind: token.kind,
         scope: grantLabel(
-          { permissions: token.permissions, environment: token.environmentId },
+          { permissions: token.permissions, environment: token.namespace },
           you ? "you" : printable(token.owner.name || token.owner.email),
+          placeLabel(token.namespace),
         ),
         owner: { ...token.owner, you },
         created_at: token.createdAt.toISOString(),

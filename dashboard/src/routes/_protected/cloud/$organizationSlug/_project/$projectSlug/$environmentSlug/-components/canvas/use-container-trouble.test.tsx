@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 const MINUTE = 60_000;
-const scope = { organizationSlug: "acme", environmentId: "env" };
+const scope = { organizationSlug: "acme", namespace: "env" };
 const machine = machineId("a");
 
 const oomAt = (at: number): CrashMarker => ({ kind: "oom", at, machine, replica: "web-1" });

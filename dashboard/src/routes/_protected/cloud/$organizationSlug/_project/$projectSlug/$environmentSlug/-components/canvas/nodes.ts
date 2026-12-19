@@ -140,7 +140,7 @@ export type BuildStoreNodesOptions = {
 export function buildStoreNodes(
   store: CanvasStore,
   canvasPositions: CanvasPosition[],
-  environmentId: string,
+  namespace: string,
   options: BuildStoreNodesOptions = {},
 ): CanvasResourceNode[] {
   const groups = options.groups ?? [];
@@ -358,7 +358,7 @@ export function buildStoreNodes(
         group,
         resourceType: "group",
         resourceId: group.id,
-        environmentId,
+        namespace,
         isFrame: !group.collapsed,
         bounds: rect,
         directChildren,
@@ -395,7 +395,7 @@ export function buildStoreNodes(
       id: service.service.id,
       type: "storeService",
       position,
-      data: { ...service, resourceType: "service", resourceId: service.service.id, environmentId },
+      data: { ...service, resourceType: "service", resourceId: service.service.id, namespace },
     };
     if (parentId !== undefined) node.parentId = parentId;
     return [node];
@@ -412,7 +412,7 @@ export function buildStoreNodes(
       id: volume.id,
       type: "storeVolume",
       position,
-      data: { volume, resourceType: "volume", resourceId: volume.id, environmentId },
+      data: { volume, resourceType: "volume", resourceId: volume.id, namespace },
     };
     if (parentId !== undefined) node.parentId = parentId;
     return [node];
@@ -427,7 +427,7 @@ export function buildStoreNodes(
       id: config.id,
       type: "storeConfig",
       position,
-      data: { config, resourceType: "config", resourceId: config.id, environmentId },
+      data: { config, resourceType: "config", resourceId: config.id, namespace },
     };
     if (parentId !== undefined) node.parentId = parentId;
     return [node];

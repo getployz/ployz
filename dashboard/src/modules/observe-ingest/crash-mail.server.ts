@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { namespaceOf, runtimeName } from "#/modules/config-store/store-deployments";
-import { placeOfNamespace } from "#/modules/environment-places/environment-places.server";
+import { environmentOf } from "#/modules/places/places";
 import { crashMail, type CrashPlace } from "#/modules/observe-ingest/crash-mail";
 import {
   emitNotification,
@@ -57,7 +57,7 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     const last = unmailed.reduce((latest, row) => row.occurredMs >= latest.occurredMs ? row : latest, first);
 
     const context = yield* loadContext(organizationId);
-    const environment = context === null ? null : yield* placeOfNamespace(organizationId, namespaceOf(last.serviceName));
+    const environment = context === null ? null : environmentOf(namespaceOf(last.serviceName));
     const placed = environment === null ? null : { project: environment.project, environment: environment.environment, serviceId };
     const serviceName = runtimeName(last.serviceName);
     const serverName = serverNames.get(last.machineId) ?? last.machineId.slice(0, 12);

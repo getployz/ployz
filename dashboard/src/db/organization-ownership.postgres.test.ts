@@ -39,7 +39,6 @@ const notOrganizationOwned = {
   rate_limit: "Request counts per caller and path for auth rate limiting; it belongs to no Organization.",
   checkin_rate_limit: "Check-in counts per Fleet Token and source address for rate limiting; no view reads it, so it needs no change log.",
   rate_limit_event: "One admitted request per key, such as an agent signup's source address; it belongs to no Organization.",
-  analytics_goal: "A path an Environment counts as a goal, keyed by its Environment and read as a Remote Read through it; it has no organization_id column.",
 } satisfies Record<string, string>;
 
 const organizationOwnedWithoutChangeLog = {
@@ -68,8 +67,8 @@ const organizationOwnedWithoutChangeLog = {
   sealing_key_owner: "The Organization each Sealing public key is recorded for, read only when a pairing records its key; no view reads it, so it needs no change log.",
   anonymous_teardown: "How long a lapsed agent sandbox has waited on its Servers, read only by its teardown; no view reads it, so it needs no change log.",
   config_store_archive: "The dropped Config Store's drafts, Sealed variables, Deployments and builds, copied once by the migration that dropped it and read by nothing yet, so it needs no change log.",
-  environment_place: "Each Environment's names and Namespace, read only by uptime alerts, crash mail and the salts route; no view reads it, so it needs no change log.",
   analytics_site: "Each Environment's analytics switch and time zone, read by the Analytics page and the salts route as Remote Reads; no view reads it, so it needs no change log.",
+  analytics_goal: "A path an Environment counts as a goal, read by the Analytics page as a Remote Read; no view reads it, so it needs no change log.",
   analytics_salt: "The daily salts that hash visitors, read only by the salts route and the sweep that forgets closed days; no view reads it, so it needs no change log.",
 } satisfies Record<string, string>;
 

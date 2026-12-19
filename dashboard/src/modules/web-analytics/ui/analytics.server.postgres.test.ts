@@ -10,9 +10,9 @@ import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { createGoal, deleteGoal, readAnalyticsView, readApiView, readErrorsView } from "./analytics.server";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f501";
-const PRODUCTION = "00000000-0000-4000-8000-00000000f503";
+const PRODUCTION = "shop--production";
 const KEPT_GOAL = "00000000-0000-4000-8000-00000000f504";
-const scope = { organizationSlug: "acme", environmentId: PRODUCTION };
+const scope = { organizationSlug: "acme", namespace: PRODUCTION };
 
 /** Acme's production Environment with one goal on `/kept`, on the given plan, with analytics on or off there. A hosted Cloud reads Production from the billing row, so `production` seeds it. */
 const setup = Effect.fn(function* (plan: { polar?: PolarService; analyticsEnabled: boolean; clickhouse?: boolean }, siteEnabled: boolean, production = false) {
@@ -26,16 +26,16 @@ const setup = Effect.fn(function* (plan: { polar?: PolarService; analyticsEnable
   if (production) yield* provide(holdProduction(ORGANIZATION));
   yield* provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
-    yield* drizzle.insert(analyticsSite).values({ organizationId: ORGANIZATION, environmentId: PRODUCTION, enabled: siteEnabled, timezone: "UTC" });
+    yield* drizzle.insert(analyticsSite).values({ organizationId: ORGANIZATION, namespace: PRODUCTION, enabled: siteEnabled, timezone: "UTC" });
   }).pipe(Effect.orDie));
   const goals = () => provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return (yield* drizzle.select({ pathPattern: analyticsGoal.pathPattern }).from(analyticsGoal)
-      .where(eq(analyticsGoal.environmentId, PRODUCTION))).map((goal) => goal.pathPattern).sort();
+      .where(eq(analyticsGoal.namespace, PRODUCTION))).map((goal) => goal.pathPattern).sort();
   }).pipe(Effect.orDie));
   yield* provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
-    yield* drizzle.insert(analyticsGoal).values({ id: KEPT_GOAL, environmentId: PRODUCTION, name: "Kept", pathPattern: "/kept" });
+    yield* drizzle.insert(analyticsGoal).values({ id: KEPT_GOAL, organizationId: ORGANIZATION, namespace: PRODUCTION, name: "Kept", pathPattern: "/kept" });
   }).pipe(Effect.orDie));
   return { provide, goals, actor: { userId } };
 });
@@ -88,14 +88,14 @@ it.live("a hosted Organization without Production reads none of the three views,
   expect(views).toEqual([{ gate: "production" }, { gate: "production" }, { gate: "production" }]);
 }).pipe(Effect.scoped));
 
-it.live("a hosted Organization with Production reads its views, with ANALYTICS_ENABLED unset", () => Effect.gen(function* () {
+it.live("a hosted Organization with Production passes the gate to ClickHouse on every view, with ANALYTICS_ENABLED unset", () => Effect.gen(function* () {
   const { provide, actor } = yield* setup({ polar: hostedPolar, analyticsEnabled: false }, true, true);
-  const web = yield* provide(readAnalyticsView(actor, { ...scope, range: "30d" }));
-  const [api, errors] = yield* provide(Effect.all([
-    readApiView(actor, { ...scope, window: "24h" }),
-    readErrorsView(actor, { ...scope, window: "24h" }),
+  const reads = yield* provide(Effect.all([
+    Effect.flip(readAnalyticsView(actor, { ...scope, range: "30d" })),
+    Effect.flip(readApiView(actor, { ...scope, window: "24h" })),
+    Effect.flip(readErrorsView(actor, { ...scope, window: "24h" })),
   ]));
-  expect([web.gate, api.gate, errors.gate]).toEqual(["on", "on", "on"]);
+  expect(reads.map((error) => "publicErrorCategory" in error ? error.publicErrorCategory : error._tag)).toEqual(["unavailable", "unavailable", "unavailable"]);
 }).pipe(Effect.scoped));
 
 it.live("a hosted Organization with Production still sees analytics off in an Environment that counts nothing", () => Effect.gen(function* () {

@@ -11,7 +11,7 @@ assert.deepEqual(Object.keys(require.cache).filter(file => file.endsWith('.node'
 assert.equal(typeof require('@ployz/sdk').connect, 'function');
 
 // The browser checks a Setting the way core does before the Store sees it.
-assert.deepEqual(Object.keys(api), ['firstServerRegion', 'makeKeypair', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'templateTokens']);
+assert.deepEqual(Object.keys(api), ['environmentId', 'firstServerRegion', 'makeKeypair', 'namespaceForPlace', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'placeOf', 'templateTokens']);
 assert.equal(api.parseServiceSetting('replicas', 3), 3);
 assert.throws(() => api.parseServiceSetting('replicas', 0));
 assert.throws(() => api.parseServiceSetting('replicas', 51));
@@ -72,3 +72,12 @@ const methods = [
 ];
 assert.ok(methods.includes('removeContainer'));
 assert.deepEqual(methods.filter(name => typeof require('@ployz/sdk').Client.prototype[name] !== 'function'), []);
+
+assert.equal(api.namespaceForPlace('shop', 'production'), 'shop--production');
+assert.throws(() => api.namespaceForPlace('ab', 'production'), /Project name/);
+assert.throws(() => api.namespaceForPlace('shop', 'pr--1'), /Environment name/);
+assert.deepEqual(api.placeOf('shop--production'), { kind: 'environment', project: 'shop', environment: 'production' });
+assert.deepEqual(api.placeOf('shop-production'), { kind: 'environment', project: 'shop', environment: 'production', legacy: true });
+assert.deepEqual(api.placeOf('shop-staging'), { kind: 'bare', namespace: 'shop-staging' });
+assert.deepEqual(api.placeOf('ployz-system'), { kind: 'system' });
+assert.equal(api.environmentId('shop--production'), '314faa12-065b-5eb4-bfe7-e8cb8a6d3bea');

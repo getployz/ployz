@@ -32,7 +32,7 @@ export type IncidentEvidence = typeof IncidentEvidence.Type;
 
 const EnvironmentScope = {
   organizationSlug: Schema.NonEmptyString,
-  environmentId: Schema.NonEmptyString,
+  namespace: Schema.NonEmptyString,
 };
 
 export const ReadEnvironmentUptimeInput = Schema.Struct(EnvironmentScope);

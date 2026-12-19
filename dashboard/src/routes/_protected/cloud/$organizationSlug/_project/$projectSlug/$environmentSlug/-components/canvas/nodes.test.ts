@@ -12,7 +12,7 @@ function createCanvasPosition(overrides?: Partial<CanvasPosition>): CanvasPositi
   return {
     id: "pos-1",
     organizationId: "org-1",
-    environmentId: "env-1",
+    namespace: "env-1",
     resourceType: "service",
     resourceId: "service-1",
     x: 400,
@@ -68,8 +68,8 @@ describe("Config Store nodes", () => {
     ]);
     expect(nodes[0]).toMatchObject({ position: { x: 480, y: 96 }, height: 144 + 2 * 40 });
     expect(nodes[1]?.height).toBe(144 + 2 * 40);
-    expect(nodes[2]?.data).toMatchObject({ resourceType: "volume", resourceId: "loose", environmentId: "e" });
-    expect(nodes[4]?.data).toMatchObject({ resourceType: "config", resourceId: "spare", environmentId: "e" });
+    expect(nodes[2]?.data).toMatchObject({ resourceType: "volume", resourceId: "loose", namespace: "e" });
+    expect(nodes[4]?.data).toMatchObject({ resourceType: "config", resourceId: "spare", namespace: "e" });
   });
 
   it("gives each node it draws its measured size, which a React Flow drag reads", () => {
@@ -189,7 +189,7 @@ describe("Config Store nodes", () => {
     const outer: CanvasGroup = {
       id: "g-outer",
       organizationId: "org-1",
-      environmentId: "e",
+      namespace: "e",
       parentGroupId: null,
       name: "Platform",
       color: "blue",
@@ -234,7 +234,7 @@ describe("Config Store nodes", () => {
     const outer: CanvasGroup = {
       id: "g-outer",
       organizationId: "org-1",
-      environmentId: "e",
+      namespace: "e",
       parentGroupId: null,
       name: "Platform",
       color: "blue",
