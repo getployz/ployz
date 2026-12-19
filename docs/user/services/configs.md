@@ -16,7 +16,7 @@ Several services can share the same config.
 3. In **Files**, click **Add file**, enter a **File name**, such as `app.conf`, and click **Add**.
 4. Write the file's text and click **Save**.
 
-![A saved app.conf file with Edit and Preview controls](../images/config-editor.png)
+![A saved config file with Edit and Preview controls](../images/config-editor.png)
 
 **Save** stages your file changes. Your running services keep their current files until you deploy.
 **Save** writes every edited file together. Each file's options menu shows its size and permissions;
@@ -32,7 +32,7 @@ Use relative paths without `..`.
 3. Repeat for another service that needs the same files.
 4. Click **Deploy** in the bottom bar.
 
-![The same config mounted on web and worker at /etc/app](../images/config-mounts.png)
+![The same config mounted on web and worker](../images/config-mounts.png)
 
 The service reads `app.conf` at `/etc/app/app.conf`. Each directory holds one config or volume,
 so choose another directory if one is already mounted there. A config can't mount under `/proc`,
@@ -95,22 +95,7 @@ ployz config put app-settings app.conf --from ./app.conf --mode 0440 --uid 1000 
 Without `--from`, or with `--from -`, `ployz config put` reads the file from stdin. The CLI
 reads at most 32 MiB of it, so a wrong path such as a disk image or `/dev/zero` fails at once.
 
-## From the CLI
-
-Commands that change a config stage the change, like the dashboard, so run `ployz deploy` to apply it:
-
-```sh
-ployz config add app-settings --mount web:/etc/app
-ployz config put app-settings app.conf --from ./app.conf
-ployz config mount worker app-settings /etc/app
-ployz config unmount worker app-settings
-ployz config rm-file app-settings app.conf
-ployz config rename app-settings settings
-ployz config rm settings
-```
-
-`--mount` takes `SERVICE:/DIR` and repeats. `ployz config ls` lists configs and what the next
-deploy does to them, and `ployz config inspect app-settings` shows its files' text and its mounts.
+Every `ployz config` command is in the [CLI reference](../reference/cli/config.md).
 
 ## Good to know
 

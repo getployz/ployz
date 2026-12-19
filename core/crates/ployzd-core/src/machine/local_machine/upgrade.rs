@@ -7,7 +7,7 @@ use ployz_core::{
 
 use super::{Caller, Checked, Error, LocalMachine, Scope};
 use crate::docker::RefusedStarts;
-use crate::installer::upgrade::ReleaseChoice;
+use crate::installer::upgrade::{ReleaseChoice, ServicesDown};
 
 impl LocalMachine {
     /// Resolve, durably accept, and launch one retry-safe Machine upgrade.
@@ -65,17 +65,18 @@ impl LocalMachine {
         };
         let lifecycle = containers.lifecycle();
         let candidates = lifecycle.managed_at_rest().await?;
+        let settling = |attempt| MachineUpgradeAttempt {
+            outcome: MachineUpgradeOutcome::Running {
+                stage: MachineUpgradeStage::Readiness,
+            },
+            ..attempt
+        };
         if lifecycle
             .start_refused(self.owner.mutation_gate(), &candidates)
             .await?
             == RefusedStarts::InstallationActive
         {
-            return Ok(MachineUpgradeAttempt {
-                outcome: MachineUpgradeOutcome::Running {
-                    stage: MachineUpgradeStage::Readiness,
-                },
-                ..attempt
-            });
+            return Ok(settling(attempt));
         }
         let failed = lifecycle.failed_starts(&candidates).await;
         let Some(first) = failed.first() else {
@@ -101,11 +102,17 @@ impl LocalMachine {
             cause = first.error,
             starts = starts.join(", "),
         );
-        Ok(crate::installer::upgrade::record_services_down(
-            self.owner.data_dir(),
-            attempt,
-            error,
-        )?)
+        Ok(
+            match crate::installer::upgrade::record_services_down(
+                self.owner.data_dir(),
+                self.owner.run_dir(),
+                &attempt,
+                error,
+            )? {
+                ServicesDown::Recorded(recorded) => recorded,
+                ServicesDown::InstallationBusy => settling(attempt),
+            },
+        )
     }
 
     fn downgrade(&self) -> crate::installer::upgrade::Downgrade {

@@ -1,8 +1,9 @@
 ---
 name: verify-region-placement
-description: Model-check what a runner's Deploy does to a Service's replicas as Servers change region, join, leave and stop taking new starts, and as the Environment's region, a Service's counts and its version change, with the Stateright model in core/crates/ployz-verify/src/region_placement.rs, which calls the real planner. Use when changing region placement in the Deploy planner (`plan_one_service`, `spread_machines`, `eligible_machines`, or `placement_error` in core/crates/ployz-client/src/deploy/planning.rs; `Spread`, `Quota`, `select_replicated`, `plan_replicated` or `withdraw` in planning/placement.rs; `refuse_volume_conflicts`, `reserve_shared`, `place`, `constrain_candidates` or Volume-outside-region checks in planning/volumes.rs; `PlanError::blocked_kind` in deploy.rs), the lowering of `replicas` and the Environment's region (ployz-core config/lowering.rs), or the Store's record of a Deploy that waits (`node_outcomes` in ployz-store deployment/outcomes.rs, `all_waiting` in deployment/mod.rs, `record` in deployment/record.rs, `live` in deployment/history.rs, `Problem::Regions` in rules.rs `problems`).
+description: Model-check what a runner's Deploy does to a Service's replicas as Servers change region, join, leave and stop taking new starts, and as the Environment's region, a Service's counts and its version change, with the Stateright model in core/crates/ployz-verify/src/region_placement.rs, which calls the real planner. Use when changing region placement in the Deploy planner (`plan_one_service`, `spread_machines`, `eligible_machines`, or `placement_error` in core/crates/ployz-client/src/deploy/planning.rs; `Spread`, `Quota`, `select_replicated`, `plan_replicated` or `withdraw` in planning/placement.rs; `refuse_volume_conflicts`, `reserve_shared`, `place` or `constrain_candidates` in planning/volumes.rs; `PlanError::blocked_kind` in deploy.rs), the lowering of `replicas` and the Environment's region (ployz-model config/lowering.rs), or the Store's record of a Deploy that waits (`node_outcomes` in ployz-store deployment/outcomes.rs, `all_waiting` in deployment/mod.rs, `record` in deployment/record.rs, `live` in deployment/history.rs and its `live_at` stamp, `Problem::Regions` in rules.rs `problems`).
 covers:
   - core/crates/ployz-client/src/deploy.rs
+  - core/crates/ployz-client/src/deploy/exec/mod.rs
   - core/crates/ployz-client/src/deploy/planning.rs
   - core/crates/ployz-client/src/deploy/planning/placement.rs
   - core/crates/ployz-client/src/deploy/planning/volumes.rs
@@ -15,7 +16,7 @@ covers:
   - core/crates/ployz-store/src/deployment/outcomes.rs
   - core/crates/ployz-store/src/deployment/record.rs
   - core/crates/ployz-store/src/rules.rs
-sync: 48582970f957293b4e37d63c7620a5d620b4a24b
+sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
 ---
 
 # Verify region placement
@@ -24,9 +25,9 @@ The model in `core/crates/ployz-verify/src/region_placement.rs` explores every o
 
 Three pieces are hand copies, and drift unless you keep them in step:
 
-- `RegionPlacement::requested` lowers a Service's `replicas` and the Environment's region into its spec, as `lower_snapshot` in ployz-core `config/lowering.rs` does: counts by region set `regions` and no constraint, and one count takes the Environment's region as `node.labels.region==X`, default when it names none.
+- `RegionPlacement::requested` builds a Service's spec as `lower_snapshot` in ployz-model `config/lowering.rs` does. Its `placement`, `regions` and `rows` come from the real `lower_placement`; the rest of the spec (`mode`'s total, image, Volumes) is the copy.
 - `counts_menu` never offers counts in two regions to a Service with a Volume, because the Store refuses that config at save (`Problem::Regions` in `problems`, ployz-store `rules.rs`). The planner's own `PlanError::VolumeInSeveralRegions` is never reached.
-- `Verdict::advanced`, `applied`, `all_waiting` and `live` copy the Store's record of the Deploy. A Service's node is Not attempted when blocked, Deployed when the preview planned work for it, and Unchanged otherwise (`node_outcomes`). A Refusal fails the Deployment (`record` in deployment/record.rs). `all_waiting` (deployment/mod.rs) reads it as nothing applied, and `live` (deployment/history.rs) skips such a Deployment.
+- `Verdict::advanced`, `applied`, `all_waiting` and `live` copy the Store's record of the Deploy. A Service's node is Not attempted when blocked, Deployed when the preview planned work for it, and Unchanged otherwise (`node_outcomes`). A Refusal fails the Deployment (`record` in deployment/record.rs). `all_waiting` (deployment/mod.rs) reads it as nothing applied. `live` (deployment/history.rs) names the newest Deployment whose run `record` stamped `live_at`: the runner asks for the stamp at the traffic switch, once every operation completed and there was at least one (`Switches::finished` in ployz-client `deploy/exec/mod.rs`), and `record` stamps it only when the preview left no Service waiting or refused. So a Deploy with a Wait, or with no operations, never moves Live (655bd3a61c, 1d8f9f1353, 1e839dc978); `live`'s fallback to the newest Applied Deployment that is not `all_waiting` reads only Deployments recorded before `tracks_live`, which the model never makes.
 
 ## Run it
 
@@ -34,11 +35,11 @@ Three pieces are hand copies, and drift unless you keep them in step:
 cd core && CARGO_INCREMENTAL=0 cargo test -p ployz-verify region_placement
 ```
 
-About 75 s warm on four threads, plus a few minutes to build `ployz` cold. CI runs it in the workspace nextest, so a red model blocks the PR.
+About 55 s warm on four threads (`plain_holds_but_for_its_findings` alone is about 50 s), plus a few minutes to build `ployz` cold. CI runs it in the workspace nextest, so a red model blocks the PR.
 
 It is green when all ten tests pass:
 
-- `plain_holds_but_for_its_findings`, `volume_holds_but_for_its_findings` and `shared_holds_but_for_its_findings` check every state of a scenario. Each property holds, except the ones its test names as findings, which must fail. Each outcome in `REACHED` must be reached, except the ones the test names as unreached in that scenario. Each prints its state count: about 246,400, 36,400 and 11,100.
+- `plain_holds_but_for_its_findings`, `volume_holds_but_for_its_findings` and `shared_holds_but_for_its_findings` check every state of a scenario. Each property holds, except the ones its test names as findings, which must fail. Each outcome in `REACHED` must be reached, except the ones the test names as unreached in that scenario. Each prints its state count: about 241,200, 36,600 and 11,100.
 - One test per finding replays a fixed schedule with `follow` and asserts that its last Deploy breaks the property. It prints the schedule as a story.
 - `nothing_applied_needs_the_partial_wait` sets `Broken::all_waiting_needs_unattempted`, the Store's `all_waiting` before R5's fix in 2e3364db24, and expects "a Deploy that changed nothing on the Servers and left a Wait reads nothing applied and does not move Live" to fail.
 
@@ -192,8 +193,9 @@ The model calls these as they are, so a change to them is checked as written. Re
 
 These the model copies, and they drift unless you keep them in step:
 
-- `core/crates/ployz-model/src/config/lowering.rs`: the `placement`, `regions` and `rows` fields `lower_snapshot` builds (`RegionPlacement::requested`, through `lower_placement`).
-- `core/crates/ployz-store/src/rules.rs`: `Problem::Regions` in `problems` (`counts_menu`).
-- `core/crates/ployz-store/src/deployment/outcomes.rs` `node_outcomes`, `deployment/record.rs` `record` (a Refusal ends the Deployment Failed), `deployment/mod.rs` `all_waiting` and `NodeStatus::advances`, `deployment/history.rs` `live` (`Verdict::advanced`, `applied`, `all_waiting`, `live`).
+- `core/crates/ployz-model/src/config/lowering.rs`: `lower_snapshot`'s `mode` total and the rest of the spec around `lower_placement`, which the model calls (`RegionPlacement::requested`).
+- `core/crates/ployz-client/src/deploy/exec/mod.rs`: `Switches::finished`, which asks for the `live_at` stamp only once every operation completed and there was one (`Verdict::live`).
+- `core/crates/ployz-store/src/rules.rs`: `Problem::Regions` and `Problem::RowsSplitVolume` in `problems` (`counts_menu`, which offers one row at most, as the Store refuses more on a Volume; a Service with a Volume gets no pooled row, which is a bound, not a copy of the Store).
+- `core/crates/ployz-store/src/deployment/outcomes.rs` `node_outcomes`, `deployment/record.rs` `record` (a Refusal ends the Deployment Failed), `deployment/mod.rs` `all_waiting` and `NodeStatus::advances`, `deployment/history.rs` `live` and `record`'s `live_at` stamp (`Verdict::advanced`, `applied`, `all_waiting`, `reads_applied`, `live`).
 
-The header's `sync:` commit is the `main` this model was last checked against, with R4 (#4360), R5 (#4334) and R6 (#4374) in it. R6 changed only the wording and details of shared-Volume Refusals (`VolumeInOtherRegion` folded into `VolumeSharedAcrossRegions` with a `SharedHome`), which the model reads by `BlockedKind` alone. Code in the lists above that changed after it has not been rechecked.
+The header's `sync:` commit is the `main` this model was last checked against, with R4 (#4360), R5 (#4334), R6 (#4374), pooled rows (9382c70746) and Live at the traffic switch (655bd3a61c) in it. R6 changed only the wording and details of shared-Volume Refusals (`VolumeInOtherRegion` folded into `VolumeSharedAcrossRegions` with a `SharedHome`), which the model reads by `BlockedKind` alone. Code in the lists above that changed after it has not been rechecked.

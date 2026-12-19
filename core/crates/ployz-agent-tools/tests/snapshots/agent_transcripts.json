@@ -30,23 +30,9 @@
                   "title": "Domains"
                 },
                 {
-                  "anchor": "custom-domain",
-                  "excerpt": "Adds a domain you own, like app.example.com, next to the generated one, and a service can have as many as you need. It needs a DNS record at your DNS provider. See Add a custom domain.",
-                  "heading": "Networking > Custom domain",
-                  "path": "services/settings.md",
-                  "title": "Service settings"
-                },
-                {
                   "anchor": "add-another-generated-domain",
                   "excerpt": "A service can have several generated domains, like web and shop, each with its own port. Click Generate Domain again, edit Subdomain, which suggests a free one, like web-2, and click Generate Domain.…",
                   "heading": "Generate a domain > Add another generated domain",
-                  "path": "services/domains.md",
-                  "title": "Domains"
-                },
-                {
-                  "anchor": "generate-a-domain",
-                  "excerpt": "…your service and go to Settings → Networking. 2. Click Generate domain. 3. Leave Port blank to use PORT, or enter the port your app listens on. Click Generate Domain. 4. Click Deploy. The address is…",
-                  "heading": "Generate a domain",
                   "path": "services/domains.md",
                   "title": "Domains"
                 },
@@ -56,6 +42,20 @@
                   "heading": "My custom domain is waiting for DNS",
                   "path": "troubleshooting/app-not-reachable.md",
                   "title": "My app isn't reachable"
+                },
+                {
+                  "anchor": "generate-a-domain",
+                  "excerpt": "…your service and go to Settings → Networking. 2. Click Generate domain. 3. Leave Port blank to use PORT, or enter the port your app listens on. Click Generate Domain. 4. Click Deploy. The address is…",
+                  "heading": "Generate a domain",
+                  "path": "services/domains.md",
+                  "title": "Domains"
+                },
+                {
+                  "anchor": "remove-a-domain",
+                  "excerpt": "Click the trash icon on the domain. It shows Removed on your next deploy and keeps serving until you deploy. To keep it, discard the change in Details before you deploy.",
+                  "heading": "Remove a domain",
+                  "path": "services/domains.md",
+                  "title": "Domains"
                 }
               ]
             }
@@ -94,23 +94,9 @@
                   "title": "Domains"
                 },
                 {
-                  "anchor": "custom-domain",
-                  "excerpt": "Adds a domain you own, like app.example.com, next to the generated one, and a service can have as many as you need. It needs a DNS record at your DNS provider. See Add a custom domain.",
-                  "heading": "Networking > Custom domain",
-                  "path": "services/settings.md",
-                  "title": "Service settings"
-                },
-                {
                   "anchor": "add-another-generated-domain",
                   "excerpt": "A service can have several generated domains, like web and shop, each with its own port. Click Generate Domain again, edit Subdomain, which suggests a free one, like web-2, and click Generate Domain.…",
                   "heading": "Generate a domain > Add another generated domain",
-                  "path": "services/domains.md",
-                  "title": "Domains"
-                },
-                {
-                  "anchor": "generate-a-domain",
-                  "excerpt": "…your service and go to Settings → Networking. 2. Click Generate domain. 3. Leave Port blank to use PORT, or enter the port your app listens on. Click Generate Domain. 4. Click Deploy. The address is…",
-                  "heading": "Generate a domain",
                   "path": "services/domains.md",
                   "title": "Domains"
                 },
@@ -120,6 +106,20 @@
                   "heading": "My custom domain is waiting for DNS",
                   "path": "troubleshooting/app-not-reachable.md",
                   "title": "My app isn't reachable"
+                },
+                {
+                  "anchor": "generate-a-domain",
+                  "excerpt": "…your service and go to Settings → Networking. 2. Click Generate domain. 3. Leave Port blank to use PORT, or enter the port your app listens on. Click Generate Domain. 4. Click Deploy. The address is…",
+                  "heading": "Generate a domain",
+                  "path": "services/domains.md",
+                  "title": "Domains"
+                },
+                {
+                  "anchor": "remove-a-domain",
+                  "excerpt": "Click the trash icon on the domain. It shows Removed on your next deploy and keeps serving until you deploy. To keep it, discard the change in Details before you deploy.",
+                  "heading": "Remove a domain",
+                  "path": "services/domains.md",
+                  "title": "Domains"
                 }
               ]
             }
@@ -229,6 +229,8 @@
             "value": {
               "projects": [
                 {
+                  "active_at": 1797638345,
+                  "created_at": 1797638345,
                   "default_environment": "production",
                   "environments": [
                     "production"
@@ -476,6 +478,8 @@
             "value": {
               "projects": [
                 {
+                  "active_at": 1797638345,
+                  "created_at": 1797638345,
                   "default_environment": "production",
                   "environments": [
                     "production"
@@ -1314,6 +1318,7 @@
                     "whoami.startCommand",
                     "whoami.stopGracePeriod",
                     "whoami.stopSignal",
+                    "whoami.update",
                     "whoami.updateOrder"
                   ],
                   "written": "service"
@@ -1419,6 +1424,7 @@
                     "whoami.startCommand",
                     "whoami.stopGracePeriod",
                     "whoami.stopSignal",
+                    "whoami.update",
                     "whoami.updateOrder"
                   ],
                   "written": "service"
@@ -3554,7 +3560,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "c2e4a688-7e96-463f-9d34-239c17ddfd04",
+                    "id": "78421cdb-3b33-48d1-b122-6f386c809140",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
@@ -3569,7 +3575,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "d2ad4fe6-234c-4831-8bbc-3eee3f47d51b",
+                    "id": "f5054997-327f-4796-86b6-db3ef3095527",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -3583,7 +3589,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "a6284dc7-bd7a-4e7c-bea7-0abc7d2bf993",
+                    "id": "a947fbd3-976b-4bf1-a597-e07f32118592",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -3604,7 +3610,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "52530aa8-4784-4527-a485-05683b9f2ffe",
+                    "id": "8e984fbc-63c5-4b68-ade3-596f7e3ad814",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -3656,6 +3662,7 @@
                           },
                           "healthcheck": {
                             "path": "/healthz",
+                            "port": 5678,
                             "timeoutSeconds": 60
                           }
                         }
@@ -3746,8 +3753,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "c2e4a688-7e96-463f-9d34-239c17ddfd04",
-                    "d2ad4fe6-234c-4831-8bbc-3eee3f47d51b"
+                    "78421cdb-3b33-48d1-b122-6f386c809140",
+                    "f5054997-327f-4796-86b6-db3ef3095527"
                   ],
                   "volumeIds": []
                 }
@@ -3762,7 +3769,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "c2e4a688-7e96-463f-9d34-239c17ddfd04",
+                  "serviceId": "78421cdb-3b33-48d1-b122-6f386c809140",
                   "serviceName": "n8n"
                 },
                 {
@@ -3772,7 +3779,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "d2ad4fe6-234c-4831-8bbc-3eee3f47d51b",
+                  "serviceId": "f5054997-327f-4796-86b6-db3ef3095527",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -3803,7 +3810,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "c2e4a688-7e96-463f-9d34-239c17ddfd04",
+                  "id": "78421cdb-3b33-48d1-b122-6f386c809140",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3818,7 +3825,7 @@
                 },
                 {
                   "command": "create_service",
-                  "id": "d2ad4fe6-234c-4831-8bbc-3eee3f47d51b",
+                  "id": "f5054997-327f-4796-86b6-db3ef3095527",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3832,7 +3839,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "a6284dc7-bd7a-4e7c-bea7-0abc7d2bf993",
+                  "id": "a947fbd3-976b-4bf1-a597-e07f32118592",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3853,7 +3860,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "52530aa8-4784-4527-a485-05683b9f2ffe",
+                  "id": "8e984fbc-63c5-4b68-ade3-596f7e3ad814",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3915,6 +3922,7 @@
                         },
                         "healthcheck": {
                           "path": "/healthz",
+                          "port": 5678,
                           "timeoutSeconds": 60
                         }
                       }
@@ -4421,7 +4429,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "98dc75b8-679f-4013-806c-9f729bbc78b7",
+                    "id": "6589e6e7-c989-432a-b25d-59c4ad55f17f",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
@@ -4436,7 +4444,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "e48a427a-74ff-438d-82ed-4af9d928cc38",
+                    "id": "f82205c6-8543-40c2-8508-93d013857514",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -4450,7 +4458,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "2a3f772a-7c73-465b-b95c-3474a761473f",
+                    "id": "efd7b4bd-f433-4d2d-97ce-69c54714d0d4",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -4471,7 +4479,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "71e5b69e-6ae1-4a42-8f99-b7fe85506ba0",
+                    "id": "1e197fb7-80dc-4d4c-ba7b-2f1219dcfe2d",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -4523,6 +4531,7 @@
                           },
                           "healthcheck": {
                             "path": "/healthz",
+                            "port": 5678,
                             "timeoutSeconds": 60
                           }
                         }
@@ -4613,8 +4622,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "98dc75b8-679f-4013-806c-9f729bbc78b7",
-                    "e48a427a-74ff-438d-82ed-4af9d928cc38"
+                    "6589e6e7-c989-432a-b25d-59c4ad55f17f",
+                    "f82205c6-8543-40c2-8508-93d013857514"
                   ],
                   "volumeIds": []
                 }
@@ -4629,7 +4638,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "98dc75b8-679f-4013-806c-9f729bbc78b7",
+                  "serviceId": "6589e6e7-c989-432a-b25d-59c4ad55f17f",
                   "serviceName": "n8n"
                 },
                 {
@@ -4639,7 +4648,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "e48a427a-74ff-438d-82ed-4af9d928cc38",
+                  "serviceId": "f82205c6-8543-40c2-8508-93d013857514",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -4670,7 +4679,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "98dc75b8-679f-4013-806c-9f729bbc78b7",
+                  "id": "6589e6e7-c989-432a-b25d-59c4ad55f17f",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4685,7 +4694,7 @@
                 },
                 {
                   "command": "create_service",
-                  "id": "e48a427a-74ff-438d-82ed-4af9d928cc38",
+                  "id": "f82205c6-8543-40c2-8508-93d013857514",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4699,7 +4708,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "2a3f772a-7c73-465b-b95c-3474a761473f",
+                  "id": "efd7b4bd-f433-4d2d-97ce-69c54714d0d4",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4720,7 +4729,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "71e5b69e-6ae1-4a42-8f99-b7fe85506ba0",
+                  "id": "1e197fb7-80dc-4d4c-ba7b-2f1219dcfe2d",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4782,6 +4791,7 @@
                         },
                         "healthcheck": {
                           "path": "/healthz",
+                          "port": 5678,
                           "timeoutSeconds": 60
                         }
                       }
