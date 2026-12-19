@@ -1,22 +1,19 @@
 use crate::cloud;
 use crate::cluster::{Call, Wait};
-use std::fs::OpenOptions;
-use std::io::{Read, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::Path;
+use std::io::Read;
 
 use clap::{ArgMatches, Command};
 use ployz_core::{
     CopyFrom, DescribeContractRequest, Hint, KEEP_KEY_COPY_CAPABILITY, KeepKeyCopyRequest,
     KeyCopyKept, MachineLayout, RECOVER_SEALING_KEY_CAPABILITY, RecoverSealingKeyRequest,
     RecoveryCode, RecoveryRefusal, RpcErrorCode, SealingKeyBackup, SealingPublicKey,
-    WRAP_SEALING_KEY_CAPABILITY, op, sealing_backup::BACKUP_LEN,
+    WRAP_SEALING_KEY_CAPABILITY, op,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{Error, config_path, leaf_matches, route, runtime};
-use crate::cli::{Rerun, base, positional, switch, value};
+use crate::cli::{Rerun, base, switch, value};
 use crate::cloud::account::Credential;
 use crate::cloud::login::LoginError;
 use crate::connect::{Client, ConnectError};
@@ -34,12 +31,6 @@ const RECOVERY_ROW: &str = "sealing/recovery";
 const ROTATE_ROW: &str = "sealing/rotate";
 const NO_ONE_SEES_THE_CODE: &str = "No terminal to show the new recovery code; nothing was \
      rotated. Run it in a terminal, or pass --json --show-recovery-code.";
-const NO_ONE_SEES_THE_EXPORT: &str = "No terminal to show the file's recovery code; nothing was \
-     exported. Run it in a terminal, or pass --json --show-recovery-code.";
-const KEEP_THE_FILE: &str =
-    "Keep the file and its recovery code apart; ployz recover --file needs both.";
-const EXPORT_NOT_SAVED: &str =
-    "Recovery code not shown, so the file was removed. Run ployz recovery export again.";
 
 pub(super) fn group(command: Command) -> Command {
     base(command, "Back up the Sealing Key with a recovery code")
@@ -68,26 +59,6 @@ pub(super) fn recover_command(command: Command) -> Command {
                 .requires("bucket")
                 .help("The bucket's region"),
         )
-        .arg(
-            value("file", None)
-                .value_name("PATH")
-                .conflicts_with("bucket")
-                .help("Open the Sealing Key's copy that ployz recovery export wrote to this file"),
-        )
-}
-
-pub(super) fn export_command(command: Command) -> Command {
-    base(
-        command,
-        "Save the Sealing Key to a file under a new recovery code",
-    )
-    .long_about(
-        "Wraps the Sealing Key under a fresh code, writes that backup to PATH readable only \
-             by you, then prints the code once. Refuses a PATH that exists. Other backups keep \
-             their codes. Runs on the Server or over --connect; never through Cloud.",
-    )
-    .arg(positional("path", true).help("Where to write the backup"))
-    .arg(switch("show-recovery-code", None).help("Print the recovery code under --json"))
 }
 
 pub(super) fn rotate_command(command: Command) -> Command {
@@ -107,10 +78,6 @@ pub(super) fn recover(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
 
 fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
-    let file = matches
-        .get_one::<String>("file")
-        .map(|path| read_backup(Path::new(path)))
-        .transpose()?;
     let runtime = runtime()?;
     let mut client = runtime.block_on(dial(matches, "ployz recover"))?;
     runtime.block_on(require(
@@ -118,21 +85,6 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
         RECOVER_SEALING_KEY_CAPABILITY,
         "ployz recover",
     ))?;
-    if let Some(backup) = file {
-        let code = read_code(matches, stdin)?;
-        let recovered = runtime
-            .block_on(recover_with(&mut client, &code, Some(backup)))
-            .map_err(|refused| match refusal(&refused) {
-                Some(RecoveryRefusal::Malformed) => not_a_backup(),
-                _ => recover_failure(refused, &Rerun::again(root)),
-            })?;
-        return out
-            .fields(
-                &json!({ "publicKey": recovered }),
-                &Fields::new().field("Sealing key", recovered),
-            )
-            .map_err(Into::into);
-    }
     if let Some(url) = matches.get_one::<String>("bucket") {
         return recover_from_bucket(root, url, stdin, &runtime, &mut client, out);
     }
@@ -311,13 +263,7 @@ fn rotate_for(
     ))?;
     let Some(credential) = credential else {
         let (public_key, code) = runtime.block_on(rotate_in_bucket(&mut client))?;
-        return print_code(
-            public_key,
-            &code,
-            KEEP_THE_CODE,
-            RECOVERY_CODE_NOT_SAVED,
-            out,
-        );
+        return print_code(public_key, &code, KEEP_THE_CODE, out);
     };
     let (public_key, code) = runtime.block_on(async {
         let organization = cloud::account::acting_in(&credential).await?;
@@ -366,13 +312,7 @@ fn rotate_for(
         }
         Ok((wrapped.public_key, code))
     })?;
-    print_code(
-        public_key,
-        &code,
-        KEEP_THE_CODE,
-        RECOVERY_CODE_NOT_SAVED,
-        out,
-    )
+    print_code(public_key, &code, KEEP_THE_CODE, out)
 }
 
 async fn rotate_in_bucket(client: &mut Client) -> Result<(SealingPublicKey, RecoveryCode), Error> {
@@ -392,131 +332,26 @@ async fn rotate_in_bucket(client: &mut Client) -> Result<(SealingPublicKey, Reco
         KeyCopyKept::Written => Ok((wrapped.public_key, code)),
         KeyCopyKept::NoBucket => Err(Error::conflict(
             "Signed out, ployz recovery rotate moves the backup bucket's copy, and this \
-             Cluster has no bucket; nothing was rotated. Sign in, or save a copy with \
-             ployz recovery export PATH.",
+             Cluster has no bucket; nothing was rotated. Sign in first.",
         )),
     }
-}
-
-pub(super) fn export(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
-    export_for(root, ui::stdout_is_terminal(), out)
-}
-
-fn export_for(
-    root: &ArgMatches,
-    stdout_is_terminal: bool,
-    out: ui::Answer,
-) -> Result<ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let path = Path::new(matches.get_one::<String>("path").map_or("", String::as_str));
-    if !shows_code(
-        matches.get_flag("show-recovery-code"),
-        ui::json(),
-        stdout_is_terminal,
-    ) {
-        return Err(Error::usage(NO_ONE_SEES_THE_EXPORT));
-    }
-    if path.symlink_metadata().is_ok() {
-        return Err(exists(path));
-    }
-    let runtime = runtime()?;
-    let mut client = runtime.block_on(dial(matches, "ployz recovery export"))?;
-    runtime.block_on(require(
-        &mut client,
-        WRAP_SEALING_KEY_CAPABILITY,
-        "ployz recovery export",
-    ))?;
-    let code = RecoveryCode::generate();
-    let wrapped = runtime.block_on(wrap_sealing_key(&mut client, &code))?;
-    write_backup(path, &wrapped.backup)?;
-    print_code(
-        wrapped.public_key,
-        &code,
-        KEEP_THE_FILE,
-        EXPORT_NOT_SAVED,
-        out,
-    )
-    .inspect_err(|_| {
-        let _ = std::fs::remove_file(path);
-    })
-}
-
-fn write_backup(path: &Path, backup: &SealingKeyBackup) -> Result<(), Error> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => exists(path),
-            _ => Error::caused(
-                RpcErrorCode::InvalidArgument,
-                format!("Could not create {}; nothing was exported", path.display()),
-                error,
-            ),
-        })?;
-    file.write_all(backup.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| {
-            let _ = std::fs::remove_file(path);
-            Error::caused(
-                RpcErrorCode::Unavailable,
-                format!("Could not write {}; nothing was exported", path.display()),
-                error,
-            )
-        })
-}
-
-fn exists(path: &Path) -> Error {
-    Error::conflict(format!(
-        "{} already exists; nothing was exported. Pick a new path.",
-        path.display()
-    ))
-}
-
-fn read_backup(path: &Path) -> Result<SealingKeyBackup, Error> {
-    let file = std::fs::File::open(path).map_err(|error| {
-        Error::caused(
-            RpcErrorCode::InvalidArgument,
-            format!("Could not open {}", path.display()),
-            error,
-        )
-    })?;
-    let bytes = super::read_bounded(file, BACKUP_LEN).map_err(|error| {
-        Error::caused(
-            RpcErrorCode::InvalidArgument,
-            format!("Could not read {}", path.display()),
-            error,
-        )
-    })?;
-    match bytes {
-        Some(bytes) if bytes.len() == BACKUP_LEN => Ok(SealingKeyBackup::from_bytes(bytes)),
-        _ => Err(not_a_backup()),
-    }
-}
-
-fn not_a_backup() -> Error {
-    Error::coded(
-        RpcErrorCode::InvalidArgument,
-        "That file isn't a Sealing Key backup from ployz recovery export; nothing was recovered.",
-    )
 }
 
 pub(crate) fn print_code(
     public_key: SealingPublicKey,
     code: &RecoveryCode,
     keep: &str,
-    not_saved: &'static str,
     out: ui::Answer,
 ) -> Result<ui::Done, Error> {
     let code = code.reveal();
     if !ui::json() {
-        ui::write_fields(&Fields::new().field("Recovery code", code.as_str()))
-            .map_err(|error| Error::caused(RpcErrorCode::Unavailable, not_saved, error))?;
+        ui::write_fields(&Fields::new().field("Recovery code", code.as_str())).map_err(
+            |error| Error::caused(RpcErrorCode::Unavailable, RECOVERY_CODE_NOT_SAVED, error),
+        )?;
         ui::note(keep);
     }
     out.json_only(&json!({ "publicKey": public_key, "recoveryCode": code.as_str() }))
-        .map_err(|error| Error::from(error).context(not_saved))
+        .map_err(|error| Error::from(error).context(RECOVERY_CODE_NOT_SAVED))
 }
 
 pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Error> {
@@ -775,7 +610,7 @@ mod tests {
     }
 
     fn wrapped_backup() -> SealingKeyBackup {
-        SealingKeyBackup::from_bytes([7; BACKUP_LEN].to_vec())
+        SealingKeyBackup::from_bytes([7; ployz_core::sealing_backup::BACKUP_LEN].to_vec())
     }
 
     fn cloud_backup_bytes() -> SealingKeyBackup {
@@ -1135,17 +970,6 @@ mod tests {
         for (json, terminal, tail) in [
             (false, false, ROTATE),
             (true, true, &["recovery", "rotate"][..]),
-            (
-                false,
-                false,
-                &[
-                    "recovery",
-                    "export",
-                    "sealing.backup",
-                    "--show-recovery-code",
-                ][..],
-            ),
-            (true, true, &["recovery", "export", "sealing.backup"][..]),
         ] {
             let cloud = cloud(|route, _| panic!("unexpected {route}"));
             let dir = config_dir(Some(&cloud.url), "");
@@ -1153,13 +977,8 @@ mod tests {
             let root = root(dir.path(), Some(&daemon.socket), tail);
             let _mode = ui::test_mode(json);
 
-            let (result, printed) = ui::captured(|| {
-                if tail.contains(&"export") {
-                    export_for(&root, terminal, ui::Answer::granted())
-                } else {
-                    rotate_for(&root, terminal, ui::Answer::granted())
-                }
-            });
+            let (result, printed) =
+                ui::captured(|| rotate_for(&root, terminal, ui::Answer::granted()));
 
             let error = result.unwrap_err();
             assert!(printed.is_none());
@@ -1337,122 +1156,6 @@ mod tests {
         assert!(printed.is_none());
         assert_eq!(error.report().code, RpcErrorCode::Conflict);
         assert!(error.to_string().contains("nothing was rotated"), "{error}");
-        assert!(
-            error.to_string().contains("ployz recovery export"),
-            "{error}"
-        );
-    }
-
-    fn export_json(root: &ArgMatches) -> (Result<ui::Done, Error>, Option<Value>) {
-        let _mode = ui::test_mode(true);
-        ui::captured(|| export(root, ui::Answer::granted()))
-    }
-
-    fn exported_code(printed: Option<Value>) -> String {
-        dashless(
-            printed
-                .unwrap()
-                .get("recoveryCode")
-                .unwrap()
-                .as_str()
-                .unwrap(),
-        )
-    }
-
-    #[test]
-    fn an_exported_file_is_owner_only_and_opens_only_under_its_code() {
-        let dir = config_dir(None, "");
-        let daemon = daemon(dir.path(), key(1), false);
-        let file = dir.path().join("sealing.backup");
-        let path = file.to_str().unwrap();
-        let export_root = root(
-            dir.path(),
-            Some(&daemon.socket),
-            &["recovery", "export", path, "--show-recovery-code"],
-        );
-
-        let (result, printed) = export_json(&export_root);
-
-        result.unwrap();
-        let code = exported_code(printed);
-        let meta = std::fs::metadata(&file).unwrap();
-        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::read(&file).unwrap(), wrapped_backup().as_bytes());
-        let recover_root = root(
-            dir.path(),
-            Some(&daemon.socket),
-            &["recover", "--file", path, "--code-stdin"],
-        );
-
-        let (wrong, printed) = recover_json(&recover_root, "ZYXWVUTSRQPONMLKJIHGFEDCBA");
-        assert!(printed.is_none());
-        assert_eq!(
-            wrong.unwrap_err().to_string(),
-            "That recovery code is wrong."
-        );
-
-        let (result, printed) = recover_json(&recover_root, &code);
-        result.unwrap();
-        assert_eq!(printed.unwrap(), json!({ "publicKey": key(1) }));
-        assert_eq!(
-            *daemon.recoveries.lock().unwrap(),
-            [Some(wrapped_backup()), Some(wrapped_backup())]
-        );
-    }
-
-    #[test]
-    fn a_second_export_to_the_same_path_keeps_the_first_file() {
-        let dir = config_dir(None, "");
-        let daemon = daemon(dir.path(), key(1), false);
-        let file = dir.path().join("sealing.backup");
-        let root = root(
-            dir.path(),
-            Some(&daemon.socket),
-            &[
-                "recovery",
-                "export",
-                file.to_str().unwrap(),
-                "--show-recovery-code",
-            ],
-        );
-        export_json(&root).0.unwrap();
-        let first = std::fs::read(&file).unwrap();
-        let requests = daemon.requests.load(Ordering::SeqCst);
-
-        let (result, printed) = export_json(&root);
-
-        let error = result.unwrap_err();
-        assert!(printed.is_none());
-        assert_eq!(error.report().code, RpcErrorCode::Conflict);
-        assert!(error.to_string().contains("already exists"), "{error}");
-        assert_eq!(std::fs::read(&file).unwrap(), first);
-        assert_eq!(daemon.requests.load(Ordering::SeqCst), requests);
-    }
-
-    #[test]
-    fn recover_refuses_a_corrupt_file_before_reaching_the_server() {
-        let dir = config_dir(None, "");
-        let daemon = daemon(dir.path(), key(1), false);
-        let file = dir.path().join("sealing.backup");
-        for bytes in [Vec::new(), vec![1; BACKUP_LEN - 1], vec![1; BACKUP_LEN + 1]] {
-            std::fs::write(&file, &bytes).unwrap();
-            let root = root(
-                dir.path(),
-                Some(&daemon.socket),
-                &["recover", "--file", file.to_str().unwrap(), "--code-stdin"],
-            );
-
-            let (result, printed) = recover_json(&root, CODE);
-
-            let error = result.unwrap_err();
-            assert!(printed.is_none());
-            assert_eq!(error.report().code, RpcErrorCode::InvalidArgument);
-            assert!(
-                error.to_string().contains("isn't a Sealing Key backup"),
-                "{error}"
-            );
-        }
-        assert_eq!(daemon.requests.load(Ordering::SeqCst), 0);
     }
 
     #[test]
