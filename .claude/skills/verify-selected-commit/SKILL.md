@@ -1,14 +1,24 @@
 ---
 name: verify-selected-commit
-description: Model-check a person's pick of an older commit (SelectedCommit, CommitAuthority::Selected) against each Machine's rule gates, a breached Cloud that replays any stored rule, statement, claim, VerifiedBuild or commit input to any Service on any Machine, a new generation or the rule's end, a key removal, a forget, a push, and Machines that learn changes on their own and crash, with the Stateright model in core/crates/ployz-verify/src/selected_commit.rs. Use when a change touches SelectedCommit or RuleBodyDigest, verify_selected, Ask::Selected, the authority-aware build_policy, cache_scope in core/crates/ployz/src/handlers/build/rule.rs, admit_rule_grant in core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs, admit_rule_deploy, holds or issue in rule_deploy.rs, VerifiedBuild::input or verify_creation in core/crates/ployz-authority/src/authority/rule.rs, mark_rule or check_mark in consumption.rs, rule_floor, or AdmittedBy::Rule's selected field and its arm in Standing::admits (admission.rs).
+description: Model-check a person's pick of an older commit (SelectedCommit, CommitAuthority::Selected) against each Machine's rule gates, a breached Cloud that replays any stored rule, statement, claim, VerifiedBuild or commit input to any Service on any Machine, a new generation or the rule's end, a key removal, a forget, a push, and Machines that learn changes on their own and crash, with the Stateright model in core/crates/ployz-verify/src/selected_commit.rs. Use when a change touches SelectedCommit or RuleBodyDigest, verify_selected, Ask::Selected, the authority-aware build_policy, cache_scope in core/crates/ployz/src/handlers/build/rule.rs, check_rule_build or issued_floor in rule_deploy.rs, SealingKey::rule_built, admit_rule_grant in core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs, admit_rule_deploy, holds or issue in rule_deploy.rs, VerifiedBuild::input or verify_creation in core/crates/ployz-authority/src/authority/rule.rs, mark_rule or check_mark in consumption.rs, ployz_decide::rule_mark, rule_floor, or AdmittedBy::Rule's selected field and its arm in Standing::admits (admission.rs).
 covers:
   - core/crates/ployz-authority/src/authority/rule.rs
+  - core/crates/ployz-authority/src/authority/scope.rs
+  - core/crates/ployz-authority/src/authority/trusted_key.rs
+  - core/crates/ployz-decide/src/rule_mark.rs
+  - core/crates/ployz-decide/src/service_floor.rs
+  - core/crates/ployz/src/handlers/build.rs
   - core/crates/ployz/src/handlers/build/rule.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/build.rs
+  - core/crates/ployzd-core/src/build/source.rs
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs
-sync:
+  - core/crates/ployzd-core/src/machine/local_machine/session_end.rs
+  - core/crates/ployzd-core/src/sealing_key.rs
+sync: 1e8715b35b01c649d7e9fcd8b4ec36eb7772f961
 ---
 
 # Verify a selected commit
@@ -20,10 +30,10 @@ The model is a hand copy of the gates. Nothing calls the daemon, so it drifts un
 ## Run it
 
 ```
-cd core && cargo nextest run -p ployz-verify selected_commit --no-capture
+cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^selected_commit::/)' --no-capture
 ```
 
-`the_gates_keep_a_pick_to_what_was_signed` explores the whole healthy model: 724736 states in about 45 s on a shared machine, and every `sometimes` must be reached. Each `Broken` test stops at its first counterexample and takes seconds. Green is 10 passing tests.
+`the_gates_keep_a_pick_to_what_was_signed` explores the whole healthy model, grants, creates and kept starts, with the approver signing generation 2's live body or its end: 774560 states in about 45 s on a shared machine. `an_end_beats_a_live_body_at_its_generation` lets the approver sign both and asks only one Machine (37032 states), and `a_server_build_opens_only_the_head` explores Server builds in place of grants and creates (5350 states); each takes about a second. Adding either beside the main run takes it past five minutes. Every `sometimes` a run offers must be reached. Each `Broken` test stops at its first counterexample and takes seconds. Green is 13 passing tests.
 
 ## The properties
 
@@ -39,7 +49,7 @@ Always:
 | `CHECKED_OUT_IS_SIGNED` | A granted build checks out the head or a commit a person signed. |
 | `ENDED_STAYS_ENDED` | A Machine that saw the rule end grants and starts nothing. |
 
-Sometimes: a selected build gets `web`'s secrets; a Container runs it, checked online; a VerifiedBuild of S's claim replays within g; a re-pick after g+1 runs; a kept Container under S restarts after a crash; a kept start is refused after the signer's removal.
+Sometimes: a Machine that marked generation 2's end refuses its live body signed beside it; a Server build of the head gets its secrets; a selected build gets `web`'s secrets; a Container runs it, checked online; a VerifiedBuild of S's claim replays within g; a re-pick after g+1 runs; a kept Container under S restarts after a crash; a kept start is refused after the signer's removal.
 
 ## The guards
 
@@ -56,6 +66,7 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `cache_on` | `cache_scope` is `None` for Selected, and the policy forces `cache: Off` | `a_picked_build_never_shares_the_head_cache`, `NO_SHARED_CACHE` |
 | `kept_start_skips_selected` | `AdmittedBy::Rule`'s `selected` signer and floor at a kept start | `a_kept_start_rechecks_s`, `TRUST_AND_FLOOR_LIVE` |
 | `ended_unchecked` | The grant's `rule.ended` refusal | `an_ended_rule_grants_nothing`, `ENDED_STAYS_ENDED` |
+| `server_build_takes_pick` | `verify_authority`'s refusal of `ChargedAuthority::Selected` in `check_rule_build` | `a_server_build_refuses_a_pick`, `SECRETS_ONLY_SIGNED` |
 
 `mac_crosses_generations` breaks only through a Head build's VerifiedBuild. A Selected one is still refused under g+1, because `verify_selected` compares S's generation with the presented rule's: for Selected, the claim-generation check and the MAC's body binding back each other up.
 
@@ -65,8 +76,10 @@ Each failing path prints as a numbered story. Every Cloud step names the gate it
 
 ## Bounds and blind spots
 
-One rule ID and one repository, so the Cluster, Namespace, repository, ref, workflow and builder checks hold for every request and are left out. Preview rules are out. Every Machine is in `rule.machines`. One forget, of `web`'s floor. A VerifiedBuild is kept only for P. The Sealed digest and the spent `jti` hold for every request: a re-dispatch is the same consent. The builder's checkout is folded into the grant: the audience binds the dispatch input as `grant.commit`.
+One rule ID and one repository, so the Cluster, Namespace, repository, ref, workflow and builder checks hold for every request and are left out. Preview rules are out. Every Machine is in `rule.machines`. One forget, of `web`'s floor. A VerifiedBuild is kept only for P. The Sealed digest and the spent `jti` hold for every request: a re-dispatch is the same consent. The builder's checkout is folded into the grant: the audience binds the dispatch input as `grant.commit`. The mark is the real `ployz_decide::rule_mark::Mark`, so an end beats a live body at its own generation; only the both-ends run signs both. Server builds run apart from grants and creates; their VerifiedBuild is left out, since it is of the head, which an online create of P already receipts.
+
+Not covered: a pick or rule signed through a 15-minute dashboard session (the gates read trust from `rule_clock`'s session clock: a session's pick stands only while the session is live on the Server's clock, or with a Member's witness receipt; a kept start maps the session to its passkey); the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
 
 ## Keep the model in step
 
-When a gate changes, change its restatement in the same PR: `admit_grant` for `admit_rule_grant`, `admit_create` for `admit_rule_deploy` and `verify_creation`, `admit_kept` for `Standing::admits`, `verify_selected` for `verify_selected`, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps. Spec sync: NIC-459 stage 5 (`SelectedCommit`, at PR #5027's head `c856d15e65`); the daemon side was being written beside this model, so recheck each restated gate against the code once it lands.
+When a gate changes, change its restatement in the same PR: `admit_grant` for `admit_rule_grant`, `admit_create` for `admit_rule_deploy` and `verify_creation`, `admit_kept` for `Standing::admits`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.

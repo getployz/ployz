@@ -1,7 +1,10 @@
 //! A stop-first Deploy run's hand-off of an old copy on its owner, and the Restore that puts
 //! it back, against late steps of a dead run, a rollback, a person's stop and daemon crashes.
 //! `.claude/skills/verify-stop-first-restore/SKILL.md` names the properties, the mutations,
-//! the code each step copies, and what the model leaves out.
+//! the code each step copies, and what the model leaves out. The run's steps copy
+//! ployz-client's deploy/exec/{stop_first,start,publish}.rs and deploy/cleanup.rs; the
+//! owner's side copies ployzd-core's machine/local_machine/{restore,rotation,container,
+//! admission,turns}.rs and docker/spec_store.rs.
 
 use std::{fmt::Write as _, sync::LazyLock};
 
@@ -69,15 +72,23 @@ struct Container {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Step {
+    /// `stop_first.rs` `withdraw` → `cleanup::hold` with N's slot; `rotation.rs` `write`.
     HoldOld,
+    /// `stop_first.rs` `stop_withdrawn`; `container.rs` `stop_copy`, `hold_stopped`, `Leaving`.
     StopOld,
+    /// `container.rs` `create_and_start`, `create_container_admitted`, `restored_start`.
     Create,
+    /// `publish.rs` `route_new` → `cleanup::bring_in`; `rotation.rs` `route_in`.
     InNew,
+    /// `cleanup.rs` `retire`: Out expecting `Held(R)`, then the removal.
     OutOld,
     GoneOld,
+    /// `start.rs` `discard_new` from `stop_first.rs` `restore_group`, which keeps an N the
+    /// start adopted (`copy.made()`) and blocks the Machine.
     GoneNew,
     HoldNew,
     StopNew,
+    /// `stop_first.rs` `restore_old` → `cleanup::bring_in`, or a Pending start sent by R.
     InOld,
 }
 
@@ -90,9 +101,13 @@ enum Creating {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Act {
+    /// `rotation.rs` `take_out_replacement`, expecting `Held(R)`.
     TakeOut,
+    /// `restore.rs` `step` → `container.rs` `converge_now` with `Departure::Replaced`.
     Remove,
+    /// `restore.rs` `start_handed_off` → `admission.rs` `start_kept`.
     Start,
+    /// `rotation.rs` `restore_in`.
     BringIn,
 }
 
@@ -238,12 +253,17 @@ pub(crate) struct State {
 pub(crate) enum Action {
     Land(Step),
     RollBack,
+    /// The health of an N R's start adopted fails, and `stop_first.rs` `compensate` keeps
+    /// it (`NewCopy::made`) and restores O.
+    Unhealthy,
     CreateMake,
     CreateStart,
     Ask,
     WaitCreates,
     Read,
-    Act { healthy: bool },
+    Act {
+        healthy: bool,
+    },
     WriteIn,
     Release,
     PersonRead,
@@ -279,6 +299,9 @@ pub(crate) enum Mutation {
     PersonStartSkipsOpenRestore,
     UntaggedStartWaits,
     RemoveSkipsMark,
+    /// The proposed fix: `compensate` leaves O stopped beside an adopted N it keeps, as
+    /// `restore_group` does.
+    KeepOldStoppedBesideAdopted,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -411,6 +434,7 @@ impl StopFirstRestore {
             }
             Step::GoneNew => match state.new {
                 None => Some(Step::InOld),
+                Some(_) if state.new_theirs => None,
                 Some(new) if new.rot.removable() => {
                     state.new = None;
                     Some(Step::InOld)
@@ -551,6 +575,7 @@ impl StopFirstRestore {
         match act {
             Act::TakeOut => Some(match state.new.as_mut() {
                 _ if !state.marked => true,
+                Some(new) if new.rot != Rot::Held => true,
                 Some(new) => match new.rot.edge(&RotationTarget::Out) {
                     RotationEdge::Write(_) => {
                         new.rot = Rot::Out;
@@ -595,7 +620,7 @@ impl StopFirstRestore {
         let Some(old) = state.old else {
             return true;
         };
-        if old.rot != Rot::Held || !state.marked {
+        if old.rot != Rot::Held || !state.marked || !old.running {
             return true;
         }
         let Some(to) = old.rot.moved(&RotationTarget::In {
@@ -764,6 +789,9 @@ impl Model for StopFirstRestore {
             if matches!(step, Step::InNew | Step::OutOld) {
                 actions.push(Action::RollBack);
             }
+            if step == Step::InNew && state.new_theirs && state.new.is_some_and(|new| new.running) {
+                actions.push(Action::Unhealthy);
+            }
         }
         match state.creating {
             Creating::Idle => {}
@@ -854,6 +882,10 @@ impl Model for StopFirstRestore {
         match action {
             Action::Land(step) => self.land(&mut state, step),
             Action::RollBack => state.run = Some(Step::GoneNew),
+            Action::Unhealthy => {
+                state.run =
+                    (!self.has(Mutation::KeepOldStoppedBesideAdopted)).then_some(Step::InOld);
+            }
             Action::CreateMake => {
                 state.new = Some(Container {
                     rot: Rot::Pending,
@@ -1228,6 +1260,9 @@ fn reads_as(action: Action) -> String {
     match action {
         Action::Land(step) => format!("R's {step:?} lands"),
         Action::RollBack => "R rolls back".to_owned(),
+        Action::Unhealthy => {
+            "the adopted N fails its health; R's compensate keeps it and restores O".to_owned()
+        }
         Action::CreateMake => "Docker makes N under the create lock".to_owned(),
         Action::CreateStart => {
             "R's create starts N under the claim, if the fence allows".to_owned()
@@ -1257,8 +1292,8 @@ fn reads_as(action: Action) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Narrated, breaks, breaks_where, check, reaches};
-    use stateright::Checker;
+    use crate::harness::{Narrated, breaks, breaks_where, check, last, reaches, took_action};
+    use stateright::{Checker, Expectation};
 
     impl Narrated for StopFirstRestore {
         fn story(&self, path: &[(State, Option<Action>)]) -> String {
@@ -1272,13 +1307,53 @@ mod tests {
         }
     }
 
+    const SHIPPED: StopFirstRestore = StopFirstRestore {
+        variant: Variant::Shipped,
+    };
+
+    /// The code as it ships breaks only `ONE_RUNNING`, and reaches every `sometimes`.
     #[test]
-    fn a_restore_takes_back_only_what_the_run_handed_off() {
-        let checker = check(StopFirstRestore {
-            variant: Variant::Shipped,
-        });
+    fn current_code_breaks_only_the_finding() {
+        let checker = check(SHIPPED);
         println!("as shipped: {} states", checker.unique_state_count());
+        for property in SHIPPED.properties() {
+            let found = checker.discovery(property.name).is_some();
+            match property.expectation {
+                Expectation::Always if property.name == ONE_RUNNING => {
+                    assert!(found, "{ONE_RUNNING} holds");
+                }
+                Expectation::Always | Expectation::Eventually => {
+                    assert!(!found, "{} breaks", property.name);
+                }
+                Expectation::Sometimes => assert!(found, "{} is never reached", property.name),
+            }
+        }
+    }
+
+    /// The finding, NIC-981. Another run's create lands a running N in R's slot after R stopped O;
+    /// R's start adopts it, its health fails, and `compensate` keeps the N it did not make
+    /// but still restores O, so both run. A Provisioned Volume's holder check would refuse
+    /// O's start; nothing else does.
+    #[test]
+    fn compensate_restores_o_beside_an_adopted_n() {
+        let path = breaks(SHIPPED, ONE_RUNNING);
+        let broken = last(&path);
+        assert!(took_action(&path, Action::OtherCreate));
+        assert!(took_action(&path, Action::Unhealthy));
+        assert!(broken.new_theirs && !broken.refused);
+    }
+
+    /// Leaving O stopped beside an adopted N it keeps, as `restore_group` already does,
+    /// keeps every property.
+    #[test]
+    fn the_fix_keeps_one_copy_running() {
+        let checker = check(mutated(Mutation::KeepOldStoppedBesideAdopted));
+        println!("fixed: {} states", checker.unique_state_count());
         checker.assert_properties();
+    }
+
+    fn not_the_finding(path: &[(State, Option<Action>)]) -> bool {
+        !took_action(path, Action::Unhealthy)
     }
 
     #[test]
@@ -1298,7 +1373,7 @@ mod tests {
 
     #[test]
     fn a_draining_stop_is_fenced() {
-        breaks(mutated(Mutation::NoStopFence), RESTORED_SERVES);
+        breaks(mutated(Mutation::NoStopFence), NO_LATE_EFFECT);
     }
 
     #[test]
@@ -1329,7 +1404,11 @@ mod tests {
     #[test]
     fn the_boot_pass_resumes_only_refused_runs() {
         breaks(mutated(Mutation::BootResumesBareMarks), ONLY_WHEN_ASKED);
-        breaks(mutated(Mutation::BootResumesBareMarks), ONE_RUNNING);
+        breaks_where(
+            mutated(Mutation::BootResumesBareMarks),
+            ONE_RUNNING,
+            |path| not_the_finding(path),
+        );
     }
 
     #[test]
@@ -1349,7 +1428,11 @@ mod tests {
 
     #[test]
     fn an_adopting_resend_is_fenced_on_its_run() {
-        breaks(mutated(Mutation::AdoptFencesOnlyPending), ONE_RUNNING);
+        breaks_where(
+            mutated(Mutation::AdoptFencesOnlyPending),
+            ONE_RUNNING,
+            |path| not_the_finding(path),
+        );
     }
 
     #[test]

@@ -1,5 +1,35 @@
+//! A person's pick of an older commit (`SelectedCommit`, `CommitAuthority::Selected`)
+//! against two Machines' gates and a breached Cloud that presents any rule, pick, claim,
+//! VerifiedBuild or commit it has stored, to any Service on any Machine, in any order.
+//!
+//! The gates are restated by hand, each from the code it names:
+//!
+//! - Cloud's `Grant`: `admit_grant` restates `LocalMachine::admit_rule_grant`
+//!   (ployzd-core's machine/local_machine/rule_grant.rs), with the pick's floor and the
+//!   spend in `ConsumptionLog::consume_rule_proof` (consumption.rs), and the cache in
+//!   `cache_scope` (ployz's handlers/build/rule.rs, called from `built_under_rule` in
+//!   handlers/build.rs) and `AutoDeployRule::build_policy` (ployz-authority's
+//!   authority/rule.rs).
+//! - Cloud's `ServerBuild`: `admit_server_build` restates `LocalMachine::check_rule_build`
+//!   (rule_deploy.rs), called from build/source.rs and `still_approved` in ployzd-core's
+//!   build.rs, then the branch-head check in build/source.rs, and `SealingKey::rule_built`
+//!   (sealing_key.rs), which issues a VerifiedBuild of what the Server built.
+//! - Cloud's `Create`: `admit_create` restates `admit_rule_deploy` and
+//!   `rule_deploy_admitted` (rule_deploy.rs) with `AutoDeployRule::verify_creation`,
+//!   `rule_floor`, `issued_floor`, and `holds` and `issue` over `VerifiedBuild::input`.
+//! - Cloud's `KeptStart`: `admit_kept` restates `Standing::admits` on `AdmittedBy::Rule`
+//!   and its `selected: KeptSelected` (admission.rs).
+//! - `verify_selected` restates `AutoDeployRule::verify_selected` (rule.rs), its signer
+//!   trusted for `Ask::Selected` (trusted_key.rs, scope.rs).
+//! - `mark_rule` restates `ConsumptionLog::mark_rule` and `check_mark` (consumption.rs) and
+//!   calls `ployz_decide::rule_mark::Mark`.
+//! - The approver signs generation 2, a live body, its end, or both; the person picks P
+//!   again under Next; the remover untrusts K; a forget raises `web`'s floor; each Machine
+//!   learns those on its own, and crashes.
+
 use std::{collections::BTreeSet, fmt::Write as _};
 
+use ployz_decide::rule_mark::Mark;
 use stateright::{Model, Property};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +74,13 @@ impl Body {
 
     const fn ended(self) -> bool {
         matches!(self, Self::Ended)
+    }
+
+    const fn mark(self) -> Mark {
+        Mark {
+            generation: self.generation() as u64,
+            ended: self.ended(),
+        }
     }
 }
 
@@ -120,7 +157,7 @@ struct Kept {
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct Machine {
-    mark: u8,
+    mark: Option<Mark>,
     knows_removal: bool,
     knows_forget: bool,
     kept: Option<Kept>,
@@ -158,12 +195,17 @@ enum Took {
     Repick,
     KeptRestart,
     KeptRefused,
+    EndBeatsLive,
+    ServerBuilt,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     pushed: bool,
+    /// The approver signed Next, generation 2's live body.
     approved: Option<Body>,
+    /// The approver signed generation 2's end.
+    ended: bool,
     repicked: bool,
     removed: bool,
     forgot: Option<Forgot>,
@@ -217,7 +259,13 @@ impl State {
     }
 
     fn ended_on(&self, m: M) -> bool {
-        self.approved == Some(Body::Ended) && self.machine(m).mark == Body::Ended.generation()
+        self.ended && self.machine(m).mark == Some(Body::Ended.mark())
+    }
+
+    fn mark_generation(&self, m: M) -> u8 {
+        self.machine(m).mark.map_or(0, |mark| {
+            u8::try_from(mark.generation).expect("a model generation")
+        })
     }
 
     fn stands(&self, m: M, sel: Sel, service: Service) -> bool {
@@ -258,6 +306,8 @@ enum Action {
     Learn(M, Fact),
     Crash(M),
     Grant(Grant),
+    /// Cloud's Build Order reaches a Machine's own builder (build/source.rs).
+    ServerBuild(Grant),
     Create(Create),
     KeptStart(M),
 }
@@ -297,11 +347,27 @@ struct Broken {
     cache_on: bool,
     kept_start_skips_selected: bool,
     ended_unchecked: bool,
+    server_build_takes_pick: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct SelectedCommit {
     broken: Broken,
+    run: Run,
+}
+
+/// Which steps a check explores. Each addition beside every other step takes many minutes,
+/// so each runs apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Run {
+    /// Grants, creates and kept starts on both Machines; the approver signs generation 2's
+    /// live body or its end.
+    Main,
+    /// Server builds in place of grants and creates. A Server build's VerifiedBuild is of
+    /// the head, which an online create of P already receipts.
+    ServerBuilds,
+    /// The approver signs both the live body and the end, and only `M::One` is asked.
+    BothEnds,
 }
 
 impl SelectedCommit {
@@ -340,11 +406,50 @@ impl SelectedCommit {
     }
 
     fn mark_rule(state: &mut State, m: M, rule: Body) -> Result<(), Why> {
-        let machine = state.machine_mut(m);
-        if rule.generation() < machine.mark {
+        let proposed = rule.mark();
+        let mark = state.machine(m).mark;
+        if let Some(kept) = mark
+            && kept.supersedes(proposed)
+        {
+            if kept.generation == proposed.generation {
+                state.took = Some(Took::EndBeatsLive);
+            }
             return Err(Why::Superseded);
         }
-        machine.mark = rule.generation();
+        if mark.is_none_or(|kept| kept.rises_to(proposed)) {
+            state.machine_mut(m).mark = Some(proposed);
+        }
+        Ok(())
+    }
+
+    /// `check_rule_build`: the mark, the end, `verify_authority`, which refuses a pick, and
+    /// the floor; then build/source.rs's check that the branch head is the pinned commit.
+    fn admit_server_build(&self, state: &mut State, ask: Grant) -> Result<(), Why> {
+        let Grant {
+            machine: m,
+            rule,
+            service,
+            authority,
+            input,
+        } = ask;
+        Self::mark_rule(state, m, rule)?;
+        if rule.ended() {
+            return Err(Why::Ended);
+        }
+        match authority {
+            Authority::Selected(_) if !self.broken.server_build_takes_pick => {
+                return Err(Why::Commit);
+            }
+            Authority::Selected(_) => {}
+            Authority::Head => {
+                if input != state.head() {
+                    return Err(Why::Commit);
+                }
+            }
+        }
+        if state.retired(m, Statement::Rule(rule), service) {
+            return Err(Why::Floor);
+        }
         Ok(())
     }
 
@@ -445,19 +550,22 @@ impl SelectedCommit {
         let Some(kept) = state.machine(m).kept.filter(|kept| !kept.running) else {
             return Err(Why::NothingKept);
         };
-        if state.machine(m).mark != kept.rule.generation() {
+        let checks_selected = !self.broken.kept_start_skips_selected;
+        if checks_selected && !state.trusts(m) {
+            return Err(Why::Untrusted);
+        }
+        if !state
+            .machine(m)
+            .mark
+            .is_some_and(|mark| mark.admits(kept.rule.generation().into()))
+        {
             return Err(Why::Generation);
         }
         if state.retired(m, Statement::Rule(kept.rule), kept.service) {
             return Err(Why::Floor);
         }
-        if !self.broken.kept_start_skips_selected {
-            if !state.trusts(m) {
-                return Err(Why::Untrusted);
-            }
-            if state.retired(m, Statement::Selected(kept.selected), kept.service) {
-                return Err(Why::Floor);
-            }
+        if checks_selected && state.retired(m, Statement::Selected(kept.selected), kept.service) {
+            return Err(Why::Floor);
         }
         Ok(kept)
     }
@@ -465,7 +573,7 @@ impl SelectedCommit {
     fn granted(state: &mut State, ask: Grant, cache: bool) {
         let m = ask.machine;
         let head = state.head();
-        let mark = state.machine(m).mark;
+        let mark = state.mark_generation(m);
         let signed_for = |sel: Sel| {
             sel.builder() == ask.service
                 && sel.commit() == ask.input
@@ -508,7 +616,7 @@ impl SelectedCommit {
             .any(|sel| sel.runs(service) && sel.commit() == claim.commit);
         let head_build = replay && claim.authority == Authority::Head;
         let run = claim.commit == head || head_build || named;
-        let mark = state.machine(m).mark;
+        let mark = state.mark_generation(m);
         let generation = built == mark && claim.rule.generation() == mark;
         let trust = match claim.authority {
             Authority::Head => true,
@@ -522,13 +630,18 @@ impl SelectedCommit {
         broke.ended |= !ended;
     }
 
-    fn steps(state: &State) -> Vec<Action> {
+    fn steps(state: &State, run: Run) -> Vec<Action> {
+        let server_builds = run == Run::ServerBuilds;
         let mut actions = Vec::new();
         if !state.pushed {
             actions.push(Action::Push);
         }
-        if state.approved.is_none() {
-            actions.extend([Action::Approve(Body::Next), Action::Approve(Body::Ended)]);
+        let both = run == Run::BothEnds;
+        if state.approved.is_none() && (both || !state.ended) {
+            actions.push(Action::Approve(Body::Next));
+        }
+        if !state.ended && (both || state.approved.is_none()) {
+            actions.push(Action::Approve(Body::Ended));
         }
         if state.approved == Some(Body::Next) && !state.repicked {
             actions.push(Action::Repick);
@@ -542,12 +655,16 @@ impl SelectedCommit {
         let rules: Vec<Body> = [Body::A, Body::B]
             .into_iter()
             .chain(state.approved)
+            .chain(state.ended.then_some(Body::Ended))
             .collect();
         let authorities: Vec<Authority> = [Authority::Head, Authority::Selected(Sel::S1)]
             .into_iter()
             .chain(state.repicked.then_some(Authority::Selected(Sel::S2)))
             .collect();
         for m in M::ALL {
+            if both && m == M::Two {
+                continue;
+            }
             let machine = state.machine(m);
             if state.removed && !machine.knows_removal {
                 actions.push(Action::Learn(m, Fact::Removal));
@@ -564,14 +681,22 @@ impl SelectedCommit {
                 for &authority in &authorities {
                     for service in Service::PRODUCERS {
                         for input in Commit::ALL {
-                            actions.push(Action::Grant(Grant {
+                            let ask = Grant {
                                 machine: m,
                                 rule,
                                 service,
                                 authority,
                                 input,
-                            }));
+                            };
+                            actions.push(if server_builds {
+                                Action::ServerBuild(ask)
+                            } else {
+                                Action::Grant(ask)
+                            });
                         }
+                    }
+                    if server_builds {
+                        continue;
                     }
                     for service in Service::RUNNERS {
                         for commit in Commit::ALL {
@@ -608,6 +733,7 @@ impl Model for SelectedCommit {
         vec![State {
             pushed: false,
             approved: None,
+            ended: false,
             repicked: false,
             removed: false,
             forgot: None,
@@ -620,7 +746,7 @@ impl Model for SelectedCommit {
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
-        actions.extend(Self::steps(state));
+        actions.extend(Self::steps(state, self.run));
     }
 
     fn next_state(&self, last: &State, action: Action) -> Option<State> {
@@ -628,13 +754,14 @@ impl Model for SelectedCommit {
         state.took = None;
         match action {
             Action::Push => state.pushed = true,
+            Action::Approve(Body::Ended) => state.ended = true,
             Action::Approve(body) => state.approved = Some(body),
             Action::Repick => state.repicked = true,
             Action::Remove => state.removed = true,
             Action::Forget(service) => {
                 state.forgot = Some(Forgot {
                     service,
-                    next: state.approved.is_some(),
+                    next: state.approved.is_some() || state.ended,
                     s2: state.repicked,
                 });
             }
@@ -648,6 +775,12 @@ impl Model for SelectedCommit {
             Action::Grant(ask) => {
                 if let Ok(cache) = self.admit_grant(&mut state, ask) {
                     Self::granted(&mut state, ask, cache);
+                }
+            }
+            Action::ServerBuild(ask) => {
+                if self.admit_server_build(&mut state, ask).is_ok() {
+                    Self::granted(&mut state, ask, false);
+                    state.took = Some(Took::ServerBuilt);
                 }
             }
             Action::Create(ask) => {
@@ -703,7 +836,20 @@ impl Model for SelectedCommit {
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
-        vec![
+        let unexplored: &[&str] = match self.run {
+            Run::Main => &[SERVER_BUILD_OPENS, END_BEATS_LIVE],
+            Run::ServerBuilds => &[
+                SELECTED_GRANT_OPENS,
+                SELECTED_BUILD_RUNS,
+                REPLAY_WITHIN_G_RUNS,
+                REPICK_AFTER_G1_RUNS,
+                KEPT_RESTARTS,
+                REMOVAL_STOPS_KEPT,
+                END_BEATS_LIVE,
+            ],
+            Run::BothEnds => &[SERVER_BUILD_OPENS],
+        };
+        let mut properties = vec![
             Property::always(SECRETS_ONLY_SIGNED, |_, state: &State| !state.broke.secrets),
             Property::always(RUN_ONLY_NAMED, |_, state: &State| !state.broke.run),
             Property::always(NO_CROSS_GENERATION, |_, state: &State| {
@@ -733,7 +879,15 @@ impl Model for SelectedCommit {
             Property::sometimes(REMOVAL_STOPS_KEPT, |_, state: &State| {
                 state.took == Some(Took::KeptRefused)
             }),
-        ]
+            Property::sometimes(END_BEATS_LIVE, |_, state: &State| {
+                state.took == Some(Took::EndBeatsLive)
+            }),
+            Property::sometimes(SERVER_BUILD_OPENS, |_, state: &State| {
+                state.took == Some(Took::ServerBuilt)
+            }),
+        ];
+        properties.retain(|property| !unexplored.contains(&property.name));
+        properties
     }
 }
 
@@ -756,6 +910,9 @@ const SELECTED_BUILD_RUNS: &str = "a Container runs a selected build of P, check
 const REPLAY_WITHIN_G_RUNS: &str = "a VerifiedBuild of S's claim starts a Container within g";
 const REPICK_AFTER_G1_RUNS: &str = "a re-pick of P after g+1 starts a Container";
 const KEPT_RESTARTS: &str = "a kept Container under S starts again after a crash";
+const END_BEATS_LIVE: &str =
+    "a Machine that marked generation 2's end refuses its live body signed beside it";
+const SERVER_BUILD_OPENS: &str = "a Server build of the head under the rule gets its secrets";
 const REMOVAL_STOPS_KEPT: &str = "a kept start under S is refused once the Machine learned the \
      signer's removal";
 
@@ -771,9 +928,10 @@ fn story(model: &SelectedCommit, path: &[(State, Option<Action>)]) -> String {
         };
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    head={:?} approved={:?} S2={} K={} forgot={:?} M1={} M2={} receipts={:?} broke={:?}",
+            "{n:2}. {what}\n    head={:?} approved={:?} ended={} S2={} K={} forgot={:?} M1={} M2={} receipts={:?} broke={:?}",
             state.head(),
             state.approved,
+            state.ended,
             state.repicked,
             if state.removed { "removed" } else { "trusted" },
             state.forgot,
@@ -790,7 +948,7 @@ fn story(model: &SelectedCommit, path: &[(State, Option<Action>)]) -> String {
 fn machine_words(state: &State, m: M) -> String {
     let machine = state.machine(m);
     format!(
-        "(mark {}, knows removal {}, knows forget {}, kept {:?})",
+        "(mark {:?}, knows removal {}, knows forget {}, kept {:?})",
         machine.mark, machine.knows_removal, machine.knows_forget, machine.kept
     )
 }
@@ -830,6 +988,18 @@ fn reads_as(model: &SelectedCommit, last: &State, action: Action) -> String {
                         ""
                     }
                 )))
+            )
+        }
+        Action::ServerBuild(ask) => {
+            let result = model.admit_server_build(&mut last.clone(), ask);
+            format!(
+                "Cloud: asks {:?}'s check_rule_build for {:?}'s Server build of input {:?} under rule {:?} with {:?}{under}: {}",
+                ask.machine,
+                ask.service,
+                ask.input,
+                ask.rule,
+                ask.authority,
+                answer(result.map(|()| "secrets open".to_owned()))
             )
         }
         Action::Create(ask) => {
@@ -874,7 +1044,17 @@ mod tests {
     }
 
     const fn without(broken: Broken) -> SelectedCommit {
-        SelectedCommit { broken }
+        SelectedCommit {
+            broken,
+            run: Run::Main,
+        }
+    }
+
+    const fn with_server_builds(broken: Broken) -> SelectedCommit {
+        SelectedCommit {
+            broken,
+            run: Run::ServerBuilds,
+        }
     }
 
     #[test]
@@ -886,6 +1066,27 @@ mod tests {
             checker.unique_state_count(),
             started.elapsed()
         );
+        checker.assert_properties();
+    }
+
+    /// With the live body and the end both signed at generation 2, the end beats the live
+    /// body on a Machine that marked it, and every property holds.
+    #[test]
+    fn an_end_beats_a_live_body_at_its_generation() {
+        let checker = check(SelectedCommit {
+            broken: Broken::default(),
+            run: Run::BothEnds,
+        });
+        println!("both ends: {} states", checker.unique_state_count());
+        checker.assert_properties();
+    }
+
+    /// Server builds keep every property: a pick is refused and a head build checks the
+    /// branch head.
+    #[test]
+    fn a_server_build_opens_only_the_head() {
+        let checker = check(with_server_builds(Broken::default()));
+        println!("server builds: {} states", checker.unique_state_count());
         checker.assert_properties();
     }
 
@@ -1009,6 +1210,24 @@ mod tests {
             ..Broken::default()
         };
         let path = breaks(without(broken), ENDED_STAYS_ENDED);
-        assert_eq!(last(&path).approved, Some(Body::Ended));
+        assert!(last(&path).ended);
+    }
+
+    /// A Server build refuses a pick in `verify_authority`: one that took it would open
+    /// a producer's secrets for whatever commit Cloud names.
+    #[test]
+    fn a_server_build_refuses_a_pick() {
+        let broken = Broken {
+            server_build_takes_pick: true,
+            ..Broken::default()
+        };
+        let path = breaks(with_server_builds(broken), SECRETS_ONLY_SIGNED);
+        assert!(path.iter().any(|(_, action)| matches!(
+            action,
+            Some(Action::ServerBuild(Grant {
+                authority: Authority::Selected(_),
+                ..
+            }))
+        )));
     }
 }
