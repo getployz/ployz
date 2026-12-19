@@ -36,7 +36,7 @@ describe("dashboard navigation model", () => {
     expect(none).toEqual([]);
 
     const back = createDashboardNavigation(environment, { section: "logs" }).organization;
-    expect(back.map((place) => place.label)).toEqual(["Projects", "Servers", "Activity", "Organization"]);
+    expect(back.map((place) => place.label)).toEqual(["Projects", "Servers", "Drafts", "Activity", "Organization"]);
     expect(back.length).toBeGreaterThan(0);
     expect(back.every((place) => !place.current && place.params.organizationSlug === "acme")).toBe(true);
   });

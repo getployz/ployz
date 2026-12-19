@@ -21,6 +21,8 @@ import { StoreOrganizationDanger } from "#/routes/_protected/cloud/$organization
 import { BackupsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/backups-settings";
 import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings";
 import { organizationTrash } from "#/modules/trash/trash.queries";
+import { AgentsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/agents-settings";
+import { visitorKey } from "#/modules/drafts/drafts.queries";
 
 const settingsSectionSchema = Schema.Literals(ORGANIZATION_SETTINGS_SECTIONS.map(({ id }) => id));
 
@@ -46,6 +48,7 @@ const SECTION_PAGES = {
   github: GithubSettings,
   backups: BackupsSettings,
   trash: TrashSettings,
+  agents: AgentsSettings,
 };
 
 export const Route = createFileRoute(
@@ -64,6 +67,7 @@ export const Route = createFileRoute(
     return prefetchRemote(context,
       organizationMembersQueryOptions(organizationSlug),
       ...section === "tokens" ? [organizationTokensQueryOptions(organizationSlug)] : [],
+      ...section === "agents" ? [visitorKey(organizationSlug)] : [],
       ...section === "github" ? [organizationGithubQueryOptions(organizationSlug)] : [],
       ...section === "github" && offer ? [githubOfferQueryOptions(organizationSlug, offer)] : [],
     );

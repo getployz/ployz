@@ -1,0 +1,182 @@
+import { it } from "@effect/vitest";
+import type { Patch, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
+import { Effect } from "effect";
+import { describe, expect } from "vitest";
+import { asTestDouble } from "#/lib/test-double";
+import { configStoreArchive } from "#/modules/config-store-archive/tables";
+import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
+import { listDrafts, listProposals, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
+import { organization } from "#/modules/organization/tables";
+import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import type { PloyzSession } from "#/modules/runtime/ployz.server";
+import { Database } from "#/server/database.server";
+import { withRows } from "#/test/organization-runtime";
+import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
+
+const SHOP = "00000000-0000-4000-8000-00000000d101";
+const OTHER = "00000000-0000-4000-8000-00000000d102";
+const NAMESPACE = "shop-production";
+// SAFETY: 32 lowercase hex digits, a ServiceId as Servers mint one.
+const WEB = "0123456789abcdef0123456789abcdef" as ServiceId;
+const person = { kind: "person", userId: "ada" } as const;
+
+const imageTo = (to: string): Patch => ({
+  namespace: NAMESPACE,
+  services: { [WEB]: { edit: { name: "web", edits: [{ image: { from: "nginx:1.28", to } }] } } },
+});
+
+const seeded = Effect.gen(function* () {
+  const services = yield* storeTestCloud();
+  yield* Effect.gen(function* () {
+    yield* seedStoreOrganization(SHOP);
+    const { drizzle } = yield* Database;
+    yield* drizzle.insert(organization).values({ id: OTHER, name: "Other", slug: "other" });
+  }).pipe(Effect.provide(services));
+  return services;
+});
+
+describe("draft staging", () => {
+  // Catches a lost update: the CLI and the dashboard both save per edit, so a save that read an older revision must
+  // never overwrite the newer one.
+  it.live("writes nothing for a save that read an older revision, and answers the staging that stands", () =>
+    Effect.gen(function* () {
+      const services = yield* seeded;
+      yield* Effect.gen(function* () {
+        const first = yield* saveStaging(SHOP, NAMESPACE, imageTo("nginx:1.29"), 0, person);
+        expect(first.saved).toBe(true);
+        const second = yield* saveStaging(SHOP, NAMESPACE, imageTo("nginx:1.30"), 1, person);
+        expect(second.saved && second.staging.revision).toBe(2);
+
+        const stale = yield* saveStaging(SHOP, NAMESPACE, imageTo("nginx:stale"), 1, person);
+        expect(stale).toMatchObject({ saved: false, current: { revision: 2, patch: imageTo("nginx:1.30") } });
+        const raced = yield* saveStaging(SHOP, NAMESPACE, imageTo("nginx:raced"), 0, person);
+        expect(raced).toMatchObject({ saved: false, current: { revision: 2 } });
+
+        // Discarding saves the empty Patch, so revisions keep climbing and an old reader still can't land.
+        const discarded = yield* saveStaging(SHOP, NAMESPACE, { namespace: NAMESPACE }, 2, person);
+        expect(discarded.saved && discarded.staging.revision).toBe(3);
+        expect((yield* saveStaging(SHOP, NAMESPACE, imageTo("nginx:old"), 2, person)).saved).toBe(false);
+      }).pipe(Effect.provide(services));
+    }));
+
+  // Catches a draft read, saved or taken across Organizations: two Organizations name the same Environment.
+  it.live("keeps each Organization's drafts to itself", () =>
+    Effect.gen(function* () {
+      const services = yield* seeded;
+      yield* Effect.gen(function* () {
+        yield* saveStaging(SHOP, NAMESPACE, imageTo("nginx:1.29"), 0, person);
+        const { proposal } = yield* propose(SHOP, { patch: imageTo("nginx:1.31"), title: "bump", author: person });
+
+        expect(yield* listDrafts(OTHER)).toEqual({ staged: [], proposals: [] });
+        expect((yield* readStaging(OTHER, NAMESPACE)).revision).toBe(0);
+        const taken = yield* takeProposal(OTHER, proposal.id, person).pipe(Effect.flip);
+        expect(taken._tag).toBe("NotFound");
+
+        expect((yield* saveStaging(OTHER, NAMESPACE, imageTo("nginx:other"), 0, person)).saved).toBe(true);
+        expect((yield* readStaging(SHOP, NAMESPACE)).patch).toEqual(imageTo("nginx:1.29"));
+        expect((yield* listProposals(SHOP, NAMESPACE)).map(({ id }) => id)).toEqual([proposal.id]);
+      }).pipe(Effect.provide(services));
+    }));
+
+  // Catches a proposal staged twice when two people, or a retry, take it at once.
+  it.live("stages a proposal once however many times it's taken", () =>
+    Effect.gen(function* () {
+      const services = yield* seeded;
+      yield* Effect.gen(function* () {
+        const { proposal } = yield* propose(SHOP, { patch: imageTo("nginx:1.31"), title: "bump", author: { kind: "agent", userId: "ada", client: "claude" } });
+        const taken = yield* takeProposal(SHOP, proposal.id, person);
+        expect(taken).toMatchObject({ revision: 1, patch: imageTo("nginx:1.31") });
+        expect((yield* takeProposal(SHOP, proposal.id, person).pipe(Effect.flip))._tag).toBe("NotFound");
+        expect((yield* readStaging(SHOP, NAMESPACE)).revision).toBe(1);
+        expect(yield* listProposals(SHOP, NAMESPACE)).toEqual([]);
+      }).pipe(Effect.provide(services));
+    }));
+});
+
+const ENVIRONMENT = "11111111-1111-4111-8111-111111111111";
+const SERVICE = "22222222-2222-4222-8222-222222222222";
+const LINEAGE = "33333333-3333-4333-8333-333333333333";
+const CIPHERTEXT = Buffer.alloc(64, 7).toString("base64");
+const working = JSON.stringify({
+  version: 1,
+  environmentSlug: "production",
+  services: [{
+    id: SERVICE,
+    lineageId: LINEAGE,
+    slug: "web",
+    config: { privateDns: "web", source: { type: "image", version: 1, image: "nginx:1.29" }, replicas: 3, cpuLimit: 2 },
+    variables: [
+      { id: "v1", key: "LOG_LEVEL", value: { kind: "literal", value: "debug" } },
+      { id: "v2", key: "TOKEN", value: { kind: "secret", encryptedValue: { sealedFor: ENVIRONMENT, value: { sealed: CIPHERTEXT, scope: { service: SERVICE }, key: "TOKEN" } } } },
+    ],
+  }],
+});
+
+const live = asTestDouble<ResolvedServiceSpec>()({
+  service_id: WEB,
+  name: "web",
+  mode: { mode: "replicated", replicas: 2 },
+  container: asTestDouble<ResolvedServiceSpec["container"]>()({
+    image: "nginx:1.28",
+    environment: { LOG_LEVEL: "info" },
+    sealed_identity: { organization: SHOP, environment: ENVIRONMENT, service: SERVICE },
+  }),
+});
+
+const serversAnswering = (reads: Array<string>) => Effect.provideService(OrganizationRuntime, withRows({
+  cancel: () => Effect.void,
+  attach: () => Effect.void,
+  open: () => Effect.succeed({
+    status: "connected",
+    connected: asTestDouble<PloyzSession>()({
+      installedSpecs: (namespace: string) => Effect.sync(() => {
+        reads.push(namespace);
+        return { specs: [live], complete: true };
+      }),
+    }),
+  } as const),
+}));
+
+describe("Config Store draft import", () => {
+  // Catches a second import making a second proposal, which a person would stage twice, and a Sealed value reopened,
+  // rewritten or dropped on its way from the archive.
+  it.live("makes one proposal however often it runs, and carries Sealed values as their ciphertext", () =>
+    Effect.gen(function* () {
+      const services = yield* seeded;
+      const reads: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        const owner = { organizationId: SHOP, environmentId: ENVIRONMENT, namespace: NAMESPACE, project: "shop", environment: "production" };
+        yield* drizzle.insert(configStoreArchive).values([
+          { ...owner, kind: "draft", source: "config_environment", sourceKey: `["${ENVIRONMENT}"]`, payload: { id: ENVIRONMENT, working } },
+          ...[`${LINEAGE}:source`, `${LINEAGE}:env.LOG_LEVEL`, `${LINEAGE}:env.TOKEN`, `${LINEAGE}:replicas`, `${LINEAGE}:cpuLimit`].map((key) => (
+            { ...owner, kind: "draft" as const, source: "config_staged", sourceKey: JSON.stringify([ENVIRONMENT, key]), payload: { environment_id: ENVIRONMENT, key } }
+          )),
+        ]);
+
+        const first = yield* importArchivedDrafts(SHOP, NAMESPACE).pipe(serversAnswering(reads));
+        if (first.kind !== "imported") throw new Error(`expected an import, got ${first.kind}`);
+        expect(first.made).toBe(true);
+        const edits = first.proposal.patch.services?.[WEB];
+        expect(edits).toEqual({
+          edit: {
+            name: "web",
+            edits: [
+              { image: { from: "nginx:1.28", to: "nginx:1.29" } },
+              { var: { key: "LOG_LEVEL", from: "info", to: "debug" } },
+              { var: { key: "TOKEN", from: null, to: { sealed: CIPHERTEXT, scope: { service: SERVICE }, key: "TOKEN" } } },
+              { replicas: { from: { mode: { mode: "replicated", replicas: 2 } }, to: { mode: { mode: "replicated", replicas: 3 } } } },
+            ],
+          },
+        });
+        expect(first.proposal.skipped).toEqual([{ service: "web", setting: "cpuLimit", why: expect.stringContaining("no draft setting") }]);
+
+        const again = yield* importArchivedDrafts(SHOP, NAMESPACE).pipe(serversAnswering(reads));
+        expect(again).toMatchObject({ kind: "imported", made: false, proposal: { id: first.proposal.id } });
+        yield* takeProposal(SHOP, first.proposal.id, person);
+        expect((yield* importArchivedDrafts(SHOP, NAMESPACE).pipe(serversAnswering(reads))).kind).toBe("imported");
+        expect(yield* listProposals(SHOP, NAMESPACE)).toEqual([]);
+        expect(reads).toEqual([NAMESPACE]);
+      }).pipe(Effect.provide(services));
+    }));
+});

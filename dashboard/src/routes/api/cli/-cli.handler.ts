@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { Effect } from "effect";
+import { draftsCliRoutes } from "#/modules/drafts/drafts.cli.server";
 import { deviceRequestCliRoutes } from "#/modules/devices/device-request.cli.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { tokensCliRoutes } from "#/modules/identity/tokens.cli.server";
@@ -20,6 +21,7 @@ const CLI_ROUTES = {
   ...githubCliRoutes,
   ...permissionsCliRoutes,
   ...recoveryCopyCliRoutes,
+  ...draftsCliRoutes,
 } satisfies CliRoutes;
 
 const isCliRoute = (route: string): route is keyof typeof CLI_ROUTES => Object.hasOwn(CLI_ROUTES, route);

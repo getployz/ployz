@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { linkOptions, type RegisteredRouter } from "@tanstack/react-router";
 import { ENVIRONMENT_DEPLOYMENTS_ROUTE_TO, ENVIRONMENT_INDEX_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
-import { ActivityIcon, Building2Icon, ChartLineIcon, CircleUserRoundIcon, CreditCardIcon, HistoryIcon, LayoutGridIcon, PlugIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
+import { ActivityIcon, Building2Icon, ChartLineIcon, CircleUserRoundIcon, CreditCardIcon, FilePenIcon, HistoryIcon, LayoutGridIcon, PlugIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
 
 type RegisteredPath =
   RegisteredRouter["routeTree"]["types"]["fileRouteTypes"]["to"];
@@ -22,6 +22,7 @@ export const ORGANIZATION_SETTINGS_SECTIONS = [
   { id: "github", label: "GitHub" },
   { id: "backups", label: "Backups" },
   { id: "trash", label: "Trash" },
+  { id: "agents", label: "Agents" },
 ] as const;
 export type OrganizationSettingsSection = (typeof ORGANIZATION_SETTINGS_SECTIONS)[number]["id"];
 
@@ -70,11 +71,12 @@ const environmentPlaces = {
   },
 } satisfies Record<EnvironmentPlace, Destination>;
 
-const organizationPlaceOrder = ["projects", "servers", "activity", "organization-settings"] as const;
+const organizationPlaceOrder = ["projects", "servers", "drafts", "activity", "organization-settings"] as const;
 type OrganizationDestination = (typeof organizationPlaceOrder)[number] | "integrations" | "billing" | "account" | "security";
 const organizationDestinations = {
   projects: { label: "Projects", icon: LayoutGridIcon, path: "/cloud/$organizationSlug/~" },
   servers: { label: "Servers", icon: ServerIcon, path: "/cloud/$organizationSlug/~/servers" },
+  drafts: { label: "Drafts", icon: FilePenIcon, path: "/cloud/$organizationSlug/~/drafts" },
   activity: { label: "Activity", icon: ActivityIcon, path: "/cloud/$organizationSlug/~/activity" },
   // Not "Settings": that always means an Environment's.
   "organization-settings": { label: "Organization", icon: Building2Icon, path: "/cloud/$organizationSlug/~/settings" },

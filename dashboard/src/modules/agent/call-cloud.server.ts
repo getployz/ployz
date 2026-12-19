@@ -19,8 +19,14 @@ import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.serv
 import { rpcErrorCode, sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { Conflict, NotFound, Validation } from "#/server/public-error";
 import { unixSeconds } from "#/lib/time-range";
+import { isVisitorSession, openVisitorSession } from "#/modules/agent/visitor-key.server";
 
-export type CloudCall = { readonly ask: CloudQuery };
+/**
+ * `through: "visitor"` reads the Servers with the Organization's visitor key alone, as Remote MCP does: it holds no
+ * other key, so a Server refuses it every change.
+ */
+export type CloudCall = { readonly ask: CloudQuery; readonly through?: "visitor" };
+export type Through = CloudCall["through"];
 
 const answer = <A>(value: A): StoreResult<A> => ({ ok: true, value });
 
@@ -48,8 +54,24 @@ const notConnected = Effect.fn("CallCloud.notConnected")(function* (organization
     : unreachable();
 });
 
-const runtimeAsk = (organizationId: string, query: CloudQuery, readable: ReadonlyArray<string> | null, sealed: ReadonlyArray<string> | null) =>
+/** What Remote MCP says when it has no key to read the Servers with. Cloud's history and drafts still answer. */
+export const NO_VISITOR_KEY = "Cloud has no visitor key to read your servers with. A person can make one under Settings, Agents, and trust it with ployz key add --visitor. Logs history, metrics and drafts still work.";
+
+const VISITOR_REFUSED = "Cloud's visitor key couldn't read your servers. A person may not have trusted it yet, or its 30 days ran out: they can trust it again under Settings, Agents.";
+
+const visitorAsk = (organizationId: string, query: CloudQuery, readable: ReadonlyArray<string> | null, sealed: ReadonlyArray<string> | null) =>
   Effect.gen(function* () {
+    const opened = yield* openVisitorSession(organizationId).pipe(Effect.catch((error) => Effect.succeed({ failed: error } as const)));
+    if ("failed" in opened) return refused("unavailable", VISITOR_REFUSED);
+    if (!isVisitorSession(opened)) return opened.reason === "no_key" ? refused("unavailable", NO_VISITOR_KEY) : yield* notConnected(organizationId);
+    return yield* opened.agentAsk(query, readable, sealed).pipe(
+      Effect.map(answer),
+      Effect.catch((error) => Effect.succeed(refused(rpcErrorCode(error) ?? "unavailable", `${sdkFailureMessage(error)} ${VISITOR_REFUSED}`))),
+    );
+  }).pipe(Effect.scoped);
+
+const runtimeAsk = (organizationId: string, query: CloudQuery, readable: ReadonlyArray<string> | null, sealed: ReadonlyArray<string> | null, through: Through) =>
+  through === "visitor" ? visitorAsk(organizationId, query, readable, sealed) : Effect.gen(function* () {
     const connected = yield* session(organizationId);
     if (connected === null) return yield* notConnected(organizationId);
     return yield* connected.agentAsk(query, readable, sealed).pipe(
@@ -72,14 +94,14 @@ const readableNamespaces = (caller: Caller, permission: Permission, namespace: s
 };
 
 const runtimeRead = Effect.fn("CallCloud.runtimeRead")(function* (
-  caller: Caller, query: CloudQuery, permission: Permission, namespace: string | null,
+  caller: Caller, query: CloudQuery, permission: Permission, namespace: string | null, through: Through,
   { organizationWide = false, sealed = null }: { readonly organizationWide?: boolean; readonly sealed?: ReadonlyArray<string> | null } = {},
 ) {
   const lacking = refusedFor(caller, permission, "store");
   if (lacking !== null) return lacking;
   const scope = readableNamespaces(caller, permission, namespace, organizationWide);
   if (scope.refused !== undefined) return scope.refused;
-  return yield* runtimeAsk(caller.organization.id, query, scope.readable, sealed);
+  return yield* runtimeAsk(caller.organization.id, query, scope.readable, sealed, through);
 });
 
 /**
@@ -109,7 +131,7 @@ const storedLogsRead = Effect.fn("CallCloud.storedLogsRead")(function* (caller: 
   return answer(read);
 });
 
-const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQuery) {
+const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQuery, through: Through) {
   const organizationId = caller.organization.id;
   switch (query.query) {
     case "github_connection":
@@ -130,13 +152,13 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       if (lacking !== null) return lacking;
       const read = (yield* countOrganizationMachines(organizationId)) === 0
         ? answer<ServersAnswer>(noServers())
-        : yield* runtimeRead(caller, query, "servers:read", null);
+        : yield* runtimeRead(caller, query, "servers:read", null, through);
       const servers = read.ok ? asRecord(read.value) : null;
       if (query.only != null || servers == null) return read;
       return answer({ ...servers, adding: yield* readServersBeingAdded(organizationId) });
     }
     case "containers":
-      return yield* runtimeRead(caller, query, "servers:read", query.namespace);
+      return yield* runtimeRead(caller, query, "servers:read", query.namespace, through);
     case "metrics":
       return yield* metricsRead(caller, query);
     case "events":
@@ -145,7 +167,7 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       if (caller.support !== null && !caller.support.logs) {
         return refused("forbidden", "This Organization doesn't show its container logs to Ployz support.");
       }
-      return yield* runtimeRead(caller, query, "logs:read", query.namespace);
+      return yield* runtimeRead(caller, query, "logs:read", query.namespace, through);
     case "stored_logs":
       if (caller.support !== null && !caller.support.logs) {
         return refused("forbidden", "This Organization doesn't show its container logs to Ployz support.");
@@ -157,7 +179,7 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
         return refused("forbidden", "Ployz support can't read an Organization's Server logs.");
       }
       // A Server's own processes log for every Environment it runs, so a token held to some may not read them.
-      return yield* runtimeRead(caller, query, "logs:read", null, { organizationWide: true });
+      return yield* runtimeRead(caller, query, "logs:read", null, through, { organizationWide: true });
   }
 });
 
@@ -174,7 +196,7 @@ const refusalOf = (error: CloudError) => {
 
 export const callCloud = (caller: Caller, call: CloudCall) =>
   Effect.gen(function* (): Effect.fn.Return<StoreResult<unknown>, CloudError, CloudServices> {
-    return yield* ask(caller, call.ask);
+    return yield* ask(caller, call.ask, call.through);
   }).pipe(
     Effect.catch((error) => Effect.succeed(refusalOf(error))),
     Effect.withSpan("CallCloud", { attributes: { call: call.ask.query } }),
