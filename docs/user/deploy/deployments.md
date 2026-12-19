@@ -14,7 +14,7 @@ running as they were. A staged field
 turns pink until you deploy it (hover it to see what's running now), and the bottom bar counts
 your changes, like **3 changes**.
 
-![The bottom bar with one change to deploy](../images/bottom-bar-changes.png)
+![The bottom bar with changes to deploy](../images/bottom-bar-changes.png)
 
 Deleting a service, volume, variable or domain is staged too; discard it and it comes back.
 

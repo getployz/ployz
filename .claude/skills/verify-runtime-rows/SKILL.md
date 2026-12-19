@@ -3,19 +3,21 @@ name: verify-runtime-rows
 description: Model-check `ployz.runtime.changes.v1` end to end (the owner publishing complete snapshots through writes, unreadable keys and a roster change; the entry's feed calling RuntimeRows::publish per subscriber, paging, refusing a snapshot over RuntimeLimits, failing on a roster change and being cut; a reader that keeps one fold across reconnects, with the same limits, and the mirror of the ops it returns) with the Stateright model in core/crates/ployz-verify/src/runtime_rows.rs, which calls the real fold. Use when a change touches core/crates/ployz-core/src/runtime_rows.rs (RuntimeRows::apply, publish, with_limits, ready, view; RuntimeLimits, RUNTIME_LIMITS; rows_pages; RuntimeView::snapshot_ops, diff, keys, incomplete), ployzd's feed in core/crates/ployzd-core/src/runtime_changes.rs (the delivery deadline, the roster check, the refusal status), or a reader's fold of the changes stream.
 covers:
   - core/crates/ployz-core/src/runtime_rows.rs
+  - core/crates/ployz-sdk/src/lib.rs
   - core/crates/ployzd-api/src/machine_api/local.rs
   - core/crates/ployzd-core/src/runtime_changes.rs
+  - dashboard/src/modules/runtime/ployz.server.ts
   - dashboard/src/modules/runtime/runtime-hub.server.ts
-sync:
+sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
 
 # Verify runtime rows
 
 The model in `core/crates/ployz-verify/src/runtime_rows.rs` explores every interleaving of the owner's snapshots, one stream from the entry and one reader. It calls the real fold from `ployz-core`: `RuntimeRows::publish` for the stream's framing and refusal, and `RuntimeRows::apply`, `ready` and `view` for the reader. A change to those rules changes the explored states. The stream around `publish` (one-slot channel, roster check, cut, end after a refusal) is a hand copy of `feed` in `ployzd-core/src/runtime_changes.rs` and drifts unless you keep them in step.
 
-- **The owner**: certificate rows under two keys, each absent, one of two rows (`A`, `B`), or unknown (not read), keeping the last row it read. Each write or roster change publishes a complete snapshot. A roster change makes the last key unknown with no row.
+- **The owner**: certificate rows under two keys, each absent, one of two rows (`A`, `B`), or unknown (not read), keeping the last row it read. Each write or roster change publishes a complete snapshot. A roster change makes the last key unknown with no row. In `produce`, a change in the certificate service's status is one more write, and a stopped service writes its rows absent.
 - **The stream**: takes the newest snapshot and calls `publish` on the rows its reader was sent, one op per page. A change that fits one page goes as one `Rows`; the first delivery and a change over several pages go as `Snapshot`, pages, `Ready`. A snapshot over the stream fold's `RuntimeLimits` is refused before any message and the stream ends. Before each message it fails if the roster changed. It is cut at any point, and a new stream starts from a new fold.
-- **The reader**: one `RuntimeRows` with the same limits across every stream. A mirror applies only the ops its fold returns.
+- **The reader**: one `RuntimeRows` with the same limits across every stream, as the SDK's `RuntimeRows` keeps it for Cloud's runtime hub. A mirror applies only the ops its fold returns.
 
 Properties, judged on every state:
 

@@ -21,7 +21,7 @@ it's an ordinary service you can change like any other.
    Ployz Cloud from the volume's panel, or change it with `ployz volume set NAME --size N`.
 4. Click **Deploy**.
 
-![Create → Database: PostgreSQL, Redis, MongoDB and MySQL](../images/database-preset-menu.png)
+![Create → Database, searched for PostgreSQL](../images/database-preset-menu.png)
 
 From the CLI, add the same database with `--template`:
 
@@ -68,8 +68,6 @@ PostgreSQL and MySQL start with a database named `ployz`.
    hold a reference.
 3. Enter `${{ postgres.DATABASE_URL }}` as the **Value** and click **Add**.
 4. Click **Deploy**.
-
-![The New Variable dialog suggesting postgres.DATABASE_URL as you type a reference](../images/variable-reference.png)
 
 The URL points at the database's [private address](private-networking.md), like
 `postgres.internal`, so the connection stays on your servers' private network. Ployz starts
