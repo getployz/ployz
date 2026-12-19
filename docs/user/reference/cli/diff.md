@@ -16,4 +16,4 @@ ployz diff [OPTIONS]
 | `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
 
-See [services/settings.md](../../services/settings.md).
+See [reference/service-settings.md](../../reference/service-settings.md).

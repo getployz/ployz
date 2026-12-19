@@ -16,7 +16,7 @@ use crate::refusal::Refusal;
 
 include!(concat!(env!("OUT_DIR"), "/docs_pages.rs"));
 
-const UNSEARCHED: &str = "reference/";
+const UNSEARCHED: &str = "reference/cli/";
 
 /// How many sections a search returns.
 pub const RESULTS: usize = 5;

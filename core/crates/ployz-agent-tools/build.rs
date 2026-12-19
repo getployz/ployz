@@ -35,7 +35,7 @@ fn main() {
         // would put the checkout's location in the source and give every
         // worktree a different compiler-cache key for this crate.
         writeln!(table, "    ({path:?}, {source:?}),").expect("writing to a String");
-        if path.starts_with("reference/") {
+        if path.starts_with("reference/cli/") {
             continue;
         }
         let page = path.strip_suffix(".md").expect("walk keeps .md files");

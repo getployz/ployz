@@ -25,4 +25,4 @@ ployz set [OPTIONS] <PATH=VALUE>...
 | `--update-references` | With --rename: switch the variables that reference it to the new name too. |
 | `--expect <REVISION>` | Refuse unless Working State is still at this revision. |
 
-See [services/settings.md](../../services/settings.md).
+See [reference/service-settings.md](../../reference/service-settings.md).
