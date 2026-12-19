@@ -442,7 +442,7 @@ A server checks these itself, whoever asks. Ployz Cloud carries a signature but 
   `ployz deploy` from an approved device signs what it deploys; see
   [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
   The dashboard's **Deploy** signs with your passkey, in your browser, whenever the deploy needs a
-  signature; see [Deploy from the dashboard](../deploy/deployments.md#deploy-from-the-dashboard).
+  signature; see [Deploy from the dashboard](../deploy/deployments.md#deploy-your-changes).
   A version a device or your passkey already signed needs no new signature: Ployz Cloud sends the
   one it kept.
   A server refuses any other container with `ployz.container.signed-version.v1` and names

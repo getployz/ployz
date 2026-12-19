@@ -172,9 +172,9 @@ servers instead. The review shows the repository, branch and latest commit, and 
 passkey signs that commit. Your servers fetch it from GitHub and build it themselves. GitHub Actions
 builds are optional: only services an automatic deploy rule covers build there.
 
-A deploy that waits at a link, such as one from a computer with no device key or an agent's, signs
-the rule on its [approval page](deployments.md#deploy-with-no-key):
-the tap that approves the deploy signs it too. When the page can't sign it, the deploy goes without
+A deploy that waits at a link, like one from a computer with no device key or an agent's, signs
+the rule on its [approval page](../cli/overview.md#deploy-without-a-key):
+the tap that approves the deploy signs it. When the page can't sign it, the deploy goes without
 it, says why, and your servers refuse the builds only the rule covers. If the rule changed after
 the tap, the deploy is refused:
 `Automatic deploys changed since you looked. Check them, then try again.`

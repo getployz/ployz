@@ -107,8 +107,8 @@ the dialog shows it again as it is now, and the rest sync. Check it and sync aga
 
 A new service arrives with everything ticked under it. Untick the service to leave it all out.
 
-To take a synced change back out before you deploy, [discard it](../deploy/deployments.md) like any
-staged change: open its **⋮** menu in **Details** and choose **Discard**.
+To take a synced change back out before you deploy, [discard it](../deploy/deployments.md#discard-changes):
+open its **⋮** menu in **Details** and choose **Discard**.
 
 From the CLI, run `ployz env sync --from staging` in production. It lists the changes and asks
 once; `--skip web.env.KEY` leaves one out, `--plan` only lists them, and `--value web.env.KEY`

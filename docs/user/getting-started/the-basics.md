@@ -52,7 +52,7 @@ like **Auto-deploy**, say "Takes effect at once" and skip the draft.
 
 The bottom bar collects your staged changes and counts them, like **1 change**. **Details**
 lets you review or discard each one, and **Deploy** ships them all. Each deploy becomes a
-deployment, with its own page and logs. See [Deployments](../deploy/deployments.md).
+deployment with its own page. See [Deploy your changes](../deploy/deployments.md).
 
 ![The bottom bar with staged changes](../images/bottom-bar-changes.png)
 
