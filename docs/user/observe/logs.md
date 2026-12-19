@@ -27,13 +27,13 @@ For one service, click it on the canvas and open its **Logs** tab.
 
 ## See a deployment's logs
 
-1. Open the deployment from **Deployments** in the sidebar, or from **Logs** in the bottom bar
+1. Open the deployment from **Deployments** in the sidebar, or **Logs** in the bottom bar
    while it runs.
-2. Click the service's build card for its build output. A Docker image service has no build.
-3. Click the service's card for what its new containers printed, including the pre-deploy
+2. Click the service's build card for its build output. An image service has no build.
+3. Click its card for what its new containers printed, including the pre-deploy
    command, even after a later deploy replaced them.
 
-See [Deployments](../deploy/deployments.md).
+See [Follow a deployment](../deploy/follow-a-deployment.md).
 
 ![A deployment's build card while it builds](../images/deployment-page-build.png)
 

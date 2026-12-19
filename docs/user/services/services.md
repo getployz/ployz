@@ -32,10 +32,9 @@ the services that need it.
 ## Find your way around a service
 
 Click a service on the canvas to open its panel. **Deployments** lists its
-[deployments](../deploy/deployments.md), **Variables** holds its [variables](variables.md),
+[deployments](../deploy/follow-a-deployment.md), **Variables** holds its [variables](variables.md),
 **Logs** shows what it [prints](../observe/logs.md), **Monitoring** shows its
-[metrics](../observe/metrics.md), and **Settings** holds the rest, from its
-source to its restart policy: [Service settings](../reference/service-settings.md) explains each field.
+[metrics](../observe/metrics.md), and **Settings** holds the rest: [Service settings](../reference/service-settings.md) explains each field.
 
 ## Rename a service
 
@@ -84,12 +83,12 @@ service still marked **New** was never saved, so it's deleted at once, after ask
 
 Variables and config files that reference a deleted service don't stop you. Each shows
 **Broken reference** in red, like **redis was removed**, and so do **Details**, `ployz diff` and
-`ployz status`. `ployz service rm` prints each one with the command that changes it. Deploys leave
-a broken variable out, and any variable that references it, and warn, as for a
-[Not set](../deploy/deployments.md) secret.
+`ployz status`. `ployz service rm` prints each with the command that changes it. Deploys leave
+a broken variable out, with any variable that references it, and warn, as for a
+[Not set](../deploy/deployments.md#what-a-deploy-ships) secret.
 
 Deleting a database's service also deletes its volume and data, unless another service mounts
-it. The deploy asks you to confirm first: see
+it. The deploy asks first: see
 [Confirm a deploy that deletes data](../deploy/deployments.md#confirm-a-deploy-that-deletes-data).
 Anonymous volumes the service's image created, which no volume in Ployz names, are deleted only
 when a new container takes the old one's place on the same server and stays: the server deletes the

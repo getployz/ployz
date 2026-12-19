@@ -229,12 +229,12 @@ the server's terminal. With `--json`, `ployz key add` never asks, so it changes 
 A new cluster's first server trusts the key its install line carried, and nothing else. A line
 from the dashboard carries your passkey, so the first server trusts your passkey to approve
 joins, automatic deploy rules and Private Access. Ployz Cloud can't give it a device. Until you
-approve one on the server itself, it refuses deploys and the other changes that
-[need an approved device](manage-servers.md#what-needs-an-approved-device). Approve one over SSH on that server:
+approve one on the server itself, it refuses deploys and other changes that
+[need an approved device](devices-and-keys.md#what-needs-an-approved-device). Approve one over SSH on it:
 
 - **From your computer, over SSH.** Run
   `ployz device approve --this-device --connect ssh://root@HOST`, as in
-  [Approve a device](manage-servers.md#approve-a-device).
+  [Approve a device](devices-and-keys.md#approve-a-device).
 - **With the code `ployz login` prints.** Run `ployz login` on your computer, then on the server run
   `sudo ployz login` and `sudo ployz device approve CODE`.
 
@@ -248,7 +248,7 @@ anything and lists each passkey with its code. Choose with one of these flags:
 
 - `--trust-passkey CODE` trusts that passkey. Repeat it for more.
 - `--no-passkeys` starts the cluster without them. Approve one later with
-  `ployz device approve CODE`; see [Add a passkey](manage-servers.md#add-a-passkey).
+  `ployz device approve CODE`; see [Add a passkey](devices-and-keys.md#add-a-passkey).
 
 `ployz key add pk1_…` acts on the server it runs on. It refuses `--connect`, and on a computer
 that isn't a server it prints the `ployz device approve` command instead.

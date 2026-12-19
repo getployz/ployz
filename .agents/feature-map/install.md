@@ -18,7 +18,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server `--bare`
 - **Compat:** install line→CLI: lines Cloud printed before Fleet Tokens went
-- **Docs:** troubleshooting/servers.md#a-server-that-waited-with-a-fleet-token-never-joins
+- **Docs:** troubleshooting/servers.md#cloud-no-longer-takes-this-enrollment-token
 
 ### INS-07 Point an install or the CLI at your own Cloud
 - **Surface:** install
@@ -117,7 +117,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: no (Standalone) · External: a draft or mirrored release (Phase A uses the draft's assets)
 - **Drive:** verify-server `--bare`
 - **Compat:** none
-- **Docs:** servers/manage-servers.md#upgrade-from-the-cli (the variables are described for upgrades; their use with `install.sh` is only mentioned)
+- **Docs:** none (a test-release tool, not in the user docs)
 
 ### INS-18 Uninstall Ployz from a server
 - **Surface:** install
@@ -126,7 +126,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** servers/manage-servers.md#remove-a-server
+- **Docs:** servers/remove-a-server.md#remove-a-server
 
 ### INS-19 Configure and start self-hosted Ployz Cloud
 - **Surface:** install

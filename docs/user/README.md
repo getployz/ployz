@@ -26,7 +26,8 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 - [Deploy from GitHub](deploy/github.md): connect GitHub, deploy on push, wait for CI, monorepos
 - [Deploy a Docker image](deploy/docker-image.md): public and private registries
-- [Deployments](deploy/deployments.md): staged changes, Deploy, following a deployment, confirming data loss
+- [Deploy your changes](deploy/deployments.md): staged changes, Deploy, approving what runs, confirming data loss
+- [Follow a deployment](deploy/follow-a-deployment.md): its page, its status, old replicas left running
 - [History and rollback](deploy/history-and-rollback.md): saved versions, undo, roll back, redeploy or cancel
 - [Deploy without downtime](deploy/zero-downtime.md): health checks, update order, servers cut off mid-deploy
 
@@ -63,7 +64,10 @@ New to Ployz? Follow these steps from a first deploy to real users.
 ## Servers
 
 - [Add a server](servers/add-a-server.md): requirements, the install command, the ports to open
-- [Manage servers](servers/manage-servers.md): status, upgrades, removing a server
+- [Manage servers](servers/manage-servers.md): status, what runs where, draining, web traffic, regions
+- [Devices and keys](servers/devices-and-keys.md): approve a device, add a passkey, pin your cluster's key, CI and agent keys
+- [Upgrade servers](servers/upgrade-servers.md): by hand or automatically, Stable or Beta, from the CLI
+- [Remove a server](servers/remove-a-server.md): remove or forget a server, and clean up after a deleted environment
 - [Recovery code](servers/recovery-code.md): get the code that opens your sealed values after you lose every server, and recover with it
 
 ## Observe

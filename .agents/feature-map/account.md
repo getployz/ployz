@@ -81,7 +81,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1 (servers must trust the passkey)
 - **Compat:** Cloud→Server: a Server on an older ployz refuses with `Upgrade web-1 first. Its ployz can't check your passkey.`
-- **Docs:** servers/manage-servers.md#add-a-passkey (account/account.md lists three sections and omits Passkeys)
+- **Docs:** servers/devices-and-keys.md#add-a-passkey (account/account.md lists three sections and omits Passkeys)
 
 ### ACC-10 Choose which emails you get
 - **Surface:** dashboard

@@ -112,7 +112,7 @@ server was turned down, such as `Server m1 (…): builds are turned off`.
   - `it can't build for this service's platform`: builds need Linux on x86 or ARM, and a server
     whose platform matches the service's.
   - `its build capability check failed`: check Docker is running on the server, and
-    [upgrade Ployz](../servers/manage-servers.md#upgrade-ployz-on-a-server) there. Older
+    [upgrade Ployz](../servers/upgrade-servers.md#upgrade-every-server) there. Older
     servers don't say why.
 - If your servers mix x86 and ARM, see
   [When your servers mix x86 and ARM](../builds/railpack-and-dockerfiles.md#when-your-servers-mix-x86-and-arm).
@@ -136,7 +136,7 @@ servers, or fix the reason after the colon:
 - `GitHub builds one platform, and this Service runs on linux/amd64 and linux/arm64`: a
   service on both x86 and ARM servers builds on your servers.
 - `GitHub builds need a newer Ployz on web-1`:
-  [upgrade Ployz](../servers/manage-servers.md#upgrade-ployz-on-a-server) on that server.
+  [upgrade Ployz](../servers/upgrade-servers.md#upgrade-every-server) on that server.
 - `no runner started the build in time`, `the run ended before it started the build`,
   `the run ran out of time` or `the run ended without pushing an image`: check the run on
   GitHub. If it's still queued, your GitHub account may be out of Actions minutes or at its

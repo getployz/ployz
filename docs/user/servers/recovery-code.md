@@ -108,7 +108,7 @@ can't rotate the code of a cluster that runs without Ployz Cloud.
 
 ## When sealed values are locked
 
-After you [forget every server](manage-servers.md#forget-servers-you-deleted) and add one again,
+After you [forget every server](remove-a-server.md#forget-servers-you-deleted) and add one again,
 the new server doesn't have the key yet. Adding it says "This Server waits for your Sealing
 Key." and names the `ployz recover --connect` line, the server's page says **Sealed values are locked**,
 `ployz deploy` says the server "is waiting for the cluster's key" and names the
@@ -144,7 +144,7 @@ and the dashboard says "Add a server to set sealed values.", both before and aft
 
 1. On each server that still runs, stop Ployz with `sudo systemctl stop ployz.socket ployz`,
    since Ployz won't forget a server that still answers.
-2. [Forget your servers](manage-servers.md#forget-servers-you-deleted).
+2. [Forget your servers](remove-a-server.md#forget-servers-you-deleted).
 3. On the server you keep, start Ployz with `sudo systemctl start ployz.socket ployz` and add it
    again: run `ployz server add --command --reset`, then the line it prints at a terminal on the
    server, as in
@@ -174,7 +174,7 @@ copy. Even an organization with no sealed values can have a database backup that
    Opening the dialog changes nothing. Save the list of values to set again and
    copy the command **before** forgetting the servers. If the servers and Cloud
    disagree about the key, Ployz can't give you a command.
-2. Stop Ployz on each old server and [forget the servers](manage-servers.md#forget-servers-you-deleted).
+2. Stop Ployz on each old server and [forget the servers](remove-a-server.md#forget-servers-you-deleted).
    Forgetting a server doesn't stop its containers. Keep old writers stopped before
    putting a replacement database in service.
 3. Run the command on your computer. It includes `--abandon-sealing-key` and the
@@ -183,8 +183,8 @@ copy. Even an organization with no sealed values can have a database backup that
    with `sudo ployz key add` at that terminal, then run the line again.
    Save the new recovery code. Using `--reset` alone still asks you to recover the old key.
 4. Set the listed values again and make new recovery copies. If the CLI refuses
-   to seal because it remembers the old key, [pin the new server’s key](manage-servers.md#pin-your-clusters-key)
-   with `ployz device pin --connect ssh://root@203.0.113.10`, using your server's address.
+   to seal because it remembers the old key, [pin the new server’s key](devices-and-keys.md#pin-your-clusters-key)
+   with `ployz device pin --connect ssh://root@203.0.113.10`.
 
 Cloud keeps the old recovery copies until the new server finishes enrollment
 with a different key and a new backup. It then removes the backup and recovery
@@ -233,7 +233,7 @@ again.
   Your servers were added before Ployz Cloud stopped expecting a key it had no backup of. Stop
   Ployz on the waiting server with `sudo systemctl stop ployz.socket ployz`, since Ployz won't
   forget a server that still answers. Then
-  [forget your servers](manage-servers.md#forget-servers-you-deleted) once more and add one
+  [forget your servers](remove-a-server.md#forget-servers-you-deleted) once more and add one
   again. It starts with a new key and a new code, as above. To add the same server again, first
   start Ployz on it with `sudo systemctl start ployz.socket ployz`, then run the line
   `ployz server add --command --reset` prints, as in [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).

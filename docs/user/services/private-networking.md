@@ -96,8 +96,8 @@ This needs Docker's default iptables firewall. With `"firewall-backend": "nftabl
 
 Run the same Ployz release on every server in a cluster. A server still on an older release can
 drop traffic from containers on newer servers until you upgrade it.
-On the 0.4 release line only, after upgrading from 0.4.0-beta.5 or earlier, run the
-[one-time cleanup](../servers/manage-servers.md#upgrading-a-server-from-040-beta5-or-earlier)
+On the 0.4 line only, after upgrading from 0.4.0-beta.5 or earlier, run the
+[one-time cleanup](../servers/upgrade-servers.md#after-upgrading-from-040-beta5-or-earlier)
 on each server.
 
 ## Connect to another service
@@ -191,7 +191,7 @@ your services at their private addresses, on any port and protocol.
    printed. Sealing in the browser trusts the dashboard: a compromised Ployz Cloud could change
    the page or the key it seals to, and read your auth key. `ployz private-access on` doesn't
    trust Ployz Cloud for the key. It seals only to your cluster's key as
-   [pinned on your computer](../servers/manage-servers.md#pin-your-clusters-key), so run
+   [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key), so run
    `ployz device pin` once.
 3. In the admin console, open **Machines**, then **ployz-router**, then **Edit route settings**,
    and approve the route. Do this once per server, unless your tailnet auto-approves the tag.
@@ -254,13 +254,13 @@ and running `off` again finishes the removal.
   doesn't resolve. Check that service's **Logs**.
 - **In the private 0.5 preview, every service needs a signature from its first deploy.**
   Private DNS lists only replicas from an approved deployment. Use a
-  [passkey](../deploy/deployments.md#deploy-from-the-dashboard), an
+  [passkey](../deploy/deployments.md#deploy-your-changes), an
   [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or an
   [approved deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push).
   Connecting over SSH or running the CLI on the server doesn't sign a deployment.
 - **On 0.4, a name that ran signed stays signed.** Once a service runs from a deploy an
   [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or your
-  [passkey](../deploy/deployments.md#deploy-from-the-dashboard) signed, or from an
+  [passkey](../deploy/deployments.md#deploy-your-changes) signed, or from an
   automatic deploy rule, its name answers only with replicas deployed that way, even after
   you delete the service. A container started any other way under that name gets no answers,
   and your servers refuse to create one. Deploy it with your passkey or `ployz deploy`.
@@ -268,7 +268,7 @@ and running `off` again finishes the removal.
   with `--connect ssh://` or on the server itself that no approved device signs counts like any
   other unsigned container: its name doesn't stay signed, and once the name has run signed, your
   servers refuse it. Deploy with your passkey or from an
-  [approved device](../servers/manage-servers.md#what-needs-an-approved-device) to protect the
+  [approved device](../servers/devices-and-keys.md#what-needs-an-approved-device) to protect the
   name.
 - **After upgrading within 0.4 from beta.2 or earlier, deploy each environment once.** Upgrade every
   server first, then deploy with your passkey or `ployz deploy`. Until then, names from before

@@ -35,7 +35,7 @@ Examples:
 A passkey's code is on Security in Ployz Cloud.
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz device ls
 
@@ -49,7 +49,7 @@ ployz device ls [OPTIONS]
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz device pin
 
@@ -69,7 +69,7 @@ Examples:
   sudo ployz device pin
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz device rm
 
@@ -91,4 +91,4 @@ Examples:
   ployz device rm --left
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
+See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
