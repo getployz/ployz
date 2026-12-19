@@ -4,7 +4,9 @@ FROM node:24.18.1-bookworm-slim AS node
 FROM rust:1.97.1-bookworm AS chef
 # Build tools sit below every source layer, so no commit reinstalls them.
 # ponytail: pins wasm-bindgen-cli here too; a drift only costs build-config-wasm.sh a reinstall.
-RUN cargo install cargo-chef --version 0.1.78 --locked \
+# ring's C, which the browser client's QUIC needs, compiles for wasm32 only with clang.
+RUN apt-get update && apt-get install -y --no-install-recommends clang && rm -rf /var/lib/apt/lists/* \
+    && cargo install cargo-chef --version 0.1.78 --locked \
     && cargo install wasm-bindgen-cli --version 0.2.127 --locked \
     && rustup target add wasm32-unknown-unknown \
     && rm -rf /usr/local/cargo/registry /usr/local/cargo/git
@@ -21,7 +23,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # and the recipe ignores workspace versions, so a release bump keeps this layer.
 COPY --from=planner /app/core/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json -p ployz-sdk \
-    && cargo chef cook --profile config-wasm --locked --recipe-path recipe.json -p ployz-config-wasm --target wasm32-unknown-unknown \
+    && cargo chef cook --profile config-wasm --locked --recipe-path recipe.json -p ployz-config-wasm -p ployz-connect-wasm --target wasm32-unknown-unknown \
        --target-dir target/config-wasm
 # Dashboard edits must not invalidate this layer.
 COPY core/ ./

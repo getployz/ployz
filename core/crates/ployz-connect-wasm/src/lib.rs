@@ -1,10 +1,3 @@
-//! A browser's client for one Machine's `ployz/rpc/2`, with nothing between them but the relay.
-//!
-//! It makes the connection ployzd's CLI makes, inside `wasm32-unknown-unknown`: iroh over
-//! the relay's WebSocket, the Waypost client key proof as the first bytes of the first
-//! stream, then HTTP/2 and the generated `MachineRpc` gRPC client on that stream. The key
-//! is the browser's own Management Client key, given as a Management Capability.
-
 mod error;
 mod http2;
 
@@ -15,8 +8,9 @@ use iroh::{
     endpoint::{Connection, presets},
 };
 use ployz_core::{
-    CommandPath, DEFAULT_RELAY_URL, LogBody, LogEntry, MANAGEMENT_ALPN, MachineRpcClient,
-    ManagementCapability, OpaquePayload, PROTOCOL_MAJOR, RpcError, command_path, op, separation,
+    CommandPath, DEFAULT_RELAY_URL, LogBody, LogEntry, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
+    MANAGEMENT_ALPN, MachineRpcClient, ManagementCapability, OpaquePayload, PROTOCOL_MAJOR,
+    RpcError, command_path, op, separation,
 };
 use serde_json::Value;
 use std::{cell::RefCell, rc::Rc, task::Poll};
@@ -30,7 +24,6 @@ use wasm_bindgen::prelude::*;
 /// hyper sends only absolute URIs; the Machine reads neither part.
 const ORIGIN: &str = "http://ployz";
 
-/// QUIC application close code for a client that hung up on purpose.
 const CLIENT_CLOSED: u32 = 0;
 
 /// One authenticated connection to a Machine.
@@ -77,7 +70,7 @@ pub async fn connect(capability: String, relay: Option<String>) -> Result<Machin
             endpoint,
         }),
         Err(error) => {
-            let error = Failure::on(&connection, error);
+            let error = Failure::or_close_reason(&connection, error);
             endpoint.close().await;
             Err(error.into())
         }
@@ -92,8 +85,6 @@ fn capability_error() -> ployz_core::ValueError {
     )
 }
 
-/// Prove the key on the first stream, speak HTTP/2 on it, and probe: the Machine refuses
-/// a key right after the handshake, which shows only once the client reads.
 async fn open(
     connection: &Connection,
     capability: &ManagementCapability,
@@ -108,14 +99,23 @@ async fn open(
         .await
         .map_err(Failure::unreachable)?;
     let origin = Uri::from_static(ORIGIN);
+    admitted(&service, &origin).await?;
+    let grpc = Grpc::with_origin(service, origin)
+        .accept_compressed(CompressionEncoding::Gzip)
+        .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
+        .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT);
+    Ok((grpc, h2_ended))
+}
+
+/// The Machine refuses a key right after the handshake, which shows only once the client reads.
+async fn admitted(service: &http2::Http2, origin: &Uri) -> Result<(), Failure> {
     let probe = envelope("describe_contract", Value::Object(serde_json::Map::new()))?;
     let answer = MachineRpcClient::with_origin(service.clone(), origin.clone())
+        .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
         .describe_contract(probe)
         .await?
         .into_inner();
-    answer_payload(&answer)?;
-    let grpc = Grpc::with_origin(service, origin).accept_compressed(CompressionEncoding::Gzip);
-    Ok((grpc, h2_ended))
+    answer_payload(&answer).map(drop)
 }
 
 // Each method takes what it needs before its first await and returns a bare promise, so
@@ -147,7 +147,7 @@ impl Machine {
             };
             unary
                 .await
-                .map_err(|error| Failure::on(&connection, error).into())
+                .map_err(|error| Failure::or_close_reason(&connection, error).into())
         })
     }
 
@@ -176,7 +176,7 @@ impl Machine {
             };
             match opened.await {
                 Ok(stream) => Ok(stream.into()),
-                Err(error) => Err(Failure::on(&connection, error).into()),
+                Err(error) => Err(Failure::or_close_reason(&connection, error).into()),
             }
         })
     }
@@ -205,10 +205,8 @@ impl Machine {
     }
 }
 
-/// How a stream's frames are laid out on the wire.
 #[derive(Clone, Copy)]
 enum FrameKind {
-    /// A [`LogEntry`]: a kind byte, a JSON header, then the raw output.
     Log,
     Json,
 }
@@ -240,7 +238,7 @@ impl FrameKind {
                 };
                 serde_json::json!({
                     "metadata": entry.metadata,
-                    "timestamp_unix_nanos": entry.timestamp_unix_nanos,
+                    "timestamp_unix_nanos": entry.timestamp_unix_nanos.to_string(),
                     key: text,
                 })
             }
@@ -280,8 +278,7 @@ impl Stream {
         let kind = self.kind;
         let connection = self.connection.clone();
         wasm_bindgen_futures::future_to_promise(async move {
-            // Held outside the cell while it waits, so `cancel` never meets a borrow.
-            let Some(mut stream) = frames.borrow_mut().take() else {
+            let Some(mut stream) = frames.take() else {
                 return Ok(JsValue::UNDEFINED);
             };
             loop {
@@ -299,10 +296,12 @@ impl Stream {
                 let frame = match frame {
                     Ok(Some(frame)) => frame,
                     Ok(None) => return Ok(JsValue::UNDEFINED),
-                    Err(status) => return Err(Failure::on(&connection, status.into()).into()),
+                    Err(status) => {
+                        return Err(Failure::or_close_reason(&connection, status.into()).into());
+                    }
                 };
                 if let Some(value) = kind.decode(&frame)? {
-                    *frames.borrow_mut() = Some(stream);
+                    frames.replace(Some(stream));
                     return Ok(value);
                 }
             }
@@ -311,13 +310,11 @@ impl Stream {
 
     /// End the call: a waiting [`Stream::next`] resolves to `undefined`.
     pub fn cancel(&self) {
-        self.frames.borrow_mut().take();
+        self.frames.take();
         self.cancelled.notify_waiters();
     }
 }
 
-/// Where `command` goes, and its envelope. The payload passes through as given: the
-/// Machine checks it, and decoding it here would ship every request type to the browser.
 fn request(command: &str, payload: &JsValue) -> Result<(CommandPath, OpaquePayload), Failure> {
     let path = command_path(command).ok_or_else(|| Failure::UnknownCommand(command.to_owned()))?;
     let payload = if payload.is_undefined() || payload.is_null() {
@@ -339,8 +336,6 @@ fn envelope(command: &str, payload: Value) -> Result<OpaquePayload, Failure> {
     .map_err(Failure::Answer)
 }
 
-/// A response envelope's payload, or the Machine's refusal as the failure. Only the
-/// envelope is read, for the same reason [`request`] leaves the payload alone.
 fn answer_payload(answer: &OpaquePayload) -> Result<JsValue, Failure> {
     #[derive(serde::Deserialize)]
     struct Envelope {

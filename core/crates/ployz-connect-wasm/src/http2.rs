@@ -15,7 +15,6 @@ use ployz_core::{RPC_CONNECTION_WINDOW_BYTES, RPC_STREAM_WINDOW_BYTES};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tonic::body::Body;
 
-/// Runs hyper's connection tasks on the page's event loop.
 #[derive(Clone, Copy)]
 struct Local;
 
@@ -25,11 +24,8 @@ impl<F: Future<Output = ()> + 'static> hyper::rt::Executor<F> for Local {
     }
 }
 
-/// Size of each read handed to hyper.
 const READ_CHUNK: usize = 16 * 1024;
 
-/// tokio's IO traits as hyper's. Reads go through an initialized buffer, since filling
-/// hyper's uninitialized one needs `unsafe`.
 struct Io<T> {
     inner: T,
     chunk: Box<[u8; READ_CHUNK]>,
@@ -71,7 +67,6 @@ impl<T: AsyncWrite + Unpin> hyper::rt::Write for Io<T> {
     }
 }
 
-/// hyper's request sender as the tower service tonic calls.
 #[derive(Clone)]
 pub(crate) struct Http2(SendRequest<Body>);
 
@@ -89,9 +84,6 @@ impl tower_service::Service<http::Request<Body>> for Http2 {
     }
 }
 
-/// Speak HTTP/2 on `io` with the windows ployzd's CLI uses. The connection runs on the
-/// event loop until every [`Http2`] clone is dropped, then says GOAWAY and resolves
-/// `finished`.
 pub(crate) async fn handshake<T>(
     io: T,
 ) -> Result<(Http2, tokio::sync::oneshot::Receiver<()>), hyper::Error>
@@ -104,6 +96,9 @@ where
         // h2 times each stream it reset with `Instant::now()`, which panics in the
         // browser; with no reset kept, a cancelled stream's late frames are ignored instead.
         .max_concurrent_reset_streams(0)
+        // Each late frame on such a stream counts as one more reset of h2's own, and h2
+        // drops the connection at its cap, though the peer is our own Machine.
+        .max_local_error_reset_streams(None)
         .handshake(Io {
             inner: io,
             chunk: Box::new([0; READ_CHUNK]),
@@ -111,7 +106,6 @@ where
         .await?;
     let (finished, ended) = tokio::sync::oneshot::channel();
     wasm_bindgen_futures::spawn_local(async move {
-        // The connection's own error reaches every call on it; this task only says it ended.
         let _ended = connection.await;
         let _sent = finished.send(());
     });

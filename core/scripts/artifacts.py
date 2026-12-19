@@ -128,7 +128,8 @@ def closure(roots, rev=None):
     seen, pending = set(), list(roots)
     while pending:
         name = pending.pop()
-        if name not in seen:
+        # A root added after `rev` has nothing to cover there.
+        if name not in seen and name in crates:
             seen.add(name)
             pending += [dependency for dependency in crates[name][1] if dependency in crates]
     return {name: crates[name][0] for name in seen}

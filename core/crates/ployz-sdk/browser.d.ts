@@ -13,11 +13,21 @@ export type ConnectOptions = {
  */
 export type RpcError = Error & RpcErrorPayload;
 
+/** One `tail_logs` frame. Output is decoded as UTF-8, with invalid bytes replaced. */
+export type LogFrame = {
+  metadata: import('./generated/payloads').LogMetadata;
+  /** Decimal, since nanoseconds since the epoch overflow a JavaScript number. */
+  timestamp_unix_nanos: string;
+} & ({ stdout: string } | { stderr: string } | { error: string });
+
 /** One authenticated connection to a Machine over `ployz/rpc/2`, straight from the browser through the relay. */
 export interface Machine {
   /** A Machine RPC answered once, by its command (`describe_contract`, `list_containers`), resolving to the response's payload. */
   call(command: string, payload?: unknown): Promise<unknown>;
-  /** A streaming Machine RPC (`tail_logs`, `runtime_changes`), one frame as the Machine sent it per step. Ends when `signal` aborts. */
+  /**
+   * A streaming Machine RPC (`tail_logs`, `runtime_changes`), one frame per step. Ends when `signal` aborts.
+   * A `tail_logs` frame is a {@link LogFrame}; any other stream's frame is its JSON as the Machine sent it.
+   */
   stream(command: string, payload?: unknown, options?: { signal?: AbortSignal }): AsyncIterable<unknown>;
   /** Close once the calls in flight end. */
   close(): Promise<void>;

@@ -1,5 +1,3 @@
-//! Failures as JavaScript `Error`s carrying the Machine RPC error vocabulary.
-
 use iroh::endpoint::{Connection, ConnectionError};
 use ployz_core::{
     CLIENT_CLEARED_CLOSE, CLIENT_REFUSED_CLOSE, REVOKED_CLOSE, RpcError, RpcErrorCode,
@@ -39,9 +37,7 @@ pub(crate) enum Failure {
 }
 
 impl Failure {
-    /// The Machine's reason for closing `connection`, when it closed it on this key, in
-    /// place of whatever the call saw: a refusal reads only as a lost connection.
-    pub(crate) fn on(connection: &Connection, error: Self) -> Self {
+    pub(crate) fn or_close_reason(connection: &Connection, error: Self) -> Self {
         match connection.close_reason() {
             Some(ConnectionError::ApplicationClosed(close)) => {
                 match u32::try_from(close.error_code.into_inner()) {

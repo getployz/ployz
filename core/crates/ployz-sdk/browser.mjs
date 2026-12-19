@@ -2,18 +2,16 @@
 // This file must not import node: builtins or the native binding.
 let loading;
 
-// The client is about 1 MB, so it loads on the first connect, not with this file.
 function connectWasm() {
-  return loading ??= import('./generated/connect-wasm.mjs').then(
-    async (wasm) => {
+  return loading ??= import('./generated/connect-wasm.mjs')
+    .then(async (wasm) => {
       await wasm.default();
       return wasm;
-    },
-    (error) => {
+    })
+    .catch((error) => {
       loading = undefined;
       throw error;
-    },
-  );
+    });
 }
 
 export async function connect({ capability, relay }) {
@@ -50,8 +48,9 @@ class Machine {
     }
   }
 
-  close() {
-    return this.#inner.close();
+  async close() {
+    await this.#inner.close();
+    this.#inner.free();
   }
 }
 
