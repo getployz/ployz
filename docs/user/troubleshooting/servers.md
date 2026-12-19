@@ -258,7 +258,7 @@ You'll see `web-1 refused:` followed by the server's reason, such as that the co
 access. The server answered, but this computer's access doesn't cover the command, so nothing
 changed on it. When the server suggests a next step, the CLI prints it under the reason. When the
 reason says the command needs Full access, approve this computer as a device. See
-[Approve a device](../servers/manage-servers.md#approve-a-device). When it says
+[Approve a device](../servers/devices-and-keys.md#approve-a-device). When it says
 only Cloud manages slots, make the change from the dashboard instead. Before Ployz 0.3.4, the CLI
 said such a server `did not answer`.
 
@@ -294,7 +294,7 @@ removes every container Ployz runs on that server, so its apps go down, and it c
 mirrors, so don't use it while a mirror there may be the last copy of a volume.
 
 When the server would start your organization's cluster again, as the first server after
-[Forget servers](../servers/manage-servers.md#forget-servers-you-deleted), only the line works.
+[Forget servers](../servers/remove-a-server.md#forget-servers-you-deleted), only the line works.
 Over SSH it says `This Server already used its First Key`. Run
 `ployz server add --command --reset`, run the line it prints at a terminal on the server, and type
 the code it asks for after the reset.
@@ -327,7 +327,7 @@ of a volume.
 ## A server belongs to another Cluster
 
 If add says `Server MY-SERVER belongs to another Cluster`, the server is already in another
-Cluster, so this add stops before changing it. [Remove it](../servers/manage-servers.md#remove-a-server)
+Cluster, so this add stops before changing it. [Remove it](../servers/remove-a-server.md#remove-a-server)
 from that Cluster first, then add it here with a new token: signed in, run `ployz server add --command`
 and run the line it prints on the server. The token you used is tied to the server as it was, so
 rerunning the same line is refused.
@@ -358,8 +358,8 @@ The server may stay listed as down in the Organization you tried to add it to.
 You'll see `Server web-2 already participates, but Cloud doesn't list it as joined`.
 
 If an add of this server just stopped partway, run the same command again in a minute. If you
-[removed](../servers/manage-servers.md#remove-a-server) or
-[forgot](../servers/manage-servers.md#forget-a-server-that-is-gone) the server, it kept running, and
+[removed](../servers/remove-a-server.md#remove-a-server) or
+[forgot](../servers/remove-a-server.md#forget-a-server-that-is-gone) the server, it kept running, and
 the token that add used is now tied to the server as it was before. `--reset` gives
 the server a new identity, so that token won't work after a reset. Add it again with a new token.
 Signed in, either run `ployz server add --command --reset` and run the line it prints on the
@@ -440,12 +440,12 @@ that didn't answer; check that your servers reach each other on UDP 51820.
 The server has joined and stays joined. To finish:
 
 1. Update `ployz` where the join ran to the release your other servers run. For the new server,
-   [upgrade Ployz on it](../servers/manage-servers.md#upgrade-ployz-on-a-server).
+   [upgrade Ployz on it](../servers/upgrade-servers.md#upgrade-every-server).
 2. Redeploy, so the ingress proxy starts on it.
 
 A join that finds a service deployed with `deploy.mode: global` before 0.1.2-beta.42 says
 `MY-SERVER won't run SERVICE` and finishes without it. To run that service on the new server,
-[move it off `deploy.mode: global`](#move-a-service-off-deploymodeglobal).
+[move it off `deploy.mode: global`](#move-a-service-off-deploymode-global).
 
 ## Move a service off `deploy.mode: global`
 
@@ -574,7 +574,7 @@ The containers that `docker network inspect` lists are the apps and the ingress 
 before. Removing them stops those apps; their volume data stays on the disk.
 
 Your server list still shows the old identity as a second row with the same name. Forget it by
-its ID, which `ployz --json server ls` shows, as in [Forget a server that is gone](../servers/manage-servers.md#forget-a-server-that-is-gone). Then
+its ID, which `ployz --json server ls` shows, as in [Forget a server that is gone](../servers/remove-a-server.md#forget-a-server-that-is-gone). Then
 redeploy, so your apps and the ingress proxy start on the server again.
 
 ## My first server never finished joining
@@ -612,7 +612,7 @@ running services and volume data before choosing which one to keep. Losing a rou
 stop a database. If you can't account for both copies, leave the conflict in place.
 
 Once you've secured the data and stopped the server you're retiring,
-[forget it by ID](../servers/manage-servers.md#forget-a-server-that-is-gone).
+[forget it by ID](../servers/remove-a-server.md#forget-a-server-that-is-gone).
 The other server can recover through a trusted contact that has learned the removal.
 Keep that contact reachable. Check the server list again before deploying.
 
@@ -650,12 +650,12 @@ joins.
    relay or directly`. Allow https to `relay.ployz.dev` from the server, and from Cloud if you host
    it yourself, then try again.
 4. If you deleted the servers, see
-   [Forget servers you deleted](../servers/manage-servers.md#forget-servers-you-deleted).
+   [Forget servers you deleted](../servers/remove-a-server.md#forget-servers-you-deleted).
 5. If the servers run Ployz 0.2 or 0.3.0-beta.6 and earlier, Cloud can't reach them through the relay.
    Upgrade one over SSH, then the rest from Cloud, as in
-   [Servers on 0.2 or 0.3.0-beta.6 and earlier](../servers/manage-servers.md#servers-on-02-or-030-beta6-and-earlier).
-   A server on 0.3.2 or earlier is used only through a newer one. Upgrade it as in
-   [Servers on 0.3.2 and earlier](../servers/manage-servers.md#servers-on-032-and-earlier); it is
+   [Upgrade a server Ployz Cloud can't reach](../servers/upgrade-servers.md#when-ployz-cloud-cant-reach-a-server).
+   A server on 0.3.2 or earlier is used only through a newer one. Upgrade it over SSH as in the
+   same section; it is
    used once a server that holds your cluster's key is back online.
 6. If the page reads **Waiting for a server that holds your cluster's key**, a server answers but
    doesn't hold your cluster's key yet. It's used once a key holder is back online. Keep it running,
@@ -672,7 +672,7 @@ This Server runs Ployz 0.2 or a 0.3.0 beta up to beta.6, which this release can'
 ```
 
 Upgrade one server over SSH, then the rest from Cloud, as in
-[Servers on 0.2 or 0.3.0-beta.6 and earlier](../servers/manage-servers.md#servers-on-02-or-030-beta6-and-earlier).
+[Upgrade a server Ployz Cloud can't reach](../servers/upgrade-servers.md#when-ployz-cloud-cant-reach-a-server).
 
 A server that answers but refuses says so instead, with its own reason:
 `Server web-1 couldn't give this command access: Cluster store is not available`. It is running, so
@@ -720,7 +720,7 @@ server: it keeps its place among your servers until it reboots or you remove it.
 1. Check at your provider that the server is running, then run `sudo systemctl status ployz` on
    it.
 2. Make sure UDP 51820 is open between your servers.
-3. If the server is gone for good, [forget it](../servers/manage-servers.md#forget-a-server-that-is-gone),
+3. If the server is gone for good, [forget it](../servers/remove-a-server.md#forget-a-server-that-is-gone),
    then deploy again. Its page offers **Forget server** while it's offline.
 
    See [When a server goes down](../services/scaling.md#when-a-server-goes-down) for which

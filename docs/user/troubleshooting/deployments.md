@@ -474,7 +474,7 @@ replicas. Ployz now saves each change on the server before the others see it, so
 starts. A view that went out of date before you upgraded stays until web-2 reports those replicas
 again.
 
-1. [Upgrade Ployz](../servers/manage-servers.md#upgrade-ployz-on-a-server) on every server.
+1. [Upgrade Ployz](../servers/upgrade-servers.md#upgrade-every-server) on every server.
 2. [Restart](../services/services.md#restart-stop-or-open-a-shell) each service that runs on
    web-2: open the service, click **⋮**, then **Restart**. Or run:
 

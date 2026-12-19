@@ -342,7 +342,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2 for the Server page
 - **Compat:** CLI→Cloud: 0.3.19's CLI has no `server clean`
-- **Docs:** servers/manage-servers.md#clean-up-after-a-deleted-environment
+- **Docs:** servers/remove-a-server.md#clean-up-after-a-deleted-environment
 
 ### VOL-47 A member's Volume changes don't wait for an owner
 - **Surface:** CLI
