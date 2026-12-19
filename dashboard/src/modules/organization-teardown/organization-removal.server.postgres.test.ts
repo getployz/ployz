@@ -133,7 +133,6 @@ describe("removeOrganization", () => {
       .map((row) => row.id) as [string];
     await harness.db.insert(organization).values([{ id: GONE, name: "Gone", slug: "analytics-gone" }, { id: KEPT, name: "Kept", slug: "analytics-kept" }]);
     await harness.db.insert(member).values({ userId: ana, organizationId: GONE, role: "owner" });
-    // Both Organizations count visits to an Environment of the same name, so their rows share a Namespace.
     for (const organizationId of [GONE, KEPT]) {
       await harness.db.insert(analyticsSite).values({ organizationId, namespace: "shop--production", enabled: true });
       await harness.db.insert(analyticsSalt).values({ organizationId, namespace: "shop--production", day: "2026-12-18", salt: Buffer.alloc(32, 1) });

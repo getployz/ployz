@@ -11,8 +11,6 @@ use crate::{EnvironmentName, Namespace, PreviewNamespace, ProjectName, ValueErro
 /// What joins a Project and an Environment in their Namespace. Neither name may hold it.
 pub const PLACE_SEPARATOR: &str = "--";
 
-/// The UUID namespace an Environment's ID is derived under. Changing it moves every
-/// Environment's Sealed values out of reach.
 const ENVIRONMENT_IDS: Uuid = Uuid::from_u128(0x3d62_b0a1_4372_4ebb_b2f4_af8d_307a_a0dd);
 
 /// Where a Namespace sits.
@@ -150,9 +148,8 @@ mod tests {
         }
     }
 
-    /// Sealed values already sealed name their Environment by this ID, so it never changes.
     #[test]
-    fn an_environment_id_is_fixed_by_its_namespace() {
+    fn an_environment_id_never_changes_because_sealed_values_name_it() {
         assert_eq!(
             namespace("shop--production").environment_id().to_string(),
             "314faa12-065b-5eb4-bfe7-e8cb8a6d3bea"

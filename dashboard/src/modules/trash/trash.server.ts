@@ -84,7 +84,6 @@ const readTrash = (session: PloyzSession, machine: MachineTarget) => session.lis
 const supportsRestoreInto = (capabilities: readonly string[] | undefined) =>
   capabilities !== undefined && capabilities.includes(requirements.trashRestoreInto.capability);
 
-/** The Environment each entry's Namespace spells. Cloud doesn't know which Volumes it holds or what is in Org Trash. */
 function ownershipOf(entries: readonly Pick<TrashEntry, "name">[]): TrashOwnershipContext {
   const namespaces = entries.flatMap((entry) => {
     const namespace = parseDockerVolumeName(entry.name)?.namespace;
@@ -131,7 +130,6 @@ export const listServerTrash = Effect.fn("Trash.list")(function* (
   } satisfies ServerTrash;
 }, Effect.scoped);
 
-/** Every Server's Trash in the Organization, each entry named by the Environment its Namespace spells. */
 export const listOrganizationTrash = Effect.fn("Trash.listOrganization")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string },

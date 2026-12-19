@@ -9,7 +9,6 @@ import { NotFound, Validation } from "#/server/public-error";
 import { canvasPositionKey, type PlaceCanvasNodesInput, type UpdateCanvasPositionInput, type UpdateCanvasPositionsBatchInput } from "./canvas-positions";
 import { environmentCanvasGroup, environmentCanvasNodePosition } from "./tables";
 
-/** Verifies every requested group exists in the caller's `(organizationId, namespace)` boundary. */
 export const assertCanvasGroupsInEnvironment = (
   organizationId: string,
   namespace: string,

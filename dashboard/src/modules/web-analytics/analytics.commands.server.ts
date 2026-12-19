@@ -97,7 +97,6 @@ const GoalOf = Schema.Struct({ project: Schema.String, environment: Schema.Strin
 
 type Place = EnvironmentPlace;
 
-/** The Environment `scope` names among those the Organization has analytics for, or any it names outright. */
 const placeOf = (caller: Caller, scope: EnvironmentScope) => Effect.gen(function* () {
   const { drizzle } = yield* Database;
   const sites = yield* drizzle.select({ namespace: analyticsSite.namespace }).from(analyticsSite)

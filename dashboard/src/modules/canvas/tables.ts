@@ -12,7 +12,6 @@ export const environmentCanvasGroup = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    // The Environment, as its Namespace `{project}--{environment}`.
     namespace: text("namespace").notNull(),
     parentGroupId: uuid("parent_group_id").references((): AnyPgColumn => environmentCanvasGroup.id, { onDelete: "set null" }),
     name: text("name").notNull(),
@@ -45,7 +44,6 @@ export const environmentCanvasNodePosition = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    // The Environment, as its Namespace `{project}--{environment}`.
     namespace: text("namespace").notNull(),
     resourceType: text("resource_type").notNull(),
     resourceId: text("resource_id").notNull(),

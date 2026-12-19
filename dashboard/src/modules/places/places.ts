@@ -3,10 +3,6 @@ import { refused } from "#/lib/refusal";
 
 export type EnvironmentPlace = { readonly namespace: string; readonly project: string; readonly environment: string };
 
-/**
- * The Project and Environment `namespace` spells, `{project}--{environment}`, or null for a Namespace that is no
- * Environment and for text that is no Namespace, such as a Service name a Server reported without one.
- */
 export function environmentOf(namespace: string): { readonly project: string; readonly environment: string } | null {
   let place: ReturnType<typeof placeOf>;
   try {
@@ -19,10 +15,6 @@ export function environmentOf(namespace: string): { readonly project: string; re
 
 export type EnvironmentScope = { readonly project?: string | undefined; readonly environment?: string | undefined };
 
-/**
- * The one Environment `scope` names. Both names spell it outright; a name left out matches any of `known`, the
- * Namespaces the Organization's rows hold, so it may go only when one fits, and otherwise the refusal names the choices.
- */
 export function findEnvironment(known: ReadonlyArray<string>, scope: EnvironmentScope) {
   if (scope.project !== undefined && scope.environment !== undefined) {
     let namespace: string;

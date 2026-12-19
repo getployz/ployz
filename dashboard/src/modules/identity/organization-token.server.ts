@@ -173,7 +173,6 @@ export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller
 /** A teammate's name as `scope` carries it: a CLI before 0.3.2 prints `scope` raw, so no control character reaches a terminal. */
 const printable = (name: string) => name.replace(/\p{Cc}/gu, "");
 
-/** A Deploy token's Environment as PROJECT/ENV, or its bare Namespace when it spells none. */
 const placeLabel = (namespace: string | null) => {
   if (namespace === null) return undefined;
   const place = environmentOf(namespace);

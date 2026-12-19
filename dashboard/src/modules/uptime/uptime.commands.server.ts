@@ -100,7 +100,6 @@ const NOTHING = {
   series_from: null, series_step_seconds: null, series: [], incidents: [], services: [],
 } satisfies typeof Shown.Type;
 
-/** Each Namespace the Organization's checks are in. */
 const checkedNamespaces = Effect.fn("Uptime.checkedNamespaces")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.selectDistinct({ namespace: uptimeCheck.namespace }).from(uptimeCheck)
@@ -108,7 +107,6 @@ const checkedNamespaces = Effect.fn("Uptime.checkedNamespaces")(function* (organ
   return rows.map((row) => row.namespace);
 });
 
-/** Each checked Service of `namespace`, by the name its check keeps. */
 const checkedServices = Effect.fn("Uptime.checkedServices")(function* (organizationId: string, namespace: string) {
   const { drizzle } = yield* Database;
   return yield* drizzle.select({ serviceId: uptimeCheck.serviceId, name: uptimeCheck.name }).from(uptimeCheck)

@@ -86,7 +86,6 @@ export const removeOrganizationAsMember = Effect.fn("Organization.removeAsMember
   return yield* removeOrganization({ userId: actor.userId, organization: access.organization, role: "owner" }, access.organization.id);
 });
 
-/** The Organization's analytics: its rows hold no foreign key to the Organization, so none drops them. */
 const dropAnalytics = Effect.fn("Organization.dropAnalytics")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   yield* drizzle.delete(analyticsGoal).where(eq(analyticsGoal.organizationId, organizationId));

@@ -43,7 +43,6 @@ async function withClient<A>(url: string, use: (client: Client) => Promise<A>) {
 const [acme, other] = [randomUUID(), randomUUID()];
 const [acmeProduction, otherProduction, unplaced] = [randomUUID(), randomUUID(), randomUUID()];
 
-/** Two Organizations each have a `shop` Project with a `production` Environment; Acme also has rows for an Environment Cloud never placed. */
 async function seed(client: Client) {
   await client.query("insert into organization (id, name, slug) values ($1, 'Acme', 'acme'), ($2, 'Other', 'other')", [acme, other]);
   const { rows: [person] } = await client.query<{ id: string }>("insert into \"user\" (email, name) values ('ada@example.test', 'Ada') returning id");

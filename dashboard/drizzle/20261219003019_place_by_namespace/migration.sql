@@ -1,5 +1,3 @@
--- An Environment is its Namespace, `{project}--{environment}`: each row that named one by its Config Store ID names it
--- by Namespace instead, built from the names environment_place kept, and environment_place goes.
 ALTER TABLE "organization_token" ADD COLUMN "namespace" text;--> statement-breakpoint
 ALTER TABLE "environment_canvas_group" ADD COLUMN "namespace" text;--> statement-breakpoint
 ALTER TABLE "environment_canvas_node_position" ADD COLUMN "namespace" text;--> statement-breakpoint

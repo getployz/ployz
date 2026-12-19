@@ -73,7 +73,6 @@ const methods = [
 assert.ok(methods.includes('removeContainer'));
 assert.deepEqual(methods.filter(name => typeof require('@ployz/sdk').Client.prototype[name] !== 'function'), []);
 
-// Cloud and the dashboard read an Environment from its Namespace, and its ID is the one core derives.
 assert.equal(api.namespaceForPlace('shop', 'production'), 'shop--production');
 assert.throws(() => api.namespaceForPlace('ab', 'production'), /Project name/);
 assert.throws(() => api.namespaceForPlace('shop', 'pr--1'), /Environment name/);

@@ -88,9 +88,8 @@ it.live("a hosted Organization without Production reads none of the three views,
   expect(views).toEqual([{ gate: "production" }, { gate: "production" }, { gate: "production" }]);
 }).pipe(Effect.scoped));
 
-it.live("a hosted Organization with Production reads its views, with ANALYTICS_ENABLED unset", () => Effect.gen(function* () {
+it.live("a hosted Organization with Production passes the gate to ClickHouse on every view, with ANALYTICS_ENABLED unset", () => Effect.gen(function* () {
   const { provide, actor } = yield* setup({ polar: hostedPolar, analyticsEnabled: false }, true, true);
-  // Past the gate each view reads ClickHouse for the Environment's Namespace, which this Cloud can't reach.
   const reads = yield* provide(Effect.all([
     Effect.flip(readAnalyticsView(actor, { ...scope, range: "30d" })),
     Effect.flip(readApiView(actor, { ...scope, window: "24h" })),

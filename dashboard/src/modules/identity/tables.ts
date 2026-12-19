@@ -148,7 +148,6 @@ export const organizationToken = pgTable(
       withTimezone: true,
     }).notNull(),
     permissions: text("permissions").$type<Permission>().array(),
-    /** The one Environment a Deploy token may write, by its Namespace; null for a token held to none. */
     namespace: text("namespace"),
   },
   (table) => [
