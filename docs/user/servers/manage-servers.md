@@ -22,7 +22,7 @@ status only when someone should look.
 | **Offline** | Your other servers can't reach it. See [A server shows Offline](../troubleshooting/servers.md#a-server-shows-offline). |
 | **Unknown** | Ployz can't tell whether it's up. Check it as you would an offline one. |
 | **Queued**, **Upgrading** | Waiting for its upgrade, or upgrading now. See [Upgrade servers](upgrade-servers.md). |
-| **Upgrade failed**, **Didn't upgrade** | Its last upgrade went back to the release before, or never started. See [When an upgrade fails](upgrade-servers.md#when-an-upgrade-fails). |
+| **Upgrade failed**, **Didn't upgrade** | Its last upgrade failed, stopped partway or ended unseen, or never started. See [When an upgrade fails](upgrade-servers.md#when-an-upgrade-fails). |
 
 When the list is wide enough, each row also shows the server's region and how much of its CPU and
 memory is in use now. A dash means no recent reading reached Ployz.
@@ -173,6 +173,8 @@ in `default`.
 
 Only the label changes: nothing restarts or moves until your next deploy. If the server hasn't
 picked up the change, the row says so, with **Try again**. Only owners and admins can set a region.
+From the CLI, use `ployz server set web-1 --region fsn` and `ployz region`; see the
+[CLI reference](../reference/cli/server.md).
 
 **Pool**, under **Placement**, keeps the server for the services whose replicas name that pool; see
 [Run replicas on chosen servers](../services/scaling.md#run-replicas-on-chosen-servers).

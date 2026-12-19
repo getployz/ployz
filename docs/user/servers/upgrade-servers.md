@@ -41,15 +41,17 @@ by hand. A server that's offline or building upgrades at a later check; an offli
 
 In **Upgrade settings**, set **Releases** to **Stable**, the default, or **Beta**, which gets fixes
 early as prereleases like `0.4.7-beta.1`. It applies to every upgrade, automatic or by hand, and the
-**Servers** page then offers the newest release on that channel.
+**Servers** page then offers the newest release on that channel. From the CLI, use
+`ployz server upgrade-policy show` and `set`.
 
 Switching back to Stable never downgrades a server. A server on a beta ahead of Stable reads as
 current and waits until Stable catches up.
 
 ## When an upgrade fails
 
-A server whose upgrade doesn't install goes back to the release it ran before and reads **Upgrade
-failed**, and the servers after it wait. On its page, **Show details** has the error to copy, and
+**Upgrade failed** means a server's upgrade didn't install and went back to the release before,
+stopped partway, or ended where Ployz Cloud couldn't see how, so the server may already run the new
+release; `ployz server show` says which. The servers after it wait. On its page, **Show details** has the error to copy, and
 **Try again** retries. Automatic upgrades skip that release until a newer one is out or an upgrade
 of it succeeds.
 
@@ -81,7 +83,7 @@ A version older than the server runs is a downgrade, and Ployz asks first. In a 
 `--json`, it refuses unless you pass `--allow-downgrade`. A newer Ployz Cloud or CLI may need
 something the older release lacks.
 
-### Upgrade a server Ployz Cloud can't reach
+## When Ployz Cloud can't reach a server
 
 When Ployz Cloud and the CLI can't reach a server through the others, for example because its
 release is too old for them, upgrade it over SSH with the newest CLI:
@@ -124,7 +126,8 @@ signed 0.5 release archive against its checksums, then run
 
 ## Servers on different versions
 
-Ployz Cloud and the CLI keep working with servers on older releases. When a server's release can't
+Ployz Cloud and the CLI keep working with servers on older 0.4 releases; the 0.5 preview accepts
+only 0.5 servers. When a server's release can't
 do something, the feature names the server to upgrade: logs read **Upgrade web-2 to see its logs**,
 a volume move or resize names the servers it needs, and a deploy through Ployz Cloud stops before it
 runs anything with `Deploys need a newer Ployz on web-1. Upgrade it, then deploy again.` In the

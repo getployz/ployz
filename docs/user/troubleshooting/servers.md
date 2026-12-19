@@ -653,7 +653,7 @@ joins.
    [Forget servers you deleted](../servers/remove-a-server.md#forget-servers-you-deleted).
 5. If the servers run Ployz 0.2 or 0.3.0-beta.6 and earlier, Cloud can't reach them through the relay.
    Upgrade one over SSH, then the rest from Cloud, as in
-   [Upgrade a server Ployz Cloud can't reach](../servers/upgrade-servers.md#upgrade-a-server-ployz-cloud-cant-reach).
+   [Upgrade a server Ployz Cloud can't reach](../servers/upgrade-servers.md#when-ployz-cloud-cant-reach-a-server).
    A server on 0.3.2 or earlier is used only through a newer one. Upgrade it over SSH as in the
    same section; it is
    used once a server that holds your cluster's key is back online.
@@ -672,7 +672,7 @@ This Server runs Ployz 0.2 or a 0.3.0 beta up to beta.6, which this release can'
 ```
 
 Upgrade one server over SSH, then the rest from Cloud, as in
-[Upgrade a server Ployz Cloud can't reach](../servers/upgrade-servers.md#upgrade-a-server-ployz-cloud-cant-reach).
+[Upgrade a server Ployz Cloud can't reach](../servers/upgrade-servers.md#when-ployz-cloud-cant-reach-a-server).
 
 A server that answers but refuses says so instead, with its own reason:
 `Server web-1 couldn't give this command access: Cluster store is not available`. It is running, so

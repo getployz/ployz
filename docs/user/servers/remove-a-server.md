@@ -4,8 +4,8 @@ description: Remove a server, forget one that's gone or every server you deleted
 ---
 
 Removing a server takes it out of your cluster and revokes its keys. Forgetting does the same for a
-server that can't answer. Neither touches the server itself: its containers keep running and its
-data stays on its disk until you uninstall Ployz there.
+server that can't answer. Neither touches the server itself: its containers keep running until you
+uninstall Ployz there, and its data stays on its disk.
 
 ## Remove a server
 

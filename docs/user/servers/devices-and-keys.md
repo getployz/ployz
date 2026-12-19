@@ -13,7 +13,7 @@ one. **Security** shows which of yours each server trusts; see [Security](../acc
 When the CLI reaches your servers through Ployz Cloud, only owners and admins can run the commands
 that act on a server: `exec`, `service start`, `service stop`, `service restart`,
 `service port-forward`, `server ls`, `server show`, `server logs`, `server set`, `server drain`,
-`server upgrade`, `server rm`, `server forget` and `server clean`. A member gets this, and the
+`server upgrade`, `server rm`, `server forget` and `server clean` without `--namespace`. A member gets this, and the
 command exits 1:
 
 ```text
@@ -90,7 +90,8 @@ again once the server is back.
 
 A removal is for good: a server never trusts that key again, even when someone approves it later.
 Before `device rm` returns, each server stops what the device left running there, such as an
-`exec`, a `port-forward` or a build. A process an `exec` started in the background can outlive it,
+`exec`, a `port-forward` or a build; one that can't confirm within 90 seconds reports the removal
+as failed and names what's left, though the device is removed anyway. A process an `exec` started in the background can outlive it,
 so redeploy the service to be sure nothing is left. Removing the device that approved a version also
 stops CI and agent deploys built on that version, until a person deploys on a device again.
 
@@ -184,7 +185,8 @@ Make a new one, put its `PLOYZ_KEY` in your CI, then remove the old one.
 
 `ployz key scope <code>` changes where a key can deploy. Its flags name the whole new grant, so a
 volume or name you leave out is dropped; `--add-volume` adds a volume and keeps the rest. A change
-that only narrows the key goes through at once, and one that widens it asks first.
+that only narrows the key goes through at once, and one that widens it asks first; with `--yes` a
+widening is refused instead.
 
 A key's volume is one particular volume. When you move a service's volume from the CLI, each key
 that could mount it follows to the new one. The same move from the dashboard leaves the key behind,
