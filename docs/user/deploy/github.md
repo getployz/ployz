@@ -268,8 +268,9 @@ jobs:
 
 Nothing in it names your branch or your cluster, so commit it unchanged: **Builds** reads any
 other file as **Uses an older workflow**. The run talks to your servers directly, with Ployz Cloud
-out of the way: set the repository variable `PLOYZ_CLUSTER` to the value the rule's dialog gives,
-in the repository's **Settings → Secrets and variables → Actions → Variables**. Each server checks
+out of the way: set the repository variable `PLOYZ_CLUSTER`, in the repository's **Settings →
+Secrets and variables → Actions → Variables**, to `<sealing public key>:<server identity>@<ip>`
+for one of the rule's servers. The run checks in there and learns where the others are. Each server checks
 that a push was to the rule's branch. To skip pushes to other branches, set the variable
 `PLOYZ_BRANCH` there to the rule's branch, such as `main`. The run takes each server's deploy lock
 for the environment, so it waits while another deploy there runs. A repository with this file
