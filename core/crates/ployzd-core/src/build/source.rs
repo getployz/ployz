@@ -277,6 +277,15 @@ fn held_rule_build(
     if template(&spec, namespace).ok() != approved {
         return Err(UNRULED.into());
     }
+    let source = rule
+        .github()
+        .map_err(|refusal| format!("{UNRULED} {refusal}"))?;
+    if actions_builds(checkout, &source.workflow) {
+        return Err(format!(
+            "This commit holds {}, the workflow your automatic deploy rule builds with on GitHub Actions, so this server won't build it.",
+            source.workflow
+        ));
+    }
     let settings = rule_settings(&policy, &spec).ok_or(UNRULED)?;
     let build = capture_service(checkout, (&policy.context, &settings), &spec, None)
         .map_err(|error| error.message)?;
@@ -289,6 +298,16 @@ fn held_rule_build(
         authority,
     }));
     Ok((build, caller))
+}
+
+/// Whether the commit at `checkout` holds `workflow`, the file a rule names as the one that
+/// builds it: the rule's builder on GitHub Actions then builds that commit, never a Server.
+fn actions_builds(checkout: &std::path::Path, workflow: &str) -> bool {
+    let workflow = std::path::Path::new(workflow);
+    workflow
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        && checkout.join(workflow).symlink_metadata().is_ok()
 }
 
 /// Build `service` from the frozen `deployment` the caller lowered, checking it against
