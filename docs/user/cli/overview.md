@@ -279,8 +279,8 @@ one action with its exit code. See [Permissions](../account/permissions.md#see-w
 ## Change environments from the CLI
 
 An environment exists once your servers run it. `ployz set --env qa web.image=nginx:1.29-alpine`
-stages a service in a new environment `qa`, and `ployz deploy --env qa` starts it. `ployz env ls`
-lists the environments your servers run. See
+stages a service in a new environment `qa`, and `ployz deploy --env qa` starts it.
+`ployz project ls` and `ployz env ls` list the projects and environments your servers run. See
 [Environments](../environments/environments.md).
 
 ## Deploy your code

@@ -25,7 +25,8 @@ runs on that server. To copy it to a second server, move it or restore it, see
 
 The volume shows as a tray under the service's card, and your app reads and writes files at
 that directory. To change it, open the menu at the end of the mount's row and choose **Edit
-directory**.
+directory**. From the CLI, `ployz volume add uploads --size 10GB` makes the volume a staged
+service mounts on the server `--server` names, and deploys that service.
 
 Each directory holds one volume or config, so pick another if the service already mounts one
 there; `/data/` and `/data` are the same directory. A volume can't mount under `/proc`, `/sys` or

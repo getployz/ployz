@@ -184,7 +184,7 @@ pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
     deploy::approval_wait_command,
     Run::Events(unavailable::events),
 )
-.docs("cli/overview.md");
+.docs("reference/cli/approval.md");
 pub(crate) const BUILD: Verb =
     Verb::internal("build", Never, build::command, Run::Raw(build::build)).refuses_json();
 pub(crate) const CLOUD_RESET: Verb = Verb::cloud(
@@ -335,21 +335,21 @@ pub(crate) const DEPLOYMENT_FOLLOW: Verb = Verb::cloud(
     deploy::follow_command,
     Run::Events(unavailable::events),
 )
-.docs("cli/overview.md");
+.docs("reference/cli/deployment.md");
 pub(crate) const DEPLOYMENT_LS: Verb = Verb::cloud(
     "deployment ls",
     Never,
     deploy::ls_command,
     Run::Result(unavailable::result),
 )
-.docs("cli/overview.md");
+.docs("reference/cli/deployment.md");
 pub(crate) const DEPLOYMENT_REDEPLOY: Verb = Verb::cloud(
     "deployment redeploy",
     Depends,
     deploy::redeploy_command,
     Run::Events(unavailable::events),
 )
-.docs("cli/overview.md")
+.docs("reference/cli/deployment.md")
 .needs(Permission::ChangesDeploy);
 pub(crate) const DEPLOYMENT_SHOW: Verb = Verb::cloud(
     "deployment show",
@@ -517,7 +517,7 @@ pub(crate) const ENV_RM: Verb = Verb::cloud(
     env::rm_command,
     Run::Events(unavailable::events),
 )
-.docs("cli/overview.md")
+.docs("reference/cli/env.md")
 .needs(Permission::EnvironmentDelete);
 pub(crate) const ENV_RESTORE: Verb = Verb::cloud(
     "env restore",
@@ -594,28 +594,27 @@ pub(crate) const GITHUB_WORKFLOW: Verb = Verb::cloud(
     github::workflow_command,
     Run::Result(unavailable::result),
 )
-.docs("builds/where-builds-run.md");
+.docs("reference/cli/github.md");
 pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
     "github rule approve",
     Never,
     github_rule::approve_command,
     Run::Result(unavailable::result),
-)
-.docs("deploy/github.md");
+);
 pub(crate) const GITHUB_RULE_LS: Verb = Verb::cloud(
     "github rule ls",
     Never,
     github_rule::ls_command,
     Run::Result(unavailable::result),
 )
-.docs("deploy/github.md");
+.docs("reference/cli/github.md");
 pub(crate) const GITHUB_RULE_END: Verb = Verb::cloud(
     "github rule end",
     Never,
     github_rule::end_command,
     Run::Result(unavailable::result),
 )
-.docs("deploy/github.md");
+.docs("reference/cli/github.md");
 pub(crate) const GITHUB_TREE: Verb = Verb::cloud(
     "github tree",
     Never,
@@ -629,7 +628,7 @@ pub(crate) const HISTORY: Verb = Verb::cloud(
     review::history_command,
     Run::Result(unavailable::result),
 )
-.docs("cli/overview.md");
+.docs("reference/cli/history.md");
 pub(crate) const INGRESS: Verb = Verb::cloud(
     "ingress",
     Never,
@@ -727,21 +726,21 @@ pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud(
     review::restore_command,
     Run::Result(unavailable::result),
 )
-.docs("cli/overview.md");
+.docs("reference/cli/history.md");
 pub(crate) const HISTORY_UNDO: Verb = Verb::cloud(
     "history undo",
     Never,
     review::undo_command,
     Run::Result(unavailable::result),
 )
-.docs("cli/overview.md");
+.docs("reference/cli/history.md");
 pub(crate) const LINK: Verb = Verb::local(
     "link",
     Never,
     link::link_command,
     Run::Result(unavailable::result),
 )
-.docs("cli/overview.md");
+.docs("reference/cli/link.md");
 pub(crate) const LOGIN: Verb = Verb::local(
     "login",
     Never,
@@ -790,7 +789,7 @@ pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     Run::Result(unavailable::result),
 )
 .needs(Permission::OrgSettings)
-.docs("builds/where-builds-run.md");
+.docs("reference/cli/org.md");
 pub(crate) const ORG_LEAVE: Verb = Verb::cloud(
     "org leave",
     Always,
@@ -861,7 +860,7 @@ pub(crate) const PROJECT_RM: Verb = Verb::cloud(
     project::rm_command,
     Run::Events(unavailable::events),
 )
-.docs("cli/overview.md")
+.docs("reference/cli/project.md")
 .needs(Permission::ProjectDelete);
 pub(crate) const PS: Verb = Verb::cloud(
     "ps",
@@ -1128,7 +1127,7 @@ pub(crate) const UPDATE: Verb = Verb::cloud(
     config::update_command,
     Run::Result(unavailable::result),
 )
-.docs("deploy/docker-image.md");
+.docs("reference/cli/update.md");
 pub(crate) const UP: Verb =
     Verb::cloud("up", Depends, up::command, Run::Events(unavailable::events));
 pub(crate) const VOLUME_ADD: Verb = Verb::cloud(
@@ -1200,7 +1199,7 @@ pub(crate) const INIT: Verb = Verb::cloud(
     project_init::init_command,
     Run::Result(unavailable::result),
 )
-.docs("cli/ployz-ts.md");
+.docs("reference/cli/init.md");
 pub(crate) const PLAN: Verb = Verb::cloud(
     "plan",
     Never,
