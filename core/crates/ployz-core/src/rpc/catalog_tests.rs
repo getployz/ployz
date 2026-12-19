@@ -479,6 +479,22 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ListRules",
+        "list_rules",
+        "ployz.rule.list.v1",
+        "Always",
+        "Operator",
+        "Unary",
+    ),
+    (
+        "HoldRule",
+        "hold_rule",
+        "ployz.rule.hold.v1",
+        "Always",
+        "Operator",
+        "Unary",
+    ),
+    (
         "PublishCertificateMaterial",
         "publish_certificate_material",
         "ployz.certificates.publish.v1",
@@ -754,6 +770,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.container.retired-fence.v1", "Always"),
     ("ployz.ingress.login.v1", "Always"),
     ("ployz.service.command-modes.v1", "Always"),
+    ("ployz.build.source.held-rule.v1", "Always"),
 ];
 
 #[test]

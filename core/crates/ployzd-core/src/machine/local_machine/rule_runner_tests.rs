@@ -1284,3 +1284,78 @@ async fn a_runner_lists_and_removes_only_its_rules_own_copies() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_server_holds_and_lists_only_a_rule_a_trusted_key_signed() {
+    let fixture = fixture().await;
+    let spec = fixture.runner_spec(&fixture.sealed("db"));
+    let (mut rule, install) = fixture.runner_rule(&spec);
+    let listed = || async {
+        fixture
+            .machine
+            .list_rules(ListRulesRequest {})
+            .await
+            .unwrap()
+            .rules
+    };
+    let stranger = RuleInstall {
+        rule: Signed::sign(&rule, &Signer::from_seed(&[9; 32])).unwrap(),
+        ..install.clone()
+    };
+    assert!(matches!(
+        fixture
+            .machine
+            .hold_rule(HoldRuleRequest { install: stranger })
+            .await,
+        Err(Error::RuleGrantRefused(_))
+    ));
+    assert!(listed().await.is_empty());
+
+    for _ in 0..2 {
+        let held = fixture
+            .machine
+            .hold_rule(HoldRuleRequest {
+                install: install.clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(held.generation, rule.generation);
+    }
+    assert_eq!(listed().await, vec![install.clone()]);
+
+    rule.generation -= 1;
+    let older = RuleInstall {
+        rule: Signed::sign(&rule, &fixture.signer).unwrap(),
+        ..install
+    };
+    assert!(matches!(
+        fixture
+            .machine
+            .hold_rule(HoldRuleRequest { install: older })
+            .await,
+        Err(Error::RuleRunnerRefused(RuleRunnerRefusal::Install(
+            RuleRefusal::Older { .. }
+        )))
+    ));
+
+    let removed = ployz_core::DeviceKey::from(fixture.signer.public());
+    let other = ployz_core::DeviceKey::from(Signer::from_seed(&[8; 32]).public());
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| {
+            store.approve_device(other).unwrap();
+            store
+                .remove_key(
+                    &crate::machine::KeyChangeHeld::for_test(),
+                    ployz_core::authority::KeyRef::Signing { key: removed },
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    assert!(
+        listed().await.is_empty(),
+        "a removed signer's rule stops counting"
+    );
+}

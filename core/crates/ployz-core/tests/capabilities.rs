@@ -70,6 +70,18 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: nothing reads deploy history yet, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.rule.list.v1",
+        "refused legibly: a driver that finds no Server serving it finds no rule, says the Servers can't list their rules, and deploys nothing",
+    ),
+    (
+        "ployz.rule.hold.v1",
+        "refused legibly: an older daemon refuses the unknown call, naming the capability, and holds no rule",
+    ),
+    (
+        "ployz.build.source.held-rule.v1",
+        "gated: a driver builds a push only on a rule Server that advertises it, and reports the push unbuilt when none does",
+    ),
+    (
         "ployz.backup.bucket.v1",
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),

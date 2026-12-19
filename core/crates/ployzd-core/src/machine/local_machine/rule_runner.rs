@@ -9,11 +9,11 @@
 use ployz_core::{
     AcquireDeployLeaseRequest, AnonymousVolumes, CheckedInRule, ContainerKind, ContainerLocator,
     ContainerObservation, ContainerWant, CopyRotation, DeployLease, DeployLeaseAcquired,
-    DeployLeaseReleased, DeployLeaseRenewed, Drain, EnsuredContainer, MANAGEMENT_PORT,
-    QualifiedService, ReleaseDeployLeaseRequest, RenewDeployLeaseRequest, RuleBuilt, RuleCheckIn,
-    RuleCheckedIn, RuleCopy, RuleId, RuleLeaseStep, RuleMachine, RuleRunnerCopies,
-    RuleRunnerDeploy, RuleRunnerGrant, RuleRunnerLease, RuleRunnerReply, RuleRunnerRetire,
-    RunTarget, Sealing,
+    DeployLeaseReleased, DeployLeaseRenewed, Drain, EnsuredContainer, HeldRules, HoldRuleRequest,
+    ListRulesRequest, MANAGEMENT_PORT, QualifiedService, ReleaseDeployLeaseRequest,
+    RenewDeployLeaseRequest, RuleBuilt, RuleCheckIn, RuleCheckedIn, RuleCopy, RuleHeld, RuleId,
+    RuleInstall, RuleLeaseStep, RuleMachine, RuleRunnerCopies, RuleRunnerDeploy, RuleRunnerGrant,
+    RuleRunnerLease, RuleRunnerReply, RuleRunnerRetire, RunTarget, Sealing,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, BuildStage, CommitAuthority,
         MismatchField, PolicyDigest, RuleEvidence, RuleProof, Timestamp, rule::verify_signature,
@@ -72,6 +72,43 @@ fn refused(refusal: RuleRunnerRefusal) -> Error {
 }
 
 impl LocalMachine {
+    /// Every rule this Server holds that a key it trusts now signed, with each Service's
+    /// spec.
+    #[expect(clippy::unused_async, reason = "served by the pass-through handlers")]
+    pub async fn list_rules(&self, _: ListRulesRequest) -> Result<HeldRules, Error> {
+        let rules = self
+            .record()
+            .held_rules()
+            .into_iter()
+            .map(|held| RuleInstall {
+                rule: held.signed,
+                templates: held.templates,
+            })
+            .collect();
+        Ok(HeldRules { rules })
+    }
+
+    /// Hold a rule a person signed, as a runner's check-in holds one it brings: only when
+    /// a key trusted now signed it, it names this Server, and it may replace every head
+    /// Servers hold for it.
+    ///
+    /// # Errors
+    /// [`Error::RuleRunnerRefused`] for a rule this Server won't hold, and
+    /// [`Error::RuleGrantRefused`] for one no trusted key signed.
+    pub async fn hold_rule(&self, request: HoldRuleRequest) -> Result<RuleHeld, Error> {
+        let record = self.record();
+        let RuleInstall { rule, templates } = request.install;
+        let held = HeldRule::new(rule, templates)
+            .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
+        let body = check_hold(&record, &held)?;
+        let (rule, generation) = (held.rule, body.generation);
+        self.owner
+            .mutate(move |store| store.write_setting(Value::Rule(Box::new(held))))
+            .await??;
+        tracing::info!(%rule, generation, "holding an automatic deploy rule");
+        Ok(RuleHeld { generation })
+    }
+
     /// Check a runner in: verify its token names this Cluster, hold the rule it brings,
     /// find the held rules its run builds, read the branch head, and spend the token.
     ///

@@ -384,6 +384,8 @@ impl MachineRpc for MachineService {
         break_deploy_lease,
         list_service_versions,
         list_deploy_history,
+        list_rules,
+        hold_rule,
     }
 
     async fn describe_contract(&self, request: Request<OpaquePayload>) -> Answer {
