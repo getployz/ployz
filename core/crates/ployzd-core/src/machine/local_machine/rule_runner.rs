@@ -7,9 +7,13 @@
 //! Server of the rule.
 
 use ployz_core::{
-    CheckedInRule, ContainerKind, ContainerWant, EnsuredContainer, MANAGEMENT_PORT,
-    QualifiedService, RuleCheckIn, RuleCheckedIn, RuleId, RuleMachine, RuleRunnerDeploy,
-    RuleRunnerGrant, RunTarget, Sealing,
+    AcquireDeployLeaseRequest, AnonymousVolumes, CheckedInRule, ContainerKind, ContainerLocator,
+    ContainerObservation, ContainerWant, CopyRotation, DeployLease, DeployLeaseAcquired,
+    DeployLeaseReleased, DeployLeaseRenewed, Drain, EnsuredContainer, MANAGEMENT_PORT,
+    QualifiedService, ReleaseDeployLeaseRequest, RenewDeployLeaseRequest, RuleBuilt, RuleCheckIn,
+    RuleCheckedIn, RuleCopy, RuleId, RuleLeaseStep, RuleMachine, RuleRunnerCopies,
+    RuleRunnerDeploy, RuleRunnerGrant, RuleRunnerLease, RuleRunnerReply, RuleRunnerRetire,
+    RunTarget, Sealing,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, BuildStage, CommitAuthority,
         MismatchField, PolicyDigest, RuleEvidence, RuleProof, Timestamp, rule::verify_signature,
@@ -18,9 +22,10 @@ use ployz_core::{
 };
 
 use super::{
-    Admit, AdmittedSpec, Error, LocalMachine,
+    Admit, AdmittedBy, AdmittedSpec, Error, LocalMachine,
     call::Call,
     consumption::floor_key,
+    deploy_lease::{DeployFence, Touches, under},
     rule_grant::{AdmittedRule, Github},
 };
 use crate::{
@@ -56,6 +61,10 @@ pub enum RuleRunnerRefusal {
     Kind,
     #[error("A runner's creation names no image ID. This Server checks the image itself.")]
     Pinned,
+    #[error("This Container is not a copy or ended hook of the rule's Services.")]
+    NotTheRules,
+    #[error("This copy is routed, and no running, routed copy on this Server replaced it yet.")]
+    NotReplaced,
 }
 
 fn refused(refusal: RuleRunnerRefusal) -> Error {
@@ -219,6 +228,11 @@ impl LocalMachine {
             }
             _ => return Err(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity)),
         };
+        // Only the live view carries another Server's Management Identity.
+        let live = self
+            .machines
+            .as_ref()
+            .and_then(crate::owners::MachineView::current);
         Ok(RuleCheckedIn {
             machine: record.id(),
             cluster,
@@ -226,7 +240,7 @@ impl LocalMachine {
             rules: matched
                 .into_iter()
                 .map(|(held, rule)| CheckedInRule {
-                    machines: rule_machines(&record, &rule),
+                    machines: rule_machines(&record, live.as_deref(), &rule),
                     rule: held.signed,
                     templates: held.templates,
                 })
@@ -293,6 +307,145 @@ impl LocalMachine {
         Ok((admitted, grant))
     }
 
+    /// Check a runner's built claim: the held rule, a token GitHub signed for it whose
+    /// audience is the claim, and a claim of a built image of the rule's live generation.
+    /// Only that passes before a step touches a lease, a record or a Container.
+    ///
+    /// # Errors
+    /// [`Error::RuleRunnerRefused`] for a rule this Server doesn't hold,
+    /// [`Error::RuleProofRefused`] for a token GitHub did not sign for the rule, and
+    /// [`Error::RuleDeployRefused`] for a claim of another rule, generation or stage.
+    async fn built(
+        &self,
+        built: &RuleBuilt,
+        github: &impl Github,
+        now: Timestamp,
+    ) -> Result<(HeldRule, AutoDeployRule), Error> {
+        let held = self.held(built.rule)?;
+        let (rule, claims) = self
+            .runner_token(&held, &built.token, &built.claim.authority, github, now)
+            .await?;
+        // Only a built image of this rule's live generation passes, so a grant's token and
+        // claim never reach the records a deploy's checks write.
+        let claim = &built.claim;
+        let record = self.record();
+        let attest = self.held_attest(record.phase());
+        let field = if claim.cluster != rule.cluster || claim.rule != rule.rule {
+            Some(MismatchField::Rule)
+        } else if rule.ended {
+            Some(MismatchField::EndedRule)
+        } else if !rule.machines.contains(&record.id()) {
+            Some(MismatchField::Machine)
+        } else if claim.generation != rule.generation {
+            Some(MismatchField::Generation)
+        } else if !matches!(claim.stage, BuildStage::Built { .. }) {
+            Some(MismatchField::Stage)
+        } else if !matches!(claim.stage, BuildStage::Built { attest: built, .. } if Some(built) == attest)
+        {
+            Some(MismatchField::AttestKey)
+        } else if claim.audience().ok().as_deref() != Some(claims.aud.as_str()) {
+            Some(MismatchField::Audience)
+        } else {
+            None
+        };
+        if let Some(field) = field {
+            return Err(Error::RuleDeployRefused(
+                super::rule_deploy::RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch { field }),
+            ));
+        }
+        Ok((held, rule))
+    }
+
+    /// Take, renew or end this Server's Deploy lease for the rule's Environment.
+    ///
+    /// # Errors
+    /// As [`Self::built`].
+    pub async fn rule_runner_lease(
+        &self,
+        request: RuleRunnerLease,
+        github: &impl Github,
+        now: Timestamp,
+    ) -> Result<RuleRunnerReply, Error> {
+        let (_, rule) = self.built(&request.built, github, now).await?;
+        Ok(match request.step {
+            RuleLeaseStep::Acquire {
+                holder_run,
+                resend_key,
+                ttl_seconds,
+            } => RuleRunnerReply::LeaseAcquired(
+                // The holder's name is a person's or another run's, not this runner's to read.
+                match self
+                    .acquire_deploy_lease(AcquireDeployLeaseRequest {
+                        environment: rule.namespace,
+                        holder_run,
+                        resend_key,
+                        ttl_seconds,
+                    })
+                    .await?
+                {
+                    DeployLeaseAcquired::Held {
+                        expires_in_seconds, ..
+                    } => DeployLeaseAcquired::Held {
+                        holder_run: None,
+                        expires_in_seconds,
+                    },
+                    granted @ DeployLeaseAcquired::Granted { .. } => granted,
+                },
+            ),
+            // A lease of another Environment is not this rule's to keep or end.
+            RuleLeaseStep::Renew { lease_id } => RuleRunnerReply::LeaseRenewed(
+                if self.deploy_leases.granted(&rule.namespace, lease_id) {
+                    self.renew_deploy_lease(RenewDeployLeaseRequest { lease_id })
+                        .await?
+                } else {
+                    DeployLeaseRenewed::Lost
+                },
+            ),
+            RuleLeaseStep::Release { lease_id } => RuleRunnerReply::LeaseReleased(
+                if self.deploy_leases.granted(&rule.namespace, lease_id) {
+                    self.release_deploy_lease(ReleaseDeployLeaseRequest { lease_id })
+                        .await?
+                } else {
+                    DeployLeaseReleased::Lost
+                },
+            ),
+        })
+    }
+
+    /// The rule's copies on this Server, read under the runner's lease.
+    ///
+    /// # Errors
+    /// As [`Self::built`], and [`Error::DeployLeaseLost`] unless the lease is this Server's
+    /// live grant for the rule's Environment.
+    pub async fn rule_runner_copies(
+        &self,
+        request: &RuleRunnerCopies,
+        github: &impl Github,
+        now: Timestamp,
+    ) -> Result<Vec<RuleCopy>, Error> {
+        let (_, rule) = self.built(&request.built, github, now).await?;
+        let _fence = self
+            .rule_fence(&rule, &request.deploy_lease, Touches::Listing)
+            .await?;
+        let machine = self.record().id();
+        let observed = self.docker()?.lifecycle().list_managed(&machine).await?;
+        Ok(observed
+            .iter()
+            .filter(|copy| of_rule(&rule, copy))
+            .map(|copy| RuleCopy {
+                id: copy.container_id,
+                service: copy.service_name().clone(),
+                service_id: copy.service_id(),
+                kind: copy.kind,
+                image: copy.resolved_spec.container.image.clone(),
+                r#gen: copy.copy_gen(),
+                rotation: copy.rotation.clone(),
+                runtime: copy.runtime.clone(),
+                replaced_by: copy.replaced_by,
+            })
+            .collect())
+    }
+
     /// The proof a runner's creation carries: the held rule, its token as online evidence,
     /// and the build it claims. A deploy makes a Service Container and run_hook a hook.
     ///
@@ -318,18 +471,21 @@ impl LocalMachine {
             return Err(refused(RuleRunnerRefusal::Pinned));
         }
         Ok(RuleProof {
-            rule: self.held(request.rule)?.signed,
-            evidence: RuleEvidence::Online(request.token.clone()),
-            claim: Some(request.claim.clone()),
-            reader: request.reader.clone(),
+            rule: self.held(request.built.rule)?.signed,
+            evidence: RuleEvidence::Online(request.built.token.clone()),
+            claim: Some(request.built.claim.clone()),
+            reader: request.built.reader.clone(),
         })
     }
 
-    /// Create a runner's Container under the held rule, as an Operator whose only proof is
-    /// the rule's. Answers with the verified build a later Server takes in place of a token.
+    /// Create a runner's Container under the held rule and the runner's lease, as an
+    /// Operator whose only proof is the rule's. A deploy makes a Service Container and
+    /// run_hook a hook. Answers with the verified build a later Server takes in place of a
+    /// token.
     ///
     /// # Errors
-    /// As [`Self::rule_runner_proof`], [`Self::admit_spec`] and the creation.
+    /// As [`Self::rule_runner_proof`], [`Self::built`], [`Self::rule_fence`],
+    /// [`Self::admit_spec`] and the creation.
     pub async fn rule_runner_deploy(
         &self,
         request: RuleRunnerDeploy,
@@ -338,50 +494,107 @@ impl LocalMachine {
         now: Timestamp,
     ) -> Result<EnsuredContainer, Error> {
         let proof = self.rule_runner_proof(&request, kind)?;
-        let held = self.held(request.rule)?;
-        let (rule, claims) = self
-            .runner_token(&held, &request.token, &request.claim.authority, github, now)
+        let (_, rule) = self.built(&request.built, github, now).await?;
+        let fence = self
+            .rule_fence(&rule, &request.deploy_lease, Touches::Want(&request.want))
             .await?;
-        // Only a built image of this rule's live generation deploys, so a grant's token and
-        // claim never reach the records a deploy's checks write.
-        let claim = &request.claim;
-        let field = if claim.cluster != rule.cluster || claim.rule != rule.rule {
-            Some(MismatchField::Rule)
-        } else if claim.generation != rule.generation {
-            Some(MismatchField::Generation)
-        } else if !matches!(claim.stage, BuildStage::Built { .. }) {
-            Some(MismatchField::Stage)
-        } else if claim.audience().ok().as_deref() != Some(claims.aud.as_str()) {
-            Some(MismatchField::Audience)
-        } else {
-            None
-        };
-        if let Some(field) = field {
-            return Err(Error::RuleDeployRefused(
-                super::rule_deploy::RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch { field }),
-            ));
-        }
         let local = self.clone().at(Call::daemon_for_operator());
         local.refuse_departing()?;
-        let admitted = local
-            .admit_spec(&request.want, Some(&proof), &[], Admit::Record)
-            .await?;
-        let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
-        let ensured = Box::pin(local.ensure_container(request.want, admitted)).await?;
-        Ok(match ensured {
-            EnsuredContainer::Ensured {
-                now,
-                health,
-                rotation_written,
-                ..
-            } => EnsuredContainer::Ensured {
-                now,
-                health,
-                verified: issued,
-                rotation_written,
-            },
-            refused @ EnsuredContainer::Refused { .. } => refused,
+        under(fence, async move {
+            let admitted = local
+                .admit_spec(&request.want, Some(&proof), &[], Admit::Record)
+                .await?;
+            let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
+            let ensured = Box::pin(local.ensure_container(request.want, admitted)).await?;
+            Ok(match ensured {
+                EnsuredContainer::Ensured {
+                    now,
+                    health,
+                    rotation_written,
+                    ..
+                } => EnsuredContainer::Ensured {
+                    now,
+                    health,
+                    verified: issued,
+                    rotation_written,
+                },
+                refused @ EnsuredContainer::Refused { .. } => refused,
+            })
         })
+        .await
+        .map_err(Error::OperationTask)?
+    }
+
+    /// Take a copy of the rule's Service out of routing and remove it, once a copy this
+    /// Server made to replace it runs and is routed, so a runner can't lower what serves.
+    /// A copy out of routing that this rule made, and a pre-deploy hook of the rule that
+    /// has exited, are removed as they are. Anonymous Volumes go only with a replaced copy.
+    ///
+    /// # Errors
+    /// As [`Self::built`] and [`Self::rule_fence`], [`Error::RuleRunnerRefused`] for a
+    /// copy outside the rule or one no routed copy replaced, and as the removal.
+    pub async fn rule_runner_retire(
+        &self,
+        request: &RuleRunnerRetire,
+        github: &impl Github,
+        now: Timestamp,
+    ) -> Result<EnsuredContainer, Error> {
+        let (_, rule) = self.built(&request.built, github, now).await?;
+        let fence = self
+            .rule_fence(
+                &rule,
+                &request.deploy_lease,
+                Touches::Container(&request.container),
+            )
+            .await?;
+        let machine = self.record().id();
+        let observation = self.docker()?.observation();
+        let old = observation
+            .inspect_managed(&request.container, &machine)
+            .await?;
+        let made_by_rule = matches!(
+            self.docker()?.lifecycle().admitted_by(&old.container_id).await?,
+            Some(AdmittedBy::Rule { rule: made_by, .. }) if made_by == rule.rule
+        );
+        let replacement_routed = match old.replaced_by {
+            Some(new) => observation
+                .inspect_managed(&new, &machine)
+                .await
+                .is_ok_and(|new| new.runtime.is_running() && *new.rotation() == CopyRotation::In),
+            None => false,
+        };
+        let wants = retire_wants(&rule, &old, made_by_rule, replacement_routed).map_err(refused)?;
+        let local = self.clone().at(Call::daemon_for_operator());
+        under(fence, async move {
+            let mut ensured = None;
+            for want in wants {
+                let now = Box::pin(local.ensure_container(want, None)).await?;
+                if matches!(now, EnsuredContainer::Refused { .. }) {
+                    return Ok(now);
+                }
+                ensured = Some(now);
+            }
+            ensured.ok_or_else(|| refused(RuleRunnerRefusal::NotTheRules))
+        })
+        .await
+        .map_err(Error::OperationTask)?
+    }
+
+    /// Admit a runner's step under `lease`, which must be this Server's live grant for the
+    /// rule's own Environment.
+    async fn rule_fence(
+        &self,
+        rule: &AutoDeployRule,
+        lease: &DeployLease,
+        touches: Touches<'_>,
+    ) -> Result<Option<DeployFence>, Error> {
+        if lease.environment != rule.namespace {
+            return Err(Error::DeployLeaseLost);
+        }
+        self.clone()
+            .at(Call::daemon_for_operator())
+            .deploy_fence(Some(lease), touches)
+            .await
     }
 
     /// The claims of a runner's `token` for `held`, checked before anything is written:
@@ -463,6 +676,70 @@ pub(crate) fn check_hold(
     })))
 }
 
+/// What removing `old` asks of this Server, given whether this rule made it and whether a
+/// copy this Server made to replace it runs and is routed.
+fn retire_wants(
+    rule: &AutoDeployRule,
+    old: &ContainerObservation,
+    made_by_rule: bool,
+    replacement_routed: bool,
+) -> Result<Vec<ContainerWant>, RuleRunnerRefusal> {
+    if !of_rule(rule, old) {
+        return Err(RuleRunnerRefusal::NotTheRules);
+    }
+    let locator = ContainerLocator::Id(old.container_id);
+    let gone = |drain, anonymous_volumes| ContainerWant::Gone {
+        container: locator.clone(),
+        drain,
+        anonymous_volumes,
+    };
+    Ok(match old.kind {
+        // A hook that ended has done its one run.
+        ContainerKind::PreDeployHook if !old.runtime.is_running() => {
+            vec![gone(Drain::NONE, AnonymousVolumes::keep())]
+        }
+        ContainerKind::PreDeployHook => return Err(RuleRunnerRefusal::NotTheRules),
+        // A copy out of routing serves nothing, such as a new copy that never came up
+        // healthy. Only one this rule made goes: a person's copy coming up is theirs.
+        ContainerKind::ServiceContainer
+            if matches!(old.rotation(), CopyRotation::Pending | CopyRotation::Out) =>
+        {
+            if !made_by_rule {
+                return Err(RuleRunnerRefusal::NotTheRules);
+            }
+            // An Out copy may still finish requests a proxy sent it.
+            let drain = if *old.rotation() == CopyRotation::Out {
+                Drain::DEFAULT
+            } else {
+                Drain::NONE
+            };
+            vec![gone(drain, AnonymousVolumes::keep())]
+        }
+        ContainerKind::ServiceContainer => {
+            if !replacement_routed {
+                return Err(RuleRunnerRefusal::NotReplaced);
+            }
+            vec![
+                ContainerWant::Out {
+                    container: locator.clone(),
+                    allow_empty: false,
+                    expect: None,
+                },
+                gone(Drain::DEFAULT, AnonymousVolumes::of(old, |_| true)),
+            ]
+        }
+    })
+}
+
+/// Whether `copy` is one of `rule`'s Services in its Environment.
+fn of_rule(rule: &AutoDeployRule, copy: &ContainerObservation) -> bool {
+    copy.namespace == rule.namespace
+        && rule
+            .services
+            .iter()
+            .any(|service| service.name == *copy.service_name())
+}
+
 /// The body of `held` when a key trusted now signed it for `cluster`.
 fn trusted_body(
     record: &LocalMachineRecord,
@@ -478,8 +755,27 @@ fn trusted_body(
 }
 
 /// Where a runner dials each Server of `rule`: its Management Identity, at
-/// [`MANAGEMENT_PORT`] on its public IP and each endpoint it advertises.
-fn rule_machines(record: &LocalMachineRecord, rule: &AutoDeployRule) -> Vec<RuleMachine> {
+/// [`MANAGEMENT_PORT`] on its public IP and each endpoint it advertises. This Server's
+/// identity is its own key's; another's is what it published to the live view, `None`
+/// until this Server has heard it.
+fn rule_machines(
+    record: &LocalMachineRecord,
+    live: Option<&crate::owners::ViewedMachines>,
+    rule: &AutoDeployRule,
+) -> Vec<RuleMachine> {
+    let identity = |machine: &ployz_core::Machine| {
+        if machine.id == record.id() {
+            return Some(record.management_secret().public_key());
+        }
+        machine.runtime.management_identity.or_else(|| {
+            live?
+                .observations
+                .iter()
+                .find(|observed| observed.id == machine.id)?
+                .runtime
+                .management_identity
+        })
+    };
     record
         .assignments()
         .iter()
@@ -494,7 +790,7 @@ fn rule_machines(record: &LocalMachineRecord, rule: &AutoDeployRule) -> Vec<Rule
             ips.dedup();
             RuleMachine {
                 id: machine.id,
-                management_identity: machine.runtime.management_identity,
+                management_identity: identity(machine),
                 addresses: ips
                     .into_iter()
                     .map(|ip| std::net::SocketAddr::new(ip, MANAGEMENT_PORT))

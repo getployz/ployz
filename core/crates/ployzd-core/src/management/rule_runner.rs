@@ -10,8 +10,9 @@ use std::{sync::Arc, time::Duration};
 
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use ployz_core::{
-    ContainerKind, MintBuildGrantRequest, RULE_RUNNER_REQUEST_BYTES, RpcError, RpcErrorCode,
-    RuleRunnerReply, RuleRunnerRequest, authority::Timestamp,
+    ContainerKind, MintBuildGrantRequest, RULE_RUNNER_HOOK_RAN, RULE_RUNNER_NO_RULE,
+    RULE_RUNNER_REQUEST_BYTES, RpcError, RpcErrorCode, RuleRunnerReply, RuleRunnerRequest,
+    authority::{AuthorityRefusal, MismatchField, Timestamp},
 };
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -21,7 +22,11 @@ use crate::{
     docker::ImageIngest,
     machine::{
         LocalMachine, LocalMachineError as Error,
-        local_machine::rule_grant::{Github, GithubOnline},
+        local_machine::{
+            rule_deploy::RuleDeployRefusal,
+            rule_grant::{Github, GithubOnline},
+            rule_runner::RuleRunnerRefusal,
+        },
     },
 };
 
@@ -160,6 +165,10 @@ async fn answer(
                             RuleRunnerReply::Refused(_)
                             | RuleRunnerReply::CheckedIn(_)
                             | RuleRunnerReply::Granted(_)
+                            | RuleRunnerReply::LeaseAcquired(_)
+                            | RuleRunnerReply::LeaseRenewed(_)
+                            | RuleRunnerReply::LeaseReleased(_)
+                            | RuleRunnerReply::Copies(_)
                             | RuleRunnerReply::Ensured(_) => Answered::Served,
                         };
                         (reply, answered)
@@ -205,6 +214,15 @@ pub(crate) async fn handle(
             .await
             .map(RuleRunnerReply::CheckedIn),
         RuleRunnerRequest::Grant(grant) => return mint(&grant, local, builds, github, now).await,
+        RuleRunnerRequest::Lease(lease) => local.rule_runner_lease(*lease, github, now).await,
+        RuleRunnerRequest::Copies(copies) => local
+            .rule_runner_copies(&copies, github, now)
+            .await
+            .map(RuleRunnerReply::Copies),
+        RuleRunnerRequest::Retire(retire) => local
+            .rule_runner_retire(&retire, github, now)
+            .await
+            .map(|ensured| RuleRunnerReply::Ensured(Box::new(ensured))),
         RuleRunnerRequest::Deploy(deploy) => local
             .rule_runner_deploy(*deploy, ContainerKind::ServiceContainer, github, now)
             .await
@@ -276,6 +294,7 @@ fn refused(error: &Error) -> RpcError {
         Error::RuleHeadUnread(_) | Error::NotParticipating | Error::DockerUnavailable => {
             RpcErrorCode::Unavailable
         }
+        Error::DeployLeaseLost | Error::DeployLeaseHeld => RpcErrorCode::Conflict,
         _ => {
             // The caller proved no key, so it learns nothing of this Server's insides.
             tracing::warn!(error = %ployz_core::error_chain::row(error), "a rule runner's request failed");
@@ -292,5 +311,18 @@ fn refused(error: &Error) -> RpcError {
     } else {
         ployz_core::error_chain::row(error)
     };
-    RpcError::new(code, message)
+    let refusal = RpcError::new(code, message);
+    let reason = if matches!(error, Error::RuleRunnerRefused(RuleRunnerRefusal::NoRule)) {
+        RULE_RUNNER_NO_RULE
+    } else if matches!(
+        error,
+        Error::RuleDeployRefused(RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch {
+            field: MismatchField::HookRun,
+        }))
+    ) {
+        RULE_RUNNER_HOOK_RAN
+    } else {
+        return refusal;
+    };
+    refusal.with_details(serde_json::json!({ "reason": reason }))
 }

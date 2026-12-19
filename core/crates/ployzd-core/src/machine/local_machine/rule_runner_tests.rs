@@ -6,7 +6,8 @@ use std::{
 };
 
 use ployz_core::{
-    EnvValue, GithubToken, Namespace, RuleInstall, SealedScope, ServiceName,
+    DeployLeaseAcquired, DeployLeaseReleased, DeployLeaseRenewed, EnvValue, GithubToken, Namespace,
+    RuleInstall, SealedScope, ServiceName,
     authority::{
         BuildClaim, BuildStage, BuiltImageDigest, CommitSha, GithubClaims, Signed, Signer,
         rule::template,
@@ -180,6 +181,14 @@ impl Fixture {
             )
             .await
             .map(|admitted| admitted.verified)
+    }
+}
+
+/// A lease no Server granted: checks that refuse before the fence never read it.
+fn unheld_lease() -> ployz_core::DeployLease {
+    ployz_core::DeployLease {
+        environment: Namespace::parse("app").unwrap(),
+        lease_id: ployz_core::DeployLeaseId::parse("0".repeat(32)).unwrap(),
     }
 }
 
@@ -599,11 +608,14 @@ async fn a_runner_deploys_only_what_the_held_rule_approves() {
     let built = fixture.runner_built(&rule);
     let built_aud = built.audience().unwrap();
     let request = |token: GithubToken, spec: &Value, kind: &str| RuleRunnerDeploy {
-        rule: rule.rule,
-        token,
-        claim: built.clone(),
+        built: RuleBuilt {
+            rule: rule.rule,
+            token,
+            claim: built.clone(),
+            reader: None,
+        },
+        deploy_lease: unheld_lease(),
         want: want(kind, spec),
-        reader: None,
     };
     let valid = request(
         token(&built_aud, "built", |_| {}),
@@ -700,7 +712,10 @@ async fn a_runner_deploys_only_what_the_held_rule_approves() {
         (
             "a rule no Server holds",
             RuleRunnerDeploy {
-                rule: ployz_core::RuleId::from_bytes([0x22; 16]),
+                built: RuleBuilt {
+                    rule: ployz_core::RuleId::from_bytes([0x22; 16]),
+                    ..valid.built.clone()
+                },
                 ..valid.clone()
             },
             ContainerKind::ServiceContainer,
@@ -820,11 +835,14 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
         (ContainerKind::PreDeployHook, "pre_deploy_hook"),
     ] {
         let deploy = RuleRunnerDeploy {
-            rule: rule.rule,
-            token: forged.clone(),
-            claim: built.clone(),
+            built: RuleBuilt {
+                rule: rule.rule,
+                token: forged.clone(),
+                claim: built.clone(),
+                reader: None,
+            },
+            deploy_lease: unheld_lease(),
             want: want(slot, &spec),
-            reader: None,
         };
         assert_eq!(
             why(fixture
@@ -836,11 +854,14 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
     }
     // A check-in token is GitHub's, but names no build: refused before any record too.
     let check_in_token = RuleRunnerDeploy {
-        rule: rule.rule,
-        token: token(&aud, "as-deploy", |_| {}),
-        claim: built,
+        built: RuleBuilt {
+            rule: rule.rule,
+            token: token(&aud, "as-deploy", |_| {}),
+            claim: built,
+            reader: None,
+        },
+        deploy_lease: unheld_lease(),
         want: want("service_container", &spec),
-        reader: None,
     };
     assert_eq!(
         why(fixture
@@ -857,11 +878,14 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
     // A grant's token names a grant's claim: no deploy takes it, before any record.
     let grant_claim = claim_for(fixture.cluster, &rule);
     let grant_as_deploy = RuleRunnerDeploy {
-        rule: rule.rule,
-        token: token(&grant_claim.audience().unwrap(), "grant-as-deploy", |_| {}),
-        claim: grant_claim,
+        built: RuleBuilt {
+            rule: rule.rule,
+            token: token(&grant_claim.audience().unwrap(), "grant-as-deploy", |_| {}),
+            claim: grant_claim,
+            reader: None,
+        },
+        deploy_lease: unheld_lease(),
         want: want("service_container", &spec),
-        reader: None,
     };
     assert_eq!(
         why(fixture
@@ -875,4 +899,388 @@ async fn a_runner_without_a_github_token_reaches_no_record() {
             .await),
         "Stage"
     );
+}
+
+#[tokio::test]
+async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
+    let fixture = fixture().await;
+    let db = fixture.sealed("db-secret");
+    let spec = fixture.runner_spec(&db);
+    let (rule, install) = fixture.runner_rule(&spec);
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    let github = counted(commit());
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "check-in", |_| {}), Some(install)),
+            &github,
+        )
+        .await
+        .unwrap();
+    let built = fixture.runner_built(&rule);
+    let proof = |token: GithubToken, claim: &BuildClaim| RuleBuilt {
+        rule: rule.rule,
+        token,
+        claim: claim.clone(),
+        reader: None,
+    };
+    let built_proof = || proof(token(&built.audience().unwrap(), "built", |_| {}), &built);
+    let acquire = |built: RuleBuilt, run: &str| RuleRunnerLease {
+        built,
+        step: RuleLeaseStep::Acquire {
+            holder_run: ployz_core::DeploymentLogId::parse(run).unwrap(),
+            resend_key: ployz_core::DeployLeaseResendKey::random(),
+            ttl_seconds: 60,
+        },
+    };
+    let lease = |request| fixture.machine.rule_runner_lease(request, &github, now());
+
+    // Only a build of the rule's live generation takes a lease, never a check-in's or a
+    // grant's token.
+    let check_in_token = proof(token(&aud, "lease-check-in", |_| {}), &built);
+    assert_eq!(why(lease(acquire(check_in_token, "a")).await), "Audience");
+    let grant = claim_for(fixture.cluster, &rule);
+    let grant_token = proof(
+        token(&grant.audience().unwrap(), "lease-grant", |_| {}),
+        &grant,
+    );
+    assert_eq!(why(lease(acquire(grant_token, "a")).await), "Stage");
+
+    // A claim built with another attest key opened none of this Cluster's secrets.
+    let foreign = BuildClaim {
+        stage: BuildStage::Built {
+            image: BuiltImageDigest::parse(&format!("sha256:{IMAGE}")).unwrap(),
+            attest: ployz_core::authority::AttestKey::parse(&"9".repeat(64)).unwrap(),
+        },
+        ..built.clone()
+    };
+    let foreign_token = proof(
+        token(&foreign.audience().unwrap(), "lease-foreign", |_| {}),
+        &foreign,
+    );
+    assert_eq!(why(lease(acquire(foreign_token, "a")).await), "AttestKey");
+
+    // Another Environment's lease is not the rule's to end.
+    let other = fixture
+        .machine
+        .acquire_deploy_lease(ployz_core::AcquireDeployLeaseRequest {
+            environment: Namespace::parse("other").unwrap(),
+            holder_run: ployz_core::DeploymentLogId::parse("other").unwrap(),
+            resend_key: ployz_core::DeployLeaseResendKey::random(),
+            ttl_seconds: 60,
+        })
+        .await
+        .unwrap();
+    let DeployLeaseAcquired::Granted {
+        lease_id: other, ..
+    } = other
+    else {
+        panic!("the other Environment is free");
+    };
+    assert!(matches!(
+        lease(RuleRunnerLease {
+            built: built_proof(),
+            step: RuleLeaseStep::Release { lease_id: other },
+        })
+        .await
+        .unwrap(),
+        RuleRunnerReply::LeaseReleased(DeployLeaseReleased::Lost)
+    ));
+    assert!(
+        fixture
+            .machine
+            .deploy_leases
+            .granted(&Namespace::parse("other").unwrap(), other)
+    );
+    assert!(matches!(
+        lease(RuleRunnerLease {
+            built: built_proof(),
+            step: RuleLeaseStep::Renew { lease_id: other },
+        })
+        .await
+        .unwrap(),
+        RuleRunnerReply::LeaseRenewed(DeployLeaseRenewed::Lost)
+    ));
+
+    let RuleRunnerReply::LeaseAcquired(DeployLeaseAcquired::Granted { lease_id, .. }) =
+        lease(acquire(built_proof(), "a")).await.unwrap()
+    else {
+        panic!("a built claim takes the free lease");
+    };
+    // The Server leased the rule's own Environment: a second run waits on it there.
+    let RuleRunnerReply::LeaseAcquired(DeployLeaseAcquired::Held { holder_run, .. }) =
+        lease(acquire(built_proof(), "b")).await.unwrap()
+    else {
+        panic!("a second run is held");
+    };
+    // The holder's name stays with the Server: it may be a person's run.
+    assert_eq!(holder_run, None);
+
+    let deploy = |deploy_lease| RuleRunnerDeploy {
+        built: built_proof(),
+        deploy_lease,
+        want: want("service_container", &spec),
+    };
+    let held = ployz_core::DeployLease {
+        environment: app(),
+        lease_id,
+    };
+    let lost = |result: Result<EnsuredContainer, Error>| {
+        assert!(
+            matches!(result, Err(Error::DeployLeaseLost)),
+            "refused as lost: {result:?}"
+        );
+    };
+    // A lease of another Environment, or one this Server never granted, fences nothing in.
+    lost(
+        fixture
+            .machine
+            .rule_runner_deploy(
+                deploy(ployz_core::DeployLease {
+                    environment: Namespace::parse("other").unwrap(),
+                    lease_id,
+                }),
+                ContainerKind::ServiceContainer,
+                &github,
+                now(),
+            )
+            .await,
+    );
+    lost(
+        fixture
+            .machine
+            .rule_runner_deploy(
+                deploy(unheld_lease()),
+                ContainerKind::ServiceContainer,
+                &github,
+                now(),
+            )
+            .await,
+    );
+    // Once released, a late step of the run is refused too.
+    let RuleRunnerReply::LeaseReleased(DeployLeaseReleased::Released {
+        held_throughout: true,
+    }) = lease(RuleRunnerLease {
+        built: built_proof(),
+        step: RuleLeaseStep::Release { lease_id },
+    })
+    .await
+    .unwrap()
+    else {
+        panic!("the release says the lease was held throughout");
+    };
+    lost(
+        fixture
+            .machine
+            .rule_runner_deploy(
+                deploy(held),
+                ContainerKind::ServiceContainer,
+                &github,
+                now(),
+            )
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn a_runner_takes_no_lease_on_a_server_its_rule_does_not_name() {
+    let fixture = fixture().await;
+    let db = fixture.sealed("db-secret");
+    let spec = fixture.runner_spec(&db);
+    let (mut rule, install) = fixture.runner_rule(&spec);
+    // Waypost carries a rule to every Server of the Cluster, not only the ones it names.
+    rule.machines = vec![ployz_core::MachineId::random()];
+    let held = HeldRule::new(
+        Signed::sign(&rule, &fixture.signer).unwrap(),
+        install.templates,
+    )
+    .unwrap();
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| {
+            store.write_setting(crate::machine::waypost::setting::Value::Rule(Box::new(
+                held,
+            )))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let built = fixture.runner_built(&rule);
+    let request = RuleRunnerLease {
+        built: RuleBuilt {
+            rule: rule.rule,
+            token: token(&built.audience().unwrap(), "elsewhere", |_| {}),
+            claim: built,
+            reader: None,
+        },
+        step: RuleLeaseStep::Acquire {
+            holder_run: ployz_core::DeploymentLogId::parse("a").unwrap(),
+            resend_key: ployz_core::DeployLeaseResendKey::random(),
+            ttl_seconds: 60,
+        },
+    };
+    assert_eq!(
+        why(fixture
+            .machine
+            .rule_runner_lease(request, &counted(commit()), now())
+            .await),
+        "Machine"
+    );
+}
+
+/// A copy of `service` in `namespace` of `kind`, in `rotation`, running or exited.
+fn copy(
+    namespace: &str,
+    service: &str,
+    kind: ContainerKind,
+    rotation: CopyRotation,
+    running: bool,
+) -> ContainerObservation {
+    let resolved = requested(&json!({
+        "name": service,
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "ployz-build/web@sha256:".to_owned() + IMAGE, "pull_policy": "missing"}
+    }))
+    .to_resolved(
+        ployz_core::ServiceId::parse("c".repeat(32)).unwrap(),
+        ployz_core::ResolvedUpdateConfig::default(),
+    )
+    .unwrap();
+    ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+        container_id: ployz_core::ContainerId::parse("a".repeat(64)).unwrap(),
+        display_name: format!("{service}-1"),
+        created_at_unix_nanos: 0,
+        machine_id: ployz_core::MachineId::random(),
+        namespace: Namespace::parse(namespace).unwrap(),
+        kind,
+        runtime: if running {
+            ployz_core::ContainerRuntimeObservation::Running {
+                health: ployz_core::HealthObservation::NotConfigured,
+            }
+        } else {
+            ployz_core::ContainerRuntimeObservation::Exited { code: 0 }
+        },
+        effective_healthcheck: None,
+        resolved_spec: resolved,
+        address: None,
+        labels: BTreeMap::new(),
+        rotation: Some(rotation),
+        r#gen: None,
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+        handed_off: None,
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_runner_lists_and_removes_only_its_rules_own_copies() {
+    let fixture = fixture().await;
+    let spec = fixture.runner_spec(&fixture.sealed("db-secret"));
+    let (rule, _) = fixture.runner_rule(&spec);
+    let service = ContainerKind::ServiceContainer;
+    let hook = ContainerKind::PreDeployHook;
+    let removes = |old: &ContainerObservation, made_by_rule, replacement_routed| {
+        retire_wants(&rule, old, made_by_rule, replacement_routed)
+            .map(|wants| {
+                wants
+                    .iter()
+                    .map(|want| {
+                        if matches!(want, ContainerWant::Out { .. }) {
+                            "out"
+                        } else if matches!(want, ContainerWant::Gone { .. }) {
+                            "gone"
+                        } else {
+                            "other"
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("+")
+            })
+            .map_err(|refusal| format!("{refusal:?}"))
+    };
+    let cases = [
+        // Copies listing and removal both stop at the rule's Environment and Services.
+        (
+            "another Environment",
+            copy("other", "web", service, CopyRotation::In, true),
+            true,
+            true,
+            Err("NotTheRules"),
+        ),
+        (
+            "another Service",
+            copy("app", "db", service, CopyRotation::In, true),
+            true,
+            true,
+            Err("NotTheRules"),
+        ),
+        // A routed copy goes only once its routed replacement runs, and leaves routing first.
+        (
+            "a routed copy nothing replaced",
+            copy("app", "web", service, CopyRotation::In, true),
+            true,
+            false,
+            Err("NotReplaced"),
+        ),
+        (
+            "a replaced routed copy",
+            copy("app", "web", service, CopyRotation::In, true),
+            false,
+            true,
+            Ok("out+gone"),
+        ),
+        // A copy out of routing goes only when this rule made it: a person's stays.
+        (
+            "a person's copy coming up",
+            copy("app", "web", service, CopyRotation::Pending, true),
+            false,
+            false,
+            Err("NotTheRules"),
+        ),
+        (
+            "the rule's unhealthy copy",
+            copy("app", "web", service, CopyRotation::Pending, false),
+            true,
+            false,
+            Ok("gone"),
+        ),
+        (
+            "the rule's copy out of routing",
+            copy("app", "web", service, CopyRotation::Out, true),
+            true,
+            false,
+            Ok("gone"),
+        ),
+        // A hook goes once it has exited.
+        (
+            "a running hook",
+            copy("app", "web", hook, CopyRotation::Pending, true),
+            true,
+            true,
+            Err("NotTheRules"),
+        ),
+        (
+            "an exited hook",
+            copy("app", "web", hook, CopyRotation::Pending, false),
+            false,
+            false,
+            Ok("gone"),
+        ),
+    ];
+    for (case, old, made_by_rule, replacement_routed, expected) in cases {
+        assert_eq!(
+            removes(&old, made_by_rule, replacement_routed),
+            expected.map(str::to_owned).map_err(str::to_owned),
+            "{case}"
+        );
+        assert_eq!(
+            of_rule(&rule, &old),
+            old.namespace == app() && old.service_name() == &web(),
+            "{case} listed"
+        );
+    }
 }

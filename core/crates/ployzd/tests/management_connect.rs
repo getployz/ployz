@@ -1954,6 +1954,7 @@ async fn build_grant_contract() {
     // A Management Capability's key holds no grant, so it cannot push.
     let stranger = open_grant_registry(
         &BuildGrant::new(*capability.machine(), *capability.client_secret()),
+        &[],
         relay,
     )
     .await
@@ -1966,7 +1967,7 @@ async fn build_grant_contract() {
             .is_err()
     );
 
-    let registry = open_grant_registry(&grant, relay).await.unwrap();
+    let registry = open_grant_registry(&grant, &[], relay).await.unwrap();
     let base = format!("http://{}/v2/ployz-build/web", registry.address());
     let blob = format!("{base}/blobs/sha256:{}", "a".repeat(64));
     assert_eq!(http.head(&blob).send().await.unwrap().status(), 200);
@@ -2029,7 +2030,7 @@ async fn build_grant_contract() {
     );
     assert!(inspected.expires_in_seconds > 0);
     assert_eq!(http.head(&blob).send().await.unwrap().status(), 403);
-    let again = open_grant_registry(&grant, relay).await.unwrap();
+    let again = open_grant_registry(&grant, &[], relay).await.unwrap();
     assert!(
         http.get(format!("http://{}/v2/", again.address()))
             .send()
@@ -2063,7 +2064,7 @@ async fn holder_contract() {
     let http = ployz_core::http_client();
     let blob = format!("/v2/ployz-build/web/blobs/sha256:{}", "a".repeat(64));
     let status = async |secret: [u8; 32], method: reqwest::Method, path: &str| {
-        let registry = open_grant_registry(&BuildGrant::new(dial, secret), &machine.relay)
+        let registry = open_grant_registry(&BuildGrant::new(dial, secret), &[], &machine.relay)
             .await
             .unwrap();
         http.request(method, format!("http://{}{path}", registry.address()))
@@ -2105,7 +2106,9 @@ async fn already_held_contract() {
     let http = ployz_core::http_client();
     let head = async |reference: String| {
         let (id, grant) = machine.mint();
-        let registry = open_grant_registry(&grant, &machine.relay).await.unwrap();
+        let registry = open_grant_registry(&grant, &[], &machine.relay)
+            .await
+            .unwrap();
         let manifests = format!("http://{}/v2/ployz-build/web/manifests", registry.address());
         let status = http
             .head(format!("{manifests}/{reference}"))
@@ -2661,6 +2664,10 @@ async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
                 ployz_core::RuleRunnerReply::Refused(error) => error.code,
                 other @ (ployz_core::RuleRunnerReply::CheckedIn(_)
                 | ployz_core::RuleRunnerReply::Granted(_)
+                | ployz_core::RuleRunnerReply::LeaseAcquired(_)
+                | ployz_core::RuleRunnerReply::LeaseRenewed(_)
+                | ployz_core::RuleRunnerReply::LeaseReleased(_)
+                | ployz_core::RuleRunnerReply::Copies(_)
                 | ployz_core::RuleRunnerReply::Ensured(_)) => {
                     panic!("an unauthenticated request was answered: {other:?}")
                 }

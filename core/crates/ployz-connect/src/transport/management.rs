@@ -67,7 +67,7 @@ struct Shared {
 }
 
 /// A dial in the current batch. When it has connected or failed, the batch takes no more.
-struct Joined {
+pub(super) struct Joined {
     batch: Arc<Mutex<Option<Arc<Shared>>>>,
     endpoints: Arc<Shared>,
 }
@@ -147,7 +147,7 @@ impl ManagementRelay {
     }
 }
 
-struct ManagementEndpoint {
+pub(super) struct ManagementEndpoint {
     endpoint: IrohEndpoint,
     runtime: tokio::runtime::Handle,
 }
@@ -190,23 +190,33 @@ pub(super) fn endpoint(secret: SecretKey, relay: &ManagementRelay) -> iroh::endp
         .transport_config(transport())
 }
 
+/// Dial `machine` over the relay and, unless the relay is the only path, each of
+/// `addresses` at its management port.
 pub(super) async fn dial(
     endpoint: &IrohEndpoint,
     machine: PublicKey,
+    addresses: &[IpAddr],
     relay: &ManagementRelay,
     alpn: &[u8],
 ) -> Result<iroh::endpoint::Connection, iroh::endpoint::ConnectError> {
+    let direct = if relay.relay_only { &[][..] } else { addresses };
     endpoint
         .connect(
-            EndpointAddr::new(machine).with_relay_url(relay.url.clone()),
+            EndpointAddr::new(machine)
+                .with_relay_url(relay.url.clone())
+                .with_addrs(
+                    direct
+                        .iter()
+                        .map(|ip| TransportAddr::Ip(SocketAddr::new(*ip, relay.port))),
+                ),
             alpn,
         )
         .await
 }
 
-type Paths = Vec<(EndpointAddr, Arc<ManagementEndpoint>)>;
+pub(super) type Paths = Vec<(EndpointAddr, Arc<ManagementEndpoint>)>;
 
-async fn bind_paths(
+pub(super) async fn bind_paths(
     machine: PublicKey,
     addresses: &[IpAddr],
     relay: &ManagementRelay,
@@ -246,7 +256,7 @@ async fn bind_paths(
     Ok((paths, joined))
 }
 
-async fn race(
+pub(super) async fn race(
     paths: Vec<(EndpointAddr, Arc<ManagementEndpoint>)>,
     alpn: &[u8],
     stage: &str,

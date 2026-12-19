@@ -243,9 +243,9 @@ Ployz's pinned builder, and each server checks that the image is the one built f
 current head, under these settings. **Servers → Builds**
 offers it for each repository a rule builds from: **Add workflow** and **Update workflow** show
 the file and open GitHub to commit it. It builds on every push to a branch.
-Until a rule for the pushed branch is on and approved, that push's run ends without building,
-with `Ployz Cloud has nothing for this run to build.` A run Ployz refuses for another reason fails
-and says why. When Ployz's pinned builder changes, **Update workflow** shows the new file: commit
+Until a rule for the repository is on and approved, a push's run ends without building, with
+`No automatic deploy rule on this Cluster builds this repository.` A run Ployz refuses for another
+reason fails and says why. When Ployz's pinned builder changes, **Update workflow** shows the new file: commit
 it and approve the rule again, since a rule pins the builder it was approved with.
 Commit it exactly as Ployz gives it:
 
@@ -255,9 +255,6 @@ on:
   push:
     branches: ['**']
   workflow_dispatch:
-    inputs:
-      cloud: { required: false, type: string }
-      commit: { required: false, type: string }
 permissions:
   contents: read
   id-token: write
@@ -266,18 +263,19 @@ jobs:
     if: github.event_name != 'push' || vars.PLOYZ_BRANCH == '' || github.ref_name == vars.PLOYZ_BRANCH
     uses: getployz/build/.github/workflows/build.yml@338f9275bb08e04068951e81ee81b2a82c383d5c
     with:
-      cloud: ${{ inputs.cloud || vars.PLOYZ_CLOUD || 'https://ployz.dev' }}
-      commit: ${{ inputs.commit }}
+      cluster: ${{ vars.PLOYZ_CLUSTER }}
 ```
 
-Nothing in it names your branch or your Ployz Cloud, so commit it unchanged: hosted Ployz Cloud
-dispatches a rebuild only with this exact file, and **Builds** reads any other as **Uses an older
-workflow**. Each server checks that a push was to the rule's branch. To skip pushes to other
-branches, set the repository variable `PLOYZ_BRANCH` to the rule's branch, such as `main`, as the
-dialog names it, in the repository's **Settings → Secrets and variables → Actions → Variables**.
-A self-hosted Ployz Cloud sets `PLOYZ_CLOUD` there to its own address, such as
-`https://ployz.example.com`. A repository with this file builds on GitHub only under its rules: a
-deploy of another environment from it builds on your servers.
+Nothing in it names your branch or your cluster, so commit it unchanged: **Builds** reads any
+other file as **Uses an older workflow**. The run talks to your servers directly, with Ployz Cloud
+out of the way: set the repository variable `PLOYZ_CLUSTER`, in the repository's **Settings →
+Secrets and variables → Actions → Variables**, to `<sealing public key>:<server identity>@<ip>`
+for one of the rule's servers. The run checks in there and learns where the others are. Each server checks
+that a push was to the rule's branch. To skip pushes to other branches, set the variable
+`PLOYZ_BRANCH` there to the rule's branch, such as `main`. The run takes each server's deploy lock
+for the environment, so it waits while another deploy there runs. A repository with this file
+builds on GitHub only under its rules: a deploy of another environment from it builds on your
+servers.
 
 - **A saved change waits for you.** A Save or Deploy in the dashboard, or `ployz deploy`, signs
   the change with the rule. A change saved without it, such as a CLI save with no deploy, to a service the rule covers, its settings or

@@ -111,12 +111,14 @@ impl Drop for GrantRegistry {
     }
 }
 
-/// Dial the grant's Machine on the Build Grant ALPN and forward a loopback listener to it.
+/// Dial the grant's Machine on the Build Grant ALPN, over the relay and each of
+/// `addresses`, and forward a loopback listener to it.
 ///
 /// # Errors
 /// Returns bind, dial, or listener failures.
 pub async fn open_grant_registry(
     grant: &BuildGrant,
+    addresses: &[std::net::IpAddr],
     relay: &ManagementRelay,
 ) -> io::Result<GrantRegistry> {
     let machine = PublicKey::from_bytes(grant.machine().as_bytes())
@@ -125,7 +127,7 @@ pub async fn open_grant_registry(
         .bind()
         .await
         .map_err(io::Error::other)?;
-    let connection = management::dial(&endpoint, machine, relay, BUILD_GRANT_ALPN)
+    let connection = management::dial(&endpoint, machine, addresses, relay, BUILD_GRANT_ALPN)
         .await
         .map_err(io::Error::other)?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;

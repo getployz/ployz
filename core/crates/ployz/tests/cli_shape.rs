@@ -1385,6 +1385,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "text the build runner composes from the Build Grant Cloud signed",
     ),
     (
+        "BuildCommandError::Unfinished.0",
+        "the rule runner's report of each step a Server refused, with the text the Server's daemon sent",
+    ),
+    (
         "BuildCommandError::Sealed.0",
         "text the build runner composes from the Build Grant Cloud signed",
     ),

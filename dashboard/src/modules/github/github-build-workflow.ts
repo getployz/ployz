@@ -38,10 +38,9 @@ jobs:
 `;
 
 /**
- * The workflow a repository under an automatic deploy rule or a preview rule runs. A push to any branch, not a tag,
- * builds, since a preview builds on its own push run, and each Server checks the branch against the rule. A dispatch builds an
- * approved or reviewed `commit`. No file names a customer's branch or Cloud: on a dispatch the minter fills `cloud`;
- * on a push it comes from the repository's `PLOYZ_CLOUD` variable, which only the repository's admins can set.
+ * The workflow a repository under an automatic deploy rule runs. A push to any branch, not a tag, builds, and each
+ * Server checks the branch against the rule. The run talks to the rule's Servers directly, with no Cloud in between:
+ * `PLOYZ_CLUSTER`, a repository variable only its admins can set, names the Cluster and the Server it checks in with.
  * Setting `PLOYZ_BRANCH` skips pushes to other branches.
  */
 export const GITHUB_RULE_WORKFLOW = `name: Ployz build
@@ -49,9 +48,6 @@ on:
   push:
     branches: ['**']
   workflow_dispatch:
-    inputs:
-      cloud: { required: false, type: string }
-      commit: { required: false, type: string }
 permissions:
   contents: read
   id-token: write
@@ -60,8 +56,7 @@ jobs:
     if: github.event_name != 'push' || vars.PLOYZ_BRANCH == '' || github.ref_name == vars.PLOYZ_BRANCH
     uses: getployz/build/.github/workflows/build.yml@${GITHUB_BUILDER_COMMIT}
     with:
-      cloud: \${{ inputs.cloud || vars.PLOYZ_CLOUD || 'https://ployz.dev' }}
-      commit: \${{ inputs.commit }}
+      cluster: \${{ vars.PLOYZ_CLUSTER }}
 `;
 
 /** Every `ployz-build.yml` Ployz offers and dispatches, byte for byte up to line endings. */

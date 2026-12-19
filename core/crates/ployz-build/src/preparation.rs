@@ -507,6 +507,45 @@ fn freeze(
     })
 }
 
+/// Capture `service` from the checkout at `repository`, built the way `settings` says
+/// from its context `root_dir`: the inputs an automatic deploy rule's policy names, with
+/// no Deploy to lower.
+///
+/// # Errors
+/// Refuses a context or Dockerfile missing from the checkout or escaping it.
+pub fn capture_service(
+    repository: &Path,
+    (root_dir, settings): (&str, &ServiceBuildConfig),
+    service: &ployz_core::RequestedServiceSpec,
+    opened: Option<ployz_core::OpenedSealed>,
+) -> Result<CapturedBuild, RpcError> {
+    let repository = repository
+        .canonicalize()
+        .map_err(|_| invalid("checkout directory is unavailable"))?;
+    let context = contained(&repository, &repository, root_dir)?;
+    if !context.is_dir() {
+        return Err(invalid("source root must be a directory"));
+    }
+    let recipe = match settings.build_method {
+        BuildMethod::Dockerfile => {
+            let dockerfile = settings
+                .dockerfile_path
+                .as_deref()
+                .unwrap_or(ployz_core::config::DEFAULT_DOCKERFILE_PATH);
+            let dockerfile = contained(&repository, &context, dockerfile)?;
+            if !dockerfile.is_file() {
+                return Err(invalid("Dockerfile must be a file"));
+            }
+            Recipe::Dockerfile(dockerfile)
+        }
+        BuildMethod::Railpack => Recipe::Railpack {
+            command: settings.command.clone(),
+        },
+    };
+    crate::checkout::capture_service(service, BuildSpec { context, recipe }, opened)
+        .map_err(invalid)
+}
+
 #[must_use]
 pub fn needs_command_modes(deployment: &Value) -> bool {
     deployment

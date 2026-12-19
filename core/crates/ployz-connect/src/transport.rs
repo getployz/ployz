@@ -1,6 +1,7 @@
 mod build_grant;
 pub mod diagnostics;
 mod management;
+mod rule_runner;
 mod ssh_sessions;
 
 pub use build_grant::{GrantRegistry, open_grant_registry};
@@ -10,6 +11,7 @@ use ployz_core::{
     error_chain,
     startup_refusal::{Refusal, StartupRefusal},
 };
+pub use rule_runner::ask_rule_runner;
 
 use std::{
     borrow::Cow,

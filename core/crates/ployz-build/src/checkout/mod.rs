@@ -237,6 +237,23 @@ pub fn capture(
     })
 }
 
+/// Capture one Service's build, with no Deploy around it.
+///
+/// # Errors
+/// As [`capture`].
+pub fn capture_service(
+    service: &RequestedServiceSpec,
+    spec: BuildSpec,
+    opened: Option<OpenedSealed>,
+) -> Result<CapturedBuild, Error> {
+    Ok(CapturedBuild {
+        targets: vec![capture_target(service, spec, opened.as_ref())?],
+        opened,
+        local_cache: LocalCache::Runner,
+        image_runners: ImageRunners::default(),
+    })
+}
+
 fn capture_target(
     service: &RequestedServiceSpec,
     spec: BuildSpec,
