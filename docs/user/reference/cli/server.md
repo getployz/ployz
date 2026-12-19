@@ -87,7 +87,7 @@ See [builds/build-resources-and-cache.md](../../builds/build-resources-and-cache
 
 ## ployz server clean
 
-Remove a Namespace the Servers run that no Environment owns, such as one a failed teardown left behind: its containers, and its Volumes with their data. Without --namespace, lists those Namespaces. It lists the Volumes whose data goes and asks yes or no; --yes answers it, and without a terminal or --yes it fails with exit 4. Signed in to Cloud without --context or --connect, Cloud removes it once you say yes.
+Remove a Namespace the Servers run that no Environment owns, such as one a failed teardown left behind: its containers, and its Volumes with their data. Without --namespace, lists those Namespaces. It lists the Volumes whose data goes and asks yes or no; --yes answers it, and without a terminal or --yes it fails with exit 4.
 
 ```sh
 ployz server clean [OPTIONS]
@@ -118,7 +118,7 @@ See [servers/manage-servers.md](../../servers/manage-servers.md).
 
 ## ployz server forget
 
-Forget a Server: take it out of the Cluster and revoke its keys, as ployz server rm does. It lists the Volumes only that Server holds and asks yes or no. When Cloud manages the Server, Cloud forgets it even with --context or --connect.
+Forget a Server: take it out of the Cluster and revoke its keys, as ployz server rm does. It lists the Volumes only that Server holds and asks yes or no. Another Server takes it out, so run it from an approved device or over SSH on a Server.
 
 Without a Server, forget every Server of the Organization when they were deleted. Cloud tries each Server first, waiting up to ten seconds for it, and refuses while any answers. Projects, settings and Deployment history stay; Volume data on these Servers can't be recovered, and the Organization's enrollment tokens are deleted. The next ployz server add starts over; run ployz deploy afterwards to deploy your Environments to it.
 
@@ -185,7 +185,7 @@ See [servers/manage-servers.md](../../servers/manage-servers.md).
 
 ## ployz server rm
 
-Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. It lists the Volumes only that Server holds and asks yes or no; --yes answers it. Without a terminal or --yes it fails with exit 4, naming what goes. When Cloud manages the Server, Cloud removes it even with --context or --connect.
+Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. It lists the Volumes only that Server holds and asks yes or no; --yes answers it. Without a terminal or --yes it fails with exit 4, naming what goes. Another Server takes it out, so run it from an approved device or over SSH on a Server. Removing the last Server Ployz Cloud manages isn't available.
 
 ```sh
 ployz server rm [OPTIONS] <server>
@@ -243,17 +243,16 @@ See [servers/manage-servers.md](../../servers/manage-servers.md).
 
 ## ployz server upgrade
 
-Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships. Signed in to Cloud without --context or --connect, Cloud runs each upgrade along the Organization's Release Channel; an exact version needs --context. --all has Cloud upgrade every Server behind the Release Channel, one at a time, as the dashboard's Upgrade does, and follows each to its outcome; Ctrl-C stops following, not the upgrade.
+Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships.
 
 ```sh
-ployz server upgrade [OPTIONS] [VERSION] [server]...
+ployz server upgrade [OPTIONS] <VERSION> <server>...
 ```
 
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `<server>` | Server name or ID, in upgrade order. |
-| `--all` | Upgrade every Server behind the Release Channel through Cloud. |
 | `--allow-downgrade` | Move a Server to an older version than it runs without asking. |
 
 See [servers/upgrade-servers.md](../../servers/upgrade-servers.md).

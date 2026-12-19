@@ -291,10 +291,7 @@ ployz volume trash restore [OPTIONS] <ID>
 | Argument | What it does |
 | --- | --- |
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
-| `--project <project>` | Project [default: the only Project]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
 | `<ID>` | Trash entry ID, from ployz volume trash ls. |
-| `--into <NAME>` | Restore this Trash entry as a new Volume in an Environment. |
 | `--replace` | Put it back in place of the Volume's copy on that Server, which goes to its Trash. |
 | `--even-with-data` | With --replace, replace a copy that holds data of its own too. |
 | `--server <NAME>` | Reach this Server through Ployz Cloud, with no SSH. |

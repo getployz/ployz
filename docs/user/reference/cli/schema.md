@@ -1,11 +1,11 @@
 ---
 title: ployz schema
-description: "Print the settings catalog as JSON Schema, with every command at the root: all of it, one Service, or one Setting"
+description: "Print every command as JSON"
 ---
 
 ## ployz schema
 
-Print the settings catalog as JSON Schema, with every command at the root: all of it, one Service, or one Setting
+Print every command as JSON
 
 ```sh
 ployz schema [OPTIONS] [path]

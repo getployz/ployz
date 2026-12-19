@@ -1,11 +1,11 @@
 ---
 title: ployz status
-description: "Show who you are, where commands act, and what is staged, deploying or needs attention"
+description: "Show who you are, where commands act, and this host's Machine"
 ---
 
 ## ployz status
 
-Show who you are, where commands act, and what is staged, deploying or needs attention
+Show who you are, where commands act, and this host's Machine
 
 ```sh
 ployz status [OPTIONS]

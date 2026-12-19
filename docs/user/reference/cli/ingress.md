@@ -36,15 +36,12 @@ ployz ingress use [OPTIONS] <door>
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `<door>` | public or tunnel. One of `public`, `tunnel`. |
 | `--token-stdin` | Read the Cloudflare tunnel token from stdin instead of asking for it. |
-| `--cloudflare-token-stdin` | Read a Cloudflare API token from stdin; Ployz Cloud creates the tunnel and its DNS record. |
-| `--zone <zone>` | The Cloudflare zone generated addresses go under, such as example.com. |
 
 ```text
 Examples:
   ployz ingress use public
   ployz ingress use tunnel
   ployz ingress use tunnel --token-stdin < token.txt
-  ployz ingress use tunnel --cloudflare-token-stdin --zone example.com < api-token.txt
 ```
 
 See [services/cloudflare-tunnel.md](../../services/cloudflare-tunnel.md).
