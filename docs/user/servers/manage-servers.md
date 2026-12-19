@@ -133,8 +133,8 @@ asks you to run `ployz login` first.
 ### Services with a volume
 
 A drain doesn't move a service that writes a [volume](../services/volumes.md) on the server, since
-its data is there. Move each one yourself with **Move to…** on its volume, then deploy, before or
-after the drain. See [Move a volume](../services/move-a-volume.md).
+its data is there. [Move each](../services/move-copy-or-restore-a-volume.md#move-a-volume) with
+**Move to…** on its volume, then deploy, before or after the drain.
 
 ### Turn web traffic off or on
 

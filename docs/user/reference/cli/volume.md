@@ -83,7 +83,7 @@ ployz volume mirror [OPTIONS] --to <SERVER> <volume>
 | `--to <SERVER>` | The Server that gets the Mirror; it shows as VOLUME-SERVER. |
 | `--wait` | Wait until the Mirror holds its first copy. |
 
-See [services/mirror-a-volume.md](../../services/mirror-a-volume.md).
+See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume mirror ls
 
@@ -99,7 +99,7 @@ ployz volume mirror ls [OPTIONS] <volume>
 | `--env <env>` | Environment [default: the Project's Default Environment]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 
-See [services/mirror-a-volume.md](../../services/mirror-a-volume.md).
+See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume mirror rm
 
@@ -117,7 +117,7 @@ ployz volume mirror rm [OPTIONS] <VOLUME-SERVER>
 | `--on <SERVER>` | The Server that holds the Mirror. |
 | `-y, --yes` | Delete without asking. |
 
-See [services/mirror-a-volume.md](../../services/mirror-a-volume.md).
+See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume rename
 
@@ -149,7 +149,7 @@ ployz volume restore [OPTIONS] --backup <DIGEST> --into <NAME>
 | `--backup <DIGEST>` | Restore this backup into a new Volume, Not in use, by the digest `ployz backup list` prints. |
 | `--into <NAME>` | The new Volume's name. |
 
-See [services/restore-a-volume.md](../../services/restore-a-volume.md).
+See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume rm
 
@@ -183,7 +183,7 @@ ployz volume rollback [OPTIONS] --to <SNAPSHOT> <volume>
 | `--to <SNAPSHOT>` | The snapshot, as `ployz volume snapshot` prints it. |
 | `-y, --yes` | Roll back without asking. |
 
-See [services/volumes.md](../../services/volumes.md).
+See [services/move-copy-or-restore-a-volume.md](../../services/move-copy-or-restore-a-volume.md).
 
 ## ployz volume set
 
