@@ -142,7 +142,7 @@ pub(super) async fn enter_chosen(
         .flatten();
     let context = match &selected.source {
         ConnectionSource::Context(name) => Some(name.clone()),
-        _ => None,
+        ConnectionSource::Direct | ConnectionSource::LocalSocket | ConnectionSource::Cloud => None,
     };
     let chosen = Routes::chosen(selected.connections.clone(), single);
     let remembered = context
@@ -150,15 +150,7 @@ pub(super) async fn enter_chosen(
         .map(|context| remembered(config, context))
         .unwrap_or_default();
     if let Some(device) = device {
-        let named = |peer: &Peer| {
-            selected
-                .connections
-                .iter()
-                .any(|connection| connection.machine_id() == Some(&peer.machine_id))
-        };
-        let others: Vec<Connection> = remembered
-            .iter()
-            .filter(|peer| !named(peer))
+        let others: Vec<Connection> = fallback(&selected.connections, &remembered)
             .map(|peer| peer.connection(device))
             .collect();
         selected.connections.extend(others);
@@ -184,6 +176,24 @@ pub(super) async fn enter_chosen(
     Ok(client.with_routes(chosen.from_directory(&peers, device)))
 }
 
+/// The remembered Servers to enter by after `connections`: none unless a connection names
+/// one of them, so a context that now reaches another Cluster never falls back into the old
+/// one, and only those no connection names.
+fn fallback<'a>(
+    connections: &'a [Connection],
+    remembered: &'a [Peer],
+) -> impl Iterator<Item = &'a Peer> {
+    let named = |peer: &Peer| {
+        connections
+            .iter()
+            .any(|connection| connection.machine_id() == Some(&peer.machine_id))
+    };
+    let same_cluster = remembered.iter().any(named);
+    remembered
+        .iter()
+        .filter(move |peer| same_cluster && !named(peer))
+}
+
 /// The Servers each context's entry last listed, beside the config. It holds no secret: a
 /// Server reached through it still checks this computer's Device key.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -193,7 +203,7 @@ struct Remembered {
 }
 
 fn remembered_path(config: &Path) -> PathBuf {
-    config.with_file_name("peers.json")
+    crate::config_dir::ConfigDir::new(config).peers()
 }
 
 fn read_remembered(config: &Path) -> Remembered {
@@ -1148,5 +1158,37 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o077, 0);
+    }
+
+    #[test]
+    fn directory_discovery_falls_back_only_within_the_cluster_a_context_still_names() {
+        let peer = |hex: char| Peer {
+            machine_id: ployz_core::MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+            name: ployz_core::MachineName::parse(format!("machine-{hex}")).unwrap(),
+            identity: ployz_core::ManagementIdentity::from_bytes([hex as u8; 32]),
+            addresses: Vec::new(),
+        };
+        let remembered = [peer('a'), peer('b'), peer('c')];
+        let ssh = |hex: char| {
+            Connection::ssh(crate::context::SshDestination::parse("root@host").unwrap())
+                .with_machine_id(peer(hex).machine_id)
+        };
+        let ids = |connections: &[Connection]| {
+            fallback(connections, &remembered)
+                .map(|peer| peer.name.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(ids(&[ssh('a')]), ["machine-b", "machine-c"]);
+        assert!(
+            ids(&[ssh('d')]).is_empty(),
+            "a context now naming another Cluster's Server must not enter the old one"
+        );
+        assert!(
+            ids(&[Connection::ssh(
+                crate::context::SshDestination::parse("root@host").unwrap()
+            )])
+            .is_empty()
+        );
     }
 }
