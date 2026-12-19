@@ -17,7 +17,7 @@ use std::{
 use ployz_client::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use ployz_core::{
     AcquireDeployLeaseRequest, AnswerWhen, ContainerKind, ContainerRuntimeObservation,
-    ContainerWant, CreationKey, DeployLease, DeployLeaseAcquired, DeployLeaseId,
+    ContainerWant, CopyRotation, CreationKey, DeployLease, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict,
     MachineId, Namespace, NewContainer, ResolvedUpdateConfig, RpcError, RuleCopy, RuleLeaseStep,
     RuleMachine, RuleRunnerCopies, RuleRunnerDeploy, RuleRunnerLease, RuleRunnerReply,
@@ -36,7 +36,9 @@ const LEASE_TTL: Duration = Duration::from_secs(60);
 /// How long a run waits for another run's lease before it gives up.
 const LEASE_PATIENCE: Duration = Duration::from_secs(10 * 60);
 const RENEW_EVERY: Duration = Duration::from_secs(20);
-const HOOK_POLL: Duration = Duration::from_secs(1);
+const POLL: Duration = Duration::from_secs(1);
+/// How long a run waits for every proxy to route a new copy before it retires the old.
+const ROUTED_WITHIN: Duration = Duration::from_secs(30);
 const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// The lease calls of one rule's run, each proven by the built claim of one of its builds.
@@ -347,9 +349,19 @@ async fn replace_everywhere(
                 }
                 None => Err(format!("the lease on Server {} was lost", machine.id)),
             };
-            if let Err(error) = hooked {
-                failures.push(format!("{} pre-deploy hook: {error}", service.service));
-                continue;
+            match hooked {
+                Ok(Hooked::Ran) => {}
+                Ok(Hooked::Earlier) => {
+                    crate::ui::note(format!(
+                        "An earlier run of this build already ran {}'s pre-deploy command, so it rolls {} out. This run leaves it.",
+                        service.service, service.service
+                    ));
+                    continue;
+                }
+                Err(error) => {
+                    failures.push(format!("{} pre-deploy hook: {error}", service.service));
+                    continue;
+                }
             }
         }
         let placed: Vec<MachineId> = if all
@@ -364,8 +376,10 @@ async fn replace_everywhere(
             let olds: Vec<&RuleCopy> = copies
                 .iter()
                 .filter(|copy| {
+                    // A Server records a replacement only of a copy it routes.
                     copy.service == service.service
                         && copy.kind == ContainerKind::ServiceContainer
+                        && copy.rotation == Some(CopyRotation::In)
                         && copy.replaced_by.is_none()
                 })
                 .collect();
@@ -496,16 +510,33 @@ async fn retire(
         deploy_lease: lease.clone(),
         container: old.id,
     }));
-    match ensured(runner, machine, &request).await? {
-        EnsuredContainer::Ensured { .. } => Ok(()),
-        EnsuredContainer::Refused { refusal, .. } => Err(format!(
-            "the Server kept the old copy {}: {refusal:?}",
-            old.id
-        )),
+    // An old copy leaves routing only once every live proxy routes its replacement.
+    let deadline = tokio::time::Instant::now() + ROUTED_WITHIN;
+    loop {
+        match ensured(runner, machine, &request).await? {
+            EnsuredContainer::Ensured { .. } => return Ok(()),
+            EnsuredContainer::Refused { refusal, .. } => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(format!(
+                        "the Server kept the old copy {}: {refusal:?}",
+                        old.id
+                    ));
+                }
+            }
+        }
+        tokio::time::sleep(POLL).await;
     }
 }
 
-/// Remove the hooks earlier builds left, run this build's, and wait for it to exit 0.
+/// How a build's pre-deploy hook went on its Server.
+enum Hooked {
+    /// It ran and exited 0.
+    Ran,
+    /// An earlier run of this same build already ran it there, so that run owns the rollout.
+    Earlier,
+}
+
+/// Run this build's hook, wait for it to exit 0, then remove the hooks earlier builds left.
 async fn run_hook(
     runner: &Runner,
     machine: &RuleMachine,
@@ -513,14 +544,7 @@ async fn run_hook(
     lease: &DeployLease,
     want: ContainerWant,
     listed: &[RuleCopy],
-) -> Result<(), String> {
-    for ended in listed.iter().filter(|copy| {
-        copy.service == service.service
-            && copy.kind == ContainerKind::PreDeployHook
-            && !copy.runtime.is_running()
-    }) {
-        retire(runner, machine, service, lease, ended).await?;
-    }
+) -> Result<Hooked, String> {
     let request = RuleRunnerRequest::RunHook(Box::new(RuleRunnerDeploy {
         built: runner
             .built(&service.claim)
@@ -529,7 +553,22 @@ async fn run_hook(
         deploy_lease: lease.clone(),
         want,
     }));
-    let hook = match ensured(runner, machine, &request).await? {
+    let reply = match runner.ask(machine, &request).await {
+        Err(refusal)
+            if refusal
+                .details
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                == Some(ployz_core::RULE_RUNNER_HOOK_RAN) =>
+        {
+            return Ok(Hooked::Earlier);
+        }
+        reply => reply.map_err(|error| error.message)?,
+    };
+    let RuleRunnerReply::Ensured(ensured) = reply else {
+        return Err("the Server answered a hook with something else".to_owned());
+    };
+    let hook = match *ensured {
         EnsuredContainer::Ensured {
             now: ployz_core::ContainerNow::Present(observed),
             ..
@@ -555,7 +594,7 @@ async fn run_hook(
             .find(|copy| copy.id == hook)
             .map(|copy| &copy.runtime)
         {
-            Some(ContainerRuntimeObservation::Exited { code: 0 }) => return Ok(()),
+            Some(ContainerRuntimeObservation::Exited { code: 0 }) => break,
             Some(ContainerRuntimeObservation::Exited { code }) => {
                 return Err(format!("the hook exited {code}"));
             }
@@ -568,6 +607,15 @@ async fn run_hook(
                 timeout.as_secs()
             ));
         }
-        tokio::time::sleep(HOOK_POLL).await;
+        tokio::time::sleep(POLL).await;
     }
+    for ended in listed.iter().filter(|copy| {
+        copy.service == service.service
+            && copy.kind == ContainerKind::PreDeployHook
+            && copy.id != hook
+            && !copy.runtime.is_running()
+    }) {
+        retire(runner, machine, service, lease, ended).await?;
+    }
+    Ok(Hooked::Ran)
 }

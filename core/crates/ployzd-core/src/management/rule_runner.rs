@@ -10,8 +10,9 @@ use std::{sync::Arc, time::Duration};
 
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use ployz_core::{
-    ContainerKind, MintBuildGrantRequest, RULE_RUNNER_NO_RULE, RULE_RUNNER_REQUEST_BYTES, RpcError,
-    RpcErrorCode, RuleRunnerReply, RuleRunnerRequest, authority::Timestamp,
+    ContainerKind, MintBuildGrantRequest, RULE_RUNNER_HOOK_RAN, RULE_RUNNER_NO_RULE,
+    RULE_RUNNER_REQUEST_BYTES, RpcError, RpcErrorCode, RuleRunnerReply, RuleRunnerRequest,
+    authority::{AuthorityRefusal, MismatchField, Timestamp},
 };
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -22,6 +23,7 @@ use crate::{
     machine::{
         LocalMachine, LocalMachineError as Error,
         local_machine::{
+            rule_deploy::RuleDeployRefusal,
             rule_grant::{Github, GithubOnline},
             rule_runner::RuleRunnerRefusal,
         },
@@ -310,9 +312,17 @@ fn refused(error: &Error) -> RpcError {
         ployz_core::error_chain::row(error)
     };
     let refusal = RpcError::new(code, message);
-    if matches!(error, Error::RuleRunnerRefused(RuleRunnerRefusal::NoRule)) {
-        refusal.with_details(serde_json::json!({ "reason": RULE_RUNNER_NO_RULE }))
+    let reason = if matches!(error, Error::RuleRunnerRefused(RuleRunnerRefusal::NoRule)) {
+        RULE_RUNNER_NO_RULE
+    } else if matches!(
+        error,
+        Error::RuleDeployRefused(RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch {
+            field: MismatchField::HookRun,
+        }))
+    ) {
+        RULE_RUNNER_HOOK_RAN
     } else {
-        refusal
-    }
+        return refusal;
+    };
+    refusal.with_details(serde_json::json!({ "reason": reason }))
 }

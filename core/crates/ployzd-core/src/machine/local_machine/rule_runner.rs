@@ -227,6 +227,11 @@ impl LocalMachine {
             }
             _ => return Err(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity)),
         };
+        // Only the live view carries another Server's Management Identity.
+        let live = self
+            .machines
+            .as_ref()
+            .and_then(crate::owners::MachineView::current);
         Ok(RuleCheckedIn {
             machine: record.id(),
             cluster,
@@ -234,7 +239,7 @@ impl LocalMachine {
             rules: matched
                 .into_iter()
                 .map(|(held, rule)| CheckedInRule {
-                    machines: rule_machines(&record, &rule),
+                    machines: rule_machines(&record, live.as_deref(), &rule),
                     rule: held.signed,
                     templates: held.templates,
                 })
@@ -696,8 +701,27 @@ fn trusted_body(
 }
 
 /// Where a runner dials each Server of `rule`: its Management Identity, at
-/// [`MANAGEMENT_PORT`] on its public IP and each endpoint it advertises.
-fn rule_machines(record: &LocalMachineRecord, rule: &AutoDeployRule) -> Vec<RuleMachine> {
+/// [`MANAGEMENT_PORT`] on its public IP and each endpoint it advertises. This Server's
+/// identity is its own key's; another's is what it published to the live view, `None`
+/// until this Server has heard it.
+fn rule_machines(
+    record: &LocalMachineRecord,
+    live: Option<&crate::owners::ViewedMachines>,
+    rule: &AutoDeployRule,
+) -> Vec<RuleMachine> {
+    let identity = |machine: &ployz_core::Machine| {
+        if machine.id == record.id() {
+            return Some(record.management_secret().public_key());
+        }
+        machine.runtime.management_identity.or_else(|| {
+            live?
+                .observations
+                .iter()
+                .find(|observed| observed.id == machine.id)?
+                .runtime
+                .management_identity
+        })
+    };
     record
         .assignments()
         .iter()
@@ -712,7 +736,7 @@ fn rule_machines(record: &LocalMachineRecord, rule: &AutoDeployRule) -> Vec<Rule
             ips.dedup();
             RuleMachine {
                 id: machine.id,
-                management_identity: machine.runtime.management_identity,
+                management_identity: identity(machine),
                 addresses: ips
                     .into_iter()
                     .map(|ip| std::net::SocketAddr::new(ip, MANAGEMENT_PORT))

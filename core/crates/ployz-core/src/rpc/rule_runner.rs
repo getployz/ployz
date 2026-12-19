@@ -30,6 +30,10 @@ pub const RULE_RUNNER_ALPN: &[u8] = b"ployz/rule-runner/1";
 /// repository: the run has nothing to build.
 pub const RULE_RUNNER_NO_RULE: &str = "no_rule";
 
+/// `details.reason` of a hook refused because this build's pre-deploy command already ran
+/// on that Server: an earlier run of the same build owns the rollout.
+pub const RULE_RUNNER_HOOK_RAN: &str = "hook_ran";
+
 /// The most bytes one request may take. A rule's specs ride in a check-in.
 pub const RULE_RUNNER_REQUEST_BYTES: usize = 1 << 20;
 
