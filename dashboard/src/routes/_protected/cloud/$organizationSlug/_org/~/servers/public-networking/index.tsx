@@ -7,7 +7,6 @@ import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
 import { docsUrl } from "#/lib/docs";
 import { clusterScopeOf, useClusterScope } from "#/modules/cluster/cluster-scope";
-import { clusterIngressQueryOptions, publicAddressesQueryOptions } from "#/modules/ingress/doors.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { PublicNetworking } from "../-components/public-networking";
 
@@ -17,8 +16,7 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
   staticData: { section: "servers" },
   loader: ({ params, context }) => {
     const { organizationSlug } = clusterScopeOf(params);
-    return prefetchRemote(context, clusterIngressQueryOptions(organizationSlug), publicAddressesQueryOptions(organizationSlug),
-      organizationMembersQueryOptions(organizationSlug));
+    return prefetchRemote(context, organizationMembersQueryOptions(organizationSlug));
   },
   component: RouteComponent,
 });

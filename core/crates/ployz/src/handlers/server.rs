@@ -43,7 +43,6 @@ pub(crate) mod provision;
 mod remove;
 mod show;
 mod upgrade;
-pub(super) mod upgrade_policy;
 pub(super) mod volumes;
 
 use add::add;

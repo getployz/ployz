@@ -1,9 +1,8 @@
-import type { ConfigView, NamedRegion } from "@ployz/sdk";
+import type { NamedRegion } from "@ployz/sdk";
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useCollectionScope } from "#/collections/use-collection-scope";
-import type { StoreResult } from "#/modules/config-store/store.contract";
-import { queryOf, storeViewOptions, storeViewPrefix } from "#/modules/config-store/store-view.queries";
+import { storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { toast } from "sonner";
 import { isUnauthorized, toErrorMessage } from "#/lib/error-message";
 import { useStoreWriter } from "#/modules/config-store/store-write";
@@ -93,20 +92,14 @@ export function useNewRegions(organizationSlug: string, names: readonly string[]
 const NAME_REFUSALS = ["invalid_argument", "conflict", "not_found"];
 
 /**
- * Gives a region a name, shown in every cached list of regions once the Store has taken it. A refusal rejects with
- * `StoreRefused` for the caller to show; `labels` are the Servers' `region` labels, which the Store checks the key
- * against, and `creates` says the region is the one an enrollment is about to make.
+ * Gives a region a name. A refusal rejects with `StoreRefused` for the caller to show; `labels` are the Servers'
+ * `region` labels, and `creates` says the region is the one an enrollment is about to make.
  */
 export function useNameRegion(organizationSlug: string) {
-  const { queryClient } = useCollectionScope();
   const writer = useStoreWriter(organizationSlug);
   return async (region: NamedRegion, labels: readonly string[], creates = false) => {
     const command = { command: "name_region" as const, key: region.key, name: region.name, labels: [...labels] };
     await writer.commit(creates ? { ...command, creates } : command, NAME_REFUSALS);
-    queryClient.setQueriesData<StoreResult<ConfigView>>(
-      { queryKey: storeViewPrefix(organizationSlug), predicate: (query) => queryOf(query)?.query === "regions" },
-      (result) => withName(result, region),
-    );
   };
 }
 
@@ -115,12 +108,6 @@ export function nameNotSaved<Cause>(region: NamedRegion, error: Cause) {
   toast.error(`${region.name} is set, but its name wasn’t saved.`, {
     description: `${toErrorMessage(error, "Ployz Cloud couldn’t save it.")} It shows as ${region.key} until you rename it from Servers.`,
   });
-}
-
-function withName(result: StoreResult<ConfigView> | undefined, region: NamedRegion) {
-  if (result?.ok !== true || result.value.view !== "regions") return result;
-  const regions = [...result.value.regions.filter((each) => each.key !== region.key), region].sort((a, b) => a.key.localeCompare(b.key));
-  return { ok: true, value: { ...result.value, regions } } as const;
 }
 
 /**

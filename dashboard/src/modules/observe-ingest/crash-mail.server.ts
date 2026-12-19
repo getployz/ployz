@@ -1,8 +1,8 @@
 import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { placeService } from "#/modules/config-store/store-places.server";
-import { runtimeName } from "#/modules/config-store/store-deployments";
+import { namespaceOf, runtimeName } from "#/modules/config-store/store-deployments";
+import { placeOfNamespace } from "#/modules/environment-places/environment-places.server";
 import { crashMail, type CrashPlace } from "#/modules/observe-ingest/crash-mail";
 import {
   emitNotification,
@@ -57,13 +57,13 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     const last = unmailed.reduce((latest, row) => row.occurredMs >= latest.occurredMs ? row : latest, first);
 
     const context = yield* loadContext(organizationId);
-    const placed = context === null ? null : yield* placeService(organizationId, last.serviceName);
-    const serviceName = placed?.slug ?? runtimeName(last.serviceName);
-    const cloudServiceId = placed?.serviceId ?? serviceId;
+    const environment = context === null ? null : yield* placeOfNamespace(organizationId, namespaceOf(last.serviceName));
+    const placed = environment === null ? null : { project: environment.project, environment: environment.environment, serviceId };
+    const serviceName = runtimeName(last.serviceName);
     const serverName = serverNames.get(last.machineId) ?? last.machineId.slice(0, 12);
 
     if (context !== null) {
-      const dedupeKey = `crash:${cloudServiceId}`;
+      const dedupeKey = `crash:${serviceId}`;
       const active = yield* findActiveNotification(organizationId, dedupeKey, now);
       const latestResolvedAt = yield* findLatestNotificationResolution(organizationId, dedupeKey, now);
       const resolvedBeforeMs = latestResolvedAt?.getTime() ?? null;
@@ -118,7 +118,7 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
             body,
             target,
             resourceKind: "service",
-            resourceId: cloudServiceId,
+            resourceId: serviceId,
             count: episodeCount,
             countMode: "replace",
             autoResolveAt: new Date(autoResolveMs),

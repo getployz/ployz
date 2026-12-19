@@ -6,8 +6,6 @@ import { expect, vi } from "vitest";
 import { organizationBillingState } from "#/modules/billing/tables";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { gateOperation } from "#/modules/operations/gate.server";
-import { readStore } from "#/modules/config-store/config-store.server";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { githubInstallation, organizationGithubInstallation } from "#/modules/github/tables";
 import { signUpAnonymous } from "#/modules/sandbox/anonymous-signup.server";
 import { keyToken } from "#/modules/identity/organization-token.server";
@@ -17,12 +15,11 @@ import { bindClaimSignInOrganization } from "#/modules/sandbox/claim-sign-in.ser
 import { claimOrganization, finishClaimSignIn, readClaim } from "#/modules/sandbox/claim.server";
 import { organizationToken, session, user, verification } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
-import { machineEnrollmentToken, machineRemoveAttempt, organizationMachine, serverAccess } from "#/modules/machines/tables";
+import { machineEnrollmentToken } from "#/modules/machines/tables";
 import { ensurePersonalOrganizationForUser } from "#/modules/organization/organization-state.server";
 import { AuthLive } from "#/modules/identity/auth.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
-import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { machineId } from "#/test/ids";
 import { storeTestCloudWith } from "#/test/store-cloud";
 
@@ -142,21 +139,6 @@ it.live("the claim removes the empty Organization sign-in made and moves the per
     expect(sessions).toEqual([{ activeOrganizationId: agent.organization.id, activeOrganizationSlug: agent.organization.slug }]);
   })));
 
-it.live("a returning person keeps an Organization they used", () =>
-  inCloud(Effect.gen(function* () {
-    const agent = yield* sandbox();
-    const ada = yield* claimSignUp("Ada", "ada@example.test", agent.secret);
-    const store = yield* cloudStore;
-    yield* Effect.promise(() => store.write(ada.personalOrganizationId, {
-      command: "create_project", id: "00000000-0000-4000-8000-00000000c602", name: "shop", default_environment: "00000000-0000-4000-8000-00000000c603",
-    }));
-    yield* claimOrganization(ada.actor, agent.secret);
-    const { drizzle } = yield* Database;
-    const ids = (yield* drizzle.select({ id: organization.id }).from(organization)).map((row) => row.id).sort();
-    expect(ids).toEqual([agent.organization.id, ada.personalOrganizationId].sort());
-    expect(yield* membersOf(ada.personalOrganizationId)).toEqual([{ userId: ada.actor.userId, role: "owner" }]);
-  })));
-
 it.live("a claim keeps the sign-in's Organization when the sign-in's binding lapses while the claim waits on the sandbox's lock", () =>
   inCloud(Effect.gen(function* () {
     const agent = yield* sandbox();
@@ -253,31 +235,6 @@ it.live("the claim URL a claim_required refusal names is the one that claims the
     const ada = yield* person("Ada", "ada@example.test");
     expect(yield* claimOrganization(ada.actor, secret)).toEqual({ slug: agent.organization.slug });
     expect(yield* isAnonymousOrganization(agent.organization.id)).toBe(false);
-  })));
-
-it.live("every row the agent made now names the person, so deleting the anonymous user never trips a foreign key", () =>
-  inCloud(Effect.gen(function* () {
-    const agent = yield* sandbox();
-    const ada = yield* person("Ada", "ada@example.test");
-    const { drizzle } = yield* Database;
-    const expiresAt = new Date(Date.now() + DAY_MS);
-    yield* drizzle.insert(machineEnrollmentToken).values({ organizationId: agent.organization.id, tokenHash: "b".repeat(64), expiresAt, createdByUserId: agent.userId });
-    yield* drizzle.insert(machineRemoveAttempt).values({
-      organizationId: agent.organization.id, requestedByUserId: agent.userId, machineId: machineId("0"), confirmDataLoss: [],
-    });
-    const encryption = yield* SecretEncryption;
-    yield* drizzle.insert(organizationMachine).values({
-      organizationId: agent.organization.id, machineId: machineId("0"), clusterKey: "e".repeat(64),
-      encryptedCapability: encryption.encrypt("ployz1:cloud:0"), isDialEntry: false,
-    });
-    yield* drizzle.insert(serverAccess).values({
-      organizationId: agent.organization.id, machineId: machineId("0"), credentialId: crypto.randomUUID(), credentialKind: "token", userId: agent.userId, revokedAt: new Date(),
-    });
-    yield* claimOrganization(ada.actor, agent.secret);
-
-    expect(yield* drizzle.select({ by: machineEnrollmentToken.createdByUserId }).from(machineEnrollmentToken)).toEqual([{ by: ada.actor.userId }]);
-    expect(yield* drizzle.select({ by: machineRemoveAttempt.requestedByUserId }).from(machineRemoveAttempt)).toEqual([{ by: ada.actor.userId }]);
-    expect(yield* drizzle.select({ by: serverAccess.userId }).from(serverAccess)).toEqual([{ by: ada.actor.userId }]);
   })));
 
 it.live("a claim leaves alone an Organization the person made outside the sign-in the claim page started", () =>
@@ -377,29 +334,6 @@ it.live("rotating the encryption secret retires every outstanding claim URL, and
     expect(secret).not.toBe(agent.secret);
     expect(yield* readClaim(secret, null).pipe(rotated)).toMatchObject({ state: "pending" });
     expect(yield* claimOrganization(ada.actor, secret).pipe(rotated)).toEqual({ slug: agent.organization.slug });
-  })));
-
-it.live("the claim page reads the sandbox while it waits, answers the owner's slug after, says it was taken to anyone else, and finds nothing under a wrong or tampered secret", () =>
-  inCloud(Effect.gen(function* () {
-    const agent = yield* sandbox();
-    const store = yield* cloudStore;
-    yield* Effect.promise(() => store.write(agent.organization.id, {
-      command: "create_project", id: "00000000-0000-4000-8000-00000000c612", name: "shop", default_environment: "00000000-0000-4000-8000-00000000c613",
-    }));
-    expect(yield* readClaim(agent.secret, null)).toEqual({
-      state: "pending", organization: { name: "Agent sandbox", slug: agent.organization.slug }, servers: 0, projects: 1, hoursLeft: 24,
-    });
-    expect(yield* readClaim("not-a-secret", null)).toEqual({ state: "not_found" });
-    const tampered = `${agent.secret.slice(0, -1)}${agent.secret.endsWith("A") ? "B" : "A"}`;
-    expect(yield* readClaim(tampered, null)).toEqual({ state: "not_found" });
-
-    const ada = yield* person("Ada", "ada@example.test");
-    const bob = yield* person("Bob", "bob@example.test");
-    yield* claimOrganization(ada.actor, agent.secret);
-    expect(yield* readClaim(agent.secret, ada.actor)).toEqual({ state: "claimed", organization: { slug: agent.organization.slug } });
-    expect(yield* readClaim(agent.secret, bob.actor)).toEqual({ state: "taken" });
-    expect(yield* readClaim(agent.secret, null)).toEqual({ state: "taken" });
-    expect(yield* readClaim("not-a-secret", bob.actor)).toEqual({ state: "not_found" });
   })));
 
 it.live("a second visit after the claim changes nothing: claiming again answers the same slug and leaves the sessions where they are; anyone else hears it was kept; a wrong or expired secret is refused", () =>
@@ -515,17 +449,3 @@ it.live("a claim back from the claim page's sign-in takes at most 21 round trips
     expect(yield* organizationIds()).toHaveLength(3);
   }))));
 
-it.live("the claim's round-trip budget counts the native Store's statements too", () =>
-  inCountedCloud(Effect.scoped(Effect.gen(function* () {
-    const statementsOf = (yield* StatementCount).of;
-    const claimOnce = Effect.fn(function* (i: number, readsStore: boolean) {
-      const agent = yield* sandbox();
-      const claimer = yield* claimSignUp(`Person ${i}`, `person-${i}@example.test`, agent.secret);
-      const read = readsStore ? readStore(agent.organization.id, { query: "projects" }) : Effect.void;
-      return yield* statementsOf(claimOrganization(claimer.actor, agent.secret).pipe(Effect.andThen(read)));
-    });
-    yield* claimOnce(0, false);
-    const claimed = yield* claimOnce(1, false);
-    const withStoreRead = yield* claimOnce(2, true);
-    expect(withStoreRead.length).toBeGreaterThan(claimed.length);
-  }))));

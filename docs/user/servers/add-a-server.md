@@ -359,42 +359,7 @@ server you run it on.
 Only an owner or admin, or [Ployz support](../account/organizations.md#let-ployz-support-in), can
 get an install command. For a member, **Add server** and the card say so instead.
 
-### Choose a name and Cloudflare Tunnel first
-
-Before your first server, the install line on the onboarding card and on **Add your first
-server** shows how visitors reach your apps under **Options**.
-Ployz remembers it, and your first server starts with it.
-
-- **Cluster name** is the name your services' private addresses end in, like
-  `.acme.ployz.internal`. It starts as your organization's slug. Change it here, or later in
-  **Servers → Private networking**.
-- **Public ports** opens ports 80 and 443 on your servers, and your apps get addresses under your
-  organization's free domain. A new organization starts with it.
-- **Cloudflare Tunnel** serves your apps through your own Cloudflare zone, so your servers never
-  open ports 80 and 443. It opens the **Cloudflare Tunnel** dialog: paste a Cloudflare API token
-  with **Zone Read**, **DNS Edit** and **Cloudflare Tunnel Edit**, click **Find zones**, pick the
-  zone, like `example.com`, and click **Use Cloudflare Tunnel**. Ployz checks the token can set up
-  the tunnel and that `*.example.com` is free, and creates nothing yet.
-
-The token stays in this tab and Ployz never stores it. If you reload or come back later, the
-choice says **Paste your token again before your first server**, and the card shows no line
-until you paste it again or pick **Public ports**.
-
-With Cloudflare ready, the install line starts your first server with ports 80 and 443 closed.
-Keep the tab open while it joins: the tab holds your token, and Ployz never stores it. Once the
-server joins, Ployz creates a tunnel named `ployz-<your organization>` and one `*.example.com`
-record, opens the tunnel on the server, drops the token, and the Servers page says **Cloudflare
-Tunnel is set up on example.com**. With no open ports to keep your apps answering meanwhile,
-Ployz then switches your web traffic to the tunnel by itself, and a deployment that is already
-running when it looks moves with it. Your apps get addresses like `web-production.example.com`. If that
-switch stops, **Servers → Public networking** says why, and **Retry** finishes it.
-
-If setup stops, the Servers page says why. **Try again** runs it with the same token. **Use
-public ports instead** opens ports 80 and 443. A setup that fails once it has reached your server
-opens the ports instead, so your apps answer, and says so. If you closed the tab before the server joined, the
-Servers page says your apps aren't reachable yet: paste the token again to finish, or open the
-ports. A server whose `ployz` predates this can't start closed, and adding it says to update
-`ployz` or get an install command without Cloudflare Tunnel.
+### A server joins with the Cluster's doors
 
 A Cluster remembers the doors you chose: `ployz server add --ingress-closed` and `ployz ingress use`
 record them on the Cluster. A server joins with them whichever way you add it, and a server that
@@ -405,8 +370,7 @@ as it did: new servers copy the doors the servers already run. So does one whose
 older `ployz`, when no server of the Cluster can record doors. When one can, `ployz ingress use` run
 through the older server records the doors on that one and goes on.
 
-Once a server has joined, the card is gone. Rename the Cluster in **Servers → Private networking**,
-and switch between public ports and Cloudflare Tunnel in **Servers → Public networking**; see
+To start your first server with ports 80 and 443 closed, or switch to a tunnel later, see
 [Cloudflare Tunnel](../services/cloudflare-tunnel.md).
 
 ## Use an empty spare disk for volumes

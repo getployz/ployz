@@ -1,4 +1,4 @@
-//! `org rm`, `server forget` of every Server and `cluster name` against a fake Cloud that
+//! `org rm` and `server forget` of every Server against a fake Cloud that
 //! asks the person first, as Cloud asks a full login: the CLI asks in the terminal, or
 //! takes `--yes`, and sends the call again with the digest Cloud named. An `org rm` a
 //! Server leaves partial names the command that finishes it.
@@ -18,7 +18,7 @@ type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
 /// The digest the fake Cloud asks a person's yes to.
 const DIGEST: &str = "d1";
 
-/// Cloud that removes Organization acme, forgets its Servers or renames its Cluster once
+/// Cloud that removes Organization acme or forgets its Servers once
 /// the request carries [`DIGEST`], asking the person first otherwise, and records each
 /// such request in `seen`. Unless `confirms`, a Server
 /// never confirms unpairing, so the removal stays partial.
@@ -56,8 +56,7 @@ fn fake_cloud_planning(seen: Seen, confirms: bool, refuses_logout: bool) -> Stri
             reader.read_exact(&mut body).unwrap();
             let route = line.rsplit_once(' ').unwrap().0.to_owned();
             let destroys = route.starts_with("DELETE /api/cli/organizations/")
-                || route == "POST /api/cli/forget-servers"
-                || route == "POST /api/cli/run/cluster_rename";
+                || route == "POST /api/cli/forget-servers";
             let (status, reply) = match route.as_str() {
                 _ if destroys && approval.as_deref() != Some(DIGEST) => (
                     "403 Forbidden",
@@ -84,11 +83,6 @@ fn fake_cloud_planning(seen: Seen, confirms: bool, refuses_logout: bool) -> Stri
                 "POST /api/cli/forget-servers" => (
                     "200 OK",
                     json!({ "organization": "acme", "servers": [], "volumes": [], "cancelled": [] }).to_string(),
-                ),
-                "POST /api/cli/run/cluster_rename" => (
-                    "200 OK",
-                    json!({ "output": { "name": "beta" }, "message": "Saved beta as the Cluster's name. It applies when a Server is online." })
-                        .to_string(),
                 ),
                 "POST /api/cli/server-access" => (
                     "200 OK",
@@ -204,10 +198,10 @@ fn json_of(output: &Output) -> Value {
 /// Catches a yes that Cloud never sees: with `--yes`, each command is sent again carrying
 /// the digest Cloud asked about.
 #[test]
-fn org_rm_forgetting_every_server_and_a_cluster_rename_resend_the_digest_cloud_asked() {
+fn org_rm_and_forgetting_every_server_resend_the_digest_cloud_asked() {
     let seen = Arc::default();
     let cloud = fake_cloud(Arc::clone(&seen), true);
-    let cases: [(&[&str], &str); 3] = [
+    let cases: [(&[&str], &str); 2] = [
         (
             &["org", "rm", "acme", "--yes"],
             "DELETE /api/cli/organizations/o1",
@@ -215,10 +209,6 @@ fn org_rm_forgetting_every_server_and_a_cluster_rename_resend_the_digest_cloud_a
         (
             &["server", "forget", "--yes"],
             "POST /api/cli/forget-servers",
-        ),
-        (
-            &["cluster", "name", "beta", "--yes"],
-            "POST /api/cli/run/cluster_rename",
         ),
     ];
     for (args, route) in cases {
@@ -232,31 +222,6 @@ fn org_rm_forgetting_every_server_and_a_cluster_rename_resend_the_digest_cloud_a
             ],
         );
     }
-}
-
-/// Catches a rename running on no one's yes: without a terminal and without `--yes`, it
-/// never sends Cloud's digest and names the command with `--yes`.
-#[test]
-fn a_cluster_rename_without_a_terminal_names_the_retry_with_yes() {
-    let seen: Seen = Arc::default();
-    let cloud = fake_cloud(Arc::clone(&seen), true);
-
-    let json = json_of(&ployz(&cloud, &["--json", "cluster", "name", "beta"]));
-    assert_eq!(
-        json.pointer("/error/code"),
-        Some(&json!("confirmation_required")),
-        "{json}"
-    );
-    let retry = json
-        .pointer("/error/details/retry")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    assert!(retry.ends_with("cluster name beta --yes"), "{retry}");
-    assert_eq!(
-        seen.lock().unwrap().drain(..).collect::<Vec<_>>(),
-        [("POST /api/cli/run/cluster_rename".to_owned(), None)],
-        "nothing renamed"
-    );
 }
 
 #[test]

@@ -1,0 +1,2351 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "9ee9267d-8b3c-45ff-9bea-71d7868436c4",
+  "prevIds": [
+    "485fc5d7-0743-43c7-ab3e-4d69db6b3542",
+    "5fbd6812-3fb0-40f3-8581-c4d25f4ac251"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "environment_place"
+      ],
+      "writes": [
+        "s|tbl|public.environment_place",
+        "n|tbl|public.environment_place",
+        "e|tbl|public.environment_place",
+        "n|rel|public.environment_place",
+        "n|type|public.environment_place",
+        "n|rel|public.environment_place_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "config_store_archive"
+      ],
+      "writes": [
+        "s|tbl|public.config_store_archive",
+        "n|tbl|public.config_store_archive",
+        "e|tbl|public.config_store_archive",
+        "n|rel|public.config_store_archive",
+        "n|type|public.config_store_archive",
+        "n|rel|public.config_store_archive_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "service_act"
+      ],
+      "writes": [
+        "s|fk|public.service_act.service_act_proposal_id_operation_proposals_id_fkey",
+        "n|fk|public.service_act.service_act_proposal_id_operation_proposals_id_fkey",
+        "e|fk|public.service_act.service_act_proposal_id_operation_proposals_id_fkey",
+        "n|con|public.service_act.service_act_proposal_id_operation_proposals_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.service_act",
+        "n|sch|public",
+        "e|col|public.service_act.proposal_id"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "machine_remove_attempt"
+      ],
+      "writes": [
+        "s|tbl|public.machine_remove_attempt",
+        "n|tbl|public.machine_remove_attempt",
+        "e|tbl|public.machine_remove_attempt",
+        "n|rel|public.machine_remove_attempt",
+        "n|type|public.machine_remove_attempt"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "deployment_run"
+      ],
+      "writes": [
+        "s|tbl|public.deployment_run",
+        "n|tbl|public.deployment_run",
+        "e|tbl|public.deployment_run",
+        "n|rel|public.deployment_run",
+        "n|type|public.deployment_run"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "upload_chunk"
+      ],
+      "writes": [
+        "s|tbl|public.upload_chunk",
+        "n|tbl|public.upload_chunk",
+        "e|tbl|public.upload_chunk",
+        "n|rel|public.upload_chunk",
+        "n|type|public.upload_chunk"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_server_upgrades"
+      ],
+      "writes": [
+        "s|tbl|public.organization_server_upgrades",
+        "n|tbl|public.organization_server_upgrades",
+        "e|tbl|public.organization_server_upgrades",
+        "n|rel|public.organization_server_upgrades",
+        "n|type|public.organization_server_upgrades"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_upgrade_attempt"
+      ],
+      "writes": [
+        "s|tbl|public.server_upgrade_attempt",
+        "n|tbl|public.server_upgrade_attempt",
+        "e|tbl|public.server_upgrade_attempt",
+        "n|rel|public.server_upgrade_attempt",
+        "n|type|public.server_upgrade_attempt"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_drain_attempt"
+      ],
+      "writes": [
+        "s|tbl|public.server_drain_attempt",
+        "n|tbl|public.server_drain_attempt",
+        "e|tbl|public.server_drain_attempt",
+        "n|rel|public.server_drain_attempt",
+        "n|type|public.server_drain_attempt"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "namespace_cleanup"
+      ],
+      "writes": [
+        "s|tbl|public.namespace_cleanup",
+        "n|tbl|public.namespace_cleanup",
+        "e|tbl|public.namespace_cleanup",
+        "n|rel|public.namespace_cleanup",
+        "n|type|public.namespace_cleanup"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "operation_request"
+      ],
+      "writes": [
+        "s|tbl|public.operation_request",
+        "n|tbl|public.operation_request",
+        "e|tbl|public.operation_request",
+        "n|rel|public.operation_request",
+        "n|type|public.operation_request"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "service_act"
+      ],
+      "writes": [
+        "s|tbl|public.service_act",
+        "n|tbl|public.service_act",
+        "e|tbl|public.service_act",
+        "n|rel|public.service_act",
+        "n|type|public.service_act"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_web_traffic_attempt"
+      ],
+      "writes": [
+        "s|tbl|public.server_web_traffic_attempt",
+        "n|tbl|public.server_web_traffic_attempt",
+        "e|tbl|public.server_web_traffic_attempt",
+        "n|rel|public.server_web_traffic_attempt",
+        "n|type|public.server_web_traffic_attempt"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_cluster_name"
+      ],
+      "writes": [
+        "s|tbl|public.organization_cluster_name",
+        "n|tbl|public.organization_cluster_name",
+        "e|tbl|public.organization_cluster_name",
+        "n|rel|public.organization_cluster_name",
+        "n|type|public.organization_cluster_name"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "operation_proposals"
+      ],
+      "writes": [
+        "s|tbl|public.operation_proposals",
+        "n|tbl|public.operation_proposals",
+        "e|tbl|public.operation_proposals",
+        "n|rel|public.operation_proposals",
+        "n|type|public.operation_proposals"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "ingress_doors_attempt"
+      ],
+      "writes": [
+        "s|tbl|public.ingress_doors_attempt",
+        "n|tbl|public.ingress_doors_attempt",
+        "e|tbl|public.ingress_doors_attempt",
+        "n|rel|public.ingress_doors_attempt",
+        "n|type|public.ingress_doors_attempt"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "service_move"
+      ],
+      "writes": [
+        "s|tbl|public.service_move",
+        "n|tbl|public.service_move",
+        "e|tbl|public.service_move",
+        "n|rel|public.service_move",
+        "n|type|public.service_move"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_asks"
+      ],
+      "writes": [
+        "s|tbl|public.organization_asks",
+        "n|tbl|public.organization_asks",
+        "e|tbl|public.organization_asks",
+        "n|rel|public.organization_asks",
+        "n|type|public.organization_asks"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "deploy_asks"
+      ],
+      "writes": [
+        "s|tbl|public.deploy_asks",
+        "n|tbl|public.deploy_asks",
+        "e|tbl|public.deploy_asks",
+        "n|rel|public.deploy_asks",
+        "n|type|public.deploy_asks"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_place",
+        "environment_place_namespace_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_place_namespace_idx",
+        "n|idx|public.environment_place_namespace_idx",
+        "e|idx|public.environment_place_namespace_idx",
+        "n|rel|public.environment_place_namespace_idx"
+      ],
+      "reads": [
+        "n|tbl|public.environment_place",
+        "n|sch|public",
+        "n|col|public.environment_place.organization_id",
+        "n|col|public.environment_place.namespace"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "config_store_archive",
+        "config_store_archive_owner_idx"
+      ],
+      "writes": [
+        "s|idx|public.config_store_archive_owner_idx",
+        "n|idx|public.config_store_archive_owner_idx",
+        "e|idx|public.config_store_archive_owner_idx",
+        "n|rel|public.config_store_archive_owner_idx"
+      ],
+      "reads": [
+        "n|tbl|public.config_store_archive",
+        "n|sch|public",
+        "n|col|public.config_store_archive.organization_id",
+        "n|col|public.config_store_archive.kind",
+        "n|col|public.config_store_archive.environment_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "environment_place"
+      ],
+      "writes": [
+        "s|fk|public.environment_place.environment_place_organization_id_organization_id_fkey",
+        "n|fk|public.environment_place.environment_place_organization_id_organization_id_fkey",
+        "e|fk|public.environment_place.environment_place_organization_id_organization_id_fkey",
+        "n|con|public.environment_place.environment_place_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.environment_place",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.environment_place.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "config_store_archive"
+      ],
+      "writes": [
+        "s|fk|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey",
+        "n|fk|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey",
+        "e|fk|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey",
+        "n|con|public.config_store_archive.config_store_archive_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.config_store_archive",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.config_store_archive.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "environment_place",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "config_store_archive",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "organization_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "project",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "environment",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "organization_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "source",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "source_key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "project",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "environment",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "namespace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "service",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "author",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "payload",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "archived_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "environment_place_namespace_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "namespace",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_owner_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "kind",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "environment_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "environment_place_organization_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "organization_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_organization_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "organization_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environment_place",
+        "name": "environment_place_pkey",
+        "columns": [
+          "organization_id",
+          "environment_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_pkey",
+        "columns": [
+          "source",
+          "source_key"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "config_store_archive",
+        "name": "config_store_archive_kind_check",
+        "value": "\"kind\" in ('draft', 'sealed', 'deploy', 'setting')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"machine_remove_attempt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"deployment_run\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"upload_chunk\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"organization_server_upgrades\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"server_upgrade_attempt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"server_drain_attempt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"namespace_cleanup\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"operation_request\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"service_act\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"server_web_traffic_attempt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"organization_cluster_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"operation_proposals\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"ingress_doors_attempt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"service_move\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"organization_asks\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"deploy_asks\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"machine_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"no_reset\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"confirm_data_loss\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"missing_identities\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"failure_code\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"failure_message\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"result\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"terminal_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deployment_run\",\"run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deployment_run\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deployment_run\",\"deployment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deployment_run\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"upload_chunk\",\"deployment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"upload_chunk\",\"index\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"upload_chunk\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"upload_chunk\",\"data\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"upload_chunk\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_server_upgrades\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_server_upgrades\",\"automatic\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_server_upgrades\",\"channel\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_server_upgrades\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_server_upgrades\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"machine_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"attempt_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"trigger\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"channel\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"from_version\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"target_version\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"outcome\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"stage\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"error\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"ended_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"machine_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"report\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"end_code\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"refusal_message\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"requested_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"ended_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"approval_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"namespace\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"approval_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"confirm_data_loss\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"volumes\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"end_code\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"end_message\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"requested_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"ended_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"targets\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"approval_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"remove_sent_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_request\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_request\",\"request_key\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_request\",\"tool\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_request\",\"digest\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_request\",\"attempt_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_request\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"service\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"namespace\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"runtime\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"verb\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"only\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"digest\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"before\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"legs\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"reason\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"requested_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"ended_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"plan_digest\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"machine_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"want\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"failure\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"requested_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_web_traffic_attempt\",\"ended_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"server_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"server_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"server_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"servers_silent\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"approvals\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_cluster_name\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_cluster_name\",\"name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_cluster_name\",\"applied_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_cluster_name\",\"refusal\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_cluster_name\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_cluster_name\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"project\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"environment\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"namespace\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"credential_kind\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"credential_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"steps\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"bundle\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"approvals\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"halt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"reason\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"decided_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"decided_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"proposal_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_act\",\"proposal_step\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"caller_environments\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"want\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"stage\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"failure\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"requested_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"ended_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"machine_remove_attempt\",\"teardown\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"namespace_cleanup\",\"teardown\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_server_upgrades\",\"channel_approval\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"approved\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"withdrawn\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"operation_proposals\",\"via\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"requested_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"started_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"ended_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"service\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"qualified\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"from_machine_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"to_machine_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"report\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"end_code\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"service_move\",\"refusal_message\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_drain_attempt\",\"cancelled_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_asks\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_asks\",\"server_removals\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_asks\",\"changed_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_asks\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_asks\",\"agent_deploys\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_asks\",\"destructive_deploys\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"ingress_doors_attempt\",\"signed\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"server_upgrade_attempt\",\"skipped_because\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"asked_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"credential_kind\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"credential_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"client\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"via\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"reason\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"keys\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"after_number\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"settled\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"settled_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"settled_by\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"deployment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"deployment_number\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"machine_remove_attempt_inngest_run_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"machine_remove_attempt_one_active_org_machine_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"upload_chunk_created_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_upgrade_attempt_attempt_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_upgrade_attempt_latest_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_upgrade_attempt_run_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_drain_attempt_one_active_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_drain_attempt_run_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_drain_attempt_latest_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"machine_remove_attempt_approval_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"namespace_cleanup_one_active_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"namespace_cleanup_run_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"namespace_cleanup_approval_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_drain_attempt_approval_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"service_act_one_active_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"service_act_run_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"service_act_latest_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_web_traffic_attempt_one_active_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_web_traffic_attempt_run_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"server_web_traffic_attempt_latest_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"operation_proposals_waiting_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"ingress_doors_attempt_one_active_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"ingress_doors_attempt_run_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"ingress_doors_attempt_latest_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"service_move_one_active_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"service_move_run_uidx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"service_move_latest_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"deploy_asks_waiting_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"deploy_asks_created_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"deploy_asks_settled_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"deployment_run\",\"deployment_run_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"upload_chunk\",\"upload_chunk_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"organization_server_upgrades\",\"organization_server_upgrades_eLbQmpv5tk3t_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"operation_request\",\"operation_request_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"service_act\",\"service_act_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"service_act\",\"service_act_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"organization_cluster_name\",\"organization_cluster_name_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_decided_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"service_act\",\"service_act_proposal_id_operation_proposals_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"service_move\",\"service_move_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"service_move\",\"service_move_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"organization_asks\",\"organization_asks_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"organization_asks\",\"organization_asks_changed_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"deploy_asks\",\"deploy_asks_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"deploy_asks\",\"deploy_asks_asked_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"upload_chunk\",\"upload_chunk_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"deployment_run\",\"deployment_run_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"organization_server_upgrades\",\"organization_server_upgrades_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"operation_request\",\"operation_request_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"service_act\",\"service_act_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"organization_cluster_name\",\"organization_cluster_name_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"service_move\",\"service_move_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"organization_asks\",\"organization_asks_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"deploy_asks\",\"deploy_asks_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_machine_id_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_result_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_confirm_data_loss_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"machine_remove_attempt\",\"machine_remove_attempt_state_shape_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"upload_chunk\",\"upload_chunk_index_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_server_upgrades\",\"organization_server_upgrades_channel_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_attempt_id_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_machine_id_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_trigger_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_channel_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_outcome_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_ended_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_error_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_machine_id_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_end_code_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_refusal_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_run_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_state_shape_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_namespace_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_confirm_data_loss_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_end_code_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_end_message_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_run_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"namespace_cleanup\",\"namespace_cleanup_state_shape_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_drain_attempt\",\"server_drain_attempt_targets_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"operation_request\",\"operation_request_key_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_act\",\"service_act_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_act\",\"service_act_verb_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_act\",\"service_act_legs_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_act\",\"service_act_reason_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_act\",\"service_act_state_shape_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_machine_id_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_want_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_failure_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_run_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_web_traffic_attempt\",\"server_web_traffic_attempt_state_shape_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_act\",\"service_act_approvals_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_cluster_name\",\"organization_cluster_name_name_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_status_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_steps_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_reason_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_decided_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_act\",\"service_act_proposal_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_want_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_stage_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_failure_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"ingress_doors_attempt\",\"ingress_doors_attempt_run_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"operation_proposals\",\"operation_proposals_place_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_move\",\"service_move_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_move\",\"service_move_run_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_move\",\"service_move_from_machine_id_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_move\",\"service_move_to_machine_id_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_move\",\"service_move_end_code_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_move\",\"service_move_refusal_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"service_move\",\"service_move_state_shape_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_asks\",\"organization_asks_server_removals_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_asks\",\"organization_asks_agent_deploys_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_asks\",\"organization_asks_destructive_deploys_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_skipped_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_skipped_because_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"deploy_asks\",\"deploy_asks_reason_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"deploy_asks\",\"deploy_asks_settled_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"deploy_asks\",\"deploy_asks_settled_at_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"deploy_asks\",\"deploy_asks_keys_check\"]"
+    }
+  ]
+}

@@ -2,9 +2,9 @@ import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
 import { refusal, refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
-import { readStore } from "#/modules/config-store/config-store.server";
+import { findEnvironment } from "#/modules/environment-places/environment-places.server";
 import type { Caller } from "#/modules/identity/actor";
-import { refusedFor } from "#/modules/operations/operations.server";
+import { refusedFor } from "#/modules/operations/gate.server";
 import { landsIn } from "#/modules/policy/decide";
 import type { Conflict, Forbidden, Validation } from "#/server/public-error";
 import type { RequestSample, RouteRow } from "./requests/routes";
@@ -95,12 +95,8 @@ const GoalOf = Schema.Struct({ project: Schema.String, environment: Schema.Strin
 type Place = { readonly id: string; readonly project: string; readonly environment: string };
 
 const placeOf = (caller: Caller, scope: EnvironmentScope) =>
-  readStore(caller.organization.id, {
-    query: "environment",
-    environment: { project: scope.project ?? null, environment: scope.environment ?? null },
-    path: null,
-    all: false,
-  }).pipe(Effect.map(({ environment }): Place => ({ id: environment.id, project: environment.project, environment: environment.name })));
+  findEnvironment(caller.organization.id, scope).pipe(Effect.map((found) =>
+    found.ok ? { ok: true, place: { id: found.found.environmentId, project: found.found.project, environment: found.found.environment } satisfies Place } as const : found));
 
 const scopeOf = (caller: Caller, place: Place) => ({ organizationSlug: caller.organization.slug, environmentId: place.id });
 
@@ -306,7 +302,9 @@ export const analyticsShow = defineCommand({
     const misplaced = misplacedFlags(mode, Object.keys(input));
     if (misplaced.length > 0) return unwritten(`The ${mode} mode doesn't take ${misplaced.join(" or ")}.`);
     if (!isRead(mode) && caller.via === "cli") return unwritten(`Run ${WRITES[mode]} to change analytics from the CLI.`);
-    const place = yield* placeOf(caller, input);
+    const placed = yield* placeOf(caller, input);
+    if (!placed.ok) return placed;
+    const { place } = placed;
     if (mode === "on") return written(mode, yield* turnOn(caller, place, input.timezone ?? "UTC"));
     if (mode === "goal_add") {
       if (input.name === undefined || input.path === undefined) return unwritten("goal_add takes name and path.");
@@ -343,7 +341,9 @@ export const analyticsOn = defineCommand({
   output: Place,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
-    const place = yield* placeOf(caller, input);
+    const placed = yield* placeOf(caller, input);
+    if (!placed.ok) return placed;
+    const { place } = placed;
     return yield* turnOn(caller, place, input.timezone ?? "UTC");
   }).pipe(Effect.catchTag("Forbidden", forbidden), Effect.catchTag("Validation", invalid)),
 });
@@ -366,7 +366,9 @@ export const analyticsGoalAdd = defineCommand({
   output: GoalOf,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
-    const place = yield* placeOf(caller, input);
+    const placed = yield* placeOf(caller, input);
+    if (!placed.ok) return placed;
+    const { place } = placed;
     const { output, message } = yield* addGoal(caller, place, input.name, input.path);
     return { ok: true, output: { project: output.project, environment: output.environment, ...output.goal }, message } as const;
   }).pipe(Effect.catchTag("Forbidden", forbidden), Effect.catchTag("Conflict", conflict), Effect.catchTag("Validation", invalid)),
@@ -390,7 +392,9 @@ export const analyticsGoalRm = defineCommand({
   output: GoalOf,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
-    const place = yield* placeOf(caller, input);
+    const placed = yield* placeOf(caller, input);
+    if (!placed.ok) return placed;
+    const { place } = placed;
     const removed = yield* removeGoal(caller, place, input.goal);
     if (!removed.ok) return removed;
     const { output, message } = removed;

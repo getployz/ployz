@@ -4,7 +4,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
-import { deployDialOf } from "#/modules/config-store/store-sdk.server";
 import { backfillClusterSealingKey, SealingBackfillUnreachable } from "#/modules/sealing/sealing-backfill.server";
 import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
@@ -107,16 +106,4 @@ describe("a session's Cluster", () => {
     } finally { await runtime.dispose(); }
   });
 
-  it("dials a Deploy's Servers expecting the pairing's Sealing Key, and expects nothing before one is known", async () => {
-    await saveRow(moved, true);
-    await saveRow(founder, false);
-    const { runtime } = fixture({});
-    try {
-      const dial = await runtime.runPromise(deployDialOf(organizationId));
-      expect(dial.connections.map((connection) => connection.machine_id)).toEqual([moved.machineId, founder.machineId]);
-      expect(dial.expect).toEqual({ sealingPublicKey: pairingKey });
-      await harness.pool.query("delete from cluster_sealing_key");
-      expect((await runtime.runPromise(deployDialOf(organizationId))).expect).toBeNull();
-    } finally { await runtime.dispose(); }
-  });
 });

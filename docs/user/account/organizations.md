@@ -46,7 +46,7 @@ In the sidebar, click **Organization** for its settings:
   [Permissions](permissions.md#choose-what-asks-first).
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
 - **Trash**: what was deleted, until it goes for good.
-- **Integrations**: Tailscale and Cloudflare. Each links to where you set it up.
+- **Integrations**: Tailscale and GitHub. Each links to where you set it up.
 - **Billing** (when billing is on): your plan.
 
 Your servers' settings live under **Servers**: **Public networking** (how visitors reach your
@@ -154,19 +154,6 @@ How you say yes depends on where the change starts:
   `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
   <id>` waits for the decision.
 
-To answer from a terminal instead of the card, list what waits and approve or deny it by ID:
-
-```sh
-ployz approval ls
-ployz approval show 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a
-ployz approval approve 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a
-ployz approval deny 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a --reason "Deploy staging first"
-```
-
-`approval approve` shows each step and what it destroys, asks yes or no, and approves with this
-computer's device key; a deploy in it is signed here, as `ployz deploy` signs one, and so is a server's removal. Only a person
-answers: an agent can list what waits with its `approvals` tool, but never approves or denies.
-
 Which commands ask:
 
 - `ployz deploy`, `ployz deploy --skip-deploy` and `ployz deployment redeploy` ask
@@ -174,9 +161,8 @@ Which commands ask:
   removing a service or a domain never asks. A redeploy that rolls back later deploys asks about
   that too.
 - `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
-  off the servers. `ployz org rm`, `ployz server forget` with no server named and
-  renaming the cluster with `ployz cluster name NAME` always ask. So do removing a member and
-  changing a member's role.
+  off the servers. `ployz org rm` and `ployz server forget` with no server named always ask. So
+  do removing a member and changing a member's role.
 - `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
   would stop a service or delete volume data. `ployz volume mirror rm` and
   `ployz volume restore` always ask.

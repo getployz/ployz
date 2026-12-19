@@ -41,8 +41,7 @@ by hand. A server that's offline or building upgrades at a later check; an offli
 
 In **Upgrade settings**, set **Releases** to **Stable**, the default, or **Beta**, which gets fixes
 early as prereleases like `0.4.7-beta.1`. It applies to every upgrade, automatic or by hand, and the
-**Servers** page then offers the newest release on that channel. From the CLI, use
-`ployz server upgrade-policy show` and `ployz server upgrade-policy set`.
+**Servers** page then offers the newest release on that channel.
 
 Switching back to Stable never downgrades a server. A server on a beta ahead of Stable reads as
 current and waits until Stable catches up.

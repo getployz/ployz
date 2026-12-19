@@ -20,7 +20,7 @@ import {
 import { ProblemAlert, SecurityHint } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { markUntrusted, type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
-import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
+import { keptAnswer } from "#/lib/kept-answer";
 import { type BrowserOn, KeyNotApproved, sealAndApprove } from "#/modules/private-access/approved-key";
 import { setPrivateAccessServerFn } from "#/modules/private-access/private-access.functions";
 import { landAnswer, lastAnswerOptions, type PrivateAccessAnswer, privateAccessQueryOptions } from "#/modules/private-access/private-access.queries";
@@ -33,10 +33,6 @@ export function Integrations({ organizationSlug }: { organizationSlug: string })
       <SettingsSection id="tailscale" title="Tailscale">
         <SettingsRow label="Private access" hint="Reach your services' private addresses from your tailnet." commit="none"
           control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers/private-networking" params={{ organizationSlug }} />}>Open private networking</Button>} />
-      </SettingsSection>
-      <SettingsSection id="cloudflare" title="Cloudflare">
-        <SettingsRow label="Cloudflare Tunnel" hint="Serve through Cloudflare with no open ports." commit="none"
-          control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers/public-networking" params={{ organizationSlug }} />}>Open public networking</Button>} />
       </SettingsSection>
       <SettingsSection id="github" title="GitHub">
         <SettingsRow label="GitHub" hint="Deploy from your repositories." commit="none"

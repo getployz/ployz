@@ -41,10 +41,7 @@ describe("dashboard navigation model", () => {
     expect(back.every((place) => !place.current && place.params.organizationSlug === "acme")).toBe(true);
   });
 
-  it("gives Settings no sections: it is one page", () => {
-    const settings = createDashboardNavigation(environment, { section: "settings" }).places.find((place) => place.current);
-    expect(settings?.label).toBe("Settings");
-    expect(settings?.sections).toEqual([]);
+  it("gives only Deployments sections", () => {
     expect(createDashboardNavigation(environment, { section: "logs" }).places
       .filter((place) => place.sections.length).map((place) => place.label)).toEqual(["Deployments"]);
   });
@@ -73,7 +70,6 @@ describe("dashboard navigation model", () => {
     expect(current(`${serversRoute}/`)).toEqual(["Servers"]);
     expect(current(`${serversRoute}/$serverId`)).toEqual(["Servers"]);
     expect(current(`${serversRoute}/public-networking/`)).toEqual(["Public networking"]);
-    expect(current(`${serversRoute}/public-networking/switch`)).toEqual(["Public networking"]);
     expect(current(`${serversRoute}/private-networking`)).toEqual(["Private networking"]);
     expect(current(`${serversRoute}/builds`)).toEqual(["Builds"]);
   });
@@ -107,8 +103,8 @@ describe("dashboard navigation model", () => {
     expect(getDashboardDestination(environment, "billing").to).toBe(
       "/cloud/$organizationSlug/$projectSlug/$environmentSlug",
     );
-    expect(getDashboardDestination({ ...environment, environmentSlug: "staging" }, "settings")).toEqual({
-      to: "/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings",
+    expect(getDashboardDestination({ ...environment, environmentSlug: "staging" }, "logs")).toEqual({
+      to: "/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs",
       params: { organizationSlug: "acme", projectSlug: "storefront", environmentSlug: "staging" },
       search: {},
     });

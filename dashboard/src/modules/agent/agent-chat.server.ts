@@ -19,7 +19,7 @@ import { withPersistence } from "@tanstack/ai-persistence";
 import { Config, Effect, Option, Redacted, Schema } from "effect";
 import { refused } from "#/lib/refusal";
 import { approvalInterrupt, type ToolOutcome } from "#/modules/agent/agent";
-import { AGENT_TOOLS, runAgentCall, stagesInto } from "#/modules/agent/agent-runner.server";
+import { AGENT_TOOLS, runAgentCall } from "#/modules/agent/agent-runner.server";
 import { type CallOrigin, sessionIdOf } from "#/modules/agent/agent-calls.server";
 import { agentTracing, aiObservability } from "#/modules/agent/agent-telemetry.server";
 import { CATALOG } from "#/modules/agent/agent-tools";
@@ -38,7 +38,6 @@ import { latestPageContext, PageContext, type PagePlace, placeOfPage, renderPage
 import { notSetUpScript, ScriptedAdapter, stubScript } from "#/modules/agent/scripted-adapter.server";
 import type { CallError } from "#/modules/agent/agent-calls.server";
 import { PostHog } from "#/modules/analytics/posthog.server";
-import { readStore } from "#/modules/config-store/config-store.server";
 import type { AgentCaller, Caller } from "#/modules/identity/actor";
 import { projectJsonValue } from "#/lib/json";
 
@@ -50,17 +49,6 @@ type AgentServices =
 
 const decodeArguments = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const toolInput = (args: string) => projectJsonValue(Option.getOrElse(decodeArguments(args.trim() === "" ? "{}" : args), () => null)) ?? null;
-
-const placeIn = (caller: AgentCaller, messages: ReadonlyArray<ModelMessage>) => {
-  const organizationId = caller.organization.id;
-  return placeOfPage(
-    latestPageContext(messages),
-    readStore(organizationId, { query: "projects" }).pipe(Effect.map(({ projects }) => projects.map(({ name }) => name))),
-    (project) => readStore(organizationId, { query: "environments", project }).pipe(
-      Effect.map((view) => ({ project: view.project.name, environments: view.environments })),
-    ),
-  );
-};
 
 type Here = { page: PagePlace };
 
@@ -95,7 +83,7 @@ const callGate = (caller: AgentCaller, run: Run, here: Here, origin: CallOrigin)
     },
     onInterruptBoundary: async (ctx) => {
       if (ctx.phase !== "beforeTools") return undefined;
-      here.page = await run(placeIn(caller, ctx.messages));
+      here.page = placeOfPage(latestPageContext(ctx.messages));
       const calls = pendingCalls(ctx.messages);
       for (const call of calls) {
         const answered = carded.get(call.id);
@@ -103,14 +91,6 @@ const callGate = (caller: AgentCaller, run: Run, here: Here, origin: CallOrigin)
         const cancelled = answered === "cancelled";
         await run(ended(call, ctx.runId, cancelled ? { type: "cancelled", message: "The call was cancelled." } : { type: "validation", message: REISSUE }));
         outcomes.set(call.id, cancelled ? { ok: false, cancelled: true } : refused("failed_precondition", REISSUE));
-      }
-      const staged = calls.filter((call) => !outcomes.has(call.id) && stagesInto(toolInput(call.function.arguments)) !== null);
-      if (staged.length > 1) {
-        for (const call of staged) {
-          const message = "Stage one step at a time.";
-          await run(ended(call, ctx.runId, { type: "validation", message }));
-          outcomes.set(call.id, refused("invalid_argument", message));
-        }
       }
       return undefined;
     },

@@ -3,16 +3,13 @@ import { eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { expect } from "vitest";
 import type { PolarService } from "#/modules/billing/polar-provider.server";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
-import { setSiteAnalytics } from "#/modules/web-analytics/salts.server";
-import { analyticsGoal } from "#/modules/web-analytics/tables";
+import { analyticsGoal, analyticsSite } from "#/modules/web-analytics/tables";
 import { Database } from "#/server/database.server";
 import { holdProduction, hostedPolar } from "#/test/billing";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { createGoal, deleteGoal, readAnalyticsView, readApiView, readErrorsView } from "./analytics.server";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f501";
-const PROJECT = "00000000-0000-4000-8000-00000000f502";
 const PRODUCTION = "00000000-0000-4000-8000-00000000f503";
 const KEPT_GOAL = "00000000-0000-4000-8000-00000000f504";
 const scope = { organizationSlug: "acme", environmentId: PRODUCTION };
@@ -27,9 +24,10 @@ const setup = Effect.fn(function* (plan: { polar?: PolarService; analyticsEnable
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
   const userId = yield* provide(seedStoreOrganization(ORGANIZATION, { name: "Acme", slug: "acme" }));
   if (production) yield* provide(holdProduction(ORGANIZATION));
-  const store = yield* provide(cloudStore);
-  yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: PROJECT, name: "shop", default_environment: PRODUCTION }));
-  yield* provide(setSiteAnalytics(ORGANIZATION, PRODUCTION, { enabled: siteEnabled, timezone: "UTC" }));
+  yield* provide(Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    yield* drizzle.insert(analyticsSite).values({ organizationId: ORGANIZATION, environmentId: PRODUCTION, enabled: siteEnabled, timezone: "UTC" });
+  }).pipe(Effect.orDie));
   const goals = () => provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return (yield* drizzle.select({ pathPattern: analyticsGoal.pathPattern }).from(analyticsGoal)

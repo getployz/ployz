@@ -11,12 +11,8 @@ import { Separator } from "#/components/ui/separator";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { cn } from "#/lib/utils";
-import { clusterNameProblem } from "#/modules/cluster-name/cluster-name";
-import type { ClusterNameControl } from "#/modules/cluster-name/cluster-name.hooks";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import type { TrafficPlanControl } from "#/modules/organization-setup/organization-setup.hooks";
-import type { TrafficPlan } from "#/modules/organization-setup/organization-setup";
-import { TrafficPlanPicker, useTunnelTokenMissing } from "#/modules/organization-setup/traffic-plan-picker";
 import { type InstallCode, INSTALL_CODE_SERVERS_MAX, installCodeLines, type InstallCodeProgress, type InstallStep, installStep } from "./install-code";
 import { installCodeProgressQueryOptions } from "./install-code.queries";
 import { MissingKey } from "./copy-block";
@@ -29,15 +25,14 @@ import { ADD_SERVERS_REFUSED, useKeepInstallCode, useMintInstallCode } from "./u
 export function InstallCommand({ organizationSlug, cluster }: {
   organizationSlug: string;
   /** The Cluster's choices, for the line that founds it. Null once a Server is in. */
-  cluster: { readonly name: ClusterNameControl; readonly traffic: TrafficPlanControl } | null;
+  cluster: { readonly traffic: TrafficPlanControl } | null;
 }) {
   const gate = useRoleGate(organizationSlug, "servers:add", ADD_SERVERS_REFUSED);
   const mint = useMintInstallCode(organizationSlug);
   const [servers, setServers] = useState(1);
   const plan = cluster?.traffic.plan ?? null;
-  const tokenMissing = useTunnelTokenMissing(organizationSlug, plan);
   const { mutate } = mint;
-  const allowed = gate.allowed && !tokenMissing;
+  const allowed = gate.allowed;
   const tunnel = plan?.kind === "tunnel";
   const [minted, setMinted] = useState<Awaited<ReturnType<typeof mint.mutateAsync>>>();
   const [cloudInit, setCloudInit] = useState(false);
@@ -54,32 +49,14 @@ export function InstallCommand({ organizationSlug, cluster }: {
     remint(servers, resume);
   }, [allowed, remint, servers, resume]);
 
-  const remintOnceSaved = (saving: Promise<void>) => saving.then(() => remint(servers));
-  const picking = cluster === null ? null : {
-    ...cluster,
-    traffic: {
-      ...cluster.traffic,
-      choose: (next: TrafficPlan, token?: string) => remintOnceSaved(cluster.traffic.choose(next, token)),
-      chooseTunnel: (choice: { readonly token: string; readonly zone: string }) => remintOnceSaved(cluster.traffic.chooseTunnel(choice)),
-    },
-  };
-
   const copied = () => {
     if (cluster !== null && plan === null) void cluster.traffic.choose({ kind: "public" }).catch(() => undefined);
   };
 
   if (gate.reason === ADD_SERVERS_REFUSED) return <p className="text-sm text-muted-foreground">{ADD_SERVERS_REFUSED}</p>;
   const options = (
-    <Options organizationSlug={organizationSlug} cluster={picking} servers={servers} onServers={(count) => { setResume(false); setServers(count); }} />
+    <Options servers={servers} onServers={(count) => { setResume(false); setServers(count); }} />
   );
-  if (tokenMissing) {
-    return (
-      <div className="flex flex-col gap-3">
-        <p role="status" className="text-sm text-muted-foreground">Paste your Cloudflare token again, or use public ports.</p>
-        {options}
-      </div>
-    );
-  }
   if (minted === undefined || mint.isError) {
     return mint.isError ? <Button variant="outline" className="w-fit" onClick={() => remint(servers, true)}>Try again</Button> : <Skeleton className="h-11 w-full" />;
   }
@@ -168,14 +145,11 @@ function CommandLine({ value, multiline, stale, onCopied }: { value: string; mul
   );
 }
 
-function Options({ organizationSlug, cluster, servers, onServers }: {
-  organizationSlug: string;
-  cluster: { readonly name: ClusterNameControl; readonly traffic: TrafficPlanControl } | null;
+function Options({ servers, onServers }: {
   servers: number;
   onServers: (servers: number) => void;
 }) {
   const id = useId();
-  const operate = useRoleGate(organizationSlug, "servers:operate");
   const [count, setCount] = useState(String(servers));
   const commit = () => {
     const wanted = Number(count);
@@ -200,12 +174,6 @@ function Options({ organizationSlug, cluster, servers, onServers }: {
         />
         <FieldDescription>Up to {INSTALL_CODE_SERVERS_MAX}.</FieldDescription>
       </Field>
-      {cluster === null ? null : (
-        <>
-          <ClusterNameField name={cluster.name} disabled={!operate.allowed} />
-          <TrafficPlanPicker organizationSlug={organizationSlug} traffic={cluster.traffic} disabled={!operate.allowed} />
-        </>
-      )}
     </div>
   );
 }
@@ -338,30 +306,3 @@ function useWaitingJoin(organizationSlug: string, machines: readonly (string | n
   return joins.find((pending) => machines.includes(pending.join.machine.id)) ?? null;
 }
 
-function ClusterNameField({ name: control, disabled }: { name: ClusterNameControl; disabled: boolean }) {
-  const id = useId();
-  const hint = useId();
-  const saved = control.view.name ?? "";
-  const [name, setName] = useState(saved);
-  const problem = clusterNameProblem(name);
-  return (
-    <Field>
-      <FieldLabel htmlFor={id}>Cluster name</FieldLabel>
-      <Input
-        id={id}
-        value={name}
-        disabled={disabled}
-        spellCheck={false}
-        autoComplete="off"
-        className="font-mono sm:max-w-xs"
-        aria-invalid={problem !== null}
-        aria-describedby={hint}
-        onChange={(event) => setName(event.target.value)}
-        onBlur={() => { if (problem === null && name !== saved) control.rename(name); }}
-      />
-      <FieldDescription id={hint} className={problem === null ? undefined : "text-destructive"}>
-        {problem ?? <>Private addresses end in <span className="font-mono break-all">.{name}.ployz.internal</span>.</>}
-      </FieldDescription>
-    </Field>
-  );
-}

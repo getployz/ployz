@@ -3,12 +3,10 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "@ployz/sdk";
-import { asRecord } from "#/lib/json";
 import { asTestDouble } from "#/lib/test-double";
 import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import { invitation, member, organization } from "#/modules/organization/tables";
-import { operationProposals } from "#/modules/proposals/tables";
 import { InngestClient } from "#/modules/inngest/client";
 import { acceptInvite, readInvite, revokeInvite } from "#/modules/organization/invitation.server";
 import { orgInviteLs, orgLeave, orgMemberInvite, orgMemberRemove, orgMemberRole, orgMembers } from "#/modules/organization/members.commands.server";
@@ -156,20 +154,6 @@ describe("invite links", () => {
     expect(await outcome(acceptInvite(tokenOf(revoked.link), ids.dan))).toBe("Conflict");
     expect(await roleOf(ids.dan)).toBeNull();
     expect(await pendingIds()).not.toContain(revoked.id);
-  });
-
-  it("holds an agent's revoke of a link invite for a person, and asks a person's ployz naming it by its role, not its id", async () => {
-    const { id } = await invite("ada", { role: "admin" });
-    expect(await as("carol", "org_member_remove", { invite: id }, "agent")).toMatchObject({ ok: false, refusal: { code: "conflict", details: { status: "presented" } } });
-    expect(await harness.db.select({ status: operationProposals.status, steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.organizationId, ACME)))
-      .toMatchObject([{ status: "presented", steps: [{ verb: "call", title: expect.stringContaining("admin link"), call: { command: "org_member_remove", input: { invite: id } } }] }]);
-    expect(await as("carol", "org_member_invite", { role: "member" }, "agent")).toMatchObject({ ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } });
-    expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("pending");
-    const asked = await as("carol", "org_member_remove", { invite: id }, "cli");
-    expect(asked).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you", effects: [{ kind: "revokes_invite", name: "admin link" }] } } });
-    const approval = asked.ok ? expect.fail("revoked without a yes") : asRecord(asked.refusal.details)?.["approval"];
-    expect(await as("carol", "org_member_remove", { invite: id }, "cli", String(approval))).toMatchObject({ ok: true });
-    expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("revoked");
   });
 
   it("refuses to revoke a link someone joins through while the revoke runs", async () => {

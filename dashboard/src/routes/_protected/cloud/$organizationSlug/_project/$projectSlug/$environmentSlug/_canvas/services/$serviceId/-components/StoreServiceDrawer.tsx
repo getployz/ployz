@@ -1,7 +1,7 @@
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreRefused } from "#/lib/refusal";
 import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
-import { useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { Change, EnvironmentRef, EnvironmentView, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry, VolumeListing } from "@ployz/sdk";
@@ -50,19 +50,13 @@ import { StorePreDeployCommand, StoreStartAfter, StoreStartCommand } from "./Sto
 import { HealthcheckSettings } from "./HealthcheckField";
 import { StoreSourceRunning, StoreSourceStrip } from "./StoreSourceStrip";
 import { stagedUpdate } from "#/modules/config-store/store-freshness";
-import { DeployVersionDialog, StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef } from "./StoreGitFields";
-import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
-import { admitDeploy } from "#/modules/config-store/admit-deploy";
-import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
+import { StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef } from "./StoreGitFields";
 import { SERVICE_SETTINGS_SECTIONS, type ServiceSettingsSectionId } from "./service-settings-sections";
 import { useRemoveStoreService } from "./useRemoveStoreService";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { StoreNetworkingSection } from "./StoreNetworkingSection";
 import { CappedHint, StoreReplicasRows } from "./StoreReplicasRows";
 import { deployedServiceIdentity, useServiceRuntime } from "./useServiceRuntime";
-import { useServiceAct } from "#/modules/service-act/service-act.hooks";
-import { ServiceActAlert, ServiceActions, ServiceMoveAlert } from "./ServiceActions";
-import { useServiceMove } from "#/modules/service-move/service-move.hooks";
 import { ContainerLogs } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/logs/container-logs";
 import { Skeleton } from "#/components/ui/skeleton";
 import { ItemGroup } from "#/components/ui/item";
@@ -72,7 +66,6 @@ import { SERVICE_PAGES, servicePageSchema } from "./service-pages";
 import { DEFAULT_RANGE } from "#/lib/time-range";
 import { usePrefetchServiceUptime, useUptimeEnabled } from "#/modules/uptime/uptime.queries";
 import { MonitoringTab } from "./monitoring/MonitoringTab";
-import { StoreAutoDeploy } from "./StoreAutoDeploy";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
 
 const StoreServiceVariablesTab = lazy(() => import("./StoreServiceVariablesTab").then(({ StoreServiceVariablesTab }) => ({ default: StoreServiceVariablesTab })));
@@ -151,8 +144,6 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);
   const catalog = useCatalogTemplates();
-  const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "" });
-  const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
   const arriving = useStorePendingNodes(organizationSlug, store).arriving.some((ghost) => ghost.id === params.serviceId);
   // A stale link, or removed while open (from the CLI; the drawer's own Delete closes it).
@@ -187,8 +178,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <CanvasInspectorHeader params={params}
-        actions={<ServiceActions key={service.id} state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
+      <CanvasInspectorHeader params={params}>
         <div className="min-w-0"><CanvasInspectorNameEditor
           key={service.id}
           value={shownName}
@@ -201,8 +191,6 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
         /></div>
       </CanvasInspectorHeader>
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
-        <ServiceActAlert act={act} />
-        <ServiceMoveAlert move={move} />
         <Tabs value={activeTab}
           onValueChange={(value) => {
             if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
@@ -302,9 +290,6 @@ function StoreServiceSettingsTab({
   const restartPolicy = state.rows.get("restartPolicy");
   const buildMethod = settingText(state.rows.get("buildMethod")?.value ?? state.rows.get("buildMethod")?.default);
   const field = (name: ServiceSettingName) => <StoreSettingField key={`${service.id}:${name}`} state={state} name={name} />;
-  const consumers = services
-    .filter((other) => settingText(explicitByService.get(other.name)?.get("imageFrom")?.value) === service.name)
-    .map(({ name }) => name);
   const sharing = hasSharedVolume
     ? sharedRegion(service.name, {
       home,
@@ -315,7 +300,7 @@ function StoreServiceSettingsTab({
     })
     : null;
   const bodies = {
-    source: <StoreSourceSection key={service.id} state={state} services={services} consumers={consumers} />,
+    source: <StoreSourceSection key={service.id} state={state} services={services} />,
     networking: (
       <StoreNetworkingSection key={service.id} state={state} privateFirst={database}
         validatePrivateDns={(raw) => raw === "" ? null : settingError(serviceSetting("privateDns"), raw)
@@ -698,13 +683,11 @@ function ImageFromItems({ services, onPick }: { services: readonly ServiceListin
   ));
 }
 
-export function StoreSourceSection({ state, services = [], consumers = [] }: {
+export function StoreSourceSection({ state, services = [] }: {
   state: StoreService; services?: readonly ServiceListing[];
-  consumers?: readonly string[];
 }) {
   const [picking, setPicking] = useState<{ kind: SourceKind; replacing: boolean } | null>(null);
   const [credentials, setCredentials] = useState(false);
-  const [versioning, setVersioning] = useState(false);
   const githubWeb = useGithubWebOrigin();
   const set = (name: SourceKind | "branch", value: string | null) => state.set(name, value);
   const close = (open: boolean) => { if (!open) setPicking(null); };
@@ -806,16 +789,6 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
               <EllipsisIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto">
-              {kind === "repository" ? (
-                <>
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem disabled={gitRef === undefined || !settingText(state.rows.get("branch")?.value)} onClick={() => setVersioning(true)}>
-                      Deploy a version…
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                </>
-              ) : null}
               <DropdownMenuGroup>
                 {others.map((candidate) => candidate === "imageFrom" ? (
                   <DropdownMenuSub key={candidate}>
@@ -853,47 +826,16 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
         <StoreBranchField organizationSlug={state.organizationSlug} repository={value} gitRef={gitRef} value={settingText(state.rows.get("branch")?.value)}
           change={state.changes.get("branch")} onSet={(branch) => set("branch", branch)} />
         <StoreOptionalField state={state} name="rootDir" addLabel="Root directory" unset="/" />
-        <StoreAutoDeploy state={state} />
         {settingText(state.rows.get("autoDeploy")?.value ?? state.rows.get("autoDeploy")?.default) === "true" ? <StoreSettingField state={state} name="waitForCi" /> : null}
         <StoreOptionalField state={state} name="watchPaths" addLabel="Watch paths" />
       </>
     ) : kind === "image" ? (
       <>
         <StoreRegistryCredentials state={state} image={value} opened={credentials} onClose={() => setCredentials(false)} />
-        <StoreAutoDeploy state={state} />
       </>
     ) : null}
     {dialogs}
-    {versioning && kind === "repository" && gitRef !== undefined ? (
-      <DeployVersion state={state} consumers={consumers} repository={value} gitRef={gitRef} onDone={() => setVersioning(false)} />
-    ) : null}
   </>;
-}
-
-function DeployVersion({ state, consumers, repository, gitRef, onDone }: {
-  state: StoreService; consumers: readonly string[]; repository: string; gitRef: { repositoryId: number; installationId: number }; onDone: () => void;
-}) {
-  const [picking, setPicking] = useState(true);
-  const [picked, setPicked] = useState<string | null>(null);
-  const tap = useDeployTap(state.organizationSlug);
-  const params = useParams({ from: SERVICE_ROUTE_FROM });
-  const navigate = useNavigate();
-  const branch = settingText(state.changes.get("branch")?.before ?? state.rows.get("branch")?.value);
-  const deploy = async (commit: string) => {
-    setPicking(false);
-    setPicked(commit);
-    const id = crypto.randomUUID();
-    const command = { ...admitDeploy(state.environment, id, { services: [state.service.name, ...consumers] }), at: { [state.service.name]: commit } };
-    const started = await tap.admit(command).then(() => true, () => false);
-    onDone();
-    if (started) void navigate(deploymentDestination(params, id));
-  };
-  const working = tap.preparing || tap.signing;
-  return (
-    <DeployVersionDialog open={picking || working} onOpenChange={(open) => { if (!open && !working) onDone(); }}
-      preparingSha={working ? picked : null} organizationSlug={state.organizationSlug}
-      repository={repository} gitRef={gitRef} branch={branch} onPick={(commit) => void deploy(commit)} />
-  );
 }
 
 /**

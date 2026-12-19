@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 import { namesOf, orgChanges, orgCollections } from "./registry";
-import { storeViewNames } from "#/modules/config-store/store.change-sources";
 
 /**
  * An Organization's id and an xid8 horizon from its change log: every change before it has been read. A cursor read
@@ -37,11 +36,10 @@ export type OrgStoreBatchRead = {
 };
 
 /**
- * What a change stream event names: an Org Store collection, another change a feature declares (`organization` for
- * the organization state read, `server_upgrade` for the Servers' latest Upgrade attempts), or a Config Store table
- * family, each of which refreshes the Store views its tables back.
+ * What a change stream event names: an Org Store collection or another change a feature declares (`organization` for
+ * the organization state read).
  */
-export const changeNameSchema = Schema.Literals([...collectionNames, ...namesOf(orgChanges), ...storeViewNames]);
+export const changeNameSchema = Schema.Literals([...collectionNames, ...namesOf(orgChanges)]);
 export type ChangeName = typeof changeNameSchema.Type;
 
 /** A collection read. `full` replaces every row; otherwise drop `deleted`, then upsert `rows`. `cursor` is the next `since`. */

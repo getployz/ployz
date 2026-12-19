@@ -8,7 +8,6 @@ use clap_complete::env::Shells;
 use crate::failure::Failure;
 
 pub(crate) mod account;
-mod approval;
 mod backup;
 pub(crate) mod build;
 pub(crate) mod catalog;

@@ -240,7 +240,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/shop/production/analytics` → **Web**; **Today**, **7 days**, **30 days**, **From**/**Until**; click a page, **Page is**
 - **Proof:** cards **Visitors**, **Pageviews**, **Views per visit**, **Bounce rate**, **Visit duration**; lists **Pages**, **Sources**, **Entry pages**, **Campaigns**, **Languages**, **Hosts**; clicking a page filters, **Page is** inverts; today is dashed; Googlebot rows add no visits
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: ClickHouse (seed with `scripts/verify/seed-requests.ts`)
+- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: ClickHouse
 - **Drive:** verify-dashboard
 - **Compat:** none
 - **Docs:** observe/analytics.md#web
@@ -249,7 +249,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Surface:** dashboard
 - **Reach:** **API**: sort by **p95**, pick **1h**…**30d** and a service; **Slowest**; **Errors**
 - **Proof:** routes read `/users/:id`, not `/users/42`; **Errors** % is 5xx share; seeded slow `/reports/:id` tops **Slowest** with a request id; **Errors** charts 4xx/5xx per hour with **By route** and **Newest**; bots appear in neither
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: ClickHouse (seed-requests.ts)
+- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: ClickHouse
 - **Drive:** verify-dashboard
 - **Compat:** none
 - **Docs:** observe/analytics.md#api
@@ -258,7 +258,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Surface:** dashboard
 - **Reach:** **Goals** → name `signup`, path `/signup*`
 - **Proof:** counts visitors who reached `/signup` or `/signup/done`; **Rate** is goal visitors over all visitors in the range
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: ClickHouse (seed-requests.ts)
+- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: ClickHouse
 - **Drive:** verify-dashboard
 - **Compat:** none
 - **Docs:** observe/analytics.md#goals

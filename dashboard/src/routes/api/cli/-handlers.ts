@@ -4,7 +4,7 @@ import { runCommand } from "#/modules/commands/commands.server";
 import type { Caller } from "#/modules/identity/actor";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { approvalOf } from "#/modules/operations/gate.server";
-import { REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/keyed.server";
+import { REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/request-key";
 import { cliRefusalResponse, Forbidden, Validation } from "#/server/public-error";
 
 /**

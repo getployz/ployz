@@ -12,7 +12,8 @@ import * as analytics from "../adapter";
 import type { Query, Site } from "../model";
 import type { RequestSample } from "../requests/routes";
 import { hourBuckets, localDay, localDays } from "../local-time";
-import { namespacesByEnvironment, setSiteAnalytics } from "../salts.server";
+import { namespacesOf } from "#/modules/environment-places/environment-places.server";
+import { setSiteAnalytics } from "../salts.server";
 import { analyticsGoal, analyticsSite } from "../tables";
 import {
   analyticsGate,
@@ -53,7 +54,7 @@ const gateFor = Effect.fn("WebAnalyticsView.gate")(function* (organizationId: st
 });
 
 const siteOf = Effect.fn("WebAnalyticsView.siteOf")(function* (organizationId: string, environmentId: string, timezone: string) {
-  const namespace = (yield* namespacesByEnvironment(organizationId)).get(environmentId);
+  const namespace = (yield* namespacesOf(organizationId, [environmentId])).get(environmentId);
   return { organizationId, environmentId, timezone, namespaces: namespace === undefined ? [] : [namespace] } satisfies Site;
 });
 

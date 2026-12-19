@@ -1,6 +1,6 @@
 # Servers (SRV)
 
-Adding Servers (pasted line, SSH, standalone and the waiting list), approving joins, devices, passkeys and CI or agent keys, roles and regions, draining, upgrading by hand and on a Release Channel, removing and forgetting, the recovery code, and what a Server does on its own (Offline detection, address changes, the WireGuard mesh, firewall upkeep, Global catch-up, keeping a forgotten Server out). The install script, cloud-init, the uninstaller and self-hosted Cloud are in [install.md](install.md); `ployz server logs` is in [observe.md](observe.md); `ployz server volumes` (kept anonymous volumes) is in [services.md](services.md). Verifiers start with `scripts/verify-cluster up --machines 2` (Standalone) or `--cloud` for anything that names Cloud, the waiting list or the dashboard; `--bare` for joins from a pasted line. Compat facts used below: the 0.3.19 CLI has no `key`, `region`, `device pin` or `server upgrade-policy` commands, no `server add --key/--region/--cluster-name/--ingress-closed`, no `device approve --join/--this-device`; a 0.3.x Server can't join a 0.4 Cluster (`sealed Sealing Key is malformed`, #4194); Release Channels stay on 0.3.x, so no 0.3 Server reaches 0.4 by channel.
+Adding Servers (pasted line, SSH, standalone and the waiting list), approving joins, devices, passkeys and CI or agent keys, roles and regions, draining, upgrading by hand and on a Release Channel, removing and forgetting, the recovery code, and what a Server does on its own (Offline detection, address changes, the WireGuard mesh, firewall upkeep, Global catch-up, keeping a forgotten Server out). The install script, cloud-init, the uninstaller and self-hosted Cloud are in [install.md](install.md); `ployz server logs` is in [observe.md](observe.md); `ployz server volumes` (kept anonymous volumes) is in [services.md](services.md). Verifiers start with `scripts/verify-cluster up --machines 2` (Standalone) or `--cloud` for anything that names Cloud, the waiting list or the dashboard; `--bare` for joins from a pasted line. Compat facts used below: the 0.3.19 CLI has no `key`, `region` or `device pin` commands, no `server add --key/--region/--cluster-name/--ingress-closed`, no `device approve --join/--this-device`; a 0.3.x Server can't join a 0.4 Cluster (`sealed Sealing Key is malformed`, #4194); Release Channels stay on 0.3.x, so no 0.3 Server reaches 0.4 by channel.
 
 ### SRV-01 Add a server by pasting one line
 - **Surface:** CLI
@@ -335,7 +335,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 
 ### SRV-46 Upgrade servers automatically on the Release Channel
 - **Surface:** daemon
-- **Reach:** **Upgrade settings** icon → **Upgrade automatically** on (or `ployz server upgrade-policy set --automatic true`)
+- **Reach:** **Upgrade settings** icon → **Upgrade automatically** on
 - **Proof:** upgrading starts at once, then hourly; only releases out ≥3 days are taken; an offline Server reads **Upgrades to `<v>` when it's back**; a failing upgrade rolls that Server back, it reads **Upgrade failed**, the rest wait, and each member gets one email (MAIL=1)
 - **Needs:** 2 Machines on an older release · Volumes: none · Cloud: local Cloud · External: a channel release ≥3 days old (test channel)
 - **Drive:** verify-server; verify-dashboard MAIL=1; verify-upgrade-attempt
@@ -350,15 +350,6 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Drive:** verify-dashboard SERVERS=1; verify-upgrade-attempt
 - **Compat:** upgrade
 - **Docs:** servers/upgrade-servers.md#upgrade-one-server
-
-### SRV-48 Choose Stable or Beta releases
-- **Surface:** dashboard
-- **Reach:** **Upgrade settings** → **Releases** Stable/Beta; CLI `ployz server upgrade-policy show` and `ployz server upgrade-policy set --channel beta`, both published by Cloud (signed in; without the cached list, `show` is refused as an unrecognized subcommand)
-- **Proof:** the Servers page and server pages show the newest release on that channel; switching back to Stable never downgrades (a beta ahead reads current); `ployz server upgrade-policy show` prints both settings
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard SERVERS=1
-- **Compat:** CLI→Cloud: a Cloud-published command, so a 0.3.19 CLI that reads the published manifest gets it from main Cloud too
-- **Docs:** servers/upgrade-servers.md#choose-stable-or-beta-releases
 
 ### SRV-49 Upgrade servers from the CLI through Cloud
 - **Surface:** CLI

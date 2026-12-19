@@ -1,10 +1,36 @@
 import "@tanstack/react-start/server-only";
 import type { Moment, StoredLine, StoredLogsAnswer, StoredLogsQuery } from "@ployz/sdk";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { Effect } from "effect";
-import { clickhouseEndpoint } from "#/modules/observe-store/clickhouse.server";
-import { cursorBefore, cursorOf } from "./log-history.server";
-import { readLogPage } from "./log-history-page.server";
+import { organizationMachine } from "#/modules/machines/tables";
+import { type ClickhouseEndpoint, clickhouseEndpoint } from "#/modules/observe-store/clickhouse.server";
+import { Database } from "#/server/database.server";
+import { cursorBefore, cursorOf, type LogHistoryScope, readLogHistory } from "./log-history.server";
 import { logLevel } from "./log-level";
+
+const organizationMachineNames = Effect.fn("Runtime.historyOrganizationMachineNames")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ machineId: organizationMachine.machineId, machineName: organizationMachine.machineName })
+    .from(organizationMachine)
+    .where(and(eq(organizationMachine.organizationId, organizationId), isNotNull(organizationMachine.machineName)));
+  return new Map<string, string>(rows.flatMap((row) => row.machineName === null ? [] : [[row.machineId, row.machineName] as const]));
+});
+
+/** The newest page of `scope`'s stored lines, or the one behind `cursor`, each with its Machine's name. */
+const readLogPage = Effect.fn("Runtime.readLogPage")(function* (
+  endpoint: ClickhouseEndpoint,
+  scope: LogHistoryScope,
+  paging: { readonly limit: number; readonly cursor?: string | undefined },
+) {
+  const [page, names] = yield* Effect.all([
+    readLogHistory(endpoint, scope, paging),
+    organizationMachineNames(scope.organizationId),
+  ], { concurrency: "unbounded" });
+  return {
+    rows: page.rows.map((row) => ({ row, machineName: names.get(row.machineId) ?? row.machineId })),
+    cursor: page.cursor,
+  };
+});
 
 const NANOS = 1_000_000_000n;
 const FILTERED_PAGE = 500;

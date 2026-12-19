@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
-import type { Client, ConfigCommand, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
+import type { Client, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
 import { approvePasskeyJoin, readPendingJoins } from "./add-server/passkey-join.server";
 import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -44,7 +43,6 @@ import { recordSetupStarted } from "#/modules/machines/add-server/setup-failure.
 import { disableOrganizationPairing, revokeOrganizationPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { asTestDouble } from "#/lib/test-double";
-import { sealedSecret } from "#/test/sealed-secret";
 import { recoveryDigest } from "#/modules/sealing/sealing-key.server";
 import { readCollection } from "#/collections/read.server";
 import { firstRuntimeRows, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS } from "#/modules/runtime/organization-runtime.server";
@@ -56,7 +54,6 @@ import { GithubApi } from "#/modules/github/github-observation.api";
 import { Polar } from "#/modules/billing/polar-provider.server";
 import { fakeGithubApi } from "#/test/fake-github";
 import { connectionAborts } from "#/test/connection-aborts";
-import { CloudStore, openCloudStore } from "#/modules/config-store/store-sdk.server";
 import { AppConfig } from "#/server/config.server";
 import { Database, DatabaseLive } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
@@ -66,8 +63,6 @@ import {
 } from "#/utils/encrypted-secret.server";
 
 const disposeClients: Array<() => Promise<void>> = [];
-/** The harness's Config Store, opened once so its tables exist. */
-let store: CloudStore["Service"];
 const organizationId = "00000000-0000-4000-8000-000000000401";
 const userId = "00000000-0000-4000-8000-000000000402";
 const tokens = ["pmet_founding_cas_a", "pmet_founding_cas_b"];
@@ -238,7 +233,7 @@ function enrollmentTestClient(
     Layer.succeed(GithubApi, fakeGithubApi().service),
     Layer.succeed(Polar, { mode: "self_hosted" }),
   );
-  const layer = Layer.mergeAll(OrganizationRuntimeLive, Layer.succeed(CloudStore, store)).pipe(Layer.provideMerge(dependencies));
+  const layer = OrganizationRuntimeLive.pipe(Layer.provideMerge(dependencies));
   const runtime = ManagedRuntime.make(layer);
   disposeClients.push(() => runtime.dispose());
   return {
@@ -300,8 +295,6 @@ describe("organization enrollment coordinator", () => {
 
   beforeAll(async () => {
     harness = await startPostgresTestHarness();
-    const opened = await harness.runEffect(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
-    store = { open: Effect.succeed(opened) };
   }, 60_000);
 
   afterEach(async () => {
@@ -433,26 +426,6 @@ describe("organization enrollment coordinator", () => {
     const organizationKey = async () => (await harness.pool.query(
       "select public_key, recovery_blob from organization_sealing_key where organization_id = $1", [organizationId],
     )).rows;
-    let sealedProjects = 0;
-    const sealValue = async () => {
-      sealedProjects += 1;
-      const project = `sealed-${sealedProjects}`;
-      const opened = await harness.runEffect(store.open);
-      const api = { environment: randomUUID(), service: randomUUID() };
-      const production = { project, environment: "production" };
-      const commands: ConfigCommand[] = [
-        { command: "create_project", id: randomUUID(), name: project, default_environment: api.environment },
-        { command: "create_service", id: api.service, environment: production, name: "api", image: "whoami:1" },
-        { command: "edit", environment: production, expect: null, changes: [
-          { op: "set", path: "api.env.SECRET_KEY", value: sealedSecret(api, "SECRET_KEY") },
-        ] },
-      ];
-      for (const command of commands) await opened.write(organizationId, command);
-    };
-
-    beforeEach(async () => {
-      await harness.pool.query("delete from config_project where organization_id = $1", [organizationId]);
-    });
 
     it("asks the first Server to back up the key it makes", async () => {
       expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
@@ -460,17 +433,10 @@ describe("organization enrollment coordinator", () => {
 
     it("seeds a Server with its Organization's key and backup, and again on resume", async () => {
       await storeOrganizationKey(backup);
-      await sealValue();
       const seed = { kind: "seed", expectedPublicKey: sealingKey, backup };
 
       expect(recoveryOf(await found())).toEqual(seed);
       expect(recoveryOf(await found())).toEqual(seed);
-    });
-
-    it("seeds a backed-up key that seals nothing, which older bucket backups may still need", async () => {
-      await storeOrganizationKey(backup);
-
-      expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup });
       expect(await organizationKey()).toEqual([{ public_key: sealingKey, recovery_blob: backup }]);
     });
 
@@ -497,13 +463,7 @@ describe("organization enrollment coordinator", () => {
         await harness.pool.query("delete from passkey where user_id = $1", [userId]);
       });
 
-      it("seeds a Server to await the Organization's key", async () => {
-        await sealValue();
-
-        expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup: null });
-      });
-
-      it("seeds it and keeps the copies, though it seals nothing", async () => {
+      it("seeds a Server to await the Organization's key and keeps the copies", async () => {
         expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup: null });
         expect(await copies()).toEqual([{ sealing_public_key: sealingKey }]);
       });

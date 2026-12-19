@@ -1,6 +1,5 @@
 import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
-import { serviceVolumes } from "#/modules/config-store/store-lookup.server";
 import { queryObserveOrg } from "#/modules/observe-store/clickhouse.server";
 import { DISK_METRIC, HOST_METRICS, SCRAPES_METRIC, SERVICE_METRICS, VOLUME_METRICS } from "./metrics-history";
 import type { SeriesWindow } from "./metrics-series";
@@ -248,15 +247,12 @@ const maxSampledAt = (rows: readonly { readonly sampledAt: number }[]): number |
 
 /** A Service's rows with its Volumes' on every Machine, and when it last reported. */
 export const readServiceReadings = Effect.fn("MetricsStore.serviceReadings")(function* (organizationId: string, range: StoreRange, namespace: string, service: string) {
-  const [rows, volumes] = yield* Effect.all([
-    readServiceRows(organizationId, range, namespace, service),
-    serviceVolumes(organizationId, namespace, service).pipe(Effect.flatMap((names) => readVolumeRows(organizationId, range, names))),
-  ], { concurrency: "unbounded" });
+  const rows = yield* readServiceRows(organizationId, range, namespace, service);
   const fromRows = maxSampledAt(rows);
   const latest = fromRows !== null && fromRows >= range.window.to - 60_000
     ? fromRows
     : (yield* latestReading(organizationId, { namespace, service }, range.window.from)) ?? fromRows;
-  return { rows: [...rows, ...volumes], latest };
+  return { rows, latest };
 });
 
 /** A Machine's host and disk rows, and when it last reported, looking back at least a minute before `at`. */
@@ -398,20 +394,6 @@ export const readCrashEvents = Effect.fn("MetricsStore.crashEvents")(function* (
   return [...newestFirst].reverse();
 });
 
-export const readEachServiceCrashEvents = Effect.fn("MetricsStore.eachServiceCrashEvents")(function* (organizationId: string, { window }: StoreRange, namespace: string, services: readonly string[]) {
-  if (services.length === 0) return [];
-  const listed = services.map((service, index) => [`service${index}`, service] as const);
-  const newestFirst = yield* queryObserveOrg(organizationId, `
-    SELECT * FROM (${CRASH_SELECT}
-      WHERE ${CRASH_WHERE}
-        AND ${attribute("ployz.namespace")} = {namespace:String}
-        AND ${attribute("ployz.service.name")} IN (${listed.map(([name]) => `{${name}:String}`).join(", ")})
-      ORDER BY Timestamp DESC
-      LIMIT 1 BY ${EVENT_KEY})
-    ORDER BY at DESC
-    LIMIT ${CRASH_EVENT_LIMIT} BY service`, params({ from: window.from, to: window.to, namespace, ...Object.fromEntries(listed) }), crashRow);
-  return [...newestFirst].reverse();
-});
 
 const countRow = Schema.Struct({ reason: Schema.String, events: Schema.Number });
 

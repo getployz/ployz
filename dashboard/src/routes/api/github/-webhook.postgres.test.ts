@@ -111,13 +111,17 @@ it.live(
         assert.strictEqual(sent.length, 2);
         assert.match(JSON.stringify(sent[1]), /delivery-repositories-added/);
 
+        const push = yield* handleGithubWebhookRequest(
+          request("push", "delivery-push", { installation: { id: 17 }, repository: { id: 42 } }),
+        );
+        assert.strictEqual(push.status, 200);
+        assert.strictEqual(sent.length, 2);
+
         const rejected = yield* handleGithubWebhookRequest(
-          request("push", "delivery-malformed", {
-            installation: { id: 17 },
-            repository: { id: 42 },
-          }),
+          request("installation", "delivery-malformed", { action: "created", installation: { id: 17 } }),
         );
         assert.strictEqual(rejected.status, 422);
+        assert.strictEqual(sent.length, 2);
       }).pipe(Effect.provide(layer));
     }),
   60_000,

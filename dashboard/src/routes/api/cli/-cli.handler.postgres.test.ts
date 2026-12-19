@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vitest";
 import { createHash, randomBytes } from "node:crypto";
 import type { Client, DockerVolumeName, MachineId, MachineName, RuntimeView } from "@ployz/sdk";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Cause, Clock, ConfigProvider, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { Inngest } from "inngest";
 import { Polar } from "#/modules/billing/polar-provider.server";
@@ -20,21 +20,14 @@ import { member, organization } from "#/modules/organization/tables";
 import { asTestDouble } from "#/lib/test-double";
 import type { JsonObject } from "#/db/tables";
 import { retireServerAccess, serverAccessLabel } from "#/modules/machines/server-access.server";
-import { clusterSealingKey, enrollmentAllocation, machineRemoveAttempt, namespaceCleanup, organizationMachine, organizationSealingKey, serverAccess } from "#/modules/machines/tables";
+import { clusterSealingKey, enrollmentAllocation, organizationMachine, organizationSealingKey, serverAccess } from "#/modules/machines/tables";
 import { makePloyzLayer, Ployz, RpcError } from "#/modules/runtime/ployz.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
-import { DEFAULT_SERVER_UPGRADE_SETTINGS } from "#/modules/server-upgrade/server-upgrade";
-import { machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
-import type { Caller } from "#/modules/identity/actor";
 import { forgetServers } from "#/modules/machines/forget-servers.server";
-import { forgetServer } from "#/modules/operations/operations.server";
-import { operationsOn } from "#/modules/operations/operation-history.server";
 import { removeOrganizationAsMember } from "#/modules/organization-teardown/organization-removal.server";
-import { callStore, readStore } from "#/modules/config-store/config-store.server";
 import { permissionsOf } from "#/modules/organization/permissions";
-import { CloudStoreLive } from "#/modules/config-store/store-sdk.server";
 import { syncOrganizationSlug } from "#/modules/organization/organization-state.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { organizationPairing } from "#/modules/runtime/tables";
@@ -236,10 +229,9 @@ const cliLayer = Effect.fn(function* (
     Layer.succeed(GithubAuthority, fakeGithubAuthority().service),
     ployz,
   );
-  const store = CloudStoreLive.pipe(Layer.provide(Layer.merge(configLayer, databaseLayer)));
   const runtime = overrides.runtime ?? OrganizationRuntimeLive.pipe(Layer.provide(services));
   const repositories = GithubRepositoriesLive.pipe(Layer.provide(services));
-  return Layer.mergeAll(AuthLive.pipe(Layer.provide(services)), runtime, services, store, repositories);
+  return Layer.mergeAll(AuthLive.pipe(Layer.provide(services)), runtime, services, repositories);
 });
 
 /** The fields these tests read from `/api/cli` replies. */
@@ -437,10 +429,10 @@ it.live(
       const layer = yield* cliLayer();
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
-        const resize = (as: As) => cli("POST", "volumes/vol-1/resize", as, { environment: { project: "shop", environment: "production" }, maximum_bytes: 20_000_000_000 });
+        const forget = (as: As) => cli("POST", "forget-servers", as, { organization: alice.organization.slug });
         const answers = [];
         for (const as of [{ ...alice, approval: "00000000-0000-4000-8000-0000000000a1" }, alice]) {
-          const answered = yield* resize(as);
+          const answered = yield* forget(as);
           answers.push([answered.status, answered.json.error?.code, answered.json.error?.message]);
         }
         assert.notStrictEqual(answers[0]?.[0], 400);
@@ -1794,10 +1786,6 @@ it.live(
           details: { valid_children: ["acme/web"] },
         });
 
-        const builds = yield* cli("GET", "github/builds", alice);
-        assert.deepInclude(builds.json, { path: ".github/workflows/ployz-build.yml", repositories: [] });
-        assert.match(builds.json.templates?.rule ?? "", /uses: getployz\/build\/\.github\/workflows\/build\.yml@/);
-
         const removed = yield* cli("DELETE", "github/ACME", alice);
         assert.deepStrictEqual(removed.json.disconnected, { id: 7, account: "acme" });
         assert.strictEqual(removed.json.uninstall_url, "http://127.0.0.1:4555/organizations/acme/settings/installations/7");
@@ -1812,8 +1800,7 @@ it.live(
 );
 
 it.live(
-  "org rm refuses while the Organization has a Project, then unpairs every Server, clearing device keys, "
-    + "and keeps the Organization disabled until an offline Server confirms",
+  "org rm unpairs every Server, clearing device keys, and keeps the Organization disabled until an offline Server confirms",
   () =>
     Effect.gen(function* () {
       const fake = fakeServers();
@@ -1823,9 +1810,6 @@ it.live(
         const machine = ids.machineId("00000000000000000000000000001260");
         const alice = yield* signUp("alice");
         const slug = alice.organization.slug;
-        const [owner] = yield* database.drizzle.select({ userId: member.userId }).from(member)
-          .where(eq(member.organizationId, alice.organization.id));
-        const userId = owner?.userId ?? assert.fail("no member");
         yield* enroll(alice.organization.id, machine, true);
         const server = { online: true, slots: new Map<string, string>([["cloud", "cloud-key"]]) };
         fake.servers.set(machine, server);
@@ -1839,19 +1823,6 @@ it.live(
         assert.strictEqual(other.json.error?.code, "invalid_argument");
         // The slug no longer names it; only the ID does.
         assert.strictEqual((yield* cli("DELETE", `organizations/${slug}`, alice)).status, 422);
-
-        // A Project must go first, through its own teardown; nothing is unpaired meanwhile.
-        const write = (command: Parameters<typeof callStore>[2]) => callStore(alice.organization.id, userId, command, { approval: "not_required", permissions: permissionsOf("owner") });
-        const created = yield* write({ operation: "write", command: {
-          command: "create_project", id: "00000000-0000-4000-8000-000000001260", name: "shop",
-          default_environment: "00000000-0000-4000-8000-000000001261",
-        } });
-        assert.isTrue(created.ok);
-        const refused = yield* cli("DELETE", `organizations/${alice.organization.id}`, alice);
-        assert.strictEqual(refused.status, 409);
-        assert.deepStrictEqual(refused.json.error?.details?.next, { tool: "remove", input: { project: "shop" } });
-        assert.isTrue(server.slots.has("cloud"));
-        assert.isTrue((yield* write({ operation: "write", command: { command: "remove", project: "shop" } })).ok);
 
         // A Server offline: the Organization stays, disabled, and says which Server must still confirm.
         server.online = false;
@@ -2216,54 +2187,13 @@ const leftBehindCluster = leftBehindClusterOf({ observesFra1: true, sessionsOpen
 // Catches a person's own `ployz server clean`, drain or forget made to wait on a yes their terminal already gave, or a
 // resent clean starting a second run.
 it.live(
-  "the CLI's clean and forget ask the person first and its drain starts at once, and a resent clean starts one run",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-operations-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindCluster, inngest });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-
-        const asked = yield* cli("POST", "namespaces/left-behind/clean", alice);
-        assert.deepStrictEqual([asked.status, asked.json.error?.code, asked.json.error?.details?.who], [409, "approval_required", "you"], asked.text);
-        assert.lengthOf(sent.mock.calls, 0);
-        const started = yield* answered("POST", "namespaces/left-behind/clean", alice);
-        assert.strictEqual(started.status, 202, started.text);
-        const cleanupId = started.json.id ?? assert.fail("no clean id");
-        assert.deepStrictEqual((yield* cli("GET", `namespace-cleanups/${cleanupId}`, alice)).json, { state: "pending" });
-        const again = yield* answered("POST", "namespaces/left-behind/clean", alice);
-        assert.strictEqual(again.json.id, cleanupId);
-        assert.deepStrictEqual(sent.mock.calls.map(([event]) => (event as { id?: string }).id), [`namespace-cleanup-${cleanupId}`]);
-        assert.strictEqual((yield* cli("GET", "namespace-cleanups/not-a-uuid", alice)).json.error?.code, "not_found");
-
-        const drain = yield* cli("POST", `servers/${fra1}/drain`, alice);
-        assert.strictEqual(drain.status, 202);
-        const drainId = drain.json.id ?? assert.fail("no drain id");
-        assert.deepStrictEqual((yield* cli("GET", `server-drains/${drainId}`, alice)).json, { state: "pending" });
-        assert.strictEqual((yield* cli("GET", "server-drains/not-a-uuid", alice)).json.error?.code, "not_found");
-        const notAMachine = yield* cli("POST", "servers/not-a-machine/drain", alice);
-        assert.deepStrictEqual([notAMachine.status, notAMachine.json.error?.message], [404, "No such Server."]);
-        const unseen = yield* cli("POST", `servers/${"e".repeat(32)}/drain`, alice);
-        assert.deepStrictEqual([unseen.status, unseen.json.error?.message], [404, "No such Server."]);
-
-        const removal = yield* answered("POST", `servers/${fra1}/forget`, alice, {});
-        assert.strictEqual(removal.status, 200, removal.text);
-        assert.isString(removal.json.id, removal.text);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-it.live(
-  "an agent token's destroy is refused with where a person does it, even carrying a yes, and a CI token's outright",
+  "Cloud makes an agent login or a CI key for a person, hears which one calls, and lists both",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-agent-token-test" });
       vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindClusterOf({ observesFra1: true, sessionsOpened: 0 }), inngest });
+      const layer = yield* cliLayer(undefined, { inngest });
       yield* Effect.gen(function* () {
-        const { drizzle } = yield* Database;
         const alice = yield* signUp("alice");
         const mint = Effect.fn(function* (body: CliBody) {
           const made = body["kind"] === "agent"
@@ -2283,21 +2213,6 @@ it.live(
 
         const listed = yield* cli("GET", "tokens", alice);
         assert.deepStrictEqual(listed.json.tokens?.map(({ kind }) => kind).sort(), ["agent", "cli"]);
-
-        // A yes an agent copies into its own request counts for nothing.
-        const approval = "d".repeat(64);
-        const remedy = "This clean of left-behind needs a person. Do it in Ployz Cloud (or run `ployz server clean left-behind`).";
-        for (const carried of [{}, { approval }]) {
-          const refused = yield* cli("POST", "namespaces/left-behind/clean", { bearer: agent, ...carried });
-          assert.deepStrictEqual(refusedWith(refused), [403, remedy], refused.text);
-        }
-        // A CI token's destroy is refused outright, with no proposal, even carrying a yes.
-        const ciRefusal = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
-        for (const carried of [{}, { approval }]) {
-          const refused = yield* cli("POST", "namespaces/left-behind/clean", { bearer: ci, ...carried });
-          assert.deepStrictEqual(refusedWith(refused), [403, ciRefusal], refused.text);
-        }
-        assert.lengthOf(yield* drizzle.select().from(namespaceCleanup), 0);
       }).pipe(Effect.provide(layer));
     }),
   60_000,
@@ -2354,7 +2269,7 @@ it.live(
 );
 
 it.live(
-  "Cloud makes a token only for a CI key, by its hash, or an agent login, and binds a CI key only to an Environment here",
+  "Cloud makes a token only for a CI key, by its hash, or an agent login, and scopes no CI key to an Environment",
   () =>
     Effect.gen(function* () {
       const layer = yield* cliLayer();
@@ -2363,7 +2278,7 @@ it.live(
         assert.deepStrictEqual(refusedWith(yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 30 })),
           [422, "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci --env ENV`."]);
         assert.deepStrictEqual(refusedWith(yield* ciToken(alice, { name: "ci", expires_in_days: 30, environment_id: "00000000-0000-4000-8000-0000000022ff" })),
-          [422, "This Organization has no such Environment. No changes made."]);
+          [422, "Cloud can't scope a key to an Environment now. No changes made."]);
         assert.lengthOf(yield* (yield* Database).drizzle.select().from(organizationToken), 0);
         const made = yield* ciToken(alice, { name: "ci", expires_in_days: 30 });
         assert.isUndefined(JSON.parse(made.text).token.secret, "Cloud never had the secret, so it returns none");
@@ -2374,381 +2289,10 @@ it.live(
   60_000,
 );
 
-it.live(
-  "a person forgetting a Server from its dashboard modal starts it at once, and a sidebar agent's forget is refused",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "dashboard-forget-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindCluster, inngest });
-      yield* Effect.gen(function* () {
-        const { drizzle } = yield* Database;
-        const { organization: org } = yield* signUp("alice");
-        const [alice] = yield* drizzle.select({ userId: member.userId }).from(member).where(eq(member.organizationId, org.id));
-        assert.isDefined(alice);
-        const { userId } = alice;
-        const caller = (via: Caller["via"]): Caller =>
-          ({ userId, organization: { id: org.id, slug: org.slug }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via });
-
-        const agent = yield* forgetServer(caller("agent"), fra1, { key: "agent-forget", approved: null });
-        assert.strictEqual(agent?.ok, false);
-        assert.lengthOf(sent.mock.calls, 0);
-
-        const person = yield* forgetServer(caller("dashboard"), fra1, { key: "modal-forget", approved: null });
-        assert.strictEqual(person?.ok, true);
-        assert.lengthOf(yield* drizzle.select().from(machineRemoveAttempt), 1);
-        assert.lengthOf(sent.mock.calls, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-it.live(
-  "a reset needs all only copies confirmed, and a second forget either replays its key or reports the active run",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-remove-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const plan: FraRunsGlobal = { destroys: false, namespace: "left-behind", holdsOnlyCopy: "left-behind_vol-1" };
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: operationClusterOf(plan), inngest });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        const keyed = { ...alice, key: "forget-fra-1-attempt" };
-
-        const reset = yield* cli("DELETE", `servers/${fra1}`, alice, { confirm_data_loss: { confirmed: [] } });
-        assert.deepStrictEqual(refusedWith(reset), [
-          409, "Server fra-1 holds the only copy of left-behind_vol-1, which wasn't confirmed. No changes made. Confirm the removal again.",
-        ], reset.text);
-        const elsewhere = yield* cli("POST", `servers/${"e".repeat(32)}/forget`, alice, {});
-        assert.notStrictEqual(elsewhere.status, 202, elsewhere.text);
-        assert.lengthOf(sent.mock.calls, 0);
-
-        const started = yield* answered("POST", `servers/${fra1}/forget`, keyed, {});
-        const removalId = started.json.id ?? assert.fail(started.text);
-        assert.strictEqual((yield* answered("POST", `servers/${fra1}/forget`, keyed, {})).json.id, removalId);
-
-        const duplicate = yield* cli("POST", `servers/${fra1}/forget`, { ...alice, key: "forget-fra-1-again" }, {});
-        const [status, message] = refusedWith(duplicate);
-        assert.strictEqual(status, 409, duplicate.text);
-        assert.include(message, "already being forgotten");
-        assert.include(message, "ployz server ls");
-
-        const token = yield* fullToken(alice, { name: "ci", expires_in_days: 30 });
-        const bearer = token.json.token?.secret ?? assert.fail(token.text);
-        const denied = yield* cli("POST", `servers/${fra1}/forget`, { bearer }, {});
-        assert.strictEqual(denied.status, 403, denied.text);
-        assert.deepStrictEqual(sent.mock.calls.map(([event]) => (event as { id?: string }).id), [`machine-remove-${removalId}`]);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-it.live(
-  "a Server Cloud no longer sees after its removal is no such Server to forget or remove again",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-remove-gone-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const cluster: LeftBehind = { observesFra1: true, sessionsOpened: 0 };
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindClusterOf(cluster), inngest });
-      yield* Effect.gen(function* () {
-        const { drizzle } = yield* Database;
-        const alice = yield* signUp("alice");
-        const keyed = { ...alice, key: "forget-fra-1-gone" };
-        const removalId = (yield* answered("POST", `servers/${fra1}/forget`, keyed, {})).json.id ?? assert.fail("no removal id");
-        const ended = new Date();
-        yield* drizzle.update(machineRemoveAttempt).set({ state: "succeeded", inngestRunId: "run-1", startedAt: ended, terminalAt: ended })
-          .where(eq(machineRemoveAttempt.id, removalId));
-        cluster.observesFra1 = false;
-
-        for (const gone of [
-          yield* cli("POST", `servers/${fra1}/forget`, alice, {}),
-          yield* cli("DELETE", `servers/${fra1}`, alice, { confirm_data_loss: { confirmed: [] } }),
-        ]) {
-          assert.strictEqual(gone.status, 404);
-          assert.deepStrictEqual([gone.json.error?.code, gone.json.error?.message], ["not_found", "No such Server."]);
-        }
-        assert.deepStrictEqual(sent.mock.calls.map(([event]) => (event as { id?: string }).id), [`machine-remove-${removalId}`]);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-it.live(
-  "a clean names the Volumes it would delete when it asks, and its ask and its run each plan on one Engine session",
-  () =>
-    Effect.gen(function* () {
-      const cluster: LeftBehind = { observesFra1: true, sessionsOpened: 0 };
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindClusterOf(cluster) });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        const asked = yield* cli("POST", "namespaces/left-behind/clean", alice);
-        assert.strictEqual(asked.json.error?.code, "approval_required", asked.text);
-        assert.isTrue(asked.json.error?.details?.effects?.some((effect) => effect.kind === "deletes_volume" && effect.name === "used by web at /data on fra-1"), asked.text);
-        assert.strictEqual(cluster.sessionsOpened, 1);
-        cluster.sessionsOpened = 0;
-        const approval = asked.json.error?.details?.approval;
-        const started = yield* cli("POST", "namespaces/left-behind/clean", { ...alice, approval: Schema.is(Schema.String)(approval) ? approval : assert.fail(asked.text) });
-        assert.strictEqual(started.status, 202, started.text);
-        assert.strictEqual(cluster.sessionsOpened, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-it.live(
-  "the CLI's Upgrade refuses a Release Channel other than the Organization's, naming the one it follows",
-  () =>
-    Effect.gen(function* () {
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindCluster });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        const refused = yield* cli("POST", `servers/${fra1}/upgrade`, alice, { channel: "no-such-channel" });
-        assert.strictEqual(refused.status, 409);
-        assert.strictEqual(refused.json.error?.code, "channel_mismatch");
-        assert.deepStrictEqual(refused.json.error?.details, { channel: DEFAULT_SERVER_UPGRADE_SETTINGS.channel });
-        assert.strictEqual((yield* cli("GET", "server-upgrades/not-an-attempt", alice)).json.error?.code, "not_found");
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-type FraRunsGlobal = { destroys: boolean; namespace: string; holdsOnlyCopy?: string; service?: string };
-
-const operationClusterOf = (plan: FraRunsGlobal) => Layer.succeed(OrganizationRuntime, withRows({
-  cancel: () => Effect.void, attach: () => Effect.void,
-  open: () => Effect.succeed({
-    status: "connected" as const,
-    connected: asTestDouble<PloyzSession>()({
-      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
-        incomplete: [],
-        machines: [{ machine: { id: fra1, name: "fra-1" }, heard: "answered" }],
-        volumes: plan.holdsOnlyCopy === undefined
-          ? []
-          : [{ id: { machine_id: fra1, name: plan.holdsOnlyCopy }, storage: { kind: "provisioned", role: "writer" } }],
-        services: plan.destroys
-          ? [{
-            identity: `${plan.namespace}/${plan.service ?? "web"}`,
-            service_id: plan.service ?? "web",
-            containers: [{
-              kind: "service_container", machine_id: fra1, runtime: { state: "running" }, created_at_unix_nanos: 1,
-              resolved_spec: { mode: { mode: "global" }, volumes: [], mounts: [] },
-            }],
-          }]
-          : [],
-      })),
-      dataLossIfNamespaceDestroyed: () => Effect.succeed({ data_loss: [] }),
-    }),
-  }),
-}));
-
-const operations = [
-  { verb: "forget", name: "fra-1", method: "POST", path: `servers/${fra1}/forget`, body: {} },
-  { verb: "clean", name: "left-behind", method: "POST", path: "namespaces/left-behind/clean", body: undefined },
-  { verb: "drain", name: "fra-1", method: "POST", path: `servers/${fra1}/drain`, body: undefined },
-] as const;
-
-const ownNamespace = Effect.fn(function* (organizationId: string, userId: string) {
-  const { drizzle } = yield* Database;
-  const created = yield* callStore(organizationId, userId, {
-    operation: "write",
-    command: {
-      command: "create_project", id: "00000000-0000-4000-8000-00000000d401", name: "shop",
-      default_environment: "00000000-0000-4000-8000-00000000d402",
-    },
-  }, { approval: "not_required", permissions: permissionsOf("owner") });
-  assert.isTrue(created.ok);
-  yield* drizzle.execute(sql`insert into config_namespace (organization_id, namespace, environment_id)
-    values (${organizationId}, 'shop-production', '00000000-0000-4000-8000-00000000d402')`);
-  const owned = yield* readStore(organizationId, { query: "namespaces" });
-  return owned.namespaces[0]?.namespace ?? assert.fail("no owned Namespace");
-});
-
-const ownerOf = Effect.fn(function* (organizationId: string) {
-  const { drizzle } = yield* Database;
-  const [owner] = yield* drizzle.select({ userId: member.userId }).from(member).where(eq(member.organizationId, organizationId));
-  return owner?.userId ?? assert.fail("no member");
-});
-
 // Catches an agent token forgetting a Server that holds a Volume's only copy with no person, or a person's own `ployz
 // server forget` starting it before they said yes to what Cloud names.
-it.live(
-  "a forget of a Server holding a Volume's only copy waits on a person's approval link for an agent token, and asks the person's own ployz first",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-forget-volume-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const plan: FraRunsGlobal = { destroys: false, namespace: "left-behind", holdsOnlyCopy: "left-behind_vol-1" };
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: operationClusterOf(plan), inngest });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        const forget = operations[0];
-        const agent = (yield* cli("POST", "tokens", alice, { name: "mcp", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no agent token");
-
-        const byAgent = yield* cli(forget.method, forget.path, { bearer: agent.secret }, forget.body);
-        assert.strictEqual(byAgent.status, 409, byAgent.text);
-        assert.match(byAgent.json.error?.message ?? "", /^Waiting for approval at .+\. Nothing ran yet\.$/, byAgent.text);
-        assert.include(byAgent.text, "\"proposal_id\"", byAgent.text);
-        assert.lengthOf(sent.mock.calls, 0);
-
-        const asked = yield* cli(forget.method, forget.path, alice, forget.body);
-        assert.strictEqual(asked.json.error?.code, "approval_required", asked.text);
-        assert.deepStrictEqual(asked.json.error?.details?.effects?.map(({ kind }) => kind), ["removes_server", "deletes_volume"], asked.text);
-        assert.lengthOf(sent.mock.calls, 0);
-        const started = yield* answered(forget.method, forget.path, alice, forget.body);
-        assert.strictEqual(started.status, 200, started.text);
-        assert.isString(started.json.id, started.text);
-        assert.lengthOf(sent.mock.calls, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
 // Catches a CLI yes offered to a drain the Engine refuses: a Global's copy on the Server may be the last that works.
-it.live(
-  "a CLI drain of a Server running a Global is refused without asking, and starts nothing",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-drain-global-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const plan: FraRunsGlobal = { destroys: true, namespace: "left-behind" };
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: operationClusterOf(plan), inngest });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        plan.namespace = yield* ownNamespace(alice.organization.id, yield* ownerOf(alice.organization.id));
-
-        const refused = yield* cli("POST", `servers/${fra1}/drain`, alice);
-        assert.strictEqual(refused.status, 409, refused.text);
-        assert.include(refused.text, "web runs on every server, and draining could stop its last working copy.");
-        assert.lengthOf(sent.mock.calls, 0);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-it.live(
-  "a CLI drain goes ahead without asking",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-drain-quiet-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const plan: FraRunsGlobal = { destroys: false, namespace: "left-behind" };
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: operationClusterOf(plan), inngest });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        plan.namespace = yield* ownNamespace(alice.organization.id, yield* ownerOf(alice.organization.id));
-        const drained = yield* cli("POST", `servers/${fra1}/drain`, alice);
-        assert.strictEqual(drained.status, 202, drained.text);
-        assert.lengthOf(sent.mock.calls, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
 // Catches a CLI drain stored under the name Cloud kept before a rename reached it, not the one the CLI resolved its Server by.
-it.live(
-  "a CLI drain names its run by the Server's name in the frame while Cloud still keeps its old one",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-drain-name-test" });
-      vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: operationClusterOf({ destroys: false, namespace: "left-behind" }), inngest });
-      yield* Effect.gen(function* () {
-        const { drizzle } = yield* Database;
-        const alice = yield* signUp("alice");
-        yield* drizzle.execute(sql`insert into organization_machine (organization_id, machine_id, cluster_key, encrypted_capability, machine_name)
-          values (${alice.organization.id}, ${fra1}, ${"a".repeat(64)}, '{}', 'old')
-          on conflict (organization_id, machine_id) do update set machine_name = excluded.machine_name`);
-
-        const drained = yield* cli("POST", `servers/${fra1}/drain`, alice);
-
-        assert.strictEqual(drained.status, 202, drained.text);
-        const runs = yield* operationsOn(alice.organization.id, { kind: "server", machine: fra1 }, null, 5);
-        assert.deepStrictEqual(runs.map(({ run }) => run), ["drain fra-1"]);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
-const renamedCluster = Layer.succeed(OrganizationRuntime, withRows({
-  cancel: () => Effect.void, attach: () => Effect.void,
-  open: () => Effect.succeed({
-    status: "connected" as const,
-    connected: asTestDouble<PloyzSession>()({
-      listMachines: () => Effect.succeed({ machines: [{ machine: machineFixture(fra1, "new"), membership: "up" }] }),
-      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
-        incomplete: [],
-        machines: [machineRowFixture({ machine: machineFixture(fra1, "new"), membership: "up" })],
-        volumes: [],
-        services: [],
-      })),
-      dataLossIfNamespaceDestroyed: () => Effect.succeed({ data_loss: [] }),
-    }),
-  }),
-}));
-
-const shownServerRuns: readonly { verb: string; run: string; method: string; path: string; body: CliBody }[] = [
-  { verb: "drain", run: "drain", method: "POST", path: `servers/${fra1}/drain`, body: {} },
-  { verb: "remove", run: "remove", method: "DELETE", path: `servers/${fra1}`, body: { confirm_data_loss: { confirmed: [] } } },
-  { verb: "forget", run: "remove", method: "POST", path: `servers/${fra1}/forget`, body: {} },
-  { verb: "upgrade", run: "upgrade", method: "POST", path: `servers/${fra1}/upgrade`, body: { channel: DEFAULT_SERVER_UPGRADE_SETTINGS.channel } },
-];
-
-for (const operation of shownServerRuns) {
-  // Catches a CLI run stored under the frame's name when the Server was renamed after the CLI resolved and showed it.
-  it.live(
-    `a CLI ${operation.verb} names its run by the Server name the CLI showed, and an older CLI's by the frame's`,
-    () =>
-      Effect.gen(function* () {
-        const inngest = new Inngest({ id: `cli-${operation.verb}-shown-name-test` });
-        vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-        const layer = yield* cliLayer(fakeServers().layer, { runtime: renamedCluster, inngest });
-        yield* Effect.gen(function* () {
-          const runNames = (organizationId: string) =>
-            operationsOn(organizationId, { kind: "server", machine: fra1 }, null, 5).pipe(Effect.map((runs) => runs.map(({ run }) => run)));
-          const started = (as: As, body: CliBody) => answered(operation.method, operation.path, as, body);
-
-          const alice = yield* signUp("alice");
-          const shown = yield* started(alice, { ...operation.body, server_name: "old" });
-          assert.include([200, 202], shown.status, shown.text);
-          assert.deepStrictEqual(yield* runNames(alice.organization.id), [`${operation.run} old`]);
-
-          const bob = yield* signUp("bob");
-          const older = yield* started(bob, operation.body);
-          assert.include([200, 202], older.status, older.text);
-          assert.deepStrictEqual(yield* runNames(bob.organization.id), [`${operation.run} new`]);
-        }).pipe(Effect.provide(layer));
-      }),
-    60_000,
-  );
-}
-
-it.live(
-  "a request key admits one operation: a replay answers its attempt, another request under it conflicts, a malformed one refuses",
-  () =>
-    Effect.gen(function* () {
-      const inngest = new Inngest({ id: "cli-request-key-test" });
-      const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
-      const layer = yield* cliLayer(fakeServers().layer, { runtime: operationClusterOf({ destroys: false, namespace: "left-behind" }), inngest });
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        const keyed = { ...alice, key: "clean-left-behind-1" };
-
-        const first = yield* cli("POST", "namespaces/left-behind/clean", keyed);
-        assert.strictEqual(first.status, 202, first.text);
-        const replayed = yield* cli("POST", "namespaces/left-behind/clean", keyed);
-        assert.deepStrictEqual([replayed.status, replayed.json.id], [202, first.json.id]);
-        assert.lengthOf(sent.mock.calls, 1);
-
-        const other = yield* cli("POST", "namespaces/elsewhere/clean", keyed);
-        assert.deepStrictEqual([other.status, other.json.error?.code], [409, "conflict"]);
-        const malformed = yield* cli("POST", "namespaces/left-behind/clean", { ...alice, key: "short" });
-        assert.deepStrictEqual([malformed.status, malformed.json.error?.code], [422, "invalid_argument"]);
-        assert.lengthOf(sent.mock.calls, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
 
 const deviceKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 

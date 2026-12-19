@@ -7,11 +7,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { SSH_UPGRADE } from "#/modules/machines/installer";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import type { UnreachableReason } from "#/modules/runtime/runtime.collection";
-import { useRoleGate } from "#/modules/organization/members.queries";
-import { Spinner } from "#/components/ui/spinner";
-import { UPGRADE_REFUSED, useRequestUpgrade } from "#/modules/server-upgrade/server-upgrade.hooks";
 import { useQuery } from "@tanstack/react-query";
-import { latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
 import { runningServersQueryOptions } from "#/modules/machines/forget-servers.queries";
 import { ForgetServersDialog, useForgetServersGate } from "../../../-components/forget-servers-dialog";
 
@@ -57,7 +53,7 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
       </Empty>
     );
   }
-  if (reason === "needs_upgrade") return <NeedsUpgrade organizationSlug={organizationSlug} />;
+  if (reason === "needs_upgrade") return <NeedsUpgrade />;
   if (reason === "older_relay" || reason === "predates_sealing") {
     return (
       <Empty variant="first-run">
@@ -122,26 +118,18 @@ export function ServersStaleAlert() {
   );
 }
 
-/** The entry runs a Ployz without live status. Cloud still upgrades it, since upgrades read the Servers another way. */
-function NeedsUpgrade({ organizationSlug }: { organizationSlug: string }) {
-  const gate = useRoleGate(organizationSlug, "servers:operate", UPGRADE_REFUSED);
-  const latest = Object.values(useQuery(latestServerUpgradesQueryOptions(organizationSlug)).data?.servers ?? {});
-  const { pending, upgrade } = useRequestUpgrade(organizationSlug, null);
-  const upgrading = pending || latest.some((row) => row.outcome === "queued" || row.outcome === "running");
+/** The entry runs a Ployz without live status. */
+function NeedsUpgrade() {
   return (
     <Empty variant="first-run">
       <EmptyHeader>
         <EmptyMedia variant="icon"><ArrowUpCircleIcon /></EmptyMedia>
         <EmptyTitle>Server needs upgrade</EmptyTitle>
         <EmptyDescription>
-          A server runs a Ployz too old to show live status. Your services keep running. Upgrade your servers here, or
-          on your computer run:
+          A server runs a Ployz too old to show live status. Your services keep running. Upgrade it from your computer:
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent className="max-w-xl text-left">
-        <Button disabled={!gate.allowed || upgrading} title={gate.reason} onClick={upgrade}>
-          {upgrading ? <Spinner data-icon="inline-start" /> : null}{upgrading ? "Upgrading…" : "Upgrade servers"}
-        </Button>
         <CopyBlock value={SSH_UPGRADE} />
       </EmptyContent>
     </Empty>

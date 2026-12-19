@@ -1,5 +1,4 @@
 import { it } from "@effect/vitest";
-import type { ConfigCommand, ConfigStore, RuntimeView } from "@ployz/sdk";
 import { reconstructChat } from "@tanstack/ai-persistence";
 import { type AnyTextAdapter, chat, defineChatMiddleware, EventType, type TokenUsage, type ModelMessage, type RunAgentResumeItem, type StreamChunk, toolDefinition } from "@tanstack/ai";
 import { withPersistence } from "@tanstack/ai-persistence";
@@ -7,7 +6,6 @@ import { sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import { expect, vi } from "vitest";
 import { createAnthropicChat } from "@tanstack/ai-anthropic";
-import { asTestDouble } from "#/lib/test-double";
 import { approvalInterrupt } from "#/modules/agent/agent";
 import { agentChat, REISSUE, STEP_LIMIT, STEP_LIMIT_NOTE } from "#/modules/agent/agent-chat.server";
 import { AGENT_TOOLS } from "#/modules/agent/agent-runner.server";
@@ -15,24 +13,15 @@ import type { PageContext } from "#/modules/agent/page-context";
 import { FAILURES } from "#/modules/agent/provider-error";
 import { PostHog, type PostHogService } from "#/modules/analytics/posthog.server";
 import { agentPersistence } from "#/modules/agent/persistence.server";
-import { serviceAct } from "#/modules/service-act/tables";
 import type { Caller } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
-import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { scriptedAgent } from "#/test/agent-call";
-import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
-import { withRows } from "#/test/organization-runtime";
+import { enrollStoreServer, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000a601";
-const PROJECT = "00000000-0000-4000-8000-00000000a603";
-const ENVIRONMENT = "00000000-0000-4000-8000-00000000a604";
-const SERVICE = "00000000-0000-4000-8000-00000000a605";
-const DEPLOYMENT = "00000000-0000-4000-8000-00000000a606";
-const here = { project: null, environment: null };
 const THREAD = "thread-1";
 
 /** What the sidebar forwards with a request: where the member is, well-formed or not. */
@@ -63,7 +52,7 @@ const drain = (stream: AsyncIterable<StreamChunk>) => Effect.promise(async () =>
   return { chunks, results, heard, said, interrupts, errors, shown: JSON.stringify(shown ?? []) };
 });
 
-const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true }) {
+const sidebar = Effect.fn(function* (options: { asks?: true } = {}) {
   const stub = ConfigProvider.layer(ConfigProvider.fromEnv({ env: { PLOYZ_AGENT_STUB: "1" } }));
   const services = yield* storeTestCloudWith(Layer.merge(AuthLive, stub));
   const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
@@ -75,19 +64,6 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
     return person?.id ?? "";
   }));
   yield* provided(enrollStoreServer(ORGANIZATION));
-  const store: ConfigStore = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
-  const write = (command: ConfigCommand) => Effect.promise(() => store.write(ORGANIZATION, command));
-  yield* Effect.promise(() => store.write(ORGANIZATION, {
-    command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],
-  }, acmeWeb()));
-  yield* provided(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    yield* drizzle.execute(sql`update config_deployment set status = 'applied' where id = ${DEPLOYMENT}`);
-    yield* drizzle.execute(sql`insert into config_applied (environment_id, node_id, organization_id, deployment_id, node_type, node)
-      select environment_id, service->>'id', organization_id, ${DEPLOYMENT}, 'service', service::text
-      from config_saved, lateral jsonb_array_elements(intent::jsonb->'services') service where environment_id = ${ENVIRONMENT}`);
-  }));
-  if (options.removeWeb) yield* write({ command: "remove_service", environment: here, service: "web" });
   const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: options.asks === undefined ? "owner" : "member", support: null, via: "dashboard" };
   const decider: Caller = { ...caller, userId: ownerId, credential: { kind: "session", id: "session-ada" }, role: "owner" };
   let runs = 0;
@@ -102,12 +78,6 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
       .pipe(Effect.flatMap(drain));
   const resume = (status: RunAgentResumeItem["status"], forwardedProps: Forwarded = {}, model?: AnyTextAdapter) =>
     waiting.pipe(Effect.flatMap((interruptId) => answer(interruptId, status, forwardedProps, model)));
-  const watchWrites = () => vi.spyOn(store, "write");
-  const deployments = provided(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    const rows = yield* drizzle.execute<{ id: string }>(sql`select id from config_deployment where id <> ${DEPLOYMENT}`, "objects");
-    return rows.map((row) => row.id);
-  }));
   const rewind = (interruptId: string, thread: ReadonlyArray<ModelMessage>) => Effect.gen(function* () {
     yield* Effect.promise(() => persistence.stores.messages.saveThread(THREAD, [...thread]));
     yield* provided(Effect.gen(function* () {
@@ -120,100 +90,21 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
     const { drizzle } = yield* Database;
     yield* drizzle.execute(sql`update agent_interrupts set claimed_at = now() - interval '6 minutes' where interrupt_id = ${interruptId}`);
   }));
-  return { provided, write, store, caller, decider, userId, persistence, say, waiting, answer, resume, watchWrites, deployments, rewind, ageClaim };
+  return { provided, caller, decider, userId, persistence, say, waiting, answer, resume, rewind, ageClaim };
 });
-
-it.live("a read tool answers straight from the Store", () =>
-  Effect.gen(function* () {
-    const { say } = yield* sidebar({ removeWeb: false });
-    const answered = yield* say("list services");
-    expect(answered.interrupts).toEqual([]);
-    expect(answered.results).toMatchObject([{ ok: true }]);
-    expect(answered.said).toBe("Services: web.");
-  }));
 
 it.live("a GitHub read of a repository the Organization can't read reaches the model as the tool's refusal", () =>
   Effect.gen(function* () {
-    const { say } = yield* sidebar({ removeWeb: false });
+    const { say } = yield* sidebar();
     const answered = yield* say("tree acme/web");
     expect(answered.interrupts).toEqual([]);
     expect(answered.results).toMatchObject([{ ok: false, refusal: { code: "not_found" } }]);
     expect(answered.said).toMatch(/^The Store refused: /);
   }));
 
-it.live("a store tool the agent mints ids for creates a Service where the member is", () =>
-  Effect.gen(function* () {
-    const { say, store } = yield* sidebar({ removeWeb: false });
-    const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_add", input: { name: "api", image: "nginx" } }] }, { text: "Done." }]);
-    const answered = yield* say("add an nginx service called api", { page: architecture }, model);
-    expect(answered.results).toMatchObject([{ ok: true }]);
-    expect(answered.said).toBe("Done.");
-    const listed = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "services", environment: { project: "shop", environment: "production" } }));
-    expect(JSON.stringify(listed)).toContain('"api"');
-  }));
-
-it.live("a store tool acts in the page's Environment by id after its Project was renamed under the page", () =>
-  Effect.gen(function* () {
-    const { say, store, write } = yield* sidebar({ removeWeb: false });
-    const docs = "00000000-0000-4000-8000-00000000a607";
-    const production = "00000000-0000-4000-8000-00000000a608";
-    yield* write({ command: "create_project", id: docs, name: "docs", default_environment: production });
-    yield* write({ command: "rename_project", project: "docs", name: "guides" });
-    const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_add", input: { name: "api", image: "nginx" } }] }, { text: "Done." }]);
-    const page = { page: "architecture", project: "docs", environment: "production", environment_id: production };
-    const answered = yield* say("add an nginx service called api", { page }, model);
-    expect(answered.results).toMatchObject([{ ok: true }]);
-    const listed = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "services", environment: { project: "guides", environment: "production" } }));
-    expect(JSON.stringify(listed)).toContain('"api"');
-  }));
-
-it.live("a store tool never acts in a Project that took the page's old name when the page's Environment is gone", () =>
-  Effect.gen(function* () {
-    const { say, store, write } = yield* sidebar({ removeWeb: false });
-    yield* write({ command: "create_project", id: "00000000-0000-4000-8000-00000000a609", name: "docs", default_environment: "00000000-0000-4000-8000-00000000a60a" });
-    const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_add", input: { name: "api", image: "nginx" } }] }, { text: "Done." }]);
-    const page = { page: "architecture", project: "docs", environment: "production", environment_id: "00000000-0000-4000-8000-00000000a60b" };
-    const answered = yield* say("add an nginx service called api", { page }, model);
-    expect(answered.results).toMatchObject([{ ok: false, refusal: { code: "not_found" } }]);
-    const listed = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "services", environment: { project: "docs", environment: "production" } }));
-    expect(JSON.stringify(listed)).not.toContain('"api"');
-  }));
-
-/** Shop has only production; the page still shows a staging Environment no longer there. */
-const goneStaging = { page: "architecture", project: "shop", environment: "staging", environment_id: "00000000-0000-4000-8000-00000000a60c" };
-
-it.live("a store tool refuses on a page whose Environment is gone instead of defaulting to the only Project's", () =>
-  Effect.gen(function* () {
-    const { say, store } = yield* sidebar({ removeWeb: false });
-    const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_add", input: { name: "api", image: "nginx" } }] }, { text: "Done." }]);
-    const answered = yield* say("add an nginx service called api", { page: goneStaging }, model);
-    expect(answered.results).toMatchObject([{ ok: false, refusal: { code: "not_found" } }]);
-    expect(answered.heard.join("")).toContain("shop/staging");
-    const listed = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "services", environment: { project: "shop", environment: "production" } }));
-    expect(JSON.stringify(listed)).not.toContain('"api"');
-  }));
-
-it.live("a store tool acts where the model names it, even on a page whose Environment is gone", () =>
-  Effect.gen(function* () {
-    const { say, store } = yield* sidebar({ removeWeb: false });
-    const model = scriptedAgent();
-    model.setResponses([
-      { toolCalls: [{ name: "service_add", input: { name: "api", image: "nginx", project: "shop", environment: "production" } }] },
-      { text: "Done." },
-    ]);
-    const answered = yield* say("add an nginx service called api to shop production", { page: goneStaging }, model);
-    expect(answered.results).toMatchObject([{ ok: true }]);
-    const listed = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "services", environment: { project: "shop", environment: "production" } }));
-    expect(JSON.stringify(listed)).toContain('"api"');
-  }));
-
 it.live("a turn Claude fails tells the member what happened in plain words, never the provider's JSON", () =>
   Effect.gen(function* () {
-    const { say } = yield* sidebar({ removeWeb: false });
+    const { say } = yield* sidebar();
     const claude = createAnthropicChat("claude-sonnet-5-5", "sk-test", {
       maxRetries: 0,
       fetch: () => Promise.resolve(Response.json({
@@ -240,7 +131,7 @@ const memberTexts = (thread: ReadonlyArray<ModelMessage>) => thread.flatMap((mes
 
 it.live("a member message opens with where they are only when that changed since the thread last said", () =>
   Effect.gen(function* () {
-    const { persistence, say } = yield* sidebar({ removeWeb: false });
+    const { persistence, say } = yield* sidebar();
     const thread = Effect.promise(() => persistence.stores.messages.loadThread(THREAD));
     yield* say("list services", { page: architecture });
     expect(memberTexts(yield* thread)).toEqual([[ARCHITECTURE, "list services"]]);
@@ -254,15 +145,15 @@ it.live("a member message opens with where they are only when that changed since
 
 it.live("a page the client sends malformed is left out, and the turn still answers", () =>
   Effect.gen(function* () {
-    const { persistence, say } = yield* sidebar({ removeWeb: false });
-    const answered = yield* say("list services", { page: { page: "", service: 7 } });
-    expect(answered.said).toBe("Services: web.");
-    expect(memberTexts(yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD)))).toEqual([["list services"]]);
+    const { persistence, say } = yield* sidebar();
+    const answered = yield* say("hello", { page: { page: "", service: 7 } });
+    expect(answered.said).toBe("I can list services, remove one, or deploy.");
+    expect(memberTexts(yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD)))).toEqual([["hello"]]);
   }));
 
 it.live("the stub answers where the member is from the thread's latest page", () =>
   Effect.gen(function* () {
-    const { say } = yield* sidebar({ removeWeb: false });
+    const { say } = yield* sidebar();
     expect((yield* say("Where am I?")).said).toBe("I don't know where you are.");
     expect((yield* say("where am i", { page: architecture })).said).toBe("You are on architecture in shop / production, Service web.");
     expect((yield* say("and now, where am i?")).said).toBe("You are on architecture in shop / production, Service web.");
@@ -272,7 +163,7 @@ it.live("the stub answers where the member is from the thread's latest page", ()
 
 it.live("a turn that posts the client's whole transcript back stores each tool result once", () =>
   Effect.gen(function* () {
-    const { provided, caller, userId, say } = yield* sidebar({ removeWeb: false });
+    const { provided, caller, userId, say } = yield* sidebar();
     yield* say("list services");
     const persistence = yield* provided(agentPersistence({ organizationId: ORGANIZATION, userId }));
     const stored = yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD));
@@ -284,143 +175,59 @@ it.live("a turn that posts the client's whole transcript back stores each tool r
     expect(roles).toEqual(["user", "assistant", "tool", "assistant", "user", "assistant", "tool", "assistant"]);
   }));
 
-/** Shop's one Server, fra-1, runs the only copy of web, a Global, which refuses a drain of it. */
-const lastGlobalCopy = Effect.provideService(OrganizationRuntime, withRows({
-  cancel: () => Effect.void, attach: () => Effect.void,
-  open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
-    agentAsk: () => Effect.succeed({
-      servers: [{ machine: "0".repeat(32), name: "fra-1", state: "online", release: null, upgrade: null, draining: false, namespaces: ["shop-production"], settings: { accepts_builds: true, accepts_services: true, accepts_ingress: true, build_concurrency: 1, build_concurrency_automatic: true, pool: null, public_ip: null, storage: null } }],
-      seen: { seen_by: null, observed_at: 1, read_at: 1, age_seconds: 0, from: "server", unanswered: [] },
-    }),
-    runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
-      machines: [{ machine: { id: "0".repeat(32), name: "fra-1", accepts_services: true, runtime: { capabilities: [] } } }],
-      services: [{
-        identity: "shop-production/web",
-        service_id: "web",
-        containers: [{
-          kind: "service_container", machine_id: "0".repeat(32), runtime: { state: "running" }, created_at_unix_nanos: 1,
-          resolved_spec: { mode: { mode: "global" }, volumes: [], mounts: [] },
-        }],
-      }],
-    })),
-  }) }),
-}));
-
-const admits = (writes: ReturnType<Effect.Success<ReturnType<typeof sidebar>>["watchWrites"]>) =>
-  writes.mock.calls.filter(([, command]) => command.command === "admit");
-
-const blockFirstAdmit = ({ store, watchWrites }: Effect.Success<ReturnType<typeof sidebar>>, held: ConfigCommand["command"] = "admit") => {
-  const original = store.write.bind(store);
-  const writes = watchWrites();
-  let enter = () => {};
-  let release = () => {};
-  const entered = new Promise<void>((resolve) => { enter = resolve; });
-  const released = new Promise<void>((resolve) => { release = resolve; });
-  let first = true;
-  writes.mockImplementation(async (...args) => {
-    const result = await original(...args);
-    if (args[1].command === held && first) {
-      first = false;
-      enter();
-      await released;
-    }
-    return result;
-  });
-  return { writes, entered, release: () => release() };
+const sendAs = ({ provided, caller }: Effect.Success<ReturnType<typeof sidebar>>, runId: string, model: AnyTextAdapter) =>
+  provided(agentChat(caller, { messages: [{ role: "user", content: "explain" }], threadId: THREAD, runId }, model)).pipe(Effect.flatMap(drain));
+const saying = (text: string, options?: Parameters<typeof scriptedAgent>[0]) => {
+  const model = scriptedAgent(options);
+  model.setResponses([{ text }]);
+  return model;
 };
-
-/** A Service to Save that destroys nothing, so the Save runs without waiting on a human. */
-const addCache = { command: "create_service", id: "00000000-0000-4000-8000-0000000a6105", environment: here, name: "cache", image: "redis:7" } as const;
-
-const sendAs = ({ provided, caller }: Effect.Success<ReturnType<typeof sidebar>>, runId: string, threadId = THREAD, content = "deploy") =>
-  provided(agentChat(caller, { messages: [{ role: "user", content }], threadId, runId })).pipe(Effect.flatMap(drain));
-const saveAs = (harness: Effect.Success<ReturnType<typeof sidebar>>, runId: string) => sendAs(harness, runId, THREAD, "save");
-const publishes = (writes: ReturnType<Effect.Success<ReturnType<typeof sidebar>>["watchWrites"]>) =>
-  writes.mock.calls.filter(([, command]) => command.command === "publish");
 
 for (const status of ["completed", "aborted", "failed"] as const) {
   it.live(`a request repeating the id of a ${status} run replays that run and saves nothing more`, () =>
     Effect.gen(function* () {
-      const harness = yield* sidebar({ removeWeb: false });
-      const { write, persistence, watchWrites } = harness;
-      yield* write(addCache);
-      expect((yield* saveAs(harness, "run-once")).said).toBe("Done.");
+      const harness = yield* sidebar();
+      const { persistence } = harness;
+      expect((yield* sendAs(harness, "run-once", saying("Done."))).said).toBe("Done.");
       yield* Effect.promise(() => persistence.stores.runs.update("run-once", { status }));
       const thread = yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD));
-      const writes = watchWrites();
 
-      const again = yield* saveAs(harness, "run-once");
+      const model = saying("Again.");
+      const again = yield* sendAs(harness, "run-once", model);
       expect(again.errors).toEqual([]);
-      expect(again.results).toEqual([]);
       expect(again.said).toBe("");
       expect(again.shown).toContain("Done.");
-      expect(writes).not.toHaveBeenCalled();
+      expect(model.state.callCount).toBe(0);
       expect(yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD))).toEqual(thread);
       expect((yield* Effect.promise(() => persistence.stores.runs.get("run-once")))?.status).toBe(status);
     }), 15_000);
 }
 
-it.live("a request repeating the id of a run still answering is refused, and only that run saves", () =>
+it.live("a request repeating the id of a run still answering is refused, and the first run still answers", () =>
   Effect.gen(function* () {
-    const harness = yield* sidebar({ removeWeb: false });
-    yield* harness.write(addCache);
-    const gate = blockFirstAdmit(harness, "publish");
-    const first = Effect.runPromise(saveAs(harness, "run-busy"));
-    try {
-      yield* Effect.promise(() => gate.entered);
-      const again = yield* saveAs(harness, "run-busy");
-      expect(again.errors).toEqual(["This message is already being answered."]);
-      expect(again.results).toEqual([]);
-    } finally {
-      gate.release();
-    }
-    expect((yield* Effect.promise(() => first)).said).toBe("Done.");
-    expect(publishes(gate.writes)).toHaveLength(1);
-  }), 15_000);
+    const harness = yield* sidebar();
+    const { persistence } = harness;
+    const long = "Here is a long answer. ".repeat(40);
+    const first = Effect.runPromise(sendAs(harness, "run-busy", saying(long, { tokensPerSecond: 200 })));
+    yield* Effect.promise(() => vi.waitFor(async () => expect(await persistence.stores.runs.findActiveRun(THREAD)).not.toBeNull(), { timeout: 10_000 }));
+    const model = saying("Again.");
+    const again = yield* sendAs(harness, "run-busy", model);
+    expect(again.errors).toEqual(["This message is already being answered."]);
+    expect(model.state.callCount).toBe(0);
+    expect((yield* Effect.promise(() => first)).said).toBe(long);
+  }), 30_000);
 
 it.live("a message whose request ends before it streams leaves no run behind, so sending it again answers it", () =>
   Effect.gen(function* () {
-    const harness = yield* sidebar({ removeWeb: false });
-    const { provided, caller, write, persistence, watchWrites } = harness;
-    yield* write(addCache);
-    const writes = watchWrites();
-    yield* provided(agentChat(caller, { messages: [{ role: "user", content: "save" }], threadId: THREAD, runId: "run-dropped" }));
+    const harness = yield* sidebar();
+    const { provided, caller, persistence } = harness;
+    yield* provided(agentChat(caller, { messages: [{ role: "user", content: "explain" }], threadId: THREAD, runId: "run-dropped" }, saying("Done.")));
     expect(yield* Effect.promise(() => persistence.stores.runs.get("run-dropped"))).toBeNull();
 
-    const sent = yield* saveAs(harness, "run-dropped");
+    const sent = yield* sendAs(harness, "run-dropped", saying("Done."));
     expect(sent.errors).toEqual([]);
     expect(sent.said).toBe("Done.");
-    expect(publishes(writes)).toHaveLength(1);
   }), 15_000);
-
-it.live("two steps staged in one turn are both refused, so each lands at its own index", () =>
-  Effect.gen(function* () {
-    const { say, watchWrites } = yield* sidebar({ removeWeb: false });
-    const writes = watchWrites();
-    const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [
-      { name: "service_action", input: { service: "web", action: "stop", proposal: "00000000-0000-4000-8000-0000000a6201" } },
-      { name: "service_action", input: { service: "web", action: "start", proposal: "00000000-0000-4000-8000-0000000a6201" } },
-    ] }, { text: "One at a time, then." }]);
-    const answered = yield* say("stop and start web in one plan", { page: architecture }, model);
-    expect(answered.interrupts).toEqual([]);
-    expect(answered.results).toMatchObject([
-      { ok: false, refusal: { code: "invalid_argument", message: "Stage one step at a time." } },
-      { ok: false, refusal: { code: "invalid_argument", message: "Stage one step at a time." } },
-    ]);
-    expect(admits(writes)).toEqual([]);
-  }));
-
-it.live("a Service restart from the sidebar runs at once, with no card or link", () =>
-  Effect.gen(function* () {
-    const { provided, say } = yield* sidebar({ removeWeb: false });
-    const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_action", input: { service: "web", action: "restart", wait_seconds: 0 } }] }, { text: "Restarting." }]);
-    const asked = yield* say("restart web", { page: architecture }, model);
-    expect(asked.interrupts).toEqual([]);
-    expect(asked.results).toMatchObject([{ ok: true, value: { next: { tool: "service_show", input: { service: "web" } } } }]);
-    expect(yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(serviceAct)))).toHaveLength(1);
-  }));
 
 /**
  * A Save an older sidebar paused on an approval card, as the chat library stored it: the thread holds the call with no
@@ -446,10 +253,8 @@ const olderCard = (persistence: Effect.Success<ReturnType<typeof agentPersistenc
 // Catches a card from before the upgrade running its Save once a person cancels or approves it, now that no approval stands behind it.
 it.live.each(["cancelled", "resolved"] as const)("an older approval card, %s, ends its call without running it", (status) =>
   Effect.gen(function* () {
-    const { write, persistence, resume, watchWrites } = yield* sidebar({ removeWeb: false });
-    yield* write({ command: "create_service", id: "00000000-0000-4000-8000-0000000a6102", environment: here, name: "cache", image: "redis:7" });
+    const { persistence, resume } = yield* sidebar();
     yield* olderCard(persistence);
-    const writes = watchWrites();
     const model = scriptedAgent();
     model.setResponses([{ text: "Nothing ran." }]);
 
@@ -457,50 +262,12 @@ it.live.each(["cancelled", "resolved"] as const)("an older approval card, %s, en
     expect(answered.results).toEqual([status === "cancelled"
       ? { ok: false, cancelled: true }
       : { ok: false, refusal: { code: "failed_precondition", message: REISSUE } }]);
-    expect(writes).not.toHaveBeenCalled();
     expect(yield* Effect.promise(() => persistence.stores.interrupts.listPending(THREAD))).toEqual([]);
-  }));
-
-it.live("a Save that destroys nothing runs without an interrupt", () =>
-  Effect.gen(function* () {
-    const { write, say } = yield* sidebar({ removeWeb: false });
-    yield* write({ command: "create_service", id: "00000000-0000-4000-8000-0000000a6102", environment: here, name: "cache", image: "redis:7" });
-    const answered = yield* say("save");
-    expect(answered.interrupts).toEqual([]);
-    expect(answered.results).toMatchObject([{ ok: true, value: { saved: { created: true } }, nothing_destroyed: true }]);
-  }));
-
-const githubDeploy = [
-  { name: "github", input: {} },
-  { name: "github", input: { repository: "acme/api" } },
-  { name: "github", input: { repository: "acme/api", match: "**/Dockerfile" } },
-  { name: "github", input: { repository: "acme/api", path: "Dockerfile" } },
-  { name: "github", input: { repository: "acme/api", path: "package.json" } },
-  { name: "github", input: { repository: "acme/api", path: "compose.yaml" } },
-  { name: "environment_show", input: {} },
-  { name: "service_add", input: { name: "api", repository: "acme/api" } },
-  { name: "service_update", input: { service: "web", set: { replicas: 2 } } },
-  { name: "domain_set", input: { service: "api", hostname: "api.acme.dev" } },
-  { name: "review", input: {} },
-  { name: "deploy", input: {} },
-  { name: "deployment_show", input: {} },
-];
-
-// Catches a GitHub deploy that runs out of steps before its Deploy answers the link.
-it.live("deploying a GitHub repository one call per turn reaches its Deploy's link within the step limit", () =>
-  Effect.gen(function* () {
-    const { say } = yield* sidebar({ removeWeb: false, asks: true });
-    const model = scriptedAgent();
-    model.setResponses([...githubDeploy.map((call) => ({ toolCalls: [call] })), { text: "api waits on approval." }]);
-    const answered = yield* say("deploy acme/api", {}, model);
-    expect(answered.results).toEqual(expect.arrayContaining([expect.objectContaining({ ok: true, value: expect.objectContaining({ status: "presented" }) })]));
-    expect(model.state.callCount).toBe(githubDeploy.length + 1);
-    expect(answered.said).toBe("api waits on approval.");
   }));
 
 it.live("a turn that runs out of steps tells the member to say continue, and the thread keeps the note", () =>
   Effect.gen(function* () {
-    const { say, persistence } = yield* sidebar({ removeWeb: false });
+    const { say, persistence } = yield* sidebar();
     const model = scriptedAgent();
     model.setResponses(Array.from({ length: STEP_LIMIT + 5 }, () => ({ toolCalls: [{ name: "environment_show", input: {} }] })));
     const stopped = yield* say("tidy up", {}, model);
@@ -516,7 +283,7 @@ it.live("a turn that runs out of steps tells the member to say continue, and the
 
 it.live("a member who stops a reply mid-stream ends the run, and the thread answers the next message", () =>
   Effect.gen(function* () {
-    const harness = yield* sidebar({ removeWeb: false });
+    const harness = yield* sidebar();
     const { provided, caller, persistence, say } = harness;
     const model = scriptedAgent({ tokensPerSecond: 200 });
     model.setResponses([{ text: "Here is a long answer. ".repeat(40) }]);
@@ -547,7 +314,7 @@ const capturedText = (events: ReadonlyArray<Parameters<PostHogService["capture"]
 
 it.live("each model call tells PostHog its tokens once, cache reads and writes apart from the rest, and none of the words", () =>
   Effect.gen(function* () {
-    const { caller, say } = yield* sidebar({ removeWeb: false });
+    const { caller, say } = yield* sidebar();
     const captured: Array<Parameters<PostHogService["capture"]>[0]> = [];
     const sink: PostHogService = {
       capture: (event) => Effect.sync(() => void captured.push(event)),
@@ -603,7 +370,7 @@ it.live("each model call tells PostHog its tokens once, cache reads and writes a
 
 it.live("a turn's trace in PostHog nests each tool call under the model call that made it, and none of the words", () =>
   Effect.gen(function* () {
-    const { caller, say } = yield* sidebar({ removeWeb: false });
+    const { caller, say } = yield* sidebar();
     const captured: Array<Parameters<PostHogService["capture"]>[0]> = [];
     const sink: PostHogService = {
       capture: (event) => Effect.sync(() => void captured.push(event)),
@@ -653,7 +420,7 @@ it.live("a turn's trace in PostHog nests each tool call under the model call tha
 
 it.live("a tool name the catalog does not have reaches PostHog as unknown_tool, not as the model wrote it", () =>
   Effect.gen(function* () {
-    const { provided, caller } = yield* sidebar({ removeWeb: false });
+    const { provided, caller } = yield* sidebar();
     const captured: Array<Parameters<PostHogService["capture"]>[0]> = [];
     const sink: PostHogService = {
       capture: (event) => Effect.sync(() => void captured.push(event)),
@@ -672,7 +439,7 @@ it.live("a tool name the catalog does not have reaches PostHog as unknown_tool, 
 // Catches a refused call reported to PostHog as if it succeeded.
 it.live("a refused tool call shows in PostHog as an error", () =>
   Effect.gen(function* () {
-    const { say } = yield* sidebar({ removeWeb: false });
+    const { say } = yield* sidebar();
     const captured: Array<Parameters<PostHogService["capture"]>[0]> = [];
     const sink: PostHogService = {
       capture: (event) => Effect.sync(() => void captured.push(event)),
@@ -680,17 +447,17 @@ it.live("a refused tool call shows in PostHog as an error", () =>
       identifyOrganization: () => Effect.void,
     };
     const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "environment_show", input: {} }] }, { toolCalls: [{ name: "server_drain", input: { server: "fra-1", wait_seconds: 0 } }] }, { text: "A person drains it." }]);
-    yield* say("drain fra-1", {}, model).pipe(lastGlobalCopy, Effect.provideService(PostHog, sink));
+    model.setResponses([{ toolCalls: [{ name: "environment_show", input: {} }] }, { text: "No Store here." }]);
+    yield* say("list services", {}, model).pipe(Effect.provideService(PostHog, sink));
 
     expect(captured.filter(({ event }) => event === "$ai_span").map(({ properties }) => [properties?.["$ai_span_name"], properties?.["$ai_is_error"]]))
-      .toEqual(expect.arrayContaining([["environment_show", false], ["server_drain", true]]));
+      .toEqual([["environment_show", true]]);
     expect(captured.at(-1)).toMatchObject({ event: "$ai_trace", properties: { $ai_is_error: true } });
   }));
 
 it.live("a reply stopped mid-stream still closes its trace in PostHog", () =>
   Effect.gen(function* () {
-    const { provided, caller } = yield* sidebar({ removeWeb: false });
+    const { provided, caller } = yield* sidebar();
     const captured: Array<Parameters<PostHogService["capture"]>[0]> = [];
     const sink: PostHogService = {
       capture: (event) => Effect.sync(() => void captured.push(event)),
@@ -713,7 +480,7 @@ it.live("a reply stopped mid-stream still closes its trace in PostHog", () =>
 
 it.live("Claude thinks as it sees fit and sends a summary of its thinking back", () =>
   Effect.gen(function* () {
-    const { caller, provided } = yield* sidebar({ removeWeb: false });
+    const { caller, provided } = yield* sidebar();
     const sent: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
       sent.push(JSON.parse(String(init?.body)));
@@ -728,7 +495,7 @@ it.live("Claude thinks as it sees fit and sends a summary of its thinking back",
 
 it.live("a reply's thinking is kept with the thread and comes back on reload, before its words", () =>
   Effect.gen(function* () {
-    const { persistence, say } = yield* sidebar({ removeWeb: false });
+    const { persistence, say } = yield* sidebar();
     const model = scriptedAgent();
     model.setResponses([{ thinking: "The thread names two services.", text: "Two services." }]);
     yield* say("count services", {}, model);

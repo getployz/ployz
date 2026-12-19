@@ -30,15 +30,10 @@ export function ForgetServersDialog({ organizationSlug, open, onOpenChange }: {
   async function load() {
     const checked = await preview({ data: { organizationSlug } });
     if (!checked.ok) throw new Error(checked.refusal.message);
-    // Each Server with what Cloud saw when it tried, and each Volume a Deploy put on them.
-    const items: DeletionItem[] = [
-      ...checked.value.servers.map((server): DeletionItem => ({
-        kind: "server", name: server.name, detail: server.reach === "no_connection" ? "no connection to try" : "didn't answer",
-      })),
-      ...checked.value.volumes.map((volume): DeletionItem => ({
-        kind: "volume", name: volume.volume, detail: `${volume.project}/${volume.environment}`,
-      })),
-    ];
+    // Each Server with what Cloud saw when it tried.
+    const items: DeletionItem[] = checked.value.servers.map((server): DeletionItem => ({
+      kind: "server", name: server.name, detail: server.reach === "no_connection" ? "no connection to try" : "didn't answer",
+    }));
     return { items, evidence: null };
   }
 

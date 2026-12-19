@@ -1,9 +1,8 @@
 import "@tanstack/react-start/server-only";
 import type { MachineId, MetricEvent, MetricsAnswer, MetricsQuery, Moment, NamespaceOwner } from "@ployz/sdk";
 import { Effect } from "effect";
-import { owners } from "#/modules/config-store/store-lookup.server";
 import { observeConfigured } from "#/modules/observe-store/clickhouse.server";
-import { serverNames } from "#/modules/operations/operation-history.server";
+import { serverNames } from "#/modules/machines/server-names.server";
 import { hostHistory, serviceHistory, type CrashEvent } from "./metrics-history";
 import { serverMetrics, serviceMetrics } from "./metrics-model";
 import { silentSince, stepFor } from "./metrics-series";
@@ -91,12 +90,8 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
     }
     // Only the newest buckets can be a Service's reading of now, so the read starts there.
     const recent = { window: { from: Math.max(window.from, window.to - FRESH_STEPS * range.stepMs), to: window.to }, stepMs: range.stepMs };
-    const [serviceRowsHere, owned] = yield* Effect.all([
-      readMachineServiceRows(organizationId, recent, machine, readable),
-      owners(organizationId),
-    ], { concurrency: "unbounded" });
-    const named = new Map(owned.map((row): [string, NamespaceOwner] => [row.namespace, { project: row.project, environment: row.environment }]));
-    services = serviceUses(serviceRowsHere, recent.window, range.stepMs, silent !== undefined, named);
+    const serviceRowsHere = yield* readMachineServiceRows(organizationId, recent, machine, readable);
+    services = serviceUses(serviceRowsHere, recent.window, range.stepMs, silent !== undefined, new Map<string, NamespaceOwner>());
   }
   if (metrics.length === 0 && notes.length === 0) notes.push("No readings in this range.");
   if (query.deployment !== null) notes.push("Metrics and crash events aren’t split by Deployment, so these cover every Deployment.");

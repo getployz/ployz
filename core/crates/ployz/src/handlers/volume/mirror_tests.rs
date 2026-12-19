@@ -125,7 +125,7 @@ async fn fleet(
     DockerVolumeName,
 ) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../dashboard/evals/agent/machines.json");
+        .join("../ployz-testkit/fixtures/machines.json");
     let mut machines: FleetFile =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     for machine in &mut machines.machines {

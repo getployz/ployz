@@ -1,16 +1,18 @@
 import "@tanstack/react-start/server-only";
-import type { EnvironmentRef, MachineId, MachineTarget, Signed, TrashList, UnreadableTrash } from "@ployz/sdk";
+import type { MachineId, MachineTarget, Signed, TrashList, UnreadableTrash } from "@ployz/sdk";
+import { eq } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
-import { SERVERS_UNANSWERED_MESSAGE, type StoreRefusal } from "#/lib/refusal";
-import { callStore, readStore } from "#/modules/config-store/config-store.server";
+import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import type { Actor } from "#/modules/identity/actor";
-import { refusalWords } from "#/modules/machines/server-web-traffic.server";
+import { refusalWords } from "#/modules/runtime/ployz.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
+import { environmentPlace } from "#/modules/environment-places/tables";
+import { Database } from "#/server/database.server";
 import { Conflict, Validation } from "#/server/public-error";
-import { classifyTrashEntry, type EnrichedTrashEntry, guardRestoreEntryMessage, type NamespaceVolumes, type TrashOwnershipContext } from "./trash-owner";
+import { classifyTrashEntry, type EnrichedTrashEntry, guardRestoreEntryMessage, type TrashOwnershipContext } from "./trash-owner";
 
 /** One Server's Trash as its page shows it: what it lists, or why it couldn't be read. */
 export type ServerTrash =
@@ -28,7 +30,7 @@ export type UnreadableServerTrash = {
   readonly message: string;
 };
 
-/** Every Server's Trash across an Organization, classified against the Config Store. */
+/** Every Server's Trash across an Organization. */
 export type OrganizationTrash = {
   readonly entries: readonly EnrichedTrashEntry[];
   readonly unreadableServers: readonly UnreadableServerTrash[];
@@ -83,31 +85,12 @@ const readTrash = (session: PloyzSession, machine: MachineTarget) => session.lis
 const supportsRestoreInto = (capabilities: readonly string[] | undefined) =>
   capabilities !== undefined && capabilities.includes(requirements.trashRestoreInto.capability);
 
-/** Load Config Store ownership context (namespaces, trashed scopes, per-namespace volumes) without letting one unreadable environment fail the whole read. */
+/** Each Namespace's Environment, as Cloud last knew it. Cloud doesn't know which Volumes it holds or what is in Org Trash. */
 export const loadOwnershipContext = Effect.fn("Trash.ownership")(function* (organizationId: string) {
-  const [{ namespaces }, { entries: trashed }] = yield* Effect.all([
-    readStore(organizationId, { query: "namespaces" }),
-    readStore(organizationId, { query: "trash" }),
-  ]);
-  const perNamespace = yield* Effect.forEach(
-    namespaces,
-    (owned) =>
-      readStore(organizationId, {
-        query: "volumes",
-        environment: { project: owned.project, environment: owned.environment },
-      }).pipe(
-        Effect.map((view) => [owned.namespace, { volumes: view.volumes, everBorn: view.ever_born } satisfies NamespaceVolumes] as const),
-        Effect.catch((error) =>
-          Effect.logWarning("Trash ownership volume read skipped.", { organizationId, namespace: owned.namespace, error }).pipe(Effect.as(null)),
-        ),
-      ),
-    { concurrency: 4 },
-  );
-  const volumesByNamespace = new Map<string, NamespaceVolumes>();
-  for (const row of perNamespace) {
-    if (row !== null) volumesByNamespace.set(row[0], row[1]);
-  }
-  return { namespaces, trashed, volumesByNamespace } satisfies TrashOwnershipContext;
+  const { drizzle } = yield* Database;
+  const namespaces = yield* drizzle.select({ namespace: environmentPlace.namespace, project: environmentPlace.project, environment: environmentPlace.environment })
+    .from(environmentPlace).where(eq(environmentPlace.organizationId, organizationId));
+  return { namespaces, trashed: [], volumesByNamespace: new Map() } satisfies TrashOwnershipContext;
 });
 
 function enrichEntries(
@@ -122,7 +105,7 @@ function enrichEntries(
   }));
 }
 
-/** `machineId`'s Trash, read from that Server when its page opens and enriched with Config Store ownership. */
+/** `machineId`'s Trash, read from that Server when its page opens. */
 export const listServerTrash = Effect.fn("Trash.list")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string; readonly machineId: MachineId },
@@ -247,32 +230,11 @@ export const restoreTrashIn = <E, C = E>(
     );
   });
 
-export const restoreTrashIntoIn = <E>(
-  organizationId: string,
-  input: { readonly environment: EnvironmentRef; readonly machine: MachineId; readonly bound: number; readonly approval: string },
-  refusal: (error: PloyzSdkError) => E,
-  onStoreRefusal: (refusal: StoreRefusal) => E,
-) =>
-  Effect.flatMap(approvalOf(input.approval), (signed) =>
-    withSession(organizationId, (session) =>
-      Effect.gen(function* () {
-        const restored = yield* session.restoreTrashInto(input.machine, input.bound, signed).pipe(Effect.mapError(refusal));
-        const written = yield* callStore(organizationId, null, {
-          operation: "write",
-          command: { command: "record_trash_restore", environment: input.environment, approval: signed },
-        });
-        if (!written.ok) return yield* Effect.fail(onStoreRefusal(written.refusal));
-        return restored;
-      }),
-    ),
-  );
-
 export const emptyTrashIn = <E>(organizationId: string, machineId: MachineId, approval: string, refusal: (error: PloyzSdkError) => E) =>
   Effect.flatMap(approvalOf(approval), (signed) => withSession(organizationId, (session) =>
     session.emptyTrash(machineId, signed).pipe(Effect.mapError(refusal))));
 
 const inWords = (error: PloyzSdkError) => refuse(refusalWords(error));
-const storeInWords = (error: StoreRefusal) => error.code === "conflict" ? conflict(error.message) : refuse(error.message);
 
 export const restoreServerTrash = Effect.fn("Trash.restore")(function* (
   actor: Actor,
@@ -280,25 +242,6 @@ export const restoreServerTrash = Effect.fn("Trash.restore")(function* (
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
   return yield* restoreTrashIn(organization.id, input.machineId, input.approval, inWords, conflict);
-});
-
-export const restoreServerTrashInto = Effect.fn("Trash.restoreInto")(function* (
-  actor: Actor,
-  input: {
-    readonly organizationSlug: string;
-    readonly environment: EnvironmentRef;
-    readonly machine: MachineId;
-    readonly bound: number;
-    readonly approval: string;
-  },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  return yield* restoreTrashIntoIn(
-    organization.id,
-    { environment: input.environment, machine: input.machine, bound: input.bound, approval: input.approval },
-    inWords,
-    storeInWords,
-  );
 });
 
 export const emptyServerTrash = Effect.fn("Trash.empty")(function* (

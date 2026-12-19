@@ -4,7 +4,7 @@ import { asc, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
+import { environmentPlace } from "#/modules/environment-places/tables";
 import { organizationMachine } from "#/modules/machines/tables";
 import { observePushMessage } from "#/modules/observe-ingest/ingest.server";
 import { verifyManagementSignature } from "#/modules/observe-ingest/machine-signers.server";
@@ -12,7 +12,8 @@ import { observeIngestCursor } from "#/modules/observe-ingest/tables";
 import { organization } from "#/modules/organization/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { handleAnalyticsSalts } from "#/routes/api/machines/-handlers";
-import { saltWindow, setSiteAnalytics, siteDay } from "#/modules/web-analytics/salts.server";
+import { saltWindow, siteDay } from "#/modules/web-analytics/salts.server";
+import { analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { machineId } from "#/test/ids";
@@ -98,16 +99,18 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { ANA
     return (yield* drizzle.select().from(observeIngestCursor)).map(({ stream, seq }) => ({ stream, seq }));
   }).pipe(Effect.orDie));
   const sites = () => Effect.gen(function* () {
-    const store = yield* cloudStore;
-    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: "00000000-0000-4000-8000-00000000f202", name: "shop", default_environment: PRODUCTION }));
-    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" }));
     const { drizzle } = yield* Database;
-    yield* drizzle.execute(sql`
-      insert into config_namespace (organization_id, namespace, environment_id)
-      values (${ORGANIZATION}, 'shop-prod', ${PRODUCTION}), (${ORGANIZATION}, 'shop-staging', ${STAGING})
-      on conflict do nothing`);
-    yield* setSiteAnalytics(ORGANIZATION, PRODUCTION, { enabled: true, timezone: "Australia/Sydney" });
-    yield* setSiteAnalytics(ORGANIZATION, STAGING, { enabled: false });
+    yield* drizzle.insert(environmentPlace).values([
+      { organizationId: ORGANIZATION, environmentId: PRODUCTION, namespace: "shop-prod", project: "shop", environment: "production" },
+      { organizationId: ORGANIZATION, environmentId: STAGING, namespace: "shop-staging", project: "shop", environment: "staging" },
+    ]);
+    yield* drizzle.insert(analyticsSite).values([
+      { organizationId: ORGANIZATION, environmentId: PRODUCTION, enabled: true, timezone: "Australia/Sydney" },
+      { organizationId: ORGANIZATION, environmentId: STAGING, enabled: false },
+    ]);
+    yield* drizzle.insert(analyticsSalt).values({
+      organizationId: ORGANIZATION, environmentId: PRODUCTION, day: siteDay("Australia/Sydney", Date.now()), salt: Buffer.alloc(32, 7),
+    });
   }).pipe(Effect.provide(services), Effect.orDie);
   const breakSalts = () => provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;

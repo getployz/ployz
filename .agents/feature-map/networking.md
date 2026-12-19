@@ -236,33 +236,6 @@ How visitors and services reach each other: generated and custom domains, their 
 - **Compat:** Server↔Server: a Server too old to follow the Doors can't join and is told to update
 - **Docs:** services/cloudflare-tunnel.md#open-the-tunnel-from-the-cli
 
-### NET-27 Set up Cloudflare and switch web traffic from the dashboard
-- **Surface:** dashboard
-- **Reach:** `/cloud/ada/~/settings?section=network`, **Web traffic** (WebTrafficSection) → **Cloudflare Tunnel** → **Set up**, paste the token, **Find zones**, pick the zone, **Set up**; **Review and switch** → **Switch**, Step 1 of 3 to 3 of 3; also CLI `ployz cluster web-traffic cloudflare`, published by Cloud (signed in)
-- **Proof:** a token missing a permission names it and nothing changes; setup creates tunnel `ployz-<org>` and one proxied `*.<zone>` record; the review lists **Addresses that move** (`web-prod.<org-domain> → web-prod.<zone>`) and **Custom domains that stay**; after the switch the rows read the tunnel for every Server; a down Server or a generated address landing on a custom domain stops the switch before anything moves, named in the review
-- **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud · External: a Cloudflare account and API token
-- **Drive:** verify-dashboard SERVERS=2
-- **Compat:** Cloud→Server: a 0.3.19 Server can't open the Tunnel Door; check the switch refuses it by name
-- **Docs:** services/cloudflare-tunnel.md#switch-from-the-dashboard
-
-### NET-28 Switch back to public ports from the dashboard
-- **Surface:** dashboard
-- **Reach:** Organization → Network, **Switch back** next to **Public ports**, review, **Switch**; also CLI `ployz cluster web-traffic public`, published by Cloud
-- **Proof:** generated addresses return to `<org-domain>`; ports 80/443 answer again; the tunnel and `*.<zone>` record stay in Cloudflare; a switch the other way while one runs is refused
-- **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud · External: a Cloudflare account
-- **Drive:** verify-dashboard SERVERS=2
-- **Compat:** none
-- **Docs:** services/cloudflare-tunnel.md#switch-back
-
-### NET-29 Choose a name and Cloudflare Tunnel before the first Server
-- **Surface:** dashboard
-- **Reach:** a new Organization's **Servers** page, the install-line card (first-tunnel): pick Cloudflare Tunnel, then run the install line
-- **Proof:** the first Server joins with ports closed and web traffic switches to the tunnel by itself; `ployz ingress` reads `tunnel`
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: a Cloudflare account and API token
-- **Drive:** verify-dashboard SERVERS=1
-- **Compat:** install: a 0.3.19 install line can't join a tunnel Cluster
-- **Docs:** servers/add-a-server.md#choose-a-name-and-cloudflare-tunnel-first
-
 ### NET-30 A custom domain behind the Cloudflare Tunnel
 - **Surface:** dashboard
 - **Reach:** with the tunnel in use, add `shop.<zone>` and `shop.example.org` as custom domains, **Show DNS records**, **Check**
@@ -351,15 +324,6 @@ How visitors and services reach each other: generated and custom domains, their 
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: 0.3.19's CLI has no `cluster name`
-- **Docs:** services/private-networking.md#name-your-cluster
-
-### NET-40 Rename the Cluster through Ployz Cloud
-- **Surface:** dashboard
-- **Reach:** `/cloud/ada/~/settings?section=network`, **Cluster name** → **Edit** → **Save** (owner or admin); also `ployz cluster name acme2` signed in (answer y, or `--yes`)
-- **Proof:** the row reads **Pending** until a Server is online, then the new name; the CLI prints the addresses the Servers answer now and asks yes or no before renaming; an agent's rename is refused
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard SERVERS=1
-- **Compat:** Cloud→Server: a Cluster added through Cloud is named after the org slug; check 0.3.19 Servers take the rename
 - **Docs:** services/private-networking.md#name-your-cluster
 
 ### NET-41 Reach the private network from Tailscale with the CLI

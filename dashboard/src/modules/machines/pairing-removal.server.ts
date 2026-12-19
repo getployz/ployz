@@ -5,11 +5,10 @@ import { Data, Effect, Schema } from "effect";
 import { sha256Hex } from "#/lib/hash.server";
 import { endClusterIngress } from "#/modules/ingress/cloudflare.cluster-gone.server";
 import { resolveByResourceKind } from "#/modules/notifications/notifications.server";
-import { storeSystem } from "#/modules/config-store/config-store.server";
 import { releasingExpectation } from "#/modules/runtime/connections.server";
 import { rustMachineIdSchema } from "#/lib/schema";
 import {
-  clusterSealingKey, clusterSealingKeyGenerator, enrollmentAllocation, machineEnrollmentToken, machineInstallCode, machineRemoveAttempt,
+  clusterSealingKey, clusterSealingKeyGenerator, enrollmentAllocation, machineEnrollmentToken, machineInstallCode,
   organizationMachine, serverAccess,
 } from "#/modules/machines/tables";
 import { clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
@@ -241,7 +240,6 @@ export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function*
     }
     const stillRunning = yield* running;
     if (stillRunning.length > 0) return { kind: "running" as const, running: stillRunning };
-    const written = yield* storeSystem(organizationId, { event: "cluster_forgotten" });
     const { drizzle } = yield* Database;
     yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.organizationId, organizationId));
     yield* forgetMachineSigners({ organizationId });
@@ -249,12 +247,11 @@ export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function*
     yield* drizzle.delete(clusterSealingKeyGenerator).where(eq(clusterSealingKeyGenerator.organizationId, organizationId));
     yield* deleteEnrollmentTokens(organizationId);
     yield* drizzle.delete(enrollmentAllocation).where(eq(enrollmentAllocation.organizationId, organizationId));
-    yield* drizzle.delete(machineRemoveAttempt).where(eq(machineRemoveAttempt.organizationId, organizationId));
     yield* drizzle.delete(organizationPairing).where(eq(organizationPairing.organizationId, organizationId));
     yield* resolveByResourceKind(organizationId, "server");
     yield* resolveByResourceKind(organizationId, "volume");
     yield* endClusterIngress(organizationId);
-    return { kind: "forgotten" as const, cancelled: written.written === "automated" ? written.cancelled : [] };
+    return { kind: "forgotten" as const };
   }));
 });
 

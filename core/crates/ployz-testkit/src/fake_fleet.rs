@@ -62,7 +62,7 @@ const BRIDGE_ENDPOINTS: u64 = 250;
 const FIRST_LOG_NANOS: i64 = 1_700_000_000_000_000_000;
 const LOG_STEP_NANOS: i64 = 1_000_000_000;
 
-/// `dashboard/evals/agent/machines.json`: the fleet as it starts.
+/// `crates/ployz-testkit/fixtures/machines.json`: the fleet as it starts.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct FleetFile {
     pub machines: Vec<FleetMachine>,

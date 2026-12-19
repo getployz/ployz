@@ -1,6 +1,6 @@
 ---
 name: verify-dashboard
-description: Run a seeded, signed-in Ployz Cloud dashboard for this checkout and prove a UI change works in a real browser. Use after changing dashboard/ UI, routes, loaders or Config Store writes, when asked to verify, screenshot or click through Ployz Cloud, or when a fresh worktree needs the dashboard running.
+description: Run a seeded, signed-in Ployz Cloud dashboard for this checkout and prove a UI change works in a real browser. Use after changing dashboard/ UI, routes or loaders, when asked to verify, screenshot or click through Ployz Cloud, or when a fresh worktree needs the dashboard running.
 covers:
   - core/scripts/artifacts.py
   - core/scripts/build-cloud-sdk.sh
@@ -11,8 +11,6 @@ covers:
   - dashboard/src/components/shell/dashboard-navigation-model.ts
   - dashboard/src/components/shell/environment-breadcrumbs.tsx
   - dashboard/src/modules/config-store/store-sync.ts
-  - dashboard/src/modules/deploy-approval/deploy-link.server.ts
-  - dashboard/src/modules/deploy-approval/deploy-tap.server.ts
   - dashboard/src/modules/machines/add-server/pending-joins.verify-fixture.ts
   - dashboard/src/modules/metrics/metrics.verify-fixture.ts
   - dashboard/src/modules/runtime/runtime-rows.verify-fixture.ts
@@ -22,9 +20,6 @@ covers:
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorOverlay.tsx
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/DeploymentsList.tsx
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/project-environments.tsx
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-settings.tsx
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/sync/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/
@@ -39,7 +34,7 @@ One command gives this checkout its own Postgres, seed and `vite dev`, signed in
 
 ## Launch
 
-Pick the mode from what the change shows. UI that reads a running Server (runtime status, Logs, metrics, Monitoring, deploy progress, upgrades, Volume copies) needs `SERVERS=1`; one Server is enough unless the screen compares Servers. Without it those screens stay empty, so sample data on a page is not proof. Plain `up.sh` covers everything that reads only the Config Store.
+Pick the mode from what the change shows. UI that reads a running Server (runtime status, Logs, metrics, Monitoring, deploy progress, upgrades, Volume copies) needs `SERVERS=1`; one Server is enough unless the screen compares Servers. Without it those screens stay empty, so sample data on a page is not proof. Plain `up.sh` covers everything that reads only Postgres.
 
 ```bash
 scripts/verify/up.sh          # free port; BILLING=1 scripts/verify/up.sh turns billing on
@@ -54,19 +49,15 @@ With `SERVERS`, `up.sh` also starts an Inngest dev server and the worker for thi
 
 A fresh worktree is fine: `up.sh` installs `node_modules` and builds the native SDK when either is missing or stale. The SDK build is shared across worktrees through `~/.cache/ployz/artifacts`, keyed by the Rust sources (edits included), so only the first checkout of given sources compiles it (about 2 minutes). Without `SERVERS` the default is `SDK=stale`: when the SDK interface is unchanged, up.sh takes main's build and `sdk.log` says `stale main@…`. After a Rust change the UI must see, run `SDK=exact scripts/verify/up.sh`; `SERVERS` always builds exact. A warm run takes about 40 seconds on a busy host. Rerunning it in the same mode reseeds in place, except with `SERVERS`, `FAKE_GITHUB` or `MAIL` (anything that runs Inngest), or a pending SDK rebuild, which always restart: it empties the tables and seeds again while vite keeps running. Every cookie keeps its value, but an open page that asks for its session while the tables are empty, as an Environment page does, gets the cookie deleted, and its next load lands on `/auth`. Run the `cookies set` line again (or `as.sh`) to sign the browser back in. `--fresh`, a different mode (`BILLING`, `FAKE_SERVERS`, `FAKE_GITHUB`, `MAIL`, `SERVERS`), a different port, new dependencies, an SDK rebuild, an edited `up.sh` or a dead Hosted DNS restart vite and Postgres. It prints the URLs, the two `agent-browser` lines to run and an `as.sh` line, and saves them to `.verify/run/info`. It never prints a secret: the cookie sits in `.verify/run/cookie` (mode 600, as are `seed.json` and `env`, in a mode-700 `.verify/run`), and the `cookies set` line reads it with `$(cat …)`.
 
-The seed (`scripts/verify/seed.ts`) writes through the app's own Config Store commands:
+The seed (`scripts/verify/seed.ts`) writes people, sessions and a fake Server straight into Postgres. Cloud holds no Projects, so it seeds none:
 
 | Where | What |
 | --- | --- |
 | organization `ada` | Ada Lovelace (ada@example.com) owns it, Grace Hopper (grace@example.com) is an admin and Linus Torvalds (linus@example.com) a member. Grace and Linus also own personal organizations `grace` and `linus`, as every sign-up does, but their sessions act in `ada`. `seed.json` holds each one's session cookie (`cookie`, `graceCookie`, `linusCookie`) |
-| organization `ada`, project `shop` | |
-| `production` | services web, api, postgres (with volume pg-data), worker, redis; api's exported Sealed `SECRET_KEY`; config sentry (`config.yml` referencing redis, and `sentry.conf.py`) mounted on web and worker at `/etc/sentry`; on web, a generated domain on port 80 (`web.ada.ployz.test`) and the custom domain acme.com; redis checks with `redis-cli -h 127.0.0.1 ping | grep -q PONG` and worker at `/health`, both passing on a real Server; one queued Deploy "Ship everything", whose nodes (its Services, pg-data and sentry) the seed writes into Applied State as if it had finished (without `SERVERS`), so they read as deployed; unpublished api edits (image whoami v1.11.0, `FEATURE_SEARCH`). Every user also has a passkey row (with no private key in a browser) and every organization's Setup is complete |
-| `fix-api`, `staging`, `search` | `fix-api` is a staged, undeployed Copy of production, with 2 edits of its own. `staging` is a Copy of production and `search` a Copy of staging; search sets api `FEATURE_SEARCH` and `SEARCH_URL` and worker `MODE`, staging syncs those in and then overrides worker `MODE=index-slow`, and search moves on to a new `SEARCH_URL` |
-| organization `ada`, project `blog` | one Git Service web from acme/blog (installation 7), published, with pull request previews on: PRs #140 to #144 and #146 in their states (merged, closed, retargeted), a main push waiting on CI and a failing check suite. With `SERVERS` the seed skips the pull requests and lists them under `skipped` |
-| uptime (`scripts/verify/seed-uptime.ts`) | Monitoring tab states in `production`: web Up with 90 days and a closed incident, api Unreachable, worker Unreachable with a 404 at its healthcheck path `/health`, redis Checking, postgres Not checked. It seeds in the background, so `up.sh` returns before it ends. Before checking the Monitoring tab, wait for `.verify/run/uptime` to say `ok` (`until [ -s .verify/run/uptime ]; do sleep 1; done; cat .verify/run/uptime`); `failed` points at `.verify/run/seed-uptime.log` |
-| metrics (`src/modules/metrics/metrics.verify-fixture.ts`, without `SERVERS`) | ClickHouse-shaped rows that go through the same history code as a real read. Services: web normal on Servers `0123…` and `1111…`; api and worker normal on `0123…`; postgres normal on `0123…` with a gap in the middle third, an OOM then a non-zero exit, and disk reads and writes; any other Service no readings. Servers: `0123456789abcdef0123456789abcdef` normal with CPU, memory, eth0 (lo and docker0 hidden) and every disk part (total, free, volumes, mirror slots, logs and metrics, images, build cache, system logs, other), with a short gap mid-range; `4444…` reporting with no readings; any other id not reporting |
+| organization `ada`, Servers | without `SERVERS`, one fake Server paired with a throwaway Sealing Key no Server holds; `FAKE_SERVERS=1` adds the fixture fleet below |
+| metrics (`src/modules/metrics/metrics.verify-fixture.ts`, without `SERVERS`) | ClickHouse-shaped rows that go through the same history code as a real read. Services: web normal on Servers `0123…` and `1111…`; api and worker normal on `0123…`; postgres normal on `0123…` with a gap in the middle third, an OOM then a non-zero exit, and disk reads and writes; any other Service no readings. Servers: `0123456789abcdef0123456789abcdef` normal with CPU, memory, eth0 (lo and docker0 hidden) and every disk part (total, free, volumes, mirror slots, logs and metrics, other), with a short gap mid-range; `4444…` reporting with no readings; any other id not reporting |
 
-Without `SERVERS`, the fake Server's Cluster reports a throwaway Sealing Key, so Sealed values seal to a key no Server holds. With `SERVERS`, the seed skips the fake Server and the queued Deploy, so it writes no Applied State, and `seed.json` lists them under `skipped`. `SECRET_KEY` waits for the real Cluster's Sealing Key: `up.sh` writes it with `scripts/verify/seed-sealed.ts` once the Machines enroll, after `fix-api` and `staging` were copied, so those two lack it and a Sync from production lists it. To seed different state, add Config Store writes to `seed.ts`. It is typechecked with the app, so a domain refactor that breaks it fails `pnpm typecheck`.
+With `SERVERS`, the seed skips the fake Server and leaves pairing to the real Servers that enroll. To seed different state, add writes to `seed.ts`. It is typechecked with the app, so a refactor that breaks it fails `pnpm typecheck`.
 
 ## Doctor
 
@@ -74,7 +65,7 @@ Without `SERVERS`, the fake Server's Cluster reports a throwaway Sealing Key, so
 scripts/verify/doctor.sh      # read-only; one line per check, exit 1 on any FAIL
 ```
 
-It checks `node_modules`, the SDK, that the instance started, the container, vite, the fake Hosted DNS, the uptime seed (`wait` while it runs) and a signed-in `/cloud` redirect. With Inngest running (`SERVERS`, `FAKE_GITHUB` or `MAIL`) it also checks Inngest and the worker, and with `SERVERS` `verify-cluster doctor`. A FAIL names its fix. Read `.verify/run/vite.log` for server errors.
+It checks `node_modules`, the SDK, that the instance started, the container, vite, the fake Hosted DNS and a signed-in `/cloud` redirect. With Inngest running (`SERVERS`, `FAKE_GITHUB` or `MAIL`) it also checks Inngest and the worker, and with `SERVERS` `verify-cluster doctor`. A FAIL names its fix. Read `.verify/run/vite.log` for server errors.
 
 ## Drive
 
@@ -146,7 +137,7 @@ Restart an instance only through the scripts: `up.sh --fresh`, or `down.sh` then
 
 ## Known gaps
 
-- Without `SERVERS`, no Server answers. Service nodes read **Checking**, then **Can't reach servers**, and Logs and runtime status stay empty. A Deploy from the dashboard is refused ("Couldn't reach your servers. Try again. Nothing deployed."); **Save only** still works. Without `SERVERS`, `FAKE_GITHUB` or `MAIL`, Inngest points at a dead port, so anything that sends an Inngest event fails at that call. With only `FAKE_GITHUB`, Inngest runs the seeded queued Deploy, which fails because no Server answers.
+- Without `SERVERS`, no Server answers. Logs and runtime status stay empty. Without `SERVERS`, `FAKE_GITHUB` or `MAIL`, Inngest points at a dead port, so anything that sends an Inngest event fails at that call.
 - Without `SERVERS`, metrics are fixture rows (`PLOYZ_VERIFY_METRICS=1`), not readings; they prove the charts and states render, not that a Machine's worker sends them to ClickHouse.
 - `FAKE_SERVERS=1` (`PLOYZ_VERIFY_RUNTIME=1`) fakes the Runtime Watch with four Servers: fra-1 (`0123…`) answers metrics, fra-2 (`1111…`) is offline and doesn't answer, syd-1 (`2222…`) runs 0.2.4 and needs an upgrade, ams-1 (`4444…`) answers with no readings yet. fra-1 also reports a host posture (2 GB memory, no swap, reboot required, public listeners). The same switch feeds the Volume fixture (mirrors and snapshots; pick a scenario by writing healthy, copying, lagging, silent, not-ready, unprotected, full, home-down, handed-down or not-in-use to `.verify/run/volumes-scenario`) and three pending joins on Add server. Only what reads these fixtures sees them; deploys still go nowhere. `FAKE_SERVERS=kin` instead seeds a `kin` project with an applied Deploy "Ship kin" and a matching runtime fixture.
 - Hosted DNS is fake (`scripts/verify/hosted-dns.ts`, requests in `.verify/run/hosted-dns.log`). It grants `<org slug>.ployz.test` and signs certificates with a throwaway CA, so generated addresses deploy but resolve nowhere and fail TLS verification.

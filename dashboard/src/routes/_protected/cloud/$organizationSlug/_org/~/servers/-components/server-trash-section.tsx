@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { ArchiveRestoreIcon, FileQuestionIcon, HardDriveIcon, Trash2Icon } from "lucide-react";
+import { FileQuestionIcon, HardDriveIcon, Trash2Icon } from "lucide-react";
 import type { UnreadableTrash } from "@ployz/sdk";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
@@ -10,12 +10,10 @@ import { SettingsRow, SettingsSection } from "#/components/settings/settings-sec
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Skeleton } from "#/components/ui/skeleton";
-import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
 import { bytesText } from "#/lib/size";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";
 import { passkeyFailure } from "#/modules/passkeys/passkey-problem";
-import { RestoreTrashIntoDialog } from "#/modules/trash/restore-trash-dialog";
 import { approvedTrash } from "#/modules/trash/trash-approval";
 import { type EnrichedTrashEntry, restoresWithScopeDeploy, trashEntryTitle } from "#/modules/trash/trash-owner";
 import { emptyServerTrashServerFn } from "#/modules/trash/trash.functions";
@@ -104,10 +102,9 @@ function TrashEntries({
   unreadable: readonly UnreadableTrash[];
 }) {
   const queryClient = useQueryClient();
-  const gate = useRoleGate(organizationSlug, "servers:operate", OPERATE_REFUSED);
+  const gate = useRoleGate(organizationSlug, "servers:operate");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [emptying, setEmptying] = useState(false);
-  const [restoring, setRestoring] = useState<EnrichedTrashEntry | null>(null);
   const chosen = entries.filter((item) => picked.has(item.entry.id));
   const ids = chosen.map((item) => item.entry.id);
   const settle = () => {
@@ -141,11 +138,6 @@ function TrashEntries({
         <SettingsList label="Trash entries">
           {entries.map((item) => {
             const { title, isMachineName } = trashEntryTitle(item.entry, item.owner);
-            const restoreTitle = item.entry.restoring
-              ? "Already being restored in place."
-              : !item.server.canRestoreInto
-                ? `Upgrade ${server.name} to restore into an environment.`
-                : gate.reason;
             return (
               <SettingsListItem
                 key={item.entry.id}
@@ -164,18 +156,7 @@ function TrashEntries({
                       >
                         Open Trash
                       </Button>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={item.entry.restoring || !item.server.canRestoreInto || !gate.allowed || emptying}
-                        title={restoreTitle}
-                        onClick={() => setRestoring(item)}
-                      >
-                        <ArchiveRestoreIcon data-icon="inline-start" />
-                        Restore…
-                      </Button>
-                    )}
+                    ) : null}
                     <Checkbox
                       aria-label={`Select ${title}`}
                       checked={picked.has(item.entry.id)}
@@ -197,13 +178,6 @@ function TrashEntries({
             />
           ))}
         </SettingsList>
-      )}
-      {restoring === null ? null : (
-        <RestoreTrashIntoDialog
-          organizationSlug={organizationSlug}
-          target={restoring}
-          onClose={() => setRestoring(null)}
-        />
       )}
       <DeletionDialog
         open={emptying}

@@ -63,9 +63,7 @@ import { useVolumeCreator } from "./useVolumeCreator";
 import { useConfigCreator } from "./useConfigCreator";
 import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
-import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
-import { useEnvironmentAsks, useStagedAuthors } from "./useStagedAuthors";
 import { appliedQuery, deploymentQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { appliedMessage } from "#/modules/config-store/store-applied";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
@@ -74,7 +72,6 @@ import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { CanvasContextMenu } from "../../../../-components/service-create/CanvasContextMenu";
 import { useEnvironmentRenaming } from "../StoreRenameLock";
 import { CanvasFinder } from "./CanvasFinder";
-import { SyncButton } from "../sync/SyncButton";
 import { useStoreBusy, useStoreDiscarding } from "#/modules/config-store/store-pending";
 import { VolumeCreatorDialog } from "./VolumeCreatorDialog";
 import { useKeyboardFocusModality } from "../keyboard-focus-modality";
@@ -119,7 +116,6 @@ export function CanvasSsrShell({ services }: { services: readonly { id: string; 
         </div>
       </div>
       <div className="pointer-events-none absolute top-4 right-4 flex items-center gap-2">
-        <SyncButton />
         <CanvasFinder nodes={EMPTY_FINDABLE_NODES} />
         <Button className="pointer-events-auto">
           <PlusIcon data-icon="inline-start" />
@@ -865,7 +861,6 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
         </div>
       )}
       <div className="pointer-events-none absolute top-4 right-4 flex items-center gap-2">
-        <SyncButton />
         <CanvasFinder nodes={findableNodes} />
         <Button
           className="pointer-events-auto"
@@ -992,10 +987,8 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const { onboarding } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
   const { diff } = store;
   const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
-  const removed = (diff.effects ?? []).flatMap((effect) => (effect.kind === "removes_service" || effect.kind === "deletes_volume") && effect.name !== undefined ? [effect.name] : []);
   const [admitted, setAdmitted] = useState<string | null>(null);
-  const { asks } = useEnvironmentAsks(params.organizationSlug, diff.environment.id);
-  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, removed);
+  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted);
   const deployments = useStoreDeployments(params.organizationSlug, ref).data.pages[0];
   const listed = admitted !== null && [...deployments?.in_flight ?? [], ...deployments?.deployments ?? [], ...deployments?.latest ? [deployments.latest] : []].some(({ id }) => id === admitted);
   useEffect(() => {
@@ -1010,10 +1003,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   });
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
-  const { groups, authors } = useStagedAuthors({
-    organizationSlug: params.organizationSlug, environmentId: diff.environment.id,
-    groups: storeGroups, staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
-  });
+  const groups = storeGroups;
   const appliedView = useCachedStoreView(params.organizationSlug, appliedQuery(ref));
   const lastDeployedAt = deployments === undefined ? undefined
     : Math.max(-Infinity, ...[deployments.latest, ...deployments.in_flight].flatMap((deployment) => deployment ? [deployment.admitted_at] : []));
@@ -1021,7 +1011,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
-  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, draftCount > 0 || undeployedSave !== null);
   const deploy = actions.deploy;
   if (onboarding) {
     const deployable = changes(groups) > 0 || undeployedSave !== null;
@@ -1030,10 +1019,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         <OnboardingReady
           environment={ref}
           services={store.services.map(({ service }) => service)}
-          review={actions.review}
           empty={store.services.length === 0}
           undeployed={deployable}
-          admitting={busy.has("saving") || busy.has("deploying") || actions.preparingDeploy || actions.signing || actions.review !== null}
+          admitting={busy.has("saving") || busy.has("deploying")}
           inFlight={deployments?.in_flight ?? []}
           latest={deployments?.latest}
           progress={progress}
@@ -1056,7 +1044,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         notSet={store.services.reduce((count, service) => count + service.notSet.length, 0)}
         canSave={hasSomethingToSave}
         onDeploy={deploy}
-        onWarmDeploy={warmDeployPlan}
         onSave={actions.save}
         onDiscardAll={() => storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined)}
         onDiscardNode={discardNode}
@@ -1067,14 +1054,10 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         after={diff.broken?.length ? <BrokenReferences broken={diff.broken} /> : undefined}
         noServers={noServers}
         busy={busy}
-        preparingDeploy={actions.preparingDeploy}
         queued={busy.has("deploying") || admitted !== null}
         admitted={admitted}
-        signing={actions.signing}
-        review={actions.review}
         discarding={discarding}
         suggestedMessage={appliedMessage(appliedView?.ok ? appliedView.value.applied : null, lastDeployedAt)}
-        authors={authors}
       />
       {actions.dialog}
     </>

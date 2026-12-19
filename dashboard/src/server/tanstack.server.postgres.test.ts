@@ -1,5 +1,5 @@
 import { testConfigEnvironment } from "#/test/config-environment";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createClientRpc } from "@tanstack/react-start/client-rpc";
@@ -9,7 +9,6 @@ import { Inngest } from "inngest";
 import { Client } from "pg";
 import { createServer } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { CloudStoreLive, cloudStore } from "#/modules/config-store/store-sdk.server";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { AppConfig } from "#/server/config.server";
 import { DatabaseLive } from "#/server/database.server";
@@ -36,21 +35,12 @@ type BoundaryData = {
 };
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const SSR_DEPLOYMENT = "00000000-0000-4000-8000-0000000c0de1";
-const SSR_SERVICE = "00000000-0000-4000-8000-0000000ca5e1";
 
 /**
  * Pages a cold load must keep cheap: at most one session lookup, and content (`shows`) that never waits on the Cluster.
  */
 const pages = {
-  // A Service's card on the canvas.
-  environment: { path: "ssr-project/ssr-production", shows: `data-canvas-node="${SSR_SERVICE}"` },
-  // The Run's progress.
-  deployment: { path: `ssr-project/ssr-production/deployments/${SSR_DEPLOYMENT}`, shows: " · 0 of 1" },
-  // The Service drawer's Scale.
-  service: { path: `ssr-project/ssr-production/services/${SSR_SERVICE}`, shows: 'aria-label="Replicas' },
-  // The Environment's region.
-  settings: { path: "ssr-project/ssr-production/settings", shows: `id="settings-environments"` },
+  projects: { path: "~", shows: "Projects aren’t in the dashboard yet" },
 };
 
 /**
@@ -151,18 +141,6 @@ async function startCloud() {
       await database.end();
     }
   })();
-  await Effect.runPromise(Effect.gen(function* () {
-    const store = yield* cloudStore;
-    yield* Effect.promise(async () => {
-      const environment = { project: "ssr-project", environment: "ssr-production" };
-      await store.write(organization.id, { command: "create_project", id: randomUUID(), name: "ssr-project", default_environment: randomUUID() });
-      await store.write(organization.id, { command: "create_environment", id: randomUUID(), project: "ssr-project", name: "ssr-production" });
-      await store.write(organization.id, { command: "create_service", id: SSR_SERVICE, environment, name: "cache", image: "redis:7" });
-      await store.write(organization.id, {
-        command: "admit", admit: "deploy", id: SSR_DEPLOYMENT, environment, services: [], version: null, accept_volume_loss: [],
-      });
-    });
-  }).pipe(Effect.provide(CloudStoreLive.pipe(Layer.provide(Layer.merge(configLayer, databaseLayer))))));
 
   const previousEnv = Object.fromEntries(["DATABASE_URL", "BETTER_AUTH_SECRET", "TSS_SERVER_FN_BASE"].map((name) => [name, process.env[name]]));
   await run(Effect.addFinalizer(() => Effect.sync(() => {
@@ -302,23 +280,28 @@ it.each(Object.entries(pages))("a cold load of the %s page looks up its session 
   expect(lookups).toBeLessThanOrEqual(1);
 }, 60_000);
 
-it("renders the Environment page on the server inside the dashboard shell", async () => {
-  const response = await cloud.page(pages.environment.path, { cookie: cloud.cookie });
+it("renders the Projects page on the server inside the dashboard shell", async () => {
+  const response = await cloud.page(pages.projects.path, { cookie: cloud.cookie });
   const html = await response.text();
   expect(response.status).toBe(200);
-  expect(html).toContain("ssr-project");
-  expect(html).toContain("ssr-production");
+  expect(html).toContain("Projects");
   expect(html).toContain('aria-label="Dashboard navigation"');
   expect(html).toContain("dehydratedDbClient");
   expect(html).not.toContain("Switched to client rendering");
 });
 
-it("sends an anonymous request to sign in, and refuses a revoked session on its next request", async () => {
-  const anonymous = await cloud.page(pages.environment.path);
-  expect(anonymous.status).toBe(307);
-  expect(anonymous.headers.get("location")).toBe(`/auth?callbackURL=${encodeURIComponent(`/cloud/boundary/${pages.environment.path}`)}`);
+/** Where a redirect to sign in goes, and the page it comes back to. */
+const signInOf = (response: Response) => {
+  const location = new URL(response.headers.get("location") ?? "", "http://localhost");
+  return [location.pathname, location.searchParams.get("callbackURL")];
+};
 
-  expect((await cloud.page(pages.environment.path, { cookie: cloud.laterRevoked })).status).toBe(200);
+it("sends an anonymous request to sign in, and refuses a revoked session on its next request", async () => {
+  const anonymous = await cloud.page(pages.projects.path);
+  expect(anonymous.status).toBe(307);
+  expect(signInOf(anonymous)).toEqual(["/auth", `/cloud/boundary/${pages.projects.path}`]);
+
+  expect((await cloud.page(pages.projects.path, { cookie: cloud.laterRevoked })).status).toBe(200);
   const token = decodeURIComponent(cloud.laterRevoked.slice(cloud.laterRevoked.indexOf("=") + 1)).split(".", 1)[0];
   const database = new Client({ connectionString: cloud.testDatabase.url.href });
   await database.connect();
@@ -327,9 +310,9 @@ it("sends an anonymous request to sign in, and refuses a revoked session on its 
   } finally {
     await database.end();
   }
-  const afterRevocation = await cloud.page(pages.environment.path, { cookie: cloud.laterRevoked });
+  const afterRevocation = await cloud.page(pages.projects.path, { cookie: cloud.laterRevoked });
   expect(afterRevocation.status).toBe(307);
-  expect(afterRevocation.headers.get("location")).toBe(`/auth?callbackURL=${encodeURIComponent(`/cloud/boundary/${pages.environment.path}`)}`);
+  expect(signInOf(afterRevocation)).toEqual(["/auth", `/cloud/boundary/${pages.projects.path}`]);
 });
 
 it("round-trips strict validation, the Actor, and redacted errors through TanStack", async () => {

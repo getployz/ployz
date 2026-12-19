@@ -11,7 +11,6 @@ import { runsHere } from "./runs-here";
 import { offlineCover } from "./server-page";
 import { ServerStatusLabel } from "./server-status-label";
 import { ServiceUsage } from "./service-usage";
-import { StrayNamespaces } from "./stray-namespaces";
 
 const serverRoute = getRouteApi("/_protected/cloud/$organizationSlug/_org/~/servers/$serverId");
 
@@ -42,7 +41,6 @@ export function RunningHere({ organizationSlug, server, servers, stale }: {
         {count === 0 ? <SettingsEmpty title={runsHere(server)} /> : (
           <SettingsList label={`Services on ${server.name}`}>{server.services.slice(0, SHOWN_HERE).map(row)}</SettingsList>
         )}
-        <StrayNamespaces organizationSlug={organizationSlug} server={server} servers={servers} />
         {count > SHOWN_HERE ? (
           <SettingsFoot>
             <Button variant="outline" size="sm" render={<Link from="/cloud/$organizationSlug/~/servers/$serverId" to="." search={{ services: true }} />}>

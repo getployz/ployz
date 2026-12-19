@@ -114,7 +114,15 @@ impl Fixture {
 
     /// The first run of any published command fills the cache `ployz schema` reads.
     fn warm(&self) {
-        let entry = &entries()[0];
+        let entry = entries()
+            .into_iter()
+            .find(|entry| {
+                entry["input"]["required"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+            })
+            .expect("the fixture has an entry that needs no argument");
+        let entry = &entry;
         let path: Vec<&str> = entry["path"]
             .as_array()
             .unwrap()

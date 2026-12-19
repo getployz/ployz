@@ -5,7 +5,6 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { openCloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { createEnsureClusterSealingKey } from "#/modules/sealing/sealing-backfill.inngest";
@@ -80,7 +79,6 @@ describe("ensure-cluster-sealing-key", () => {
 
   beforeAll(async () => {
     harness = await startPostgresTestHarness();
-    await harness.runEffect(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
   }, 60_000);
 
   afterAll(async () => {

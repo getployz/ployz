@@ -6,13 +6,12 @@ import { cn } from "#/lib/utils";
 import { regionName } from "#/modules/machines/server-regions";
 import type { ServerStatus } from "#/modules/machines/server-status";
 import type { Server } from "#/modules/machines/use-servers";
-import type { ServerUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
 import { runsHere, serviceNames } from "./runs-here";
 import { ServerMeters } from "./server-meters";
 import { DegradedTooltip } from "./server-status-label";
 
 /** What a Server row says about itself: a dot always, a visible word only when someone should look. */
-export type ServerRowState = "online" | "building" | "degraded" | "offline" | "unknown" | "queued" | "upgrading" | "upgrade-failed" | "upgrade-skipped";
+export type ServerRowState = ServerStatus;
 
 const STATES = {
   online: { word: null, dot: "bg-success", tone: "" },
@@ -20,20 +19,7 @@ const STATES = {
   degraded: { word: "Degraded", dot: "bg-warning", tone: "text-warning" },
   offline: { word: "Offline", dot: "bg-destructive", tone: "text-destructive" },
   unknown: { word: "Unknown", dot: "bg-muted-foreground", tone: "text-muted-foreground" },
-  queued: { word: "Queued", dot: "bg-info", tone: "text-muted-foreground" },
-  upgrading: { word: "Upgrading", dot: "animate-pulse bg-info", tone: "text-info" },
-  "upgrade-failed": { word: "Upgrade failed", dot: "bg-warning", tone: "text-warning" },
-  "upgrade-skipped": { word: "Didn’t upgrade", dot: "bg-warning", tone: "text-warning" },
 } satisfies Record<ServerRowState, { word: string | null; dot: string; tone: string }>;
-
-export function serverRowState(status: ServerStatus, line: ServerUpgradeLine): ServerRowState {
-  if (line?.kind === "upgrading") return "upgrading";
-  if (line?.kind === "queued") return "queued";
-  if (status === "offline" || status === "unknown" || status === "degraded") return status;
-  if (line?.kind === "failed") return "upgrade-failed";
-  if (line?.kind === "skipped" && line.reason !== "stopped") return "upgrade-skipped";
-  return status;
-}
 
 const MAX_CHIPS = 3;
 
@@ -65,15 +51,14 @@ export const SERVER_LIST = "@container flex flex-col divide-y overflow-hidden ro
  * One Server as a row that opens its page: dot, name, what runs there, its region's name, CPU and memory when the row is
  * wide, and a state word. A narrow row puts what runs under the name and drops the region and the meters.
  */
-export function ServerRow({ organizationSlug, server, regions, upgrade, stale }: {
+export function ServerRow({ organizationSlug, server, regions, stale }: {
   organizationSlug: string;
   server: Server;
   /** Undefined until the region names arrive. */
   regions: readonly NamedRegion[] | undefined;
-  upgrade: ServerUpgradeLine;
   stale: boolean;
 }) {
-  const state = serverRowState(server.status, upgrade);
+  const state = server.status;
   const { word, dot, tone } = STATES[state];
   const names = serviceNames(server);
   const sealing = server.machine.sealing;

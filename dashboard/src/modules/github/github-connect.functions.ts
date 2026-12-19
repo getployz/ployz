@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { disconnectGithub } from "#/modules/config-store/store-github-repositories.server";
+import { disconnectGithub } from "#/modules/github/github-disconnect.server";
 import { MAX_OFFERED_INSTALLATIONS, OFFER_MAX_LENGTH } from "#/modules/github/github-connect";
 import { acceptGithubOffer, listGithubOffer, listOrganizationGithub } from "#/modules/github/github-connect.server";
 import { githubIdSchema } from "#/modules/github/github-ingestion.contracts";

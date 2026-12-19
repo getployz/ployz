@@ -1,6 +1,5 @@
 import type { PloyzInngest } from "#/modules/inngest/client";
 import { requiredEventData } from "#/modules/inngest/define-event";
-import { sweepServiceDomainNotifications } from "#/modules/cluster-domain/domain-attention-notifications.server";
 import { sweepServerDiskSpace } from "#/modules/machines/server-disk-space-notifications.server";
 import { sweepSilentServers } from "#/modules/machines/server-offline-notifications.server";
 import { mailOpenedIncident } from "#/modules/notifications/incident-mail.server";
@@ -17,12 +16,6 @@ export const createSweepExpiredNotifications = (inngest: PloyzInngest, runEffect
       const offline = await step.run("sweep-silent-servers", () => runEffect(sweepSilentServers(now)));
       return { resolved, offline };
     },
-  );
-
-export const createSweepServiceDomainNotifications = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>
-  inngest.createFunction(
-    { id: "sweep-service-domain-notifications", retries: 1, triggers: [{ cron: "*/15 * * * *" }], concurrency: [{ limit: 1 }] },
-    async ({ step }) => await step.run("sweep", () => runEffect(sweepServiceDomainNotifications(new Date()))),
   );
 
 /** Its own function: a slow ClickHouse must not hold back the other sweeps. */

@@ -51,8 +51,6 @@ describe("API node collections", () => {
       environment_canvas_group: empty,
       organization_enrollment: empty,
       organization_cluster_domain: empty,
-      organization_cluster_name: empty,
-      organization_server_upgrades: empty,
       organization_support_access: empty,
       organization_setup: empty,
     };

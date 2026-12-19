@@ -170,7 +170,6 @@ export const orgMemberRole = defineCommand({
   idempotent: true,
   gate: {
     gate: "ask",
-    agentsPropose: true,
     asked: (caller, input) => roleTarget(caller, input).pipe(Effect.map((target) => ({
       subject: `member:${target.userId}`,
       action: "member.role",
@@ -223,7 +222,6 @@ export const orgMemberRemove = defineCommand({
   idempotent: true,
   gate: {
     gate: "ask",
-    agentsPropose: true,
     asked: (caller, input) => Effect.gen(function* (): Effect.fn.Return<OperationAsked, Effect.Error<ReturnType<typeof rmTarget>> | StoreRefused | NotFound, Database> {
       const target = yield* removing(input);
       if (target.member !== undefined) {

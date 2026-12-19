@@ -1,8 +1,8 @@
 import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
-import { environmentPlace } from "#/modules/config-store/store-places.server";
 import { includesMonitoring } from "#/modules/billing/billing.server";
+import { placeOfEnvironment } from "#/modules/environment-places/environment-places.server";
 import { instantEdge } from "#/lib/time-range";
 import { emitNotification, resolveNotification } from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
@@ -45,7 +45,7 @@ const loadAlert = Effect.fn("Uptime.loadAlert")(function* (row: Claimed) {
       join organization o on o.id = i.organization_id
     where i.id = ${row.incidentId}`, "objects");
   if (incident === undefined) return Option.none<UptimeAlert>();
-  const place = yield* environmentPlace(incident.environmentId);
+  const place = yield* placeOfEnvironment(row.organizationId, incident.environmentId);
   if (place === null) return Option.none<UptimeAlert>();
   const evidence = Schema.decodeUnknownOption(IncidentEvidence)(incident.openedBy);
   const base = {

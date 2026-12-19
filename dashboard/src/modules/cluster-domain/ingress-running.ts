@@ -1,5 +1,7 @@
 import type { RuntimeView } from "@ployz/sdk";
-import { INGRESS } from "#/modules/ingress/door-frames";
+
+/** The Ingress Proxy's Service identity. */
+const INGRESS = "ployz-system/ingress";
 
 const AT_REST = new Set(["created", "exited", "dead"]);
 

@@ -6,9 +6,6 @@ import { join } from "node:path";
 import { connect, type WorkerConnection } from "inngest/connect";
 import { Inngest } from "inngest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DRAIN_SLOT } from "#/modules/machines/drain-slot";
-import { serverDrainRequested, serverPolicyChangeRequested } from "#/modules/machines/machines.events";
-import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 
 type SmokeRow = {
   readonly operationId: string;
@@ -323,54 +320,6 @@ describe("Inngest development server durable smoke", () => {
     expect(closed).toBe(true);
   }, 60_000);
 
-  it("holds a policy change that turns services on behind its Organization's Drain, and no other change", async () => {
-    const started = await startDevServer();
-    devServer = started.process;
-    const inngest = new Inngest({
-      id: "ployz-drain-slot-smoke",
-      eventKey: "local",
-      baseUrl: `http://127.0.0.1:${started.devPort}`,
-      isDev: true,
-    });
-    const running = new Set<string>();
-    let release = () => {};
-    const released = new Promise<void>((resolve) => { release = resolve; });
-    releaseStep = release;
-    const drain = inngest.createFunction(
-      { id: "drain-slot-smoke-drain", retries: 0, triggers: [{ event: serverDrainRequested.name }], concurrency: [DRAIN_SLOT] },
-      async ({ event, step }) => {
-        await step.run("hold-drain", async () => {
-          running.add(`drain ${String(event.data["organizationId"])}`);
-          await released;
-        });
-      },
-    );
-    const policy = inngest.createFunction(
-      { id: "drain-slot-smoke-policy", retries: 0, triggers: [{ event: serverPolicyChangeRequested.name }], concurrency: [DRAIN_SLOT] },
-      async ({ event, step }) => {
-        await step.run("apply-policy", () => { running.add(`policy ${String(event.data["machineId"])}`); });
-      },
-    );
-    worker = await connect({ apps: [{ client: inngest, functions: [drain, policy] }],
-      gatewayUrl: `ws://127.0.0.1:${started.gatewayPort}/v0/connect`, handleShutdownSignals: [] });
-    const change = (organizationId: string, machineId: string, change: ServerPolicyChange) =>
-      inngest.send({ name: serverPolicyChangeRequested.name, data: { organizationId, machineId, change } });
-
-    await inngest.send({ name: serverDrainRequested.name, data: { attemptId: "a1", organizationId: "org-1", machineId: "m1" } });
-    await expect.poll(() => running.has("drain org-1"), { timeout: 10_000 }).toBe(true);
-
-    await change("org-1", "m1", { acceptsBuilds: false });
-    await change("org-1", "m2", { acceptsServices: false });
-    await change("org-1", "m3", { acceptsServices: true });
-    await change("org-2", "m4", { acceptsServices: true });
-    await expect.poll(() => ["policy m1", "policy m2", "policy m4"].every((key) => running.has(key)), { timeout: 10_000 }).toBe(true);
-    // oxlint-disable-next-line anti-slop/no-real-time-wait-in-tests -- the development server reports a run the slot holds like one about to start, so only time shows it stays held
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    expect(running.has("policy m3")).toBe(false);
-
-    release();
-    await expect.poll(() => running.has("policy m3"), { timeout: 10_000 }).toBe(true);
-  }, 60_000);
 });
 
 type DevServerPorts = {

@@ -5,7 +5,7 @@ import { startFakeHostedDns } from "#/modules/cluster-domain/hosted-dns.test-fix
 import { storeTestCloud } from "#/test/store-cloud";
 import { seed } from "../../scripts/verify/seed";
 
-it.live.each(["0", "kin"])("the verify dashboard's seed lands every write with PLOYZ_VERIFY_RUNTIME=%s", (runtime) =>
+it.live.each(["0", "kin"])("the verify dashboard's seed signs everyone in to Ada's Organization with PLOYZ_VERIFY_RUNTIME=%s", (runtime) =>
   Effect.gen(function* () {
     const hostedDns = yield* Effect.acquireRelease(Effect.promise(startFakeHostedDns), (fake) => Effect.promise(() => fake.close()));
     vi.stubEnv("BETTER_AUTH_SECRET", "verify-seed-secret");
@@ -15,6 +15,7 @@ it.live.each(["0", "kin"])("the verify dashboard's seed lands every write with P
     vi.stubEnv("PLOYZ_VERIFY_GITHUB_ORIGIN", "");
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     const cloud = yield* storeTestCloud({ env: { PLOYZ_HOSTED_DNS_URL: hostedDns.url } });
-    const { writes } = yield* seed.pipe(Effect.provideContext(cloud));
-    expect(Object.entries(writes).filter(([, outcome]) => outcome !== "ok")).toEqual([]);
+    const seeded = yield* seed.pipe(Effect.provideContext(cloud));
+    expect(seeded).toMatchObject({ organizationSlug: "ada", bob: null });
+    expect([seeded.cookie, seeded.graceCookie, seeded.linusCookie].every((cookie) => cookie.length > 0)).toBe(true);
   }).pipe(Effect.scoped), 120_000);

@@ -2,13 +2,11 @@ import { githubInstallationReceived, githubInstallationRepositoriesReceived, git
 import type { PloyzInngest, PloyzStepTools } from "#/modules/inngest/client";
 import { requiredEventData } from "#/modules/inngest/define-event";
 import type { GithubSyncEffectRunner } from "#/modules/github/inngest-sync/sync";
-import { stopGithubInstallationBuilds } from "#/modules/config-store/store-github-builds.server";
 import {
   processGithubInstallationEvent,
   processGithubInstallationRepositoriesEvent,
 } from "#/modules/github/github-installation.server";
-import type { StoreServices } from "#/modules/config-store/store-deployment.server";
-import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
+import { runInngestEffect } from "#/modules/inngest/run.server";
 
 export type GithubInstallationWebhookStepTools = Pick<
   PloyzStepTools,
@@ -24,18 +22,11 @@ export async function executeProcessGithubInstallationReceived(
     step: GithubInstallationWebhookStepTools;
   },
   runEffect: GithubSyncEffectRunner,
-  runStore: EffectRunner<StoreServices> = runInngestEffect,
 ) {
   const payload = requiredEventData(githubInstallationReceived)(event);
   const result = await step.run("process-installation-event", () =>
     runEffect(processGithubInstallationEvent(payload)),
   );
-  // After the suspension or the forgetting is recorded, so the woken walks find it.
-  if (result.stopBuildsFor.length > 0) {
-    await step.run("stop-builds", () =>
-      runStore(stopGithubInstallationBuilds(result.installationId, result.stopBuildsFor)),
-    );
-  }
 
   if (result.shouldSyncRepositories) {
     await step.sendEvent(

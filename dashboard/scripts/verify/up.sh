@@ -55,18 +55,12 @@ if [ "$reseed" = 1 ]; then
   set -a; . "$run/env"; set +a
   port=$PORT; hosted_dns=$PLOYZ_HOSTED_DNS_URL
   pg_port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
-  # The last uptime seed may still be writing; it must be gone before its signal is cleared.
-  if [ -f "$run/seed-uptime.pid" ]; then
-    seeding=$(cat "$run/seed-uptime.pid")
-    kill -TERM -- "-$seeding" 2>/dev/null || true
-    while kill -0 "$seeding" 2>/dev/null; do sleep 0.1; done
-  fi
-  rm -f "$run/uptime" "$run/seed.json" "$run/info"
-  # TRUNCATE keeps vite's pooled connections valid, where DROP DATABASE leaves the next page a 500. The Config
-  # Store's migration ledger stays, as drizzle's does in its own schema, so neither reapplies its migrations.
+  rm -f "$run/seed.json" "$run/info"
+  # TRUNCATE keeps vite's pooled connections valid, where DROP DATABASE leaves the next page a 500. drizzle's migration
+  # ledger stays in its own schema, so it reapplies no migration.
   docker exec "$name" psql -q -v ON_ERROR_STOP=1 -U postgres -d ployz_cloud -c "DO \$\$ BEGIN EXECUTE (SELECT
     'TRUNCATE ' || string_agg(format('%I.%I', schemaname, tablename), ', ') || ' RESTART IDENTITY CASCADE'
-    FROM pg_tables WHERE schemaname IN ('public') AND tablename <> 'config_migration'); END \$\$" > "$run/truncate.log" 2>&1 || { cat "$run/truncate.log" >&2; exit 1; }
+    FROM pg_tables WHERE schemaname IN ('public')); END \$\$" > "$run/truncate.log" 2>&1 || { cat "$run/truncate.log" >&2; exit 1; }
 else
   KEEP_BROWSER=1 "$dash/scripts/verify/down.sh" >/dev/null 2>&1 || true
   # Prints N distinct free ports: every listener stays open until all are allocated.
@@ -216,13 +210,8 @@ fi
 
 for _ in $(seq 120); do docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres -d ployz_cloud && break; sleep 0.5; done
 node node_modules/drizzle-kit/bin.js migrate > "$run/migrate.log" 2>&1 || { cat "$run/migrate.log" >&2; exit 1; }
-# seed.ts prints its VERIFY_SEED line, which holds cookies, before it fails on a refused write.
 seed_out=$(node scripts/verify/runner.mjs /scripts/verify/seed.ts 2>&1) || { printf '%s\n' "$seed_out" | grep -v '^VERIFY_SEED ' >&2; exit 1; }
 seed=$(printf '%s\n' "$seed_out" | sed -n 's/^VERIFY_SEED //p')
-# Only the Monitoring tab reads uptime, so it seeds in the background; $run/uptime says ok or failed when it ends.
-setsid nohup bash -c 'node scripts/verify/runner.mjs /scripts/verify/seed-uptime.ts > "$1/seed-uptime.log" 2>&1 \
-  && echo ok > "$1/uptime" || echo failed > "$1/uptime"' seed-uptime "$run" < /dev/null > /dev/null 2>&1 &
-echo $! > "$run/seed-uptime.pid"
 echo "$name" > "$run/session"
 json() { node -e 'console.log(JSON.parse(process.argv[1])[process.argv[2]])' "$seed" "$1"; }
 org=$(json organizationSlug); cookie=$(json cookie)
@@ -263,14 +252,11 @@ grep -sh 'stale main@' "$run/sdk.log" >&2 || true
 cat <<EOF | tee "$run/info"
 Ployz Cloud verify: $base  (billing $([ "${BILLING:-0}" = 1 ] && echo on || echo off))
   session $name, postgres 127.0.0.1:$pg_port, hosted DNS $hosted_dns, log $run/vite.log, evidence $dash/.verify/evidence, stop: scripts/verify/down.sh
-  projects    $base/cloud/$org/~
-  production  $base/cloud/$org/shop/production
-  copy        $base/cloud/$org/shop/fix-api
+  home        $base/cloud/$org/~
   servers     $base/cloud/$org/~/servers
-uptime: seeding in the background for the Monitoring tab; wait with: until [ -s $run/uptime ]; do sleep 1; done; cat $run/uptime
 browser:
   agent-browser --session $name cookies set better-auth.session_token "\$(cat '$run/cookie')" --url $base --httpOnly --sameSite Lax
-  agent-browser --session $name open $base/cloud/$org/shop/production
+  agent-browser --session $name open $base/cloud/$org/~/servers
   $dash/scripts/verify/as.sh grace  # or ada (owner), linus (member): switches this session to that person in $org
 EOF
 if [ "$with_inngest" = 1 ]; then
@@ -302,8 +288,6 @@ if [ -n "${SERVERS:-}" ]; then
   for daemon in ${DAEMON:-stable}; do daemons+=(--daemon "$daemon"); done
   cluster=$("$wt/core/scripts/verify-cluster" up --machines "$SERVERS" "${daemons[@]}" --cloud-attach)
   echo "$cluster" > "$run/cluster"
-  sealed_out=$(node scripts/verify/runner.mjs /scripts/verify/seed-sealed.ts 2>&1) || { echo "$sealed_out" >&2; exit 1; }
-  echo "$sealed_out"
   cat <<EOF | tee -a "$run/info"
 cluster: $cluster
   $wt/core/scripts/verify-cluster cli $cluster -- --json server ls

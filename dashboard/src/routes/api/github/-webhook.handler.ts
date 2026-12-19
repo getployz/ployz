@@ -1,37 +1,14 @@
 import crypto from "node:crypto";
 import { Data, Effect, Option, Redacted, Result as EffectResult, Schema } from "effect";
-import {
-  decodeGithubCheckSuitePayload,
-  decodeGithubInstallationPayload,
-  decodeGithubInstallationRepositoriesPayload,
-  decodeGithubPullRequestPayload,
-  decodeGithubPushPayload,
-} from "#/modules/github/github-webhook-contracts";
-import { GITHUB_BUILD_WORKFLOW_PATH } from "#/modules/github/github-build-workflow";
-import {
-  createGithubBuildRunCompletedEvent,
-  githubRunEndedId,
-  createGithubCheckSuiteReceivedEvent,
-  createGithubPullRequestReceivedEvent,
-  createGithubPushReceivedEvent,
-  githubInstallationReceived,
-  githubInstallationRepositoriesReceived,
-} from "#/modules/github/github.events";
+import { decodeGithubInstallationPayload, decodeGithubInstallationRepositoriesPayload } from "#/modules/github/github-webhook-contracts";
+import { githubInstallationReceived, githubInstallationRepositoriesReceived } from "#/modules/github/github.events";
 import { sendInngestEvent } from "#/modules/inngest/client";
-import { sendEventAtMostOnce } from "#/modules/inngest/outbox.server";
 import { readCappedBody } from "#/server/capped-body";
 import { AppConfig } from "#/server/config.server";
 
 /** GitHub caps webhook payloads at 25 MB, so anything larger is not GitHub and is refused before it is buffered. */
 const MAX_PAYLOAD_BYTES = 25 * 1024 * 1024;
 
-const workflowRunPayloadSchema = Schema.Struct({
-  action: Schema.String,
-  workflow_run: Schema.Struct({ id: Schema.Number, path: Schema.String }),
-});
-const checkSuiteAppSchema = Schema.Struct({
-  check_suite: Schema.Struct({ app: Schema.Struct({ id: Schema.Number }) }),
-});
 
 class GithubWebhookReadError extends Data.TaggedError(
   "GithubWebhookReadError",
@@ -81,85 +58,10 @@ export const handleGithubWebhookRequest = Effect.fn(
   const payload = Schema.decodeUnknownOption(
     Schema.fromJsonString(Schema.Unknown),
   )(body);
-  if (Option.isNone(payload)) {
-    return event === "push" || event === "check_suite" || event === "pull_request"
-      ? yield* rejectDelivery({ deliveryId, eventKind: event, rejection: "malformed" })
-      : new Response("Malformed webhook", { status: 400 });
-  }
+  if (Option.isNone(payload)) return new Response("Malformed webhook", { status: 400 });
   if (event === "ping") return new Response("OK", { status: 200 });
-  // A completed build workflow run settles its waiting Image Build unless its report already did;
-  // every other run is ignored.
-  if (event === "workflow_run") {
-    const run = Schema.decodeUnknownOption(workflowRunPayloadSchema)(payload.value);
-    if (Option.isSome(run) && run.value.action === "completed" && run.value.workflow_run.path === GITHUB_BUILD_WORKFLOW_PATH) {
-      const runId = run.value.workflow_run.id;
-      yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(runId), runId }));
-    }
-    return new Response("OK", { status: 200 });
-  }
-
-  if (event === "push") {
-    const decoded = decodeGithubPushPayload(payload.value);
-    if (EffectResult.isFailure(decoded)) {
-      return yield* rejectDelivery({
-        deliveryId,
-        eventKind: "push",
-        rejection: "malformed",
-      });
-    }
-    yield* sendInngestEvent(
-      createGithubPushReceivedEvent({
-        deliveryId,
-        ...decoded.success,
-      }),
-    );
-    return new Response("OK", { status: 200 });
-  }
-
-  if (event === "check_suite") {
-    // Ployz's own check suite never counts as CI, so its deliveries stop here.
-    const app = Schema.decodeUnknownOption(checkSuiteAppSchema)(payload.value);
-    const { appId } = (yield* AppConfig).github;
-    if (Option.isSome(app) && String(app.value.check_suite.app.id) === appId) {
-      return new Response("OK", { status: 200 });
-    }
-    const decoded = decodeGithubCheckSuitePayload(payload.value);
-    if (EffectResult.isFailure(decoded)) {
-      return yield* rejectDelivery({
-        deliveryId,
-        eventKind: "check_suite",
-        rejection:
-          decoded.failure.code === "unsupported_action"
-            ? "unsupported_action"
-            : "malformed",
-      });
-    }
-    yield* sendInngestEvent(
-      createGithubCheckSuiteReceivedEvent({
-        deliveryId,
-        ...decoded.success,
-      }),
-    );
-    return new Response("OK", { status: 200 });
-  }
-
-  if (event === "pull_request") {
-    const decoded = decodeGithubPullRequestPayload(payload.value);
-    if (EffectResult.isFailure(decoded)) {
-      return yield* rejectDelivery({
-        deliveryId,
-        eventKind: "pull_request",
-        rejection: "malformed",
-      });
-    }
-    if (decoded.success) {
-      yield* sendInngestEvent(
-        createGithubPullRequestReceivedEvent({
-          deliveryId,
-          ...decoded.success,
-        }),
-      );
-    }
+  // Cloud acts on none of these; it answers 200 so GitHub records the delivery as received.
+  if (event === "workflow_run" || event === "push" || event === "check_suite" || event === "pull_request") {
     return new Response("OK", { status: 200 });
   }
 

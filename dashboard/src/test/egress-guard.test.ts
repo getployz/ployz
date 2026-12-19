@@ -105,19 +105,11 @@ describe("the test egress guard", () => {
 
   it.each(["localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "127.8.9.10", "::1", "[::1]", "[0:0:0:0:0:0:0:1]"])(
     "allows loopback %s",
-    (host) => expect(allowsHost(host, {})).toBe(true),
+    (host) => expect(allowsHost(host)).toBe(true),
   );
 
   it.each([
-    "dns.ployz.app", "dns.ployz.app.", "api.github.com", "localhost.example.com", "notlocalhost", "128.0.0.1", "0.0.0.0", "10.0.0.5",
+    "dns.ployz.app", "dns.ployz.app.", "api.github.com", "api.anthropic.com", "API.OpenAI.com.", "localhost.example.com", "notlocalhost", "128.0.0.1", "0.0.0.0", "10.0.0.5",
     "[2606:4700::1111]", "fe80::1%lo",
-  ])("refuses %s", (host) => expect(allowsHost(host, {})).toBe(false));
-
-  it("lets only a live eval reach the model APIs", () => {
-    expect(allowsHost("api.anthropic.com", {})).toBe(false);
-    expect(allowsHost("api.anthropic.com", { PLOYZ_EVAL_LIVE: "0" })).toBe(false);
-    expect(allowsHost("API.Anthropic.com.", { PLOYZ_EVAL_LIVE: "1" })).toBe(true);
-    expect(allowsHost("api.openai.com", { PLOYZ_EVAL_LIVE: "1" })).toBe(true);
-    expect(allowsHost("api.github.com", { PLOYZ_EVAL_LIVE: "1" })).toBe(false);
-  });
+  ])("refuses %s", (host) => expect(allowsHost(host)).toBe(false));
 });

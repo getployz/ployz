@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
 import type { Polar } from "#/modules/billing/polar-provider.server";
-import { cloudStore, type CloudStore } from "#/modules/config-store/store-sdk.server";
+import { environmentPlace } from "#/modules/environment-places/tables";
 import type { InngestClient } from "#/modules/inngest/client";
 import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
@@ -22,7 +22,6 @@ import { holdProduction, hostedPolar } from "#/test/billing";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000e401";
-const PROJECT = "00000000-0000-4000-8000-00000000e402";
 const ENVIRONMENT = "00000000-0000-4000-8000-00000000e403";
 const SERVICE = "00000000-0000-4000-8000-00000000e404";
 
@@ -34,8 +33,8 @@ const evidence = {
 };
 
 /**
- * Cloud with the Store open: Organization Acme whose members are Ada and Bob, Bob with uptime email off, and a check on
- * Service `web` in shop / production. `open` and `close` write incidents and their alerts with the control plane's own
+ * Organization Acme whose members are Ada and Bob, Bob with uptime email off, and a check on
+ * Service `web` in shop / production, the Environment Cloud kept the names of. `open` and `close` write incidents and their alerts with the control plane's own
  * statements. `mails` are the mail/send events queued so far. A Self-hosted Cloud unless `billing` puts Acme on a hosted
  * one, as Free or holding Production.
  */
@@ -43,12 +42,10 @@ const setup = Effect.fn(function* (billing?: "free" | "production") {
   const inngest = new Inngest({ id: "alert-mail-test" });
   const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
   const services = yield* storeTestCloud({ inngest, env: { APP_URL: "https://cloud.example.com" }, ...(billing && { polar: hostedPolar }) });
-  const provide = <A, E>(effect: Effect.Effect<A, E, Database | AppConfig | InngestClient | CloudStore | Polar>) =>
+  const provide = <A, E>(effect: Effect.Effect<A, E, Database | AppConfig | InngestClient | Polar>) =>
     effect.pipe(Effect.provide(services));
   yield* provide(seedStoreOrganization(ORGANIZATION, { name: "Acme", slug: "acme" }));
   if (billing === "production") yield* provide(holdProduction(ORGANIZATION));
-  const store = yield* provide(cloudStore);
-  yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: PROJECT, name: "shop", default_environment: ENVIRONMENT }));
 
   const query = <Row extends Record<string, JsonValue>>(statement: SQL) => provide(Effect.gen(function* () {
     const { drizzle } = yield* Database;
@@ -60,6 +57,7 @@ const setup = Effect.fn(function* (billing?: "free" | "production") {
     if (bob === undefined) throw new Error("no Bob");
     yield* drizzle.insert(member).values({ userId: bob.id, organizationId: ORGANIZATION, role: "member" });
     yield* drizzle.insert(notificationPreference).values({ userId: bob.id, type: "uptime", channel: "none" });
+    yield* drizzle.insert(environmentPlace).values({ organizationId: ORGANIZATION, environmentId: ENVIRONMENT, namespace: "shop-production", project: "shop", environment: "production" });
   }).pipe(Effect.orDie));
   const [check] = yield* query<{ id: string }>(sql`
     insert into uptime_check (organization_id, name, url, environment_id, service_id)

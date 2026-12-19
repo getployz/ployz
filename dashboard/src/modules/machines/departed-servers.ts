@@ -19,13 +19,12 @@ export function departedServers(
   rows: readonly Held[],
   view: Membership,
   now: Date,
-  removing: ReadonlySet<string>,
 ) {
   const complete = view.machines.length > 0 && incompleteKeys(view, "machine").length === 0
     && view.machines.every(({ membership }) => membership === "up");
   const listed = new Set<string>(view.machines.map(({ machine }) => machine.id));
   const unlisted = complete ? rows.filter((row) => !listed.has(row.machineId)) : [];
-  const waits = (row: Held) => removing.has(row.machineId) || now.getTime() - row.updatedAt.getTime() < DEPARTED_GRACE_MS;
+  const waits = (row: Held) => now.getTime() - row.updatedAt.getTime() < DEPARTED_GRACE_MS;
   return {
     departed: unlisted.filter((row) => !waits(row)).map((row) => row.machineId),
     held: unlisted.filter(waits).map((row) => row.machineId),

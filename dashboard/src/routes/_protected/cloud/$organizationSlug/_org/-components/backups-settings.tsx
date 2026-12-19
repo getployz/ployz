@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArchiveIcon } from "lucide-react";
 import { SettingsEmpty, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
@@ -9,9 +8,8 @@ import { Button } from "#/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "#/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
 import { useMinute } from "#/hooks/use-minute";
-import { ENVIRONMENT_RESOURCE_ROUTE_TO } from "#/lib/environment-routes";
 import { AddBucketDialog } from "#/modules/backups/add-bucket-dialog";
-import { BackupList, useRestoreServers } from "#/modules/backups/backup-list";
+import { BackupList } from "#/modules/backups/backup-list";
 import { bucketName, keptUntil, volumeStatus } from "#/modules/backups/backup-view";
 import type { BackedUpVolume, BackupBucket } from "#/modules/backups/backups";
 import { backupsQuery } from "#/modules/backups/backups.queries";
@@ -49,7 +47,7 @@ export function BackupsSettings({ organizationSlug }: { organizationSlug: string
       <Bucket bucket={read.bucket} replace={operate.allowed ? () => setAdding(true) : null} />
       {dialog}
     </SettingsSection>
-    <BackedUpVolumes organizationSlug={organizationSlug} volumes={read.volumes.filter((row) => row.volume !== null || row.backups.length > 0)} record={read.bucket.record} canRestore={operate.allowed} />
+    <BackedUpVolumes volumes={read.volumes.filter((row) => row.backups.length > 0)} />
   </div>;
 }
 
@@ -59,7 +57,7 @@ function Bucket({ bucket, replace }: { bucket: BackupBucket; replace: (() => voi
     actions={replace === null ? undefined : <Button variant="outline" size="sm" onClick={replace}>Replace</Button>} />;
 }
 
-function BackedUpVolumes({ organizationSlug, volumes, record, canRestore }: { organizationSlug: string; volumes: readonly BackedUpVolume[]; record: string; canRestore: boolean }) {
+function BackedUpVolumes({ volumes }: { volumes: readonly BackedUpVolume[] }) {
   const now = useMinute() ?? new Date();
   const [open, setOpen] = useState<BackedUpVolume | null>(null);
   return <SettingsSection id="backed-up-volumes" title="Volumes">
@@ -78,12 +76,7 @@ function BackedUpVolumes({ organizationSlug, volumes, record, canRestore }: { or
           const latest = row.backups[0];
           return <TableRow key={row.origin}>
             <TableCell className="max-w-0 truncate pl-4 font-medium">
-              {row.volume === null
-                ? <button type="button" className="truncate hover:underline" onClick={() => setOpen(row)}>{row.name ?? row.origin}</button>
-                : <Link className="truncate hover:underline" to={ENVIRONMENT_RESOURCE_ROUTE_TO} search={{ tab: "backups" }}
-                    params={{ organizationSlug, projectSlug: row.volume.environment.project, environmentSlug: row.volume.environment.environment, resourceId: row.volume.id }}>
-                    {row.volume.name}
-                  </Link>}
+              <button type="button" className="truncate hover:underline" onClick={() => setOpen(row)}>{row.name ?? row.origin}</button>
             </TableCell>
             <TableCell className="text-muted-foreground max-sm:hidden">{row.environment === null ? "—" : `${row.environment.project} / ${row.environment.environment}`}</TableCell>
             <TableCell>{latest === undefined ? "—" : formatRelativeTime(new Date(latest.snappedAt), now)}</TableCell>
@@ -92,29 +85,20 @@ function BackedUpVolumes({ organizationSlug, volumes, record, canRestore }: { or
         })}
       </TableBody>
     </Table>}
-    <DeletedVolumeSheet organizationSlug={organizationSlug} volume={open} record={record} canRestore={canRestore} onClose={() => setOpen(null)} />
+    <VolumeBackupsSheet volume={open} onClose={() => setOpen(null)} />
   </SettingsSection>;
 }
 
-function DeletedVolumeSheet({ organizationSlug, volume, record, canRestore, onClose }: {
-  organizationSlug: string;
-  volume: BackedUpVolume | null;
-  record: string;
-  canRestore: boolean;
-  onClose: () => void;
-}) {
-  const servers = useRestoreServers(organizationSlug);
+function VolumeBackupsSheet({ volume, onClose }: { volume: BackedUpVolume | null; onClose: () => void }) {
   const last = volume === null || volume.backups.length === 0 ? null : Math.max(...volume.backups.map((backup) => backup.keptUntil));
   return <Sheet open={volume !== null} onOpenChange={(next) => { if (!next) onClose(); }}>
     <SheetContent className="gap-0 data-[side=right]:sm:max-w-3xl">
       <SheetHeader>
         <SheetTitle>{volume?.name}</SheetTitle>
-        <SheetDescription>{volume === null || last === null ? null : `Deleted · ${keptUntil(last)}`}</SheetDescription>
+        <SheetDescription>{volume === null || last === null ? null : `Last backup ${keptUntil(last)}`}</SheetDescription>
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-4">
-        {volume === null ? null : <BackupList backups={volume.backups} restore={canRestore ? {
-          organizationSlug, environment: volume.environment, origin: volume.origin, record, volumeName: volume.name ?? volume.origin, replaces: false, servers, taken: new Set(),
-        } : null} />}
+        {volume === null ? null : <BackupList backups={volume.backups} />}
       </div>
     </SheetContent>
   </Sheet>;

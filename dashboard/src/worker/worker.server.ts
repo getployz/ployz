@@ -3,8 +3,6 @@ import { createServer } from "node:http";
 import { connect, ConnectionState, type WorkerConnection } from "inngest/connect";
 import { InngestClient, type PloyzInngest } from "#/modules/inngest/client";
 import { createWorkerFunctions } from "#/worker/functions";
-import { requestResealAtStart } from "#/modules/sealing/reseal.inngest";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { AppConfig, type PolarConfiguration } from "#/server/config.server";
 import { AppRuntime } from "#/server/runtime.server";
 
@@ -27,19 +25,6 @@ const connectWorker = Effect.fn("Inngest.connectWorker")((
   }),
 );
 
-/**
- * Opens the Config Store once and exits, so `db:migrate` applies its migrations before a deploy goes on, and a
- * failing one fails the deploy instead of the worker's start.
- */
-export async function openStore() {
-  try {
-    await AppRuntime.runPromise(cloudStore);
-    console.info("Config Store migrations applied.");
-  } finally {
-    await AppRuntime.dispose();
-  }
-}
-
 /** Connect owns draining; application resources must outlive all active steps. */
 export async function runWorker() {
   let connection: WorkerConnection | undefined;
@@ -57,9 +42,6 @@ export async function runWorker() {
     const client = await AppRuntime.runPromise(InngestClient);
     connection = await AppRuntime.runPromise(connectWorker(client, config.polar.mode));
     console.info("Inngest worker ready.");
-    await AppRuntime.runPromise(requestResealAtStart(new Date()).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("The reseal request at worker start failed.", cause)),
-    ));
     await connection.closed;
     console.info("Inngest worker drained.");
   } finally {

@@ -1,9 +1,7 @@
 import type { RuntimeView } from "@ployz/sdk";
-import { Inngest } from "inngest";
 import { ConfigProvider, Effect, Layer } from "effect";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { openCloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
@@ -79,14 +77,9 @@ describe("readClusterSealing", () => {
      values ($1, $2, $3, $3)`,
     [organizationId, JSON.stringify(encryption.encrypt(pairingSecret)), founder],
   );
-  const reseals = async () => Number((await harness.pool.query(
-    `select count(*) from operation_outbox where name = 'variables/reseal.requested'`,
-  )).rows[0].count);
 
   beforeAll(async () => {
     harness = await startPostgresTestHarness();
-    // The Config Store's tables live in Cloud's database once Cloud opens the Store.
-    await Effect.runPromise(openCloudStore(harness.databaseUrl, harness.database, "test-encryption-secret"));
   }, 60_000);
 
   afterAll(async () => {
@@ -120,10 +113,9 @@ describe("readClusterSealing", () => {
     cluster = frameOf({ [founder]: held(publicKey) });
     expect(await readToSeal()).toEqual({ state: "ready", publicKey });
     expect(await read()).toEqual({ state: "ready", publicKey });
-    expect(await reseals()).toBe(1);
 
     expect(await readToSeal()).toEqual({ state: "ready", publicKey });
-    expect([opened, await reseals()]).toEqual([1, 1]);
+    expect(opened).toBe(1);
   });
 
   it("to seal, records no key a lone Server holds that another Organization's Cluster recorded, so nothing is sealed to it", async () => {
@@ -132,19 +124,8 @@ describe("readClusterSealing", () => {
     await harness.pool.query("insert into organization (id, name, slug) values ($1, 'Owner', 'sealing-frame-owner')", [other]);
     await harness.pool.query("insert into sealing_key_owner (public_key, organization_id) values ($1, $2)", [publicKey, other]);
     cluster = frameOf({ [founder]: held(publicKey) });
-    const before = await reseals();
     expect(await readToSeal()).toEqual({ state: "no_server" });
     expect(await read()).toEqual({ state: "no_server" });
-    expect(await reseals()).toBe(before);
-  });
-
-  it("to seal, answers without waiting for Inngest to take the reseal request", async () => {
-    await pair();
-    cluster = frameOf({ [founder]: held(publicKey) });
-    const stalled = new Inngest({ id: "stalled" });
-    vi.spyOn(stalled, "send").mockReturnValue(new Promise(() => {}));
-    expect(await readToSeal(stalled)).toEqual({ state: "ready", publicKey });
-    expect(await reseals()).toBe(1);
   });
 
   it("to seal, records the held key while another Server still awaits recovery", async () => {

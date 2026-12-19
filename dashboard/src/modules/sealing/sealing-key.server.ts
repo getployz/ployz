@@ -4,7 +4,6 @@ import type { MachineId, SealingPublicKey } from "@ployz/sdk";
 import { and, eq, isNull, ne, notExists, sql } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import type { Actor } from "#/modules/identity/actor";
-import { createClusterResealRequestedEvent } from "#/modules/sealing/sealing.events";
 import { currentFounder, currentGeneration } from "#/modules/runtime/connections.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import type {
@@ -12,7 +11,6 @@ import type {
   CliRotateSealingRecoveryInput,
 } from "#/modules/sealing/sealing-key";
 import { clusterSealingKey, organizationSealingKey, sealingKeyOwner } from "#/modules/machines/tables";
-import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { organizationRecoveryCopy } from "#/modules/passkeys/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { Database } from "#/server/database.server";
@@ -31,7 +29,7 @@ export class SealingKeyHeldElsewhere extends Data.TaggedError("SealingKeyHeldEls
  * it records nothing and fails with {@link SealingKeyHeldElsewhere}.
  */
 export const recordSealingPublicKey = Effect.fn("SealingKey.recordPublicKey")(function* (
-  organizationId: string, clusterKey: string, publicKey: SealingPublicKey, delivery: "await" | "detach" = "await",
+  organizationId: string, clusterKey: string, publicKey: SealingPublicKey,
 ) {
   const database = yield* Database;
   yield* database.transaction(Effect.gen(function* () {
@@ -52,7 +50,6 @@ export const recordSealingPublicKey = Effect.fn("SealingKey.recordPublicKey")(fu
         .pipe(Effect.annotateLogs({ organizationId, recordedBy: owner?.organizationId }));
       return yield* new SealingKeyHeldElsewhere({ organizationId });
     }
-    yield* enqueueEvent(createClusterResealRequestedEvent({ organizationId, clusterKey }), delivery);
   }));
   const recorded = yield* readSealingPublicKey(organizationId, clusterKey);
   if (recorded !== undefined && recorded !== publicKey) {
@@ -93,7 +90,6 @@ const keyOwner = Effect.fn("SealingKey.owner")(function* (publicKey: SealingPubl
  */
 export const recordReportedSealingPublicKey = Effect.fn("SealingKey.recordReported")(function* (
   organizationId: string, clusterKey: string, publicKey: SealingPublicKey, reporter: MachineId,
-  delivery: "await" | "detach" = "await",
 ) {
   if ((yield* readSealingPublicKey(organizationId, clusterKey)) === undefined) {
     const pairing = yield* currentFounder(organizationId);
@@ -102,7 +98,7 @@ export const recordReportedSealingPublicKey = Effect.fn("SealingKey.recordReport
         .pipe(Effect.annotateLogs({ organizationId, reporter, founder: pairing?.founder ?? null }));
     }
   }
-  yield* recordSealingPublicKey(organizationId, clusterKey, publicKey, delivery);
+  yield* recordSealingPublicKey(organizationId, clusterKey, publicKey);
 });
 
 export const recoveryDigest = (backup: string) => createHash("sha256").update(Buffer.from(backup, "base64")).digest("hex");

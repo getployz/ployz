@@ -30,7 +30,7 @@ it("drops every removed repository from the picker cache and keeps the rest", as
   } finally { await harness.stop(); }
 }, 60_000);
 
-it("suspend marks the installation suspended, empties the cache and keeps its links; deleted forgets all three; both name the linked Organizations", async () => {
+it("suspend marks the installation suspended, empties the cache and keeps its links; deleted forgets all three", async () => {
   const harness = await startPostgresTestHarness();
   try {
     const shop = "00000000-0000-4000-8000-000000000001";
@@ -46,14 +46,14 @@ it("suspend marks the installation suspended, empties the cache and keeps its li
       return rows[0];
     };
 
-    expect(await harness.runEffect(processGithubInstallationEvent(installation("suspend")))).toEqual({ installationId: 7, shouldSyncRepositories: false, stopBuildsFor: [shop] });
+    expect(await harness.runEffect(processGithubInstallationEvent(installation("suspend")))).toEqual({ installationId: 7, shouldSyncRepositories: false });
     expect(await counts()).toEqual({ installations: "1", suspended: "1", cached: "0", links: "1" });
 
-    expect(await harness.runEffect(processGithubInstallationEvent(installation("unsuspend")))).toEqual({ installationId: 7, shouldSyncRepositories: true, stopBuildsFor: [] });
+    expect(await harness.runEffect(processGithubInstallationEvent(installation("unsuspend")))).toEqual({ installationId: 7, shouldSyncRepositories: true });
     expect(await counts()).toEqual({ installations: "1", suspended: "0", cached: "0", links: "1" });
 
     expect(await harness.runEffect(processGithubInstallationEvent(installation("deleted"))))
-      .toEqual({ installationId: 7, shouldSyncRepositories: false, stopBuildsFor: [shop] });
+      .toEqual({ installationId: 7, shouldSyncRepositories: false });
     expect(await counts()).toEqual({ installations: "0", suspended: "0", cached: "0", links: "0" });
   } finally { await harness.stop(); }
 }, 60_000);

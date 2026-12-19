@@ -3,10 +3,7 @@ import { randomBytes } from "node:crypto";
 import { and, asc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { Clock, Effect } from "effect";
 import { dayEnd, dayStart, localDay } from "#/modules/web-analytics/local-time";
-import { readStore } from "#/modules/config-store/config-store.server";
-import { owners } from "#/modules/config-store/store-lookup.server";
-import { refusedWith } from "#/modules/config-store/store-sdk.server";
-import { holdEnvironment } from "#/modules/config-store/store-places.server";
+import { placeOfEnvironment, namespacesOf } from "#/modules/environment-places/environment-places.server";
 import { analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -47,8 +44,7 @@ export const setSiteAnalytics = Effect.fn("WebAnalytics.setSite")(function* (
   const database = yield* Database;
   yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
-    // The lock holds off the environment's delete, so its forget trigger cannot run before these rows exist.
-    if (!(yield* holdEnvironment(organizationId, environmentId))) return yield* new NotFound({ message: "Environment not found." });
+    if ((yield* placeOfEnvironment(organizationId, environmentId)) === null) return yield* new NotFound({ message: "Environment not found." });
     const [site] = yield* drizzle.insert(analyticsSite)
       .values({ organizationId, environmentId, enabled: setting.enabled, ...(setting.timezone && { timezone: setting.timezone }) })
       .onConflictDoUpdate({
@@ -82,21 +78,6 @@ export const pruneSalts = Effect.fn("WebAnalytics.pruneSalts")(function* (now: D
   yield* drizzle.delete(analyticsSalt).where(lt(analyticsSalt.day, siteDay("UTC", now.getTime(), -2)));
 });
 
-export const namespacesByEnvironment = Effect.fn("WebAnalytics.namespaces")(function* (organizationId: string) {
-  const owned = yield* owners(organizationId);
-  const byEnvironment = new Map<string, string>();
-  for (const project of new Set(owned.map((namespace) => namespace.project))) {
-    const { environments } = yield* readStore(organizationId, { query: "environments", project }).pipe(
-      Effect.catchIf(refusedWith("not_found"), () => Effect.succeed({ environments: [] })),
-    );
-    for (const environment of environments) {
-      const namespace = owned.find((candidate) => candidate.project === project && candidate.environment === environment.name);
-      if (namespace) byEnvironment.set(environment.id, namespace.namespace);
-    }
-  }
-  return byEnvironment;
-});
-
 export const ackSalts = Effect.fn("WebAnalytics.ack")(function* (organizationId: string) {
   if (!(yield* AppConfig).analyticsEnabled) return { sites: [] } satisfies SaltAck;
   const { drizzle } = yield* Database;
@@ -120,7 +101,7 @@ export const ackSalts = Effect.fn("WebAnalytics.ack")(function* (organizationId:
     ))
     .orderBy(asc(analyticsSalt.day));
 
-  const namespaces = yield* namespacesByEnvironment(organizationId);
+  const namespaces = yield* namespacesOf(organizationId, sites.map((site) => site.environmentId));
   return {
     sites: windows.flatMap((site) => {
       const namespace = namespaces.get(site.environmentId);

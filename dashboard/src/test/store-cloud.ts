@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto";
-import type { ConfigTrusted, Connection, MachineId } from "@ployz/sdk";
+import type { Connection, MachineId } from "@ployz/sdk";
 import { type Context, Effect, Layer, type Scope } from "effect";
 import { Inngest } from "inngest";
 import { vi } from "vitest";
 import { Polar, type PolarService } from "#/modules/billing/polar-provider.server";
-import { RunningObserver } from "#/modules/config-store/running-evidence.server";
-import { cloudStore, CloudStoreLive } from "#/modules/config-store/store-sdk.server";
 import { GithubRepositories, GithubRepositoriesLive } from "#/modules/github/github-cli.server";
 import { GithubAuthority, type GithubAuthorityService } from "#/modules/github/github-authority.server";
 import { GithubApi, type GithubApiService, GithubObservationError } from "#/modules/github/github-observation.api";
@@ -57,7 +55,6 @@ const storeCloudLayer = Effect.fn(function* (options: StoreCloudOptions) {
     configLayer,
     database,
     SecretEncryptionLive.pipe(Layer.provide(configLayer)),
-    CloudStoreLive.pipe(Layer.provide(Layer.merge(configLayer, database))),
     Layer.succeed(GithubApi, github),
     GithubSourcesLive,
     Layer.succeed(GithubAuthority, options.authority ?? fakeGithubAuthority({
@@ -70,8 +67,6 @@ const storeCloudLayer = Effect.fn(function* (options: StoreCloudOptions) {
     // Reading what the Servers enforce opens a Ployz session, which needs a paired fleet to reach anything.
     PloyzLive,
     Layer.succeed(InngestClient, options.inngest ?? sendsNowhere()),
-    // The enrolled test Servers can't be asked what runs: by default nothing runs that a prune would remove.
-    Layer.succeed(RunningObserver, { observe: async () => ({ services: [], unanswered: [] }) }),
     fleet == null
       // No Cluster is paired: domains read as unobserved.
       ? Layer.succeed(OrganizationRuntime, withRows({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }), attach: () => Effect.void }))
@@ -90,13 +85,13 @@ export type StoreCloud = Layer.Success<StoreCloudLayer>;
 type BuiltStoreCloud<A, E> = Effect.Effect<Context.Context<StoreCloud | A>, Layer.Error<StoreCloudLayer> | E, Scope.Scope>;
 
 /**
- * Cloud with the Config Store in a fresh database, and everything its Store workers use: GitHub as `github` answers
+ * Cloud in a fresh database, and everything its workers use: GitHub as `github` answers
  * (none by default), repository reads through it unless `repositories` stands in, no Cluster paired, a self-hosted
  * billing plan, and an Inngest client that sends nowhere. `env` overrides configuration. With `fleet`, every Organization
  * is paired with the Machines those connections reach, dialed through the real SDK.
  *
  * Built once, in the caller's Scope, as Cloud builds its services once per process: every provide of what this returns
- * shares one pool and one Config Store. A Layer would build again, and open the Store again, on each provide.
+ * shares one pool. A Layer would build again on each provide.
  */
 export const storeTestCloud = (options: StoreCloudOptions = {}): BuiltStoreCloud<never, never> =>
   Effect.flatMap(storeCloudLayer(options), Layer.build);
@@ -133,7 +128,7 @@ export const seedAnonymousStoreOrganization = Effect.fn(function* (id: string, e
   return { userId, tokenId: token.id };
 });
 
-/** Pair Organization `id` with Cloud and enroll one Server, unreachable, so the Store admits Deployments there. */
+/** Pair Organization `id` with Cloud and enroll one Server, unreachable. */
 export const enrollStoreServer = Effect.fn(function* (
   id: string, { secret, server }: { secret: string; server: MachineId } = { secret: "ppair_fixture_store", server: machineId("0") },
 ) {
@@ -154,29 +149,4 @@ export const recordStoreSealingKey = Effect.fn(function* (id: string, publicKey:
   yield* drizzle.insert(clusterSealingKey).values({
     organizationId: id, clusterKey: createHash("sha256").update(secret).digest("hex"), publicKey,
   });
-});
-
-/** What Cloud observes of `acme/web` (42): readable through installation 7, or public. */
-export const acmeWeb = (access: "installation" | "public" = "installation"): ConfigTrusted => ({
-  repositories: [{
-    repository: "acme/web", repository_id: 42, default_branch: "main", branches: [],
-    access: access === "public" ? { type: "public" } : { type: "github-installation", installationId: 7 },
-  }],
-  domains: { cluster_domain: null, certificates: null, ingress_addresses: [], lookups: [] },
-});
-
-/**
- * In Organization `organization`: Project `shop` (default Environment `ids.environment`) with Git Service `web` on
- * `acme/web`. Resolves to the Store.
- */
-export const seedStoreGitService = Effect.fn(function* (
-  organization: string, ids: { project: string; environment: string; service: string }, access: "installation" | "public" = "installation",
-) {
-  const store = yield* cloudStore;
-  const here = { project: null, environment: null };
-  yield* Effect.promise(() => store.write(organization, { command: "create_project", id: ids.project, name: "shop", default_environment: ids.environment }));
-  yield* Effect.promise(() => store.write(organization, {
-    command: "create_git_service", id: ids.service, environment: here, name: "web", repository: "acme/web", branch: null,
-  }, acmeWeb(access)));
-  return store;
 });

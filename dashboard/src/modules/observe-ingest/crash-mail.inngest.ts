@@ -3,7 +3,7 @@ import type { PloyzInngest } from "#/modules/inngest/client";
 import { observeCrashReceived } from "#/modules/observe-ingest/observe.events";
 import { pruneInBatches } from "#/modules/inngest/prune";
 import { claimCrashMail, pruneCrashEvents, pruneHealthEvents } from "#/modules/observe-ingest/crash-mail.server";
-import { observeServerNames } from "#/modules/server-upgrade/server-upgrade.server";
+import { observeServerNames } from "#/modules/machines/server-names.server";
 import { runInngestEffect } from "#/modules/inngest/run.server";
 
 const MAX_CLAIMS = 3;

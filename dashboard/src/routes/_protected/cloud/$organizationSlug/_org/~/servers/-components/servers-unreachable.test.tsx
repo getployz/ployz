@@ -77,8 +77,7 @@ it("says a Server waiting for the cluster's key is used once a key holder is bac
   expect(screen.getByText((_, element) => element?.tagName === "CODE" && /^ployz recover --connect ssh:\/\//.test(element.textContent ?? ""))).toBeTruthy();
 });
 
-it.each([["admin", false], ["member", true]] as const)("offers a %s Cloud's upgrade for an entry without live status, beside SSH", async (role, disabled) => {
-  expect(await renderAs(role, "needs_upgrade")).toBeNull();
-  expect(screen.getByRole("button", { name: "Upgrade servers" }).hasAttribute("disabled")).toBe(disabled);
+it("shows how to upgrade an entry without live status over SSH, and nothing to forget", async () => {
+  expect(await renderAs("admin", "needs_upgrade")).toBeNull();
   expect(screen.getByText((_, element) => element?.tagName === "CODE" && /\bployz\b/.test(element.textContent ?? ""))).toBeTruthy();
 });

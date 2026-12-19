@@ -30,38 +30,3 @@ ployz trash rm [OPTIONS] <name>
 | `-y, --yes` | Delete without asking. |
 
 Needs `trash:delete`. See [environments/environments.md](../../environments/environments.md).
-
-## ployz trash ls
-
-List the Projects and Environments in Trash, newest first, with when each was deleted and when Trash deletes it for good
-
-```sh
-ployz trash ls [OPTIONS]
-```
-
-```text
-Examples:
-  ployz trash ls
-```
-
-Needs `project:read`.
-
-## ployz trash restore
-
-Restore a Project, or one of its Environments, from Trash. Its configuration and history come back; deploy it to run its Services again
-
-```sh
-ployz trash restore [OPTIONS] <NAME>
-```
-
-| Argument | What it does |
-| --- | --- |
-| `<NAME>` | What to restore, as trash_ls names it: a Project, e.g. shop, or one of its Environments, e.g. shop/staging. |
-
-```text
-Examples:
-  ployz trash restore shop
-  ployz trash restore shop/staging
-```
-
-Needs `changes:deploy`.

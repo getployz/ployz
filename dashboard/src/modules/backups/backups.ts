@@ -1,9 +1,6 @@
 import type { BucketApproval, BucketBackups, ListedBackup, VolumeListing } from "@ployz/sdk";
-import { Schema } from "effect";
-import { EnvironmentInput } from "#/modules/volumes/volume-inputs";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 
-export const BackUpVolumeInput = Schema.Struct({ ...EnvironmentInput.fields, volumeId: Schema.NonEmptyString });
 
 export type BackupTier = "hourly" | "daily" | "weekly" | "monthly";
 

@@ -2,19 +2,15 @@ import { Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { Effect, Option, Schema } from "effect";
-import { streamRemote } from "#/collections/route-data";
-import { prefetchRemoteWithStoreViews } from "#/modules/config-store/store.route-data";
+import { prefetchRemote, streamRemote } from "#/collections/route-data";
 import { DashboardPage } from "#/components/dashboard-page";
 import { Skeleton } from "#/components/ui/skeleton";
 import { ORGANIZATION_SETTINGS_SECTIONS, type OrganizationSettingsSection } from "#/components/shell/dashboard-navigation-model";
 import { CONNECT_NOTICES, OFFER_MAX_LENGTH } from "#/modules/github/github-connect";
 import { githubOfferQueryOptions, organizationGithubQueryOptions } from "#/modules/github/github-connect.queries";
 import { GithubSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/github-settings";
-import { projectsQuery, trashQuery } from "#/modules/config-store/store-view.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { organizationTokensQueryOptions } from "#/modules/identity/organization-token.queries";
-import { organizationAsksQueryOptions } from "#/modules/policy/asks.queries";
-import { PermissionsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/permissions-settings";
 import { TokensSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/tokens-settings";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { MembersSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/members-settings";
@@ -47,7 +43,6 @@ const SECTION_PAGES = {
   general: GeneralSection,
   members: MembersSettings,
   tokens: TokensSettings,
-  permissions: PermissionsSettings,
   github: GithubSettings,
   backups: BackupsSettings,
   trash: TrashSettings,
@@ -66,10 +61,9 @@ export const Route = createFileRoute(
   loaderDeps: ({ search }) => ({ section: settingsSection(search.section), offer: search.offer }),
   loader: ({ params: { organizationSlug }, context, deps: { section, offer } }) => {
     if (section === "trash") streamRemote(context, organizationTrash(organizationSlug));
-    return prefetchRemoteWithStoreViews(context, organizationSlug, [projectsQuery(), ...section === "trash" ? [trashQuery()] : []],
+    return prefetchRemote(context,
       organizationMembersQueryOptions(organizationSlug),
       ...section === "tokens" ? [organizationTokensQueryOptions(organizationSlug)] : [],
-      ...section === "permissions" ? [organizationAsksQueryOptions(organizationSlug)] : [],
       ...section === "github" ? [organizationGithubQueryOptions(organizationSlug)] : [],
       ...section === "github" && offer ? [githubOfferQueryOptions(organizationSlug, offer)] : [],
     );

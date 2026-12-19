@@ -100,7 +100,7 @@ async function show({ orgStore = "ready", scope = "environment", billingEnabled 
   const project = createRoute({ getParentRoute: () => projectLayout, path: "$projectSlug" });
   const environment = createRoute({ getParentRoute: () => project, path: "$environmentSlug" });
   const logs = createRoute({ getParentRoute: () => environment, path: "logs", staticData: { section: "logs" }, component: () => <div>Log entries</div> });
-  const settings = createRoute({ getParentRoute: () => environment, path: "settings", staticData: { section: "settings" }, component: () => <div>Environment preferences</div> });
+  const analytics = createRoute({ getParentRoute: () => environment, path: "analytics", staticData: { section: "analytics" }, component: () => <div>Environment preferences</div> });
   const deployments = createRoute({ getParentRoute: () => environment, path: "deployments", staticData: { section: "deployments" }, component: () => <div>Deployment runs</div> });
   const versions = createRoute({ getParentRoute: () => environment, path: "deployments/versions", staticData: { section: "deployments" }, component: () => <div>Deployment runs</div> });
   const canvasLayout = createRoute({ getParentRoute: () => environment, id: "_canvas", component: Outlet });
@@ -109,7 +109,7 @@ async function show({ orgStore = "ready", scope = "environment", billingEnabled 
   const account = createRoute({ getParentRoute: () => orgLayout, path: "~/account", staticData: { section: "account" }, component: () => <div>Account sections</div> });
   const router = createRouter({
     context: { queryClient: client, dbClient: getDbClient(client) },
-    routeTree: root.addChildren([protectedRoute.addChildren([cloud.addChildren([organization.addChildren([projectLayout.addChildren([project.addChildren([environment.addChildren([logs, settings, deployments, versions, canvasLayout.addChildren([canvas])])])]), orgLayout.addChildren([account])])])])]),
+    routeTree: root.addChildren([protectedRoute.addChildren([cloud.addChildren([organization.addChildren([projectLayout.addChildren([project.addChildren([environment.addChildren([logs, analytics, deployments, versions, canvasLayout.addChildren([canvas])])])]), orgLayout.addChildren([account])])])])]),
     history: createMemoryHistory({ initialEntries: [path] }),
     scrollRestoration: true, scrollToTopSelectors: [scrollSelector],
   });
@@ -146,8 +146,8 @@ it("shows a retryable Org Store failure inside the shell and recovers", async ()
 });
 
 it("returns to the Org Store failure after a Retry while a table still can't load", async () => {
-  const table = ["collections", "test-session", "test-user", "acme", "organization_server_upgrades"];
-  const { router } = await show({ orgStore: "failed", unloadedTable: "organization_server_upgrades" });
+  const table = ["collections", "test-session", "test-user", "acme", "organization_support_access"];
+  const { router } = await show({ orgStore: "failed", unloadedTable: "organization_support_access" });
   expect(await screen.findByText("Organization data couldn’t load")).toBeTruthy();
   const client = router.options.context.queryClient;
   expect(client.getQueryState(table)?.status).toBe("error");
@@ -164,11 +164,11 @@ it("returns to the Org Store failure after a Retry while a table still can't loa
   expect(screen.queryByText(/Could not refresh organization data/)).toBeNull();
 });
 
-it("puts the logo, the five places, the way back to the organization and the account in the rail, with the current place marked", async () => {
+it("puts the logo, the four places, the way back to the organization and the account in the rail, with the current place marked", async () => {
   const { rail } = await show();
   const links = within(rail).getAllByRole("link");
   expect(links.map((link) => link.getAttribute("aria-label") ?? link.textContent)).toEqual(
-    ["Projects", "Architecture", "Deployments", "Logs", "Analytics", "Settings", "Projects", "Servers", "Activity", "Organization"],
+    ["Projects", "Architecture", "Deployments", "Logs", "Analytics", "Projects", "Servers", "Activity", "Organization"],
   );
   expect(links[0]?.getAttribute("href")).toBe("/cloud/acme/~");
   expect(links[0]?.getAttribute("title")).toBe("Projects");
@@ -195,17 +195,14 @@ it("narrows the rail to named icons wherever the canvas shows", async () => {
   expect(within(within(rail).getByRole("link", { name: "Logs" })).getByText("Logs").className).not.toContain("sr-only");
 });
 
-it("keeps four tabs on phones, with the rest and the organization under More, which names the open one", async () => {
+it("keeps the four places as tabs on phones", async () => {
   const { router } = await show();
   const tabs = screen.getByRole("navigation", { name: "Places" });
-  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Architecture", "Deployments", "Logs"]);
-  fireEvent.click(within(tabs).getByRole("button", { name: "More" }));
-  const sheet = await screen.findByRole("dialog", { name: "More places" });
-  expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Analytics", "Settings", "Projects", "Servers", "Activity", "Organization"]);
-  fireEvent.click(within(sheet).getByRole("link", { name: "Settings" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/store/production/settings"));
-  await waitFor(() => expect(within(tabs).getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page"));
-  expect(within(tabs).getByRole("link", { name: "Logs" }).getAttribute("aria-current")).toBeNull();
+  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Architecture", "Deployments", "Logs", "Analytics"]);
+  expect(within(tabs).queryByRole("button", { name: "More" })).toBeNull();
+  fireEvent.click(within(tabs).getByRole("link", { name: "Analytics" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/store/production/analytics"));
+  await waitFor(() => expect(within(tabs).getByRole("link", { name: "Analytics" }).getAttribute("aria-current")).toBe("page"));
 });
 
 it("lists Deployments' sections under it in the rail, and on phones under the top bar", async () => {
@@ -319,7 +316,7 @@ it("resets its persistent scroll surface when navigating to a different environm
   expect(surface).not.toBeNull();
   if (!surface) throw new Error("Dashboard scroll surface not found");
   surface.scrollTop = 640; fireEvent.scroll(surface);
-  await act(async () => { router.history.push("/cloud/acme/store/production/settings"); });
+  await act(async () => { router.history.push("/cloud/acme/store/production/analytics"); });
   await screen.findByText("Environment preferences");
   expect(container.querySelector(scrollSelector)).toBe(surface);
   await waitFor(() => expect(surface.scrollTop).toBe(0));
