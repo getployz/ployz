@@ -95,8 +95,6 @@ ployz github rule end [OPTIONS]
 | `--branch <BRANCH>` | The branch whose pushes stop deploying, when several have a rule, as main or acme/web:main. |
 | `--image <REPOSITORY>` | The image repository whose pushed images stop deploying, as ghcr.io/acme/web. |
 
-See [deploy/github.md](../../deploy/github.md).
-
 ## ployz github rule ls
 
 List each automatic deploy rule: the branch or image repository it deploys from, its services, and whether it is on, waits for your next deploy after a service it covers changed, or revoked.
@@ -109,8 +107,6 @@ ployz github rule ls [OPTIONS]
 | --- | --- |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-
-See [deploy/github.md](../../deploy/github.md).
 
 ## ployz github tree
 
@@ -146,5 +142,3 @@ Examples:
   ployz github workflow acme/web
   ployz github workflow acme/web > .github/workflows/ployz-build.yml
 ```
-
-See [builds/where-builds-run.md](../../builds/where-builds-run.md).

@@ -16,5 +16,3 @@ ployz update [OPTIONS] <service>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | The Service to update. |
-
-See [deploy/docker-image.md](../../deploy/docker-image.md).

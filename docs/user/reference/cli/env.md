@@ -142,7 +142,7 @@ ployz env rm [OPTIONS] <name>
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
 | `--detach` | Return the queued Deployment at once instead of following it. |
 
-Needs `environment:delete`. See [cli/overview.md](../../cli/overview.md).
+Needs `environment:delete`.
 
 ## ployz env shutdown
 

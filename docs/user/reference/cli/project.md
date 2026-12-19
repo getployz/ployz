@@ -85,4 +85,4 @@ ployz project rm [OPTIONS] <name>
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
 | `--detach` | Return the queued Deployment at once instead of following it. |
 
-Needs `project:delete`. See [cli/overview.md](../../cli/overview.md).
+Needs `project:delete`.
