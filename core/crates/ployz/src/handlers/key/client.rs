@@ -13,7 +13,6 @@ use crate::device::{DeviceSigning, key};
 use crate::handlers::{config_path, route, runtime};
 use crate::ui;
 
-/// The key `leaf` names with `--visitor` or `--browser`, and what it may call.
 pub(super) fn typed(leaf: &ArgMatches) -> Option<Result<(ClientKey, ClientAccess), Error>> {
     let (typed, access) = match (
         leaf.get_one::<String>("visitor"),

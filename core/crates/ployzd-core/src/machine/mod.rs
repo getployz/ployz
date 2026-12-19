@@ -557,7 +557,6 @@ impl LocalMachineRecord {
         &self.clients
     }
 
-    /// The browser or visitor key `remote`, while it is live on this Machine's clock.
     #[must_use]
     pub fn live_client(&self, remote: &ClientKey) -> Option<&ployz_core::authority::TrustedClient> {
         self.clients
@@ -566,7 +565,6 @@ impl LocalMachineRecord {
             .filter(|client| client.live_at(ployz_core::authority::Timestamp::now()))
     }
 
-    /// When the browser or visitor key `remote` stops connecting, or `None` for any other.
     #[must_use]
     pub fn client_expires_at(
         &self,
@@ -578,7 +576,6 @@ impl LocalMachineRecord {
             .map(|client| client.expires_at)
     }
 
-    /// Stop trusting the browser or visitor key `key` for good.
     fn forget_client(&mut self, key: ClientKey) {
         self.clients.retain(|client| client.key != key);
         if !self.removed_clients.contains(&key) {
@@ -586,7 +583,6 @@ impl LocalMachineRecord {
         }
     }
 
-    /// Whether any Management Client slot holds `remote`, accepted, pending or cleared.
     pub(crate) fn slot_holds(&self, remote: &ClientKey) -> bool {
         self.management_clients.values().any(|slot| {
             slot.accepted().as_ref() == Some(remote)

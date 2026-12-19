@@ -146,7 +146,7 @@ pub enum NewKey {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientAccess {
-    /// A person's browser, for one dashboard visit. Never Full.
+    /// A person's browser, for one dashboard visit.
     Browser { scope: ClientScope },
     /// Cloud's Remote MCP, which only reads.
     Visitor,
@@ -160,8 +160,8 @@ pub enum ClientScope {
 }
 
 impl ClientAccess {
-    /// The longest a browser's key lives past the bundle that trusts it: a dashboard visit
-    /// holds its person's authority for 15 minutes on each Server's clock.
+    /// A dashboard visit holds its person's authority no longer than the approval that
+    /// trusts its key may itself live.
     pub const BROWSER_LIFETIME_MILLIS: u64 = super::validity::MAX_LIFETIME_MILLIS;
     pub const VISITOR_LIFETIME_MILLIS: u64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -201,7 +201,6 @@ pub struct TrustedClient {
 }
 
 impl TrustedClient {
-    /// Whether it may still connect at `now` on this Machine's clock.
     #[must_use]
     pub fn live_at(&self, now: Timestamp) -> bool {
         now < self.expires_at
@@ -555,9 +554,9 @@ pub fn verify(
     Ok((verified, by))
 }
 
-/// Refuse a browser's or visitor's key that would outlive its kind's lifetime past the
-/// bundle issued at `issued_at` or past `now` on this Machine's clock, so a signer's clock
-/// running ahead never stretches it, or that has already expired at `now`.
+/// Refuse a browser's or visitor's key that has expired at `now`, or that would outlive its
+/// kind's lifetime past `issued_at` or past `now` on this Machine's clock, so a signer's clock
+/// running ahead never stretches it.
 fn client_lifetime(
     access: ClientAccess,
     issued_at: Timestamp,
