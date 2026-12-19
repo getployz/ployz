@@ -50,8 +50,8 @@ pub enum CopyError {
     Unsigned(#[from] CanonicalError),
     #[error("this computer's recovery copy doesn't open to the Sealing Key the Server awaits")]
     Unopenable,
-    #[error("this computer's recovery copies at {0} can't be read")]
-    Damaged(String),
+    #[error("this computer's recovery copies at {} can't be read", .0.display())]
+    Damaged(std::path::PathBuf),
     #[error("this computer's recovery copy couldn't be saved")]
     Unsaved(#[source] std::io::Error),
     #[error("the Sealing Key can't be sealed to this Server's WireGuard key")]
@@ -76,10 +76,11 @@ impl LocalCopies {
 
     fn read(&self) -> Result<BTreeMap<SealingPublicKey, LocalCopy>, CopyError> {
         match std::fs::read(&self.0) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|_| CopyError::Damaged(self.0.display().to_string())),
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|_| CopyError::Damaged(self.0.clone()))
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-            Err(_) => Err(CopyError::Damaged(self.0.display().to_string())),
+            Err(_) => Err(CopyError::Damaged(self.0.clone())),
         }
     }
 
