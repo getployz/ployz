@@ -945,6 +945,53 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
     );
     assert_eq!(why(lease(acquire(grant_token, "a")).await), "Stage");
 
+    // A claim built with another attest key opened none of this Cluster's secrets.
+    let foreign = BuildClaim {
+        stage: BuildStage::Built {
+            image: BuiltImageDigest::parse(&format!("sha256:{IMAGE}")).unwrap(),
+            attest: ployz_core::authority::AttestKey::parse(&"9".repeat(64)).unwrap(),
+        },
+        ..built.clone()
+    };
+    let foreign_token = proof(
+        token(&foreign.audience().unwrap(), "lease-foreign", |_| {}),
+        &foreign,
+    );
+    assert_eq!(why(lease(acquire(foreign_token, "a")).await), "AttestKey");
+
+    // Another Environment's lease is not the rule's to end.
+    let other = fixture
+        .machine
+        .acquire_deploy_lease(ployz_core::AcquireDeployLeaseRequest {
+            environment: Namespace::parse("other").unwrap(),
+            holder_run: ployz_core::DeploymentLogId::parse("other").unwrap(),
+            resend_key: ployz_core::DeployLeaseResendKey::random(),
+            ttl_seconds: 60,
+        })
+        .await
+        .unwrap();
+    let DeployLeaseAcquired::Granted {
+        lease_id: other, ..
+    } = other
+    else {
+        panic!("the other Environment is free");
+    };
+    assert!(matches!(
+        lease(RuleRunnerLease {
+            built: built_proof(),
+            step: RuleLeaseStep::Release { lease_id: other },
+        })
+        .await
+        .unwrap(),
+        RuleRunnerReply::LeaseReleased(DeployLeaseReleased::Lost)
+    ));
+    assert!(
+        fixture
+            .machine
+            .deploy_leases
+            .granted(&Namespace::parse("other").unwrap(), other)
+    );
+
     let RuleRunnerReply::LeaseAcquired(DeployLeaseAcquired::Granted { lease_id, .. }) =
         lease(acquire(built_proof(), "a")).await.unwrap()
     else {

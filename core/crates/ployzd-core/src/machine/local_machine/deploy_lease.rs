@@ -138,6 +138,15 @@ impl DeployLeases {
         granted
     }
 
+    /// Whether `lease_id` is `environment`'s grant here, live or lapsed.
+    #[must_use]
+    pub fn granted(&self, environment: &Namespace, lease_id: DeployLeaseId) -> bool {
+        self.environments()
+            .get(environment)
+            .and_then(|environment| environment.grant.as_ref())
+            .is_some_and(|grant| grant.lease_id == lease_id)
+    }
+
     #[must_use]
     pub fn renew(&self, request: &RenewDeployLeaseRequest, now: Instant) -> DeployLeaseRenewed {
         let mut environments = self.environments();

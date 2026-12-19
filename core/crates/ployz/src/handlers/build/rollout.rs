@@ -16,7 +16,7 @@ use std::{
 
 use ployz_client::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use ployz_core::{
-    AcquireDeployLeaseRequest, AnswerWhen, ContainerKind, ContainerRuntimeObservation,
+    AcquireDeployLeaseRequest, AnswerWhen, ContainerId, ContainerKind, ContainerRuntimeObservation,
     ContainerWant, CopyRotation, CreationKey, DeployLease, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict,
     MachineId, Namespace, NewContainer, ResolvedUpdateConfig, RpcError, RuleCopy, RuleLeaseStep,
@@ -235,15 +235,13 @@ async fn replace_everywhere(
     leases: &Mutex<Leases>,
 ) -> Vec<String> {
     let mut failures = Vec::new();
-    let Some(first) = built.first() else {
-        return failures;
-    };
     let mut listed = BTreeMap::new();
     for (id, machine) in machines {
         let Some(lease) = leases.lock().await.lease(id) else {
             continue;
         };
-        match copies(runner, machine, &first.claim, &lease).await {
+        let settled = settle(runner, machine, built, &lease).await;
+        match settled {
             Ok(copies) => {
                 listed.insert(*id, (machine, copies));
             }
@@ -363,6 +361,19 @@ async fn replace_everywhere(
         {
             Vec::new()
         } else {
+            // No copy listed anywhere is evidence of none only when every Server answered.
+            let answered = listed.keys().copied().collect();
+            let first_copy = leases
+                .lock()
+                .await
+                .first_copy(&machines.keys().copied().collect(), &answered);
+            if let Err(refused) = first_copy {
+                failures.push(format!(
+                    "{}: its first copy needs every Server of the rule listed, and these weren't: {:?}",
+                    service.service, refused.unleased
+                ));
+                continue;
+            }
             first_placement(&service.template.mode, listed.keys().copied())
         };
         for (id, (machine, copies)) in &listed {
@@ -400,6 +411,46 @@ async fn replace_everywhere(
         }
     }
     failures
+}
+
+/// List `machine`'s copies of the rule, after finishing what an earlier run left there: a
+/// copy out of routing, such as a new copy that never came up healthy, is removed, and an
+/// old copy whose routed replacement already runs is retired.
+async fn settle(
+    runner: &Runner,
+    machine: &RuleMachine,
+    built: &[Built],
+    lease: &DeployLease,
+) -> Result<Vec<RuleCopy>, String> {
+    let Some(first) = built.first() else {
+        return Ok(Vec::new());
+    };
+    let listed = copies(runner, machine, &first.claim, lease).await?;
+    let routed = |id: &ContainerId| {
+        listed.iter().any(|copy| {
+            copy.id == *id && copy.rotation == Some(CopyRotation::In) && copy.runtime.is_running()
+        })
+    };
+    let mut settled = false;
+    for copy in &listed {
+        let Some(service) = built.iter().find(|service| service.service == copy.service) else {
+            continue;
+        };
+        let stale = copy.kind == ContainerKind::ServiceContainer
+            && (matches!(
+                copy.rotation,
+                Some(CopyRotation::Pending | CopyRotation::Out) | None
+            ) || copy.rotation == Some(CopyRotation::In)
+                && copy.replaced_by.as_ref().is_some_and(routed));
+        if stale {
+            retire(runner, machine, service, lease, copy.id).await?;
+            settled = true;
+        }
+    }
+    if settled {
+        return copies(runner, machine, &first.claim, lease).await;
+    }
+    Ok(listed)
 }
 
 /// Where a Service with no copy anywhere starts: every Server for a global one, else the
@@ -474,8 +525,15 @@ async fn replace(
         } => {}
         EnsuredContainer::Ensured {
             health: Some(verdict),
+            now,
             ..
-        } => return Err(format!("the new copy did not come up healthy: {verdict:?}")),
+        } => {
+            // Out of routing, it serves nothing: removing it frees the copy it would replace.
+            if let ployz_core::ContainerNow::Present(new) = now {
+                let _ = retire(runner, machine, service, lease, new.container_id).await;
+            }
+            return Err(format!("the new copy did not come up healthy: {verdict:?}"));
+        }
         EnsuredContainer::Refused { refusal, .. } => {
             return Err(format!("the Server refused the new copy: {refusal:?}"));
         }
@@ -483,7 +541,7 @@ async fn replace(
     let Some(old) = old else {
         return Ok(());
     };
-    retire(runner, machine, service, lease, old).await
+    retire(runner, machine, service, lease, old.id).await
 }
 
 async fn retire(
@@ -491,7 +549,7 @@ async fn retire(
     machine: &RuleMachine,
     service: &Built,
     lease: &DeployLease,
-    old: &RuleCopy,
+    old: ContainerId,
 ) -> Result<(), String> {
     let request = RuleRunnerRequest::Retire(Box::new(RuleRunnerRetire {
         built: runner
@@ -499,7 +557,7 @@ async fn retire(
             .await
             .map_err(|error| error.to_string())?,
         deploy_lease: lease.clone(),
-        container: old.id,
+        container: old,
     }));
     // An old copy leaves routing only once every live proxy routes its replacement.
     let deadline = tokio::time::Instant::now() + ROUTED_WITHIN;
@@ -508,10 +566,7 @@ async fn retire(
             EnsuredContainer::Ensured { .. } => return Ok(()),
             EnsuredContainer::Refused { refusal, .. } => {
                 if tokio::time::Instant::now() >= deadline {
-                    return Err(format!(
-                        "the Server kept the old copy {}: {refusal:?}",
-                        old.id
-                    ));
+                    return Err(format!("the Server kept the old copy {old}: {refusal:?}"));
                 }
             }
         }
@@ -604,7 +659,7 @@ async fn run_hook(
             && copy.id != hook
             && !copy.runtime.is_running()
     }) {
-        retire(runner, machine, service, lease, ended).await?;
+        retire(runner, machine, service, lease, ended.id).await?;
     }
     Ok(Hooked::Ran)
 }

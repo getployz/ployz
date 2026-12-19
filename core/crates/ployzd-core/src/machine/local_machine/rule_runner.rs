@@ -8,11 +8,11 @@
 
 use ployz_core::{
     AcquireDeployLeaseRequest, AnonymousVolumes, CheckedInRule, ContainerKind, ContainerLocator,
-    ContainerObservation, ContainerWant, CopyRotation, DeployLease, Drain, EnsuredContainer,
-    MANAGEMENT_PORT, QualifiedService, ReleaseDeployLeaseRequest, RenewDeployLeaseRequest,
-    RuleBuilt, RuleCheckIn, RuleCheckedIn, RuleCopy, RuleId, RuleLeaseStep, RuleMachine,
-    RuleRunnerCopies, RuleRunnerDeploy, RuleRunnerGrant, RuleRunnerLease, RuleRunnerReply,
-    RuleRunnerRetire, RunTarget, Sealing,
+    ContainerObservation, ContainerWant, CopyRotation, DeployLease, DeployLeaseReleased,
+    DeployLeaseRenewed, Drain, EnsuredContainer, MANAGEMENT_PORT, QualifiedService,
+    ReleaseDeployLeaseRequest, RenewDeployLeaseRequest, RuleBuilt, RuleCheckIn, RuleCheckedIn,
+    RuleCopy, RuleId, RuleLeaseStep, RuleMachine, RuleRunnerCopies, RuleRunnerDeploy,
+    RuleRunnerGrant, RuleRunnerLease, RuleRunnerReply, RuleRunnerRetire, RunTarget, Sealing,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, BuildStage, CommitAuthority,
         MismatchField, PolicyDigest, RuleEvidence, RuleProof, Timestamp, rule::verify_signature,
@@ -62,7 +62,7 @@ pub enum RuleRunnerRefusal {
     Pinned,
     #[error("This Container is not a copy or ended hook of the rule's Services.")]
     NotTheRules,
-    #[error("No running, routed copy on this Server replaced this Container yet.")]
+    #[error("This copy is routed, and no running, routed copy on this Server replaced it yet.")]
     NotReplaced,
 }
 
@@ -327,12 +327,21 @@ impl LocalMachine {
         // Only a built image of this rule's live generation passes, so a grant's token and
         // claim never reach the records a deploy's checks write.
         let claim = &built.claim;
+        let record = self.record();
+        let attest = self.held_attest(record.phase());
         let field = if claim.cluster != rule.cluster || claim.rule != rule.rule {
             Some(MismatchField::Rule)
+        } else if rule.ended {
+            Some(MismatchField::EndedRule)
+        } else if !rule.machines.contains(&record.id()) {
+            Some(MismatchField::Machine)
         } else if claim.generation != rule.generation {
             Some(MismatchField::Generation)
         } else if !matches!(claim.stage, BuildStage::Built { .. }) {
             Some(MismatchField::Stage)
+        } else if !matches!(claim.stage, BuildStage::Built { attest: built, .. } if Some(built) == attest)
+        {
+            Some(MismatchField::AttestKey)
         } else if claim.audience().ok().as_deref() != Some(claims.aud.as_str()) {
             Some(MismatchField::Audience)
         } else {
@@ -371,13 +380,22 @@ impl LocalMachine {
                 })
                 .await?,
             ),
+            // A lease of another Environment is not this rule's to keep or end.
             RuleLeaseStep::Renew { lease_id } => RuleRunnerReply::LeaseRenewed(
-                self.renew_deploy_lease(RenewDeployLeaseRequest { lease_id })
-                    .await?,
+                if self.deploy_leases.granted(&rule.namespace, lease_id) {
+                    self.renew_deploy_lease(RenewDeployLeaseRequest { lease_id })
+                        .await?
+                } else {
+                    DeployLeaseRenewed::Lost
+                },
             ),
             RuleLeaseStep::Release { lease_id } => RuleRunnerReply::LeaseReleased(
-                self.release_deploy_lease(ReleaseDeployLeaseRequest { lease_id })
-                    .await?,
+                if self.deploy_leases.granted(&rule.namespace, lease_id) {
+                    self.release_deploy_lease(ReleaseDeployLeaseRequest { lease_id })
+                        .await?
+                } else {
+                    DeployLeaseReleased::Lost
+                },
             ),
         })
     }
@@ -496,7 +514,8 @@ impl LocalMachine {
 
     /// Take a copy of the rule's Service out of routing and remove it, once a copy this
     /// Server made to replace it runs and is routed, so a runner can't lower what serves.
-    /// A pre-deploy hook of the rule is removed once it has exited.
+    /// A copy out of routing, and a pre-deploy hook of the rule that has exited, are
+    /// removed as they are. Anonymous Volumes go only with a replaced copy.
     ///
     /// # Errors
     /// As [`Self::built`] and [`Self::rule_fence`], [`Error::RuleRunnerRefused`] for a
@@ -528,6 +547,17 @@ impl LocalMachine {
         let wants = match old.kind {
             // A hook that ended has done its one run.
             ContainerKind::PreDeployHook if !old.runtime.is_running() => {
+                vec![ContainerWant::Gone {
+                    container: locator,
+                    drain: Drain::NONE,
+                    anonymous_volumes: AnonymousVolumes::keep(),
+                }]
+            }
+            // A copy out of routing serves nothing, such as a new copy that never came up
+            // healthy: removing it frees the copy it would have replaced.
+            ContainerKind::ServiceContainer
+                if matches!(old.rotation(), CopyRotation::Pending | CopyRotation::Out) =>
+            {
                 vec![ContainerWant::Gone {
                     container: locator,
                     drain: Drain::NONE,

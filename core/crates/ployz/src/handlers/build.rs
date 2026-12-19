@@ -193,6 +193,23 @@ fn build_under_rule(
                 &machines,
             ))?);
         }
+        // A Service that runs another's image rolls out with that build.
+        let consumers: Vec<rule::Built> = body
+            .services
+            .iter()
+            .filter_map(|service| {
+                let producer = built
+                    .iter()
+                    .find(|built| Some(&built.service) == service.image_from.as_ref())?;
+                Some(rule::Built {
+                    service: service.name.clone(),
+                    template: rule.templates.get(&service.name)?.clone(),
+                    image: producer.image.clone(),
+                    claim: producer.claim.clone(),
+                })
+            })
+            .collect();
+        built.extend(consumers);
         let rolled = runtime.block_on(until_cancelled(
             &cancellation,
             rollout::roll_out(&runner, &body, &machines, &built, &run),
