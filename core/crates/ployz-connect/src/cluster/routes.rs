@@ -5,7 +5,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
 };
 
 use ployz_core::{MachineId, MachineName, MachineObservation, ManagementIdentity};
@@ -19,13 +20,29 @@ use crate::context::{Connection, Transport};
 /// drops it.
 pub(super) type Held = Arc<tokio::sync::Mutex<Option<Client>>>;
 
+/// How long a dial to a Server only an entry's listing named may take. Past it the Server
+/// reads as unanswered for the rest of the client's life, so a network that blocks its path
+/// costs a command this once, not the target's whole RPC budget on every call.
+pub(super) const LISTED_DIAL_CAP: Duration = Duration::from_secs(3);
+
+/// A route a call to `machine` goes out on.
+pub(super) struct Route<'a> {
+    pub(super) connection: &'a Connection,
+    pub(super) held: &'a Held,
+    /// Set once a dial to a Server only an entry's listing named missed [`LISTED_DIAL_CAP`];
+    /// `None` for a route the person or Cloud chose.
+    pub(super) listed: Option<&'a AtomicBool>,
+}
+
 /// The connection to each Server a command may call directly, and whether it reaches
 /// only the entry with Full scope.
 #[derive(Clone, Default)]
 pub struct Routes {
     connections: Arc<Vec<Connection>>,
     /// One slot per exact Machine ID a connection names, the first such connection's.
-    held: Arc<BTreeMap<MachineId, (usize, Held)>>,
+    held: Arc<BTreeMap<MachineId, (usize, Held, AtomicBool)>>,
+    /// The connections from this index on came from an entry's listing.
+    listed_from: usize,
     /// Whether only the entry Machine is reachable with Full scope, however many
     /// connections name others.
     single: bool,
@@ -117,24 +134,30 @@ impl Routes {
     /// Routes the person chose: `--connect`, a saved context, or the local socket.
     #[must_use]
     pub fn chosen(connections: Vec<Connection>, single: bool) -> Self {
-        Self::new(connections, single, Origin::Chosen)
+        Self::new(connections, single, Origin::Chosen, None)
     }
 
     /// Routes Cloud's Server Access handed over.
     #[must_use]
     pub fn from_cloud(connections: Vec<Connection>, single: bool) -> Self {
-        Self::new(connections, single, Origin::Cloud)
+        Self::new(connections, single, Origin::Cloud, None)
     }
 
-    fn new(connections: Vec<Connection>, single: bool, origin: Origin) -> Self {
+    fn new(
+        connections: Vec<Connection>,
+        single: bool,
+        origin: Origin,
+        listed_from: Option<usize>,
+    ) -> Self {
         let mut held = BTreeMap::new();
         for (index, connection) in connections.iter().enumerate() {
             if let Some(machine) = connection.machine_id() {
                 held.entry(*machine)
-                    .or_insert_with(|| (index, Held::default()));
+                    .or_insert_with(|| (index, Held::default(), AtomicBool::new(false)));
             }
         }
         Self {
+            listed_from: listed_from.unwrap_or(connections.len()),
             connections: Arc::new(connections),
             held: Arc::new(held),
             single,
@@ -147,13 +170,14 @@ impl Routes {
     #[must_use]
     pub fn from_directory(&self, peers: &[Peer], device: [u8; 32]) -> Self {
         let mut connections = (*self.connections).clone();
+        let listed_from = connections.len();
         connections.extend(
             peers
                 .iter()
                 .filter(|peer| !self.held.contains_key(&peer.machine_id))
                 .map(|peer| peer.connection(device)),
         );
-        Self::new(connections, self.single, self.origin)
+        Self::new(connections, self.single, self.origin, Some(listed_from))
     }
 
     /// These routes, every one of them dialable on its own.
@@ -181,15 +205,19 @@ impl Routes {
         self.single
     }
 
-    pub(super) fn to(&self, machine: &str) -> Option<(&Connection, &Held)> {
+    pub(super) fn to(&self, machine: &str) -> Option<Route<'_>> {
         let machine = MachineId::parse(machine).ok()?;
-        let (index, held) = self.held.get(&machine)?;
-        Some((self.connections.get(*index)?, held))
+        let (index, held, unanswered) = self.held.get(&machine)?;
+        Some(Route {
+            connection: self.connections.get(*index)?,
+            held,
+            listed: (*index >= self.listed_from).then_some(unanswered),
+        })
     }
 
     pub(super) async fn redial(&self, machine: &str) {
-        if let Some((_, held)) = self.to(machine) {
-            held.lock().await.take();
+        if let Some(route) = self.to(machine) {
+            route.held.lock().await.take();
         }
     }
 

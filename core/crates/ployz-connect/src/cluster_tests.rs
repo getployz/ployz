@@ -988,12 +988,12 @@ fn directory_discovery_dials_each_listed_server_as_the_device_and_keeps_chosen_r
     let peers = routes::Peer::listed(&[entry, peer, older]);
     let routes = Routes::chosen(vec![chosen.clone()], false).from_directory(&peers, device);
 
-    let (to_entry, _) = routes.to(&machine_id('a').to_string()).unwrap();
+    let to_entry = routes.to(&machine_id('a').to_string()).unwrap().connection;
     assert_eq!(
         to_entry, &chosen,
         "the entry's word must not replace a chosen route"
     );
-    let (to_peer, _) = routes.to(&machine_id('b').to_string()).unwrap();
+    let to_peer = routes.to(&machine_id('b').to_string()).unwrap().connection;
     let crate::context::Transport::Management(capability) = to_peer.transport() else {
         panic!("{to_peer:?}");
     };

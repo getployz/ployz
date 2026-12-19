@@ -15,7 +15,7 @@ use ployz_core::{
 };
 use tonic::transport::Channel;
 
-use super::{Call, Client, Reply, Routes, connect_one, fan_out};
+use super::{Call, Client, Peer, Reply, Routes, connect_one, fan_out, routes::LISTED_DIAL_CAP};
 use crate::{
     connect::test_support,
     context::{Connection, ConnectionSource},
@@ -60,7 +60,11 @@ impl Connector for Fleet {
     async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
         let machine = *connection.machine_id().unwrap();
         self.dials.lock().unwrap().push(machine);
-        Ok(self.channels[&machine].clone())
+        match self.channels.get(&machine) {
+            Some(channel) => Ok(channel.clone()),
+            // A Machine with no fake behind it never answers, as one behind a blocked relay.
+            None => std::future::pending().await,
+        }
     }
 
     async fn dial_proxy(
@@ -456,4 +460,40 @@ async fn a_tunnel_goes_only_on_its_owners_connection() {
     );
     assert_eq!(fleet.dials_of(a), 1, "only the entry's own dial");
     assert_eq!(*log.lock().unwrap(), [(b, false)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreachable_listed_server_is_unanswered_by_the_listed_cap_and_stays_so() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, _log) = fleet(&[(a, Answer::Lists)], &[]).await;
+    let entered = client(&fleet, a, &[]).await;
+    let listed = Peer {
+        machine_id: b,
+        name: ployz_core::MachineName::parse("machine-b").unwrap(),
+        identity: ployz_core::ManagementIdentity::from_bytes([0xb; 32]),
+        addresses: Vec::new(),
+    };
+    let client = entered
+        .clone()
+        .with_routes(entered.routes().from_directory(&[listed], [9; 32]));
+
+    let started = tokio::time::Instant::now();
+    let first = tokio::time::timeout(
+        crate::transport::TARGET_RPC_TIMEOUT,
+        list(&client, b.as_str()),
+    )
+    .await
+    .expect("an unreachable listed Server held the call to the target's whole budget");
+    assert_eq!(started.elapsed(), LISTED_DIAL_CAP);
+    let first = crate::transport::rpc_error(first.unwrap_err());
+    assert!(first.timed_out(), "{first:?}");
+
+    let again = tokio::time::Instant::now();
+    list(&client, b.as_str()).await.unwrap_err();
+    assert_eq!(
+        again.elapsed(),
+        std::time::Duration::ZERO,
+        "the next call waited again"
+    );
+    assert_eq!(fleet.dials_of(b), 1);
 }

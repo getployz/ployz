@@ -1,7 +1,7 @@
 use ployz_core::error_chain;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -212,24 +212,36 @@ impl Client {
                 .map(|_| None)
                 .ok_or(ConnectError::EntryNotReady);
         }
-        let Some((connection, held)) = self.routes.to(target.as_str()) else {
+        let Some(route) = self.routes.to(target.as_str()) else {
             return Err(ConnectError::NoRoute {
                 target: MachineId::parse(target.as_str()).ok(),
             });
         };
-        let mut held = held.lock().await;
+        let mut held = route.held.lock().await;
         if let Some(client) = held.as_ref() {
             client.session.ended()?;
             return Ok(Some(client.clone()));
         }
-        let mut client = Box::pin(connect_one(
-            connection,
+        let dial = Box::pin(connect_one(
+            route.connection,
             self.session.source(),
             self.session.connector(),
             false,
             self.session.cluster.as_ref().map(|cluster| &cluster.expect),
-        ))
-        .await?;
+        ));
+        let mut client = match route.listed {
+            None => dial.await?,
+            Some(unanswered) if unanswered.load(Ordering::Relaxed) => {
+                return Err(listed_unanswered());
+            }
+            Some(unanswered) => match tokio::time::timeout(routes::LISTED_DIAL_CAP, dial).await {
+                Ok(dialed) => dialed?,
+                Err(_) => {
+                    unanswered.store(true, Ordering::Relaxed);
+                    return Err(listed_unanswered());
+                }
+            },
+        };
         client.session.ending_with(&self.session);
         self.session.ended()?;
         *held = Some(client.clone());
@@ -239,7 +251,7 @@ impl Client {
     async fn release_failed_route(&self, route: &Self, error: &mut TransportError) {
         if error.failed_route()
             && let Some(machine) = route.session.entry()
-            && let Some((_, held)) = self.routes.to(machine.as_str())
+            && let Some(held) = self.routes.to(machine.as_str()).map(|held| held.held)
         {
             held.lock()
                 .await
@@ -1258,6 +1270,14 @@ async fn remove_volumes_on(
 pub enum DeadConfirmed {
     Yes,
     No,
+}
+
+/// A Server only an entry's listing named that didn't connect within
+/// [`routes::LISTED_DIAL_CAP`].
+fn listed_unanswered() -> ConnectError {
+    ConnectError::Rpc(TransportError::budget_expired(
+        "no answer within 3 s on the route its entry listed",
+    ))
 }
 
 fn stopped_answering(machine: &Machine) -> RpcError {
