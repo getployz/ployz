@@ -453,7 +453,13 @@ impl ContainerObservation {
         &self.resolved_spec.name
     }
 
-    /// Logical Service identity carried by this Container.
+    /// The Service this Container is a copy of, whatever name it routes under.
+    #[must_use]
+    pub fn service_key(&self) -> crate::ServiceKey {
+        crate::ServiceKey::new(self.namespace.clone(), self.service_id())
+    }
+
+    /// The name this Container routes under.
     #[must_use]
     pub fn identity(&self) -> QualifiedService {
         QualifiedService::new(self.namespace.clone(), self.service_name().clone())

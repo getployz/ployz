@@ -52,7 +52,7 @@
 //!   `finish_service` and `finish_create` take the claims `ployz_decide::order` gives first
 //!   and check under them (`finish_admitted`, `checked_under`); `finish_installed` checks
 //!   when the call arrives and again under each turn its work takes later
-//!   (`Installed::removal_turn`, `Installed::stop_turn` and `Installed::free_turn`, the
+//!   (`Installed::service_turn`, `Installed::stop_turn` and `Installed::free_turn`, the
 //!   gate shared, or `Installed::exclusive_turn`) (`Command::Machine`).
 //!
 //! Open paths, which `open_paths` adds and the shipped check leaves out: a Cancel's digest
@@ -136,7 +136,7 @@ enum Route {
     /// access under them.
     Turned,
     /// `finish_installed`: `admit_installation` checks the caller's access when the call
-    /// arrives, and the work itself takes `Installed::removal_turn` after its drain,
+    /// arrives, and the work itself takes `Installed::service_turn` after its drain,
     /// `Installed::free_turn` for a Container Docker no longer has, or
     /// `Installed::stop_turn` for the stop of a copy out of routing (the gate shared), and
     /// each checks the caller again under it: `ContainerStep::StopThenRemove`,
@@ -1376,10 +1376,10 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
                 "Machine: finish_members takes its claims, then admit_removal checks the approval against the keys trusted now, {outcome}"
             ),
             Command::Machine(Route::Installed) if broken.installed_trusts_arrival => format!(
-                "Machine: the work takes removal_turn and removes the Container, unchecked (under Broken), {outcome}"
+                "Machine: the work takes service_turn and removes the Container, unchecked (under Broken), {outcome}"
             ),
             Command::Machine(Route::Installed) => format!(
-                "Machine: the work takes removal_turn, which checks the caller's access under it, {outcome}"
+                "Machine: the work takes service_turn, which checks the caller's access under it, {outcome}"
             ),
             Command::Store(_) => outcome,
         },

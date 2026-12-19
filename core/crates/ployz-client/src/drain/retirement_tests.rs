@@ -241,7 +241,7 @@ impl CopyLifecycle for Cluster {
         &self,
         _machine_id: &MachineId,
         run: &ployz_core::DeploymentLogId,
-        _service: &QualifiedService,
+        (_service, _): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<ployz_core::HandoffsRestored, RpcError> {
         unreachable!("retirement restores nothing: {run}")
     }

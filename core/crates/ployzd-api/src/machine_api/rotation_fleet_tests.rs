@@ -1304,6 +1304,32 @@ async fn of_two_outs_racing_across_a_rename_one_is_refused() {
     assert_eq!(fleet.node(1).rotation(new).await, CopyRotation::In);
 }
 
+#[tokio::test]
+async fn of_two_outs_racing_across_a_rename_on_one_machine_one_is_refused() {
+    let fleet = Fleet::start().await;
+    let old = fleet.routed(0, "a", "api", 1).await;
+    let new = fleet.routed_as(0, "b", renamed(), 2).await;
+    fleet.ack_all(&service("api"), &[old]);
+    fleet.ack_all(&service("web"), &[new]);
+
+    let (first, second) = tokio::join!(
+        ensure(fleet.node(0), out(old, false, Some(CopyRotation::In))),
+        ensure(fleet.node(0), out(new, false, Some(CopyRotation::In))),
+    );
+
+    let refused = [&first, &second]
+        .into_iter()
+        .filter(|reply| matches!(reply, EnsuredContainer::Refused { .. }))
+        .count();
+    assert_eq!(refused, 1, "{first:?} {second:?}");
+    let still_in = [old, new].into_iter().map(|id| fleet.node(0).rotation(id));
+    let mut in_count = 0;
+    for rotation in still_in {
+        in_count += usize::from(rotation.await == CopyRotation::In);
+    }
+    assert_eq!(in_count, 1, "one copy stays In");
+}
+
 /// An inspect that began while the copy was marked leaving reports the mark, however the
 /// Out that set it ends while Docker answers. Reading the mark after the rotation could
 /// pair an In read before the Out's write with a mark already cleared.

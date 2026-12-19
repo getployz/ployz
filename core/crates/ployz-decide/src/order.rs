@@ -14,10 +14,6 @@ pub enum Work<S> {
     Create(S),
     /// A rotation write, start or removal of one of the Service's copies.
     Service(S),
-    /// The removal of a copy another copy replaced. A rename leaves the replacement under
-    /// another name, so the removal also holds that name's claim: the replacement's
-    /// rotation writes and stops, which decide whether its volumes go, wait for it.
-    Retire { copy: S, replacement: S },
     /// A stop of one of the Service's copies, beside its other stops: a Deploy retires
     /// its old copies together, and each stop's grace runs beside the others'.
     Stop(S),
@@ -74,7 +70,7 @@ pub enum Side {
     Exclusive,
 }
 
-impl<S: Clone + Ord> Work<S> {
+impl<S: Clone> Work<S> {
     /// The claims held from admission until the work ends: the slow part of a create
     /// runs under these alone.
     #[must_use]
@@ -83,11 +79,7 @@ impl<S: Clone + Ord> Work<S> {
             Self::Create(_) | Self::Whole => vec![Claim::Creates],
             Self::Keys | Self::VolumeDelete => vec![Claim::Switch, Claim::Creates],
             Self::Members => vec![Claim::Members],
-            Self::Service(_)
-            | Self::Retire { .. }
-            | Self::Stop(_)
-            | Self::Withdraw(_)
-            | Self::Free => Vec::new(),
+            Self::Service(_) | Self::Stop(_) | Self::Withdraw(_) | Self::Free => Vec::new(),
         }
     }
 
@@ -101,15 +93,6 @@ impl<S: Clone + Ord> Work<S> {
                     Claim::Service(service.clone(), Side::Exclusive),
                     Claim::Gate(Side::Shared),
                 ]
-            }
-            Self::Retire { copy, replacement } => {
-                let mut claims = vec![Claim::Service(copy.clone(), Side::Exclusive)];
-                if replacement != copy {
-                    claims.push(Claim::Service(replacement.clone(), Side::Exclusive));
-                    claims.sort();
-                }
-                claims.push(Claim::Gate(Side::Shared));
-                claims
             }
             Self::Stop(service) => vec![
                 Claim::Stops,
@@ -132,10 +115,6 @@ mod tests {
         for work in [
             Work::Create(1),
             Work::Service(1),
-            Work::Retire {
-                copy: 2,
-                replacement: 1,
-            },
             Work::Stop(1),
             Work::Withdraw(1),
             Work::Free,

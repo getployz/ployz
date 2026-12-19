@@ -394,7 +394,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         .await;
     let unreached = shared
         .gens
-        .unreached(client, &copy.service, cancellation)
+        .unreached(client, &observed.service_key(), cancellation)
         .await?;
     let retired = if copy.drains() && unreached.may_keep_route() {
         cleanup::retire_unconfirmed(client, &copy, empty, anonymous_volumes).await

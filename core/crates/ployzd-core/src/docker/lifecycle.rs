@@ -323,7 +323,7 @@ impl Lifecycle {
     pub async fn refuse_run(
         &self,
         run: &ployz_core::DeploymentLogId,
-        service: &ployz_core::QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<Vec<super::Handoff>, Error> {
         let handoffs = self.specs.refuse_run(run, service).await?;
         Ok(handoffs)

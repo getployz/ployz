@@ -19,7 +19,7 @@ use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, LastInRefused, MachineId,
-    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, ServiceId, SlotKey,
+    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, ServiceId, ServiceKey, SlotKey,
 };
 use ployz_decide::handoff::{self, RunEffect};
 use ployz_decide::rotation::{Checked, RotationWant, decide};
@@ -43,6 +43,10 @@ struct CopyState {
 }
 
 impl CopyState {
+    fn key(&self) -> ServiceKey {
+        ServiceKey::new(self.service.namespace.clone(), self.service_id)
+    }
+
     fn of(observed: &ContainerObservation) -> Self {
         Self {
             id: Some(observed.container_id),
@@ -124,7 +128,7 @@ impl LocalMachine {
                     (RotationWant::Held(run), Some(slot)) => HandoffWrite::Mark(Handoff {
                         old: observed.container_id,
                         run: run.clone(),
-                        service: copy.service.clone(),
+                        service: copy.key(),
                         slot,
                     }),
                     _ => HandoffWrite::None,
@@ -204,7 +208,7 @@ impl LocalMachine {
                     && self
                         .docker()?
                         .observation()
-                        .run_refused(run, &copy.service)
+                        .run_refused(run, &copy.key())
                         .await?
                 {
                     return Ok(refused(now, handoff::refusal(run)));
@@ -344,7 +348,7 @@ impl LocalMachine {
     /// holding `switch` until the start ends.
     pub(super) async fn start_routed(
         &self,
-        service: QualifiedService,
+        service: ServiceKey,
         id: ContainerId,
         (run, expect): (Option<DeploymentLogId>, Option<CopyRotation>),
         acting: Option<DeploymentLogId>,
@@ -383,7 +387,7 @@ impl LocalMachine {
         let reads = self.guard_reads(&copy, &want).await?;
         let guarded = !matches!(reads, GuardReads::None);
         let written = self
-            .finish_service(&copy.service.clone(), {
+            .finish_service(&copy.key(), {
                 let locator = locator.clone();
                 move |local| async move {
                     let containers = local.docker()?;
@@ -430,7 +434,7 @@ impl LocalMachine {
                             if let Some(run) = &acting
                                 && containers
                                     .observation()
-                                    .run_refused(run, &copy.service)
+                                    .run_refused(run, &copy.key())
                                     .await?
                             {
                                 return Ok(Written::Refused(handoff::refusal(run)));
@@ -453,7 +457,7 @@ impl LocalMachine {
                     if let Some(run) = effect.and_then(RunEffect::fenced_run)
                         && containers
                             .observation()
-                            .run_refused(run, &copy.service)
+                            .run_refused(run, &copy.key())
                             .await?
                     {
                         return Ok(Written::Refused(handoff::refusal(run)));
@@ -765,7 +769,18 @@ impl LocalMachine {
             let id = sibling.container_id;
             let routed_as = sibling.identity();
             if sibling.machine_id == machine_id {
-                if unpublished && !self.serves_here(id).await {
+                // As a remote owner answers: another Out on this Machine marks its copy
+                // leaving before it asks, so of two racing here at least one sees the other.
+                let Some(details) = self.local_details(id).await else {
+                    return Err(format!("couldn't read copy {id} here"));
+                };
+                if details.leaving {
+                    return Err(format!("copy {id} is being taken out too"));
+                }
+                if unpublished
+                    && !(details.container.runtime.may_serve()
+                        && details.container.address.is_some())
+                {
                     return Err(format!("copy {id} can't serve here"));
                 }
                 return Ok((id, routed_as));
@@ -854,17 +869,13 @@ impl LocalMachine {
         Ok(Some(refusal))
     }
 
-    async fn serves_here(&self, container: ContainerId) -> bool {
-        let Ok(docker) = self.docker() else {
-            return false;
-        };
-        docker
+    async fn local_details(&self, container: ContainerId) -> Option<ployz_core::ContainerDetails> {
+        self.docker()
+            .ok()?
             .observation()
             .inspect_managed_details(&container, &self.record().id())
             .await
-            .is_ok_and(|details| {
-                details.container.runtime.may_serve() && details.container.address.is_some()
-            })
+            .ok()
     }
 
     /// Re-read local rotation under the claim.
@@ -924,7 +935,7 @@ fn same_service(copy: &CopyState, observed: &ContainerObservation) -> bool {
 /// copy's Service claim.
 pub(super) async fn start_fenced(
     local: &ServiceTurn,
-    service: &QualifiedService,
+    service: &ServiceKey,
     id: &ContainerId,
     (run, expect): (Option<DeploymentLogId>, Option<&CopyRotation>),
     acting: Option<&DeploymentLogId>,

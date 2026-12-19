@@ -187,7 +187,7 @@ pub trait CopyLifecycle: Session {
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        service: (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<HandoffsRestored, RpcError>;
     async fn read_live_routes(
         &self,
@@ -513,12 +513,13 @@ impl CopyLifecycle for Client {
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<HandoffsRestored, RpcError> {
         self.call_shared::<op::RestoreHandoff>(
             RestoreHandoffRequest {
                 run: run.clone(),
                 service: service.clone(),
+                service_id,
             },
             Call::once().to(&MachineTarget::from(machine_id)),
         )
@@ -949,10 +950,10 @@ impl CopyLifecycle for Approved {
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        (service, service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<HandoffsRestored, RpcError> {
         self.client
-            .restore_and_fence_handoff(machine_id, run, service)
+            .restore_and_fence_handoff(machine_id, run, (service, service_id))
             .await
     }
 

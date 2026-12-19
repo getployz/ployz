@@ -982,9 +982,34 @@ impl Namespace {
     }
 }
 
-/// Logical Service identity: Namespace plus Service Name, written `namespace/name`.
+/// A Service: its Namespace and the Service ID its copies carry. Two Services that share
+/// a name are two keys, and one Service renamed keeps its key. Only a [`QualifiedService`]
+/// routes traffic or names a Service to a person.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+pub struct ServiceKey {
+    pub namespace: Namespace,
+    pub service_id: ServiceId,
+}
+
+impl ServiceKey {
+    #[must_use]
+    pub fn new(namespace: Namespace, service_id: ServiceId) -> Self {
+        Self {
+            namespace,
+            service_id,
+        }
+    }
+}
+
+impl std::fmt::Display for ServiceKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.service_id)
+    }
+}
+
+/// A route name: Namespace plus Service Name, written `namespace/name`. Proxies and
+/// Internal DNS route by it, and people read it; a [`ServiceKey`] says which Service.
 ///
-/// A Service ID is a separate opaque deployment identity that survives updates.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
 #[ts(as = "String")]

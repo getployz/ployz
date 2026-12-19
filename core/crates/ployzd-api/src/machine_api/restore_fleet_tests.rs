@@ -57,6 +57,11 @@ fn resume(node: &Node) -> LocalBoxFuture<'_, ()> {
     Box::pin(node.service.local.resume_restores())
 }
 
+/// The Service `name`'s copies belong to, as the daemon's claims and records key it.
+fn key(name: &str) -> ployz_core::ServiceKey {
+    ployz_core::ServiceKey::new(service(name).namespace, spec(name).service_id)
+}
+
 fn restore<'a>(node: &'a Node, run: &str, name: &str) -> LocalBoxFuture<'a, Vec<HandoffRestored>> {
     restore_over(node, run, name, false)
 }
@@ -71,6 +76,7 @@ fn restore_over<'a>(
         op::RestoreHandoff::into_request(RestoreHandoffRequest {
             run: self::run(run),
             service: service(name),
+            service_id: Some(spec(name).service_id),
         })
         .encode()
         .unwrap(),
@@ -439,7 +445,7 @@ async fn the_boot_pass_finishes_a_restore_a_restart_cut_off_and_no_other_hand_of
     ensured(&ask(node, stopped_for(live, "deploy-live")).await);
     node.runtime
         .lifecycle()
-        .refuse_run(&run(RUN), &service("api"))
+        .refuse_run(&run(RUN), &key("api"))
         .await
         .unwrap();
 
@@ -583,7 +589,7 @@ async fn a_restore_finishes_after_its_caller_stops_waiting() {
         while !node
             .runtime
             .observation()
-            .run_refused(&run(RUN), &service("api"))
+            .run_refused(&run(RUN), &key("api"))
             .await
             .unwrap()
         {
@@ -610,7 +616,7 @@ async fn a_restore_finishes_when_its_caller_leaves_before_the_refusal() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
     let old = handed_off_and_stopped(&fleet, "api").await;
-    let (claims, api) = (node.service.local.owner().claims(), service("api"));
+    let (claims, api) = (node.service.local.owner().claims(), key("api"));
     let claim = claims.service_for_test(&api).await;
     let alone = claims.service_holders_for_test(&api);
     let queued = Box::pin(async {
@@ -702,7 +708,7 @@ async fn a_persons_start_is_refused_while_a_restore_is_open() {
         while !node
             .runtime
             .observation()
-            .run_refused(&run(RUN), &service("api"))
+            .run_refused(&run(RUN), &key("api"))
             .await
             .unwrap()
         {
@@ -737,7 +743,7 @@ async fn a_restore_leaves_the_replacement_once_a_newer_run_took_the_old_copy_out
     let node = fleet.node(0);
     let old = handed_off_and_stopped(&fleet, "api").await;
     let new = present(&ask(node, made_by("api-new", "api", RUN)).await);
-    let (claims, api) = (node.service.local.owner().claims(), &service("api"));
+    let (claims, api) = (node.service.local.owner().claims(), &key("api"));
     let creates = claims.creates_for_test().await;
     let mut restoring = restore(node, RUN, "api");
     let committed = Box::pin(async {

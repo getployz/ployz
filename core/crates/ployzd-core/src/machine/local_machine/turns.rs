@@ -28,7 +28,7 @@
 //! work waited is refused before any effect, and one that lost only its Device slot acts
 //! as an Operator.
 
-use ployz_core::{QualifiedService, RpcErrorCode};
+use ployz_core::ServiceKey;
 use ployz_decide::order::{Claim, Side, Work};
 use tracing::Instrument as _;
 
@@ -52,7 +52,7 @@ impl std::ops::Deref for Admission {
 /// This Machine inside work that holds the installation guard and no claim, which only
 /// [`LocalMachine::finish_installed`] makes. The work takes the claims it needs for each
 /// effect itself, so a drain inside it holds none, and takes each through
-/// [`Installed::exclusive_turn`] or [`Installed::removal_turn`]. It reads no scope until
+/// [`Installed::exclusive_turn`] or [`Installed::service_turn`]. It reads no scope until
 /// then.
 pub(crate) struct Installed(LocalMachine);
 
@@ -75,7 +75,7 @@ pub(crate) struct ExclusiveTurn {
 
 /// One Service's claim and the gate shared, held for one effect on a copy of that
 /// Service (or the gate alone, for a Container Docker no longer has), and this Machine serving the call at the access its caller holds under them.
-/// Only [`Installed::removal_turn`], [`Admission::service_turn`] and
+/// Only [`Installed::service_turn`], [`Admission::service_turn`] and
 /// [`LocalMachine::finish_service`] make one.
 pub(crate) struct ServiceTurn {
     local: Checked,
@@ -120,40 +120,15 @@ impl Installed {
         })
     }
 
-    /// `service`'s claim, for removing one of its copies, and the claim of the copy that
-    /// replaced it when that copy runs under another name since a rename: the removal reads
-    /// whether the replacement still runs and routes, which its own rotation writes and
-    /// stops change under its own name's claim.
+    /// `service`'s claim and the gate shared, for a rotation write, start or removal of one
+    /// of its copies, with the caller's access checked under them. A rename keeps the key,
+    /// so a copy and the one that replaced it under another name share this claim.
     ///
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn removal_turn(
-        &self,
-        service: &QualifiedService,
-        replacement: Option<&ployz_core::ContainerId>,
-    ) -> Result<ServiceTurn, Error> {
-        let renamed = match replacement {
-            Some(id) => match self.0.service_of(id).await {
-                Ok(replacement) => Some(replacement),
-                // A replacement Docker no longer has routes nothing, and the removal keeps
-                // the Volumes it would have relied on it for.
-                Err(Error::Docker(error)) if error.rpc_code() == RpcErrorCode::NotFound => None,
-                Err(error) => return Err(error),
-            },
-            None => None,
-        };
-        match renamed {
-            Some(replacement) => {
-                self.0
-                    .commit_turn(&Work::Retire {
-                        copy: service.clone(),
-                        replacement,
-                    })
-                    .await
-            }
-            None => self.0.service_turn(service).await,
-        }
+    pub(crate) async fn service_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
+        self.0.service_turn(service).await
     }
 
     /// The gate shared alone, for an effect on records of a Container Docker no longer
@@ -173,13 +148,13 @@ impl Installed {
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn stop_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
+    pub(crate) async fn stop_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
         self.0.commit_turn(&Work::Stop(service.clone())).await
     }
 
     /// `service`'s claim shared alone, for withdrawing one of its copies from routing, so
     /// a removal reading the copy's withdrawal finishes before it or reads it.
-    pub(crate) async fn withdrawal_claim(&self, service: &QualifiedService) -> Claimed {
+    pub(crate) async fn withdrawal_claim(&self, service: &ServiceKey) -> Claimed {
         self.0.claim(Work::Withdraw(service.clone()).commit()).await
     }
 }
@@ -191,10 +166,7 @@ impl Admission {
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn service_turn(
-        &self,
-        service: &QualifiedService,
-    ) -> Result<ServiceTurn, Error> {
+    pub(crate) async fn service_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
         self.0.service_turn(service).await
     }
 }
@@ -285,7 +257,7 @@ impl LocalMachine {
     /// Run `work` on one of `service`'s copies, beside work on other Services.
     pub(super) async fn finish_service<T, F, Fut>(
         &self,
-        service: &QualifiedService,
+        service: &ServiceKey,
         work: F,
     ) -> Result<T, Error>
     where
@@ -315,7 +287,7 @@ impl LocalMachine {
     /// [`Admission::service_turn`].
     pub(super) async fn finish_create<T, F, Fut>(
         &self,
-        service: &QualifiedService,
+        service: &ServiceKey,
         work: F,
     ) -> Result<T, Error>
     where
@@ -417,7 +389,7 @@ impl LocalMachine {
         (self.owner.claims().pulse.clone(), probe)
     }
 
-    async fn service_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
+    async fn service_turn(&self, service: &ServiceKey) -> Result<ServiceTurn, Error> {
         self.commit_turn(&Work::Service(service.clone())).await
     }
 
@@ -433,7 +405,7 @@ impl LocalMachine {
     }
 
     /// `work`'s commit claims, with the caller's access checked under them.
-    async fn commit_turn(&self, work: &Work<QualifiedService>) -> Result<ServiceTurn, Error> {
+    async fn commit_turn(&self, work: &Work<ServiceKey>) -> Result<ServiceTurn, Error> {
         let claims = self.claim(work.commit()).await;
         Ok(ServiceTurn {
             local: self.clone().checked_under(&claims)?,
@@ -442,7 +414,7 @@ impl LocalMachine {
     }
 
     /// `work`'s admission and commit claims, for work whose one effect holds both.
-    async fn claim_all(&self, work: &Work<QualifiedService>) -> Claimed {
+    async fn claim_all(&self, work: &Work<ServiceKey>) -> Claimed {
         self.claim(work.admit().into_iter().chain(work.commit()).collect())
             .await
     }
@@ -450,7 +422,7 @@ impl LocalMachine {
     /// Take `claims`, which the decision gives in order, checking nothing. Work holding
     /// them never asks for the installation guard after them, since only `finish_*`
     /// takes that.
-    async fn claim(&self, claims: Vec<Claim<QualifiedService>>) -> Claimed {
+    async fn claim(&self, claims: Vec<Claim<ServiceKey>>) -> Claimed {
         let mut held: Vec<Box<dyn std::any::Any + Send + Sync>> = Vec::with_capacity(claims.len());
         for claim in claims {
             let span = tracing::info_span!(
@@ -581,7 +553,7 @@ pub(super) struct ExclusiveInstallation {
 }
 
 /// A claim's span name: how long a call waited for it is how long it queued behind other work.
-fn claim_name(claim: &Claim<QualifiedService>) -> &'static str {
+fn claim_name(claim: &Claim<ServiceKey>) -> &'static str {
     match claim {
         Claim::Switch => "claim.switch",
         Claim::Creates => "claim.creates",

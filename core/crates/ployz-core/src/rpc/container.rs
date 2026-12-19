@@ -155,7 +155,13 @@ pub enum ContainerWant {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RestoreHandoffRequest {
     pub run: crate::DeploymentLogId,
+    /// The name the handed-off copies route under.
     pub service: crate::QualifiedService,
+    /// The Service the copies belong to. An older client leaves it out, and the Machine then
+    /// refuses `run` for every Service whose copies here route under `service`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service_id: Option<crate::ServiceId>,
 }
 
 /// How a Restore ended for each copy `run` handed off. Empty when nothing was handed

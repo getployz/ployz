@@ -12,8 +12,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use hex::encode as hex_encode;
 use ployz_core::{
     Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun, CopyRotation,
-    DeploymentLogId, DockerVolumeName, KeptVolume, Namespace, QualifiedService,
-    ResolvedServiceSpec, SlotKey,
+    DeploymentLogId, DockerVolumeName, KeptVolume, Namespace, ResolvedServiceSpec, SlotKey,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -151,7 +150,7 @@ impl KeptRow {
 pub struct Handoff {
     pub old: ContainerId,
     pub run: DeploymentLogId,
-    pub service: QualifiedService,
+    pub service: ployz_core::ServiceKey,
     pub slot: SlotKey,
 }
 
@@ -699,7 +698,7 @@ impl MachineSpecStore {
     pub async fn run_refused(
         &self,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<bool, Error> {
         let (run, service) = (serde_json::to_string(run)?, serde_json::to_string(service)?);
         self.run(move |connection| {
@@ -712,7 +711,7 @@ impl MachineSpecStore {
         .await
     }
 
-    pub async fn refuses_any(&self, service: &QualifiedService) -> Result<bool, Error> {
+    pub async fn refuses_any(&self, service: &ployz_core::ServiceKey) -> Result<bool, Error> {
         let service = serde_json::to_string(service)?;
         self.run(move |connection| {
             Ok(connection.query_row(
@@ -727,7 +726,7 @@ impl MachineSpecStore {
     pub async fn refuse_run(
         &self,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<Vec<Handoff>, Error> {
         let (run, service) = (serde_json::to_string(run)?, serde_json::to_string(service)?);
         self.write(move |connection| {

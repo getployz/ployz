@@ -16,20 +16,35 @@ impl LocalMachine {
         &self,
         request: RestoreHandoffRequest,
     ) -> Result<HandoffsRestored, Error> {
-        let RestoreHandoffRequest { run, service } = request;
+        let RestoreHandoffRequest {
+            run,
+            service,
+            service_id,
+        } = request;
         crate::progress::phase(ServerPhase::Rotating);
+        let keys = match service_id {
+            Some(service_id) => vec![ployz_core::ServiceKey::new(
+                service.namespace.clone(),
+                service_id,
+            )],
+            // An older client names only the route: refuse the run for every Service whose
+            // copies here route under it.
+            None => self.keys_routed_as(&service).await?,
+        };
         let local = self.clone();
         tokio::spawn(
             crate::progress::carried(async move {
-                let open = local
-                    .finish_service(&service.clone(), move |turn| async move {
-                        Ok(turn
-                            .docker()?
-                            .lifecycle()
-                            .refuse_run(&run, &service)
-                            .await?)
-                    })
-                    .await?;
+                let mut open = Vec::new();
+                for key in keys {
+                    let run = run.clone();
+                    open.extend(
+                        local
+                            .finish_service(&key.clone(), move |turn| async move {
+                                Ok(turn.docker()?.lifecycle().refuse_run(&run, &key).await?)
+                            })
+                            .await?,
+                    );
+                }
                 let restorer = match local.scope_now() {
                     Ok(Scope::Full(full)) if full.caller() == Caller::LocalSocket => local,
                     _ => local.at(Call::daemon_for_operator()),
@@ -46,6 +61,25 @@ impl LocalMachine {
             .in_current_span(),
         )
         .await?
+    }
+
+    /// The Services whose copies on this Machine route under `service`.
+    async fn keys_routed_as(
+        &self,
+        service: &ployz_core::QualifiedService,
+    ) -> Result<Vec<ployz_core::ServiceKey>, Error> {
+        let mut keys = self
+            .docker()?
+            .lifecycle()
+            .list_managed(&self.record().id())
+            .await?
+            .into_iter()
+            .filter(|copy| copy.identity() == *service)
+            .map(|copy| copy.service_key())
+            .collect::<Vec<_>>();
+        keys.sort();
+        keys.dedup();
+        Ok(keys)
     }
 
     pub async fn resume_restores(&self) {

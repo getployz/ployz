@@ -739,7 +739,7 @@ impl Observation {
     pub async fn run_refused(
         &self,
         run: &ployz_core::DeploymentLogId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
     ) -> Result<bool, Error> {
         Ok(self.specs.run_refused(run, service).await?)
     }
@@ -747,7 +747,7 @@ impl Observation {
     pub async fn restored_start(
         &self,
         container_id: &ContainerId,
-        service: &QualifiedService,
+        service: &ployz_core::ServiceKey,
         acting: Option<&ployz_core::DeploymentLogId>,
     ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
         let run = match acting {

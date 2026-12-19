@@ -247,7 +247,7 @@ restart_policy! {
         wait fn ensure_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<EnsuredContainer, RpcError>;
         wait fn check_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(), RpcError>;
         wait fn inspect_container(&self, machine_id: &MachineId, container_id: &ContainerId) -> Result<ContainerDetails, RpcError>;
-        wait fn restore_and_fence_handoff(&self, machine_id: &MachineId, run: &DeploymentLogId, service: &QualifiedService) -> Result<HandoffsRestored, RpcError>;
+        wait fn restore_and_fence_handoff(&self, machine_id: &MachineId, run: &DeploymentLogId, service: (&QualifiedService, Option<ployz_core::ServiceId>)) -> Result<HandoffsRestored, RpcError>;
         wait fn read_live_routes(&self, observer: Observer, questions: &[RouteQuestion], within: Duration) -> Result<LiveRoutesRead, RpcError>;
         wait fn read_routes(&self, observer: Observer, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;
         watched fn poll_routes(&self, observer: Observer, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;

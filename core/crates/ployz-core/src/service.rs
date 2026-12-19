@@ -41,6 +41,19 @@ impl ServiceObservation {
         self.identity.name.as_str() == selector
     }
 
+    #[must_use]
+    pub fn key(&self) -> crate::ServiceKey {
+        crate::ServiceKey::new(self.identity.namespace.clone(), self.service_id)
+    }
+
+    /// True when any copy of this Service serves, under whatever name.
+    #[must_use]
+    pub fn serves(&self) -> bool {
+        self.containers
+            .iter()
+            .any(|container| serving(container.as_observation()))
+    }
+
     /// True when a copy of this Service that serves carries `name`: In, or from before
     /// rotation, and running. A Pending, Out, stopped or hook copy routes nothing, so it
     /// holds no name.
@@ -48,9 +61,7 @@ impl ServiceObservation {
     pub fn holds_name(&self, name: &crate::ServiceName) -> bool {
         self.containers.iter().any(|container| {
             let observation = container.as_observation();
-            observation.service_name() == name
-                && observation.runtime.may_serve()
-                && matches!(observation.rotation, None | Some(crate::CopyRotation::In))
+            observation.service_name() == name && serving(observation)
         })
     }
 
@@ -232,8 +243,10 @@ pub fn derive_services(
 }
 
 /// The Service a Deploy of `name` updates among `services`, all in one Namespace: the one
-/// whose serving copies hold the name, or, when none serves it, the newest whose other
-/// copies carry it, so a Service that only stopped is still itself.
+/// whose serving copies hold the name. Only a Service with no serving copy under any name,
+/// one that only stopped, answers through its other copies, and of those the one whose
+/// newest copy under that name is newest. A Service serving under another name never
+/// answers for a leftover that carries this one.
 ///
 /// # Errors
 ///
@@ -244,21 +257,31 @@ pub fn service_for_name<'a>(
 ) -> Result<Option<&'a ServiceObservation>, (ServiceId, ServiceId)> {
     let mut serving = services.iter().filter(|service| service.holds_name(name));
     match (serving.next(), serving.next()) {
-        (Some(first), Some(second)) => Err((first.service_id, second.service_id)),
-        (Some(only), None) => Ok(Some(only)),
-        (None, _) => Ok(services
-            .iter()
-            .filter(|service| {
-                service
-                    .containers
-                    .iter()
-                    .any(|container| container.as_observation().service_name() == name)
-            })
-            .max_by_key(|service| {
-                crate::newest(service.members().map(ContainerRef::as_observation))
-                    .map(ContainerObservation::recency_key)
-            })),
+        (Some(first), Some(second)) => return Err((first.service_id, second.service_id)),
+        (Some(only), None) => return Ok(Some(only)),
+        (None, _) => {}
     }
+    Ok(services
+        .iter()
+        .filter(|service| !service.serves())
+        .filter_map(|service| {
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation)
+                .filter(|copy| copy.service_name() == name)
+                .map(ContainerObservation::recency_key)
+                .max()
+                .map(|newest| (newest, service))
+        })
+        .max_by_key(|(newest, _)| *newest)
+        .map(|(_, service)| service))
+}
+
+/// A copy that routes: In, or from before rotation, and running.
+fn serving(observation: &ContainerObservation) -> bool {
+    observation.runtime.may_serve()
+        && matches!(observation.rotation, None | Some(crate::CopyRotation::In))
 }
 
 /// Role-proven Service Containers from mixed wire observations. Hook Containers are dropped.

@@ -1158,7 +1158,7 @@ async fn a_removal_beside_a_copy_on_an_unobserved_server_takes_the_live_copy_out
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
@@ -1222,7 +1222,7 @@ async fn a_pending_copy_is_removed_beside_a_copy_on_an_unobserved_server() {
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
@@ -1321,7 +1321,7 @@ async fn a_removal_takes_the_live_copy_out_without_a_drain_wait_when_the_store_c
         )
         .with_machine_names(&[live, away])
         .with_unobserved(&[away])
-        .with_retiring(&[api()]);
+        .with_retiring(&[api_key()]);
         let client = Scripted {
             down: BTreeSet::from([away]),
             store,
@@ -1374,7 +1374,7 @@ async fn a_failed_removal_does_not_name_the_copy_on_an_unobserved_server() {
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
@@ -1419,7 +1419,7 @@ async fn a_removal_waits_on_the_proxy_of_a_down_server() {
     )
     .with_machine_names(&[live, away])
     .with_unobserved(&[away])
-    .with_retiring(&[api()]);
+    .with_retiring(&[api_key()]);
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,

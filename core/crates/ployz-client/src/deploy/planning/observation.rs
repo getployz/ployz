@@ -6,8 +6,8 @@ use super::DeploySnapshot;
 use crate::deploy::ListingGapKind;
 use ployz_core::{
     DeployWarning, DockerVolumeName, MachineId, MachineObservation, MembershipEvidence, Namespace,
-    ObservationGap, ObservationGapReason, ObservationKind, QualifiedService, RequestedServiceSpec,
-    ServiceMode, ServicePlacementEligibility, ServiceRemovals,
+    ObservationGap, ObservationGapReason, ObservationKind, RequestedServiceSpec, ServiceMode,
+    ServicePlacementEligibility, ServiceRemovals,
 };
 
 /// `removals` names the Services this Deploy must take out wherever they run, and
@@ -17,7 +17,7 @@ use ployz_core::{
 pub(super) fn warnings(
     namespace: &Namespace,
     requested: &[RequestedServiceSpec],
-    retiring: &[QualifiedService],
+    retiring: &[ployz_core::ServiceKey],
     removals: &ServiceRemovals,
     snapshot: &DeploySnapshot,
 ) -> Vec<DeployWarning> {
@@ -414,7 +414,7 @@ fn affected_existing(
     machine: MachineId,
     namespace: &Namespace,
     requested: &[RequestedServiceSpec],
-    retiring: &[QualifiedService],
+    retiring: &[ployz_core::ServiceKey],
     snapshot: &DeploySnapshot,
 ) -> bool {
     snapshot.containers.iter().any(|container| {
@@ -423,9 +423,7 @@ fn affected_existing(
             && (requested
                 .iter()
                 .any(|spec| spec.name == container.resolved_spec.name)
-                || retiring
-                    .iter()
-                    .any(|service| service.name == container.resolved_spec.name))
+                || retiring.contains(&container.service_key()))
             && match kind {
                 ObservationKind::Container | ObservationKind::Unrecognized => true,
                 ObservationKind::Volume => container

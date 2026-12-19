@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
-use ployz_core::QualifiedService;
+use ployz_core::ServiceKey;
 use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, RwLock, Semaphore};
 
 /// How many Docker stops of copies run at once on one Machine.
@@ -15,7 +15,7 @@ pub struct Claims {
     creates: Arc<Mutex<()>>,
     members: Arc<Mutex<()>>,
     stops: Arc<Semaphore>,
-    services: std::sync::Mutex<BTreeMap<QualifiedService, Weak<RwLock<()>>>>,
+    services: std::sync::Mutex<BTreeMap<ServiceKey, Weak<RwLock<()>>>>,
     pub(crate) creates_line: Arc<crate::progress::Line>,
     pub(crate) pulse: crate::progress::Pulse,
     pub(crate) liveness: crate::progress::Liveness,
@@ -55,13 +55,13 @@ impl Claims {
     #[cfg(any(test, feature = "test-support"))]
     pub async fn service_for_test(
         &self,
-        service: &QualifiedService,
+        service: &ServiceKey,
     ) -> tokio::sync::OwnedRwLockWriteGuard<()> {
         self.service(service).write_owned().await
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn service_holders_for_test(&self, service: &QualifiedService) -> usize {
+    pub fn service_holders_for_test(&self, service: &ServiceKey) -> usize {
         Arc::strong_count(&self.service(service)) - 1
     }
 
@@ -79,7 +79,7 @@ impl Claims {
     }
 
     /// `service`'s lock, which lives while some work holds or waits for it.
-    pub(super) fn service(&self, service: &QualifiedService) -> Arc<RwLock<()>> {
+    pub(super) fn service(&self, service: &ServiceKey) -> Arc<RwLock<()>> {
         let mut services = self
             .services
             .lock()

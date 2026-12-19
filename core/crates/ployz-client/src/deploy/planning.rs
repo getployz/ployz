@@ -1,3 +1,4 @@
+use ployz_core::ServiceKey;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use thiserror::Error;
@@ -56,7 +57,7 @@ struct BoundIntent {
     requested: Vec<RequestedServiceSpec>,
     handovers: Vec<HostnameHandover>,
     volume_handovers: Vec<VolumeHandover>,
-    retiring: Vec<QualifiedService>,
+    retiring: Vec<ServiceKey>,
 }
 
 /// A hostname this Deploy moves between two Services it applies: `from` publishes it
@@ -91,7 +92,7 @@ struct Planned {
     operations: Vec<DeployOperation>,
     groups: Vec<ServiceGroup>,
     volumes: PlannedVolumes,
-    retiring: Vec<QualifiedService>,
+    retiring: Vec<ServiceKey>,
     would_remove: Vec<QualifiedService>,
     preserved_volumes: Vec<PreservedVolume>,
     prune_refusal: Option<PruneRefusal>,
@@ -135,7 +136,7 @@ pub(super) struct Facts {
     pub(super) machine_names: BTreeMap<MachineId, ployz_core::MachineName>,
     /// The Services this Deploy takes out wherever they run: each named removal the
     /// snapshot observed, and each Service it prunes.
-    pub(super) retiring: BTreeSet<QualifiedService>,
+    pub(super) retiring: BTreeSet<ServiceKey>,
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
     pub(super) serving: BTreeMap<QualifiedService, BTreeMap<ContainerId, MachineId>>,
@@ -155,7 +156,7 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
-    pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
+    pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId, ServiceId)>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::shown::Shown>,
@@ -434,7 +435,7 @@ impl DeployPlan {
 
     /// This Deploy removes `services`, by name or by pruning.
     #[cfg(test)]
-    pub(super) fn with_retiring(mut self, services: &[QualifiedService]) -> Self {
+    pub(super) fn with_retiring(mut self, services: &[ServiceKey]) -> Self {
         self.facts.retiring = services.iter().cloned().collect();
         self
     }
@@ -1148,7 +1149,12 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .iter()
                 .filter(|copy| not_switched.holds(copy))
                 .filter_map(|copy| {
-                    Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
+                    Some((
+                        copy.machine_id,
+                        copy.identity(),
+                        copy.handed_off.clone()?,
+                        copy.service_id(),
+                    ))
                 })
                 .collect(),
             image_hints: crate::image::ImageHints::unread(),
@@ -1332,7 +1338,7 @@ fn prune_refusal(
         && (intent.prune_refusal(true).is_some() || snapshot.census_misses().next().is_none());
     intent.prune_refusal(complete).or_else(|| {
         intent.options.admitted_prune.refusal(
-            &obsolete_services(intent, services)
+            &routed_names(&obsolete_services(intent, services), services)
                 .into_iter()
                 .filter(|service| !intent.options.removals.contains(&service.name))
                 .collect::<Vec<_>>(),
@@ -1344,7 +1350,7 @@ fn prune_refusal(
 /// names. Absence is evidence only in a complete snapshot, so a partial one prunes
 /// nothing. A named removal needs no such evidence: it goes ahead on the Servers the
 /// snapshot observed, and the next full Deploy prunes a copy on one it couldn't check.
-fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<QualifiedService> {
+fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<ServiceKey> {
     let services = retirable_services(intent, snapshot);
     let mut retiring = if prune_refusal(intent, &services, snapshot).is_none() {
         obsolete_services(intent, &services)
@@ -1353,9 +1359,9 @@ fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<Qu
     };
     for service in &services {
         if intent.options.removals.contains(&service.identity.name)
-            && !retiring.contains(&service.identity)
+            && !retiring.contains(&service.key())
         {
-            retiring.push(service.identity.clone());
+            retiring.push(service.key());
         }
     }
     retiring
@@ -1741,14 +1747,14 @@ fn retirable_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<S
 fn hostname_handovers(
     intent: &DeployIntent,
     snapshot: &DeploySnapshot,
-    retiring: &[QualifiedService],
+    retiring: &[ServiceKey],
     volume_handovers: &[VolumeHandover],
 ) -> Result<Vec<HostnameHandover>, PlanError> {
     let applied = intent.applied_names();
     let services = snapshot.services_in(&intent.namespace);
     let owners = |signed_only: bool| {
         hostname_owner_services(snapshot.containers.iter().filter(|container| {
-            !retiring.contains(&container.identity()) && (!signed_only || container.signed())
+            !retiring.contains(&container.service_key()) && (!signed_only || container.signed())
         }))
     };
     // A Service this Deploy signs takes a hostname from a publisher not admitted signed
@@ -1816,7 +1822,7 @@ fn hostname_handovers(
 fn volume_handovers(
     intent: &DeployIntent,
     snapshot: &DeploySnapshot,
-    retiring: &[QualifiedService],
+    retiring: &[ServiceKey],
 ) -> Result<Vec<VolumeHandover>, PlanError> {
     let applied = intent.applied_names();
     let mounted = |spec: &RequestedServiceSpec| -> BTreeSet<DockerVolumeName> {
@@ -1834,7 +1840,7 @@ fn volume_handovers(
         container.namespace == intent.namespace
             && container.kind == ployz_core::ContainerKind::ServiceContainer
             && applied.contains(container.service_name())
-            && !retiring.contains(&container.identity())
+            && !retiring.contains(&container.service_key())
     }) {
         let Some(from) = intent
             .target
@@ -1935,7 +1941,7 @@ fn hostname_policy_for(
     namespace: &Namespace,
     requested: &[RequestedServiceSpec],
     snapshot: &DeploySnapshot,
-    (retiring, handovers): (&[QualifiedService], &[HostnameHandover]),
+    (retiring, handovers): (&[ServiceKey], &[HostnameHandover]),
     options: &PlanOptions,
 ) -> Result<Vec<DeployWarning>, PlanError> {
     reject_hostname_conflicts(
@@ -2044,12 +2050,16 @@ fn assemble_plan(
     );
     if prune_refusal == Some(PruneRefusal::RemovalsOnly) {
         warnings.extend(
-            would_remove
-                .iter()
-                .filter(|service| !retiring.contains(service))
-                .map(|service| DeployWarning::NotInStore {
-                    service: service.clone(),
-                }),
+            routed_names(
+                &would_remove
+                    .iter()
+                    .filter(|service| !retiring.contains(service))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                &retirable,
+            )
+            .into_iter()
+            .map(|service| DeployWarning::NotInStore { service }),
         );
     }
     warnings.extend(hostname_policy_for(
@@ -2350,7 +2360,7 @@ fn assemble_plan(
         groups,
         volumes,
         retiring,
-        would_remove,
+        would_remove: routed_names(&would_remove, &retirable),
         preserved_volumes,
         prune_refusal,
         warnings,
@@ -2457,7 +2467,7 @@ fn reject_hostname_conflicts(
     namespace: &Namespace,
     requested: &[RequestedServiceSpec],
     snapshot: &DeploySnapshot,
-    (retiring, handovers): (&[QualifiedService], &[HostnameHandover]),
+    (retiring, handovers): (&[ServiceKey], &[HostnameHandover]),
     options: &PlanOptions,
 ) -> Result<(), PlanError> {
     // A full Deploy may transfer a hostname from a Service it retires after desired work
@@ -2479,7 +2489,7 @@ fn reject_hostname_conflicts(
         };
         hostname_owner_services(snapshot.containers.iter().filter(|container| {
             let identity = container.identity();
-            !retiring.contains(&identity)
+            !retiring.contains(&container.service_key())
                 && !handed_over(&identity)
                 && (!signs || container.signed())
         }))
@@ -2525,12 +2535,17 @@ fn resolved_id(services: &[ServiceObservation], name: &ServiceName) -> Option<Se
         .map(|service| service.service_id)
 }
 
+/// The name each of `keys` routes under now, as a person reads it, in the order given.
+fn routed_names(keys: &[ServiceKey], services: &[ServiceObservation]) -> Vec<QualifiedService> {
+    keys.iter()
+        .filter_map(|key| services.iter().find(|service| service.key() == *key))
+        .map(|service| service.identity.clone())
+        .collect()
+}
+
 /// Find observed Services absent from the full target, excluding reserved namespaces.
 /// The caller must apply the intent's prune refusal before deleting them.
-fn obsolete_services(
-    intent: &DeployIntent,
-    services: &[ServiceObservation],
-) -> Vec<QualifiedService> {
+fn obsolete_services(intent: &DeployIntent, services: &[ServiceObservation]) -> Vec<ServiceKey> {
     if intent.namespace.is_system() {
         return Vec::new();
     }
@@ -2549,7 +2564,7 @@ fn obsolete_services(
                     .is_some_and(|resolved| resolved.service_id == service.service_id)
             })
         })
-        .map(|service| service.identity.clone())
+        .map(ServiceObservation::key)
         .collect()
 }
 
@@ -2592,13 +2607,13 @@ fn check_removals(intent: &DeployIntent) -> Result<(), PlanError> {
 /// sibling, whose own wait then never ends.
 fn removal_operations(
     services: &[ServiceObservation],
-    obsolete: &[QualifiedService],
+    obsolete: &[ServiceKey],
     first: usize,
 ) -> (Vec<DeployOperation>, Vec<Stage>) {
     let obsolete = obsolete.iter().collect::<BTreeSet<_>>();
     let (pending, rest): (Vec<_>, Vec<_>) = services
         .iter()
-        .filter(|service| obsolete.contains(&service.identity))
+        .filter(|service| obsolete.contains(&service.key()))
         .flat_map(|service| service.containers_for(ContainerAction::Remove))
         .partition(|container| *container.as_observation().rotation() == CopyRotation::Pending);
     let serial = first..first + pending.len();

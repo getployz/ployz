@@ -68,6 +68,14 @@ fn ended(results: &[(&str, ServiceResult)]) -> Vec<ServiceOutcome> {
         .collect()
 }
 
+/// The Service the test copies of `api` belong to.
+fn api_key() -> ployz_core::ServiceKey {
+    ployz_core::ServiceKey::new(
+        api().namespace,
+        observation(&machine('1'), &container('a'), running()).service_id(),
+    )
+}
+
 fn api() -> QualifiedService {
     QualifiedService::new(test_namespace(), ServiceName::parse("api").unwrap())
 }
@@ -1706,7 +1714,7 @@ impl CopyLifecycle for Scripted {
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
-        service: &QualifiedService,
+        (service, _service_id): (&QualifiedService, Option<ployz_core::ServiceId>),
     ) -> Result<ployz_core::HandoffsRestored, RpcError> {
         unit(self.next(Call::Restore(*machine_id, run.clone())))?;
         let mut copies = self.copies.lock().unwrap();

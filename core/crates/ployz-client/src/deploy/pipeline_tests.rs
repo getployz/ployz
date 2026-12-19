@@ -1335,6 +1335,27 @@ mod picks {
     }
 
     #[test]
+    fn a_leftover_under_another_name_never_speaks_for_a_serving_service() {
+        // A Service serving shop, with a stopped copy it left under web.
+        let serving = vec![named(1, 'b', 1, "shop"), left(named(2, 'b', 0, "web"))];
+
+        let both = deploy(&["shop", "web"], serving.clone());
+        assert!(both.is_ok(), "{:?}", both.err());
+
+        let web = deploy(&["web"], serving).unwrap();
+        let ids = web
+            .operations()
+            .iter()
+            .filter_map(|operation| operation.spec().map(|spec| spec.service_id))
+            .collect::<Vec<_>>();
+        assert!(
+            !ids.contains(&service_id('b')),
+            "web took over the Service serving shop: {:?}",
+            web.operations()
+        );
+    }
+
+    #[test]
     fn applying_the_older_name_of_a_service_mid_rename_retires_none_of_it() {
         let plan = deploy(
             &["web"],
@@ -1372,6 +1393,11 @@ mod picks {
         // takes it over.
         let plan =
             deploy_web(vec![named(1, 'b', 1, "web"), left(named(2, 'c', 0, "web"))]).unwrap();
+        assert!(
+            !retired(&plan).contains(&named(1, 'b', 1, "web").container_id),
+            "the live Service was retired: {:?}",
+            plan.operations()
+        );
         let ids = plan
             .operations()
             .iter()

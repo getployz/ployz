@@ -30,7 +30,7 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         .facts
         .handed_off
         .iter()
-        .filter(|(machine_id, service, run)| {
+        .filter(|(machine_id, service, run, _)| {
             run != shared.plan.run()
                 && service.namespace == *shared.plan.namespace
                 && first.contains_key(&service.name)
@@ -39,7 +39,7 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         .collect::<Vec<_>>();
     let operation = held
         .iter()
-        .filter_map(|(_, service, _)| first.get(&service.name).copied())
+        .filter_map(|(_, service, _, _)| first.get(&service.name).copied())
         .min()?;
     if cancellation.is_cancelled() {
         return Some(StopAt {
@@ -47,15 +47,18 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             error: ExecutionError::Cancelled,
         });
     }
-    let answers = join_all(held.iter().map(|(machine_id, service, run)| async move {
-        client
-            .restore_and_fence_handoff(machine_id, run, service)
-            .await
-            .map_err(|error| shared.report.failed_on(*machine_id, error).0)
-    }))
+    let answers = join_all(
+        held.iter()
+            .map(|(machine_id, service, run, service_id)| async move {
+                client
+                    .restore_and_fence_handoff(machine_id, run, (service, Some(*service_id)))
+                    .await
+                    .map_err(|error| shared.report.failed_on(*machine_id, error).0)
+            }),
+    )
     .await;
     let mut ended: BTreeMap<&ServiceName, PartwayService> = BTreeMap::new();
-    for ((machine_id, service, _), answer) in held.iter().zip(answers) {
+    for ((machine_id, service, _, _), answer) in held.iter().zip(answers) {
         let partway = ended
             .entry(&service.name)
             .or_insert_with(|| PartwayService {

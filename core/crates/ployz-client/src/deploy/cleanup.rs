@@ -1123,7 +1123,11 @@ pub async fn start_or_take_back_handoff<C: CopyLifecycle>(
         return start_unless_replaced(client, &observed).await;
     };
     let restored = client
-        .restore_and_fence_handoff(machine_id, &run, &observed.identity())
+        .restore_and_fence_handoff(
+            machine_id,
+            &run,
+            (&observed.identity(), Some(observed.service_id())),
+        )
         .await;
     after_restore(client, machine_id, container_id, &restored).await
 }
