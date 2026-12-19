@@ -194,21 +194,27 @@ fn build_under_rule(
             ))?);
         }
         // A Service that runs another's image rolls out with that build.
-        let consumers: Vec<rule::Built> = body
-            .services
-            .iter()
-            .filter_map(|service| {
-                let producer = built
-                    .iter()
-                    .find(|built| Some(&built.service) == service.image_from.as_ref())?;
-                Some(rule::Built {
-                    service: service.name.clone(),
-                    template: rule.templates.get(&service.name)?.clone(),
-                    image: producer.image.clone(),
-                    claim: producer.claim.clone(),
-                })
-            })
-            .collect();
+        let mut consumers = Vec::new();
+        for service in &body.services {
+            let Some(producer) = built
+                .iter()
+                .find(|built| Some(&built.service) == service.image_from.as_ref())
+            else {
+                continue;
+            };
+            let template = rule
+                .templates
+                .get(&service.name)
+                .ok_or(BuildCommandError::Rule(
+                    "the rule holds no spec for a Service that runs another's image",
+                ))?;
+            consumers.push(rule::Built {
+                service: service.name.clone(),
+                template: template.clone(),
+                image: producer.image.clone(),
+                claim: producer.claim.clone(),
+            });
+        }
         built.extend(consumers);
         let rolled = runtime.block_on(until_cancelled(
             &cancellation,

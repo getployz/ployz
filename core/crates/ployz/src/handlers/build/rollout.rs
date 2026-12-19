@@ -184,7 +184,8 @@ pub(super) async fn roll_out(
         ttl: LEASE_TTL,
         patience: LEASE_PATIENCE,
     };
-    let leases = match Leases::acquire(&calls, &ask, &machines.keys().copied().collect()).await {
+    let signed: BTreeSet<MachineId> = rule.machines.iter().copied().collect();
+    let leases = match Leases::acquire(&calls, &ask, &signed).await {
         Ok(leases) => leases,
         Err(LeaseError::Held {
             machine,
@@ -207,7 +208,14 @@ pub(super) async fn roll_out(
     let unreached = leases.unreached().clone();
     let leases = Mutex::new(leases);
     let failures = {
-        let deploy = replace_everywhere(runner, &rule.namespace, machines, built, run, &leases);
+        let deploy = replace_everywhere(
+            runner,
+            &rule.namespace,
+            (machines, &signed),
+            built,
+            run,
+            &leases,
+        );
         tokio::pin!(deploy);
         loop {
             tokio::select! {
@@ -229,7 +237,7 @@ pub(super) async fn roll_out(
 async fn replace_everywhere(
     runner: &Runner,
     namespace: &Namespace,
-    machines: &BTreeMap<MachineId, RuleMachine>,
+    (machines, signed): (&BTreeMap<MachineId, RuleMachine>, &BTreeSet<MachineId>),
     built: &[Built],
     run: &DeploymentLogId,
     leases: &Mutex<Leases>,
@@ -320,6 +328,24 @@ async fn replace_everywhere(
             },
             run: Some(run.clone()),
         };
+        let placed: Vec<MachineId> = if all
+            .iter()
+            .any(|copy| copy.kind == ContainerKind::ServiceContainer)
+        {
+            Vec::new()
+        } else {
+            // No copy listed anywhere is evidence of none only when every Server answered.
+            let answered = listed.keys().copied().collect();
+            let first_copy = leases.lock().await.first_copy(signed, &answered);
+            if let Err(refused) = first_copy {
+                failures.push(format!(
+                    "{}: its first copy needs every Server of the rule listed, and these weren't: {:?}",
+                    service.service, refused.unleased
+                ));
+                continue;
+            }
+            first_placement(&service.template.mode, listed.keys().copied())
+        };
         // The hook runs once per build, on the first Server leased, before any new copy.
         if service.template.pre_deploy.is_some()
             && let Some((machine, copies)) = listed.values().next()
@@ -355,27 +381,6 @@ async fn replace_everywhere(
                 }
             }
         }
-        let placed: Vec<MachineId> = if all
-            .iter()
-            .any(|copy| copy.kind == ContainerKind::ServiceContainer)
-        {
-            Vec::new()
-        } else {
-            // No copy listed anywhere is evidence of none only when every Server answered.
-            let answered = listed.keys().copied().collect();
-            let first_copy = leases
-                .lock()
-                .await
-                .first_copy(&machines.keys().copied().collect(), &answered);
-            if let Err(refused) = first_copy {
-                failures.push(format!(
-                    "{}: its first copy needs every Server of the rule listed, and these weren't: {:?}",
-                    service.service, refused.unleased
-                ));
-                continue;
-            }
-            first_placement(&service.template.mode, listed.keys().copied())
-        };
         for (id, (machine, copies)) in &listed {
             let olds: Vec<&RuleCopy> = copies
                 .iter()
@@ -432,7 +437,10 @@ async fn settle(
         })
     };
     let mut settled = false;
-    for copy in &listed {
+    // Oldest first, so each retired copy's replacement still stands when it goes.
+    let mut oldest_first: Vec<&RuleCopy> = listed.iter().collect();
+    oldest_first.sort_by_key(|copy| copy.r#gen);
+    for copy in oldest_first {
         let Some(service) = built.iter().find(|service| service.service == copy.service) else {
             continue;
         };
@@ -442,10 +450,17 @@ async fn settle(
                 Some(CopyRotation::Pending | CopyRotation::Out) | None
             ) || copy.rotation == Some(CopyRotation::In)
                 && copy.replaced_by.as_ref().is_some_and(routed));
-        if stale {
-            retire(runner, machine, service, lease, copy.id).await?;
-            settled = true;
+        if !stale {
+            continue;
         }
+        let retired = retire(runner, machine, service, lease, copy.id).await;
+        // A copy out of routing this rule didn't make, such as one a person is starting,
+        // stays.
+        if retired.is_err() && copy.rotation != Some(CopyRotation::In) {
+            continue;
+        }
+        retired?;
+        settled = true;
     }
     if settled {
         return copies(runner, machine, &first.claim, lease).await;

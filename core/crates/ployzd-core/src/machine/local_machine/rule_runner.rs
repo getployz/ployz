@@ -21,7 +21,7 @@ use ployz_core::{
 };
 
 use super::{
-    Admit, AdmittedSpec, Error, LocalMachine,
+    Admit, AdmittedBy, AdmittedSpec, Error, LocalMachine,
     call::Call,
     consumption::floor_key,
     deploy_lease::{DeployFence, Touches, under},
@@ -514,8 +514,8 @@ impl LocalMachine {
 
     /// Take a copy of the rule's Service out of routing and remove it, once a copy this
     /// Server made to replace it runs and is routed, so a runner can't lower what serves.
-    /// A copy out of routing, and a pre-deploy hook of the rule that has exited, are
-    /// removed as they are. Anonymous Volumes go only with a replaced copy.
+    /// A copy out of routing that this rule made, and a pre-deploy hook of the rule that
+    /// has exited, are removed as they are. Anonymous Volumes go only with a replaced copy.
     ///
     /// # Errors
     /// As [`Self::built`] and [`Self::rule_fence`], [`Error::RuleRunnerRefused`] for a
@@ -558,9 +558,24 @@ impl LocalMachine {
             ContainerKind::ServiceContainer
                 if matches!(old.rotation(), CopyRotation::Pending | CopyRotation::Out) =>
             {
+                // Only a copy this rule made: a person's copy coming up is theirs.
+                let admitted = self
+                    .docker()?
+                    .lifecycle()
+                    .admitted_by(&old.container_id)
+                    .await?;
+                if !matches!(admitted, Some(AdmittedBy::Rule { rule: made_by, .. }) if made_by == rule.rule)
+                {
+                    return Err(refused(RuleRunnerRefusal::NotTheRules));
+                }
                 vec![ContainerWant::Gone {
                     container: locator,
-                    drain: Drain::NONE,
+                    // An Out copy may still finish requests a proxy sent it.
+                    drain: if *old.rotation() == CopyRotation::Out {
+                        Drain::DEFAULT
+                    } else {
+                        Drain::NONE
+                    },
                     anonymous_volumes: AnonymousVolumes::keep(),
                 }]
             }
