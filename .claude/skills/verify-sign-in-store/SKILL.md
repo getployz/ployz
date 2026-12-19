@@ -102,7 +102,7 @@ The same broken state has four more routes, each with its own test:
 cd core && cargo nextest run -p ployz-verify sign_in_store --no-capture
 ```
 
-Expected: `19 tests run: 19 passed`. `current_code_breaks_only_the_finding` prints `as is: 114773 states`, and `the_fix_keeps_an_approved_sign_in` prints `fixed: 92647 states`. Each story prints under its test's name. A warm run takes about 2 s of nextest time. PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it on every run that is not a push, within a 30-minute limit, so a red model shows there, not on the PR.
+Expected: `19 tests run: 19 passed`. `current_code_breaks_only_the_finding` prints `as is: 114773 states`, and `the_fix_keeps_an_approved_sign_in` prints `fixed: 92647 states`. Each story prints under its test's name. A warm run takes about 2 s of nextest time. PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it nightly and on a manual run, within a 30-minute limit, so a red model shows there, not on the PR.
 
 Read the tests in four groups.
 - **The finding, on the code as it is.**

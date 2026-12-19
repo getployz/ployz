@@ -118,7 +118,7 @@ The properties, each one sentence:
 cd core && cargo nextest run -p ployz-verify pool_ownership --no-capture
 ```
 
-`cd core && cargo test -p ployz-verify pool_ownership -- --nocapture` runs the same tests. On a warm build, nextest's Summary line puts the twenty-one tests under a second; the whole command, with cargo's build check, took 0.8 to 3.6 seconds of wall time over three runs; the slowest was the first after an edit, which relinks the test binary. The code as it is has 735 states and the fix 966 (`current_code_breaks_only_the_findings` and `an_intent_keeps_one_owner` print them). Each story prints under its test's name, in brackets above it (`first_path`). PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it on every run that is not a push, within a 30-minute limit, so a red model shows there, not on the PR.
+`cd core && cargo test -p ployz-verify pool_ownership -- --nocapture` runs the same tests. On a warm build, nextest's Summary line puts the twenty-one tests under a second; the whole command, with cargo's build check, took 0.8 to 3.6 seconds of wall time over three runs; the slowest was the first after an edit, which relinks the test binary. The code as it is has 735 states and the fix 966 (`current_code_breaks_only_the_findings` and `an_intent_keeps_one_owner` print them). Each story prints under its test's name, in brackets above it (`first_path`). PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it nightly and on a manual run, within a 30-minute limit, so a red model shows there, not on the PR.
 
 The run is green when all twenty-one tests pass. Read them as five groups.
 

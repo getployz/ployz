@@ -52,7 +52,7 @@ Each store call is one step, because `record` (`deployment/record.rs`), `claim` 
 What `record(RunEvidence::Alive)` returns, as the model reads it:
 
 - `Ok(Running)` or `Ok(Cancelling)`: the Alive arm calls `running` (`deployment/record.rs`), which passes both (`running` in `core/crates/ployz-store/src/deployment/mod.rs`).
-- `Ok(Unknown)`: the Alive arm skips `running` for an Unknown Deployment and only restamps it through `lose_runner`, which leaves an ended one as it was (`deployment/record.rs`). The owner check still passes, since the takeover leaves the runner column (`record`'s owner check, `claim`'s takeover).
+- `Ok(Unknown)`: the Alive arm skips `running` for an Unknown Deployment and only records the lost runner through `lose_runner`, which leaves an ended one as it was when no cleanup is pending (`deployment/record.rs`). The owner check still passes, since the takeover leaves the runner column (`record`'s owner check, `claim`'s takeover).
 - `Err(conflict "This Deployment already ended")`: `running` refuses an Applied, Failed or Cancelled one (`ended` in `deployment/mod.rs`).
 - `Err(unavailable)`: `store_call` gave up waiting or running (`bounded` in `core/crates/ployz-client/src/sdk/store_call.rs`). The model allows one such failure (`failing`).
 
@@ -73,11 +73,11 @@ cd core && cargo nextest run -p ployz-verify runner_standing --no-capture
 A warm run of the twenty tests takes about a second. The model has four shapes, built in the tests module:
 
 - `as_is()`: the code as it is.
-- `as_was()`: the code before `Standing`, which is `as_is` with four `Broken` flags set: `latch_does_not_stick`, `ended_reads_as_keep`, `unknown_reads_as_keep` and `no_resend`.
+- `as_was()`: the code before `Standing`, with fb3666c754's cancel token kept so that `HEEDS_CANCEL` names only that code's own gaps, which is `as_is` with four `Broken` flags set: `latch_does_not_stick`, `ended_reads_as_keep`, `unknown_reads_as_keep` and `no_resend`.
 - `store_fixed()`: the code as it is with a store change the code does not have (`store_fix`), described under What is still open.
 - `failing(model)`: any of them with one `standing()` read that may fail.
 
-With one failed read, the code as it is has 592 states, the code as it was 756, and the store fix 592. `the_code_loses_an_outcome_only_after_deleting_volumes`, `the_code_as_it_was_breaks_only_the_findings` and `a_converting_store_would_keep_the_outcome_and_the_deletions` print the counts. Each story prints under its test's name, in brackets above it (`first_break`). PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it on every run that is not a push, within a 30-minute limit, so a red model shows there, not on the PR.
+With one failed read, the code as it is has 592 states, the code as it was 756, and the store fix 592. `the_code_loses_an_outcome_only_after_deleting_volumes`, `the_code_as_it_was_breaks_only_the_findings` and `a_converting_store_would_keep_the_outcome_and_the_deletions` print the counts. Each story prints under its test's name, in brackets above it (`first_break`). PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it nightly and on a manual run, within a 30-minute limit, so a red model shows there, not on the PR.
 
 The run is green when all twenty tests pass. Read them as five groups.
 

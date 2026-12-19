@@ -1409,9 +1409,9 @@ mod tests {
         }
     }
 
-    /// The code before `Standing`: no latch, an ended Deployment's conflict read as keep,
-    /// `connecting` and the gate going on after Unknown, and a refused `Executed`
-    /// returned as it is.
+    /// The code before `Standing`, with fb3666c754's cancel token kept: no latch, an
+    /// ended Deployment's conflict read as keep, `connecting` and the gate going on after
+    /// Unknown, and a refused `Executed` returned as it is.
     fn as_was() -> RunnerStanding {
         as_is_without(Broken {
             latch_does_not_stick: true,
