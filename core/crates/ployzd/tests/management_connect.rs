@@ -2664,6 +2664,10 @@ async fn a_rule_runner_without_a_github_token_is_refused_on_its_own_stream() {
                 ployz_core::RuleRunnerReply::Refused(error) => error.code,
                 other @ (ployz_core::RuleRunnerReply::CheckedIn(_)
                 | ployz_core::RuleRunnerReply::Granted(_)
+                | ployz_core::RuleRunnerReply::LeaseAcquired(_)
+                | ployz_core::RuleRunnerReply::LeaseRenewed(_)
+                | ployz_core::RuleRunnerReply::LeaseReleased(_)
+                | ployz_core::RuleRunnerReply::Copies(_)
                 | ployz_core::RuleRunnerReply::Ensured(_)) => {
                     panic!("an unauthenticated request was answered: {other:?}")
                 }
