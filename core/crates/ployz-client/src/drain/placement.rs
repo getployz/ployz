@@ -1042,7 +1042,7 @@ pub async fn retire_old<C: MachineOperations>(
         match cleanup::retire_listed(
             client,
             old,
-            &BTreeSet::from([*new]),
+            (&old.service, &BTreeSet::from([*new])),
             ProxyWait::UntilUnlisted,
             AnonymousVolumes::keep(),
             cancellation,

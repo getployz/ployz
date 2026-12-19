@@ -972,7 +972,9 @@ impl Scripted {
                 } else {
                     ployz_core::LastInRefused::Routes {
                         siblings: live.iter().map(|(sibling, _)| *sibling).collect(),
-                        service: live.first().map(|(_, routed_as)| routed_as.clone()),
+                        service: live
+                            .first()
+                            .map(|(_, routed_as)| Box::new(routed_as.clone())),
                     }
                 });
                 return Decision::Refused(refused);

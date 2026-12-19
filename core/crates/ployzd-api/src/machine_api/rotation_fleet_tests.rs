@@ -952,7 +952,7 @@ async fn out_while_a_proxy_has_not_acked() {
         last_in_refused(&reply),
         Some(&ployz_core::LastInRefused::Routes {
             siblings: BTreeSet::from([b]),
-            service: Some(service("api")),
+            service: Some(Box::new(service("api"))),
         })
     );
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
@@ -1012,7 +1012,7 @@ async fn a_listed_proxy_that_never_answers_does_not_waive_the_last_in_guard() {
         last_in_refused(&reply),
         Some(&ployz_core::LastInRefused::Routes {
             siblings: BTreeSet::from([b]),
-            service: Some(service("api")),
+            service: Some(Box::new(service("api"))),
         })
     );
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);

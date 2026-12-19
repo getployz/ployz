@@ -405,7 +405,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         match cleanup::retire_listed(
             client,
             &copy,
-            &listed,
+            (&group, &listed),
             proxy_wait,
             anonymous_volumes,
             cancellation,

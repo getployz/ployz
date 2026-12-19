@@ -231,6 +231,36 @@ pub fn derive_services(
     services
 }
 
+/// The Service a Deploy of `name` updates among `services`, all in one Namespace: the one
+/// whose serving copies hold the name, or, when none serves it, the newest whose other
+/// copies carry it, so a Service that only stopped is still itself.
+///
+/// # Errors
+///
+/// Returns both Service IDs when copies of two serve the name.
+pub fn service_for_name<'a>(
+    services: &'a [ServiceObservation],
+    name: &crate::ServiceName,
+) -> Result<Option<&'a ServiceObservation>, (ServiceId, ServiceId)> {
+    let mut serving = services.iter().filter(|service| service.holds_name(name));
+    match (serving.next(), serving.next()) {
+        (Some(first), Some(second)) => Err((first.service_id, second.service_id)),
+        (Some(only), None) => Ok(Some(only)),
+        (None, _) => Ok(services
+            .iter()
+            .filter(|service| {
+                service
+                    .containers
+                    .iter()
+                    .any(|container| container.as_observation().service_name() == name)
+            })
+            .max_by_key(|service| {
+                crate::newest(service.members().map(ContainerRef::as_observation))
+                    .map(ContainerObservation::recency_key)
+            })),
+    }
+}
+
 /// Role-proven Service Containers from mixed wire observations. Hook Containers are dropped.
 #[must_use]
 pub fn service_containers(

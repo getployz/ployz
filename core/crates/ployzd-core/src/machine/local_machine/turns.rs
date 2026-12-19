@@ -427,12 +427,6 @@ impl LocalMachine {
         Ok(turn)
     }
 
-    /// `service`'s claim, held until dropped, as an effect on one of its copies holds it.
-    #[cfg(test)]
-    pub(super) async fn claim_service(&self, service: &QualifiedService) -> Claimed {
-        self.claim(Work::Service(service.clone()).commit()).await
-    }
-
     #[cfg(test)]
     pub(super) async fn claim_whole(&self) -> Claimed {
         self.claim_all(&Work::Whole).await

@@ -849,7 +849,7 @@ impl LocalMachine {
         );
         refusal.last_in = Some(LastInRefused::Routes {
             siblings: siblings.into_iter().map(|(sibling, _)| sibling).collect(),
-            service: Some(routed_as),
+            service: Some(Box::new(routed_as)),
         });
         Ok(Some(refusal))
     }

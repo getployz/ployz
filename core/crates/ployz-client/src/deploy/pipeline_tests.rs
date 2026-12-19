@@ -1279,14 +1279,16 @@ mod picks {
     fn retired(plan: &DeployPlan) -> Vec<ContainerId> {
         plan.operations()
             .iter()
-            .filter_map(|operation| match operation {
-                ployz_core::DeployOperation::RemoveContainer {
-                    container_id,
-                    purpose: ployz_core::RemoveContainerPurpose::Retire,
-                    ..
-                } => Some(*container_id),
-                _ => None,
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    ployz_core::DeployOperation::RemoveContainer {
+                        purpose: ployz_core::RemoveContainerPurpose::Retire,
+                        ..
+                    }
+                )
             })
+            .filter_map(ployz_core::DeployOperation::container_id)
             .collect()
     }
 

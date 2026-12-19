@@ -924,15 +924,17 @@ fn placed_on(
         .iter()
         .filter_map(DeployOperation::container_id)
         .collect();
-    let observed = snapshot.services_in(namespace);
+    let observed_services = snapshot.services_in(namespace);
     planned
         .groups
         .iter()
         .filter_map(ServiceGroup::service)
         .map(|service| {
-            let kept = observed
+            let kept = observed_services
                 .iter()
-                .filter(|observed| observed.holds_name(service))
+                .filter(|observed| {
+                    resolved_id(&observed_services, service) == Some(observed.service_id)
+                })
                 .flat_map(|observed| &observed.containers)
                 .map(ServiceContainer::as_observation)
                 .filter(|copy| !named.contains(&copy.container_id))
@@ -963,15 +965,15 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
         .iter()
         .filter_map(ServiceGroup::service)
         .collect::<Vec<_>>();
-    let running = snapshot
-        .services_in(namespace)
+    let services = snapshot.services_in(namespace);
+    let running = services
         .iter()
         .flat_map(|observed| {
             // A copy counts under the name this Deploy gives its Service, whatever name a
             // rename left it under.
             let name = deployed
                 .iter()
-                .find(|name| observed.holds_name(name))
+                .find(|name| resolved_id(&services, name) == Some(observed.service_id))
                 .map_or_else(|| observed.identity.name.clone(), |name| (*name).clone());
             observed
                 .containers
@@ -2517,9 +2519,9 @@ fn reject_hostname_conflicts(
 
 /// The Service ID a Deploy of `name` updates: the Service a serving copy of which holds it.
 fn resolved_id(services: &[ServiceObservation], name: &ServiceName) -> Option<ServiceId> {
-    services
-        .iter()
-        .find(|service| service.holds_name(name))
+    ployz_core::service_for_name(services, name)
+        .ok()
+        .flatten()
         .map(|service| service.service_id)
 }
 
@@ -2539,7 +2541,14 @@ fn obsolete_services(
         .collect::<BTreeSet<_>>();
     services
         .iter()
-        .filter(|service| !declared.iter().any(|name| service.holds_name(name)))
+        .filter(|service| {
+            !declared.iter().any(|name| {
+                ployz_core::service_for_name(services, name)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|resolved| resolved.service_id == service.service_id)
+            })
+        })
         .map(|service| service.identity.clone())
         .collect()
 }
@@ -2765,15 +2774,19 @@ fn refuse_one_service_under_two_names(
     requested: &[RequestedServiceSpec],
     services: &[ServiceObservation],
 ) -> Result<(), PlanError> {
-    for service in services {
-        let mut held = requested
-            .iter()
-            .filter(|spec| service.holds_name(&spec.name));
-        if let (Some(first), Some(second)) = (held.next(), held.next()) {
+    let mut resolved = BTreeMap::<ServiceId, &ServiceName>::new();
+    for spec in requested {
+        let Some(service) = ployz_core::service_for_name(services, &spec.name)
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        if let Some(first) = resolved.insert(service.service_id, &spec.name) {
             return Err(PlanError::OneServiceTwoNames {
                 service_id: service.service_id,
-                first: first.name.clone(),
-                second: second.name.clone(),
+                first: first.clone(),
+                second: spec.name.clone(),
             });
         }
     }
@@ -2785,17 +2798,13 @@ fn refuse_name_held_twice(
     spec: &RequestedServiceSpec,
     services: &[ServiceObservation],
 ) -> Result<(), PlanError> {
-    let mut holders = services
-        .iter()
-        .filter(|service| service.holds_name(&spec.name));
-    if let (Some(first), Some(second)) = (holders.next(), holders.next()) {
-        return Err(PlanError::NameHeldTwice {
+    ployz_core::service_for_name(services, &spec.name)
+        .map(|_| ())
+        .map_err(|(first, second)| PlanError::NameHeldTwice {
             service: spec.name.clone(),
-            first: first.service_id,
-            second: second.service_id,
-        });
-    }
-    Ok(())
+            first,
+            second,
+        })
 }
 
 /// One Service to place, with what the Cluster already runs of it.
@@ -2824,9 +2833,10 @@ fn plan_one_service<'snapshot>(
     };
     let (machines, away) = spread_machines(&spread, namespace, snapshot, options, order)?;
     spread.wait_for(&away);
-    let existing = services.iter().find(|service| {
-        service.identity.namespace == *namespace && service.holds_name(&requested.name)
-    });
+    let existing = ployz_core::service_for_name(services, &requested.name)
+        .ok()
+        .flatten()
+        .filter(|service| service.identity.namespace == *namespace);
     let (service_id, current, hooks) = match existing {
         None => (ServiceId::random(), &[][..], &[][..]),
         Some(service) => {

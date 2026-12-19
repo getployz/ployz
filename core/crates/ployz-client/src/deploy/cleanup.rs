@@ -746,7 +746,7 @@ pub async fn send_out_retrying_last_in<C: CopyLifecycle>(
         };
         let retry = match (&refusal.reason, &refusal.last_in) {
             (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings, service })) => {
-                let routed_as = service.as_ref().unwrap_or(&copy.service);
+                let routed_as = service.as_deref().unwrap_or(&copy.service);
                 routed_elsewhere(client, copy, (routed_as, siblings), cancellation, deadline).await
             }
             (ContainerRefusalReason::LastIn, _) => {
@@ -839,10 +839,12 @@ pub enum NotListed {
     Error(RpcError),
 }
 
+/// `listed` names the new copies and the name they route under, which a rename leaves
+/// other than `copy`'s own.
 pub async fn retire_listed<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    listed: &BTreeSet<ContainerId>,
+    (routed_as, listed): (&QualifiedService, &BTreeSet<ContainerId>),
     proxy_wait: ProxyWait,
     anonymous_volumes: AnonymousVolumes,
     cancellation: &CancellationToken,
@@ -851,7 +853,7 @@ pub async fn retire_listed<C: CopyLifecycle>(
     let waited = wait_listed_until(
         client,
         Observer::Machine(copy.machine_id),
-        &copy.service,
+        routed_as,
         &Listed {
             ids: listed.clone(),
             publishes_hostname: copy.publishes_hostname,

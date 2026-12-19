@@ -59,9 +59,9 @@ impl<'unasked> PlacementReservations<'unasked> {
         let mut budget = (self.capacity.clone(), self.sockets.clone());
         let reservations = requested
             .map(|spec| {
-                let observed = observed
-                    .iter()
-                    .find(|service| service.holds_name(&spec.name));
+                let observed = ployz_core::service_for_name(observed, &spec.name)
+                    .ok()
+                    .flatten();
                 reserve_replicated_service_demand(
                     &mut budget,
                     spec,
