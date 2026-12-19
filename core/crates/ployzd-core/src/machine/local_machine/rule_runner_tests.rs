@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use super::super::{
     rule_deploy::{Registry, RuleDeployRefusal},
     rule_grant::tests::{
-        BUILDER_SHA, COMMIT, Fixture, claim_for, claims, commit, fixture, github, now, rule_for,
+        BUILDER_SHA, COMMIT, Fixture, claim_for, claims, commit, fixture, github, holder, now,
+        recipient, rule_for,
     },
 };
 use super::*;
@@ -650,6 +651,51 @@ async fn a_runner_deploys_only_what_the_held_rule_approves() {
     let hook = request(built_token(), &spec, "pre_deploy_hook");
     fixture
         .runner_deploy(&hook, ContainerKind::PreDeployHook, &counted(commit()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_grant_is_only_for_a_run_of_the_rules_own_repository() {
+    let fixture = fixture().await;
+    let (rule, install) = fixture.runner_rule(&fixture.runner_spec(&fixture.sealed("db")));
+    let aud = ployz_core::check_in_audience(&fixture.cluster);
+    fixture
+        .check_in(
+            &check_in_with(token(&aud, "check-in", |_| {}), Some(install)),
+            &counted(commit()),
+        )
+        .await
+        .unwrap();
+    let grant_aud = claim_for(fixture.cluster, &rule).audience().unwrap();
+    let request = |token: GithubToken| RuleRunnerGrant {
+        rule: rule.rule,
+        token,
+        service: web(),
+        commit: commit(),
+        authority: CommitAuthority::Head,
+        recipient: recipient(),
+        holder: holder(),
+        repository: ployz_core::BuildGrantRepository::parse("ployz-build/web").unwrap(),
+        sealed: Some(fixture.record.clone()),
+        reader: None,
+    };
+    let github = counted(commit());
+    // Another repository's run, even one naming this rule's build in its audience.
+    let other = request(token(&grant_aud, "other-repo", |claims| {
+        claims["repository_id"] = json!("777");
+        claims["repository"] = json!("Ployz-test/other");
+    }));
+    assert_eq!(
+        why(fixture
+            .machine
+            .rule_runner_grant(&other, &github, now())
+            .await),
+        "claim ClaimRepositoryId"
+    );
+    fixture
+        .machine
+        .rule_runner_grant(&request(token(&grant_aud, "own", |_| {})), &github, now())
         .await
         .unwrap();
 }
