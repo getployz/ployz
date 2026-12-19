@@ -874,6 +874,10 @@ async fn an_exec_whose_container_cannot_be_read_never_starts() {
 /// A Device whose key also holds Cloud's slot runs a command Docker can't start, as for a
 /// mistyped name. Its client gets Docker's exit code, and removing the Device finds nothing
 /// to stop: no process in the Container could be that command.
+///
+/// The stand-in Container's cgroup is the test runner's, which other processes enter from
+/// outside, as an orphan does. One that enters while the exec runs could be the command, so
+/// the client then learns that instead of an exit, and the removal stops it once it's gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_exec_docker_could_not_start_leaves_its_removal_nothing_to_stop() {
     let root = TestDir::new("ployzd-exec-unstarted");
@@ -901,21 +905,25 @@ async fn an_exec_docker_could_not_start_leaves_its_removal_nothing_to_stop() {
     while let Some(payload) = output.message().await.unwrap() {
         frames.push(ExecResponseFrame::decode(&payload).unwrap());
     }
-    assert_eq!(
-        frames,
-        [
-            ExecResponseFrame::ExecId("slow".into()),
-            ExecResponseFrame::Exit(127)
-        ]
-    );
+    let exited = match frames.as_slice() {
+        [ExecResponseFrame::ExecId(id), ExecResponseFrame::Exit(127)] if id == "slow" => true,
+        [ExecResponseFrame::ExecId(id), ExecResponseFrame::Error(_)] if id == "slow" => false,
+        unexpected => panic!("{unexpected:?}"),
+    };
 
-    local
+    let removed = local
         .on_local_socket()
         .set_device(ployz_core::SetDeviceRequest::Remove {
             code: device.code(),
         })
-        .await
-        .expect("an exec Docker never started was left to stop");
+        .await;
+    match removed {
+        Ok(_) => {}
+        Err(ployzd_core::machine::LocalMachineError::WorkNotStopped(unstopped)) if !exited => {
+            assert_eq!(unstopped.works(), [ployzd_core::machine::Work::Exec]);
+        }
+        Err(error) => panic!("an exec Docker never started was left to stop: {error:?}"),
+    }
     assert!(!command.started());
     docker_server.abort();
     server.abort();
