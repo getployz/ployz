@@ -18,6 +18,8 @@ mod caddy_load;
 #[cfg(test)]
 mod certificate_transfer;
 #[cfg(test)]
+mod deploy_lease;
+#[cfg(test)]
 mod drain_copy;
 #[cfg(test)]
 mod harness;
