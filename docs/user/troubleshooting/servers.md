@@ -444,8 +444,8 @@ The server has joined and stays joined. To finish:
 2. Redeploy, so the ingress proxy starts on it.
 
 A join that finds a service deployed with `deploy.mode: global` before 0.1.2-beta.42 says
-`MY-SERVER won't run SERVICE` and finishes without it. To run that service on the new server,
-[move it off `deploy.mode: global`](#move-a-service-off-deploymodeglobal).
+`MY-SERVER won't run SERVICE` and finishes without it. To run it on the new server,
+[move it off `deploy.mode: global`](#move-a-service-off-deploymode-global).
 
 ## Move a service off `deploy.mode: global`
 
