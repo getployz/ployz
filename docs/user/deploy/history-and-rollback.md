@@ -18,6 +18,10 @@ Open the environment's **History** in the sidebar. Each service shows:
 The page reads straight from your servers, so a server that's off doesn't show what only it
 kept. A service whose copies run different versions says so.
 
+From the CLI, `ployz history` lists the versions and `ployz deployment ls` lists the deploys, each
+with the services it started and on which servers. `ployz deployment show ID` shows how each copy
+of one deploy ended.
+
 ## Roll back a service
 
 1. In **History**, click **Roll back to this** beside the version you want back. That stages the
@@ -25,9 +29,12 @@ kept. A service whose copies run different versions says so.
 2. Click **Review and deploy**, then **Deploy** in the bottom bar.
 3. Approve with your passkey.
 
+From the CLI, `ployz history restore web 3f9a2c1d7b40` stages the same rollback, by the version
+`ployz history` shows, and `ployz deploy` ships it.
+
 The rollback brings back that version's settings, its image included, as the digest it ran then.
-It lasts until your next deploy changes that service again. To keep it, set the image back where
-it comes from too.
+It lasts until a deploy changes that service again, and every deploy moves a tag to its newest
+image. To keep it, set the image back where it comes from too.
 
 ## When a version can't come back
 

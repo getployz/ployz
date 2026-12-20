@@ -66,8 +66,20 @@ pub(super) fn unset_command(command: Command) -> Command {
 }
 
 pub(super) fn update_command(command: Command) -> Command {
-    scoped(command.about("Stage a Service's update to its newest image or commit"))
-        .arg(positional("service", true).help("The Service to update"))
+    scoped(crate::cli::base(
+        command,
+        "Deploy the newest image of each tag the Services run, leaving staged changes staged",
+    ))
+    .arg(
+        positional("service", false)
+            .action(ArgAction::Append)
+            .help("Update only these Services, by name or Service ID [default: every Service]"),
+    )
+    .arg(
+        crate::cli::switch("plan", None)
+            .visible_alias("dry-run")
+            .help("Show what would deploy, step by step; change nothing"),
+    )
 }
 
 /// One Service as `get` shows it: the spec it runs with the staged changes landed.

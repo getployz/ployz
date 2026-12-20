@@ -44,7 +44,7 @@ ployz deployment follow [OPTIONS] [id]
 
 ## ployz deployment ls
 
-List Deployments, newest first
+List the Deployments the Servers recorded, newest first
 
 ```sh
 ployz deployment ls [OPTIONS]
@@ -52,10 +52,10 @@ ployz deployment ls [OPTIONS]
 
 | Argument | What it does |
 | --- | --- |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `--limit <limit>` | At most this many, 1-100 [default: 20]. |
-| `--cursor <cursor>` | The next_cursor of the previous page. |
 | `--service <SERVICE>` | Only Deployments that ship this Service. |
 
 ## ployz deployment redeploy
@@ -82,7 +82,7 @@ Needs `changes:deploy`.
 
 ## ployz deployment show
 
-Show a Deployment with its Deploy Preview and Node Outcomes
+Show each copy a Deployment created, on which Server, and how it ended
 
 ```sh
 ployz deployment show [OPTIONS] <id>
@@ -90,9 +90,10 @@ ployz deployment show [OPTIONS] <id>
 
 | Argument | What it does |
 | --- | --- |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-| `<id>` | The Deployment's ID, or its number in the Environment. |
+| `<id>` | The Deployment's ID, or the start of it, from ployz deployment ls. |
 
 ## ployz deployment start
 

@@ -43,22 +43,27 @@ pub(super) fn deploy_command(command: Command) -> Command {
             .value_name("SERVICE=COMMAND")
             .help("Set SERVICE's start command, in this deploy alone"),
     )
+    // Every deploy pins each tag's newest image, so the old `--latest` asks for nothing more.
+    .arg(switch("latest", None).hide(true))
     .args(UNBUILT.map(|(id, value)| match value {
         Some(value) => super::unavailable::unbuilt_value(id, value),
         None => super::unavailable::unbuilt_switch(id),
     }))
 }
 
-/// Flags of the Config Store's `deploy` this one doesn't run yet.
-pub(super) const UNBUILT: [(&str, Option<&str>); 8] = [
+/// Flags of the Config Store's `deploy` this one doesn't run yet. A deploy runs in this
+/// process, so it can't detach, and nothing it signs carries a message.
+pub(super) const UNBUILT: [(&str, Option<&str>); 10] = [
     ("skip-deploy", None),
     ("no-prune", None),
     ("recreate", None),
-    ("latest", None),
     ("forget-older", None),
     ("no-wait", None),
+    ("detach", None),
     ("at", Some("VERSION")),
     ("approve", Some("HOW")),
+    ("message", Some("TEXT")),
+    ("events", Some("FILE")),
 ];
 
 /// `--events` and `--detach`, for every command that queues a Deployment and follows it.
@@ -102,22 +107,31 @@ pub(super) fn approval_wait_command(command: Command) -> Command {
 }
 
 pub(super) fn ls_command(command: Command) -> Command {
-    scoped(command.about("List Deployments, newest first"))
-        .arg(
-            value("limit", None)
-                .value_parser(clap::value_parser!(usize))
-                .help("At most this many, 1-100 [default: 20]"),
-        )
-        .arg(value("cursor", None).help("The next_cursor of the previous page"))
-        .arg(
-            value("service", None)
-                .value_name("SERVICE")
-                .help("Only Deployments that ship this Service"),
-        )
+    scoped(base(
+        command,
+        "List the Deployments the Servers recorded, newest first",
+    ))
+    .arg(
+        value("limit", None)
+            .value_parser(clap::value_parser!(usize))
+            .help("At most this many, 1-100 [default: 20]"),
+    )
+    .arg(
+        value("service", None)
+            .value_name("SERVICE")
+            .help("Only Deployments that ship this Service"),
+    )
 }
 
 pub(super) fn show_command(command: Command) -> Command {
-    scoped(command.about("Show a Deployment with its Deploy Preview and Node Outcomes")).arg(id())
+    scoped(base(
+        command,
+        "Show each copy a Deployment created, on which Server, and how it ended",
+    ))
+    .arg(
+        positional("id", true)
+            .help("The Deployment's ID, or the start of it, from ployz deployment ls"),
+    )
 }
 
 pub(super) fn follow_command(command: Command) -> Command {

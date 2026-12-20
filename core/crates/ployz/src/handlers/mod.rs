@@ -29,6 +29,7 @@ pub(crate) mod env;
 mod events;
 pub(crate) mod github;
 mod github_rule;
+mod history;
 pub(crate) mod ingress;
 pub(crate) mod key;
 pub(crate) mod link;
@@ -843,10 +844,6 @@ mod tests {
                 "ployz project rename doesn't use a context",
             ),
             // `history` hands its global --project and --env down to its actions.
-            (
-                &["history", "restore", "1"],
-                "ployz history restore doesn't use a context; it takes --project and --env",
-            ),
             (
                 &["history", "undo", "1"],
                 "ployz history undo doesn't use a context; it takes --project and --env",

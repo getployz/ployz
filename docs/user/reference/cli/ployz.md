@@ -42,7 +42,7 @@ Every command takes these flags:
 | [`ployz explain`](explain.md) | Describe one Setting with an example |
 | [`ployz get`](get.md) | Show Services as the Servers run them, with staged changes on top |
 | [`ployz github`](github.md) | Connect GitHub so Services can build your repositories |
-| [`ployz history`](history.md) | Show earlier versions to undo or roll back to |
+| [`ployz history`](history.md) | Show the versions each Service's Servers keep, to roll back to |
 | [`ployz ingress`](ingress.md) | Show which Doors each Server opens for web traffic |
 | [`ployz init`](init.md) | Write ployz.ts from an Environment as it stands |
 | [`ployz key`](key.md) | Manage the keys agents deploy with, or trust a browser, visitor or install command's key |
@@ -71,6 +71,6 @@ Every command takes these flags:
 | [`ployz template`](template.md) | Browse and install application templates |
 | [`ployz trash`](trash.md) | List, restore and delete Projects and Environments in Trash |
 | [`ployz unset`](unset.md) | Stage removing a variable, or a start command or entrypoint back to the image's |
-| [`ployz update`](update.md) | Stage a Service's update to its newest image or commit |
+| [`ployz update`](update.md) | Deploy the newest image of each tag the Services run, leaving staged changes staged |
 | [`ployz uptime`](uptime.md) | Without service: every Service with an uptime check in the Environment under `services`: whether visitors reach it now (up, unreachable, or pending before its first probe), its URL, its uptime percentage over the range, and its open incident with when it opened and what the check got back |
 | [`ployz volume`](volume.md) | Manage Volumes |

@@ -1,7 +1,6 @@
-//! `ployz env`: Environments in the Config Store. `new` makes one Empty or as a Copy
-//! of another, staged; `ls`, `default` and `rm` manage them, and `rm` is the one
-//! teardown path. Each stands alone: `sync` brings another Environment's changes
-//! into one when someone asks.
+//! `ployz env`: an Environment is its Namespace on the Servers, `{project}--{environment}`,
+//! so it exists while a Service runs or is staged in it. `ls` lists them, `new` says how
+//! to start one, and `rm` stages removing every Service in one for a deploy to ship.
 
 pub(super) mod pr;
 pub(super) mod sync;
@@ -10,10 +9,14 @@ use super::place;
 use super::place::project_arg;
 use clap::{ArgMatches, Command};
 
+use ployz_core::Hint;
+use serde_json::json;
+
 use super::Error;
 
 use super::deploy;
 use crate::cli::{base, positional, repeated, switch, value};
+use crate::ui::{self, Answer, Done};
 
 pub(super) fn group(command: Command) -> Command {
     command.about("Manage Environments")
@@ -21,21 +24,37 @@ pub(super) fn group(command: Command) -> Command {
 
 pub(super) fn new_command(command: Command) -> Command {
     command
-        .about("Create an Environment: a copy of another, or empty")
+        .about("Say how to start an Environment: stage its first Service")
         .long_about(
-            "Create an Environment. With --from, it's a copy of that Environment: its \
-             Services, Volumes, Configs, settings and plain variables arrive as staged \
-             changes to review and deploy. Secrets arrive Not set, and each copy runs its \
-             own Services with empty Volumes. Without --from, it starts empty. Example: \
-             ployz env new staging --from production",
+            "An Environment exists once a Service runs or is staged in it, so it starts \
+             with its first Service: ployz service add web --env staging --image IMAGE, \
+             then ployz deploy --env staging. This checks the name and prints those \
+             commands; it stages nothing.",
         )
         .arg(positional("name", true).help("The new Environment's name, unique in the Project"))
         .arg(project_arg())
-        .arg(
-            value("from", None)
-                .value_name("ENV")
-                .help("Copy this Environment of the Project [default: start empty]"),
-        )
+}
+
+/// Refuse to make an empty Environment, which nothing on the Servers or in staging holds,
+/// and say how to start one.
+pub(super) fn new(root: &ArgMatches, _out: Answer) -> Result<Done, Error> {
+    let leaf = super::leaf_matches(root);
+    let typed = leaf.get_one::<String>("name").cloned().unwrap_or_default();
+    let name = crate::scope::environment_name(typed).map_err(Error::from)?;
+    let project = crate::scope::Scope::flags(leaf)?.at().project;
+    let flags = match &project {
+        Some(project) => format!("--project {project} --env {name}"),
+        None => format!("--env {name}"),
+    };
+    Err(Error::coded(
+        ployz_core::RpcErrorCode::Unsupported,
+        format!(
+            "An Environment starts with its first Service, so {name} can't be made empty; nothing was staged."
+        ),
+    )
+    .hint(Hint::Next(format!(
+        "ployz service add web {flags} --image IMAGE, then ployz deploy {flags}"
+    ))))
 }
 
 pub(super) fn ls_command(command: Command) -> Command {
@@ -138,23 +157,116 @@ pub(super) fn region_command(command: Command) -> Command {
 }
 
 pub(super) fn rm_command(command: Command) -> Command {
-    deploy::following(
-        base(
-            command,
-            "Remove an Environment: from the Servers first, then from Ployz",
-        )
-        .long_about(
-            "Remove an Environment. If anything of it ran, a removal Deployment \
-                         takes it off the Servers first, deleting its deployed Volumes; then \
-                         it waits in Trash, where ployz env restore brings it back, until \
-                         its configuration and history go for good. It lists what goes and \
-                         asks first; without a terminal, pass --yes.",
-        )
-        .arg(positional("name", true).help("The Environment to remove"))
-        .arg(project_arg())
-        .arg(crate::cli::yes("Remove without asking"))
-        .arg(crate::cli::reviewed_version()),
+    base(
+        command,
+        "Stage removing every Service in an Environment; ployz deploy removes them",
     )
+    .long_about(
+        "Stage removing every Service in an Environment, and drop the drafts staged there. \
+         Nothing stops until you deploy it with ployz deploy --env NAME, which asks again. \
+         Its Volumes, with their data, stay on their Servers. It lists what goes and asks \
+         you to type the Environment's name; without a terminal, pass --yes.",
+    )
+    .arg(positional("name", true).help("The Environment to remove"))
+    .arg(project_arg())
+    .arg(crate::cli::yes("Stage the removal without asking"))
+}
+
+/// Stage removing every Service that runs in an Environment, and drop its drafts.
+pub(super) fn rm(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
+    let leaf = super::leaf_matches(root);
+    let typed = leaf.get_one::<String>("name").cloned().unwrap_or_default();
+    let name = crate::scope::environment_name(typed).map_err(Error::from)?;
+    super::runtime()?.block_on(async {
+        let authoring = super::authoring::Authoring::open_named(root, name.clone()).await?;
+        let namespace = authoring.namespace.clone();
+        if authoring.new {
+            return Err(Error::not_found(format!(
+                "Nothing runs or is staged in {namespace}."
+            ))
+            .hint(Hint::Next("ployz env ls".into())));
+        }
+        if !authoring.live.complete() {
+            return Err(Error::conflict(format!(
+                "Not every Server answered, so Ployz can't list everything in {namespace}; nothing was staged."
+            ))
+            .hint(crate::cli::Rerun::again(root)));
+        }
+        let base = authoring.base();
+        let running: Vec<(ployz_core::ServiceId, ployz_core::ServiceName)> = (base.services())
+            .map(|(id, name, _)| (id, name.clone()))
+            .collect();
+        let drafts: Vec<ployz_core::ServiceName> = (authoring.staged().await?.new_services().iter())
+            .map(|draft| draft.name.clone())
+            .collect();
+        let names: Vec<&ployz_core::ServiceName> =
+            running.iter().map(|(_, name)| name).chain(&drafts).collect();
+        if !crate::yes::said(leaf) {
+            ui::note(match running.is_empty() {
+                true => format!("This drops the drafts staged in {namespace}: {}.", super::joined(&names)),
+                false => format!(
+                    "This stages removing {} from {namespace}; ployz deploy removes them. Their Volumes stay on their Servers.",
+                    super::joined(&names)
+                ),
+            });
+            ui::input(
+                &format!("Type {name} to stage removing it"),
+                |answer: &str| match answer == name.as_str() {
+                    true => Ok(()),
+                    false => Err(format!("Type {name} exactly, or press Ctrl-C to stop.")),
+                },
+                |unasked| {
+                    Error::coded(
+                        ployz_core::RpcErrorCode::ConfirmationRequired,
+                        format!(
+                            "Removing {namespace} needs you to type its name ({unasked}). Nothing was staged."
+                        ),
+                    )
+                    .hint(crate::cli::Rerun::again(root).switch("yes"))
+                },
+                "Nothing was staged.",
+            )?;
+        }
+        authoring
+            .staging
+            .update(&namespace, |patch| {
+                for draft in &drafts {
+                    patch.drop_new(draft);
+                }
+                for (id, name) in &running {
+                    patch.remove(*id, name.clone());
+                }
+                Ok::<_, Error>(())
+            })
+            .await?;
+        let deploy = match namespace.place() {
+            ployz_core::Place::Environment { project, environment, .. } => {
+                format!("ployz deploy --project {project} --env {environment}")
+            }
+            ployz_core::Place::Preview { .. }
+            | ployz_core::Place::System
+            | ployz_core::Place::Bare { .. } => "ployz deploy".into(),
+        };
+        let said = match (running.is_empty(), authoring.staging.proposes()) {
+            (true, _) => format!("Dropped the drafts staged in {namespace}."),
+            (false, true) => format!(
+                "Proposed removing {} from {namespace}; a person stages it in Ployz Cloud.",
+                super::joined(&names)
+            ),
+            (false, false) => format!(
+                "Staged removing {} from {namespace}. {deploy} removes them.",
+                super::joined(&names)
+            ),
+        };
+        Ok(out.done(
+            &json!({
+                "namespace": namespace,
+                "removing": running.iter().map(|(_, name)| name).collect::<Vec<_>>(),
+                "dropped": drafts,
+            }),
+            said,
+        )?)
+    })
 }
 
 pub(super) fn restore_command(command: Command) -> Command {

@@ -165,6 +165,16 @@ impl Authoring {
         Self::open_scoped(root, &scope).await
     }
 
+    /// [`Self::open`] at Environment `environment` of `--project`'s Project.
+    pub(super) async fn open_named(
+        root: &ArgMatches,
+        environment: ployz_core::EnvironmentName,
+    ) -> Result<Self, Error> {
+        let mut scope = crate::scope::Scope::flags(leaf_matches(root))?.at();
+        scope.environment = Some(environment);
+        Self::open_scoped(root, &scope).await
+    }
+
     async fn open_scoped(
         root: &ArgMatches,
         scope: &crate::scope::EnvironmentRef,
