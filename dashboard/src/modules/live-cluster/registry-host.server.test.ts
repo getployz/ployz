@@ -17,11 +17,12 @@ describe("privateAddress", () => {
   it("refuses every address that reaches Cloud's own network instead of a registry", () => {
     for (const address of [
       "127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
-      "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254",
+      "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:a9fe:a9fe",
+      "2002:a9fe:a9fe::1", "2002:7f00:1::", "::10.0.0.1", "::a00:1", "::127.0.0.1",
     ]) expect(privateAddress(address), address).toBe(true);
   });
 
   it("lets a public registry's address through", () => {
-    for (const address of ["140.82.112.33", "54.236.113.205", "2606:50c0:8000::154"]) expect(privateAddress(address), address).toBe(false);
+    for (const address of ["140.82.112.33", "54.236.113.205", "2606:50c0:8000::154", "2002:8c52:7021::1"]) expect(privateAddress(address), address).toBe(false);
   });
 });

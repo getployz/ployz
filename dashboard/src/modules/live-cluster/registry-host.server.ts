@@ -22,13 +22,36 @@ for (const [network, prefix] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["f
   blocked.addSubnet(network, prefix, "ipv6");
 }
 
-/** Whether `address` is loopback, private, link-local (cloud metadata), shared, multicast or reserved. */
+/** `address`'s 16 bytes, with `::` expanded and a dotted IPv4 tail read as its last 4. */
+function ipv6Bytes(address: string): number[] {
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/u.exec(address);
+  const hex = dotted === null ? address : address.slice(0, dotted.index) + "0:0";
+  const [head = "", tail] = hex.split("::");
+  const groups = (part: string) => part === "" ? [] : part.split(":").map((group) => Number.parseInt(group, 16));
+  const front = groups(head);
+  const back = tail === undefined ? [] : groups(tail);
+  const words = [...front, ...Array<number>(8 - front.length - back.length).fill(0), ...back];
+  const bytes = words.flatMap((word) => [word >> 8, word & 0xff]);
+  if (dotted !== null) bytes.splice(12, 4, ...dotted.slice(1, 5).map(Number));
+  return bytes;
+}
+
+const dottedOf = (bytes: ReadonlyArray<number>) => bytes.join(".");
+
+/**
+ * Whether `address` is loopback, private, link-local (cloud metadata), shared, multicast or reserved, including an
+ * IPv4 address carried inside an IPv6 one: mapped (`::ffff:a.b.c.d`), compatible (`::a.b.c.d`) or 6to4 (`2002:…`).
+ */
 export function privateAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return blocked.check(address, "ipv4");
   if (family !== 6) return true;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/iu.exec(address)?.[1];
-  return mapped !== undefined ? blocked.check(mapped, "ipv4") : blocked.check(address, "ipv6");
+  if (blocked.check(address, "ipv6")) return true;
+  const bytes = ipv6Bytes(address);
+  const zeros = (from: number, to: number) => bytes.slice(from, to).every((byte) => byte === 0);
+  if (zeros(0, 10) && ((bytes[10] === 0xff && bytes[11] === 0xff) || zeros(10, 12))) return blocked.check(dottedOf(bytes.slice(12)), "ipv4");
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return blocked.check(dottedOf(bytes.slice(2, 6)), "ipv4");
+  return false;
 }
 
 /**
