@@ -63,13 +63,22 @@ pub(super) struct Listed {
 pub(super) async fn environments(root: &ArgMatches) -> Result<(Vec<Listed>, Gaps), Error> {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
-    let config = config_path(leaf)?;
     let mut client = route::connect_full(leaf, context).await?;
+    environments_on(leaf, context, &mut client).await
+}
+
+/// [`environments`], read through `client`.
+pub(super) async fn environments_on(
+    leaf: &ArgMatches,
+    context: Option<&str>,
+    client: &mut Client,
+) -> Result<(Vec<Listed>, Gaps), Error> {
+    let config = config_path(leaf)?;
     let cluster = client
         .confirm_entry()
         .await?
         .and_then(ployz_core::Sealing::held_key);
-    let live = ployz_client::patch::read_live(&mut client).await?;
+    let live = ployz_client::patch::read_live(client).await?;
     let drafts = match cluster {
         Some(cluster) => {
             staging(leaf, context, &config, &cluster)

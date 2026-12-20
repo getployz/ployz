@@ -8,8 +8,7 @@ change what it does, or put it in a region. To add one, see [Add a server](add-a
 
 ## Check your servers
 
-Each row shows a server's name and the services on it, up to three by name and then a count like
-**+2**. A green dot means the server is online, and the row says nothing more. A row names its
+Each row shows a server's name and up to three of its services, then a count like **+2**. A green dot means the server is online, and the row says nothing more. A row names its
 status only when someone should look.
 
 ![The Servers page, listing each server, what runs on it and its status](../images/servers-page.png)
@@ -17,7 +16,7 @@ status only when someone should look.
 | Status | What it means |
 | --- | --- |
 | Green dot, no word | The server is up and in touch with your other servers. |
-| **Building** | Online, and running builds right now. |
+| **Building** | Online and running builds. |
 | **Degraded** | Online, but its storage stopped answering. See [A server shows Degraded](../troubleshooting/servers.md#a-server-shows-degraded). |
 | **Offline** | Your other servers can't reach it. See [A server shows Offline](../troubleshooting/servers.md#a-server-shows-offline). |
 | **Unknown** | Ployz can't tell whether it's up. Check it as you would an offline one. |
@@ -30,9 +29,8 @@ memory is in use now. A dash means no recent reading reached Ployz.
 A server that can hold [managed volumes](../services/volumes.md) shows nothing about storage.
 **Docker only** means it holds plain Docker volumes only; see
 [Start without ZFS](add-a-server.md#start-without-zfs). **Volume support unknown** means Ployz
-couldn't confirm that managed volumes are available. If it appears after a restart, run
-`sudo zpool status` on that server to check that its storage came back before you replace or remove
-any volumes.
+couldn't confirm managed volumes work. After a restart, check `sudo zpool status` on that server
+before you replace or remove any volumes.
 
 From the CLI, `ployz server ls` lists your servers and `ployz server show web-1` shows one. If the
 page shows **Can't reach your servers right now**, see
@@ -44,28 +42,27 @@ Click a server. Its page shows its status and public IP address, then:
 
 - **Resources**: CPU, memory and disk in use now, then charts of CPU, memory and network over the
   range you pick, from **1h** to **30d**. The disk bar splits used space by what uses it, such as
-  **Volumes**, **Mirrors** and **Logs and metrics**. While the server is offline, the page leaves
-  Resources out. See [Metrics](../observe/metrics.md).
+  **Volumes**, **Mirrors** and **Logs and metrics**. While the server is offline, Resources is left
+  out. See [Metrics](../observe/metrics.md).
 
   ![A server's Resources: CPU, memory and disk meters over CPU, memory and network charts](../images/server-resources.png)
 
 - **Host**: what the server reports about its OS: **Swap**, whether a **Reboot** is needed to
   finish an update, **Automatic OS updates**, **SSH password login** and the **Open ports** that
-  answer on a public address. Ployz only reads these and never changes them, and a firewall in front
-  of the server can still block a listed port.
-- **Running here**: each service on the server, with the CPU and memory it uses there now. Past
-  five, **All 12 services** opens the full list. While the server is offline, each one says whether
-  it's **Still on** another server or **Down**.
+  answer on a public address. Ployz only reads these; a firewall in front of the server can still
+  block a listed port.
+- **Running here**: each service on the server, with the CPU and memory it uses now. While the
+  server is offline, each one says whether it's **Still on** another server or **Down**.
 - **Trash**: volumes deleted on this server, which you can get back for a while. See
   [Get deleted data back](../services/volumes.md#get-deleted-data-back).
 
 When you restore a server from a snapshot of its disk, Ployz picks its services back up as they
-were when the snapshot was taken. Your next deploy updates them as usual.
+were then. Your next deploy updates them.
 
 ## Change what a server does
 
-Every server runs services and takes web traffic. Change either from the CLI, as an
-owner or admin. To split the work, for example a database server the internet can't reach, see
+Every server runs services and takes web traffic. Change either from the CLI, as an owner or
+admin. To split the work, see
 [Give servers different jobs](../services/scaling.md#give-servers-different-jobs).
 
 ### Turn services off
@@ -95,8 +92,8 @@ A service stays on the server, and the drain says why, when:
 A drain that stops after turning services off leaves them off and says so. Turning them back on
 doesn't move anything back.
 
-Volumes Docker made with no name for the containers a drain removed, such as one a `postgres`
-image makes when no volume is mounted at its data directory, stay on the drained server.
+Unnamed volumes Docker made for containers a drain removed, such as a `postgres` image's when
+nothing is mounted at its data directory, stay on the drained server.
 `ployz server volumes web-1` lists them, and
 [`prune`](../services/services.md#delete-the-volumes-a-server-kept) deletes them.
 
@@ -104,12 +101,19 @@ image makes when no volume is mounted at its data directory, stay on the drained
 
 `ployz server set web-1 --accepts-ingress false` stops the server serving your domains. When
 another server takes web traffic, it keeps serving them; when this is the only one, they stop
-working. Your generated addresses stop pointing at the server within the hour, and until then,
-visitors sent to it get no answer. To keep the internet out for good, also close ports 80 and 443
+working. Generated addresses stop pointing at it within the hour; until then, visitors sent to it
+get no answer. To keep the internet out for good, also close ports 80 and 443
 in its firewall. `--accepts-ingress true` turns it back on.
 
-When you deploy a service with a domain, every server must confirm the change, so a server that
-doesn't answer can hold up the deploy even with web traffic off.
+A deploy that changes a domain waits for every server to confirm it, even one with web traffic
+off.
+
+## Remove what a failed teardown left
+
+`ployz server clean` lists namespaces holding containers or volumes but no environment.
+`--namespace NAME` shows what goes and asks first. Volume data goes to its server's
+[Trash](../services/volumes.md#get-deleted-data-back) for 7 days. It refuses while a server is
+silent, or for a plain Docker volume, which skips the Trash.
 
 ## Set a server's region
 
