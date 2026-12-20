@@ -567,7 +567,8 @@ pub struct StagedFile {
     /// The Service, by the name its Servers run it under when they do.
     pub service: String,
     pub name: String,
-    /// Each line escaped, or one line naming the size of binary content.
+    /// Each line escaped, with a carriage return as `\u{d}` and a missing final newline noted,
+    /// or one line naming the size of binary content.
     pub lines: Vec<String>,
 }
 
@@ -580,7 +581,20 @@ pub fn staged_files(patch: &Patch, base: &Base) -> Vec<StagedFile> {
         name: escaped(name),
         lines: std::str::from_utf8(content).map_or_else(
             |_| vec![format!("{} of binary", size(content))],
-            |text| text.lines().map(escaped).collect(),
+            |text| {
+                // Split on line feeds alone, so a carriage return shows as its escape, and say
+                // so when the last line has no newline, as diff does.
+                let body = text.strip_suffix('\n');
+                let mut lines: Vec<String> = match body.unwrap_or(text) {
+                    "" if body.is_some() => vec![String::new()],
+                    "" => Vec::new(),
+                    content => content.split('\n').map(escaped).collect(),
+                };
+                if body.is_none() && !text.is_empty() {
+                    lines.push("\\ No newline at end of file".to_owned());
+                }
+                lines
+            },
         ),
     };
     let mut files = Vec::new();
