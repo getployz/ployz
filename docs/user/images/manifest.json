@@ -10,7 +10,6 @@
     "covers": [
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/settings.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/organization-name-section.tsx",
-      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger.tsx",
       "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/ClusterDomainSection.tsx"
     ]
   },

@@ -222,7 +222,7 @@ computer that runs them, so set that clock right first.
 
 `Another run reached some Servers during this deploy; run ployz deploy again to finish there.`
 
-Another deploy of the same environment, yours or a teammate's, took its turn on some
+Another deploy of the same environment, yours, a teammate's or a push under a signed rule, took its turn on some
 servers while yours ran, so those servers may run a mix. Run `ployz deploy` again: it finishes
 what's left and leaves what already landed.
 

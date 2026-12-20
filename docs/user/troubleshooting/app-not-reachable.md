@@ -310,5 +310,6 @@ See [Private networking](../services/private-networking.md).
   bug reports.
 - **A redirect fails the health check.** A check on a path wants a 2xx answer, so serve that
   path directly; changing a health check isn't available in this release.
-- **Private names stay inside one environment.** In staging, `api.internal` is staging's `api`.
-  Nothing resolves another environment's services by name.
+- **Bare private names stay inside one environment.** In staging, `api.internal` is staging's
+  `api`. Reach another environment's with its namespace, like `api.shop--production.internal`. See
+  [Private networking](../services/private-networking.md).
