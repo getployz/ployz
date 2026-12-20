@@ -39,8 +39,8 @@ review says so and nothing is signed.
 ### What a deploy ships
 
 A deploy ships what you staged. A service that runs an image by tag, like `nginx:1.29-alpine`,
-runs the image the tag points to now, by its digest. A registry login sealed by an earlier release still
-pulls; adding a new one isn't available in this release. Everything else keeps running as it is.
+runs the image the tag points to now, by its digest. Everything else keeps running as it is. A private image
+fails on any fresh pull: see [Use a private image](docker-image.md#use-a-private-image).
 
 ## When a deploy removes services
 

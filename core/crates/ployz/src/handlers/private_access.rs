@@ -72,6 +72,7 @@ pub(crate) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                 observed
                     .machines
                     .iter()
+                    .chain(&observed.skipped)
                     .map(|machine| (machine.id, &machine.name)),
             );
             let table = table(&rows);
@@ -112,6 +113,7 @@ pub(crate) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
                 None => None,
             };
             let addressed = observed.machines.clone();
+            let skipped = observed.skipped;
             let changed = turn_on(
                 &*client,
                 observed.machines,
@@ -123,7 +125,7 @@ pub(crate) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
             let AccessChanged { machines, failures } = changed;
             let refused = failures.iter().any(|failure| key_refused(&failure.error));
             let any_ran = machines.iter().any(|machine| machine.router);
-            let gaps = gaps_of(&addressed, failures);
+            let gaps = gaps_of(&addressed, &skipped, failures);
             let table = table(&machines);
             let outcome = out.fanout("machines", &machines, &gaps, || {
                 if machines.is_empty() && gaps.is_complete() {
@@ -151,8 +153,9 @@ pub(crate) fn off(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         Box::pin(async move {
             let observed = observe_access(client).await?;
             let addressed = observed.machines.clone();
+            let skipped = observed.skipped;
             let changed = turn_off(&*client, observed.machines, &CancellationToken::new()).await;
-            let gaps = gaps_of(&addressed, changed.failures);
+            let gaps = gaps_of(&addressed, &skipped, changed.failures);
             let table = table(&changed.machines);
             out.fanout("machines", &changed.machines, &gaps, || {
                 if changed.machines.is_empty() && gaps.is_complete() {
@@ -179,11 +182,20 @@ fn table(rows: &[MachineAccess]) -> Table {
     table
 }
 
-/// The gaps in a change, naming every Machine the command addressed: one whose answer
-/// was a failure has no row, and its warning still carries its name.
-fn gaps_of(addressed: &[AccessMachine], failures: Vec<MachineFailure<RpcError>>) -> Gaps {
-    Gaps::from_parts(failures, Vec::new())
-        .named(addressed.iter().map(|machine| (machine.id, &machine.name)))
+/// The gaps in a change, naming every Machine: one whose answer was a failure has no
+/// row and its warning still carries its name, and one the command couldn't reach is
+/// named as left out, so the change never reads as complete without it.
+fn gaps_of(
+    addressed: &[AccessMachine],
+    skipped: &[AccessMachine],
+    failures: Vec<MachineFailure<RpcError>>,
+) -> Gaps {
+    Gaps::from_parts(failures, skipped.iter().map(|machine| machine.id).collect()).named(
+        addressed
+            .iter()
+            .chain(skipped)
+            .map(|machine| (machine.id, &machine.name)),
+    )
 }
 
 fn read_key(stdin: impl Read) -> Result<String, Error> {
@@ -252,13 +264,29 @@ mod tests {
                     .to_owned(),
             ),
         }];
-        let gaps = gaps_of(&machines, failures);
+        let gaps = gaps_of(&machines, &[], failures);
         assert!(!gaps.is_complete());
         assert!(
             gaps.stopped_answering(&id).starts_with("machine-1 "),
             "{}",
             gaps.stopped_answering(&id)
         );
+    }
+
+    // #5516: a Server that wasn't taking RPCs was left out of `on` and `off` with no
+    // word, and the command exited 0.
+    #[test]
+    fn a_machine_the_change_couldnt_reach_is_named_and_the_change_is_incomplete() {
+        let machine = |letter: char, name: &str| AccessMachine {
+            id: MachineId::parse(letter.to_string().repeat(32)).unwrap(),
+            name: MachineName::parse(name).unwrap(),
+            supported: true,
+        };
+        let addressed = [machine('a', "machine-1")];
+        let skipped = [machine('b', "machine-2")];
+        let gaps = gaps_of(&addressed, &skipped, Vec::new());
+        assert!(gaps.outcome().is_err());
+        assert_eq!(gaps.name(&skipped[0].id), "machine-2");
     }
 
     #[test]

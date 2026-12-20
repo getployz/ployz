@@ -96,6 +96,9 @@ fn running(services: &[ServiceObservation]) -> std::collections::BTreeSet<Machin
 /// The Cluster's Machines and what Private Access is on each, as observed.
 pub struct Access {
     pub machines: Vec<AccessMachine>,
+    /// The Machines that don't take RPCs now, so no command reaches them. A command
+    /// names each one rather than claiming every Server changed.
+    pub skipped: Vec<AccessMachine>,
     pub running: std::collections::BTreeSet<MachineId>,
     /// The listing the rest derives from, with the Machines that didn't answer it.
     pub listed: PartialResult<Vec<ployz_core::ContainerObservation>, RpcError>,
@@ -113,6 +116,11 @@ pub async fn observe_access(client: &mut Client) -> Result<Access, Failure> {
     let sealing = cluster_sealing_key(machines.iter().map(|machine| &machine.machine));
     Ok(Access {
         machines: access_machines(&machines),
+        skipped: machines
+            .iter()
+            .filter(|machine| !machine.invites_rpc())
+            .map(|machine| AccessMachine::of(&machine.machine))
+            .collect(),
         running: running(&services),
         listed: live.containers,
         sealing,

@@ -76,7 +76,7 @@ global service mounts, and one no service mounts. Their
 backups stay until their **kept until** date, then go. So do a deleted volume's: you can restore
 them until then.
 
-A volume with no backup yet shows **Not protected yet**. A backup still uploading after 14 days
+A volume with no backup yet isn't listed in the dashboard. A backup still uploading after 14 days
 may be dropped, and the volume can stay unprotected. Use a faster link or a bucket closer to the
 server.
 
@@ -87,8 +87,8 @@ ployz backup list
 ```
 
 It lists every backup in the bucket by volume, newest first, with when it was taken, until when
-it's kept, and its digest. The dashboard shows each volume in **Organization → Backups**, and its
-backups by tier in its **Backups** tab.
+it's kept, and its digest. **Organization → Backups** in the dashboard lists each backed-up volume;
+click one to see its backups.
 
 **Checked at upload** means every part of the backup arrived intact when it was written. Anyone
 with your bucket's keys can still delete it later, so keep those keys to yourself.

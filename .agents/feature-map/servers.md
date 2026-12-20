@@ -331,7 +331,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines on an older release (`verify-cluster up --daemon <older>`) · Volumes: none · Cloud: local Cloud · External: a channel pointer newer than the Servers (`PLOYZ_CHANNEL_URL` test channel)
 - **Drive:** verify-dashboard SERVERS=2 plus verify-server; verify-upgrade-attempt
 - **Compat:** upgrade: channels keep 0.3.x on 0.3.x, so a 0.3.19 Cluster is never offered 0.4 here
-- **Docs:** servers/upgrade-servers.md#upgrade-every-server
+- **Docs:** servers/upgrade-servers.md#upgrade-your-servers
 
 ### SRV-46 Upgrade servers automatically on the Release Channel
 - **Surface:** daemon
@@ -349,7 +349,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine on an older release · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1; verify-upgrade-attempt
 - **Compat:** upgrade
-- **Docs:** servers/upgrade-servers.md#upgrade-one-server
+- **Docs:** servers/upgrade-servers.md#upgrade-your-servers
 
 ### SRV-49 Upgrade servers from the CLI through Cloud
 - **Surface:** CLI

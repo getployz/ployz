@@ -96,10 +96,10 @@ deploy, then add it to the other service and deploy again. The domain is down be
 - **A signed service keeps its domains.** While a service from a signed deploy serves a domain,
   no container started any other way gets its traffic, even one that claims the domain first.
 - **No wildcards.** Ployz doesn't support domains like `*.example.com`. Add each hostname.
-- **No variable holds your public address.** If your app needs it, add one, like
+- **No variable holds your public address.** Add one if your app needs it, like
   `APP_URL=https://app.example.com`.
-- **No login in front of a domain yet.** Requiring a Ployz login for a domain isn't available in
-  this release.
+- **A Ployz login lets no one in from a browser yet.** On an approved device, run
+  `ployz open app.example.com`.
 - **Behind Cloudflare?** Set **SSL/TLS** to **Full (strict)**. See
   [My domain is behind Cloudflare](../troubleshooting/app-not-reachable.md#my-domain-is-behind-cloudflare). Your apps
   see the visitor's address, not Cloudflare's.

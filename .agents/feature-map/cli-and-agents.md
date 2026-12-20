@@ -179,7 +179,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Proof:** **Tokens** shows the agent login's token and `key ls` one agent key in staging; a second `login --agent` refuses naming `ployz logout --agent`; with **Agent deploys** on **Ask first** the agent's deploy exits 4 naming `--approve link`, or waits on a link a passkey approves; `--yes` under the agent login is refused; `logout --agent` revokes the token and removes the key; `agent.json` sits beside the config
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
-- **Docs:** cli/overview.md#log-an-agent-in
+- **Docs:** cli/overview.md#keep-an-agent-from-signing-for-you
 
 ### AGT-03 An agent token can't approve anything
 - **Surface:** MCP

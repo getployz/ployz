@@ -152,28 +152,12 @@ agent stages becomes a proposal a person takes into the draft. Without Ployz Clo
 `ployz mcp --deploys allow` to let it deploy what it staged on this computer, signed by this
 computer's device key; a person still runs `ployz deploy` for a deploy that removes a service. No tool sets a secret: you run `ployz set web.env.KEY --secret` yourself.
 
-### Log an agent in
+### Keep an agent from signing for you
 
-An agent login is an agent token in your current organization and an agent key every server
-trusts. Your computer's device signs the key, so run it from your own login:
-
-```sh
-ployz login --agent --env staging --env production
-```
-
-It shows where the key may deploy and asks first. `--env`, `--service`, `--volume`
-and `--name` work as they do for [CI keys](../servers/devices-and-keys.md). The token acts as you in
-that organization, expires after 365 days, and shows under **Organization → Tokens** in the
-dashboard.
-
-Once this computer has one, `ployz mcp` and any command run with `PLOYZ_LOGIN=agent` act as the
-agent login. It always counts as an agent and never reads this computer's
-[device key](../servers/devices-and-keys.md#what-needs-an-approved-device), so it never signs a
-deploy for you.
-
-There is one agent login per computer. To replace it, run `ployz logout --agent`, which revokes
-its token and removes its key from your servers, then `ployz login --agent` again. Once its token
-is revoked or expired, each command fails with `Cloud refused this computer's agent login`.
+`ployz login --agent` isn't available in this release, so an agent can't get a login of its own.
+To keep an agent from deploying as you, connect it through
+[Remote MCP](../account/connect-an-agent.md), which reads your servers and proposes changes a person
+deploys, or run `ployz mcp` without `--deploys allow`, so it only stages.
 
 Some things are not tools. Run these yourself in a terminal: `login`, `ctx use` and other
 commands that act on this computer, `server add`, `exec`, `service port-forward`,
@@ -293,10 +277,9 @@ connect another. `ployz github ls acme/web --branch main` lists that branch's ne
 
 ## Use ployz in scripts
 
-Each [agent login](#log-an-agent-in)'s Cloud token shows under **Organization →
+Cloud tokens, such as an earlier release's agent logins, show under **Organization →
 Tokens** in the dashboard and in `ployz org token ls`. Owners and admins see and can revoke every
-token in the organization, members only theirs. `ployz org token rm ID` revokes one by its ID, such
-as another member's agent login.
+token in the organization, members only theirs. `ployz org token rm ID` revokes one by its ID.
 
 When a command fails, Ployz prints what went wrong, then a `cause:` line with the underlying
 error, such as the operating system's or the server's own message.

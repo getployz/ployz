@@ -266,7 +266,7 @@ older than web-1. Otherwise it names the servers that didn't answer: check that 
 each other on UDP 51820.
 
 1. Update `ployz` where the join ran to the release your other servers run. For the new server,
-   [upgrade Ployz on it](../servers/upgrade-servers.md#upgrade-every-server).
+   [upgrade Ployz on it](../servers/upgrade-servers.md#upgrade-your-servers).
 2. Redeploy, so the web proxy starts on it.
 
 If the join says `web-3 won't run` a service, see the next section.

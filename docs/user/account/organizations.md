@@ -148,9 +148,9 @@ Which commands ask:
 
 This keeps a well-behaved agent from deleting something by mistake. It doesn't stop a program
 that's trying to get around it: anything that holds your own `ployz` login can say yes to its own
-`ployz` request with `--yes`, as if you'd answered in a terminal. An
-[agent login](../cli/overview.md#log-an-agent-in) can't: it holds no device key, so it signs no
-deploy at all. Keep
+`ployz` request with `--yes`, as if you'd answered in a terminal. An agent
+through [Remote MCP](connect-an-agent.md) can't: it holds no device key, so it signs no deploy at
+all. Keep
 [backups](../services/backups.md) of data you can't lose.
 
 ## Billing

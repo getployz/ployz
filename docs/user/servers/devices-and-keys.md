@@ -157,11 +157,10 @@ Ployz Cloud. If Ployz Cloud later sends another key, the CLI refuses, and the se
 your computer. If your cluster's key changes, as after you
 [start fresh](recovery-code.md#start-fresh), run `pin` again.
 
-## Add an agent key
+## Manage agent keys
 
-An agent key lets a coding agent act for you without your device key. An agent gets its key from
-[`ployz login --agent`](../cli/overview.md#log-an-agent-in), which names the environments it may
-deploy to with `--env`, and `--service` and `--volume` to narrow or widen what it can ship.
+An agent key lets a coding agent deploy without your device key. Making a new one isn't available
+in this release, as it came from `ployz login --agent`. The keys you have keep working.
 
 ### Remove a key
 
@@ -189,7 +188,7 @@ Each server checks these itself, whoever asks:
   connection from an approved device, or SSH to the server. Whoever can SSH into one server as root
   can approve a device on all of them.
 - **An exact release.** Ployz Cloud can only follow `stable` or `beta`, and never downgrades. See
-  [Upgrade from the CLI](upgrade-servers.md#upgrade-from-the-cli).
+  [Upgrade your servers](upgrade-servers.md#upgrade-your-servers).
 - **Removing or forgetting a server.** It takes an approved device, SSH, or your passkey for that
   one removal. A CI or agent key approves none.
 

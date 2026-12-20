@@ -21,8 +21,6 @@ when someone should look.
 | **Degraded** | Online, but its storage stopped answering. See [A server shows Degraded](../troubleshooting/servers.md#a-server-shows-degraded). |
 | **Offline** | Your other servers can't reach it. See [A server shows Offline](../troubleshooting/servers.md#a-server-shows-offline). |
 | **Unknown** | Ployz can't tell whether it's up. Check it as you would an offline one. |
-| **Queued**, **Upgrading** | Waiting for its upgrade, or upgrading now. See [Upgrade servers](upgrade-servers.md). |
-| **Upgrade failed**, **Didn't upgrade** | Its last upgrade failed, stopped partway or ended unseen, or never started. See [When an upgrade fails](upgrade-servers.md#when-an-upgrade-fails). |
 
 When the list is wide enough, each row also shows the server's region and the CPU and memory in
 use now. A dash means no recent reading reached Ployz.

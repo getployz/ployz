@@ -242,10 +242,7 @@ mod tests {
         ),
         (
             "upgrade ployz on my server",
-            &[
-                "servers/upgrade-servers.md#upgrade-every-server",
-                "servers/upgrade-servers.md#upgrade-one-server",
-            ],
+            &["servers/upgrade-servers.md#upgrade-your-servers"],
         ),
         (
             "add a custom domain",
