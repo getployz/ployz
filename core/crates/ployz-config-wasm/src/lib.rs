@@ -835,6 +835,20 @@ pub fn signed_lines(
     serde_json::to_string(&lines).map_err(|error| JsError::new(&error.to_string()))
 }
 
+/// Every config file `patch` writes, whole and escaped, by the name its Servers run each
+/// Service under: [`ployz_core::patch::confirm::staged_files`], which `ployz deploy` prints.
+///
+/// # Errors
+/// Rejects a Patch this release can't read in full, and specs that aren't specs.
+#[wasm_bindgen]
+pub fn staged_files(patch: &str, installed: &str, complete: bool) -> Result<String, JsError> {
+    let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
+    let installed: Vec<ResolvedServiceSpec> =
+        serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
+    let files = ployz_core::patch::confirm::staged_files(&patch, &Base::of(&installed, complete));
+    serde_json::to_string(&files).map_err(|error| JsError::new(&error.to_string()))
+}
+
 /// The digest `signed_lines` knows a Sealed value this browser sealed by.
 ///
 /// # Errors

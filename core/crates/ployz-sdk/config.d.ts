@@ -1,4 +1,4 @@
-import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, VolumeBirth } from './generated/payloads';
+import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -55,6 +55,9 @@ export function patchFromFragment(fragment: string): Patch;
 
 /** What a person reads before their passkey signs `patch` landed on `installed`, every line as `ployz deploy` words it: each field signed, Sealed values only as secrets, each URL's real host, and each secret a change hands to another Service. `sealedHere` holds the {@link sealedDigest} of each value this browser sealed. */
 export function signedLines(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, sealedHere: Iterable<string>): SignedLine[];
+
+/** Every config file `patch` writes, whole and escaped, as `ployz deploy` prints it before signing: the lines between a long file's ends. */
+export function stagedFiles(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): StagedFile[];
 
 /** The digest {@link signedLines} knows a Sealed value this browser sealed by. */
 export function sealedDigest(value: EnvValue): string;
