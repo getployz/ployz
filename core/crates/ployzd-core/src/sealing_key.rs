@@ -688,6 +688,28 @@ impl SealingKey {
         hpke_suite::open(OpenAs::Base, &self.0, info, aad, sealed.as_bytes()).ok()
     }
 
+    /// The nonce in `proof`, which opens only under this key and only for the caller whose
+    /// management key `client` the proof was sealed for, never a Sealed value or any other
+    /// seal: proving the key is held gives no one a way to open what it guards.
+    #[must_use]
+    pub fn open_cluster_proof(
+        &self,
+        client: &ployz_core::ClientKey,
+        proof: &ployz_core::ClusterProof,
+    ) -> Option<ployz_core::ProofNonce> {
+        let opened = hpke_suite::open(
+            OpenAs::Base,
+            &self.0,
+            separation::CLUSTER_PROOF,
+            client.as_bytes(),
+            proof.as_bytes(),
+        )
+        .ok()?;
+        <[u8; 32]>::try_from(opened.as_slice())
+            .ok()
+            .map(ployz_core::ProofNonce::from_bytes)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn seal_value(&self, aad: &[u8], plaintext: &[u8]) -> Ciphertext {
@@ -731,6 +753,27 @@ mod tests {
 
     type Kem = X25519HkdfSha256;
     const ENCAPPED_KEY_LEN: usize = hpke_suite::ENCAPPED_KEY_LEN;
+
+    #[test]
+    fn a_cluster_proof_opens_only_for_the_caller_it_names_and_never_opens_a_sealed_value() {
+        let key = SealingKey::generate();
+        let browser = ployz_core::ClientKey::from_bytes([1; 32]);
+        let relay = ployz_core::ClientKey::from_bytes([2; 32]);
+        let nonce = ployz_core::ProofNonce::from_bytes([7; 32]);
+        let proof = ployz_core::ClusterProof::seal(&key.public_key(), &browser, &nonce).unwrap();
+        assert_eq!(key.open_cluster_proof(&browser, &proof), Some(nonce));
+        // A Server that hands the proof on opens it under its own connection's key: no answer.
+        assert_eq!(key.open_cluster_proof(&relay, &proof), None);
+        assert_eq!(
+            SealingKey::generate().open_cluster_proof(&browser, &proof),
+            None
+        );
+        // A Sealed value of the same length never opens as a proof.
+        let value = key.seal_value(browser.as_bytes(), &[7; 32]);
+        let as_proof: ployz_core::ClusterProof =
+            serde_json::from_value(serde_json::to_value(&value).unwrap()).unwrap();
+        assert_eq!(key.open_cluster_proof(&browser, &as_proof), None);
+    }
 
     #[test]
     fn sealing_key_is_stored_root_only_and_loads_after_restart() {

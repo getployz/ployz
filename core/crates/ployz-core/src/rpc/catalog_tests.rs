@@ -167,6 +167,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ProveCluster",
+        "prove_cluster",
+        "ployz.cluster.prove.v1",
+        "Always",
+        "ReadOnly",
+        "Unary",
+    ),
+    (
         "UpdateMachine",
         "update_machine",
         "ployz.machine.update.v1",

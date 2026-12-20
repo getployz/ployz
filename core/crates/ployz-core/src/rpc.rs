@@ -542,6 +542,7 @@ define_responses! {
     PushTargetSet(PushTargetSet) => "push_target_set";
     EndpointSelected(EndpointSelected) => "endpoint_selected";
     MachineList(MachineList) => "machine_list";
+    ClusterProven(ClusterProven) => "cluster_proven";
     ContainerList(ContainerList) => "container_list";
     ContainerDetails(ContainerDetails) => "container_details";
     EnsuredContainer(EnsuredContainer) => "ensured_container";

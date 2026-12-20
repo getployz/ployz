@@ -375,6 +375,9 @@ export function patchVersions(asked: {
 /** The key a browser connects with this visit, from its 32 random bytes, which never leave the page. */
 export function browserKey(secret: Uint8Array): number[];
 
+/** A fresh 32-byte `nonce` sealed to the Cluster's Sealing key `cluster` for this browser's connection key, which only a Server holding the key opens, and only over this browser's connection. */
+export function sealClusterProof(cluster: string, secret: Uint8Array, nonce: Uint8Array): string;
+
 /** The `ployz1:` capability this browser connects to the Server `identity` (its hex Management Identity) with. */
 export function managementCapability(identity: string, secret: Uint8Array): string;
 

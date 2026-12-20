@@ -96,6 +96,7 @@ mod backup;
 mod backup_restore;
 mod bound;
 mod call;
+mod cluster_proof;
 mod departure;
 mod directory;
 mod enroll;

@@ -888,6 +888,36 @@ pub fn browser_key(secret: &[u8]) -> Result<String, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
+/// A fresh `nonce` sealed to `cluster` for the browser connecting with `secret`'s key, which
+/// a Server opens and echoes over that connection only if it holds the Cluster's Sealing Key,
+/// as [`ployz_core::ClusterProof::seal`] seals it.
+///
+/// # Errors
+/// Rejects a secret or nonce that isn't 32 bytes, a malformed key, and a key HPKE refuses.
+#[wasm_bindgen]
+pub fn seal_cluster_proof(cluster: &str, secret: &[u8], nonce: &[u8]) -> Result<String, JsError> {
+    let cluster = SealingPublicKey::try_from(cluster.to_owned())
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    let seed: [u8; 32] = secret
+        .try_into()
+        .map_err(|_| JsError::new("A browser key's secret is 32 bytes."))?;
+    let nonce: [u8; 32] = nonce
+        .try_into()
+        .map_err(|_| JsError::new("A proof nonce is 32 bytes."))?;
+    let client = ployz_core::ClientKey::from_bytes(
+        *ployz_core::authority::keys::Signer::from_seed(&seed)
+            .public()
+            .as_bytes(),
+    );
+    ployz_core::ClusterProof::seal(
+        &cluster,
+        &client,
+        &ployz_core::ProofNonce::from_bytes(nonce),
+    )
+    .map(|proof| proof.to_string())
+    .map_err(|error| JsError::new(&error.to_string()))
+}
+
 /// The capability this browser connects to the Server `identity` (its hex Management
 /// Identity) with, from the browser's visit secret.
 ///

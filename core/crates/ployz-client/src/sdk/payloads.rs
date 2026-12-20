@@ -148,6 +148,8 @@ fn typescript_declarations() -> String {
     declarations.add::<LocalMachineRemoved>();
     declarations.add::<MachineId>();
     declarations.add::<ployz_core::MachineDetails>();
+    declarations.add::<ployz_core::ProveClusterRequest>();
+    declarations.add::<ployz_core::ClusterProven>();
     declarations.add::<ployz_core::authority::ProposalApproval>();
     declarations.add::<ployz_core::authority::ApprovedChange>();
     declarations.add::<ployz_core::authority::AutoDeployRule>();
