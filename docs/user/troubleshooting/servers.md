@@ -631,13 +631,14 @@ A service gets `NXDOMAIN` or a timeout for a name like `postgres.internal`, whil
 3. Otherwise, read its logs with `sudo journalctl -u ployz-dns -n 200`.
 4. If the unit is missing, run `sudo systemctl restart ployz`, which recreates it.
 
-## The bottom bar shows Add server instead of Deploy
+## An environment says No servers yet
+
+`Add a server to see what runs here.`
 
 Your organization has no server, so nothing can deploy.
-
-[Add a server](../servers/add-a-server.md): click **Add server** and run its line, or run
-`ployz server add --command`. Your projects, settings and staged changes are kept. Once it joins,
-**Deploy** is back: press it, or run `ployz deploy`.
+[Add a server](../servers/add-a-server.md): click **Add server** on the **Servers** page and run
+its line, or run `ployz server add --command`. Your staged changes are kept. Once it joins,
+deploy.
 
 ## The server's disk is filling up
 

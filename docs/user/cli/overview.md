@@ -230,12 +230,10 @@ Any member can run `ployz org member ls`. Pending invites name who was invited, 
 an invite, by its ID or the email it names.
 
 Through Ployz Cloud, commands that talk to your servers directly need an owner or admin too: `exec`,
-`service start`, `service stop`, `service restart`, `service move`, `service port-forward`,
+`service start`, `service stop`, `service restart`, `service port-forward`,
 `server ls`, `server show`, `server logs`, `server set`, `server drain`, `server upgrade`,
-`server volumes`, `server rm`, `server forget <server>` and `server clean` without `--namespace`. A member gets
-`Server access needs an admin. Ask an owner or admin of <organization>.` and exit code 5. A
-[CI key](#deploy-from-ci) can't run them either, even an owner's: it gets
-`This token's grant doesn't include servers:shell.`
+`server volumes`, `server rm` and `server forget <server>`. A member gets
+`Server access needs an admin. Ask an owner or admin of <organization>.` and exit code 5.
 
 `exec` and `service port-forward` also need an approved device. `ployz login` approves this
 computer with your passkey; see
@@ -285,21 +283,15 @@ stages a service in a new environment `qa`, and `ployz deploy --env qa` starts i
 
 ## Deploy your code
 
-<!-- TODO(PR-19): nothing on main signs an automatic deploy rule yet; the dashboard's deploy does once PR-19 lands. -->
-
-Ployz builds your code from GitHub under an automatic deploy rule you sign, and every push
-deploys: see [Deploy from GitHub](../deploy/github.md). To deploy a container image instead, set
-it on the service and run `ployz deploy`.
+Build your image in your own CI, push it to a registry, set it on the service and run
+`ployz deploy`. Building straight from a GitHub repository isn't available in this release; see
+[How builds work](../builds/overview.md).
 
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
 connect another. `ployz github ls acme/web --branch main` lists that branch's newest commits.
 `ployz github disconnect <login>` disconnects one from this organization only.
 
-## Deploy from CI
-
-CI deploys your code through [Deploy on push](../deploy/github.md#deploy-on-push): Ployz's
-workflow builds each push on GitHub Actions and deploys it straight to your servers, under the
-rule you signed. It needs no secret.
+## Use ployz in scripts
 
 Each [agent login](#log-an-agent-in)'s Cloud token shows under **Organization →
 Tokens** in the dashboard and in `ployz org token ls`. Owners and admins see and can revoke every

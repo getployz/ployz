@@ -106,9 +106,7 @@ admin removes them; see [Invite people](../account/organizations.md#invite-peopl
 
 ## Add a passkey
 
-A passkey approves from your browser: a deploy, an
-[automatic deploy rule](../deploy/github.md#deploy-on-push), Private Access,
-a new server's [join](add-a-server.md#approve-a-join), a server's
+A passkey approves from your browser: a deploy, a new server's [join](add-a-server.md#approve-a-join), a server's
 [removal](remove-a-server.md), and the [trash](../services/volumes.md#get-deleted-data-back). It
 can't open a connection, run `exec` or approve a device.
 
@@ -163,8 +161,7 @@ your computer. If your cluster's key changes, as after you
 
 An agent key lets a coding agent act for you without your device key. An agent gets its key from
 [`ployz login --agent`](../cli/overview.md#log-an-agent-in), which names the environments it may
-deploy to with `--env`, and `--service` and `--volume` to narrow or widen what it can ship. CI
-deploys through [Deploy on push](../deploy/github.md#deploy-on-push) and needs no key.
+deploy to with `--env`, and `--service` and `--volume` to narrow or widen what it can ship.
 
 ### Remove a key
 
@@ -183,10 +180,10 @@ the key's Ployz Cloud token: revoke it under **Organization → Tokens**.
 Each server checks these itself, whoever asks:
 
 - **Deploys.** A server runs a service only from a spec an approved device or your passkey signed,
-  or under an [automatic deploy rule](../deploy/github.md#deploy-on-push). See
+  or under an [automatic deploy rule](../builds/overview.md). See
   [Deploy from an approved device](../deploy/deployments.md#deploy-from-the-cli).
 - **Builds.** A server runs a build only when an approved device started it or a rule covers it.
-  See [Where builds run](../builds/where-builds-run.md).
+  See [How builds work](../builds/overview.md).
 - **Joins.** See [Approve a join](add-a-server.md#approve-a-join).
 - **`exec`, `service port-forward`, and approving or removing devices.** These need a direct
   connection from an approved device, or SSH to the server. Whoever can SSH into one server as root
@@ -197,6 +194,5 @@ Each server checks these itself, whoever asks:
   one removal. A CI or agent key approves none.
 
 These need no signature, only the yes they already ask for: restarting, stopping and starting a
-service, deleting a service, volume or environment, upgrading servers along your release channel,
-and mirroring, restoring or resizing a volume. For agents, see
-[Choose what asks first](../account/permissions.md#choose-what-asks-first).
+service, and upgrading servers along your release channel. For agents, see
+[Permissions](../account/permissions.md).

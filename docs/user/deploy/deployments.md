@@ -7,49 +7,51 @@ Nothing you change reaches your servers until you deploy it. Your edits pile up 
 changes, like a draft, and **Deploy** makes your servers match. You approve each deploy with your
 passkey, and your servers check that signature before they run anything.
 
-<!-- TODO(PR-19): reconcile every label, prompt and screenshot on this page with the browser-direct dashboard. -->
+## Connect to your servers
+
+The dashboard reads your services straight from your servers. The first time you open an
+environment in a visit, it asks you to **Connect to your servers**: approve this browser for 15
+minutes with your passkey. It deploys only what you sign. A full page load asks again.
 
 ## Stage changes
 
-Every change you make in the dashboard is staged at once. Your services keep running as they
-were. A staged field turns pink until you deploy it (hover it to see what's running now), and the
-bottom bar counts your changes, like **3 changes**.
+Every change you make in the dashboard is staged at once, and your services keep running as they
+were. A service with a staged change reads **Staged**, a new one **New**, and one you removed
+**Removing**. The bottom bar counts them, like **Staged 3 changes**.
 
-![The bottom bar with changes to deploy](../images/bottom-bar-changes.png)
-
-Deleting a service is staged too. The dashboard and the `ployz` CLI share one draft per
-environment in Ployz Cloud, so a change you stage with `ployz set` shows in the bottom bar, and
-anyone in your organization sees the same draft. An agent never stages: it proposes changes, and
-you take them into the draft.
+The dashboard and the `ployz` CLI share one draft per environment in Ployz Cloud, so a change you
+stage with `ployz set` shows in the bottom bar, and anyone in your organization sees the same
+draft. **Drafts** in the sidebar lists every environment's staged changes, and the proposals an
+agent or a link offers: **Stage** takes one into the draft. An agent never stages on its own.
 
 ## Deploy your changes
 
-1. In the bottom bar, click **Details** to review each change.
-2. Click **Deploy**.
-3. Approve with your passkey. Each deploy asks once, for every service it changes.
+1. In the bottom bar, click **Deploy**.
+2. Read what your passkey signs: each change, every config file in full, and each image by the
+   digest Ployz Cloud read from its registry.
+3. Approve with your passkey. Each deploy asks once.
 
-![Details: each staged change, with Discard all and Deploy](../images/review-changes.png)
-
-Your browser deploys straight to your servers, and the bar shows its progress, then **Live**.
-Closing the tab doesn't stop a deploy you approved: Ployz Cloud finishes it, and only with what
-you signed. If a server refuses, your changes stay staged and the message says why.
+Your servers then run it, and it finishes even if you close the tab: Ployz Cloud carries out the
+rollout, only with what you signed. A change staged after you opened the review waits for the next
+deploy. If something can't deploy, such as an image whose digest Ployz Cloud couldn't read, the
+review says so and nothing is signed.
 
 ### What a deploy ships
 
 A deploy ships what you staged. A service that runs an image by tag, like `nginx:1.29-alpine`,
-also moves to the image the tag points to now, and your servers run it by that digest. Everything
-else keeps running as it is.
+runs the image the tag points to now, by its digest. A private image needs its digest written.
+Everything else keeps running as it is.
 
 ## When a deploy removes services
 
-A service you deleted is removed when you deploy, and the review lists it, like
-`web (3f9a2c1d7b40): removed`. Its volumes keep their data.
+To remove a service, open it and click **Remove web**, then deploy. The review lists it as
+removed, with its copies on every server. Its volumes keep their data.
 
 ## Discard changes
 
-To drop one service's changes, open its **⋮** in Details and choose **Discard**. **Discard all**
-drops every staged change in the environment, including ones someone else staged. A
-service you never deployed goes with it.
+**Discard changes to web**, in a service's panel, drops that service's staged changes. **Discard**
+in the bottom bar drops every staged change in the environment, including ones someone else
+staged. A service you never deployed goes with it.
 
 In the CLI, `ployz discard` drops every staged change and `ployz discard web` drops web's.
 
@@ -64,7 +66,7 @@ Before it signs staged changes, `ployz deploy` prints each one and asks:
 ```text
 web (3f9a2c1d7b40) image: nginx:1.27-alpine → nginx:1.29-alpine
 web (3f9a2c1d7b40) env.LOG_LEVEL: info → debug
-web (3f9a2c1d7b40) env.SENTRY_DSN: - → (secret)
+web (3f9a2c1d7b40) env.SENTRY_DSN: (secret)
 Sign and deploy these staged changes to shop--production?
 ```
 
@@ -88,7 +90,8 @@ web=nginx:1.29-alpine`, `--var web.LOG_LEVEL=debug` or `--start-command 'web=npm
 - **Removing a device.** Versions only that device signed stop counting: a stopped container
   won't start again until a person deploys it again.
 - **Sealed values show by name.** A review never shows a sealed value, so whoever staged a change
-  could swap one before you approve it. Stage secrets yourself with `ployz set --secret`.
+  could swap one before you approve it. Set secrets yourself: in a service's **Variables**, or with
+  `ployz set --secret`.
 - **Your signature doesn't cover how many replicas run.** Replica counts and CPU and memory
   limits can change without a new signature, and so can placement, unless the service mounts a
   volume. That can stop or slow a service, but can't reach more of your data.

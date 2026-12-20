@@ -12,73 +12,35 @@ runs on that server.
 
 ## Add a volume
 
-1. Open your environment and click **Create**, then **Volume**. Right-clicking the canvas
-   works too.
-2. Enter a **Name**, like `uploads`, and a **Storage limit (GB)**. Names use lowercase letters,
-   digits and hyphens, and the field shows the name it saves as. Click **Create volume**.
-3. Click the new volume, then **Mount on a service**. Pick the service, enter a **Directory** inside
-   its containers, like `/app/uploads`, and click **Mount**.
-4. Click **Deploy**.
+A volume comes with a [template](../cli/templates.md) that keeps data, such as Postgres or Redis:
+you pick the server under **Keep its data on**, and the template makes the volume there. Adding a
+volume to a service of your own, and choosing or changing its storage limit, isn't available in
+this release. When a staged service mounts a volume no server holds yet, `ployz volume add data
+--server web-1` makes it on that server and deploys the service.
 
-![A volume's panel: its storage limit and where it is mounted](../images/volume-panel.png)
-
-The volume shows as a tray under the service's card, and your app reads and writes files at
-that directory. To change it, open the menu at the end of the mount's row and choose **Edit
-directory**. From the CLI, `ployz volume add uploads --size 10GB` makes the volume a staged
-service mounts on the server `--server` names, and deploys that service.
-
-Each directory holds one volume or config, so pick another if the service already mounts one
-there; `/data/` and `/data` are the same directory. A volume can't mount under `/proc`, `/sys` or
-`/dev`. A discard, a sync from another environment or a restore that would break these rules is
-refused too.
-
+Click a volume on the canvas to see the services that mount it, the server that holds it, its
+name on that server, and how much of its storage it uses, like **Managed, 1.2 of 10 GB used**.
 Once a volume's data passes 90% of its limit, its server logs a warning every hour until it drops
 below.
 
-## Choose the storage limit
+## Storage limits
 
-The limit starts at 5 GB, and the smallest is 0.1 GB. A volume can't grow past it: once it's full,
-writes fail. The whole limit is set aside on the server's disk, so a deploy fails if no server
-has room for it.
+A volume can't grow past its limit: once it's full, writes fail. The whole limit is set aside on
+the server's disk, so a deploy fails if the server has no room for it.
 
-- **Deleted volumes free their space only after the deploy that deletes them succeeds**, so they
-  don't make room for new volumes in the same deploy. Remove the new volumes, deploy, then add
-  them again.
 - **A deleted volume keeps its space for 7 days** in its server's [trash](#get-deleted-data-back).
   When a volume fits only once the trash is emptied, the deploy fails and says how much the
   trash holds, until when, and how to empty it.
 - **A server whose volumes live on its main disk keeps their space** until its last volume is
   deleted and its trash is empty. Then Ployz gives it back to the disk within the hour.
 
-Before the first deploy, set the limit in the volume's **Settings**, under **Space**, or with
-`ployz volume add data --size 10GB`. Growing or shrinking a volume after it deploys isn't
-available in this release, so choose a limit with room to grow.
+## One writer at a time
 
-The dashboard doesn't show how full a volume is yet:
-
-```sh
-# CLI-only for now: how full is web's volume?
-ployz exec web -- df -h /app/uploads
-```
-
-## Share a volume
-
-By default, only one container writes to a volume: a service with a volume runs one replica, and no
-other service can mount it. To run more replicas, or to mount it in several services, turn on
-**Allow shared writes** in the volume's **Settings** tab, under **Space**. Do this only if your app copes with several writers at
-once; a database's data directory doesn't. Everything that mounts the volume still runs on its
-server, and a shared volume isn't [backed up](backups.md), moved or restored.
-
-The setting saves at once, and the next deploy replaces the containers that mount the volume. To
-turn it off, first leave one writer: set the service to 1 replica, unmount the volume from the
-other services, and deploy. Until then Ployz refuses.
-
-Without shared writes, a deploy fails if another container still runs on the volume, and names
-it. Deploy again, or stop that service first. A deploy that unmounts the volume from one service
-and mounts it on another starts the new one after the old one is gone. Two services can't swap
-volumes in one deploy: unmount both and deploy, then mount each on its new service and deploy
-again. A [pre-deploy command](../reference/service-settings.md#pre-deploy-command) runs beside the
-serving copy.
+Only one container writes to a volume: a service with a volume runs one replica, and no other
+service can mount it. A deploy fails if another container still runs on the volume, and names it.
+Deploy again, or stop that service first. A
+[pre-deploy command](../reference/service-settings.md#pre-deploy-command) runs beside the serving
+copy.
 
 ## Snapshots
 
@@ -104,34 +66,19 @@ A volume needs a server that shows **Managed volumes available** on the **Server
 server added with **Docker only**, or one that fell back to it because it can't run ZFS, shows
 **Docker only** instead. See [Start without ZFS](../servers/add-a-server.md#start-without-zfs).
 If none of your servers has managed volumes, deploying a volume fails, including the one a
-database gets.
-
-[Add a server](../servers/add-a-server.md) with managed volumes. Or, before you deploy, turn on
-**Plain Docker volume** in the volume's **Settings**, under **Space**, or tick **Use a plain Docker
-volume (not recommended)** when you create it. A plain Docker volume has no storage limit, so it
-can fill the server's disk, and it has no mirrors, snapshots or backups.
-
-## Detach a volume
-
-In the volume's panel, open the menu at the end of a mount's row and choose **Unmount**, then
-deploy. The volume and its data stay.
+database gets. [Add a server](../servers/add-a-server.md) with managed volumes.
 
 ## Delete a volume
 
-Deleting a volume isn't available in this release. [Detach it](#detach-a-volume) instead: its data
-stays on its server. Data a volume left in a server's trash, from an earlier release or a server
+Deleting a volume isn't available in this release: removing the service that mounts it keeps
+the volume and its data on its server. Data a volume left in a server's trash, from an earlier release or a server
 you reinstalled, still comes back as below.
 
 ### Get deleted data back
 
-In Ployz Cloud, open **Settings → Trash** for your organization. Deleted projects and environments
-list the volume data that comes back when you restore them and deploy. Other deleted volumes and
-mirror copies are under **Deleted volumes**: click **Restore…** to restore one as a new volume in
-any live environment. It stays unmounted until you attach it to a service and deploy.
-
-Each server's page also has a **Trash** section. It shows what each entry belongs to, frees space
-with **Delete** after you type the server's name, and opens **Restore…**. Your passkey approves
-only the entries you picked, on that server.
+In Ployz Cloud, **Organization → Trash** lists **Deleted volumes**, the deleted volume data on your
+servers, kept for 7 days, and each server's page has a **Trash** section. **Delete** frees the
+space after you type the server's name. To put an entry back, use the CLI below.
 
 From a terminal, run `ployz volume trash` on the server with `sudo`, over SSH with
 `--connect ssh://USER@HOST`, or through Ployz Cloud with `--server`. A context that reaches

@@ -510,7 +510,7 @@ pub(crate) const ENV_REGION: Verb = Verb::cloud(
     env::region_command,
     Run::Result(unavailable::result),
 )
-.docs("services/regions.md");
+.docs("reference/cli/env.md");
 pub(crate) const ENV_RM: Verb = Verb::cloud(
     "env rm",
     Always,
@@ -556,7 +556,7 @@ pub(crate) const EXPLAIN: Verb = Verb::cloud(
     catalog::explain_command,
     Run::Result(unavailable::result),
 )
-.docs("reference/service-settings.md");
+.docs("reference/cli/explain.md");
 pub(crate) const GET: Verb =
     Verb::cloud("get", Never, config::get_command, Run::Result(config::get))
         .docs("reference/service-settings.md");
@@ -780,8 +780,8 @@ pub(crate) const METRICS: Verb = Verb::cloud(
     Run::Result(metrics::metrics),
 )
 .docs("observe/metrics.md");
-pub(crate) const OPEN: Verb =
-    Verb::cloud("open", Never, open::command, Run::Result(open::open)).docs("services/domains.md");
+pub(crate) const OPEN: Verb = Verb::cloud("open", Never, open::command, Run::Result(open::open))
+    .docs("reference/cli/open.md");
 pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     "org build-order",
     Depends,

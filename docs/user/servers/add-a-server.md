@@ -255,9 +255,8 @@ that isn't a server it prints the `ployz device approve` command instead.
 
 ## Add a server from the dashboard
 
-Before your first server, the **Servers** page shows the card **Add your first server**. While
-you have no server, the bottom bar of an environment offers the same card under **Add server**;
-you can skip it and build your project first. Once you have a server, click **Add server** on the
+Before your first server, the **Servers** page shows the card **Add your first server**, and an
+environment says **No servers yet**. Once you have a server, click **Add server** on the
 **Servers** page, which opens **Add a server**.
 
 The card shows its install line as soon as it opens:

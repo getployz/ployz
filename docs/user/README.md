@@ -55,8 +55,6 @@ New to Ployz? Follow these steps from a first deploy to real users.
 ## Builds
 
 - [How builds work](builds/overview.md): what triggers a build, when one is reused, build logs
-- [Railpack and Dockerfiles](builds/railpack-and-dockerfiles.md): building without a Dockerfile, build commands
-- [Where builds run](builds/where-builds-run.md): your servers or GitHub Actions, and in what order
 - [Build resources and cache](builds/build-resources-and-cache.md): limit what builds use, clear the cache
 
 ## Servers
@@ -97,7 +95,6 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Troubleshooting
 
-- [Builds](troubleshooting/builds.md): detection failures, out of memory, stuck builds
 - [Deployments](troubleshooting/deployments.md): failed health checks, crashing services, queued deployments
 - [My app isn't reachable](troubleshooting/app-not-reachable.md): error pages, wrong ports, domains and certificates
 - [Trace a request](troubleshooting/trace.md): which server answered, its deploy and replicas, Cloudflare

@@ -9,7 +9,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon
-- **Docs:** builds/railpack-and-dockerfiles.md#build-without-a-dockerfile
+- **Docs:** builds/overview.md
 
 ### BLD-02 Change the build and start commands
 - **Surface:** dashboard
@@ -18,7 +18,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
 - **Compat:** none
-- **Docs:** builds/railpack-and-dockerfiles.md#change-the-build-and-start-commands
+- **Docs:** builds/overview.md
 
 ### BLD-03 Build with your own Dockerfile
 - **Surface:** dashboard
@@ -27,7 +27,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
 - **Compat:** none
-- **Docs:** builds/railpack-and-dockerfiles.md#build-with-a-dockerfile
+- **Docs:** builds/overview.md
 
 ### BLD-04 Variables reach the build
 - **Surface:** CLI
@@ -36,7 +36,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** builds/railpack-and-dockerfiles.md#use-variables-at-build-time
+- **Docs:** builds/overview.md
 
 ### BLD-05 A build reads sealed values
 - **Surface:** CLI
@@ -45,7 +45,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
 - **Compat:** CLI→daemon: Servers open sealed values for builds only from 0.3.5
-- **Docs:** builds/railpack-and-dockerfiles.md#read-a-sealed-value
+- **Docs:** builds/overview.md
 
 ### BLD-06 A build can't reach the private network or metadata
 - **Surface:** daemon
@@ -54,7 +54,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** builds/railpack-and-dockerfiles.md#what-a-build-can-reach
+- **Docs:** builds/overview.md
 
 ### BLD-07 Servers that mix x86 and ARM
 - **Surface:** daemon
@@ -63,7 +63,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone) · External: an ARM Machine (Boat is x86 only)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** builds/railpack-and-dockerfiles.md#when-your-servers-mix-x86-and-arm
+- **Docs:** builds/overview.md
 
 ### BLD-08 Ployz reuses an image when nothing the build reads changed
 - **Surface:** CLI
@@ -72,7 +72,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** builds/overview.md#when-ployz-builds
+- **Docs:** builds/overview.md
 
 ### BLD-09 Read the build log
 - **Surface:** dashboard
@@ -81,7 +81,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1; verify-server for the CLI
 - **Compat:** CLI→Cloud
-- **Docs:** builds/overview.md#read-the-build-log
+- **Docs:** builds/overview.md
 
 ### BLD-10 Choose which Servers run builds and how many at once
 - **Surface:** dashboard
@@ -90,7 +90,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2; verify-server for the CLI flags
 - **Compat:** CLI→daemon
-- **Docs:** builds/where-builds-run.md#build-on-your-servers
+- **Docs:** builds/overview.md
 
 ### BLD-11 Give builds more time, or time out a waiting build
 - **Surface:** daemon
@@ -135,7 +135,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** troubleshooting/builds.md#a-build-says-its-builder-stays-quarantined
+- **Docs:** builds/overview.md
 
 ### BLD-17 Add the GitHub Actions build workflow to a repository
 - **Surface:** dashboard, CLI
@@ -144,7 +144,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard FAKE_GITHUB=1
 - **Compat:** none
-- **Docs:** builds/where-builds-run.md#build-on-github-actions
+- **Docs:** builds/overview.md
 
 ### BLD-18 Build on GitHub Actions and push to a Server
 - **Surface:** daemon
@@ -153,7 +153,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: a real GitHub repository and Actions runner for a real image (FAKE_GITHUB=1 covers dispatch, OIDC and run states)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1; verify-build-handoff
 - **Compat:** Cloud→Server: `GitHub builds need a newer Ployz on web-1` for an old grant Server
-- **Docs:** builds/where-builds-run.md#build-on-github-actions; `ployz build` itself **undocumented** (only --help)
+- **Docs:** builds/overview.md; `ployz build` itself **undocumented** (only --help)
 
 ### BLD-19 GitHub skips a build and the next builder takes it
 - **Surface:** dashboard
@@ -162,7 +162,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1; verify-build-handoff
 - **Compat:** none
-- **Docs:** troubleshooting/builds.md#the-build-log-says-github-skipped
+- **Docs:** builds/overview.md
 
 ### BLD-20 Choose the Organization's build order
 - **Surface:** dashboard
@@ -171,7 +171,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
 - **Compat:** CLI→Cloud
-- **Docs:** builds/where-builds-run.md#choose-the-build-order; `ployz org build-order` itself **undocumented** (only --help)
+- **Docs:** builds/overview.md; `ployz org build-order` itself **undocumented** (only --help)
 
 ### BLD-22 Source size, submodule and LFS refusals
 - **Surface:** CLI
@@ -180,7 +180,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1 fixture)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
 - **Compat:** none
-- **Docs:** troubleshooting/builds.md#my-repository-is-too-big-or-uses-submodules
+- **Docs:** builds/overview.md
 
 ### BLD-23 Each uploaded service keeps its latest upload
 - **Surface:** CLI

@@ -1,107 +1,34 @@
 ---
 title: Configs
-description: Create shared text files, mount them into services, and review changes before deploying.
+description: Give a service text files, like an app's settings, without rebuilding its image.
 ---
 
-A config is a folder of text files that Ployz mounts read-only into your services. Use one for
-an app's settings, a web server's configuration, or a startup script, without rebuilding its image.
-Several services can share the same config.
+A config file is a text file Ployz mounts read-only into a service. Use one for an app's
+settings, a web server's configuration, or a startup script, without rebuilding its image.
 
-<!-- TODO(PR-19): reconcile with the natively rebuilt Config files screen; the CLI's config commands are refused on main. -->
+## Add a config file
 
-## Create a config
-
-1. Open your environment and choose **Create** → **Config**.
-2. Enter a **Name**, such as `app-settings`, and click **Create config**. Names use lowercase
-   letters, digits and hyphens. Anything else is converted, and the field shows the name it saves
-   as.
-3. In **Files**, click **Add file**, enter a **File name**, such as `app.conf`, and click **Add**.
-4. Write the file's text and click **Save**.
-
-![A saved config file with Edit and Preview controls](../images/config-editor.png)
-
-**Save** stages your file changes. Your running services keep their current files until you deploy.
-**Save** writes every edited file together. Each file's options menu shows its size and permissions;
-each file holds up to 256 KB, and a service mounts up to 768 KB across all its configs. Unsaved edits stay visible if a save fails.
-
-File names can include folders, such as `conf.d/site.conf`, with up to four path segments of up to 255 bytes each.
-Use relative paths without `..`.
-
-## Mount it into a service
-
-1. In the config's **Mounts**, click **Mount on a service**, then choose a **Service**.
-2. Enter an absolute **Directory**, such as `/etc/app`, and click **Mount**.
-3. Repeat for another service that needs the same files.
+1. Open the service on the canvas.
+2. Under **Config files**, click **Add config file**.
+3. Enter its **Name**, such as `app.toml`, its **Content**, and where it's **Mounted at**, an
+   absolute path such as `/etc/app.toml`. Click **Stage file**.
 4. Click **Deploy** in the bottom bar.
 
-![The same config mounted on web and worker](../images/config-mounts.png)
+The file reads **Staged** until you deploy, and your running service keeps its current files.
+**Edit** changes a file's content or path, and **Remove** takes it off the service, both staged
+the same way.
 
-The service reads `app.conf` at `/etc/app/app.conf`. Each directory holds one config or volume,
-so choose another directory if one is already mounted there. A config can't mount under `/proc`,
-`/sys` or `/dev`, which the kernel fills.
+## Review the files before you deploy
 
-The config's panel shows each mount's actual directory. Open the menu at the end of its row and choose
-**Edit directory** to move it, or **Unmount** to detach it on the next deploy.
-Unmounting keeps the config and its files.
-A refused mount keeps your entered directory so you can correct it and retry.
-
-## Reference a service's variable
-
-In a file, write `${{ web.PORT }}` to use `web`'s `PORT`, or `${{ postgres.DATABASE_URL }}`
-for its database address. Type `${{` for suggestions. Include the service name, even when only
-one service mounts the config.
-
-Click **Preview** to check the text with its references filled in. Secret values stay masked.
-The file your service receives contains the resolved values, so grant the app access only to
-secrets it needs. **Details** shows your authored references, including `${{ web.PORT }}`,
-without revealing the secret they reference.
-
-## Review or discard file changes
-
-1. Click **Save** after editing a file, then open **Details** in the bottom bar.
-2. Review the full **Before** and **After** text, with each file's mode, user ID, and group ID.
-3. To undo one file, open its actions menu and choose **Discard**. Choose
-   **Discard all of app-settings** to undo the whole config.
-4. Click **Deploy** to apply the files.
-
-![Before and After text and permissions for a config file in Details](../images/config-review.png)
-
-When a deployed config changes, **Details** names the services that restart on the next deploy.
-Services that do not mount it keep running. An unchanged redeploy keeps the existing replicas.
-A file is one change, so discarding it restores both its text and permissions.
-
-## Set file permissions
-
-New files use mode `0444` and user and group ID `0`. In a file's options menu, turn on
-**Executable** to use `0555`, then click **Save**. The mount stays read-only.
-
-For an app that reads files as user `1000`, set the owner and permissions together:
-
-1. In the file's options menu, click **Permissions…**.
-2. Enter a **Mode** of three octal digits, such as `0440`, and a **User ID** and **Group ID**,
-   such as `1000`.
-3. Click **Save** in the dialog. The file shows as unsaved, like a text edit.
-4. Click **Save** below the files. The file shows as a staged change until you deploy.
-
-A file with custom permissions shows them in its options menu, and **Executable** is unavailable.
-Use **Permissions…** to change them, or set `0444` or `0555` with user and group ID `0` to use
-**Executable** again. Editing the text keeps the permissions.
-
+**Deploy** shows every file it ships, whole, before your passkey signs, with each file's size and
+the host of every URL in it. Check that a URL goes where you expect: a file that looks right at a
+glance can still point your app elsewhere. `ployz diff` and `ployz deploy` show the same.
 
 ## Good to know
 
-- **Small text files.** Each file holds up to 256 KB of UTF-8 text, and one service mounts up to
-  768 KB across all its configs. A deploy counts the files with their variables filled in, so it
-  refuses a config whose variables push it past that. Keep larger files in your image or a
-  [volume](volumes.md).
-- **Shared changes.** Editing one config affects every service that mounts it. Create another
-  config when a service needs different files.
-- **Remove or unmount.** **Remove file** removes a file after deployment. **Unmount**
-  keeps the config and its files. **Delete config** removes its mounts everywhere on the next
-  deploy, and you can discard the change before deploying.
-
-When you delete a config and create another with the same name before deploying, they remain
-separate configs. To keep the deleted config, first rename or discard its replacement; keeping
-both under one name would conflict.
+- **Each file is the service's own.** To give two services the same file, add it to each.
+- **Changing a file restarts the service** on the next deploy. Services without it keep running.
+- **Keep secrets in variables.** A config file is plain text that anyone who can stage changes
+  reads. Seal secrets as [variables](variables.md) instead.
 
 Next, [deploy your changes](../deploy/deployments.md).

@@ -11,8 +11,7 @@ before anyone signs in, named Agent sandbox. Open its claim link within 24 hours
 ## Your organization
 
 You can invite people to work in your organization with you. See
-[Invite people](#invite-people). To build and deploy from CI, see
-[Deploy from CI](../cli/overview.md#deploy-from-ci).
+[Invite people](#invite-people).
 
 To make another organization, open the account menu and click **Switch organization → New
 organization**. Name it, change its URL if you like, and click **Create**. You land in the new
@@ -38,22 +37,19 @@ In the sidebar, click **Organization** for its settings:
 - **Members**: who's in the organization, their roles, and, for owners and admins, pending
   invites. See
   [Invite people](#invite-people).
-- **Tokens**: the Cloud tokens of CI keys and agent logins, also listed by `ployz org token ls`
-  and revoked by `ployz org token rm ID`. See [Deploy from CI](../cli/overview.md#deploy-from-ci).
-- **Permissions**: **Agent deploys**, **Destructive deploys** and **Server removals**, whether an
-  agent asks a person first. Environments follow the first two unless they set their own. See
-  [Permissions](permissions.md#choose-what-asks-first).
+- **Tokens**: the Cloud tokens of agent logins, also listed by `ployz org token ls` and revoked
+  by `ployz org token rm ID`.
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
-- **Trash**: what was deleted, until it goes for good.
-- **Integrations**: Tailscale and GitHub. Each links to where you set it up.
+- **Backups**: your volumes' backups. See [Back up volumes](../services/backups.md).
+- **Trash**: deleted volume data, until it goes for good.
+- **Agents**: the visitor key that lets [Remote MCP](connect-an-agent.md) read your servers.
 - **Billing** (when billing is on): your plan.
 
 Your servers' settings live under **Servers**: **Public networking** (how visitors reach your
 servers, and every public address), **Private networking** (the cluster name, private addresses
-and Tailscale) and **Builds** (where builds run). See
-[Cloudflare Tunnel](../services/cloudflare-tunnel.md),
-[Private networking](../services/private-networking.md) and
-[Where builds run](../builds/where-builds-run.md).
+and Tailscale) and **Builds**. See
+[Cloudflare Tunnel](../services/cloudflare-tunnel.md) and
+[Private networking](../services/private-networking.md).
 
 ![Organization → General: its name and the Danger section](../images/organization-general.png)
 
@@ -171,7 +167,7 @@ then $5 for each extra server. Production pays for what Ployz Cloud runs for you
 - Longer log and metrics history, coming.
 
 Without Production, Ployz keeps checking your services and counting your visits. You can't see the
-results: the Monitoring tab, **Analytics**, `ployz uptime` and the Ployz agent ask you to add
+results: **Analytics**, `ployz uptime` and the Ployz agent ask you to add
 Production instead, and the uptime emails stop. Add Production and the results show again, as far
 back as Ployz keeps them. Everything else is free: metrics, logs, deploys and the crash emails.
 

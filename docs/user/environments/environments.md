@@ -11,11 +11,9 @@ Your servers know an environment by its name, `my-app--staging` for the project 
 exists once they run something in it. A project's production made before 0.5, named
 `my-app-production`, keeps working; every other environment starts fresh as `my-app--<env>`.
 
-<!-- TODO(PR-19): reconcile with the browser-direct dashboard's environment switcher and its create and delete flows. -->
-
 ## Create staging
 
-Stage a service in the new environment, then deploy it:
+Creating an environment is CLI-only for now. Stage a service in the new environment, then deploy it:
 
 ```sh
 ployz service add web --project my-app --env staging --image ghcr.io/acme/web:1.5.0

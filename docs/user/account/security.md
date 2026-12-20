@@ -78,13 +78,12 @@ device or a server's own terminal. Ployz Cloud can't remove one.
 
 ### Your passkey signs each change
 
-<!-- TODO(PR-19): reconcile which dashboard changes ask for the passkey and how the browser key is approved. -->
-
 Every deploy you make in the dashboard asks for your passkey, and so does every change to who and
-what your servers trust. To reach your servers, your browser also holds a key of its own, which
-your servers trust for 13 minutes at a time and only to carry out what you signed: it never runs
-a command in a container, opens a tunnel or reads a secret. Your servers check each signature
-themselves. Ployz Cloud keeps no key that signs for you.
+what your servers trust. To read your servers, your browser also gets a key of its own: when you
+**Connect to your servers**, your passkey approves this browser for 15 minutes, until a full page
+load drops it. That key only carries out what you signed: it never runs a command in a
+container, opens a tunnel or reads a secret. Your servers check each signature themselves.
+Ployz Cloud keeps no key that signs for you.
 
 ## Sessions
 

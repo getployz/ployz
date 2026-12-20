@@ -37,7 +37,7 @@ service's latest logs, with every variable value scrubbed. It also reads the log
 history Ployz Cloud keeps. It can't change anything on your servers.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
-you run the command under **Settings → Agents** in your organization on an
+you run the command under **Organization → Agents** on an
 [approved device](../servers/devices-and-keys.md#what-needs-an-approved-device):
 
 ```sh
@@ -72,8 +72,9 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 ## Review what the agent proposes
 
 The agent never stages or deploys. It proposes changes to an environment's services, and you get
-a link to review them. Taking a proposal adds it to the environment's draft, where you deploy it
-with your passkey like your own changes, or drop it. See
+a link to review them. It waits under **Drafts → Proposals**: **Stage** adds it to the
+environment's draft, where you deploy it with your passkey like your own changes, and **Drop**
+discards it. See
 [Deploy your changes](../deploy/deployments.md).
 
 A proposal holds plain values only. For a secret, the agent asks you to set it yourself.

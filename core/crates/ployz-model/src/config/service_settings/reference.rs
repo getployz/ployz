@@ -37,26 +37,6 @@ impl Section {
             Self::Deploy => "Deploy",
         }
     }
-
-    fn screenshot(self) -> &'static str {
-        match self {
-            Self::Source => {
-                "![Settings → Source for a repository: Repository, Branch and Root directory](../images/service-settings-source.png)"
-            }
-            Self::Networking => {
-                "![Settings → Networking: a generated domain, Custom domain, and the Private address](../images/service-settings-networking.png)"
-            }
-            Self::Scale => {
-                "![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)"
-            }
-            Self::Build => {
-                "![Settings → Build: Build method and Build command](../images/service-settings-build.png)"
-            }
-            Self::Deploy => {
-                "![Settings → Deploy: Start command, Pre-deploy command, Healthcheck and Restart policy](../images/service-settings-deploy.png)"
-            }
-        }
-    }
 }
 
 struct Place {
@@ -68,15 +48,15 @@ fn place(one: ServiceSetting) -> Place {
     match one {
         ServiceSetting::Git(GitSetting::Repository) => Place {
             section: Section::Source,
-            guide: "deploy/github.md",
+            guide: "builds/overview.md",
         },
         ServiceSetting::Git(GitSetting::Branch) => Place {
             section: Section::Source,
-            guide: "deploy/github.md#choose-the-git-branch",
+            guide: "builds/overview.md",
         },
         ServiceSetting::Git(GitSetting::RootDir) => Place {
             section: Section::Source,
-            guide: "deploy/github.md#deploy-a-monorepo",
+            guide: "builds/overview.md",
         },
         ServiceSetting::Image | ServiceSetting::Update => Place {
             section: Section::Source,
@@ -88,7 +68,7 @@ fn place(one: ServiceSetting) -> Place {
         },
         ServiceSetting::ImageFrom => Place {
             section: Section::Source,
-            guide: "builds/overview.md#build-once-for-several-services",
+            guide: "builds/overview.md",
         },
         ServiceSetting::Template => Place {
             section: Section::Source,
@@ -96,7 +76,7 @@ fn place(one: ServiceSetting) -> Place {
         },
         ServiceSetting::PrivateDns => Place {
             section: Section::Networking,
-            guide: "services/private-networking.md#change-a-services-private-name",
+            guide: "services/private-networking.md#connect-to-another-service",
         },
         ServiceSetting::Replicas | ServiceSetting::CpuLimit | ServiceSetting::MemLimit => Place {
             section: Section::Scale,
@@ -104,19 +84,19 @@ fn place(one: ServiceSetting) -> Place {
         },
         ServiceSetting::Placement => Place {
             section: Section::Scale,
-            guide: "services/scaling.md#steer-where-replicas-go",
+            guide: "services/scaling.md#run-more-replicas",
         },
         ServiceSetting::Git(GitSetting::BuildMethod) => Place {
             section: Section::Build,
-            guide: "builds/railpack-and-dockerfiles.md",
+            guide: "builds/overview.md",
         },
         ServiceSetting::Git(GitSetting::BuildCommand) => Place {
             section: Section::Build,
-            guide: "builds/railpack-and-dockerfiles.md#change-the-build-and-start-commands",
+            guide: "builds/overview.md",
         },
         ServiceSetting::Git(GitSetting::DockerfilePath) => Place {
             section: Section::Build,
-            guide: "builds/railpack-and-dockerfiles.md#build-with-a-dockerfile",
+            guide: "builds/overview.md",
         },
         ServiceSetting::StartCommand | ServiceSetting::ReplaceEntrypoint => Place {
             section: Section::Deploy,
@@ -131,7 +111,7 @@ fn place(one: ServiceSetting) -> Place {
         },
         ServiceSetting::RestartPolicy | ServiceSetting::MaxRetries => Place {
             section: Section::Deploy,
-            guide: "troubleshooting/deployments.md#my-service-shows-crashed-or-stopped",
+            guide: "troubleshooting/deployments.md#my-service-shows-not-running",
         },
         ServiceSetting::UpdateOrder => Place {
             section: Section::Deploy,
@@ -212,29 +192,18 @@ fn entry(out: &mut String, one: ServiceSetting, link: &str) {
 fn page() -> String {
     let mut out = String::from(
         "---\ntitle: Service settings\ndescription: \"Every field in a service's Settings: what it does and its default.\"\n---\n\n\
-         Open a service on the canvas, then click **Settings**. Your changes are staged until you\n\
-         [deploy](../deploy/deployments.md), except the few that **take effect at once**. Each field\n\
-         shows its path for `ployz set`, such as `web.replicas` for a service named `web`. Setting\n\
-         names match whatever their case.\n\
+         Every setting a service's signed version holds, with its default. In this release, the\n\
+         dashboard sets a service's **Image**, **Command**, **Replicas**, **Variables**, domains and\n\
+         config files, and `ployz set` takes `image`, `command`, `entrypoint`, `replicas` and\n\
+         `env.KEY`, such as `web.replicas` for a service named `web`. The other settings keep their\n\
+         default, or the value an earlier release set. Your changes are staged until you\n\
+         [deploy](../deploy/deployments.md).\n\
          \n\
-         `ployz explain web.replicas` describes one setting with an example, and\n\
-         `ployz explain replicas` describes it for any service. `ployz get web` lists a service's\n\
-         settings with their values and defaults: text prints in quotes, `-` means unset, a named\n\
-         unset value prints like `No limit (default)`, a setting with no default says `(no default)`,\n\
-         and an invisible character prints as its code, like `\\u{202e}`. `ployz get` with no service\n\
-         prints only the settings you changed and says how many it left out; `--all` prints those too.\n\
-         \n\
-         When other changes are already staged, `ployz set` says how many, and `--json` has the count\n\
-         in `others_staged`. `ployz diff` shows what you staged, and `ployz discard` undoes it.\n",
+         `ployz get web` lists a service's settings as your servers run them, with staged changes on\n\
+         top. `ployz diff` shows what you staged, and `ployz discard` undoes it.\n",
     );
     for section in Section::ALL {
-        writeln!(
-            out,
-            "\n## {}\n\n{}\n",
-            section.heading(),
-            section.screenshot()
-        )
-        .unwrap();
+        writeln!(out, "\n## {}\n", section.heading()).unwrap();
         for one in ServiceSetting::ALL {
             let place = place(one);
             if place.section == section {

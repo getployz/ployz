@@ -3,8 +3,6 @@ title: The Ployz agent
 description: Ask the agent in the dashboard about your app, and review the changes it proposes.
 ---
 
-<!-- TODO(PR-19): reconcile this page with the browser-direct dashboard's agent panel and proposal flow. -->
-
 The Ployz agent opens from the **Agent** button at the right end of the top bar, on every
 organization page. Ask it about your servers, services and logs, or ask it to change something:
 it proposes the change, and you review and deploy it.
@@ -33,9 +31,9 @@ agent keeps the chat.
 
 ## Review what the agent proposes
 
-When you ask for a change, the agent proposes it and gives you a link. Taking the proposal adds it
-to the environment's draft, where you review it in **Details** and click **Deploy**, approving with
-your passkey, or drop it. See [Deploy your changes](../deploy/deployments.md).
+When you ask for a change, the agent proposes it and gives you a link. Its proposals wait under
+**Drafts → Proposals**: **Stage** takes one into the environment's draft, and **Drop** discards it.
+Then click **Deploy** in the environment's bottom bar and approve with your passkey. See [Deploy your changes](../deploy/deployments.md).
 
 A proposal holds plain values only. For a secret, the agent names the command to run yourself,
 such as `printf %s "$VALUE" | ployz set web.env.API_KEY --secret`.

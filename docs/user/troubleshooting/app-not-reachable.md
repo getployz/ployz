@@ -13,8 +13,7 @@ flowchart LR
   server -- "PORT" --> app["Your app"]
 ```
 
-Start with your domain's status in the service's **Settings → Networking**: it names most of
-the problems below. Your app's own errors are in the service's **Logs**. To see which server
+Your app's own errors are in the service's **Logs**. To see which server
 answered and what it knows about your service, [trace a request](trace.md).
 
 When Ployz can't hand a request to your app, your server answers with its own page. Its title is
@@ -23,11 +22,9 @@ response header.
 
 ## My service has no address
 
-Services you add in the dashboard don't get a public address until you ask for one. In
-**Settings → Networking**, click **Generate Domain**, leave **Port** blank to use `PORT`, then
-deploy.
-
-![The Generate Service Domain dialog](../images/generate-domain-dialog.png)
+Services you add don't get a public address until you ask for one. Open the service, set the
+**Container port**, click **Generate domain**, then deploy. See
+[Generate a domain](../services/domains.md#generate-a-domain).
 
 ## This app didn't respond
 
@@ -48,7 +45,7 @@ your app didn't answer.
    | Rails, Puma | `bundle exec puma -b tcp://0.0.0.0:$PORT` |
    | Laravel | `php artisan serve --host=0.0.0.0 --port=$PORT` |
 
-   Change it in your code or in **Settings → Deploy → Start command**. If Vite preview says
+   Change it in your code or in the service's **Command**. If Vite preview says
    "Blocked request. This host is not allowed.", add your domain to `preview.allowedHosts` in
    `vite.config`.
 2. **Check the port matches.** See the next section.
@@ -298,9 +295,8 @@ these settings. See [Ingress isn't running](#ingress-isnt-running).
 
 You'll see errors like `ECONNREFUSED 127.0.0.1:5432` or `getaddrinfo ENOTFOUND api.internal`.
 
-- Reference the other service's address, like `${{ postgres.PLOYZ_PRIVATE_DOMAIN }}`, never
-  `localhost`. Its private name is in that service's **Settings → Networking**, in the
-  **Private address** row.
+- Use the other service's private address, `NAME.internal` like `postgres.internal`, never
+  `localhost`.
 - Use the port it listens on inside its container, like `5432`.
 - For a web service, use `http://`, not `https://`: traffic between services stays on your
   private network.

@@ -1,10 +1,9 @@
 ---
 title: Logs
-description: Read what your services print, live, and the build and deploy logs of each deployment.
+description: Read what your services print, live from your servers or from Ployz Cloud's history.
 ---
 
-Ployz shows what your services print, live from your servers. Each deployment also keeps its
-build output, so you can see why a build failed.
+Ployz shows what your services print, live from your servers, and keeps a history in Ployz Cloud.
 
 ## See your logs
 
@@ -21,21 +20,9 @@ shows them.
 and shows the matches in time order, newest at the bottom. Scroll up for older ones. Clear the search to follow live logs again. Without log
 history, it filters only the lines loaded in the page.
 
-For one service, click it on the canvas and open its **Logs** tab.
+To see one service's lines, pick it in **All services**.
 
 ![The Logs page, with service and server filters](../images/logs-page.png)
-
-## See a deployment's logs
-
-1. Open the deployment from **Deployments** in the sidebar, or **Logs** in the bottom bar
-   while it runs.
-2. Click the service's build card for its build output. An image service has no build.
-3. Click its card for what its new containers printed, including the pre-deploy
-   command, even after a later deploy replaced them.
-
-See [Follow a deployment](../deploy/follow-a-deployment.md).
-
-![A deployment's build card while it builds](../images/deployment-page-build.png)
 
 ## Read logs from the CLI
 
@@ -107,8 +94,8 @@ history. The Logs page says when Cloud has none, and a service's **Logs** tab sa
   turns on the `observe` profile. Live output still works, and search covers only the lines loaded
   in the page.
 - **This service isn’t sending logs yet.** A container started before this release still uses
-  Docker's old log settings, so its logs never reach Cloud. Click **Redeploy** to replace it.
-  It deploys the whole environment.
+  Docker's old log settings, so its logs never reach Cloud. Deploy it again with `ployz deploy`
+  to replace it.
 - **A server hasn’t sent logs for 5 minutes.** Its log collector may be stopped or unable to reach
   Cloud, or the service may just be quiet. The page links to the server. Cloud can't tell a quiet
   service from a stopped collector yet, so a server that prints little can show this too. It goes
@@ -151,12 +138,9 @@ server's logs to Cloud until you redeploy or remove that container. The lines wa
   **killed out of memory**. A replica that failed to start is removed at once, so its lines are
   only in Ployz Cloud's history, on the **Logs** page.
 - **Removed services and deleted environments keep their lines in Cloud, not on your servers.**
-  Recreating an environment with the same name can show its earlier logs. A service's card
-  on a deployment shows only that deployment's output. Cloud's history doesn't cover a
-  deployment's card yet, so there search reads only the lines loaded in the page.
+  Recreating an environment with the same name can show its earlier logs.
 - **Containers started before your servers ran this release** keep Docker's old log settings, and
-  their logs aren't sent to Ployz Cloud until their next deploy. `ployz deploy` or **Redeploy** on
-  the Logs page replaces them, even when nothing else about the service changed. The Ingress
+  their logs aren't sent to Ployz Cloud until their next deploy. `ployz deploy` replaces them, even when nothing else about the service changed. The Ingress
   Proxy is no service of yours, so `ployz deploy` never replaces it: its container keeps Docker's
   old log settings, and its logs aren't sent to Cloud until Ployz replaces it.
 - **Levels come from the line.** A JSON `level`, `lvl` or `severity` field, a logfmt `level=`, or

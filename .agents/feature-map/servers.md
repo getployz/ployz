@@ -260,7 +260,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine (2 for the next-build check) · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1 (SERVERS=2 for the next-build check)
 - **Compat:** Cloud→Server: Cloud writes the Server's policy; a 0.3.19 Server takes the same `accepts_builds` field
-- **Docs:** builds/where-builds-run.md#build-on-your-servers
+- **Docs:** builds/overview.md
 
 ### SRV-38 Drain a server from the dashboard
 - **Surface:** dashboard

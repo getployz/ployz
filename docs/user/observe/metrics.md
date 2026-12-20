@@ -7,27 +7,19 @@ Ployz measures how much CPU, memory, network and disk each service and each serv
 server reads its own numbers every 10 seconds and sends them to Ployz Cloud, which draws the
 charts and keeps the history for 30 days. Nothing to install on your services.
 
-Metrics need Ployz Cloud with the `observe` profile on. Without it, the charts say **Metrics
-aren't enabled on this Service**, and `ployz metrics` shows live numbers only. See
+Metrics need Ployz Cloud with the `observe` profile on. Without it, a server's charts say **Metrics
+aren’t enabled on this Server**, and `ployz metrics` shows live numbers only. See
 [Keep logs and metrics in Cloud](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional).
 
 ## See a service's metrics
 
-1. Click the service on the canvas.
-2. Open its **Monitoring** tab.
+A service's charts aren't in the dashboard in this release. A server's page lists the CPU and
+memory each service uses there now, under **Running here**, and the CLI reads the history:
 
-A service with a public address leads with its [uptime](uptime.md) and **Response time** when the
-Organization has [Production](../account/organizations.md#billing). Then come **CPU**, **Memory**, **Network** and **Disk**, all on one time axis, so hovering one chart
-moves the cursor on every chart. **CPU** reads as a share of one core, so 100% is one full
-core. A dashed line on **CPU** and **Memory** marks the service's limit. A vertical rule marks
-each deploy, and a marker shows each OOM kill and exit. [Activity](activity.md) lists the same crashes beside deploys and healthcheck changes, for every service at once. A service with a managed volume ends with a **Managed volume** row that names the volume and its
-size limit.
-
-The charts cover the last hour. Pick a range from 5 minutes to 30 days with the same picker as
-uptime. On a service that runs on more than one server, **By server** draws one line per server
-in place of the total.
-
-<!-- screenshot: the Monitoring tab of web, with CPU, Memory, Network and Disk -->
+```sh
+# CLI-only for now: web's CPU, memory, network and disk over the last hour
+ployz metrics web
+```
 
 A service's numbers add up all of its replicas, on every server that runs one.
 
@@ -71,23 +63,6 @@ A name the environment doesn't have, and that has no readings, fails with
 `No Service named nosvc in Environment production` and lists the services you can name. It exits
 with code 1.
 
-## Spot trouble on the canvas
-
-When a service's replicas were OOM killed in the last hour, its card shows **⚠ OOM**. When one
-replica crashed with a non-zero exit code twice, each time within 10 minutes of the last, the
-card shows **⚠ Restarting** until that replica stays up for 10 minutes. An exit after a stop, such
-as `ployz service restart`, a Deploy or a rollback, shows nothing, even when
-the app exits non-zero on the stop signal, as with SIGTERM (143), SIGINT (130) or SIGKILL (137).
-When other issues share the card, the badge adds their count, as in **⚠ OOM +1**. The badge is
-red when the service is down or unreachable, otherwise amber. Click the ⚠ to open the tab where you fix it:
-**Logs** for a crash or a degraded service, **Deployments** for a service that isn't running,
-**Monitoring** for OOM, restarts and uptime, and **Settings** for a failing healthcheck or a domain,
-including an unreachable one that needs attention. With more than one issue, the ⚠ lists them; pick one to open its tab. A server that doesn't answer adds nothing to the card. With Production, a failing
-uptime check shows **⚠ Unreachable**, and a failing healthcheck **⚠ Check failing**.
-
-A crash or OOM kill also emails the organization, as
-[Notifications](../account/notifications.md) describes.
-
 ## See a server's metrics
 
 Open a server from **Servers** to see its CPU, memory, network per interface, and what fills its
@@ -118,27 +93,16 @@ add up to one row. With Cloud, the first column names the project and environmen
 it names the namespace, and the numbers are live ones, with no history. With `--json`, Cloud's reply
 carries them in `services`, and the live reply lists each container with its service.
 
-## Ask an agent
-
-The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read the same numbers through the
-`metrics` tool: give it a `service` or a `server`. It lists each OOM kill and exit in the range and
-the server it happened on. `since_minutes` and `until_minutes` pick the range, up to 30 days back,
-and `by_server` splits a service's rows by server. Give it a deployment number with a service and
-the range starts when that deployment did, so the agent can tell an OOM kill from an app that
-exited with an error. It needs Ployz Cloud. When a deployment failed, `deployment_show` names
-`logs` and `metrics` for the failed service and that deployment, so the agent reads both without
-picking a range.
-
 ## When a chart is empty
 
 Every metrics view says why it has nothing to show:
 
-- **Metrics aren't enabled on this Service** (or **Server**). Cloud has no ClickHouse. Start the
+- **Metrics aren’t enabled on this Server**. Cloud has no ClickHouse. Start the
   `observe` profile, as
   [self-hosting](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) describes.
 - **web-1 isn't reporting.** No numbers have arrived in the last minute. The charts still show
   what arrived before. Check that the server runs this release and can reach Cloud.
-- **No readings.** The range holds no numbers at all, as for a service deployed seconds ago.
+- **No readings.** The range holds no numbers at all, as for a server added seconds ago.
 
 A missing number shows as not measured, never as zero.
 

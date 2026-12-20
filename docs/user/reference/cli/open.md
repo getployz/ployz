@@ -16,5 +16,3 @@ ployz open [OPTIONS] <hostname>
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `<hostname>` | The domain, like grafana.acme.com. |
 | `--path <PATH>` | Where on the domain to land, like /dashboards. Default `/`. |
-
-See [services/domains.md](../../services/domains.md).

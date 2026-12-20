@@ -22,15 +22,7 @@ list. Each item links to the page that does it.
 - **Run two replicas on two servers.** With one replica on one server, one failure takes your
   app down. [Add a second server](servers/add-a-server.md), then
   [run more replicas](services/scaling.md#run-more-replicas). A service with a volume runs on the
-  volume's server, one replica unless the volume [allows shared writes](services/volumes.md#share-a-volume).
-- **Set CPU and memory limits.** Otherwise one busy service can use all of its server's CPU and
-  memory and starve the others. See [Scaling](services/scaling.md#run-more-replicas).
-- **Keep agents asking in production.** An agent's deploys, and anything destructive it does, ask
-  a person first until someone changes that. In **Settings**, click production and check
-  **Approvals** reads **Ask first**. See [Permissions](account/permissions.md#choose-what-asks-first).
-- **Protect the branch.** A push to a branch a rule covers deploys at once, even when your tests
-  fail. Require passing checks before a merge with GitHub branch protection. See
-  [Who can merge](deploy/github.md#who-can-merge).
+  volume's server, one replica.
 - **Use your own domain.** Generated addresses are for getting started. See
   [Add a custom domain](services/domains.md#add-a-custom-domain).
 - **Look after your servers.** Ployz doesn't install OS updates or harden your servers. Log in

@@ -107,8 +107,6 @@ ployz env region [OPTIONS] <REGION>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<region>` | Run its Services on the Servers in this region, for example fsn or default. |
 
-See [services/regions.md](../../services/regions.md).
-
 ## ployz env restore
 
 Restore an Environment someone removed, while it is in Trash. Its configuration and history come back; deploy it to run its Services again.

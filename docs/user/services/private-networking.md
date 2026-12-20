@@ -102,43 +102,18 @@ on each server.
 
 ## Connect to another service
 
-Reference the other service's address in a variable. Every service has a
-`PLOYZ_PRIVATE_DOMAIN` variable that holds its `NAME.internal` address, and a `PORT`:
+Use the other service's private address, `NAME.internal`, in a variable your app reads:
 
 ```sh
-DATABASE_URL=${{ postgres.DATABASE_URL }}
-WEB_URL=http://${{ web.PLOYZ_PRIVATE_DOMAIN }}:${{ web.PORT }}
+ployz set worker.env.WEB_URL=http://web.internal:8080
 ```
-
-A reference tells Ployz the two services are linked: `worker` starts after `web` on every
-deploy, and in a [copy](../environments/environments.md) it reaches the copy's own `web`. The
-canvas draws the link as an arrow from `worker` to `web`. Hover or click it to
-see which of `web`'s variables `worker` reads. A typed `web.internal` reaches the same place, but
-Ployz can't see the link. The databases Ployz creates connect this way. See
-[Variables](variables.md).
 
 - Use `http://`, not `https://`. Traffic between your servers is already encrypted.
 - Any port works. You don't declare ports for private traffic.
 - `localhost` is the service's own container, never another service.
 
-A service's private name is in its **Settings → Networking**, in the **Private address** row.
-**Servers → Private networking** lists every deployed service's short name and full address, with
-a copy button beside each.
-If a connection fails, see
+A service's private name is its name. If a connection fails, see
 [One service can't reach another](../troubleshooting/app-not-reachable.md#one-service-cant-reach-another).
-
-![Settings → Networking: the service's private name in the Private address row](../images/service-settings-networking.png)
-
-## Change a service's private name
-
-The private name starts as the service's name, and renaming the service keeps it.
-
-1. In **Settings → Networking**, type the new name in **Private address** and press Enter. Clear
-   it to go back to the service's name.
-2. Click **Deploy**.
-
-References follow the new name. Services that typed the old one stop reaching it, so update
-them in the same deploy.
 
 ## Name your cluster
 
@@ -171,23 +146,19 @@ page shows how to point it at your project and environment.
 ### Reach the private network from Tailscale
 
 Every server can join your tailnet as a subnet router. Any device on the tailnet then reaches
-your services at their private addresses, on any port and protocol.
+your services at their private addresses, on any port and protocol. Set it up from the CLI:
 
 1. In the Tailscale admin console, open **Settings → Keys** and create a reusable auth key
    tagged `tag:ployz`.
-2. In Ployz Cloud, open **Servers → Private networking**, click **Connect** under **Tailscale**
-   and paste the key. Or run `ployz private-access on` and paste the key, or pipe it:
+2. Run `ployz private-access on` from an approved device and paste the key, or pipe it:
 
    ```sh
    ployz private-access on --auth-key-stdin < auth-key.txt
    ```
 
-   The key is sealed to your cluster before it leaves your browser or device, and it's never
-   printed. Sealing in the browser trusts the dashboard: a compromised Ployz Cloud could change
-   the page or the key it seals to, and read your auth key. `ployz private-access on` doesn't
-   trust Ployz Cloud for the key. It seals only to your cluster's key as
-   [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key), so run
-   `ployz device pin` once.
+   The key is sealed to your cluster's key as
+   [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key) before it leaves
+   your device, and it's never printed. Run `ployz device pin` once first.
 3. In the admin console, open **Machines**, then **ployz-router**, then **Edit route settings**,
    and approve the route. Do this once per server, unless your tailnet auto-approves the tag.
    A server keeps its router's identity across restarts and reboots, so the route stays
@@ -195,42 +166,20 @@ your services at their private addresses, on any port and protocol.
 4. On a Linux device, run `tailscale up --accept-routes`. Other systems accept the route on
    their own.
 
-**Private networking** lists each server's router. **Approve routes** links to the Tailscale admin
-console, and the Linux command is there to copy. If Tailscale refuses the key, try another key,
-or turn Private Access off, in **Private networking**.
-
-`ployz cluster private-access off` turns Private Access off once you say
-[yes](../account/organizations.md#destructive-actions-ask-first), and agents can ask for it too. Neither can turn it on, since that takes the auth key: use **Private networking** or
-`ployz private-access on`.
-
 `ployz private-access` shows which servers run a router, meaning one whose node joined your
-tailnet. A router Tailscale refused the key for isn't one, though its container keeps
-restarting. A router placed before this check existed counts while its container runs, until
-you run `on` again. A server added later runs one too,
-and joins with the key, so keep the key reusable. If Tailscale refuses the key,
-`ployz private-access on` names the server. Run it again with a new key. **Private networking**
-marks that server **Key refused** and offers **Try another key**. A router that stopped
-shows as **Stopped** until you try another key or turn Private Access off. A server that
-didn't answer shows **No router**, and the card reads **Partly connected**. Click **Connect**
-once it's back; the routers already running stay on. A server whose router
-already joined keeps its identity when you run `on` again with another key; to join another
-tailnet, turn Private Access off first.
-
-A server runs a router only for a key your passkey or an approved device approved, so
-**Connect** asks for your passkey. If Ployz Cloud doesn't answer, **Try again** sends the same
-key without asking again. `ployz private-access on` from a device that isn't approved is
-refused. Turning Private Access off needs no approval.
+tailnet. A server added later runs one too, and joins with the key, so keep the key reusable. If
+Tailscale refuses the key, `ployz private-access on` names the server: run it again with a new
+key. A server whose router already joined keeps its identity when you run `on` again with another
+key; to join another tailnet, turn Private Access off first.
 
 If the router a device uses stops, the device moves to another in about 16 seconds. It stays
 there when the first one returns. Services see the router's private address as the client.
 `ping` from a tailnet device to a service's private address gets no answer once the router
-has been recreated. Check a service with
-a TCP connection to its port instead.
+has been recreated. Check a service with a TCP connection to its port instead.
 
 Ployz doesn't set up Tailscale DNS, so use a service's private address.
 
-To remove the routers and the key, click **Turn off** in **Private networking**, or run
-`ployz private-access off`. Each server forgets its
+To remove the routers and the key, run `ployz private-access off`. Each server forgets its
 router's identity too, so a later `on` registers new routers whose routes need approving
 again. Remove the old routers from the Tailscale admin console. If a server couldn't remove
 its router, the command names it and exits with a failure; that server starts no router again,
@@ -244,13 +193,12 @@ and running `off` again finishes the removal.
   for its first answer while its server learns which environment it belongs to.
 - **A name finds only ready replicas.** A replica is ready once it runs, or once it passes its
   [healthcheck](../reference/service-settings.md#healthcheck) if it has one. One that passed stays even if its check
-  fails later, and its service card shows an amber **⚠**. While no replica is ready, the name
+  fails later. While no replica is ready, the name
   doesn't resolve. Check that service's **Logs**.
 - **In the private 0.5 preview, every service needs a signature from its first deploy.**
   Private DNS lists only replicas from an approved deployment. Use a
-  [passkey](../deploy/deployments.md#deploy-your-changes), an
-  [approved device](../deploy/deployments.md#deploy-from-the-cli) or an
-  [approved deploy rule](../deploy/github.md#deploy-on-push).
+  [passkey](../deploy/deployments.md#deploy-your-changes) or an
+  [approved device](../deploy/deployments.md#deploy-from-the-cli).
   Connecting over SSH or running the CLI on the server doesn't sign a deployment.
 - **On 0.4, a name that ran signed stays signed.** Once a service runs from a deploy an
   [approved device](../deploy/deployments.md#deploy-from-the-cli) or your
@@ -270,8 +218,7 @@ and running `off` again finishes the removal.
   hold a volume.
 - **Names are scoped to an environment; addresses aren't.** Projects and environments on
   your servers share one private network. A container that knows another environment's
-  private address can connect to it. Give databases a password (the ones Ployz creates have
-  one). Run anything that must be walled off in its own organization, on its own servers.
+  private address can connect to it. Give databases a password: the Postgres template makes one, Redis has none. Run anything that must be walled off in its own organization, on its own servers.
 - **Servers must reach each other on UDP port 51820.** Without it, services on different
   servers can't reach each other.
 - **`ping` and raw sockets don't work inside a service,** even as root, and there's no setting

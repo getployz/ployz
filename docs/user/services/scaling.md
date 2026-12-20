@@ -15,129 +15,58 @@ flowchart LR
 
 ## Run more replicas
 
-1. Open your service and go to **Settings → Scale**.
-2. Set **Replicas**, up to 50.
-3. Choose [**Deploy**](../deploy/deployments.md#deploy-your-changes), or run `ployz deploy`
-   on an approved device.
+1. Open your service and set its **Replicas**, up to 50.
+2. Click [**Deploy**](../deploy/deployments.md#deploy-your-changes) in the bottom bar.
 
-![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)
+From the CLI, `ployz set web.replicas=3` stages the same.
 
 Ployz gives each server one replica before any server gets a second, starting from a different
 server for each service of each environment, so many projects with a `web` service don't all
 start it on the same servers. Where servers are otherwise equal, one with more memory is more
 likely to get a new replica. A replica that crashes gets no traffic until it recovers. A new replica
-gets none until it passes its [healthcheck](../reference/service-settings.md#healthcheck); once it has, it keeps getting
-traffic if the check fails later, and the dashboard warns.
+gets none until it passes its healthcheck; once it has, it keeps getting traffic if the check fails
+later.
 
-**CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz
-doesn't check that a server has room for them, so leave some headroom. A deploy that only changes
-the CPU limit, or only raises the Memory limit, applies it without restarting replicas. Clearing
-a limit, or lowering or first setting the Memory limit, replaces them.
-
-To run a set number of replicas in each of your [regions](regions.md#run-a-service-in-more-than-one-region),
-click **Add region** under **Replicas**, or use the CLI: `ployz set web.replicas='{"fsn":2,"syd":1}'`.
-
-### Run replicas on chosen servers
-
-To run replicas only on some of your servers, give `replicas` a list of rows. Each row counts the
-replicas that run on servers in its region that carry its labels:
-
-```sh
-ployz set web.replicas='[{"region":"eu","pool":"boat","count":3},{"region":"eu","labels":{"disk":"nvme"},"without":["spot"],"count":1}]'
-```
-
-`region` defaults to the environment's region, `labels` names labels each server carries, and
-`without` names labels none of them carries. A server's `pool` label, set with
-`ployz server set <server> --pool boat`, keeps it for the rows that name that pool: a service with a
-count, or a row without `pool`, doesn't run on it, though global services still do. Rows that fit
-the same server share it. When a row has no matching server, its replicas wait, and the deploy
-names the row, for example `eu · pool boat: 1 waiting (no matching Server)`. `ployz deploy --plan`
-shows each row first with the number of servers it matches, as in `web → eu · pool boat 3: on 2 Servers`. A service with a
-volume takes one row, and waits as a conflict while its volume is on a server that row doesn't match.
-A row whose only matching servers run an older Ployz waits until they're upgraded. A misspelled
-field is refused with its row, such as `replicas[1]: unknown field ...`.
-
-When a row matches fewer servers than its count, its replicas share them, and both
-`ployz deploy --plan` and the deploy say so, as in `web → eu · pool boat 2: 2 copies share boat-1, no other matching Server`.
-
-### Steer where replicas go
-
-Within the servers a service may run on, `placement` says which ones its new replicas go to first
-and which ones they skip:
-
-```sh
-ployz set web.placement='{"prefer":{"servers":["db-1"]},"avoid":{"services":["postsell-mysql"],"labels":{"spot":"true"}}}'
-```
-
-`prefer` and `avoid` each name servers by `servers` (server names), `services` (servers running a
-replica of another service in the environment, by the name its replicas run under) or `labels`
-(label values compared without case). A server matches when it matches any of them. New replicas
-go to preferred servers first, so a service with no more replicas than preferred servers runs only
-on them, and the rest spread over the other servers as usual. An avoided server gets no new
-replica while another server can take one; when none can, the replicas go there anyway, so
-`placement` never holds a deploy back. A new volume is created on the server its service would
-rather run on. Changing `placement` never restarts a replica where it runs, and never moves one off
-a server just because that server is now avoided. Replicas that had to share a server because the
-others were avoided spread out again on the next deploy. `services` sees where that service has a
-running replica now, plus where this deploy has placed it if it deploys first; a volume that
-several services share picks its first server by running replicas alone. A drain moves a replica by
-the same rules. Rows still decide which servers a replica may run on: `region` and `pool` belong in a
-row, not in `labels`. `ployz deploy --plan` shows each service's rules on one line, as in
-`web: prefers db-1 · avoids postsell-mysql, spot=true`. `ployz unset web.placement` drops them.
-
+Running replicas only on chosen servers, steering them toward or away from servers, and setting
+CPU and memory limits aren't available in this release.
 
 ## Add a server
 
 1. [Add a server](../servers/add-a-server.md#add-one-server-that-joins-right-away). It joins your other servers and takes web
    traffic, like the rest.
-2. Deploy again to spread your replicas onto it. Replicas only move when you deploy, and the
-   dashboard's **Deploy** needs a staged change, so for now this takes the CLI:
+2. Run `ployz deploy` to spread your replicas onto it. Replicas only move when you deploy.
 
-   ```sh
-   ployz deploy
-   ```
-
-   A replica the deploy restarts, for a new image, starts wherever a new
-   replica of that service would go, which may be another server. The deploy names each move,
-   as in `web: switched 1/1 (moved copy from s001 to s017)`, and the old replica stops once the
-   new ones serve. Replicas with a volume or a host port, replicas that a placement constraint
-   other than a region holds, and replicas of a service that updates stop-first or rolling
-   restart on the server they ran on.
-
-   A deploy spreads each service's replicas over its servers and balances the services it
-   starts across them, so no server takes far more than its share. It balances only the
-   services it includes, so `ployz deploy web` can place web's replicas elsewhere than a full
-   deploy would.
+A replica the deploy restarts, for a new image, starts wherever a new replica of that service
+would go, which may be another server. The deploy names each move, and the old replica stops once
+the new ones serve. Replicas with a volume or a host port, and replicas of a service that updates
+stop-first or rolling, restart on the server they ran on. `ployz deploy web` balances only `web`
+and what it depends on, so it can place web's replicas elsewhere than a full deploy would.
 
 To see what runs where, open a server on the **Servers** page. **Running here** lists its
 services.
 
 ## Give servers different jobs
 
-Every server runs builds, runs services and takes web traffic. Turn jobs off to split the
-work, for example a build server that keeps builds away from your app, or a database server
-the internet can't reach. **Run builds here**, **Run services here** and **Takes web traffic** are
-on each server's page. To keep an environment's services on some of your servers, such as the ones nearest
-your users, give it a [region](regions.md). The [Ployz agent](../account/agent-sidebar.md) turns web traffic off but
-not on.
+Every server runs builds, runs services and takes web traffic. Turn jobs off to split the work,
+for example a database server the internet can't reach:
 
-For a build server, also turn off **Run builds here** on your other servers. Running replicas
-move on your next deploy, or right away when you click **Drain** on the server's page (see
-[Drain a server](../servers/manage-servers.md#drain-a-server)). Keep services on for a server that holds a volume: the services that
-use it can only run there. While its services are off, a deploy doesn't attempt those services,
-for example "db: Volume data is on db-1, which doesn't run services. Turn them back on with
-ployz server set db-1 --accepts-services=true". The rest of the deploy still goes
-ahead, and the deployment reads **Deployed, 1 waiting**, counting each service it left. While a drain runs, wait for it to end before you turn
-services back on.
+```sh
+ployz server set db-1 --accepts-ingress false
+ployz server set edge-1 --accepts-services false
+```
 
-Turning **Takes web traffic** off drops the server from your generated addresses and stops its web
-server. `ployz server set --accepts-ingress=false` does the same once every server is
-upgraded. To keep the internet out, also close ports 80 and 443 in its firewall.
+Running replicas move on your next deploy, or right away with
+[`ployz server drain`](../servers/manage-servers.md#drain-a-server). Keep services on for a server
+that holds a volume: the services that use it can only run there. While its services are off, a
+deploy doesn't attempt those services, and says so, for example "db: Volume data is on db-1, which
+doesn't run services. Turn them back on with ployz server set db-1 --accepts-services=true". The
+rest of the deploy still goes ahead.
 
-When no other online server takes web traffic, through public ports or a
-[Cloudflare Tunnel](cloudflare-tunnel.md), turning it off takes your domains dark, so the CLI asks
-first and names the door that would close. Add `--yes` to skip the question. Without a terminal, or with `--json`,
-it refuses and names the command with `--yes`. Turning web traffic on never asks.
+Turning web traffic off drops the server from your generated addresses and stops its web server.
+To keep the internet out, also close ports 80 and 443 in its firewall. When no other online server
+takes web traffic, through public ports or a [Cloudflare Tunnel](cloudflare-tunnel.md), turning it
+off takes your domains dark, so the CLI asks first and names the door that would close. Add
+`--yes` to skip the question.
 
 ## When a server goes down
 
@@ -160,8 +89,7 @@ To bring services back:
 
 1. Deploy. Services that don't use a volume on the offline server start on your other servers.
    A service whose volume is on the offline server isn't started: the deploy reports it, and
-   every service that depends on it, as **Not attempted**, naming the server, and the deployment
-   reads **Deployed** with the number left waiting, as in **Deployed, 2 waiting**. This works from **Deploy** in the dashboard or `ployz deploy`. To deploy only
+   every service that depends on it, as not attempted, naming the server. This works from **Deploy** in the dashboard or `ployz deploy`. To deploy only
    some services, name them:
 
    ```sh
@@ -208,13 +136,12 @@ To bring services back:
    answers beside it. See
    [Old and new versions answer at once](../troubleshooting/deployments.md#old-and-new-versions-answer-at-once).
 3. If it's gone for good, [forget it](../servers/remove-a-server.md#forget-a-server-that-is-gone)
-   with **Forget server** on its page or `ployz server forget web-2`. Then recover its
+   with `ployz server forget web-2`. Then recover its
    volumes: see [When a volume's server goes down](move-copy-or-restore-a-volume.md#when-a-volumes-server-goes-down).
 
 ## Good to know
 
-- **A service with a volume runs one replica**, on the volume's server, unless the volume
-  [allows shared writes](volumes.md#share-a-volume).
+- **A service with a volume runs one replica**, on the volume's server.
 - **Nothing scales on its own.** There's no autoscaling: you choose the number of replicas.
 - **Update your own A records.** If your custom domain's root points at your servers with A
   records, change them when you add or lose a server that takes web traffic. Generated

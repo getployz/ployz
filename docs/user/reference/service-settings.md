@@ -3,24 +3,17 @@ title: Service settings
 description: "Every field in a service's Settings: what it does and its default."
 ---
 
-Open a service on the canvas, then click **Settings**. Your changes are staged until you
-[deploy](../deploy/deployments.md), except the few that **take effect at once**. Each field
-shows its path for `ployz set`, such as `web.replicas` for a service named `web`. Setting
-names match whatever their case.
+Every setting a service's signed version holds, with its default. In this release, the
+dashboard sets a service's **Image**, **Command**, **Replicas**, **Variables**, domains and
+config files, and `ployz set` takes `image`, `command`, `entrypoint`, `replicas` and
+`env.KEY`, such as `web.replicas` for a service named `web`. The other settings keep their
+default, or the value an earlier release set. Your changes are staged until you
+[deploy](../deploy/deployments.md).
 
-`ployz explain web.replicas` describes one setting with an example, and
-`ployz explain replicas` describes it for any service. `ployz get web` lists a service's
-settings with their values and defaults: text prints in quotes, `-` means unset, a named
-unset value prints like `No limit (default)`, a setting with no default says `(no default)`,
-and an invisible character prints as its code, like `\u{202e}`. `ployz get` with no service
-prints only the settings you changed and says how many it left out; `--all` prints those too.
-
-When other changes are already staged, `ployz set` says how many, and `--json` has the count
-in `others_staged`. `ployz diff` shows what you staged, and `ployz discard` undoes it.
+`ployz get web` lists a service's settings as your servers run them, with staged changes on
+top. `ployz diff` shows what you staged, and `ployz discard` undoes it.
 
 ## Source
-
-![Settings → Source for a repository: Repository, Branch and Root directory](../images/service-settings-source.png)
 
 ### Container image
 
@@ -32,7 +25,7 @@ The container image each replica runs.
 
 The Service whose image it runs, by name. That Service builds from a repository, once for both.
 
-`web.imageFrom` · unset by default · services that run another's image. [More](../builds/overview.md#build-once-for-several-services)
+`web.imageFrom` · unset by default · services that run another's image. [More](../builds/overview.md)
 
 ### Registry credentials
 
@@ -56,35 +49,31 @@ Image digest or commit the next Deploy runs.
 
 The GitHub repository the Service builds, as owner/name. Ployz checks the Organization can read it; a change keeps the branch if the new repository has it, else uses its default branch.
 
-`web.repository` · unset by default · repository services only. [More](../deploy/github.md)
+`web.repository` · unset by default · repository services only. [More](../builds/overview.md)
 
 ### Branch
 
 The branch the Service builds, at first the repository's default. Ployz checks it exists.
 
-`web.branch` · unset by default · repository services only. [More](../deploy/github.md#choose-the-git-branch)
+`web.branch` · unset by default · repository services only. [More](../builds/overview.md)
 
 ### Root directory
 
 The repository directory the build starts in. Unset means the repository root.
 
-`web.rootDir` · default **/** · repository services only. [More](../deploy/github.md#deploy-a-monorepo)
+`web.rootDir` · default **/** · repository services only. [More](../builds/overview.md)
 
 
 ## Networking
-
-![Settings → Networking: a generated domain, Custom domain, and the Private address](../images/service-settings-networking.png)
 
 ### Private address
 
 The name other Services in the Environment reach it at, as NAME.internal. Renaming the Service keeps it. Unset returns it to the Service's name.
 
-`web.privateDns` · default `web`. [More](../services/private-networking.md#change-a-services-private-name)
+`web.privateDns` · default `web`. [More](../services/private-networking.md#connect-to-another-service)
 
 
 ## Scale
-
-![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)
 
 ### CPU limit
 
@@ -102,7 +91,7 @@ Most memory each replica may use. A number is GB; a string takes a unit. Unset m
 
 Servers new replicas fill first or skip. Never holds one back.
 
-`web.placement` · unset by default. [More](../services/scaling.md#steer-where-replicas-go)
+`web.placement` · unset by default. [More](../services/scaling.md#run-more-replicas)
 
 ### Replicas
 
@@ -113,30 +102,26 @@ How many copies run: a number, counts by region like {"fsn":2}, or rows.
 
 ## Build
 
-![Settings → Build: Build method and Build command](../images/service-settings-build.png)
-
 ### Build method
 
 How the image is built: Railpack detects it, or a Dockerfile.
 
-`web.buildMethod` · default `railpack` · one of `dockerfile`, `railpack` · built services only. [More](../builds/railpack-and-dockerfiles.md)
+`web.buildMethod` · default `railpack` · one of `dockerfile`, `railpack` · built services only. [More](../builds/overview.md)
 
 ### Dockerfile path
 
 The Dockerfile to build, relative to the root directory. Unset means Dockerfile.
 
-`web.dockerfilePath` · default **Dockerfile** · built services only. [More](../builds/railpack-and-dockerfiles.md#build-with-a-dockerfile)
+`web.dockerfilePath` · default **Dockerfile** · built services only. [More](../builds/overview.md)
 
 ### Build command
 
 Overrides Railpack's build command. Unset keeps detection; Dockerfiles ignore it.
 
-`web.buildCommand` · unset by default · built services only. [More](../builds/railpack-and-dockerfiles.md#change-the-build-and-start-commands)
+`web.buildCommand` · unset by default · built services only. [More](../builds/overview.md)
 
 
 ## Deploy
-
-![Settings → Deploy: Start command, Pre-deploy command, Healthcheck and Restart policy](../images/service-settings-deploy.png)
 
 ### Start after
 
@@ -154,7 +139,7 @@ A check a new replica must pass before it takes traffic: an HTTP path on its por
 
 How often an on-failure restart policy restarts a replica before it stays stopped.
 
-`web.maxRetries` · default `10` · 0 to 100. [More](../troubleshooting/deployments.md#my-service-shows-crashed-or-stopped)
+`web.maxRetries` · default `10` · 0 to 100. [More](../troubleshooting/deployments.md#my-service-shows-not-running)
 
 ### Pre-deploy command
 
@@ -178,7 +163,7 @@ Run the start command in place of the ENTRYPOINT.
 
 When a stopped replica restarts: unless-stopped, unless you stopped it; on-failure, only after an error, so a finished task stays stopped; always, whenever it stops; no, never. A replica you or Ployz stopped stays stopped under any policy, even when its Server restarts.
 
-`web.restartPolicy` · default `unless-stopped` · one of `always`, `no`, `on-failure`, `unless-stopped`. [More](../troubleshooting/deployments.md#my-service-shows-crashed-or-stopped)
+`web.restartPolicy` · default `unless-stopped` · one of `always`, `no`, `on-failure`, `unless-stopped`. [More](../troubleshooting/deployments.md#my-service-shows-not-running)
 
 ### Snapshot before start
 

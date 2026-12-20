@@ -27,8 +27,9 @@ you deploy. See
 
 ## Deploy what an agent proposed
 
-Open the link the agent gives you. Take the proposal into the environment's draft, review it in
-**Details**, and click **Deploy** as you would for your own changes. Nothing deploys until you
+Open the link the agent gives you, or **Drafts → Proposals**. **Stage** takes the proposal into
+the environment's draft; then click **Deploy** in its bottom bar, as you would for your own
+changes. Nothing deploys until you
 do. See [Deploy your changes](../deploy/deployments.md).
 
 ## Why Remote MCP never deploys

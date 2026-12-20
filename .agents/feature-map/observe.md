@@ -72,7 +72,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** none
-- **Docs:** troubleshooting/builds.md (`--deployment`/`--build` appear there and in troubleshooting/deployments.md; observe/logs.md doesn't describe the flags)
+- **Docs:** builds/overview.md (`--deployment`/`--build` appear there and in troubleshooting/deployments.md; observe/logs.md doesn't describe the flags)
 
 ### OBS-09 Members and CI keys read logs through Cloud
 - **Surface:** CLI

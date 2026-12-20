@@ -1,34 +1,30 @@
 ---
 title: Application templates
-description: Install multi-service application and database templates from the dashboard.
+description: Add Nginx, Redis, or Postgres with Adminer to an environment from a template.
 ---
 
-<!-- TODO(PR-19): reconcile with the natively rebuilt Templates screen; the CLI's template commands are refused on main. -->
+A template stages one or more ready-made services in one step. Ployz has three:
 
-Ployz installs application and database templates from the online template catalog at
-[getployz/templates](https://github.com/getployz/templates). A new template shows up once it's
-published. A template that needs a feature your version of Ployz doesn't have is left out of the
-list until you update.
+| Template | What it stages |
+| --- | --- |
+| **Nginx** | An `nginx` web server. |
+| **Redis** | A `redis` service with a 5 GB volume for its data. |
+| **Postgres and Adminer** | A `postgres` database with a generated password and a 10 GB volume, and `adminer`, a web page to browse it. |
 
-## Install a template
+## Add a template
 
-1. On your project's canvas, open **Create** and choose **Database** or **Template**.
-2. Pick one, such as PostgreSQL or n8n. Some come in variants, such as n8n alone or in queue
-   mode with workers: pick one under **Customize**, and fill in any inputs it asks for.
-3. Click **Deploy**.
+1. On the environment's canvas, click **Add from template** and pick a **Template**.
+2. For a template with a volume, pick the server under **Keep its data on**. Its data stays on
+   that server.
+3. Click **Stage**. For a template with a volume, click **Stage and make its volume** and approve
+   with your passkey.
 
-Installing a template stages its services, volumes, configs and generated public domains in one
-step. Nothing runs until you deploy.
+A template without a volume is staged like any change: click **Deploy** in the bottom bar. A
+template with a volume deploys its services straight away, since the volume's first copy has to
+start on the server you picked.
 
-The passwords and [keypairs](../services/variables.md#generate-a-keypair) a template generates
-are made and sealed in your browser, so Ployz Cloud never sees them. A template can put rules on
-an input, such as a minimum length or an email address: a value that breaks one is refused before
-anything is staged, with the rule it broke and never the value.
+Passwords are made and sealed in this browser to your servers' key, so Ployz Cloud never sees
+them. A template refuses a volume another server already holds data for, so it never starts a second
+copy.
 
-A template's service can build from a GitHub repository instead of pulling an image. Installing
-it needs that repository [connected](../deploy/github.md) or public.
-
-## Umami's first sign-in
-
-Umami starts with one account, `admin` with password `umami`. Sign in and change the password in
-Settings right away.
+Next: [run your own image](../deploy/docker-image.md).

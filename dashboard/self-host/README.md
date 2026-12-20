@@ -78,9 +78,8 @@ GitHub organization:
 | Organization permissions | Members: Read-only |
 | Subscribe to events | Push |
 
-Push lets your servers [build each push](../../docs/user/builds/where-builds-run.md#build-on-your-servers)
-under an automatic deploy rule. Builds on GitHub Actions run in your repository and deploy
-straight to your servers, so they need nothing from this app. Members lets Ployz Cloud check that
+Push lets your servers build each push under an automatic deploy rule; nothing in this release
+signs one yet, see [How builds work](../../docs/user/builds/overview.md). Members lets Ployz Cloud check that
 the person connecting a GitHub organization owns it.
 
 Then generate a private key and a client secret on the app's page, and note its **App ID**, its
@@ -207,8 +206,7 @@ The CLI signs in to ployz.dev unless you name yours. Give the address alone: `pl
 ployz login --cloud-url https://cloud.example.com
 ```
 
-In CI, set `PLOYZ_CLOUD_URL` next to `PLOYZ_KEY`; see
-[Deploy from CI](../../docs/user/cli/overview.md#deploy-from-ci). Agent apps such as Claude
+Agent apps such as Claude
 [connect](../../docs/user/account/connect-an-agent.md) to `https://cloud.example.com/mcp`, the
 address in `APP_URL`. On a plain `http://` address, `/mcp` and `/connect` answer `404`, and agents
 use [`ployz mcp`](../../docs/user/cli/overview.md#give-the-agent-ployz-tools) instead.

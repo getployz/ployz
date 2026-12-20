@@ -1,268 +1,31 @@
 ---
 title: Regions
-description: Keep an environment's services on the servers in one region, such as the ones nearest your users.
+description: Give your servers a region, and a name that shows in Ployz Cloud.
 ---
 
-A region is a name you give your servers, such as `fsn` for Falkenstein or `syd` for Sydney. Every
-environment has a region, and its services run on the servers that carry that name, unless a service
-has [its own counts](#run-a-service-in-more-than-one-region). The region is `default` until you
-pick another, and a server with no region, such as one that joined on an older release, is in
-`default`.
+A region is a label you give your servers, such as `fsn` for Falkenstein or `syd` for Sydney. A
+server with no region is in `default`.
 
-You set a server's region from the CLI and from the Servers page in Ployz Cloud. You set an
-environment's region, and a service's replicas in each region, from the CLI and from Ployz Cloud's
-settings.
+Keeping an environment, or a service's replicas, in chosen regions isn't available in this release.
+A service you deploy now runs on any of your servers that takes services. A service whose signed
+version already names a region, from an earlier release, keeps running in it.
 
 ## Give a server a region
 
-A server is in a region when its `region` label names it:
-
 ```sh
-ployz server set web-1 --label-add region=fsn
+ployz server set web-1 --region fsn
 ```
 
-Choose any short name made of letters, digits, hyphens, underscores and dots. A label with other
-characters, such as a space or a slash, is not a region, and `ployz server set` and `ployz server
-add` refuse it. Servers with the same name are in the same region. Upper and lower case are the
-same, so `FSN` is `fsn`.
+Choose any short name made of letters, digits, hyphens, underscores and dots. Servers with the
+same name are in the same region. Upper and lower case are the same, so `FSN` is `fsn`.
 
-## A new environment's region
+## Name your regions
 
-A new environment runs in the region of the first server. A server with no join approval on
-record, such as the one that started the cluster, comes first. The others follow in the order you
-approved them to join, which can differ from the order they finished joining. When two servers tie, the one with the lowest subnet comes first.
+On the **Servers** page, click **Name regions**, give each region a display name, such as
+`Falkenstein` for `fsn`, and click **Save names**. The server list shows each server's region by
+its name.
 
-A server with no region counts as `default`. An environment you made before regions runs in
-`default` from its next deploy.
+Names show only in Ployz Cloud. Your servers place services by the region key, and nothing you
+sign carries a name, so renaming a region changes nothing that runs.
 
-A server on Ployz 0.4.0-beta.3 or older doesn't count itself as `default` without the label, so it
-refuses to start services there until it's upgraded. To fix that without upgrading, give it the
-label:
-
-```sh
-ployz server set q1 --label-add region=default
-```
-
-## Set an environment's region
-
-<!-- TODO(PR-19): reconcile with the natively rebuilt region screen; ployz env region is refused on main. -->
-
-In Ployz Cloud, open **Settings**, click the environment and pick a region under
-**Region → Runs in**. The list holds each of your regions with its servers, as in
-`Falkenstein · web-1, web-2`. A region no server is in reads `Sydney · no Servers`, and you can't
-pick it. The region is a staged change like any other: deploy it with
-[**Deploy**](../deploy/deployments.md#deploy-your-changes).
-
-When you deploy it, a replica already on one of the region's servers keeps running. A replica
-outside the region is replaced by a new one on the region's servers.
-[Good to know](#good-to-know) lists when a replica in the region restarts anyway.
-
-## Run a service in more than one region
-
-A service usually runs all its replicas in the environment's region. To spread it, give it a count
-for each region:
-
-```sh
-ployz set api.replicas='{"fsn":2,"syd":1}'
-ployz deploy
-```
-
-`api` now runs two replicas on the servers in `fsn` and one on a server in `syd`, under one name in
-`ployz ps`. The counts take the place of the environment's region for that service. The
-environment's other services stay in its region.
-
-Change a count and deploy again. Ployz adds or removes only the difference: going from
-`{"fsn":2,"syd":1}` to `{"fsn":1,"syd":1}` removes one `fsn` replica and leaves the other two
-running.
-
-Ployz refuses a count for a region none of your servers is in, and stages nothing:
-
-```
-error: No Server is in lhr. Regions: fsn, syd.
-```
-
-To put the service back in the environment's region, set one number:
-
-```sh
-ployz set api.replicas=3
-ployz deploy
-```
-
-In Ployz Cloud, open the service's **Settings** and find **Scale**. **Replicas** has a row for each
-region, with a count you raise and lower. A service with one number shows one row, in the
-environment's region. **Add region** adds a row
-in a region that has none yet, and the **×** on a row takes it out. The counts add up to at most 50.
-
-A service with counts by region keeps them when you change a count, also with one row left, as
-`{"fsn":3}`. That holds when it was deployed with them, and when they were set with `ployz set`
-before you opened it. It stays in `fsn` when the environment's region changes. To make it follow
-the environment again, set one number with `ployz set api.replicas=3`.
-
-Setting the counts back to what's deployed puts back what's deployed, when both the regions and the
-counts match. Say api is deployed with one number, 1, in an environment in `fsn`. If `ployz set`
-changes it to `{"fsn":3}`, lowering it to 1 puts back the one number, and api follows the
-environment's region again. If it was set to `{"syd":3}`, lowering it to 1 keeps `{"syd":1}`. To
-follow the environment from there, set one number with `ployz set api.replicas=1`.
-
-A service deployed with one number goes back to one number when you remove the regions you added.
-With the count unchanged, nothing is left to deploy.
-
-**Add region** shows only when the environment has a region and the service has no
-[volume](volumes.md). A service whose volume doesn't allow shared writes also keeps one replica,
-and says **Limited to 1**. You can still pick its region. A service that shares its volume with
-another service can only pick the volume's region, and its row says so.
-
-**Details** lists a change as `fsn 2 → fsn 2 · syd 1`, and so does **Deployments → Versions**.
-
-## When a volume is outside the region
-
-A service with a [volume](volumes.md) runs on its volume's server, even with a
-[mirror](move-copy-or-restore-a-volume.md) in the region. A deploy doesn't move a volume, so a
-service whose volume is outside its region waits. With the environment moved to `syd` and
-`pg-data` on a server in `fsn`:
-
-```
-postgres: not started (its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd>, then ployz service move to that server, or run it in fsn)
-```
-
-The rest of the deploy goes ahead. If `postgres` already ran, it keeps running in `fsn`. A new
-service doesn't start. The deployment reads
-**Deployed, 1 waiting**, or **Nothing deployed, 1 waiting** when no other service had a change,
-and `ployz deploy` exits 3. In Ployz Cloud the Deployment page says the same under the
-deployment's title, and **Details** says it before you deploy.
-
-Moving a volume to another server isn't available in this release, so run the service in the
-volume's region instead, from **Scale** in Ployz Cloud. The count keeps `postgres` alone in `fsn`,
-while the environment's other services run in `syd`.
-
-
-**Details** names a service in a region no server is in the same way: `web waits: no Server in fsn`.
-
-## When no server is in the region
-
-If the region's last server loses its label or is removed, the next deploy doesn't start the
-environment's services and reports each one:
-
-```
-web: not started (no Server in fsn)
-```
-
-If the region has servers but none can run services, the line names them and says why:
-
-```
-web: not started (fsn-1 is down, and no other Server in fsn is up)
-web: not started (fsn-1 takes no services)
-```
-
-Replicas that already run keep running. With two services left waiting, the deployment reads
-**Nothing deployed, 2 waiting**, and `ployz deploy` exits 3. Give a server the region, bring its
-server back, or change the environment's region, and deploy again.
-
-A service with a count for each region starts its replicas in every region that has a server that
-can run them. Only the replicas of a region with no such server wait, and the deploy names them
-and the regions:
-
-```
-api: deployed (1 replica waiting, no Server in syd)
-1 deployed · 1 replica waiting · across 2 servers
-```
-
-The deployment reads **Deployed, 1 waiting**, and `ployz deploy` exits 3, as it does when a whole
-service waits. `ployz deploy --plan` says so first, when no server has the region's label:
-
-```
-api → fsn 2 · syd 1: 1 replica waits (no Server in syd)
-```
-
-The deploy leaves a replica that already runs in that region as it is. If the deploy changed the
-service, that replica stays on its old version until you deploy again with a server there that can
-run it:
-
-```
-api: deployed (1 replica still on the old version, syd-1 takes no services)
-1 deployed · 1 replica on the old version · across 3 servers
-```
-
-Give a server that region, bring its server back, or turn its services back on, and deploy again:
-the waiting replicas start and the old ones are replaced. A service whose counts are all in
-regions with no server isn't started, as above.
-
-A smaller count still removes replicas there: going from `{"fsn":1,"syd":2}` to
-`{"fsn":1,"syd":1}` removes one `syd` replica while `syd-1` takes no services. A replica on the
-old version goes first.
-
-While a region waits for a replica, the deploy keeps a spare replica running in its place: one on
-a server whose `region` label changed, in a region you took out of the counts, or past a smaller
-count in another region. So changing a server's label removes nothing. With the label back, the
-spare counts for its region again, and the next deploy spreads the other regions' replicas across
-their servers as usual. A server that joins a region whose count its replicas already
-meet doesn't take one from it either. If the deploy changed the service, the spare stays on its
-old version, and the deploy says so as above. The spare replica is removed once the waiting region
-starts its own.
-
-## Good to know
-
-- **One server in a region holds every replica.** Ployz spreads replicas over the region's
-  servers only. With one server there, all of a service's replicas run on it, and they all go
-  down with it. Add a second server to the region before you rely on replicas.
-- **A service with a volume runs in one region.** Its replicas all write to the volume, which is
-  on one server. Ployz refuses counts in two regions for it.
-- **Services that share a volume run in the same region.** A volume is on one server, so every
-  service that mounts it has to run in that server's region. In Ployz Cloud, **Scale** offers such
-  a service only that region, and says why: `Must run in fsn. It shares the Volume pg-data with
-  postgres, and pg-data is in fsn.` While the volume isn't made yet, **Scale** holds them to the
-  region they're all set to. When they're set to
-  different regions, **Details** says what to change. In **Mount on a service**, a service set to a
-  region other than the volume's reads `Must run in fsn`, whatever the others are set to. Pick it
-  to read what to change first: `To mount pg-data, set extra to fsn`. Once extra is set to fsn,
-  the form lets you mount it. When the environment's
-  region changes and one of them has its own region, **Details** says so before you deploy.
-
-  Set apart with `ployz set` or by an agent, the services in the volume's region deploy. Each
-  service in another region isn't started, and its line says which region to set. Deploying again
-  doesn't start it, and the deployment reads **Failed**. Deploying that service by name is
-  refused the same way. So is a service whose own region has no server: a server added there
-  wouldn't have the volume.
-
-  ```
-  reader: not started (reader and postgres share the Volume pg-data, so they have to run in the same region. pg-data is in fsn and reader is set to syd. Set reader to fsn)
-  ```
-
-  When the volume isn't made yet, none of them is started either. Each line says where each
-  service is set, and ends with `Set them all to one region`.
-
-  A service can run in neither region when it shares one volume with a service in `fsn` and
-  another with a service in `syd`. Run the services that share them in one region, or split the
-  service in two:
-
-  ```
-  worker: not started (logs is in syd and pg-data is in fsn, and worker runs in one region. Run the Services that share them in one region, or split worker)
-  ```
-
-  A volume that no service kept in another region uses, on a server outside the region, leaves its
-  service waiting [as above](#when-a-volume-is-outside-the-region). The services it shares another volume with deploy meanwhile.
-- **A drain keeps a replica in its region when the service has a count for that region.** The
-  replica moves to another server there, or stays when there is none. If its server's region is
-  no longer one the service has a count for, it moves to a server in any region that is. A
-  service with one number moves within the environment's region. A replica a deploy left on its
-  old version, in a region with no server that can run it, doesn't stop a drain from moving the service's other replicas.
-- **A drain leaves a service that writes a volume where it is.** See
-  [Services with a volume](../servers/manage-servers.md#services-with-a-volume).
-- **An older `ployz` still deploys an environment with regions.** Its deploys follow the
-  environment's region and each service's counts. It shows a count for each region as
-  `{"fsn":2,"syd":1}`, and can set one. It doesn't show the environment's region: `ployz get`
-  leaves it out, and `ployz diff` leaves out a staged change to it, which `ployz deploy` still
-  applies. [Upgrade the CLI](../cli/overview.md#install-the-cli) to see or set the region.
-- **A copy starts with its source's region** and doesn't follow later changes to it.
-- **Syncing two environments doesn't copy the region.** Set it on each.
-- **A replica that can stay keeps running** when the deploy changes only the region and the
-  number of replicas. A replica outside the new region is replaced by one inside it. After you
-  clear a region, or change it to one with more servers, replicas spread again: if several share
-  a server, one moves to another server. The new replica starts before the old one stops, so the
-  service keeps answering.
-- **A service restarts every replica** when the same deploy changes anything else about it, such
-  as its image, a limit or its pre-deploy command. It also restarts every replica when one of
-  them isn't running, when any server running one of them runs an older Ployz, or when it is a
-  global service. A service with a volume is down while it restarts.
-- **Only deploys move replicas.** Changing a server's label or an environment's region changes
-  nothing until you deploy.
+Next: [run more replicas](scaling.md).

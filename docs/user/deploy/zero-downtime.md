@@ -15,52 +15,36 @@ Your app keeps serving the whole time.
 
 ## Keep your app serving through a deploy
 
-- **Set a health check.** Under **Settings → Deploy**, set **Healthcheck** to an HTTP path like
-  `/up` or a command like `pg_isready -h 127.0.0.1`. A new replica is ready when the path answers
-  with a 2xx status or the command exits 0. A redirect, to `https://` or `/login`, fails the
-  check. Without a health check, the old replica stops about a second after the new one
-  starts, ready or not. A new replica that crashes after that second doesn't fail the deploy;
-  `ployz status` names it. Databases Ployz creates come with one.
+- **Be ready the moment you start.** Without a health check, the old replica stops about a second
+  after the new one starts, ready or not. A new replica that crashes after that second doesn't
+  fail the deploy; `ployz status` names it. Setting a health check, a pre-deploy command or
+  **Start after** isn't available in this release, so make your app start fast and serve as soon
+  as it listens.
 - **A service with a [volume](../services/volumes.md) has a short gap.** Its old replica stops
-  first, so two never write the same files. To change it, see
-  [Choose how a deploy replaces replicas](#choose-how-a-deploy-replaces-replicas).
-- **Migrations run first.** A **Pre-deploy command**, like `npm run migrate`, runs once with the
-  new code before any replica is replaced. If it fails or runs past its
-  [timeout](../reference/service-settings.md#pre-deploy-timeout), 5 minutes by default, the deploy
-  fails and the old version keeps running.
-- **Services that depend on each other start in order.** If `web`'s
-  [variables](../services/variables.md) reference `${{ postgres.DATABASE_URL }}`, `postgres`
-  switches first, and passes its health check first if it has one. Services that don't depend on
-  each other deploy at the same time. Name a dependency no variable shows, like a
-  worker's queue, under **Start after**.
+  first, so two never write the same files.
+- **Services start in the order their signed versions name**, from an earlier release. A service
+  you add now has no order, and services deploy at the same time.
 
 ## Choose how a deploy replaces replicas
 
-Under **Settings → Deploy**, **Update order** picks how a deploy swaps old replicas for new ones.
-With **Start first** or **Stop first**, visitors reach the new version only once every new replica
-is ready. With **Rolling**, they reach each server's new replica as soon as it's ready.
+A service without a volume starts its new replicas first; one with a volume stops its old replica
+first. Choosing another order isn't available in this release.
 
-| Update order | What happens | Downtime |
+| Order | What happens | Downtime |
 | --- | --- | --- |
 | **Start first** | New replicas start beside the old ones, and the old ones stop once the new ones are ready. Two copies run for a moment. | None |
 | **Stop first** | On every server at once, each old replica stops, then its replacement starts. Traffic moves to the new replicas when they're all ready. | From the stop until every new replica is ready |
-| **Rolling** | Stop first, one server at a time. A server's new replica takes traffic once it's ready, before the next server's old replica stops, so old and new versions serve together. If a server's new replica fails, the servers after it keep the old version. | None with replicas on two or more servers. On one server, as Stop first |
-| **Automatic** | **Stop first** for a service with a volume, **Start first** for the rest. | As above |
 
-**Automatic** is the default. A service with a volume can use **Start first** only when the volume
-allows shared writes, because both copies write to it at once. Otherwise Ployz refuses the change
-and says to choose **Stop first** or allow shared writes.
+If a new replica fails, Ployz starts the old replicas it stopped again, whichever order applies.
 
-If a new replica fails, Ployz starts the old replicas it stopped again, whichever order you chose.
-
-Whichever order you pick, a server keeps each old replica's address until the deploy's traffic
-switch, so it needs a free address for every new replica too. A server has 253 addresses for
-all its containers, so it can replace about 125 in one deploy. Before it starts anything, a
-deploy that wouldn't fit is refused. Add a server to make room.
+A server keeps each old replica's address until the deploy's traffic switch, so it needs a free
+address for every new replica too. A server has 253 addresses for all its containers, so it can
+replace about 125 in one deploy. Before it starts anything, a deploy that wouldn't fit is refused.
+Add a server to make room.
 
 ## When a deploy stops partway
 
-With **Stop first** or **Rolling**, a deploy stops the old replica before its new one takes over.
+With **Stop first**, a deploy stops the old replica before its new one takes over.
 If the deploy stops too, for example because the computer running `ployz deploy` lost its
 connection, the old replica stays stopped. `ployz status` can't tell a running deploy from one that
 stopped, so it says:
