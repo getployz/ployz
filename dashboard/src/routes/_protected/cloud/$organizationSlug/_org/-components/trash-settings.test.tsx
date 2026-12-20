@@ -6,7 +6,6 @@ import { Schema } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rustMachineIdSchema } from "#/lib/schema";
 import * as collectionScope from "#/collections/use-collection-scope";
-import * as storeViews from "#/modules/config-store/store-view.queries";
 import * as members from "#/modules/organization/members.queries";
 import * as functions from "#/modules/trash/trash.functions";
 import { TrashSettings } from "./trash-settings";
@@ -20,15 +19,7 @@ beforeEach(() => {
   queryClient.clear();
   vi.spyOn(collectionScope, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session-1", userId: "user-1" });
   vi.spyOn(members, "useRoleGate").mockReturnValue({ allowed: true, reason: undefined });
-  vi.spyOn(storeViews, "useStoreView").mockReturnValue({
-    ok: true,
-    value: {
-      view: "trash",
-      entries: [
-        { project: "blog", environment: null, deleted_at: 1_795_000_000, deletes_at: 1_795_604_800, removing: false },
-      ],
-    },
-  });
+
 });
 
 afterEach(() => {

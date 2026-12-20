@@ -1,7 +1,11 @@
 import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { namespaceOf, runtimeName } from "#/modules/config-store/store-deployments";
+/** The name in the Engine's `namespace/name`. */
+const runtimeName = (qualified: string) => qualified.slice(qualified.indexOf("/") + 1);
+
+/** The Namespace in the Engine's `namespace/name`, or "" when it has none. */
+const namespaceOf = (qualified: string) => qualified.slice(0, Math.max(qualified.indexOf("/"), 0));
 import { environmentOf } from "#/modules/places/places";
 import { crashMail, type CrashPlace } from "#/modules/observe-ingest/crash-mail";
 import {

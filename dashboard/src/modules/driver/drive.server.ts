@@ -7,7 +7,7 @@ import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GITHUB_BUILD_WORKFLOW_PATH, GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
 import { GithubApi, readGithubRepositoryContents } from "#/modules/github/github-observation.api";
 import { findLinkedGithubLogin, listLinkedOrganizationIds } from "#/modules/github/github.repository";
-import type { Caller } from "#/modules/identity/actor";
+import type { Actor } from "#/modules/identity/actor";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { organizationMachine } from "#/modules/machines/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
@@ -15,6 +15,7 @@ import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runt
 import { rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
+import { dropShippedStaging } from "#/modules/drafts/drafts.server";
 import { type DriveAsk, driveRequested } from "./driver.events";
 
 /** The report stays in the Inngest run's history and its log line (see `runDrive`); Cloud stores no row. */
@@ -81,8 +82,15 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
 
 function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
   // SAFETY: `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
-  return { kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions } as Drive;
+  return {
+    kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
+    first_copies: ask.firstCopies ?? {},
+  } as Drive;
 }
+
+/** Whether a Deploy ran every step and held each Server's lease throughout, so what it shipped can leave staging. */
+const ranEverywhere = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
+  || (run.ended.status === "deployed" && run.ended.outcome.type === "success" && run.ended.partial.length === 0 && run.ended.unreached.length === 0);
 
 /** How one Deploy of a drive ended, for its run's log: specs and versions stay out of it. */
 function endedOf(run: DriveReport["deploys"][number]) {
@@ -121,6 +129,9 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
   );
   // The run's log is the only place Cloud says how a drive ended.
   yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
+  if (ask.kind === "signed" && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
+    yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
+  }
   return { report } satisfies DriveResult;
 }, Effect.scoped);
 
@@ -174,10 +185,13 @@ export const HandOffInput = Schema.Struct({
   namespace: Schema.String,
   specs: Schema.Array(Schema.Unknown),
   versions: Schema.Array(Schema.Unknown),
+  removals: Schema.optional(Schema.Array(Schema.String)),
+  firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  shipped: Schema.optional(Schema.String),
 });
 
 /** Hand Cloud a plan a person signed, to run after the client that signed it is gone. */
-export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: Caller, input: typeof HandOffInput.Type) {
+export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: Actor, input: typeof HandOffInput.Type) {
   yield* requireAccessById(caller, input.organizationId, "changes:deploy");
   if (new TextEncoder().encode(JSON.stringify(input)).length > MAX_HAND_OFF_BYTES) {
     return yield* new Validation({ message: "This plan is too large to hand to Ployz Cloud. Deploy it from this computer.", userFacing: true });
@@ -186,7 +200,10 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     organizationId: input.organizationId,
     key: `signed:${input.key}`,
     lane: `${input.organizationId}:signed:${input.key}`,
-    ask: { kind: "signed", namespace: input.namespace, specs: input.specs, versions: input.versions },
+    ask: {
+      kind: "signed", namespace: input.namespace, specs: input.specs, versions: input.versions,
+      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
+    },
   }));
   return { handedOff: true } as const;
 });

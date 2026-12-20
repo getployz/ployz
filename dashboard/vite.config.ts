@@ -49,7 +49,7 @@ const config = defineConfig({
   },
   server: {
     strictPort: true,
-    fs: { allow: [searchForWorkspaceRoot(process.cwd()), '../core/crates/ployz-sdk/generated/config_wasm_bg.wasm'] },
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), '../core/crates/ployz-sdk/generated/config_wasm_bg.wasm', '../core/crates/ployz-sdk/generated/connect_wasm_bg.wasm'] },
     // Dev only: Vite answers asset-looking paths (`.js`, `.css`, images) itself before any app route runs, so the
     // marketing proxy (src/routes/$.tsx) never sees the marketing site's built assets. Production has no such layer.
     proxy: marketingOrigin ? { '/_astro': marketingOrigin, '/pagefind': marketingOrigin } : undefined,

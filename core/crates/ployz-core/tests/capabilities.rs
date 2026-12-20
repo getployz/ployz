@@ -46,6 +46,10 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
+        "ployz.cluster.prove.v1",
+        "refused legibly: the dashboard reads nothing from a Server that can't prove it holds the Cluster's Sealing Key, and names it to upgrade",
+    ),
+    (
         "ployz.deploy.lease.acquire.v1",
         "refused legibly: nothing takes leases yet; a driver that does fails its run naming the Server whose older daemon refuses the unknown call",
     ),

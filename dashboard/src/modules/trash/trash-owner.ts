@@ -1,6 +1,11 @@
 import type { MachineId, TrashEntry } from "@ployz/sdk";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
-import { type BornVolume, type OwnedNamespace, type Trashed, type VolumeListing } from "#/modules/config-store/store-view-types";
+type VolumeListing = { id: string; name: string; origin: string };
+type BornVolume = VolumeListing;
+/** A Namespace an Environment owns, and whether it sits in Trash. */
+export type OwnedNamespace = { namespace: string; project: string; environment: string; trashed?: boolean };
+/** A Project, or one of its Environments, in Trash. */
+export type Trashed = { project: string; environment: string | null };
 
 export type TrashOwner =
   | {

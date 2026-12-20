@@ -23,6 +23,7 @@ pub mod patch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod port_holder;
 mod ports;
+pub mod printable;
 #[cfg(unix)]
 pub mod private_fs;
 pub mod probe_document;

@@ -1,14 +1,13 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { API, SignatureKind, type Type } from "typescript/unstable/sync";
+import { API } from "typescript/unstable/sync";
 import type { Node, SourceFile } from "typescript/unstable/ast";
 import {
   isAwaitExpression,
   isCallExpression,
   isIdentifier,
   isImportDeclaration,
-  isInterfaceDeclaration,
   isMethodDeclaration,
   isNamedImports,
   isObjectLiteralExpression,
@@ -31,13 +30,7 @@ const ROUTE_DATA_MODULE = /(^|[./])route-data$/;
 const SPINNER = /<Spinner\b|Loader2Icon|animate-spin/;
 /** Spinners mean a write is in flight or a runtime process is running, never a read. */
 const SPINNER_FILES = {
-  "routes/_protected/cloud/$organizationSlug/_project/welcome.tsx": "staging what the Deploy link asked for",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/OnboardingReady.tsx": "a Deploy running, and its domain getting a certificate",
   "routes/_protected/cloud/$organizationSlug/_org/-components/key-removals-section.tsx": "a former member's key removal waiting on the passkey prompt and the Servers",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/VolumeSnapshots.tsx": "a snapshot the Server is taking",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/VolumeTray.tsx": "a Volume run under way",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/StoreDeploymentPage.tsx": "a Redeploy or Deploy now waiting on the Store",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreConfigDrawer.tsx": "a file's Save waiting on the Store",
   "routes/_protected/cloud/$organizationSlug/_org/-components/passkeys-section.tsx": "a new passkey being filed",
   "components/ui/spinner.tsx": "the primitive",
   "modules/backups/add-bucket-dialog.tsx": "a bucket being saved",
@@ -52,19 +45,10 @@ const SPINNER_FILES = {
   "modules/machines/add-server/join-approval.tsx": "a join's approval waiting on the identity step, then on the Server",
   "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
   "modules/sealing/key-holders-banner.tsx": "Keep a copy on your passkey, writing",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/EnvironmentHistory.tsx": "a Restore waiting on the Store",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/BottomBar.tsx": "a Save or Deploy waiting on the Store",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/EnvironmentChangesReview.tsx": "a Save or Deploy waiting on the Store",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreGitFields.tsx": "a picked version's Deploy being prepared",
-  "components/shell/create-environment-dialog.tsx": "create in flight",
   "components/shell/new-organization-dialog.tsx": "create in flight",
-  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-create-command.tsx": "create in flight",
-  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx": "sync and submit in flight",
   "form/index.tsx": "submit in flight",
   "components/settings/settings-list.tsx": "a settings form's Save in flight",
   "components/store-write/confirmable-input.tsx": "a confirm row's save in flight",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/domain-row.tsx": "Setting up while the Cluster Domain sync runs; Issuing certificate while the certificate is ordered",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/monitoring/MonitoringTab.tsx": "Checking while a requested probe runs",
   "routes/_protected/cloud/$organizationSlug/_org/-components/ClusterDomainSection.tsx": "Setting up while the sync runs; Check again until the sync lands",
   "routes/_protected/cloud/$organizationSlug/_org/-components/PendingEnrollmentResetSection.tsx": "reset in flight",
   "routes/_protected/cloud/$organizationSlug/_org/-components/integrations.tsx": "Connect starting a router on every Server",
@@ -78,15 +62,16 @@ const SPINNER_FILES = {
   "routes/device.tsx": "device approval in flight",
   "routes/_protected/cloud/passkey.tsx": "the browser's passkey prompt and its filing in flight",
   "routes/connect.tsx": "consent answer in flight",
+  "modules/live-cluster/ui/connect-gate.tsx": "the passkey prompt approving this visit, then each Server trusting its key",
+  "modules/live-cluster/ui/add-template.tsx": "sealing a template's secrets and staging its services",
+  "modules/live-cluster/ui/domains-section.tsx": "reserving the organization's cluster domain for a generated domain",
+  "modules/live-cluster/ui/deploy-bar.tsx": "each tag's digest being read, then the passkey prompt and the hand-off of a Deploy",
 };
 
 const READ_SERVER_FN = /\b(get|load|list|preview|search|resolve|read)[A-Z]\w*ServerFn\b/;
 const SERVER_FN_FILE = /[.-]functions\.ts$|\.server\.ts$/;
 /** Reads that are one step of a user command (preview, evidence, wait for completion), not page state. */
 const COMMAND_READ_FILES = {
-  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx": "resolve a pasted public repository before connecting it",
-  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-create-command.tsx": "resolve the public repository a Deploy link names before staging it",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreGitFields.tsx": "resolve a pasted commit SHA before deploying it",
   "routes/_protected/cloud/$organizationSlug/_org/-components/forget-servers-dialog.tsx": "try every Server and list what goes before the user confirms forgetting them",
 };
 
@@ -122,6 +107,7 @@ const ON_DEMAND_READS = {
   serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",
   runtimeServiceMetricsQueryOptions:"asks every Server live, so a slow Server would hold the page; each Running here row waits on its own",
   lastAnswerOptions: "fetches nothing: it holds the Servers' last answer to a Connect or Turn off made in this tab",
+  "sealingQueryOptions": "read fresh as a step of a passkey approval that seals to the Cluster, never as page state",
 };
 
 /** Hook files outside data files that await the server without making UI wait on it. */
@@ -130,34 +116,22 @@ const HOOK_FILES_NOT_COMMANDS = {
 
 /** UI that waits for the server, and why. Everything else applies writes optimistically. */
 const COMMAND_FILES = {
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/useStoreChangeActions.tsx": "a Deploy or Save waiting on the Store",
   "modules/devices/device-trust.tsx": "waits on the passkey prompt, then keeps the answer for the terminal; nothing shows approved before both land",
-  "modules/machines/server-regions.hooks.ts": "the Store refuses an unknown region or another region's name, and the rename dialog stays open to show it; the cached names change only once the Store has taken one",
   "modules/passkeys/use-add-passkey.ts": "adding a passkey waits on the browser's authenticator and on the server, which assigns its code",
   "modules/onboarding/onboarding.hooks.ts": "finishing onboarding waits on the server's check that the traffic plan is chosen, then on the Organization's gate opening",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/EnvironmentHistory.tsx": "the Store derives a sealed History inverse and exact overwrite review before staging; it cannot be guessed optimistically",
-  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-create-command.tsx": "the server assigns a new project's id and slug, and its canvas can't show the new Service before the Store has it",
-  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/use-install-template.ts": "the Store plans collision-free names and pre-minted member IDs before creating the template's canvas group and committing its sealed Batch",
-  "components/store-write/use-commit-hold.ts": "a committed control keeps showing the value it last wrote until that write settles; the save only releases that hold, and nothing waits on it",
-  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx": "resolving a public repository and syncing GitHub are external",
   "routes/_protected/cloud/$organizationSlug/_org/~/billing.tsx": "checkout and the billing portal involve money",
   "modules/billing/use-embedded-checkout.ts": "checkout involves money",
   "routes/_protected/cloud/$organizationSlug/_org/-components/github-settings.tsx": "linking a GitHub account checks the signed offer against GitHub, and a disconnect answers with the account's uninstall link",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger.tsx": "deleting an organization is destructive and waits on its Servers letting go",
   "routes/_protected/cloud/$organizationSlug/_org/-components/forget-servers-dialog.tsx": "forgetting the Servers is destructive: it tries every Server again and forgets only when none answers",
   "routes/_protected/cloud/$organizationSlug/_org/-components/integrations.tsx": "Connect and Turn off run on every Server, and the card lists each Server that refused the key, so it waits for their answers",
   "routes/_protected/cloud/index.tsx": "the server creates the new organization and its slug, which the page then opens",
   "routes/connect.tsx": "the answer sends the browser to the agent's callback, a URL only the server builds",
-  "components/shell/create-environment-dialog.tsx": "over the Store the dialog stays open until the name is accepted, then opens the new environment",
   "routes/_protected/cloud/$organizationSlug/_org/-components/trust-asks-section.tsx": "trusting a passkey waits on the identity step and then on every Server, which each check the approval before they trust it",
   "modules/key-removal/use-sign-key-removal.ts": "removing a former member's keys waits on the passkey and then on every Server, which each check the signature",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/StoreDeploymentPage.tsx": "retry starts runtime work and opens the new Deployment",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/useConfigCreator.ts": "creates the canvas node at once, then opens its files once the Store can serve the new Config",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreGitFields.tsx": "resolving a pasted commit SHA is a GitHub read",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/MountEditor.tsx": "the mount form stays open until the Store accepts the mount, and shows its refusal under the field",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreMounts.tsx": "an unmount shows Saving unmount until the Store answers, and a refused one shows why",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreConfigDrawer.tsx": "saves optimistically and retains submitted file drafts through queued refreshes until their own save succeeds",
-  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/useRemoveStoreService.ts": "a Database Preset's removal shows at once; its Volume's data goes only once the Store accepts the Service's removal",
+  "modules/live-cluster/live-cluster-provider.tsx": "connecting waits on the passkey prompt and on every Server trusting this visit's key; nothing reads a Server before both land",
+  "modules/live-cluster/ui/deploy-bar.tsx": "a Deploy waits on the passkey prompt and on Cloud taking the signed plan; it can't be shown as started before both land",
+  "routes/_protected/cloud/$organizationSlug/_org/-components/organization-danger.tsx": "deleting an organization is destructive and waits on its Servers letting go",
+  "modules/machines/region-names.tsx": "the rename dialog stays open until Cloud saves every name, so a refused name shows in it",
 };
 
 function walk(dir: string): string[] {
@@ -196,11 +170,6 @@ describe("data boundaries", () => {
     expect(filesMatching(/\buseOrgStoreGate\(/).filter((path) => path !== "collections/org-store.ts")).toEqual(["components/shell/dashboard-shell.tsx"]);
   });
 
-  it("writes to the Config Store only through its writer", () => {
-    expect(filesMatching(/\bwriteStoreServerFn\b/), "Write through useStoreWriter").toEqual([
-    ]);
-  });
-
   it("reads page state only through data files", () => {
     const outside = filesMatching(READ_SERVER_FN).filter((path) => !DATA_FILE.test(path) && !SERVER_FN_FILE.test(path));
     expect(outside, "Move the read into a data file, or list a command-step read with its reason").toEqual(Object.keys(COMMAND_READ_FILES).sort());
@@ -237,19 +206,6 @@ describe("data boundaries", () => {
         const at = (source: SourceFile, node: Node, message: string) => {
           const line = source.text.slice(0, node.pos).split("\n").length;
           violations.push(`${relative(SRC, source.fileName)}:${line} ${message}`);
-        };
-        const { checker } = project;
-        const writeSource = project.program.getSourceFile(join(SRC, "modules/config-store/store-write.ts"));
-        const writeDeclaration = writeSource?.statements.find((statement) => isInterfaceDeclaration(statement) && statement.name.text === "Write");
-        const writeSymbol = writeDeclaration && isInterfaceDeclaration(writeDeclaration) ? checker.getSymbolAtLocation(writeDeclaration.name) : undefined;
-        if (!writeSymbol) throw new Error("store-write.ts must declare Write as an interface");
-        const named = (type: Type | undefined) => type?.getSymbol()?.id === writeSymbol.id;
-        const beforeCatch = (node: Node): Node => isCallExpression(node) && isPropertyAccessExpression(node.expression)
-          && node.expression.name.text === "catch" ? beforeCatch(node.expression.expression) : node;
-        const isWrite = (node: Node) => named(checker.getTypeAtLocation(beforeCatch(node)));
-        const makesWrite = (node: Node) => {
-          const type = checker.getTypeAtLocation(node);
-          return type !== undefined && checker.getSignaturesOfType(type, SignatureKind.Call).some((signature) => named(checker.getReturnTypeOfSignature(signature)));
         };
         const calleeName = (node: Node) => {
           if (!isCallExpression(node)) return null;
@@ -314,15 +270,9 @@ describe("data boundaries", () => {
             if (isUi && isAwaitExpression(node)) {
               const awaited = node.expression;
               const awaitedName = calleeName(awaited);
-              const handsOnWrites = isCallExpression(awaited) && awaited.arguments.some(makesWrite);
-              if (isWrite(awaited) || handsOnWrites || (awaitedName && (/ServerFn$/.test(awaitedName) || serverCalls.has(awaitedName)))) {
+              if (awaitedName && (/ServerFn$/.test(awaitedName) || serverCalls.has(awaitedName))) {
                 awaitingUi.add(relative(SRC, source.fileName));
               }
-            }
-            // Chaining .then or .finally on a save waits for it just as `await` does.
-            if (isUi && isCallExpression(node) && isPropertyAccessExpression(node.expression)
-              && ["then", "finally"].includes(node.expression.name.text) && isWrite(node.expression.expression)) {
-              awaitingUi.add(relative(SRC, source.fileName));
             }
             const name = calleeName(node);
             if (name && isCallExpression(node)) {

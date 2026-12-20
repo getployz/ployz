@@ -1,4 +1,4 @@
-import type { Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput } from './generated/payloads';
+import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -52,3 +52,21 @@ export function patchFragment(patch: Patch): string;
 
 /** The Patch a link's fragment carries. Throws an Error that says the link is damaged. */
 export function patchFromFragment(fragment: string): Patch;
+
+/** What a person reads before their passkey signs `patch` landed on `installed`, every line as `ployz deploy` words it: each field signed, Sealed values only as secrets, each URL's real host, and each secret a change hands to another Service. `sealedHere` holds the {@link sealedDigest} of each value this browser sealed. */
+export function signedLines(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, sealedHere: Iterable<string>): SignedLine[];
+
+/** Every config file `patch` writes, whole and escaped, as `ployz deploy` prints it before signing: the lines between a long file's ends. */
+export function stagedFiles(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): StagedFile[];
+
+/** The digest {@link signedLines} knows a Sealed value this browser sealed by. */
+export function sealedDigest(value: EnvValue): string;
+
+/** `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed; a Service someone staged more on since keeps its changes. */
+export function dropShipped(patch: Patch, staged: Patch, shipped: Patch): Patch;
+
+/** A new Managed Volume's birth, which the Service spec that mounts it signs: first written on `first_on`, its nonce this browser's 16 random bytes, as `ployz service add --volume` mints one. */
+export function volumeBirth(asked: { namespace: string; name: string; first_on: string; made_at: number; seed: Uint8Array }): VolumeBirth;
+
+/** The Patch edits that make `running`, the spec a Service runs, into `kept`, a spec its Servers kept: a rollback staged as an ordinary change. Throws an Error when `kept` differs in a way no edit carries. */
+export function editsTo(running: ResolvedServiceSpec, kept: ResolvedServiceSpec): PatchEdit[];

@@ -21,10 +21,13 @@ rand_core = { version = "0.9.5", features = ["os_rng"] }
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = "1.0.151"
 serde_path_to_error = "0.1.20"
+shell-words = "1.1.1"
 sha2 = "0.11.0"
+hex = "0.4.3"
 semver = "1.0.28"
 thiserror = "2.0.20"
 ts-rs.workspace = true
+unicode-properties = { version = "0.1.4", default-features = false, features = ["general-category"] }
 url = { version = "2.5.8", features = ["serde"] }
 uuid = { version = "1.24.0", features = ["serde", "v4"] }
 minisign-verify = "0.3.0"

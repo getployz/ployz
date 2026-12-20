@@ -1,6 +1,7 @@
 mod build_grant;
 mod certificate;
 mod certificate_policy;
+mod cluster_proof;
 mod deploy;
 mod device;
 mod health_wait;
@@ -29,6 +30,7 @@ mod volume;
 pub use build_grant::*;
 pub use certificate::*;
 pub use certificate_policy::*;
+pub use cluster_proof::*;
 pub use deploy::*;
 pub use device::*;
 pub use health_wait::*;

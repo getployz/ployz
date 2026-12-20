@@ -7,7 +7,7 @@ import { serverStatus } from "#/modules/machines/server-status";
 import type { Server } from "#/modules/machines/use-servers";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { ServerRow } from "./server-row";
-import { type NamedRegion } from "#/modules/config-store/store-view-types";
+import { type NamedRegion } from "#/modules/machines/server-regions";
 
 beforeEach(() => {
   // Narrow list: the meter cell is hidden and never reads, so these rows show only what the Runtime says.

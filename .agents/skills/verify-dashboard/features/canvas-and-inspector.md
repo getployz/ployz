@@ -1,42 +1,28 @@
 # Canvas and service inspector
 
-The Canvas draws an Environment's services, volumes and configs as nodes. Clicking a node opens the Resource inspector, where a user edits that resource. Behavior: `docs/user/services/`.
+Entry: `/cloud/ada/shop/production` (any `/cloud/<org>/<project>/<environment>`). Needs `SERVERS=N`: the canvas reads the Servers straight from the browser, so without real Servers nothing draws.
 
-## Sub-features
+Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_canvas/resources/$resourceId.tsx`, and `dashboard/src/modules/live-cluster/` (`ui/connect-gate.tsx`, `ui/live-environment.tsx`, `ui/environment-canvas.tsx`, `ui/service-inspector.tsx`, `ui/volume-inspector.tsx`, `ui/add-service.tsx`, `ui/add-template.tsx`, `ui/domains-section.tsx`, `ui/config-files-section.tsx`; the template catalog is `templates.ts`).
 
-- Nodes: one link per service, named with commas: name, public domain if any, deploy chip, staged chip, status, issues (`link "api, 2 changes, Can't reach servers, Unreachable, 1 issue"`, `link "web, acme.com, Can't reach servers"`, `link "postgres, Can't reach servers, OOM, 1 issue"`). An issue is its own link (`link "Unreachable, 1 issue"`, `link "OOM, 1 issue"`) and opens Monitoring. Nodes also show "Update available", outside the link name. Mounted configs (`link "sentry /etc/sentry"`) and attached volumes (`link "pg-data"`) hang under their service. A config no service mounts is its own node.
-- Inspector header: the name (`heading "Edit service name"` behind it), **Fill canvas**, `link "Close inspector"`
-- Service tabs: Deployments, Variables, Logs, Monitoring, Settings (Settings by default; the URL carries no `tab` until you pick one)
-- Settings sections, empty ones hidden: Source (`Change container image`, `Source actions`, `Add credentials`), Networking (`Generate domain`, `Custom domain`, textbox `Private address`), Storage (only a database without a volume), Scale (a Replicas row: combobox `Region of row 1`, `One fewer` / `One more`, **Why**; **Placement** reveals Prefer/Avoid; **Resource limits** reveals textboxes `CPU limit` and `Memory limit`, and becomes **Remove resource limits**), Build (Git-source services only, so not in the seed), Deploy (textbox `Start command` with `button "Start command: Image entrypoint"` once set, **Pre-deploy command**, **Healthcheck**, **Start after**, combobox `Restart policy`, combobox `Update order`, combobox `Stop signal`, textbox `Stop grace period`), Danger (**Delete service**)
-- Variables: heading "N Service Variables", **Raw editor**, **New Variable**, and per row `Show KEY` (then `Hide KEY`), `Copy KEY`, `Actions for KEY`. A sealed row has `button "Sealed"` instead of Show and Copy. Then "N Ployz reference defaults".
-- Config drawer, one page with no tabs: Files (`tablist "Files"` with a tab per file, `<file> options` showing size and permissions, **Add file**, Edit | Preview, Save), Mounts (`Actions for <service> mount` → Edit directory, Unmount; **Mount on a service**), Danger (**Delete config**, then Keep config)
-- Volume drawer: tabs **Mirrors** (default; the URL carries no `tab`), **Snapshots** (regions Schedule and Snapshots; **Take snapshot**, `Snapshot <x> actions` → Roll back, Restore into a new volume), **Backups** (**Back up now**, or **Open Backups settings** without a bucket) and **Settings**: Space (textbox `Storage limit` in GB, switches `Use a plain Docker volume (not recommended)` and `Allow shared writes`), Mounts (same controls as a config), Danger (**Delete volume**). The header has **Move to…**. Mirrors lists `<server> actions` → Remove mirror and **Add mirror**; it is empty without `SERVERS`. A deployed Volume's limit grows live on its writer and can't shrink there, which only a real Deploy reaches.
-- **Find** (`/`) opens `dialog "Find a resource"` listing services, volumes and configs. **Create** lists GitHub repository, Docker image, Database, Template, Empty service, Volume, Config. Domains are added under a service's Networking, not from Create.
+## Connect
 
-## How to get to it (user POV)
+- Every page load shows **Connect with passkey** (`button "Connect with passkey"`) until this visit's browser key is trusted. Click it, then **Use passkey** on the identity step. The key lives in page memory only, so a full load (`open`, `reload`) asks again; navigate by clicking to keep it.
+- Needs `scripts/verify/passkey.sh add` then `AI_AGENT=0 scripts/verify/passkey.sh trust` first. Between the two, Connect fails with the passkey untrusted.
+- A Server that didn't answer shows in a banner at the top, with why.
 
-Projects → shop → the production canvas opens. Click a service node; the inspector opens on Settings.
+## Canvas
 
-## Driving it with agent-browser
+- Each Service is a `link "<name> … <state>"` node; a staged one carries a pink `Staged`, `New` or `Removing` badge. Volumes on the Environment's Servers are their own nodes.
+- **Add service** (`button "Add service"`) stages a new Service from a name and an image.
+- **Add from template** (`button "Add from template"`) lists `radio "Nginx …"`, `radio "Redis …"` and `radio "Postgres and Adminer …"`. A template with a volume asks for the Server that keeps its data (`radio "machine-1"`, one per reached Server; none with one Server), and its button reads **Stage and make its volume**: it stages every Service, then opens the Deploy approval for only the Services that mount the new volume, listing it under **New volumes** with its Server. A template without one stages and toasts. Generated passwords are sealed in the browser and show as `(secret)`. Check a first copy with `verify-cluster exec <cluster.json> machine-N -- docker volume ls`.
 
-```bash
-agent-browser --session $S open http://localhost:<port>/cloud/ada/shop/production
-agent-browser --session $S find text api click        # → .../services/<id>
-agent-browser --session $S snapshot -i -c             # region "Resource inspector", tab "Settings" …
-agent-browser --session $S find role tab click --name Variables
-agent-browser --session $S click @eN                  # link "Close inspector" (or press Escape)
-```
+## Service inspector
 
-- `find text <service>` is the stable way into a node. A volume or config link is covered while an inspector is open: close it first.
-- Close with `link "Close inspector"` by ref, or `press Escape`. `button "Close inspector and return to Canvas"` is the shade behind the drawer; clicking it reports "covered by".
-- Click **Find** by ref. `find role button --name` misses it (its name is "Find /"), and `press /` from agent-browser did not open it.
-- The file editor is CodeMirror, `textbox "<file> contents"`. Click `.cm-content`, then `type '.cm-content' '...'`; completions are `.cm-tooltip-autocomplete li`. Hover tooltips ignore `agent-browser mouse move`; dispatch a `mousemove` on `.cm-config-unknown` with `eval` instead.
-- Escape closes the drawer; with unsaved edits it asks "Discard unsaved changes?" first.
-- With real Servers, Deploy applies Config files as read-only mounts. Editing a deployed Config restarts its mounting Services; an unchanged redeploy keeps their containers. Without `SERVERS`, the seed cannot prove runtime behavior.
-
-## Gotchas
-
-- Inspector textboxes commit on Enter or when focus leaves them; a registry token commits only on Enter or its ✓, so its Cancel discards it. Fill, press Enter or Tab, then check **Details** (a new row appears) and reload (the value stays).
-- After a reload, wait until the page hydrates before typing: `eval 'Object.keys(document.body.firstElementChild||{}).some(k=>k.startsWith("__react"))'` reads `true`. Typing into the server-rendered page saves nothing.
-- Without `SERVERS`, nodes read "Checking" for the first seconds, then "Can't reach servers". Don't treat it as a bug. The seeded Deploy shows as Queued only in Deployments. The Unreachable and OOM issues come from the uptime and metrics fixtures.
-- Code: `ENV/-components/CanvasInspectorOverlay.tsx`, `ENV/-components/canvas/` (`node-status.ts` builds node names), `ENV/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx`, `ENV/_canvas/resources/$resourceId/-components/StoreConfigDrawer.tsx`, `StoreVolumeDrawer.tsx` and `volume-pages.ts` (the tabs), `_project/-components/service-create/create-menu-items.ts`. Volume fixture scenarios for the Mirrors and Snapshots tabs need `FAKE_SERVERS=1` and `.verify/run/volumes-scenario` (`dashboard/src/modules/volumes/volumes.verify-fixture.ts`).
+- `textbox "Image"` stages on Enter or blur; `textbox "Start command"` (one argument per line) and `spinbutton "Replicas"` stage on blur.
+- Variables: `textbox "Variable name"`, `textbox "Variable value"`, `checkbox "Secret"`, `button "Set variable"`; each row has **Unset**.
+- Domains: `textbox "Domain"`, `textbox "Container port"` (80 by default; adminer listens on 8080), **Add domain** and **Generate domain**, which reserves the organization's cluster domain on first use (`<org>.ployz.test` from the fake Hosted DNS) and stages `<service>-<environment>-<project>.<domain>`. Each domain row has **Remove**. TLS can't complete here; check a deployed host with `verify-cluster exec <cluster.json> machine-N -- curl -s -H 'Host: <host>' http://127.0.0.1/`.
+- Config files: **Add config file** opens `textbox "Name"`, `textbox "Mounted at"` and `textbox "Content"`, then **Stage file**; each file row has **Edit** (content only) and **Remove**. Check a deployed file's digest with `docker exec <container> sha256sum <target>` against the approval's `sha256`.
+- Copies list each Server's copy; Versions lists the signed versions a Server keeps.
+- **Discard changes to <name>** unstages the Service; **Remove <name>** stages its removal.
+- Each staged edit remounts the inspector, so take a fresh `snapshot -i` before the next fill.
+- The open inspector's shade covers the canvas and the bottom bar: close it (Escape, or click the shade) before **Deploy**.

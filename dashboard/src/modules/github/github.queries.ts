@@ -1,9 +1,8 @@
 /** @data-source remote: access fresh on mount because installs change in GitHub; install URL never changes; branches and file search cached briefly; build workflow readiness cached 30s, refetched on focus and polled while a workflow commit is awaited; a branch's recent commits cached 30s, read when the version picker opens; a repository's owner cached a minute, read when the automatic deploys dialog opens */
-import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 import {
   getGithubRepoAccessStateServerFn,
   listGithubBranchesServerFn,
-  getGithubWebServerFn,
   searchGithubFilesServerFn,
   githubRepositoryOwnerServerFn,
   listGithubCommitsServerFn,
@@ -50,19 +49,6 @@ export function githubRepoAccessQueryOptions(organizationSlug: string) {
     staleTime: 0,
     queryFn: () => getGithubRepoAccessStateServerFn({ data: { organizationSlug } }),
   });
-}
-
-export function githubWebQueryOptions() {
-  return queryOptions({
-    queryKey: githubKeys.web(),
-    queryFn: () => getGithubWebServerFn(),
-    staleTime: Infinity,
-  });
-}
-
-/** GitHub's web origin for browser links; every Organization page's loader reads it first. */
-export function useGithubWebOrigin() {
-  return useSuspenseQuery(githubWebQueryOptions()).data.origin;
 }
 
 export function githubBranchesQueryOptions(input: GithubRepositorySelector) {

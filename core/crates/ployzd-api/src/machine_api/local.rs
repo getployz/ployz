@@ -361,6 +361,7 @@ impl MachineRpc for MachineService {
         key_step,
         set_key,
         forget_versions,
+        prove_cluster,
         set_push_target,
         update_machine,
         share_sealing_key,

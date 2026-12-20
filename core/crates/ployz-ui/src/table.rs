@@ -3,7 +3,6 @@
 
 use std::{borrow::Cow, io};
 
-use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::Tone;
@@ -268,30 +267,7 @@ pub fn short_image_digest(digest: &str) -> &str {
     hex.get(..7).unwrap_or(hex)
 }
 
-#[must_use]
-pub fn unprintable(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c.general_category(),
-            GeneralCategory::Format
-                | GeneralCategory::LineSeparator
-                | GeneralCategory::ParagraphSeparator
-        )
-}
-
-/// `text` with each [`unprintable`] character as its `\u{…}` escape, so a value shows as stored.
-#[must_use]
-pub fn escaped(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if unprintable(c) {
-                c.escape_unicode().to_string()
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
-}
+pub use ployz_core::printable::{escaped, unprintable};
 
 /// `text` [`escaped`] line by line, so it keeps its line breaks.
 pub fn escaped_lines(text: &str) -> String {

@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { DashboardPage } from "#/components/dashboard-page";
 import { useMachineRegions } from "#/modules/machines/server-regions.hooks";
 import { useServers } from "#/modules/machines/use-servers";
+import { NameRegions, useRegionNames } from "#/modules/machines/region-names";
+import { regionNamesQueryOptions } from "#/modules/machines/region-names.queries";
 import { claimsLiveQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
 import { organizationServerMetersQueryOptions } from "#/modules/metrics/metrics.queries";
 import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
@@ -27,6 +29,7 @@ export const Route = createFileRoute(
     organizationServerMetersQueryOptions(params.organizationSlug),
     claimsLiveQueryOptions(params.organizationSlug),
     organizationMembersQueryOptions(params.organizationSlug),
+    regionNamesQueryOptions(params.organizationSlug),
   ),
   component: RouteComponent,
 });
@@ -34,14 +37,18 @@ export const Route = createFileRoute(
 function RouteComponent() {
   const { organizationSlug } = Route.useParams();
   const { state, servers, unreachableReason } = useServers(organizationSlug);
-  const { regions } = useMachineRegions(organizationSlug, servers.map(({ machine }) => machine));
+  const { labels } = useMachineRegions(organizationSlug, servers.map(({ machine }) => machine));
+  const regions = useRegionNames(organizationSlug, labels);
   const page = serversPageState({ list: state, servers: servers.length });
   const members = new Set(servers.map(({ machine }) => machine.id));
   const joins = usePendingJoins(organizationSlug).filter((pending) => !members.has(pending.join.machine.id));
 
   return (
     <DashboardPage width="content" title="Servers" actions={page.kind === "first-run" ? null : (
-      <AddServerDialog organizationSlug={organizationSlug} label="Add server" />
+      <div className="flex gap-2">
+        {regions !== undefined && regions.length > 0 ? <NameRegions organizationSlug={organizationSlug} regions={regions} /> : null}
+        <AddServerDialog organizationSlug={organizationSlug} label="Add server" />
+      </div>
     )}>
       <SealingAlerts organizationSlug={organizationSlug} servers={servers} />
       <KeyHolderCount organizationSlug={organizationSlug} />

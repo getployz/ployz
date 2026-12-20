@@ -91,14 +91,10 @@ import { Route as ProtectedCloudOrganizationSlugOrgChar126ServersBuildsRouteImpo
 import { Route as ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/servers/private-networking'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/route'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/analytics'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/route'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/index'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/index'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/index'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId'
-import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId'
 
@@ -552,15 +548,6 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRo
         ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
     } as any,
   )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteImport.update(
-    {
-      id: '/deployments',
-      path: '/deployments',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute,
-    } as any,
-  )
 const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute =
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRouteImport.update(
     {
@@ -594,33 +581,6 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndex
       path: '/',
       getParentRoute: () =>
         ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRouteImport.update(
-    {
-      id: '/',
-      path: '/',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRouteImport.update(
-    {
-      id: '/$deploymentId',
-      path: '/$deploymentId',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute,
-    } as any,
-  )
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRouteImport.update(
-    {
-      id: '/versions',
-      path: '/versions',
-      getParentRoute: () =>
-        ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute,
     } as any,
   )
 const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute =
@@ -715,7 +675,6 @@ export interface FileRoutesByFullPath {
   '/cloud/$organizationSlug/~/settings': typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
   '/cloud/$organizationSlug/~/': typeof ProtectedCloudOrganizationSlugOrgChar126IndexRoute
   '/cloud/$organizationSlug/$projectSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren
   '/cloud/$organizationSlug/~/servers/$serverId': typeof ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute
   '/cloud/$organizationSlug/~/servers/builds': typeof ProtectedCloudOrganizationSlugOrgChar126ServersBuildsRoute
   '/cloud/$organizationSlug/~/servers/private-networking': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRoute
@@ -723,11 +682,8 @@ export interface FileRoutesByFullPath {
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
   '/cloud/$organizationSlug/~/servers/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute
   '/cloud/$organizationSlug/~/servers/public-networking/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRoute
 }
@@ -808,10 +764,7 @@ export interface FileRoutesByTo {
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
   '/cloud/$organizationSlug/~/servers': typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute
   '/cloud/$organizationSlug/~/servers/public-networking': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute
-  '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRoute
 }
@@ -894,7 +847,6 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_org/~/': typeof ProtectedCloudOrganizationSlugOrgChar126IndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteWithChildren
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren
   '/_protected/cloud/$organizationSlug/_org/~/servers/$serverId': typeof ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/builds': typeof ProtectedCloudOrganizationSlugOrgChar126ServersBuildsRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/private-networking': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPrivateNetworkingRoute
@@ -902,11 +854,8 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute
   '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/': typeof ProtectedCloudOrganizationSlugOrgChar126ServersPublicNetworkingIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRoute
-  '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasResourcesResourceIdRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasServicesServiceIdRoute
 }
@@ -985,7 +934,6 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/~/settings'
     | '/cloud/$organizationSlug/~/'
     | '/cloud/$organizationSlug/$projectSlug/'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments'
     | '/cloud/$organizationSlug/~/servers/$serverId'
     | '/cloud/$organizationSlug/~/servers/builds'
     | '/cloud/$organizationSlug/~/servers/private-networking'
@@ -993,11 +941,8 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs'
     | '/cloud/$organizationSlug/~/servers/'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions'
     | '/cloud/$organizationSlug/~/servers/public-networking/'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId'
   fileRoutesByTo: FileRoutesByTo
@@ -1078,10 +1023,7 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/history'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs'
     | '/cloud/$organizationSlug/~/servers'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions'
     | '/cloud/$organizationSlug/~/servers/public-networking'
-    | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId'
   id:
@@ -1163,7 +1105,6 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_org/~/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/$serverId'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/builds'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/private-networking'
@@ -1171,11 +1112,8 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions'
     | '/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/'
-    | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId'
   fileRoutesById: FileRoutesById
@@ -1810,13 +1748,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
     }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments'
-      path: '/deployments'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRoute
-    }
     '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history': {
       id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/history'
       path: '/history'
@@ -1844,27 +1775,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/'
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/'
-      path: '/'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/$deploymentId'
-      path: '/$deploymentId'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute
-    }
-    '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions': {
-      id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions'
-      path: '/versions'
-      fullPath: '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions'
-      preLoaderRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRouteImport
-      parentRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute
     }
     '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId': {
       id: '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId'
@@ -1958,30 +1868,8 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRoute
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteChildren,
   )
 
-interface ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteChildren {
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute
-}
-
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteChildren: ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteChildren =
-  {
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsDeploymentIdRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsVersionsRoute,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsIndexRoute,
-  }
-
-const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren =
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute._addFileChildren(
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteChildren,
-  )
-
 interface ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteChildren {
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteWithChildren
-  ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute
   ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute: typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugLogsRoute
@@ -1991,8 +1879,6 @@ const ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteC
   {
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRoute:
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteWithChildren,
-    ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRoute:
-      ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren,
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute:
       ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugAnalyticsRoute,
     ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugHistoryRoute:

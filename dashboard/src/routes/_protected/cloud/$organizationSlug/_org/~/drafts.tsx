@@ -11,6 +11,10 @@ import { RouteErrorAlert } from "#/components/route-error-alert";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
+import { buttonVariants } from "#/components/ui/button-variants";
+import { placeOf } from "@ployz/sdk/config";
+import { Link } from "@tanstack/react-router";
+import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
 import { Skeleton } from "#/components/ui/skeleton";
 import type { DraftAuthor } from "#/modules/drafts/tables";
 import { dropDraftProposalServerFn, importDraftsServerFn, takeDraftProposalServerFn } from "#/modules/drafts/drafts.functions";
@@ -37,7 +41,19 @@ function RouteComponent() {
   );
 }
 
-const AUTHOR = { person: "A person", agent: "An agent", link: "A link", import: "The Config Store import" } satisfies Record<DraftAuthor["kind"], string>;
+const AUTHOR = { person: "A person", agent: "An agent", link: "A link", import: "An earlier draft" } satisfies Record<DraftAuthor["kind"], string>;
+
+/** Where an Environment's staged changes are reviewed and deployed: its canvas. */
+function ReviewLink({ organizationSlug, namespace }: { organizationSlug: string; namespace: string }) {
+  const place = placeOf(namespace);
+  if (place.kind !== "environment") return null;
+  return (
+    <Link className={buttonVariants({ variant: "outline" })}
+      {...getDashboardDestination({ kind: "environment", organizationSlug, projectSlug: place.project, environmentSlug: place.environment }, "architecture")}>
+      Review
+    </Link>
+  );
+}
 
 const Changes = ({ patch }: { patch: Parameters<typeof summarizePatch>[0] }) => {
   const services = summarizePatch(patch);
@@ -86,12 +102,13 @@ function Inbox() {
                 commit="none"
                 label={<span className="font-mono">{staging.namespace}</span>}
                 hint={<><Changes patch={staging.patch} />{staging.updatedAt === null ? null : <span className="block">Saved <RelativeTime date={new Date(staging.updatedAt)} /></span>}</>}
+                actions={<ReviewLink organizationSlug={organizationSlug} namespace={staging.namespace} />}
               />
             ))}
           </SettingsList>
         )}
       </SettingsSection>
-      <SettingsSection id="proposals" title="Proposals" description="Changes an agent, a link or the Config Store import offers. Stage one to review and deploy it.">
+      <SettingsSection id="proposals" title="Proposals" description="Changes an agent, a link or an earlier draft offers. Stage one to review and deploy it.">
         {data.proposals.length === 0 ? <SettingsEmpty title="No proposals" /> : (
           <SettingsList label="Proposals">
             {data.proposals.map((proposal) => (
@@ -126,8 +143,8 @@ function Inbox() {
         )}
       </SettingsSection>
       {data.importable.length === 0 ? null : (
-        <SettingsSection id="config-store" title="From the Config Store" description="Changes staged before 0.5. Cloud reads what your servers run and offers each Environment's as one proposal.">
-          <SettingsList label="Config Store drafts">
+        <SettingsSection id="earlier" title="Earlier drafts" description="Changes staged in the dashboard before 0.5. Cloud reads what your servers run and offers each Environment's as one proposal.">
+          <SettingsList label="Earlier drafts">
             {data.importable.map((namespace) => (
               <SettingsListItem
                 key={namespace}

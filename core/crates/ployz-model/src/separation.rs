@@ -96,6 +96,11 @@ pub const BUILD_CACHE_SERVICE: &[u8] = b"ployz build cache v2\0";
 /// The signing key can differ from the connection's transport key.
 pub const MANAGEMENT_PROOF: &[u8] = b"ployz management client proof v1";
 
+/// HPKE info of a nonce sealed to the Cluster's Sealing Key for a Server to open and echo,
+/// proving it holds the key. Its associated data is the caller's management key, so the proof
+/// opens only on the connection that key authenticated.
+pub const CLUSTER_PROOF: &[u8] = b"ployz-cluster-proof-v1";
+
 /// Signature prefix of a statement a Device or passkey signs.
 pub const AUTHORITY_SIGNING: &[u8] = b"ployz-authority/v1\n";
 
@@ -120,7 +125,7 @@ pub const BACKUP_RECORD: &[u8] = b"ployz-backup-record/v1\n";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 38] = [
+    const ALL: [(&str, &[u8]); 39] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -159,6 +164,7 @@ mod tests {
         ("BACKUP_CATALOG", BACKUP_CATALOG),
         ("BACKUP_RECORD_KEY", BACKUP_RECORD_KEY),
         ("BACKUP_RECORD", BACKUP_RECORD),
+        ("CLUSTER_PROOF", CLUSTER_PROOF),
     ];
 
     #[test]

@@ -1,7 +1,7 @@
 import type { ToolResult } from "@ployz/sdk";
 import { defineInterrupt } from "@tanstack/ai/client";
 import { Schema } from "effect";
-import type { CommandRefusal } from "#/modules/config-store/store.contract";
+import type { CommandRefusal } from "#/lib/refusal";
 import type { StoreRefusal } from "#/lib/refusal";
 
 type JsonObjectSchema = { type: "object"; properties: Record<string, { type: "string" }>; required?: string[]; additionalProperties: false };

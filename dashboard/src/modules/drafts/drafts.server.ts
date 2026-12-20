@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
-import { environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
+import { dropShipped, environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
@@ -148,6 +148,22 @@ export const editStaging = Effect.fn("Drafts.editStaging")(function* (
     const saved = yield* saveStaging(organizationId, namespace, patch, current.revision, author);
     if (saved.saved) return saved.staging;
     if (attempt === EDIT_ATTEMPTS) return yield* Effect.die(new Error("Staging kept changing under this edit."));
+  }
+});
+
+/**
+ * Take what a Deploy shipped out of the Environment's staging, as `ployz deploy` does once every Server ran it: a
+ * Service someone staged more on since keeps its changes. An unreadable `shipped` drops nothing.
+ */
+export const dropShippedStaging = Effect.fn("Drafts.dropShipped")(function* (organizationId: string, namespace: string, shipped: string) {
+  const sent = yield* Effect.option(parsePatch(shipped, namespace));
+  if (sent._tag === "None") return;
+  for (let attempt = 1; attempt <= EDIT_ATTEMPTS; attempt += 1) {
+    const current = yield* readStaging(organizationId, namespace);
+    const left = dropShipped(current.patch, sent.value, sent.value);
+    if (JSON.stringify(left) === JSON.stringify(current.patch)) return;
+    const saved = yield* saveStaging(organizationId, namespace, left, current.revision, current.author ?? { kind: "import" });
+    if (saved.saved) return;
   }
 });
 

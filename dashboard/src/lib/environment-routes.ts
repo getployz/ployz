@@ -12,12 +12,3 @@ export const ENVIRONMENT_SERVICE_ROUTE_TO =
 export const ENVIRONMENT_RESOURCE_ROUTE_TO =
   "/cloud/$organizationSlug/$projectSlug/$environmentSlug/resources/$resourceId";
 
-export const ENVIRONMENT_DEPLOYMENTS_ROUTE_TO =
-  "/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments";
-
-export const DEPLOYMENT_ROUTE_TO =
-  "/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/$deploymentId";
-
-export const VERSIONS_ROUTE_TO =
-  "/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments/versions";
-

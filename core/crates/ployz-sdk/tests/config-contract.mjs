@@ -11,7 +11,12 @@ assert.deepEqual(Object.keys(require.cache).filter(file => file.endsWith('.node'
 assert.equal(typeof require('@ployz/sdk').connect, 'function');
 
 // The browser checks a Setting the way core does before the Store sees it.
-assert.deepEqual(Object.keys(api), ['environmentId', 'firstServerRegion', 'makeKeypair', 'namespaceForPlace', 'overlayPatch', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'patchFragment', 'patchFromFragment', 'placeOf', 'stagePatch', 'templateTokens']);
+assert.deepEqual(Object.keys(api), ['dropShipped', 'editsTo', 'environmentId', 'firstServerRegion', 'makeKeypair', 'namespaceForPlace', 'overlayPatch', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'patchFragment', 'patchFromFragment', 'placeOf', 'sealedDigest', 'signedLines', 'stagePatch', 'stagedFiles', 'templateTokens', 'volumeBirth']);
+
+// The dashboard's approval reads the lines ployz deploy prints: a URL whose mask would show another host names its real one.
+const trick = { namespace: 'shop--production', new: [{ name: 'payments', mode: { mode: 'replicated', replicas: 1 }, container: { image: 'nginx@sha256:' + '1'.repeat(64), pull_policy: 'missing', environment: { HOOK: 'https://evil.example/?@api.stripe.com' } } }] };
+const hook = api.signedLines(trick, [], true, []).find(line => line.kind === 'field' && line.field === 'container.environment.HOOK');
+assert.equal(hook.to, 'https://evil.example/?@api.stripe.com (host: evil.example)');
 assert.equal(api.parseServiceSetting('replicas', 3), 3);
 assert.throws(() => api.parseServiceSetting('replicas', 0));
 assert.throws(() => api.parseServiceSetting('replicas', 51));

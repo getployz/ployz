@@ -58,6 +58,8 @@ export type {
   MirrorStopTerms,
   VersionsDraft,
   VersionStep,
+  PasskeyVersions,
+  PasskeyVersionStep,
 } from "./generated/payloads";
 
 import type {
@@ -75,6 +77,7 @@ import type {
   KeyMember,
   PasskeyDeviceDraft,
   PasskeyRemovalDraft,
+  PasskeyVersions,
   KeyRef,
   PasskeyJoinDraft,
   PasskeyPublicKey,
@@ -353,3 +356,43 @@ export function passkeyCode(key: PasskeyPublicKey): string;
 
 /** The full code a person compares for a passkey's public key, as `ployz device approve` takes it. Throws an Error for a bad key. */
 export function passkeyCheckCode(key: PasskeyPublicKey): string;
+
+/**
+ * One version of each of `asked.specs` a person's passkey signs in one prompt, for a Patch's Deploy: the bundle the
+ * passkey answers and each step body a Server is handed with it. Each spec is one the browser landed on what it read from
+ * the Servers itself, with every image by digest. Throws an Error, before any bundle, for no spec, a Service listed twice
+ * or an image by tag.
+ */
+export function patchVersions(asked: {
+  cluster: string;
+  namespace: string;
+  specs: readonly RequestedServiceSpec[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyVersions;
+
+/** The key a browser connects with this visit, from its 32 random bytes, which never leave the page. */
+export function browserKey(secret: Uint8Array): number[];
+
+/** A fresh 32-byte `nonce` sealed to the Cluster's Sealing key `cluster` for this browser's connection key, which only a Server holding the key opens, and only over this browser's connection. */
+export function sealClusterProof(cluster: string, secret: Uint8Array, nonce: Uint8Array): string;
+
+/** The `ployz1:` capability this browser connects to the Server `identity` (its hex Management Identity) with. */
+export function managementCapability(identity: string, secret: Uint8Array): string;
+
+/**
+ * Trusting this browser's `key` at `scope` on each of `members` until `key_expires_at`, as the one step of a bundle the
+ * person's passkey answers. The key only connects, never signs, and lives one visit at most. Throws an Error for
+ * malformed input.
+ */
+export function passkeyBrowserStep(asked: {
+  cluster: string;
+  key: readonly number[];
+  scope: "read_only" | "operator";
+  key_expires_at: number;
+  members: readonly KeyMember[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyDeviceDraft;

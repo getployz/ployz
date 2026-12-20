@@ -87,6 +87,7 @@ macro_rules! rpc_catalog {
                 ForgetVersions: (forget_versions, ForgetVersionsRequest, VersionsForgotten, FORGET_VERSIONS_CAPABILITY, "ployz.machine.forget-versions.v1", Always, Operator, WantedState),
                 SelectEndpoint: (select_endpoint, SelectEndpointRequest, EndpointSelected, SELECT_ENDPOINT_CAPABILITY, "ployz.network.select-endpoint.v1", Always, Operator, WantedState),
                 ListMachines: (list_machines, ListMachinesRequest, MachineList, LIST_MACHINES_CAPABILITY, "ployz.machine.list.v1", Always, ReadOnly, Read),
+                ProveCluster: (prove_cluster, ProveClusterRequest, ClusterProven, PROVE_CLUSTER_CAPABILITY, "ployz.cluster.prove.v1", Always, ReadOnly, Read),
                 UpdateMachine: (update_machine, UpdateMachineRequest, MachineUpdated, UPDATE_MACHINE_CAPABILITY, "ployz.machine.update.v1", Always, Operator, WantedState),
                 RequestMachineUpgrade: (request_machine_upgrade, RequestMachineUpgradeRequest, MachineUpgradeAttempt, REQUEST_MACHINE_UPGRADE_CAPABILITY, "ployz.machine.upgrade.request.v1", Always, Operator, Keyed("attempt_id")),
                 ShareSealingKey: (share_sealing_key, ShareSealingKeyRequest, SealingKeyShared, SHARE_SEALING_KEY_CAPABILITY, "ployz.sealing.share.v1", Always, Operator, WantedState),

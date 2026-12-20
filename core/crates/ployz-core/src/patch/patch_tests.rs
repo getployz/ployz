@@ -194,7 +194,7 @@ fn a_damaged_link_is_refused() {
 }
 
 /// One edit of every kind, as another release reads them.
-const EVERY_EDIT: &str = r#"{"namespace":"shop--production","services":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"edit":{"name":"web","edits":[{"image":{"from":"nginx:1.28-alpine","to":"nginx:1.29-alpine"}},{"command":{"from":[],"to":["nginx","-g","daemon off;"]}},{"entrypoint":{"from":[],"to":["/docker-entrypoint.sh"]}},{"var":{"key":"LOG_LEVEL","from":null,"to":"debug"}},{"sealed_identity":{"from":null,"to":{"organization":"acme","environment":"314faa12-065b-5eb4-bfe7-e8cb8a6d3bea","service":"a1e8fadc-5561-400e-aecb-da06c1f9110b"}}},{"healthcheck":{"from":null,"to":{"state":"disabled"}}},{"resources":{"from":{"cpu_nanos":null,"memory_bytes":null,"memory_reservation_bytes":null,"shared_memory_bytes":null,"devices":[],"device_reservations":[],"ulimits":{}},"to":{"cpu_nanos":null,"memory_bytes":536870912,"memory_reservation_bytes":null,"shared_memory_bytes":null,"devices":[],"device_reservations":[],"ulimits":{}}}},{"restart":{"from":{"name":"unless-stopped"},"to":{"name":"on-failure","maximum_retry_count":3}}},{"stop_timeout":{"from":null,"to":30}},{"stop_signal":{"from":null,"to":"SIGQUIT"}},{"replicas":{"from":{"mode":{"mode":"replicated","replicas":2}},"to":{"mode":{"mode":"replicated","replicas":3}}}},{"placement":{"from":{"constraints":[]},"to":{"constraints":["node.labels.zone==a"]}}},{"ports":{"from":[],"to":[{"mode":"ingress","hostname":"shop.example.com","load_balancer_port":443,"container_port":80,"http_protocol":"http"}]}},{"pre_deploy":{"from":null,"to":{"command":["migrate"],"environment":{},"privileged":null,"timeout_millis":60000,"user":null}}},{"update":{"from":{"order":null,"monitor_millis":null},"to":{"order":"stop_first","monitor_millis":5000}}}]}}}}"#;
+const EVERY_EDIT: &str = r#"{"namespace":"shop--production","services":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"edit":{"name":"web","edits":[{"image":{"from":"nginx:1.28-alpine","to":"nginx:1.29-alpine"}},{"command":{"from":[],"to":["nginx","-g","daemon off;"]}},{"entrypoint":{"from":[],"to":["/docker-entrypoint.sh"]}},{"var":{"key":"LOG_LEVEL","from":null,"to":"debug"}},{"sealed_identity":{"from":null,"to":{"organization":"acme","environment":"314faa12-065b-5eb4-bfe7-e8cb8a6d3bea","service":"a1e8fadc-5561-400e-aecb-da06c1f9110b"}}},{"healthcheck":{"from":null,"to":{"state":"disabled"}}},{"resources":{"from":{"cpu_nanos":null,"memory_bytes":null,"memory_reservation_bytes":null,"shared_memory_bytes":null,"devices":[],"device_reservations":[],"ulimits":{}},"to":{"cpu_nanos":null,"memory_bytes":536870912,"memory_reservation_bytes":null,"shared_memory_bytes":null,"devices":[],"device_reservations":[],"ulimits":{}}}},{"restart":{"from":{"name":"unless-stopped"},"to":{"name":"on-failure","maximum_retry_count":3}}},{"stop_timeout":{"from":null,"to":30}},{"stop_signal":{"from":null,"to":"SIGQUIT"}},{"replicas":{"from":{"mode":{"mode":"replicated","replicas":2}},"to":{"mode":{"mode":"replicated","replicas":3}}}},{"placement":{"from":{"constraints":[]},"to":{"constraints":["node.labels.zone==a"]}}},{"ports":{"from":[],"to":[{"mode":"ingress","hostname":"shop.example.com","load_balancer_port":443,"container_port":80,"http_protocol":"http"}]}},{"pre_deploy":{"from":null,"to":{"command":["migrate"],"environment":{},"privileged":null,"timeout_millis":60000,"user":null}}},{"update":{"from":{"order":null,"monitor_millis":null},"to":{"order":"stop_first","monitor_millis":5000}}},{"config":{"name":"app.toml","from":null,"to":[112,111,114,116]}},{"config_mounts":{"from":[],"to":[{"config_name":"app.toml","target":"/etc/app.toml","uid":null,"gid":null,"mode":null}]}}]}}}}"#;
 
 #[test]
 fn every_edit_keeps_its_bytes() {
@@ -204,7 +204,7 @@ fn every_edit_keeps_its_bytes() {
         panic!("an edit");
     };
     let fields: std::collections::BTreeSet<Field> = edits.iter().map(Edit::field).collect();
-    assert_eq!(fields.len(), 15, "{fields:?}");
+    assert_eq!(fields.len(), 17, "{fields:?}");
 }
 
 /// A field a newer release put anywhere in a Patch, down in the spec types that Servers
@@ -315,4 +315,139 @@ fn a_known_field_spelled_out_empty_is_read() {
         Patch::from_json(GOLDEN).unwrap().new_services()
     );
     assert_eq!(read.services(), &services);
+}
+
+fn config_spec(files: &[(&str, &str)], mounts: &[&str]) -> RequestedServiceSpec {
+    let mut spec = spec("web", "nginx:1.29-alpine");
+    let configs = (files.iter())
+        .map(|(name, text)| crate::ConfigSpec {
+            name: (*name).to_owned(),
+            content: text.as_bytes().to_vec(),
+        })
+        .collect();
+    let mounts = (mounts.iter())
+        .map(|name| serde_json::from_value(serde_json::json!({ "config_name": name })).unwrap())
+        .collect();
+    spec.set_config_graph(crate::ServiceConfigGraph::parse(configs, mounts).unwrap())
+        .unwrap();
+    spec
+}
+
+fn config(name: &str, from: Option<&str>, to: Option<&str>) -> Edit {
+    Edit::Config {
+        name: name.to_owned(),
+        from: from.map(|text| text.as_bytes().to_vec()),
+        to: to.map(|text| text.as_bytes().to_vec()),
+    }
+}
+
+fn mounts(from: &[&str], to: &[&str]) -> Edit {
+    // As a spec holds them once its graph is set: each target spelled out.
+    let list = |names: &[&str]| {
+        (names.iter())
+            .map(|name| {
+                serde_json::from_value(
+                    serde_json::json!({ "config_name": name, "target": format!("/{name}") }),
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    Edit::ConfigMounts(Change {
+        from: list(from),
+        to: list(to),
+    })
+}
+
+/// A file and its mount go away together in either order: they must agree only once both
+/// landed. A file left mounted, or an edit of content someone changed since, lands nothing.
+#[test]
+fn config_files_and_mounts_land_together_and_must_agree_after() {
+    for edits in [
+        vec![
+            config("app.toml", Some("a"), None),
+            mounts(&["app.toml"], &[]),
+        ],
+        vec![
+            mounts(&["app.toml"], &[]),
+            config("app.toml", Some("a"), None),
+        ],
+    ] {
+        let mut landed = config_spec(&[("app.toml", "a")], &["app.toml"]);
+        let result = super::land_edits(&edits, &mut landed);
+        assert!(
+            result.moved.is_empty() && result.invalid_configs.is_none(),
+            "{result:?}"
+        );
+        assert!(landed.configs().is_empty() && landed.config_mounts().is_empty());
+    }
+    let mut kept_mounted = config_spec(&[("app.toml", "a")], &["app.toml"]);
+    let result = super::land_edits(&[config("app.toml", Some("a"), None)], &mut kept_mounted);
+    assert!(
+        result.invalid_configs.is_some(),
+        "a mount names a file that went away"
+    );
+    let mut changed = config_spec(&[("app.toml", "b")], &[]);
+    let result = super::land_edits(&[config("app.toml", Some("a"), Some("c"))], &mut changed);
+    assert_eq!(
+        result.moved,
+        std::collections::BTreeSet::from([Field::Config {
+            name: "app.toml".into()
+        }])
+    );
+    let mut added = config_spec(&[], &[]);
+    let result = super::land_edits(
+        &[
+            config("app.toml", None, Some("port = 80")),
+            mounts(&[], &["app.toml"]),
+        ],
+        &mut added,
+    );
+    assert!(
+        result.moved.is_empty() && result.invalid_configs.is_none(),
+        "{result:?}"
+    );
+    assert_eq!(
+        added
+            .configs()
+            .first()
+            .map(|config| config.content.as_slice()),
+        Some(b"port = 80".as_slice())
+    );
+    assert_eq!(
+        added
+            .config_mounts()
+            .first()
+            .map(|mount| mount.config_name.as_str()),
+        Some("app.toml")
+    );
+}
+
+/// A rollback is the edits from what runs to the kept spec: they land to exactly that spec,
+/// and a difference no edit carries refuses it rather than signing a half rollback.
+#[test]
+fn a_rollback_lands_exactly_the_kept_spec_or_refuses() {
+    let mut kept = config_spec(&[("app.toml", "port = 80")], &["app.toml"]);
+    kept.container
+        .environment
+        .insert("LOG_LEVEL".into(), EnvValue::Text("info".into()));
+    let mut now = config_spec(&[("app.toml", "port = 81")], &[]);
+    now.container.image = "nginx:1.30-alpine".into();
+    now.container
+        .environment
+        .insert("DEBUG".into(), EnvValue::Text("1".into()));
+    let running = now
+        .to_resolved(id('a'), crate::ResolvedUpdateConfig::default())
+        .unwrap();
+    let edits = super::edits_to(&running, &kept).unwrap();
+    let mut landed = running.to_requested();
+    let result = super::land_edits(&edits, &mut landed);
+    assert!(result.moved.is_empty() && result.invalid_configs.is_none());
+    assert_eq!(landed, kept);
+    let mut privileged = kept.clone();
+    privileged.container.privileged = true;
+    assert_eq!(
+        super::edits_to(&running, &privileged),
+        Err(super::Unreachable)
+    );
 }

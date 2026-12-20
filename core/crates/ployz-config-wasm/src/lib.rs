@@ -808,3 +808,227 @@ mod tests {
         }
     }
 }
+
+/// What a person reads before their passkey signs `patch` landed on `installed`, as
+/// `ployz deploy` words it: [`ployz_core::patch::confirm::signed_lines`]. `sealed_here` holds
+/// the digest of each Sealed value this browser sealed.
+///
+/// # Errors
+/// Rejects a Patch this release can't read in full, and specs that aren't specs.
+#[wasm_bindgen]
+pub fn signed_lines(
+    patch: &str,
+    installed: &str,
+    complete: bool,
+    sealed_here: &str,
+) -> Result<String, JsError> {
+    let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
+    let installed: Vec<ResolvedServiceSpec> =
+        serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
+    let sealed_here: std::collections::BTreeSet<String> =
+        serde_json::from_str(sealed_here).map_err(|error| JsError::new(&error.to_string()))?;
+    let lines = ployz_core::patch::confirm::signed_lines(
+        &patch,
+        &Base::of(&installed, complete),
+        &sealed_here,
+    );
+    serde_json::to_string(&lines).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// Every config file `patch` writes, whole and escaped, by the name its Servers run each
+/// Service under: [`ployz_core::patch::confirm::staged_files`], which `ployz deploy` prints.
+///
+/// # Errors
+/// Rejects a Patch this release can't read in full, and specs that aren't specs.
+#[wasm_bindgen]
+pub fn staged_files(patch: &str, installed: &str, complete: bool) -> Result<String, JsError> {
+    let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
+    let installed: Vec<ResolvedServiceSpec> =
+        serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
+    let files = ployz_core::patch::confirm::staged_files(&patch, &Base::of(&installed, complete));
+    serde_json::to_string(&files).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The digest `signed_lines` knows a Sealed value this browser sealed by.
+///
+/// # Errors
+/// Rejects a value that isn't a variable's value.
+#[wasm_bindgen]
+pub fn sealed_digest(value: &str) -> Result<String, JsError> {
+    let value: ployz_core::EnvValue =
+        serde_json::from_str(value).map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(ployz_core::patch::confirm::sealed_digest(&value))
+}
+
+/// `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed.
+///
+/// # Errors
+/// Rejects a Patch this release can't read in full.
+#[wasm_bindgen]
+pub fn drop_shipped(patch: &str, staged: &str, shipped: &str) -> Result<String, JsError> {
+    let read =
+        |text: &str| Patch::from_json(text).map_err(|error| JsError::new(&error.to_string()));
+    let mut patch = read(patch)?;
+    ployz_core::patch::drop_shipped(&mut patch, &read(staged)?, &read(shipped)?);
+    Ok(patch.to_json())
+}
+
+/// One version of each of `input.specs` as a step of one bundle a passkey answers, as
+/// [`PatchVersionsAsked::draft`] builds it.
+///
+/// # Errors
+/// Rejects malformed input and whatever `draft` refuses, before any bundle.
+#[wasm_bindgen]
+pub fn patch_versions(input: &str) -> Result<String, JsError> {
+    let input: ployz_core::authority::patch_versions::PatchVersionsAsked =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = input
+        .draft()
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The key a browser connects with, from the 32 random bytes it keeps for one visit.
+///
+/// # Errors
+/// Rejects a secret that isn't 32 bytes.
+#[wasm_bindgen]
+pub fn browser_key(secret: &[u8]) -> Result<String, JsError> {
+    let seed: [u8; 32] = secret
+        .try_into()
+        .map_err(|_| JsError::new("A browser key's secret is 32 bytes."))?;
+    let public = ployz_core::authority::keys::Signer::from_seed(&seed).public();
+    serde_json::to_string(&ployz_core::ClientKey::from_bytes(*public.as_bytes()))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// A fresh `nonce` sealed to `cluster` for the browser connecting with `secret`'s key, which
+/// a Server opens and echoes over that connection only if it holds the Cluster's Sealing Key,
+/// as [`ployz_core::ClusterProof::seal`] seals it.
+///
+/// # Errors
+/// Rejects a secret or nonce that isn't 32 bytes, a malformed key, and a key HPKE refuses.
+#[wasm_bindgen]
+pub fn seal_cluster_proof(cluster: &str, secret: &[u8], nonce: &[u8]) -> Result<String, JsError> {
+    let cluster = SealingPublicKey::try_from(cluster.to_owned())
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    let seed: [u8; 32] = secret
+        .try_into()
+        .map_err(|_| JsError::new("A browser key's secret is 32 bytes."))?;
+    let nonce: [u8; 32] = nonce
+        .try_into()
+        .map_err(|_| JsError::new("A proof nonce is 32 bytes."))?;
+    let client = ployz_core::ClientKey::from_bytes(
+        *ployz_core::authority::keys::Signer::from_seed(&seed)
+            .public()
+            .as_bytes(),
+    );
+    ployz_core::ClusterProof::seal(
+        &cluster,
+        &client,
+        &ployz_core::ProofNonce::from_bytes(nonce),
+    )
+    .map(|proof| proof.to_string())
+    .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The capability this browser connects to the Server `identity` (its hex Management
+/// Identity) with, from the browser's visit secret.
+///
+/// # Errors
+/// Rejects an identity that isn't 64 hex digits or a secret that isn't 32 bytes.
+#[wasm_bindgen]
+pub fn management_capability(identity: &str, secret: &[u8]) -> Result<String, JsError> {
+    let seed: [u8; 32] = secret
+        .try_into()
+        .map_err(|_| JsError::new("A browser key's secret is 32 bytes."))?;
+    let machine = ployz_core::ManagementIdentity::parse_hex(identity)
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(ployz_core::ManagementCapability::new(machine, seed).to_secret_string())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClientInput {
+    cluster: SealingPublicKey,
+    key: ployz_core::ClientKey,
+    scope: ployz_core::authority::ClientScope,
+    key_expires_at: Timestamp,
+    members: Vec<KeyMember>,
+    operation: OperationId,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+/// Trusting this browser's `key` at `scope` on each of `members` until `key_expires_at`, as
+/// step 0 of a bundle a passkey answers, as [`KeyStep::passkey_client`] builds it.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn passkey_browser_step(input: &str) -> Result<String, JsError> {
+    let input: ClientInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = KeyStep::passkey_client(
+        input.cluster,
+        (
+            input.key,
+            ployz_core::authority::ClientAccess::Browser { scope: input.scope },
+            input.key_expires_at,
+        ),
+        input.members,
+        input.operation,
+        (input.issued_at, input.expires_at),
+    )
+    .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BirthInput {
+    namespace: Namespace,
+    name: String,
+    first_on: ployz_core::MachineId,
+    made_at: Timestamp,
+    seed: [u8; 16],
+}
+
+/// A new Managed Volume's birth, which a Service spec signs: first written on `first_on`,
+/// its nonce this browser's random `seed`, as `ployz service add --volume` mints one.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn volume_birth(input: &str) -> Result<String, JsError> {
+    let input: BirthInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let birth = ployz_core::VolumeBirth {
+        namespace: input.namespace,
+        name: input.name,
+        made_at: input.made_at,
+        nonce: ployz_core::BirthNonce::from_bytes(input.seed),
+        adopts: None,
+        first_on: Some(input.first_on),
+        restored: false,
+    };
+    serde_json::to_string(&birth).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The Patch edits that make the spec a Service runs, `running`, into `kept`, a spec its
+/// Servers kept: a rollback staged as an ordinary change, as [`ployz_core::patch::edits_to`]
+/// makes them.
+///
+/// # Errors
+/// Rejects specs that aren't specs, and a `kept` that differs in a way no edit carries.
+#[wasm_bindgen]
+pub fn edits_to(running: &str, kept: &str) -> Result<String, JsError> {
+    let running: ResolvedServiceSpec =
+        serde_json::from_str(running).map_err(|error| JsError::new(&error.to_string()))?;
+    let kept: ResolvedServiceSpec =
+        serde_json::from_str(kept).map_err(|error| JsError::new(&error.to_string()))?;
+    let edits = ployz_core::patch::edits_to(&running, &kept.to_requested()).map_err(|_| {
+        JsError::new("That version differs in a setting a rollback here can't change. Roll it back with ployz.")
+    })?;
+    serde_json::to_string(&edits).map_err(|error| JsError::new(&error.to_string()))
+}

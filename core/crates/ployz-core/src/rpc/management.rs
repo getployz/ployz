@@ -93,6 +93,21 @@ pub struct KeyStepRequest {
     pub step: crate::authority::Signed<crate::authority::KeyStep>,
 }
 
+/// A nonce sealed to the Cluster's Sealing Key for this connection, which a Server holding
+/// the key opens and echoes: how a browser tells a Server of its Cluster from one that only
+/// reports the Cluster's public key.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ProveClusterRequest {
+    pub proof: crate::ClusterProof,
+}
+
+/// The nonce a [`ProveClusterRequest`] carried, opened here.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ClusterProven {
+    pub nonce: crate::ProofNonce,
+}
+
 /// Signed versions marked to forget, each asking this Machine to refuse every version of
 /// its Service signed before it. Each is checked alone, so one refused leaves the rest.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

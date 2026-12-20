@@ -15,7 +15,6 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/switch.rs
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs
   - dashboard/src/modules/agent/call-cloud.server.ts
-  - dashboard/src/modules/config-store/store-asks.ts
   - dashboard/src/modules/operations/gate.server.ts
   - dashboard/src/modules/organization/permissions.ts
   - dashboard/src/modules/policy/decide.ts
@@ -32,7 +31,7 @@ A yes reaches a write three ways, the model's `Signer`:
 
 - **A person's**, in an approved Proposal's step: `runCall` in dashboard/src/modules/proposals/proposals.server.ts sends it in one Store call (`writeCall`, `asks: "every_deploy"`), or to `drainServer` through `callCloud`'s `act`. Nothing reaches the Drain's carried-digest path today: `decide` gives `server.drain` no ask (`NEVER_CONFIRMED` keeps it from `you:destroys`, and `agent:destroys` needs `place.destroys`, which `drainServer`'s `holding` passes none of), so no Proposal carries a Drain. The model keeps it because the code still binds it.
 - **An agent's**: `decideProposal` takes `approvals:answer`, which `PERSON_ONLY` keeps from an agent. The Config API reads no `x-ployz-approval` at all (bbde8c6334).
-- **Cloud's own**: `writeDecided` in `dashboard/src/modules/config-store/store-asks.ts`. When the Organization's rules ask about an agent's write only if it destroys something (`decide`'s `agent:destroys`), and the Store asks about a plan Cloud's `destroys` reads as destroying nothing, Cloud calls again with the digest the Store named and `asks: "destroys"`. Its first call carries no yes (`Wrote::yes`), so the property asks only that what it writes is a plan that needs no yes: one destroying nothing, or only forgetting (`Plan::runs_unasked`). `approve_skips_destroys` breaks that.
+- **Cloud's own**: none. Cloud's Config Store writer, which `approve_skips_destroys` modelled, is gone; Cloud now only relays plans a person signed.
 
 Every Proposal step asks on every Deploy and retry, so the Store's `carried` terms in `approve` (a Deploy), `approve_retry`, `approve_shut_down`, `approve_latest` and a removal retry's forget shortcut no longer decide anything for a person's yes. They still bind Cloud's own, which is why the breaking tests for those flags break through `Signer::Cloud`.
 
@@ -117,7 +116,7 @@ When a change alters a gate on purpose, change the model in the same PR:
 
 ## Bounds and blind spots
 
-Bounds: one request carrying one yes to `Plan::Asked`; one edit of the plan, at any step before the request ends (for a Drain, only before Cloud's last compare); for a Drain, one user Global lands on the drained Server until the Engine's second read, the Server stops answering Cloud once until Cloud's last compare and stops answering the Engine once until that second read, and none comes back; one revocation of the caller's key; one Inngest retry of a Drain's step before the Engine is asked. A plan is one of eight kinds (`Plan`), so digests are equal exactly when plans are, except where `forget_unbound` restores the old collision and for `Started`, which the code's digest doesn't bind. The Organization has an approver, so Cloud sends `required` or a yes, never `not_required`. Cloud says its own yes only to the writes `agent:destroys` covers, when the Store's ask names the plan it first read.
+Bounds: one request carrying one yes to `Plan::Asked`; one edit of the plan, at any step before the request ends (for a Drain, only before Cloud's last compare); for a Drain, one user Global lands on the drained Server until the Engine's second read, the Server stops answering Cloud once until Cloud's last compare and stops answering the Engine once until that second read, and none comes back; one revocation of the caller's key; one Inngest retry of a Drain's step before the Engine is asked. A plan is one of eight kinds (`Plan`), so digests are equal exactly when plans are, except where `forget_unbound` restores the old collision and for `Started`, which the code's digest doesn't bind. The Organization has an approver, so Cloud sends `required` or a yes. Cloud says its own yes only to the writes `agent:destroys` covers, when the Store's ask names the plan it first read.
 
 Out of scope: a late change that narrows a Drain; what a request carrying no yes may do, including a forgetting shutdown, which asks nothing by design; a dashboard confirm; a Deploy that waits at an approval link and the proposal decision behind it; a Project-wide removal; a cancel of a removal Deployment; a Container creation's signed version, which `AdmittedSpec::still_holds` checks under the exclusive turn; and an Environment's ask settings changed mid-request. Cover those with the dashboard's Postgres tests and `ployzd-api`'s `machine_api/authorization_tests.rs`.
 
@@ -135,7 +134,6 @@ The model covers the Store writes, the Drain and the Machine routes above. These
 
 Reread these when a diff touches them:
 
-- `dashboard/src/modules/config-store/store-asks.ts`: `writeDecided`, `approvalAsks`.
 - `dashboard/src/modules/organization/permissions.ts`: `PERSON_ONLY` holding `approvals:answer`.
 - `dashboard/src/modules/policy/decide.ts`: `decide`, `destroys`, `agent:destroys`, `you:destroys`, `NEVER_CONFIRMED`.
 - `dashboard/src/modules/operations/gate.server.ts`: `gateOperation`, `operationDigest`.

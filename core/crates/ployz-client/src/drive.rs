@@ -23,8 +23,9 @@ use std::{
 };
 
 use ployz_core::{
-    DeployIntent, DeployOutcome, ExecutionError, GithubToken, MachineId, Namespace, PlanOptions,
-    RequestedServiceSpec, RpcError, RuleId, ServiceAttempt,
+    DeployIntent, DeployOutcome, DockerVolumeName, ExecutionError, GithubToken, MachineId,
+    Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId, ServiceAttempt,
+    ServiceName, ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
 };
 use serde::{Deserialize, Serialize};
@@ -46,11 +47,21 @@ const PLAN_ATTEMPTS: usize = 3;
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Drive {
-    /// Specs a person signed, and the versions they signed for them.
+    /// Specs a person signed, the versions they signed for them, and the Services the same
+    /// Deploy removes, which need no signature.
     Signed {
         namespace: Namespace,
         specs: Vec<RequestedServiceSpec>,
         versions: Vec<Signed<ServiceVersion>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<ServiceName>>")]
+        removals: Vec<ServiceName>,
+        /// Each Managed Volume whose first copy the Deploy makes, on the Server its signed
+        /// birth names. Made only under a lease on every Server, once each listed its copies
+        /// and none but that Server holds one.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[ts(optional, as = "Option<BTreeMap<DockerVolumeName, MachineId>>")]
+        first_copies: BTreeMap<DockerVolumeName, MachineId>,
     },
     Push {
         repository_id: u64,
@@ -118,9 +129,18 @@ pub async fn drive(
             namespace,
             specs,
             versions,
+            removals,
+            first_copies,
         } => {
             let approvals = Approvals::signed(versions, RuleProofs::default());
-            let ended = deploy(client, &namespace, specs, approvals, cancellation).await;
+            let ended = deploy(
+                client,
+                &namespace,
+                (specs, removals, first_copies),
+                approvals,
+                cancellation,
+            )
+            .await;
             vec![DriveDeploy {
                 namespace,
                 rule: None,
@@ -158,26 +178,35 @@ pub async fn pushed_by(
     rules::pushed_by(client, repository_id, branch).await
 }
 
-/// Deploy `specs` in `namespace` and nothing else, carrying `approvals`, under a Deploy
-/// lease on every Server the plan touches. Leases are taken in `MachineId` order; when the
-/// Servers the plan touches grow while they are taken, it plans again.
+/// Deploy `specs` in `namespace` and remove `removals`, nothing else, carrying `approvals`,
+/// under a Deploy lease on every Server the plan touches. Leases are taken in `MachineId`
+/// order; when the Servers the plan touches grow while they are taken, it plans again.
 async fn deploy(
     client: &mut Client,
     namespace: &Namespace,
-    specs: Vec<RequestedServiceSpec>,
+    (specs, removals, first_copies): (
+        Vec<RequestedServiceSpec>,
+        Vec<ServiceName>,
+        BTreeMap<DockerVolumeName, MachineId>,
+    ),
     approvals: Approvals,
     cancellation: &CancellationToken,
 ) -> Ended {
     let options = PlanOptions {
-        selected: (specs.iter())
-            .map(|spec| ServiceAttempt {
-                name: spec.name.clone(),
-            })
+        selected: (specs.iter().map(|spec| &spec.name))
+            .chain(&removals)
+            .map(|name| ServiceAttempt { name: name.clone() })
             .collect(),
+        prune: match removals.is_empty() {
+            true => PruneScope::default(),
+            false => PruneScope::Removals,
+        },
+        removals: ServiceRemovals::from_names(removals),
         placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
         ..PlanOptions::default()
     };
-    let intent = DeployIntent::new(namespace.clone(), specs, options);
+    let intent = DeployIntent::new(namespace.clone(), specs, options)
+        .with_first_copies(first_copies.clone());
     let run = fresh_run();
     let ask = LeaseAsk {
         environment: namespace.clone(),
@@ -188,10 +217,14 @@ async fn deploy(
     let mut leases: Option<Leases> = None;
     let mut leased = BTreeSet::new();
     for _ in 0..PLAN_ATTEMPTS {
+        let mut every = BTreeSet::new();
         let planned = match client.machines().await {
-            Ok(machines) => pipeline::plan_namespace(client, &intent, machines)
-                .await
-                .map_err(|error| error.to_string()),
+            Ok(machines) => {
+                every = machines.iter().map(|machine| machine.machine.id).collect();
+                pipeline::plan_namespace(client, &intent, machines)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
             Err(error) => Err(ployz_core::error_chain::row(&error)),
         };
         let (plan, census) = match planned {
@@ -205,16 +238,22 @@ async fn deploy(
             release(client, leases).await;
             return Ended::Unchanged;
         }
-        if (plan.preview().volumes_to_create.iter()).any(|volume| volume.first_copy.is_some()) {
+        if (plan.preview().volumes_to_create.iter())
+            .any(|volume| volume.first_copy.is_some() && !first_copies.contains_key(&volume.name))
+        {
             release(client, leases).await;
             return Ended::refused(
                 "This deploy would make a new Managed Volume, which needs every Server that \
                  could hold it. Add the Volume to a Server first.",
             );
         }
-        let touched: BTreeSet<MachineId> = (plan.preview().operations.iter())
+        let mut touched: BTreeSet<MachineId> = (plan.preview().operations.iter())
             .map(|row| row.machine_id)
             .collect();
+        // A first copy starts only under a lease on every Server that could hold one.
+        if !first_copies.is_empty() {
+            touched.extend(every.iter().copied());
+        }
         if !touched.is_subset(&leased) {
             release(client, leases.take()).await;
             leased.extend(touched);
@@ -225,6 +264,12 @@ async fn deploy(
             continue;
         }
         let mut leases = leases.unwrap_or_else(|| Leases::none(namespace.clone()));
+        if !first_copies.is_empty()
+            && let Err(refused) = no_copies(client, &leases, &every, &first_copies).await
+        {
+            leases.release(client).await;
+            return refused;
+        }
         let held: BTreeMap<_, _> = (leased.iter())
             .filter_map(|machine| Some((*machine, leases.lease(machine)?)))
             .collect();
@@ -252,6 +297,49 @@ async fn deploy(
     }
     release(client, leases).await;
     Ended::refused("The Servers this deploy touches kept changing while it took their leases.")
+}
+
+/// Refuse a first copy unless every Server in `every` is leased and listed its copies under
+/// the lease, and none but each copy's own Server holds one: the same rule as a client's
+/// `volume add`.
+async fn no_copies(
+    client: &Client,
+    leases: &Leases,
+    every: &BTreeSet<MachineId>,
+    first_copies: &BTreeMap<DockerVolumeName, MachineId>,
+) -> Result<(), Ended> {
+    let mut listed = BTreeSet::new();
+    for machine in every {
+        let Some(lease) = leases.lease(machine) else {
+            continue;
+        };
+        let Ok(inventory) = client
+            .clone()
+            .call::<ployz_core::op::ListVolumes>(
+                ployz_core::ListVolumesRequest {
+                    observed: None,
+                    deploy_lease: Some(lease),
+                },
+                crate::cluster::Call::target_read(&ployz_core::MachineTarget::from(machine)),
+            )
+            .await
+        else {
+            continue;
+        };
+        listed.insert(*machine);
+        let held = (inventory.volumes.iter().map(|volume| &volume.id.name))
+            .chain(inventory.failures.iter().map(|failure| &failure.id.name));
+        for name in held {
+            if first_copies.get(name).is_some_and(|home| home != machine) {
+                return Err(Ended::refused(format!(
+                    "Volume {name} already has a copy on another Server."
+                )));
+            }
+        }
+    }
+    leases.first_copy(every, &listed).map_err(|_| {
+        Ended::refused("Not every Server answered, so no Volume's first copy can be made.")
+    })
 }
 
 async fn release(client: &Client, leases: Option<Leases>) {

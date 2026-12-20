@@ -1,0 +1,42 @@
+import { createServerFn } from "@tanstack/react-start";
+import { Schema } from "effect";
+import { browserTerms, environmentStaging, handOffDeploy, pinTags, trustBrowserKey } from "#/modules/live-cluster/live-cluster.server";
+import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
+
+const Namespace = Schema.String.check(Schema.isMaxLength(200));
+const JsonText = Schema.String.check(Schema.isMaxLength(300_000));
+
+export const browserTermsServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(OrganizationSlugInput))
+  .handler(({ context, data }) => runActor(context, browserTerms(context.actor, data)));
+
+export const trustBrowserKeyServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, step: JsonText })))
+  .handler(({ context, data }) => runActor(context, trustBrowserKey(context.actor, data)));
+
+export const environmentStagingServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, namespace: Namespace })))
+  .handler(({ context, data }) => runActor(context, environmentStaging(context.actor, data)));
+
+export const pinTagsServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, tags: Schema.Array(Schema.String.check(Schema.isMaxLength(500))).check(Schema.isMaxLength(100)) })))
+  .handler(({ context, data }) => runActor(context, pinTags(context.actor, data)));
+
+export const handOffDeployServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({
+    ...OrganizationSlugInput.fields,
+    key: Schema.String.check(Schema.isMinLength(16), Schema.isMaxLength(64)),
+    namespace: Namespace,
+    /** `{ specs, versions }` as JSON: each Server reads it in full and checks every signature. */
+    plan: JsonText,
+    removals: Schema.Array(Schema.String.check(Schema.isMaxLength(63))),
+    /** Each new Volume's first copy: its name on the Server, and the Server its signed birth names. */
+    firstCopies: Schema.Record(Schema.String.check(Schema.isMaxLength(255)), Schema.String.check(Schema.isMaxLength(64))),
+    shipped: JsonText,
+  })))
+  .handler(({ context, data }) => runActor(context, handOffDeploy(context.actor, data)));

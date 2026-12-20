@@ -8,7 +8,7 @@ import { RouteErrorAlert } from "#/components/route-error-alert";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "#/components/ui/empty";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "#/components/ui/item";
 import { activityOptions, useActivity } from "#/modules/activity/activity.queries";
-import { ListRowSkeletons, ShowMore } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/show-more";
+import { ListRowSkeletons, ShowMore } from "#/components/show-more";
 
 /** Activity: crashes, healthcheck changes, Deployments and Servers joining or leaving, newest first. */
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/activity")({

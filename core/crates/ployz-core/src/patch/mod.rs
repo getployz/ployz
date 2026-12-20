@@ -7,6 +7,7 @@
 //! Patch staged against one version of a Service lands only on that version or on what the
 //! edit already made of it. A Server's newer value is a [`Conflict`], never overwritten.
 
+pub mod confirm;
 mod overlay;
 
 pub use overlay::*;
@@ -19,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ContainerResources, EnvValue, HealthcheckSpec, Namespace, Placement, PortPublication,
-    PreDeployHook, Region, ReplicaRowSpec, RequestedServiceSpec, RestartPolicy, SealedIdentity,
-    ServiceId, ServiceMode, ServiceName, UpdateConfig,
+    ConfigMount, ConfigSpec, ContainerResources, EnvValue, HealthcheckSpec, Namespace, Placement,
+    PortPublication, PreDeployHook, Region, ReplicaRowSpec, RequestedServiceSpec, RestartPolicy,
+    SealedIdentity, ServiceConfigGraph, ServiceId, ServiceMode, ServiceName, UpdateConfig,
 };
 
 /// Authored config, so strict: a field or edit this release doesn't know is refused
@@ -113,6 +114,15 @@ pub enum Edit {
     Ports(Change<Vec<PortPublication>>),
     PreDeploy(Change<Option<PreDeployHook>>),
     Update(Change<UpdateConfig>),
+    /// One config file by name: `None` is a file the Service doesn't have. Its content is
+    /// carried whole, as the bytes a container reads.
+    Config {
+        name: String,
+        from: Option<Vec<u8>>,
+        to: Option<Vec<u8>>,
+    },
+    /// Where each config file is mounted in the Service's containers, and as whom.
+    ConfigMounts(Change<Vec<ConfigMount>>),
 }
 
 /// How many copies a Service runs and where, which only change together: `mode` holds the
@@ -167,12 +177,15 @@ pub enum Field {
     Ports,
     PreDeploy,
     Update,
+    Config { name: String },
+    ConfigMounts,
 }
 
 impl std::fmt::Display for Field {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
             Self::Var { key } => return write!(formatter, "variable {key}"),
+            Self::Config { name } => return write!(formatter, "config file {name}"),
             Self::Image => "image",
             Self::Command => "start command",
             Self::Entrypoint => "entrypoint",
@@ -187,6 +200,7 @@ impl std::fmt::Display for Field {
             Self::Ports => "ports",
             Self::PreDeploy => "pre-deploy command",
             Self::Update => "update order",
+            Self::ConfigMounts => "config mounts",
         };
         formatter.write_str(name)
     }
@@ -236,6 +250,8 @@ impl Edit {
             Self::Ports(_) => Field::Ports,
             Self::PreDeploy(_) => Field::PreDeploy,
             Self::Update(_) => Field::Update,
+            Self::Config { name, .. } => Field::Config { name: name.clone() },
+            Self::ConfigMounts(_) => Field::ConfigMounts,
         }
     }
 
@@ -281,6 +297,11 @@ impl Edit {
             Self::Ports(change) => change.land(&mut spec.ports),
             Self::PreDeploy(change) => change.land(&mut spec.pre_deploy),
             Self::Update(change) => change.land(&mut spec.update),
+            Self::Config { .. } | Self::ConfigMounts(_) => {
+                let mut files = ConfigFiles::of(spec);
+                files.land(self)?;
+                files.put(spec).map_err(|_| Moved)
+            }
         }
     }
 
@@ -300,6 +321,8 @@ impl Edit {
             Self::Ports(change) => change.is_noop(),
             Self::PreDeploy(change) => change.is_noop(),
             Self::Update(change) => change.is_noop(),
+            Self::Config { from, to, .. } => from == to,
+            Self::ConfigMounts(change) => change.is_noop(),
         }
     }
 
@@ -328,9 +351,308 @@ impl Edit {
             (Self::Ports(first), Self::Ports(then)) => Self::Ports(first.then(then)),
             (Self::PreDeploy(first), Self::PreDeploy(then)) => Self::PreDeploy(first.then(then)),
             (Self::Update(first), Self::Update(then)) => Self::Update(first.then(then)),
+            (Self::Config { name, from, .. }, Self::Config { to, .. }) => {
+                Self::Config { name, from, to }
+            }
+            (Self::ConfigMounts(first), Self::ConfigMounts(then)) => {
+                Self::ConfigMounts(first.then(then))
+            }
             (_, later) => later,
         }
     }
+}
+
+/// A difference between two specs no Patch edit carries, such as a Volume, a label or a
+/// privilege: a Patch can't make one spec of the other.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unreachable;
+
+/// The edits that make `from`, a spec the Servers run, into `to`, such as a version they
+/// kept, each from what `from` holds: a rollback staged as an ordinary change.
+///
+/// # Errors
+/// [`Unreachable`] when `to` differs from `from` in a way no edit carries.
+pub fn edits_to(
+    from: &crate::ResolvedServiceSpec,
+    to: &RequestedServiceSpec,
+) -> Result<Vec<Edit>, Unreachable> {
+    let was = from.to_requested();
+    let (old, new) = (&was.container, &to.container);
+    let mut edits = Vec::new();
+    let mut edit = |changed: bool, made: Edit| {
+        if changed {
+            edits.push(made);
+        }
+    };
+    edit(
+        old.image != new.image,
+        Edit::Image(Change {
+            from: old.image.clone(),
+            to: new.image.clone(),
+        }),
+    );
+    edit(
+        old.command != new.command,
+        Edit::Command(Change {
+            from: old.command.clone(),
+            to: new.command.clone(),
+        }),
+    );
+    edit(
+        old.entrypoint != new.entrypoint,
+        Edit::Entrypoint(Change {
+            from: old.entrypoint.clone(),
+            to: new.entrypoint.clone(),
+        }),
+    );
+    let keys: BTreeSet<&String> = old
+        .environment
+        .keys()
+        .chain(new.environment.keys())
+        .collect();
+    for key in keys {
+        let (before, after) = (old.environment.get(key), new.environment.get(key));
+        edit(
+            before != after,
+            Edit::Var {
+                key: key.clone(),
+                from: before.cloned(),
+                to: after.cloned(),
+            },
+        );
+    }
+    edit(
+        old.sealed_identity != new.sealed_identity,
+        Edit::SealedIdentity(Change {
+            from: old.sealed_identity.clone(),
+            to: new.sealed_identity.clone(),
+        }),
+    );
+    edit(
+        old.healthcheck != new.healthcheck,
+        Edit::Healthcheck(Change {
+            from: old.healthcheck.clone(),
+            to: new.healthcheck.clone(),
+        }),
+    );
+    edit(
+        old.resources != new.resources,
+        Edit::Resources(Change {
+            from: old.resources.clone(),
+            to: new.resources.clone(),
+        }),
+    );
+    edit(
+        old.restart != new.restart,
+        Edit::Restart(Change {
+            from: old.restart,
+            to: new.restart,
+        }),
+    );
+    edit(
+        old.stop_timeout_secs != new.stop_timeout_secs,
+        Edit::StopTimeout(Change {
+            from: old.stop_timeout_secs,
+            to: new.stop_timeout_secs,
+        }),
+    );
+    edit(
+        old.stop_signal != new.stop_signal,
+        Edit::StopSignal(Change {
+            from: old.stop_signal.clone(),
+            to: new.stop_signal.clone(),
+        }),
+    );
+    let (replicas_was, replicas_now) = (Replicas::of(&was), Replicas::of(to));
+    edit(
+        replicas_was != replicas_now,
+        Edit::Replicas(Change {
+            from: replicas_was,
+            to: replicas_now,
+        }),
+    );
+    edit(
+        was.placement != to.placement,
+        Edit::Placement(Change {
+            from: was.placement.clone(),
+            to: to.placement.clone(),
+        }),
+    );
+    edit(
+        was.ports != to.ports,
+        Edit::Ports(Change {
+            from: was.ports.clone(),
+            to: to.ports.clone(),
+        }),
+    );
+    edit(
+        was.pre_deploy != to.pre_deploy,
+        Edit::PreDeploy(Change {
+            from: was.pre_deploy.clone(),
+            to: to.pre_deploy.clone(),
+        }),
+    );
+    edit(
+        was.update != to.update,
+        Edit::Update(Change {
+            from: was.update.clone(),
+            to: to.update.clone(),
+        }),
+    );
+    let names: BTreeSet<&String> = (was.configs().iter().map(|config| &config.name))
+        .chain(to.configs().iter().map(|config| &config.name))
+        .collect();
+    for name in names {
+        let content = |spec: &RequestedServiceSpec| {
+            (spec.configs().iter())
+                .find(|config| config.name == *name)
+                .map(|config| config.content.clone())
+        };
+        let (before, after) = (content(&was), content(to));
+        edit(
+            before != after,
+            Edit::Config {
+                name: name.clone(),
+                from: before,
+                to: after,
+            },
+        );
+    }
+    edit(
+        was.config_mounts() != to.config_mounts(),
+        Edit::ConfigMounts(Change {
+            from: was.config_mounts().to_vec(),
+            to: to.config_mounts().to_vec(),
+        }),
+    );
+    let mut landed = was.clone();
+    let result = land_edits(&edits, &mut landed);
+    if !result.moved.is_empty() || result.invalid_configs.is_some() || landed != *to {
+        return Err(Unreachable);
+    }
+    Ok(edits)
+}
+
+/// A Service's config files and their mounts, edited together: a mount must name a file
+/// only once every edit of the Service has landed.
+struct ConfigFiles {
+    configs: Vec<ConfigSpec>,
+    mounts: Vec<ConfigMount>,
+}
+
+/// Config files and mounts that don't agree: a mount names a file the Service doesn't have,
+/// or two files share a name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvalidConfigs(pub String);
+
+impl ConfigFiles {
+    fn of(spec: &RequestedServiceSpec) -> Self {
+        Self {
+            configs: spec.configs().to_vec(),
+            mounts: spec.config_mounts().to_vec(),
+        }
+    }
+
+    fn land(&mut self, edit: &Edit) -> Result<(), Moved> {
+        match edit {
+            Edit::Config { name, from, to } => {
+                let at = self.configs.iter().position(|config| config.name == *name);
+                let mut slot = at
+                    .and_then(|at| self.configs.get(at))
+                    .map(|config| config.content.clone());
+                Change {
+                    from: from.clone(),
+                    to: to.clone(),
+                }
+                .land(&mut slot)?;
+                match (at, slot) {
+                    (Some(at), Some(content)) => {
+                        if let Some(config) = self.configs.get_mut(at) {
+                            config.content = content;
+                        }
+                    }
+                    (Some(at), None) => {
+                        self.configs.remove(at);
+                    }
+                    (None, Some(content)) => self.configs.push(ConfigSpec {
+                        name: name.clone(),
+                        content,
+                    }),
+                    (None, None) => {}
+                }
+                Ok(())
+            }
+            Edit::ConfigMounts(change) => change.land(&mut self.mounts),
+            Edit::Image(_)
+            | Edit::Command(_)
+            | Edit::Entrypoint(_)
+            | Edit::Var { .. }
+            | Edit::SealedIdentity(_)
+            | Edit::Healthcheck(_)
+            | Edit::Resources(_)
+            | Edit::Restart(_)
+            | Edit::StopTimeout(_)
+            | Edit::StopSignal(_)
+            | Edit::Replicas(_)
+            | Edit::Placement(_)
+            | Edit::Ports(_)
+            | Edit::PreDeploy(_)
+            | Edit::Update(_) => Ok(()),
+        }
+    }
+
+    fn put(self, spec: &mut RequestedServiceSpec) -> Result<(), InvalidConfigs> {
+        let graph = ServiceConfigGraph::parse(self.configs, self.mounts)
+            .map_err(|error| InvalidConfigs(error.to_string()))?;
+        spec.set_config_graph(graph)
+            .map_err(|error| InvalidConfigs(error.to_string()))
+    }
+}
+
+/// What landing a Service's edits left: the fields whose base moved, and why its config
+/// files and mounts don't agree once all landed.
+#[derive(Debug, Default)]
+pub struct Landed {
+    pub moved: BTreeSet<Field>,
+    pub invalid_configs: Option<InvalidConfigs>,
+}
+
+/// Land each of one Service's `edits` on `spec`, its config edits on the files and mounts
+/// together, which must agree only once every edit has landed.
+pub fn land_edits(edits: &[Edit], spec: &mut RequestedServiceSpec) -> Landed {
+    let mut landed = Landed::default();
+    let mut files = ConfigFiles::of(spec);
+    let mut touches_configs = false;
+    for edit in edits {
+        let result = match edit {
+            Edit::Config { .. } | Edit::ConfigMounts(_) => {
+                touches_configs = true;
+                files.land(edit)
+            }
+            Edit::Image(_)
+            | Edit::Command(_)
+            | Edit::Entrypoint(_)
+            | Edit::Var { .. }
+            | Edit::SealedIdentity(_)
+            | Edit::Healthcheck(_)
+            | Edit::Resources(_)
+            | Edit::Restart(_)
+            | Edit::StopTimeout(_)
+            | Edit::StopSignal(_)
+            | Edit::Replicas(_)
+            | Edit::Placement(_)
+            | Edit::Ports(_)
+            | Edit::PreDeploy(_)
+            | Edit::Update(_) => edit.land(spec),
+        };
+        if result.is_err() {
+            landed.moved.insert(edit.field());
+        }
+    }
+    if touches_configs && let Err(invalid) = files.put(spec) {
+        landed.invalid_configs = Some(invalid);
+    }
+    landed
 }
 
 impl<T> Change<T> {
@@ -597,3 +919,19 @@ impl Patch {
 #[cfg(test)]
 #[path = "patch_tests.rs"]
 mod tests;
+
+/// Take out of `patch`, staging as it is now, each change `staged` held that `shipped`
+/// deployed, unless someone staged more on that Service since.
+pub fn drop_shipped(patch: &mut Patch, staged: &Patch, shipped: &Patch) {
+    for (id, change) in staged.services() {
+        if shipped.services().contains_key(id) && patch.services().get(id) == Some(change) {
+            patch.unstage(id);
+        }
+    }
+    for draft in staged.new_services() {
+        let went = (shipped.new_services().iter()).any(|shipped| shipped.name == draft.name);
+        if went && patch.new_services().contains(draft) {
+            patch.drop_new(&draft.name);
+        }
+    }
+}

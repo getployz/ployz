@@ -5,8 +5,8 @@ import { PageContext, latestPageContext, placeOfPage, renderPageContext, typedTe
 
 describe("renderPageContext", () => {
   it("writes every named field in a fixed order, whatever order the object holds them in", () => {
-    expect(renderPageContext({ service: "api", environment: "production", server: "srv-1", page: "architecture", deployment: "dep-1", project: "web" }))
-      .toBe('<dashboard-page page="architecture" project="web" environment="production" service="api" deployment="dep-1" server="srv-1"/>');
+    expect(renderPageContext({ service: "api", environment: "production", server: "srv-1", page: "architecture", project: "web" }))
+      .toBe('<dashboard-page page="architecture" project="web" environment="production" service="api" server="srv-1"/>');
   });
 
   it("leaves out what the page does not name", () => {
