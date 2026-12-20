@@ -10,6 +10,7 @@ import { trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { landsIn } from "#/modules/policy/decide";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import { Ployz, pinImageDigests } from "#/modules/runtime/ployz.server";
+import { publicRegistries, registryHost } from "./registry-host.server";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { Database } from "#/server/database.server";
 import { Conflict, Unavailable, Validation } from "#/server/public-error";
@@ -83,8 +84,12 @@ export const environmentStaging = Effect.fn("LiveCluster.staging")(function* (ac
  */
 export const pinTags = Effect.fn("LiveCluster.pin")(function* (actor: Actor, input: Org & { readonly tags: ReadonlyArray<string> }) {
   yield* requireAccess(actor, input.organizationSlug, "changes:deploy");
+  yield* publicRegistries(input.tags);
+  const hosts = [...new Set(input.tags.map(registryHost))].join(", ");
+  // The registry's own words stay in Cloud's log: they can carry what a private host answered.
   return yield* pinImageDigests(input.tags).pipe(
-    Effect.mapError((error) => new Conflict({ message: `Couldn't read a digest for an image: ${String(error.cause instanceof Error ? error.cause.message : error.cause)}`, userFacing: true })),
+    Effect.tapError((error) => Effect.logWarning("Pinning image digests failed.", error.cause)),
+    Effect.mapError(() => new Conflict({ message: `Couldn't read an image's digest from ${hosts}.`, userFacing: true })),
   );
 });
 
