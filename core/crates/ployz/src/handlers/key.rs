@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::device::Reach;
 use super::{Error, config_path, leaf_matches, route, runtime};
-use crate::cli::{base, many, positional, switch, value, yes};
+use crate::cli::{base, many, positional, value, yes};
 use crate::cluster::Call;
 use crate::connect::Client;
 use crate::ui::{self, Cell, Gaps, Table, Tone};
@@ -40,7 +40,7 @@ const LEAKED: &str = "If a key leaks, run ployz key rm <code>, then deploy on a 
 pub(crate) fn group(command: Command) -> Command {
     command
         .about(
-            "Make and manage the keys CI and agents deploy with, or trust an install command's key",
+            "Manage the keys agents deploy with, or trust a browser, visitor or install command's key",
         )
         .after_help(LEAKED)
 }
@@ -48,11 +48,10 @@ pub(crate) fn group(command: Command) -> Command {
 pub(crate) fn add_command(command: Command) -> Command {
     scope_args(base(
         command,
-        "Make a CI key, or trust the key from an install command on this Server",
+        "Trust a browser or visitor key, or the key from an install command on this Server",
     ))
     .long_about(concat!(
-        "With --ci, make a CI key on every server, and print its PLOYZ_KEY once. An agent ",
-        "gets its key from ployz login --agent.\n\n",
+        "An agent gets its key from ployz login --agent.\n\n",
         "With --visitor or --browser, trust a key that only connects, on every server, until ",
         "it expires. It signs nothing, so it never deploys on its own.\n\n",
         "With the key from an install command (pk1_…), trust it on this Server only. Run it ",
@@ -62,8 +61,6 @@ pub(crate) fn add_command(command: Command) -> Command {
     ))
     .after_help(concat!(
         "Examples:\n",
-        "  ployz key add --ci --env production --name github-actions\n",
-        "  ployz key add --ci --env production --volume db/data\n",
         "  sudo ployz key add pk1_eyJraW5kIjoi…",
     ))
     .arg(
@@ -71,7 +68,7 @@ pub(crate) fn add_command(command: Command) -> Command {
             .help("The key from your install command (pk1_…), to trust on this Server")
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
-    .arg(switch("ci", None).help("A key for a CI pipeline"))
+    .arg(super::unavailable::unbuilt_switch("ci"))
     .arg(
         value("visitor", None)
             .value_name("KEY")
@@ -85,9 +82,7 @@ pub(crate) fn add_command(command: Command) -> Command {
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
     .group(
-        ArgGroup::new("kind")
-            .args(["line", "ci", "visitor", "browser"])
-            .required(true),
+        ArgGroup::new("kind").args(["line", "visitor", "browser"]),
     )
     .arg(yes("Trust a browser or visitor key without asking").requires("client"))
     .group(ArgGroup::new("client").args(["visitor", "browser"]))
@@ -96,7 +91,7 @@ pub(crate) fn add_command(command: Command) -> Command {
 pub(crate) fn scope_command(command: Command) -> Command {
     scope_args(base(
         command,
-        "Change where a CI or agent key may deploy, on every server",
+        "Change where an agent key may deploy, on every server",
     ))
     .after_help(concat!(
         "The flags name the whole new grant: a volume or name the key holds and the flags ",
@@ -122,10 +117,10 @@ pub(crate) fn scope_command(command: Command) -> Command {
 pub(crate) fn remove_command(command: Command) -> Command {
     base(
         command,
-        "Stop trusting a CI or agent key on every server, for good",
+        "Stop trusting an agent, browser or visitor key on every server, for good",
     )
     .after_help(concat!(
-        "It removes CI and agent keys, and browser and visitor keys typed in full. Remove a ",
+        "It removes agent keys, and browser and visitor keys typed in full. Remove a ",
         "device or passkey with ployz device rm.\n",
         "If the key leaked, deploy on a Device afterwards, answering y.\n\n",
         "Examples:\n",
@@ -135,7 +130,7 @@ pub(crate) fn remove_command(command: Command) -> Command {
 }
 
 pub(crate) fn list_command(command: Command) -> Command {
-    base(command, "List CI and agent keys and where each may deploy")
+    base(command, "List agent keys and where each may deploy")
 }
 
 fn code_arg() -> Arg {
@@ -227,7 +222,10 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     }
     match leaf.get_one::<String>("line") {
         Some(typed) => line::add(leaf, typed, out),
-        None => Err(super::unavailable::feature("Making a CI key")),
+        None if leaf.get_flag("ci") => Err(super::unavailable::feature("Making a CI key")),
+        None => Err(Error::usage(
+            "Name the key to trust: a pk1_… line, --visitor KEY or --browser KEY.",
+        )),
     }
 }
 
@@ -264,7 +262,7 @@ pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                 "SERVERS",
                 "MISSING ON",
             ],
-            "No CI or agent keys.",
+            "No agent keys.",
         );
         for row in &rows {
             let missing = row
@@ -443,11 +441,13 @@ pub(super) enum Removing {
 impl Removing {
     pub(super) fn answer(self, code: DeviceCode, out: ui::Answer) -> Result<ui::Done, Error> {
         match self {
-            Self::Unread(unread) => out.fanout("servers", &None::<Vec<Answer>>, &unread, || {
-                ui::note(format_args!(
-                    "No server that answered holds a CI or agent key {code}. Nothing was removed."
-                ));
-            }).map_err(Into::into),
+            Self::Unread(unread) => out
+                .fanout("servers", &None::<Vec<Answer>>, &unread, || {
+                    ui::note(format_args!(
+                        "No server that answered holds an agent key {code}. Nothing was removed."
+                    ));
+                })
+                .map_err(Into::into),
             Self::Removed {
                 servers,
                 gaps,
@@ -479,7 +479,7 @@ pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<Removing
         let Some(key) = grant_key(code, &seen)? else {
             if unread.is_complete() {
                 return Err(Error::not_found(format!(
-                    "No server holds a CI or agent key {code}. Nothing was removed."
+                    "No server holds an agent key {code}. Nothing was removed."
                 ))
                 .hint(Hint::Next("ployz key ls".to_owned())));
             }
@@ -556,7 +556,7 @@ fn grant_key(
 ) -> Result<Option<SigningPublicKey>, Error> {
     if seen.iter().any(|(_, seen)| seen.personal) {
         return Err(Error::conflict(format!(
-            "{code} is a device or passkey, not a CI or agent key. Nothing was removed."
+            "{code} is a device or passkey, not an agent key. Nothing was removed."
         ))
         .hint(Hint::Next(format!("ployz device rm {code}"))));
     }

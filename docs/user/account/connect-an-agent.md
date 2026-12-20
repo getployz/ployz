@@ -11,9 +11,9 @@ On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
 A coding agent on your computer, such as Claude Code or Codex, should use **Local MCP**,
-[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools), instead. It can deploy on its own,
-while **Remote MCP** always asks you; see
-[Deploy with AI agents](deploy-with-ai-agents.md#switch-from-remote-mcp-to-local-mcp).
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools), instead. It reads your servers
+directly, while **Remote MCP** reads through Ployz Cloud; see
+[Deploy with AI agents](deploy-with-ai-agents.md).
 
 ## Connect
 
@@ -32,16 +32,20 @@ pick it.
 
 ## What it can do
 
-The same tools as the [Ployz agent](agent-sidebar.md) in the dashboard. It can create projects,
-change services, configs, volumes and domains, save and deploy, follow and redeploy
-deployments, and work on your servers and volumes. Tell it which project and environment to
-work in. After a `git push`, it can wait for the deployment that push starts by naming the
-commit's full SHA.
+The agent reads your servers live: which servers you have, what each service runs, and a
+service's latest logs, with every variable value scrubbed. It also reads the log and metric
+history Ployz Cloud keeps. It can't change anything on your servers.
 
-If a reply gets lost, the agent can resend a write without running it twice, as long as it sends
-the same `request_key` (or `x-ployz-request-key` header) both times. A tool that takes a
-`request_key`, such as deploy or a server or volume action, refuses a call without one and runs
-nothing, so a resend can never start a second run.
+To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
+you run the command under **Organization → Agents** on an
+[approved device](../servers/devices-and-keys.md#what-needs-an-approved-device):
+
+```sh
+ployz key add --visitor <KEY>
+```
+
+The key reads for 29 days, then stops. Until you trust one, or once it lapses, the agent reads
+only the history in Ployz Cloud. `ployz key rm <KEY>` stops it at once.
 
 ## Why the agent calls a tool
 
@@ -65,46 +69,15 @@ the work needed that Ployz can't do), `issue`, `praise` or `other`, a `message`,
 `sentiment`. It needs no `intent`, answers "Thanks. The Ployz team reads this." and changes nothing
 in your organization. A Self-hosted Cloud sends neither the feedback nor the calls' reasons anywhere.
 
-## Deploy what the agent staged
+## Review what the agent proposes
 
-The agent holds no key, so a deploy that changes a service doesn't run on its own. Its changes stay
-staged under its name, and the agent gets a link to pass you, like **Staged 2 changes in
-shop/production. Not deployed: Remote MCP can't deploy. A person deploys them from …**. To let an
-agent deploy on its own, see [Deploy with AI agents](deploy-with-ai-agents.md).
+The agent never stages or deploys. It proposes changes to an environment's services, and you get
+a link to review them. It waits under **Drafts → Proposals**: **Stage** adds it to the
+environment's draft, where you deploy it with your passkey like your own changes, and **Drop**
+discards it. See
+[Deploy your changes](../deploy/deployments.md).
 
-1. Open the link, or the deploy waiting under **Needs you** in the **Inbox**. Either opens the
-   environment's canvas with **Details** open, the agent's changes grouped under its name.
-2. Click **Deploy**, as for your own changes, or **Discard** the agent's group.
-3. The agent picks up where the deploy stands and carries on. It follows the deploy with its
-   `approvals` tool, which answers with the deployment's number and how it went once you deploy,
-   or that you discarded its changes. Calling the deploy again with the same `request_key`
-   answers the same way.
-
-The agent can't pick an older commit to deploy for you. It tells you to choose **Deploy a
-version…** from the service's **Source** menu instead. See
-[Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
-
-Starting, stopping or restarting a service, and draining or upgrading a server, run without
-asking. Anything [destructive](permissions.md#what-counts-as-destructive), such as a save that
-removes a service, restoring a volume or removing a server, waits on a link to a proposal you
-approve with your passkey. Where
-the environment's **Destructive deploys**, or for a server the organization's **Server
-removals**, is **Allow**, the call comes back once with what it destroys instead, and runs when
-the agent repeats it with the yes Ployz handed back.
-
-What only a person does, such as changing those settings, managing members or keys, or
-connecting GitHub, is refused. The agent tells you it needs a person and where to do it: in Ployz
-Cloud, or the `ployz` command when there is one. None of this waits in an
-[Agent sandbox](try-without-an-account.md) nobody has claimed yet.
-
-## Restart several services at once
-
-The agent can also plan several service restarts, stops and starts as one proposal. You approve it once in the dashboard with your passkey, and the steps run in order. As with a deploy, the
-agent asks you to open the proposal, or passes you its link. See
-[Ployz agent](agent-sidebar.md#approve-several-steps-at-once) for the card.
-
-The agent never holds your approval. It can't approve a link or a proposal, and what you sign in
-the browser never reaches it.
+A proposal holds plain values only. For a secret, the agent asks you to set it yourself.
 
 ## Disconnect
 

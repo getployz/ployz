@@ -7,7 +7,7 @@ description: "Sign this device in to Ployz Cloud and approve it on your servers"
 
 Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.
 
-With --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it. Calls made with it always count as an agent's, so the Environment's Agent deploys and Destructive deploys settings apply, and what they ask first waits for a person's yes.
+With --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it, and calls made with it always count as an agent's.
 
 ```sh
 ployz login [OPTIONS]
@@ -29,7 +29,7 @@ ployz login [OPTIONS]
 Examples:
   ployz login
   ployz login --agent --env staging
-  PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
+  PLOYZ_LOGIN=agent ployz set --env staging web.replicas=2
 ```
 
 See [account/security.md](../../account/security.md).

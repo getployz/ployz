@@ -184,15 +184,6 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Compat:** none
 - **Docs:** services/settings.md#add-a-source
 
-### SVC-21 Deploy-on-push settings take effect at once
-- **Surface:** dashboard
-- **Reach:** repository service → **Settings → Source**: **Auto-deploy**, **Wait for CI**, **Watch paths**; **Build → Preferred Builder**; also `ployz set web.autoDeploy=false`, MCP `service_update`
-- **Proof:** the change shows no staged row in **Details** or `ployz diff`, and a reload keeps it; MCP returns it under `immediate`; Discard does not undo Auto-deploy
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: GitHub (FAKE_GITHUB=1 covers it)
-- **Drive:** verify-dashboard (FAKE_GITHUB=1)
-- **Compat:** none
-- **Docs:** services/settings.md#auto-deploy
-
 ### SVC-22 Pull a private image with sealed registry credentials
 - **Surface:** CLI
 - **Reach:** `printf %s "$TOKEN" | ployz set web.registryCredential --secret --username octo --registry ghcr.io`; also dashboard **Settings → Source → Add credentials**

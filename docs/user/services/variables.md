@@ -1,296 +1,69 @@
 ---
 title: Variables
-description: Configure your services with environment variables, secrets and references to other services.
+description: Give a service its settings and secrets as environment variables.
 ---
 
-Variables are the environment variables your service starts with: settings, API keys, your
-database's URL. Each service has its own, and a variable can point at another service's, so
-your app always gets the database of the environment it runs in.
+Variables are environment variables your service reads when it starts, like `DATABASE_URL` or
+`LOG_LEVEL`. Each service has its own, in each environment. A secret is a variable sealed to your
+servers' key, so only your servers can read it.
 
 ## Add a variable
 
-1. Open your service and go to the **Variables** tab.
-2. Click **New Variable**, and enter a **Key** and a **Value**. Keys use letters, digits and
-   underscores and can't start with a digit. Ployz keeps the key exactly as you type it, so an
-   image that reads `http_proxy` or `NEO4J_server_memory_heap_max__size` gets that name. Keys that
-   differ only in case are one variable: adding `database_url` to a service that has
-   `DATABASE_URL` replaces `DATABASE_URL`'s value, and the form names the key it replaces.
-3. Tick **Sealed** for a secret: you can't read it back or unseal it. Leave it unticked for a
-   value you want to see, or one that holds a [reference](#reference-another-services-variable).
-   Click **Add**. If a value can't be sealed, the form says why and keeps what you typed.
-4. Click **Deploy**.
+1. Open your service on the canvas.
+2. Under **Variables**, enter the variable's name, like `LOG_LEVEL`, and its value.
+3. Tick **Secret** for a secret. Leave it unticked for a plain value anyone in your organization
+   can read.
+4. Click **Set variable**, then **Deploy** in the bottom bar.
 
-<!-- screenshot: the Variables tab with a few variables, Raw editor and New Variable -->
-
-To change or remove a variable, open the menu at the end of its row.
-
-Your running service keeps its old values until you deploy. Changing a variable
-[rebuilds](../builds/overview.md) a service built from GitHub on that deploy.
-
-## Paste many at once
-
-Click **Raw editor** to see the service's variables as a `.env` file (**ENV**) or as **JSON**.
-Paste or edit them, then click **Update variables**.
-
-- Deleting a line deletes that variable.
-- Sealed variables stay as they are. To delete one, use its menu.
-
-From the CLI, `ployz unset web.env.API_URL` deletes a variable, and `ployz unset web.replicas`
-puts a setting back to its default.
-- Once you have a server, each new variable gets a **Seal** checkbox with its name under the
-  editor. Tick it for a secret, and its value is sealed when you click **Update variables**.
-  Unticked values are plain text.
-
-## Rename a variable
-
-From the CLI, `ployz set web.env.API_URL --rename PUBLIC_API_URL` renames a variable. Its value
-moves with it, and a sealed variable stays sealed. Deploy to give your service the new name.
-A rename can change only the case, such as `HTTP_PROXY` to `http_proxy`.
-
-`ployz set` and agents print each variable as the service spells it, with a note when that isn't
-what you typed, so `ployz set web.env.database_url=…` on a service with `DATABASE_URL` says it
-changed `DATABASE_URL`.
-
-In Ployz Cloud, open the variable's menu in the service's Variables tab and choose Rename. If
-Ployz refuses the new name, the dashboard shows why.
-
-- Ployz refuses a new name another variable of the service already has, and leaves both as
-  they are. Rename or remove that one first.
-
-### Rename a variable other variables use
-
-When other variables reference the one you rename, such as `${{ API_URL }}` in the same service
-or `${{ web.API_URL }}` in another, they switch to the new name in the same change.
-
-In Ployz Cloud, the Rename variable dialog lists them under **Also updates 2 references**.
-Choose Rename to rename the variable and update them.
-
-From the CLI, add `--update-references`:
+**Unset** on a variable removes it on your next deploy. From the CLI:
 
 ```sh
-ployz set web.env.API_URL --rename PUBLIC_API_URL --update-references
+ployz set web.env.LOG_LEVEL=info
+ployz unset web.env.LOG_LEVEL
 ```
 
-Without it, Ployz refuses to rename a referenced variable, lists the variables that use it, and
-prints the command to run with `--update-references`. Nothing changes until you run it.
+Variables reach your service exactly as you typed them. A value like `${{ postgres.DATABASE_URL }}`
+is passed as that text: references to another service's variables and generated values aren't
+available in this release.
 
-The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` can rename a referenced variable
-too. Ask them to rename it, and they update its references in the same change. Like any rename,
-it's staged until you deploy.
-
-Only references in this environment's variables switch. Text that only looks like a reference,
-such as an escaped `$${{ web.API_URL }}` or a sealed value, stays as it is. A Config file that
-references the variable still blocks the rename: change that file first.
+Ployz adds two variables of its own: `PLOYZ_MACHINE_ID`, the ID of the server a container runs on,
+in every container, and `PLOYZ_HOOK_PRE_DEPLOY=true` in a pre-deploy command's container. A service
+a push rule builds also gets `PORT=8080` unless you set it.
 
 ## Seal a secret
 
-A value you seal is sealed on your device, in the browser or the `ployz` CLI, and opened only
-on your servers. The dashboard never shows it again, and a lock marks it in the list. Your
-service still gets the real value when it deploys.
+A secret is sealed on your device, in the browser or the `ployz` CLI, and opened only on your
+servers. The dashboard never shows it again: it reads **secret** in the list, and setting the
+variable again replaces it. Your service still gets the real value when it deploys.
 
-- New variables are plain unless you tick **Sealed**.
-- A new sealed value needs a server in your organization first. Add one with `ployz server add`.
-  If your server's page says **Sealed values are locked**, run `sudo ployz recover` on it instead
+```sh
+ployz set web.env.STRIPE_KEY --secret
+```
+
+The CLI asks for the value without showing what you type, or reads it from stdin.
+
+- A new secret needs a server in your organization first. If your server's page says
+  **Sealed values are locked**, run `sudo ployz recover` on it instead
   ([recovery code](../servers/recovery-code.md#when-sealed-values-are-locked)).
-- Every server needs Ployz 0.3.4 or later to open sealed values, including a server you add
-  after you seal one. Install a current `ployz` on the new server before you add it: an older one
-  joins, but can't start your services there. See
-  [A new server joined, but Global catch-up can't read another server](../troubleshooting/servers.md#a-new-server-joined-but-global-catch-up-cant-read-another-server).
-- A deploy signed from your
-  [approved device](../servers/devices-and-keys.md#what-needs-an-approved-device) opens any of
-  your sealed values.
-- A value you seal in the dashboard trusts the dashboard: a compromised Ployz Cloud could
-  change the page or the key it seals to, and read the value. The CLI doesn't trust Ployz Cloud
-  for the key. It seals only to your cluster's key as
+- The browser seals only to a key that every server it reads from proves it holds, over its own
+  connection. The CLI seals only to your cluster's key as
   [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key), so run
   `ployz device pin` before you seal with the CLI.
-- Your sealed values open only on your servers. Each computer running `ployz` and each trusted
-  passkey can keep a [copy of the key](../servers/recovery-code.md) to open them again.
-- To seal a plain variable, choose **Seal** from its menu. You can't unseal it. Saving the
-  sealed value removes its earlier values from History too, so older versions show **Sealed**.
-  A retried deployment of an older version gets the sealed value, not the one it had.
-  An approval for a deploy that seals a variable doesn't keep its earlier value: its card shows
-  **Sealed** on both sides of that change.
-  Until a seal deploys, the review of the environment that sealed it shows the earlier value
-  as **Sealed** too. A [copy](../environments/environments.md) never gets sealed values. One
-  made before the seal stands on its own: it keeps the plain value it was made with until you
-  choose **Seal** on the variable there too.
-- To change a sealed value, delete the variable and add it again. Setting a sealed variable to
-  a plain value is refused, so a secret never turns into plain text by mistake.
-- Undo or Roll back in History never brings back an old sealed value. A sealed variable that
-  History brings back comes back **Not set**: choose **Set value** to give it one. Until then,
-  deploys leave it out of your service. A password a database preset made comes back waiting
-  instead: a CLI deploy is refused, and the next dashboard Deploy makes a new one. A database
-  that already started with the old password keeps it, so set the new password inside the
-  database before your app needs it. A sealed variable added after the version you roll back
-  to stays, with its value, on a service that stays. A service added after that version goes,
-  with its variables. Delete a sealed variable yourself if you don't want it.
-- A password a template asks for, installed before your first server or by an agent, waits for
-  you: every deploy of the environment is refused until it has a value. **Deploy** in the
-  dashboard asks for it, and so does `ployz deploy` in a terminal. It's sealed in your browser or
-  on your computer before Ployz Cloud gets it.
-- A sealed value is stored exactly as typed, so it can't hold a
-  [reference](#reference-another-services-variable) or [generate a value](#generate-a-value).
-  The dashboard and `ployz set ... --secret` refuse a value containing `${{`. Leave the variable
-  plain to use `${{ … }}`, or seal a value you supply.
-- The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` can have Ployz make and seal
-  a new random value, 32 letters, that they never see. They refuse a value you give them and name the
-  `ployz set ... --secret` command to run instead. The refusal names the variable but never repeats
-  the value, and offers no retry of the call. The same holds when they refuse such a call for any
-  other reason, such as a field in the wrong shape.
-- Asking for a new random value for a variable that's already sealed keeps the sealed value, so
-  a retried change never swaps the password a database already uses. To get a new value, delete
-  the variable first. A plain variable gets a new sealed value.
-- Rotate a secret you saved before this change. Older backups of Ployz Cloud's database still
-  hold it. Change the secret where it comes from, then delete the variable and add it again
-  with the new value. A version saved before this change deploys without its sealed values, so
-  deploy the current version instead.
-
-## Generate a value
-
-Write `${{ secret() }}` as a variable's whole value, and Ployz makes a random one for it, like a
-database password. It's plain, not sealed, so you can read it and other variables can reference it.
-
-```sh
-POSTGRES_PASSWORD=${{ secret() }}
-API_KEY=${{ secret(48) }}
-PIN=${{ secret(8, "0-9") }}
-```
-
-- `secret()` makes 32 letters and digits. Give a length from 8 to 256, and optionally the
-  characters to use, in quotes: ranges like `a-z` and single characters, at least two different
-  ones. Spaces, quotes (`"` and `'`) and backslashes are refused, even inside a range such as
-  `!-~`, so a value pastes into a shell or connection string as it is.
-- Each environment makes its own value. A [copy](../environments/environments.md) or a
-  [preview](../environments/preview-environments.md) gets a new one, so its new, empty database
-  starts with a password of its own.
-- A value stays until you change it. Deploys, History and Discard never make a new one, and
-  neither does writing `${{ secret() }}` again, or setting the value it shows back.
-- [Sync](../environments/environments.md) never carries a generated value.
-  A new generated variable, or a new length or set of characters, arrives as `${{ secret(…) }}`,
-  and the receiving environment makes its own value.
-- To make a new value, write a different `secret(…)`, or set a plain value of your own. A
-  database reads its password only when it first starts with an empty volume, so change it in
-  the database too.
-- `${{ secret() }}` must be the whole value. Write `$${{ secret() }}` for that text itself.
-- Before Ployz 0.3.6, a value typed as `${{ secret(32) }}` was saved as that text. Values saved
-  then stay as they are; typing it now makes a value.
-
-### Generate a UUID
-
-Write `${{ uuid() }}` for a random version 4 UUID, such as the ID Sentry Relay registers with:
-
-```sh
-RELAY_ID=${{ uuid() }}
-```
-
-- It's lowercase with hyphens, like `3f2b8c1e-9a4d-4e7b-8c21-5d6f0a9b7e34`.
-- Otherwise it works like `secret()`: each environment makes its own, it stays until you change
-  it, and it must be the whole value. A template seals it, like the passwords it generates.
-
-### Generate a keypair
-
-A [template](../cli/templates.md) can make an Ed25519 keypair for a service, such as the
-credentials Sentry Relay signs with:
-
-```sh
-RELAY_SECRET_KEY=${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}
-```
-
-- The private key is sealed, like any [sealed secret](#seal-a-secret). It's made on the computer
-  that installs the template, in your browser or by `ployz template install`, and Ployz Cloud
-  never sees it.
-- The public key goes in the plain variable the keypair names, here `RELAY_PUBLIC_KEY` on the
-  same service. Other services can [reference](#reference-another-services-variable) it, as
-  `${{ relay.RELAY_PUBLIC_KEY }}`.
-- Both are written in URL-safe base64 without padding, as Sentry Relay reads them. Add
-  `"base64"` (standard, padded) or `"hex"` as a third argument for another encoding. The
-  private key is the key's 32-byte seed.
-- Each environment makes its own pair. A [copy](../environments/environments.md) or a
-  [preview](../environments/preview-environments.md) makes a new one at its first deploy from
-  the dashboard, and fills in the public key with it.
-- A keypair is always sealed: a plain variable can't hold one.
-
-## Reference another service's variable
-
-A reference fills a variable with another variable's value. Write `${{ SERVICE.KEY }}` for
-another service's variable and `${{ KEY }}` for one of this service's own:
-
-```sh
-DATABASE_URL=${{ postgres.DATABASE_URL }}
-WEB_URL=http://${{ web.PLOYZ_PRIVATE_DOMAIN }}:${{ web.PORT }}
-```
-
-Leave **Sealed** unticked, then type `${{` in the value. The dashboard suggests this service's
-variables, the [variables Ployz provides](#variables-ployz-provides), and other services'
-exported variables. Tick **Exported** on a variable to add it to the suggestions; you can type a
-reference to any variable either way.
-
-![The New Variable dialog suggesting postgres.PORT as you type a reference](../images/variable-reference.png)
-
-- A reference reads the service of that name in the same environment. In staging,
-  `${{ postgres.DATABASE_URL }}` is staging's database.
-- A reference to a sealed variable keeps the secret hidden. Your service gets the real value.
-- A service that references another starts after it on every deploy.
-- A reference must name a service in the environment when you write it. A reference to a
-  variable that doesn't exist, or to a service or variable you delete later, is a **Broken
-  reference**: Ployz doesn't stop you, and shows it in red on the variable, in **Details**,
-  `ployz diff` and `ployz status`. Deploys leave the variable out, and any variable that
-  references it, and warn, until you change it.
-- A reference to a deleted service shows its last name, as `${{ <deleted redis>.KEY }}`. Two
-  deleted services of one name show as `<deleted redis>` and `<deleted redis#2>`, in the order
-  you deleted them, and keep those names. A service deleted before Ployz recorded names shows by the end of its
-  ID, as `<deleted #3f2a9c01>`. Edit the rest of the value or file
-  around it and it stays; you can't write a new one.
-- Write `$${{` for a literal `${{`.
-
-## Variables Ployz provides
-
-| Variable | Value |
-| --- | --- |
-| `PORT` | `8080`, unless you set it. Domains without a target port, and the healthcheck of a service without domains, reach your app on this port. A service whose domains and healthcheck all name their own port doesn't get one, so an app that reads `PORT` for something else keeps its own default. |
-| `PLOYZ_PRIVATE_DOMAIN` | The service's [private address](private-networking.md), like `web.internal` |
-| `PLOYZ_PUBLIC_DOMAIN` | The service's primary public hostname when it has a [domain](domains.md): its first custom domain, else its first generated domain. Only services with a domain provide it; referencing it on a private service, or removing its last domain, leaves a **Broken reference**. |
-| `PLOYZ_SERVICE_NAME` | The service's private name, like `web` |
-| `PLOYZ_ENVIRONMENT_NAME` | The environment's name, like `production` |
-| `PLOYZ_SERVICE_ID`, `PLOYZ_ENVIRONMENT_ID` | The service's and the environment's IDs |
-
-Of these, only `PORT` reaches your app on its own, when it uses one. To read another one, reference it in a
-variable of your own, like `SELF_HOST=${{ PLOYZ_PRIVATE_DOMAIN }}`. The **Variables** tab lists
-them, with their values, under your own variables.
-
-Ployz also sets `PLOYZ_MACHINE_ID` in every container, to the ID of the server it runs on. You
-can't reference it, and it replaces a variable of yours with that name.
+- Your secrets open only on your servers. Each computer running `ployz` and each trusted passkey
+  can keep a [copy of the key](../servers/recovery-code.md) to open them again.
+- A review before you deploy shows a secret as `(secret)`, never its value, and one this
+  computer didn't seal as `(secret, not sealed on this computer)`.
+- Rolling back a service brings back the secrets that version ran, so set a rotated secret again
+  after you roll back.
 
 ## Good to know
 
-- **Builds see your variables, sealed ones included.** A Dockerfile can keep what it reads in
-  the image, so don't pass long-lived secrets to it as `ARG`s. See
-  [Use variables at build time](../builds/railpack-and-dockerfiles.md#use-variables-at-build-time).
-- **Copies get variables, not secrets.** A [copy](../environments/environments.md) or a
-  [preview](../environments/preview-environments.md) starts with its source's variables, and
-  changing them leaves the source alone. By design, a copy never gets the source's secret
-  values: its sealed variables start **Not set**, and deploys leave each out until you choose
-  **Set value** on it in the copy. That includes a value the source sealed but hasn't deployed
-  sealed yet. A [generated value](#generate-a-value) gets a new value in
-  the copy. So does a database's sealed password: the copy's first **Deploy** from the
-  dashboard makes and seals a new one in your browser, and a `ployz deploy` before then is
-  refused, naming it (see [Databases](databases.md#add-a-database)). A copy's volumes start
-  empty.
-- **One CLI or agent change holds up to 4 MiB.** A larger `ployz set` or agent edit fails with
-  `invalid_argument` and the limit. Split it into smaller changes.
-- **The CLI reads at most 32 MiB of an env file, a `--secret`, a `--patch -` or the values
-  `env sync --value` takes on stdin.** A wrong path such as `/dev/zero` fails at once with
-  `invalid_argument`. Anything smaller is judged by the limits here.
 - **A variable holds up to 128 KiB, name included.** Linux won't start a program with a longer
-  one, so Ployz refuses such a value when you set it, and refuses a deploy where references
-  make one longer. When a secret makes it longer, the Deployment fails before anything runs and
-  names the variable. Put a large value in a [Config](configs.md) file instead.
+  one. Put a large value in a [config file](configs.md) instead.
 - **A service's variables should total at most 2 MiB.** Linux passes a program its variables and
-  arguments together in a quarter of its stack limit, counting a few bytes more per variable for
-  its bookkeeping. With Docker's default 8 MiB stack, that's 2 MiB, so a `set` whose plain values take a
-  service past it, including `set --from-env-file`, lands with a note naming the total. Past
-  6 MiB no server can start it, so Ployz refuses such a `set`, and a deploy where references or
-  secrets resolve past it. Move bulk settings into a [Config](configs.md) file.
+  arguments together in a quarter of its stack limit, which is 2 MiB with Docker's default. Move
+  bulk settings into a [config file](configs.md).
+- **The CLI reads at most 32 MiB of a `--secret` on stdin.** A wrong path such as `/dev/zero`
+  fails at once with `invalid_argument`.
 
 Next: [add a database](databases.md).

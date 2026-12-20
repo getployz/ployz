@@ -26,7 +26,7 @@ ployz env asks [OPTIONS] [name]
 | `--agent-deploys <ask\|allow\|organization>` | Whether an agent's deploys ask a person first. One of `ask`, `allow`, `organization`. |
 | `--destructive-deploys <ask\|allow\|organization>` | Whether an agent's deploys that destroy something ask a person first. One of `ask`, `allow`, `organization`. |
 
-Needs `environments:approvals`. See [environments/environments.md](../../environments/environments.md).
+Needs `environments:approvals`.
 
 ## ployz env default
 
@@ -72,7 +72,7 @@ ployz env new [OPTIONS] <name>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--from <ENV>` | Copy this Environment of the Project [default: start empty]. |
 
-Needs `environment:create`. See [environments/environments.md](../../environments/environments.md).
+Needs `environment:create`.
 
 ## ployz env pr
 
@@ -91,7 +91,7 @@ ployz env pr [OPTIONS] [repository]
 | `--limit <N>` | How many previews may be live at once, from 2 to 12. |
 | `-y, --yes` | Sign without asking. |
 
-Needs `project:edit`. See [environments/preview-environments.md](../../environments/preview-environments.md).
+Needs `project:edit`.
 
 ## ployz env region
 
@@ -107,8 +107,6 @@ ployz env region [OPTIONS] <REGION>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<region>` | Run its Services on the Servers in this region, for example fsn or default. |
 
-See [services/regions.md](../../services/regions.md).
-
 ## ployz env restore
 
 Restore an Environment someone removed, while it is in Trash. Its configuration and history come back; deploy it to run its Services again.
@@ -122,7 +120,7 @@ ployz env restore [OPTIONS] <name>
 | `<name>` | The Environment to restore. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 
-Needs `changes:deploy`. See [environments/environments.md](../../environments/environments.md).
+Needs `changes:deploy`.
 
 ## ployz env rm
 
@@ -142,7 +140,7 @@ ployz env rm [OPTIONS] <name>
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
 | `--detach` | Return the queued Deployment at once instead of following it. |
 
-Needs `environment:delete`. See [cli/overview.md](../../cli/overview.md).
+Needs `environment:delete`.
 
 ## ployz env shutdown
 
@@ -162,8 +160,6 @@ ployz env shutdown [OPTIONS] <name>
 | `--events <FILE>` | Also write progress to FILE as NDJSON. |
 | `--detach` | Return the queued Deployment at once instead of following it. |
 
-See [account/organizations.md](../../account/organizations.md).
-
 ## ployz env sync
 
 List what another Environment of the Project (--from) changed compared with this one, ask once, then stage those changes here. Nothing is removed or deployed. Sizing, domains, generated addresses, the Git branch and Volume data stay each Environment's own. A secret comes by name, Not set unless --value gives it one. A change that moved since the list stays out and is listed. Example: ployz env sync --from fix-api --env production --skip api.env.DEBUG
@@ -182,5 +178,3 @@ ployz env sync [OPTIONS] --from <ENV>
 | `--value <ROW>` | Give a new secret its value, read as one line of stdin per --value, in order; repeatable. |
 | `--plan` | List the changes; sync nothing. |
 | `-y, --yes` | Sync without asking. |
-
-See [environments/environments.md](../../environments/environments.md).

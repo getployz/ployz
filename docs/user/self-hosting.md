@@ -4,12 +4,13 @@ description: Run the Ployz dashboard on your own infrastructure with Docker Comp
 ---
 
 You can run Ployz Cloud, the dashboard at ployz.dev, on your own server with Docker Compose instead
-of using ours. Your apps run on your servers either way: self-hosting moves only the dashboard. The
+of using ours. Your apps and their settings live on your servers either way: Ployz Cloud keeps
+your sign-in, staged changes and log history. The
 [operator guide](https://github.com/getployz/ployz/blob/main/dashboard/self-host/README.md) on
 GitHub covers setup, upgrades and backups.
 
-Most people should use [ployz.dev](https://ployz.dev). It's free on your own servers, we run and
-upgrade it, and your apps and data stay on your servers anyway. Self-host when you need the
+Most people should use [ployz.dev](https://ployz.dev). It's free on your own servers, and we run and
+upgrade it. Self-host when you need the
 dashboard itself on your own infrastructure and you're happy to run Postgres, back it up and
 upgrade it. A self-hosted Cloud still uses Ployz's relay to reach your servers, Ployz's DNS for
 your generated domain, and Ployz's installer.

@@ -106,9 +106,7 @@ admin removes them; see [Invite people](../account/organizations.md#invite-peopl
 
 ## Add a passkey
 
-A passkey approves from your browser: a deploy, an
-[automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push), Private Access,
-a new server's [join](add-a-server.md#approve-a-join), a server's
+A passkey approves from your browser: a deploy, a new server's [join](add-a-server.md#approve-a-join), a server's
 [removal](remove-a-server.md), and the [trash](../services/volumes.md#get-deleted-data-back). It
 can't open a connection, run `exec` or approve a device.
 
@@ -159,64 +157,33 @@ Ployz Cloud. If Ployz Cloud later sends another key, the CLI refuses, and the se
 your computer. If your cluster's key changes, as after you
 [start fresh](recovery-code.md#start-fresh), run `pin` again.
 
-## Add a CI or agent key
+## Add an agent key
 
-A CI or agent key ships a new image, variables and start command of services a person approved,
-with no device. Volumes, domains, ports, registry logins, removals and anything outside its
-environments still need a person. An agent gets its key from
-[`ployz login --agent`](../cli/overview.md#log-an-agent-in). Make a CI key on your approved device,
-signed in to Ployz Cloud:
+An agent key lets a coding agent act for you without your device key. An agent gets its key from
+[`ployz login --agent`](../cli/overview.md#log-an-agent-in), which names the environments it may
+deploy to with `--env`, and `--service` and `--volume` to narrow or widen what it can ship.
 
-```sh
-ployz key add --ci --env production --name github-actions
-```
-
-A key deploys only to the environments you name, and `--service` and `--volume` narrow or widen
-what it can ship; see [`ployz key add`](../reference/cli/key.md#ployz-key-add). The command shows
-what the key can reach and which servers will trust it, then asks. Every server must answer. It
-prints `PLOYZ_KEY=...` once: store it as a secret in your CI, as in
-[Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key).
-
-A CI key made before keys had to name their environments deploys nowhere and can't be rotated.
-Make a new one, put its `PLOYZ_KEY` in your CI, then remove the old one.
-
-### Change, rotate or remove a key
+### Remove a key
 
 `ployz key ls` lists each key with where it can deploy and the servers that trust it.
 
-`ployz key scope <code>` changes where a key can deploy. Its flags name the whole new grant, so a
-volume or name you leave out is dropped; `--add-volume` adds a volume and keeps the rest. A change
-that only narrows the key goes through at once, and one that widens it asks first; with `--yes` a
-widening is refused instead.
-
-A key's volume is one particular volume. When you move a service's volume from the CLI, each key
-that could mount it follows to the new one. The same move from the dashboard leaves the key behind,
-and its next deploy refuses with the `ployz key scope --add-volume` line that fixes it.
-
-`ployz key rotate <code>` swaps a key for a new one with the same scope. It redeploys what the old
-key signed under the new key, and removes the old key once every redeploy applied. Put the new
-`PLOYZ_KEY` in your CI as soon as it prints: while CI still deploys with the old key, the old key
-stays. If the rotation stops partway, run the same command again on the same computer.
-
-`ployz key rm <code>` removes a CI or agent key from every server, for good. A container the key
+`ployz key rm <code>` removes an agent key, or a browser or visitor key, from every server, for good. A container the key
 approved keeps running until it stops, then refuses to start again with
 `The key that approved this was rotated or removed; deploy again.` Signed out, `key rm` can't revoke
 the key's Ployz Cloud token: revoke it under **Organization → Tokens**.
 
 > [!WARNING]
-> If a key leaks, run `ployz key rm <code>`, then deploy on a device, answering y. Don't rotate a
-> leaked key: a rotation signs again whatever the old key deployed, including anything someone
-> shipped with it.
+> If a key leaks, run `ployz key rm <code>`, then deploy on a device, answering y.
 
 ## What needs an approved device
 
 Each server checks these itself, whoever asks:
 
 - **Deploys.** A server runs a service only from a spec an approved device or your passkey signed,
-  or under an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push). See
-  [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
+  or under an [automatic deploy rule](../builds/overview.md). See
+  [Deploy from an approved device](../deploy/deployments.md#deploy-from-the-cli).
 - **Builds.** A server runs a build only when an approved device started it or a rule covers it.
-  See [Which builds need an approved device or a rule](../builds/where-builds-run.md#which-builds-need-an-approved-device-or-a-rule).
+  See [How builds work](../builds/overview.md).
 - **Joins.** See [Approve a join](add-a-server.md#approve-a-join).
 - **`exec`, `service port-forward`, and approving or removing devices.** These need a direct
   connection from an approved device, or SSH to the server. Whoever can SSH into one server as root
@@ -227,6 +194,5 @@ Each server checks these itself, whoever asks:
   one removal. A CI or agent key approves none.
 
 These need no signature, only the yes they already ask for: restarting, stopping and starting a
-service, deleting a service, volume or environment, upgrading servers along your release channel,
-and mirroring, restoring or resizing a volume. For agents, see
-[Choose what asks first](../account/permissions.md#choose-what-asks-first).
+service, and upgrading servers along your release channel. For agents, see
+[Permissions](../account/permissions.md).

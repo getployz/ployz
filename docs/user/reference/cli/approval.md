@@ -22,5 +22,3 @@ ployz approval wait [OPTIONS] <id>
 | Argument | What it does |
 | --- | --- |
 | `<id>` | The approval's ID, from the command that printed its link. |
-
-See [cli/overview.md](../../cli/overview.md).

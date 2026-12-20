@@ -3,8 +3,8 @@ title: Introduction
 description: What Ployz gives you, who it's for, what you need, what it costs and what you own.
 ---
 
-Ployz gives you what Railway or Heroku give you, Git push deploys, preview environments,
-databases and https addresses, on Linux servers you own. Think of your servers as your own
+Ployz gives you a platform like Railway or Heroku, with deploys, environments, databases and
+https addresses, on Linux servers you own. Think of your servers as your own
 small cloud: you tell Ployz what to run from the dashboard, and your servers run it.
 
 ```mermaid
@@ -19,25 +19,25 @@ flowchart LR
 
 ## What you get
 
-Pick a GitHub repository and Ployz builds your app, deploys it, and deploys again on every push.
-You don't need a Dockerfile: Ployz detects Node, Python, Ruby, PHP, Go, Rust, Java, Elixir and
-more, and it builds your Dockerfile if you have one. It also runs any Docker image, and adds
-PostgreSQL, MySQL, Redis or MongoDB next to your app in one step.
+Ployz runs Docker images: one your CI builds, or off-the-shelf software. Templates add Nginx,
+Redis, or Postgres with Adminer, in one step. Every server serves https itself, so there's no load
+balancer to rent, and a service can run as several replicas across your servers. Each deploy is
+signed: the dashboard's with your passkey, `ployz deploy`'s with your computer's device key, and a
+push deploy under the rule you signed for it. Your servers check that signature before they run
+anything.
 
-Every pull request can get its own copy of your app at its own address. Every server serves
-https itself, so there's no load balancer to rent, and a service can run as up to 50 replicas
-across your servers.
+Building straight from a GitHub repository, and deploying on every push, aren't in this release.
+See [How builds work](../builds/overview.md).
 
 ## Who it's for
 
-You have an app and want a platform's push to deploy, previews and dashboard, without paying a
+You have an app and want a platform's deploys, environments and dashboard, without paying a
 platform for the servers. Or you already run a server by hand and miss having a platform.
 
 You can invite your team to an organization as owners, admins or members. A volume lives on one
-server. You can add a mirror, a copy on another of your servers, and back up to your own S3
-bucket. If a server
-goes down, what ran only there stops until it's back. Read the
-[Production checklist](../production-checklist.md) before you move real users.
+server; back it up to your own S3 bucket. If a server goes down, what ran only there stops until
+it's back. Read the [Production checklist](../production-checklist.md) before you move real
+users.
 
 ## What you need
 
@@ -45,8 +45,7 @@ goes down, what ran only there stops until it's back. Read the
   or arm64. Ubuntu LTS, Debian 12–13 or Amazon Linux 2023 is best: there, your volumes get size
   limits. Other Linux distributions with systemd work without them. Ployz installs Docker if the server doesn't have it. See
   [Add a server](../servers/add-a-server.md).
-- **A GitHub account.** You sign in with GitHub, and Ployz deploys your GitHub repositories. An
-  agent can start before you have one, in a sandbox you keep by signing in within a day. See
+- **A GitHub account.** You sign in with GitHub. An agent can start before you have one, in a sandbox you keep by signing in within a day. See
   [Try Ployz without an account](../account/try-without-an-account.md).
 
 ## What it costs

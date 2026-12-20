@@ -19,8 +19,6 @@ List regions and their Servers
 ployz region ls [OPTIONS]
 ```
 
-See [servers/manage-servers.md](../../servers/manage-servers.md).
-
 ## ployz region rename
 
 Rename a region; nothing restarts
@@ -34,4 +32,4 @@ ployz region rename [OPTIONS] <region> <name>
 | `<region>` | The region's key, such as default. |
 | `<name>` | Its new name, up to 40 characters. |
 
-Needs `servers:operate`. See [servers/manage-servers.md](../../servers/manage-servers.md).
+Needs `servers:operate`.

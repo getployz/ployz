@@ -150,17 +150,6 @@ CLI prints the server's next step under the reason, when it gives one.
 - Otherwise the server is running, so don't forget it. Its logs say why:
   `sudo journalctl -u ployz -n 200`.
 
-## Removing a server says Ployz Cloud can't read an environment
-
-You'll see `Ployz Cloud can't read shop/production from the Config Store` from `ployz server rm`,
-**Remove server**, or a move of volumes off a server. The **Remove server** list shows that
-environment's volumes as **Unreadable volume**.
-
-A self-hosted Cloud rolled back below the release that wrote those settings can't read them, and
-Ployz removes nothing rather than risk a volume's only copy.
-[Roll Cloud forward](https://github.com/getployz/ployz/blob/main/dashboard/self-host/README.md#upgrade)
-and try again. Otherwise, contact support.
-
 ## The server's name is invalid
 
 You'll see `invalid Machine Name: a 1-63 character lowercase DNS label`, with the closest valid
@@ -631,7 +620,7 @@ it fails, the server has no IPv6 route out: ask your provider for IPv6.
 ## Services can't resolve each other's names
 
 A service gets `NXDOMAIN` or a timeout for a name like `postgres.internal`, while
-`ployz service ls` shows the target running.
+`ployz ps` shows the target running.
 
 1. Run `sudo systemctl status ployz-dns`. Its Status line says `serving generation` and a number
    while it works.
@@ -642,13 +631,14 @@ A service gets `NXDOMAIN` or a timeout for a name like `postgres.internal`, whil
 3. Otherwise, read its logs with `sudo journalctl -u ployz-dns -n 200`.
 4. If the unit is missing, run `sudo systemctl restart ployz`, which recreates it.
 
-## The bottom bar shows Add server instead of Deploy
+## An environment says No servers yet
+
+`Add a server to see what runs here.`
 
 Your organization has no server, so nothing can deploy.
-
-[Add a server](../servers/add-a-server.md): click **Add server** and run its line, or run
-`ployz server add --command`. Your projects, settings and staged changes are kept. Once it joins,
-**Deploy** is back: press it, or run `ployz deploy`.
+[Add a server](../servers/add-a-server.md): click **Add server** on the **Servers** page and run
+its line, or run `ployz server add --command`. Your staged changes are kept. Once it joins,
+deploy.
 
 ## The server's disk is filling up
 
@@ -699,13 +689,7 @@ Every managed volume counts at its full size limit, however little it holds, so 
 tenth of the disk, between 1 GiB and 20 GiB, free for the system. A spare disk added with
 `--storage zfs:/dev/…` never grows on its own.
 
-- **Lower size limits** of the new volumes, or of volumes that hold far less than their limit.
-  `ployz volume ls` shows each volume's limit and use:
-
-  ```sh
-  ployz volume set data --size 50
-  ```
-
+- **Lower size limits** of new volumes before you deploy them.
 - **Free disk space** on the main disk, as in
   [The server's disk is filling up](#the-servers-disk-is-filling-up), or give the server a bigger
   disk.

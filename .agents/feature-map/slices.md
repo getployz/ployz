@@ -154,7 +154,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [BLD-13](builds.md#bld-13-clear-the-build-cache) Clear the build cache
 - [BLD-14](builds.md#bld-14-old-built-images-are-cleaned-up) Old built images are cleaned up
 - [BLD-15](builds.md#bld-15-a-builder-stays-quarantined-while-an-unconfirmed-build-still-runs) A builder stays quarantined while an unconfirmed build still runs
-- [BLD-21](builds.md#bld-21-prefer-a-builder-for-one-service) Prefer a builder for one service
 - [BLD-22](builds.md#bld-22-source-size-submodule-and-lfs-refusals) Source size, submodule and LFS refusals
 - [BLD-23](builds.md#bld-23-each-uploaded-service-keeps-its-latest-upload) Each uploaded service keeps its latest upload
 
@@ -418,13 +417,10 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [DEP-53](deploy.md#dep-53-approve-an-automatic-deploy-rule-in-the-dashboard) Approve an automatic deploy rule in the dashboard
 - [DEP-54](deploy.md#dep-54-ployz-deploy-signs-the-automatic-deploy-rule) ployz deploy signs the automatic deploy rule
 - [DEP-55](deploy.md#dep-55-end-the-automatic-deploy-rule-from-the-cli) End the automatic deploy rule from the CLI
-- [DEP-56](deploy.md#dep-56-wait-for-ci-before-a-push-deploys) Wait for CI before a push deploys
-- [DEP-57](deploy.md#dep-57-deploy-only-when-watched-paths-change) Deploy only when watched paths change
 - [DEP-58](deploy.md#dep-58-deploy-one-app-of-a-monorepo) Deploy one app of a monorepo
 - [ENV-29](environments.md#env-29-turn-on-previews-for-a-repository) Turn on previews for a repository
 - [ENV-31](environments.md#env-31-a-previews-build-is-refused-in-this-version) A preview's build is refused in this version
 - [ENV-32](environments.md#env-32-what-each-pull-requests-preview-gets) What each pull request's preview gets
-- [SVC-21](services.md#svc-21-deploy-on-push-settings-take-effect-at-once) Deploy-on-push settings take effect at once
 
 ## C7
 

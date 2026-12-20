@@ -32,8 +32,6 @@ ployz domain add [OPTIONS] <service> [host]
 | `--login-only <PATH>` | Ask for the login only on this path, like /admin/\*; repeat for more. |
 | `--login-user-header <HEADER>` | Send who signed in to the app in this header too, like X-WEBAUTH-USER. |
 
-See [services/domains.md](../../services/domains.md).
-
 ## ployz domain check
 
 Re-check a domain's DNS and certificate now
@@ -48,8 +46,6 @@ ployz domain check [OPTIONS] <domain>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<domain>` | Hostname, or a generated domain's prefix. |
 
-See [services/domains.md](../../services/domains.md).
-
 ## ployz domain ls
 
 List domains: Ready, Setting up or Needs attention, and what to do
@@ -63,8 +59,6 @@ ployz domain ls [OPTIONS] [service]
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<service>` | Only this Service's domains. |
-
-See [services/domains.md](../../services/domains.md).
 
 ## ployz domain rm
 
@@ -101,5 +95,3 @@ ployz domain set [OPTIONS] <service> <prefix>
 | `--login-only <PATH>` | Ask for the login only on this path, like /admin/\*; repeat for more. |
 | `--login-user-header <HEADER>` | Send who signed in to the app in this header too, like X-WEBAUTH-USER. |
 | `--patch <JSON>` | Set the domain's login from an object shaped like its --json, for example '{"login":{"open":["/webhook/\*"]}}'; null removes it. |
-
-See [services/domains.md](../../services/domains.md).

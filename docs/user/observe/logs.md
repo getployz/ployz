@@ -1,10 +1,9 @@
 ---
 title: Logs
-description: Read what your services print, live, and the build and deploy logs of each deployment.
+description: Read what your services print, live from your servers or from Ployz Cloud's history.
 ---
 
-Ployz shows what your services print, live from your servers. Each deployment also keeps its
-build output, so you can see why a build failed.
+Ployz shows what your services print, live from your servers, and keeps a history in Ployz Cloud.
 
 ## See your logs
 
@@ -21,21 +20,9 @@ shows them.
 and shows the matches in time order, newest at the bottom. Scroll up for older ones. Clear the search to follow live logs again. Without log
 history, it filters only the lines loaded in the page.
 
-For one service, click it on the canvas and open its **Logs** tab.
+To see one service's lines, pick it in **All services**.
 
 ![The Logs page, with service and server filters](../images/logs-page.png)
-
-## See a deployment's logs
-
-1. Open the deployment from **Deployments** in the sidebar, or **Logs** in the bottom bar
-   while it runs.
-2. Click the service's build card for its build output. An image service has no build.
-3. Click its card for what its new containers printed, including the pre-deploy
-   command, even after a later deploy replaced them.
-
-See [Follow a deployment](../deploy/follow-a-deployment.md).
-
-![A deployment's build card while it builds](../images/deployment-page-build.png)
 
 ## Read logs from the CLI
 
@@ -45,33 +32,18 @@ reaches you. A container Docker still has reads in full, including a replica tha
 `--tail 50` prints the newest 50 lines of everything it reads, not 50 per replica. Servers that
 don't answer are named, and partial results exit with code 3.
 
-A removed service has no container left on your servers. When your CLI is signed in to Ployz
-Cloud, `ployz logs` reads its lines from Cloud's log history instead, newest 30 days at most,
-and prints them oldest first. Without Cloud, it says the service's logs are not kept and exits
-with code 1. Connect the servers to Cloud to keep them; see
+A removed service has no container left on your servers, so `ployz logs` has nothing to read for
+it. Its lines stay in Ployz Cloud's history, on the **Logs** page; see
 [Logs sent to Ployz Cloud](#logs-sent-to-ployz-cloud).
-
-`ployz logs --history` reads Cloud's log history instead of your servers, for a service that's
-running or removed, or the whole environment when you name none. Add `--grep TEXT` to keep only
-lines holding TEXT, ignoring case; Cloud searches every line it kept, up to 30 days, so the
-match doesn't depend on what Docker still has on disk. `--machine`, `--since`, `--until`,
-`--tail` and `--json` work as they do for live logs, and lines print oldest first. It needs
-your CLI signed in to Ployz Cloud, and it refuses `--follow`, `--deployment` and a container.
-`--machine` takes a server's name, which Cloud looks up on your servers, or its ID, which works
-even while every server is down.
-`ployz logs web --history --grep timeout --since 2d` finds every timeout in two days. When
-nothing matches, it says so on stderr and exits with code 0.
 
 Read from your servers, `ployz logs` prints each line on the stream your app wrote it to, as
 `docker logs` does: what it wrote to stdout goes to stdout, and what it wrote to stderr goes to
 stderr. Many images, nginx among them, log to stderr, so add `2>&1` to pipe or save every line, as
 in `ployz logs web 2>&1 | grep error`. With `--json`, every line goes to stdout, and its `stream`
-says which one your app wrote it to. Logs Ployz Cloud reads for a token without server access,
-and `--build` output, print every line on stdout, and their `--json` has no `stream`.
+says which one your app wrote it to.
 
-A name the environment doesn't have now, and that Cloud's history has no line for, fails with
-`No Service named nosvc in Environment production` and lists the services you can name. It exits
-with code 1, or with code 3 when lines for another name you gave already printed. When a
+A name no server runs fails with `No running Service "nosvc"`. It exits with code 1, or with
+code 3 when lines for another name you gave already printed. When a
 server doesn't answer, Ployz says so instead, since the missing lines may be on that server.
 `--follow` needs a service the environment has now, deployed or not yet deployed, so it refuses any
 other name before reading. Followed across a redeploy, it moves onto the new container within
@@ -87,21 +59,14 @@ It ends once none still answers, and exits with code 3. It doesn't pick the serv
 it comes back; run the command again.
 
 `--level error,warn` prints only lines at those levels, as the Logs page's level buttons do, read
-from each line the same way (see [Good to know](#good-to-know)). It works live, with `--history`
-and with `--follow`. Applied after Docker's `--tail`, it can print fewer lines than you asked for.
+from each line the same way (see [Good to know](#good-to-know)). It works live and with
+`--follow`. Applied after Docker's `--tail`, it can print fewer lines than you asked for.
 
 ## Ask an agent
 
-The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read logs through the `logs` tool:
-
-- A service's newest lines from each server, or every service's when it names none, narrowed with
-  `server`, `deployment`, `since_minutes` and `levels`.
-- With `history`, the lines Ployz Cloud kept, up to 30 days, removed services included, searched
-  with `grep` and windowed with `since_minutes` and `until_minutes`.
-- With `build` and a `deployment`, that deployment's build output.
-- With `process`, a server's own `ployz` or `docker` log.
-
-Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
+The [Ployz agent](../account/agent-sidebar.md) and [Remote MCP](../account/connect-an-agent.md)
+read a service's newest lines from each server through the `logs` tool, every variable value
+scrubbed. Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
 
 ## Logs sent to Ployz Cloud
 
@@ -129,8 +94,8 @@ history. The Logs page says when Cloud has none, and a service's **Logs** tab sa
   turns on the `observe` profile. Live output still works, and search covers only the lines loaded
   in the page.
 - **This service isn’t sending logs yet.** A container started before this release still uses
-  Docker's old log settings, so its logs never reach Cloud. Click **Redeploy** to replace it.
-  It deploys the whole environment.
+  Docker's old log settings, so its logs never reach Cloud. Deploy it again with `ployz deploy`
+  to replace it.
 - **A server hasn’t sent logs for 5 minutes.** Its log collector may be stopped or unable to reach
   Cloud, or the service may just be quiet. The page links to the server. Cloud can't tell a quiet
   service from a stopped collector yet, so a server that prints little can show this too. It goes
@@ -171,15 +136,11 @@ server's logs to Cloud until you redeploy or remove that container. The lines wa
   it exited with, read from Docker before the container is removed, so you can see why it
   stopped. A replica that keeps restarting shows the code of its last run, and an OOM kill reads
   **killed out of memory**. A replica that failed to start is removed at once, so its lines are
-  only in Ployz Cloud, which `ployz logs` reads for a service with no container left when your
-  CLI is signed in to Cloud.
+  only in Ployz Cloud's history, on the **Logs** page.
 - **Removed services and deleted environments keep their lines in Cloud, not on your servers.**
-  Recreating an environment with the same name can show its earlier logs. A service's card
-  on a deployment shows only that deployment's output. Cloud's history doesn't cover a
-  deployment's card yet, so there search reads only the lines loaded in the page.
+  Recreating an environment with the same name can show its earlier logs.
 - **Containers started before your servers ran this release** keep Docker's old log settings, and
-  their logs aren't sent to Ployz Cloud until their next deploy. `ployz deploy` or **Redeploy** on
-  the Logs page replaces them, even when nothing else about the service changed. The Ingress
+  their logs aren't sent to Ployz Cloud until their next deploy. `ployz deploy` replaces them, even when nothing else about the service changed. The Ingress
   Proxy is no service of yours, so `ployz deploy` never replaces it: its container keeps Docker's
   old log settings, and its logs aren't sent to Cloud until Ployz replaces it.
 - **Levels come from the line.** A JSON `level`, `lvl` or `severity` field, a logfmt `level=`, or

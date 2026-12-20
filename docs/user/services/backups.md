@@ -71,26 +71,14 @@ always full, so a volume nobody writes to still has a backup you can restore.
 A backup that others build on is kept until they're gone too, and its **kept until** date shows
 that.
 
-These volumes aren't backed up: one that [allows shared writes](volumes.md#share-a-volume), one a
-global service mounts, one in a preview environment, and one no service mounts. Their
+These volumes aren't backed up: one that allows shared writes, from an earlier release, one a
+global service mounts, and one no service mounts. Their
 backups stay until their **kept until** date, then go. So do a deleted volume's: you can restore
 them until then.
 
 A volume with no backup yet shows **Not protected yet**. A backup still uploading after 14 days
 may be dropped, and the volume can stay unprotected. Use a faster link or a bucket closer to the
 server.
-
-## Back up now
-
-To take a backup before a risky change, open the volume's **Backups** tab and click **Back up
-now**, or run:
-
-```sh
-ployz backup now data
-```
-
-Anyone who can deploy can back up now. If nothing changed since the last backup, nothing is
-uploaded.
 
 ## See your backups
 
@@ -107,31 +95,6 @@ with your bucket's keys can still delete it later, so keep those keys to yoursel
 
 ## Restore a backup
 
-A restore always makes a new volume and leaves the original as it is. The new volume keeps the
-size limit the backup lists. Owners and admins restore
-from the volume's **Backups** tab: pick a backup, choose **Restore…**, and pick the server and the
-new volume's name. The services that mount the original switch to the new volume on your next
-deploy.
-
-From a terminal, use the full digest `ployz backup list` prints:
-
-```sh
-ployz volume restore --backup <digest> --into data-restored
-```
-
-Ployz downloads the backup onto the server `ployz` is connected to, and checks each part as it
-arrives. To pick the server, add `--connect ssh://root@<server>`. The new volume isn't in use yet: move the mount to it and deploy.
-
-```sh
-ployz unset db.mounts.data
-ployz set db.mounts.data-restored=/var/lib/postgresql/data
-ployz deploy
-```
-
-In the private 0.5 preview, retry a restore on the server you originally
-approved. Run the same command or click **Try again** in the dashboard.
-The new volume can start only after that server has received the copy.
-To change servers, discard the pending restore and start a new one.
-
-On 0.4, if a restore from the terminal stops partway, discard the restored
-volume and restore again. In the dashboard, click **Try again**.
+Restoring a backup into a volume isn't available in this release. Your backups stay in the bucket
+until their **kept until** date, and `ployz backup list` shows each one by its digest, so you can
+restore it once a later release brings restores back.

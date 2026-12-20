@@ -1,6 +1,6 @@
 ---
 title: Remove a server
-description: Remove a server, forget one that's gone or every server you deleted, and clean up after a deleted environment.
+description: Remove a server, or forget one that's gone or every server you deleted.
 ---
 
 Removing a server takes it out of your cluster and revokes its keys. Forgetting does the same for a
@@ -66,8 +66,7 @@ then on. To add the same server again, run `ployz server add --reset` with a new
 [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
 `--reset` asks first. It empties `/var/lib/ployz`, apart from its `prepare/` folder, so keep nothing
 of your own there. It can delete the server's mirrors, so don't use it while a mirror there may be
-the last copy of a volume. It keeps the server's volume data: its volumes come back with no writer,
-so the next deploy names each one with a `ployz volume restore` line to run before you deploy again.
+the last copy of a volume. It keeps the server's volume data.
 
 ## Forget a server that is gone
 
@@ -114,14 +113,3 @@ earlier stops working: make a new one for each server you add. Once a server joi
 environments to it. If your organization has sealed values, that server's sealed values stay
 locked until you give it the key with `ployz recover` from a computer or passkey that holds a
 [copy](recovery-code.md), or you [start fresh](recovery-code.md#start-fresh).
-
-## Clean up after a deleted environment
-
-If removing an environment stopped partway, its services and volumes can stay on your servers.
-Open a server: under **Running here**, **Namespaces no Project owns** lists what's left, each
-marked **Not in any Project**. Click **Remove** on one, type its name and confirm. That deletes its
-containers and its volumes, data included, from every server.
-
-From the CLI, `ployz server clean` lists the same, and `ployz server clean --namespace
-my-app-staging` removes one after it asks. Signed in to Ployz Cloud, run it without `--context` or
-`--connect`, which it refuses, since it checks your organization's environments.

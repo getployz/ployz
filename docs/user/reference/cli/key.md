@@ -1,11 +1,11 @@
 ---
 title: ployz key
-description: "Make and manage the keys CI and agents deploy with, or trust an install command's key"
+description: "Manage the keys agents deploy with, or trust a browser, visitor or install command's key"
 ---
 
 ## ployz key
 
-Make and manage the keys CI and agents deploy with, or trust an install command's key
+Manage the keys agents deploy with, or trust a browser, visitor or install command's key
 
 ```sh
 ployz key [OPTIONS] [COMMAND]
@@ -17,14 +17,14 @@ If a key leaks, run ployz key rm <code>, then deploy on a Device, answering y. D
 
 ## ployz key add
 
-With --ci, make a CI key on every server, and print its PLOYZ_KEY once. An agent gets its key from ployz login --agent.
+An agent gets its key from ployz login --agent.
 
 With --visitor or --browser, trust a key that only connects, on every server, until it expires. It signs nothing, so it never deploys on its own.
 
 With the key from an install command (pk1_…), trust it on this Server only. Run it on each Server that should trust it. Before a Server joins a Cluster, it replaces the key the Server trusts to join or found one, once you confirm at this Server's terminal.
 
 ```sh
-ployz key add [OPTIONS] <line|--ci|--visitor <KEY>|--browser <KEY>>
+ployz key add [OPTIONS] [line]
 ```
 
 | Argument | What it does |
@@ -36,15 +36,12 @@ ployz key add [OPTIONS] <line|--ci|--visitor <KEY>|--browser <KEY>>
 | `--name <NAME>` | What to call the key, such as the pipeline that holds it. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `<line>` | The key from your install command (pk1_…), to trust on this Server. |
-| `--ci` | A key for a CI pipeline. |
 | `--visitor <KEY>` | Let this key read your servers for 29 days, as Ployz Cloud's Remote MCP does. It changes nothing. |
 | `--browser <KEY>` | Let a browser with this key drive deploys you sign for 13 minutes. It never execs, tunnels or reads opened secrets. |
 | `-y, --yes` | Trust a browser or visitor key without asking. |
 
 ```text
 Examples:
-  ployz key add --ci --env production --name github-actions
-  ployz key add --ci --env production --volume db/data
   sudo ployz key add pk1_eyJraW5kIjoi…
 ```
 
@@ -52,7 +49,7 @@ See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key ls
 
-List CI and agent keys and where each may deploy
+List agent keys and where each may deploy
 
 ```sh
 ployz key ls [OPTIONS]
@@ -66,7 +63,7 @@ See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key rm
 
-Stop trusting a CI or agent key on every server, for good
+Stop trusting an agent, browser or visitor key on every server, for good
 
 ```sh
 ployz key rm [OPTIONS] <code>
@@ -78,7 +75,7 @@ ployz key rm [OPTIONS] <code>
 | `<code>` | The key's code from ployz key ls, or a browser or visitor key in full. |
 
 ```text
-It removes CI and agent keys, and browser and visitor keys typed in full. Remove a device or passkey with ployz device rm.
+It removes agent keys, and browser and visitor keys typed in full. Remove a device or passkey with ployz device rm.
 If the key leaked, deploy on a Device afterwards, answering y.
 
 Examples:
@@ -89,7 +86,7 @@ See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key rotate
 
-Replace a CI or agent key, and redeploy what it signed
+Replace an agent key, and redeploy what it signed
 
 ```sh
 ployz key rotate [OPTIONS] <code>
@@ -110,11 +107,9 @@ Examples:
   ployz key rotate mmg42klgyq
 ```
 
-See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
-
 ## ployz key scope
 
-Change where a CI or agent key may deploy, on every server
+Change where an agent key may deploy, on every server
 
 ```sh
 ployz key scope [OPTIONS] <code>
@@ -139,5 +134,3 @@ Examples:
   ployz key scope mmg42klgyq --env production --service web
   ployz key scope mmg42klgyq --add-volume db/data
 ```
-
-See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).

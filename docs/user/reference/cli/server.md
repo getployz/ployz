@@ -63,6 +63,7 @@ ployz server add [OPTIONS] [destination]
 | `--show-recovery-code` | Print a recovery code when founding a Cluster; this computer keeps a copy of the key either way. |
 | `--trust-passkey <CODE>` | Trust this passkey of yours on the Cluster this Server founds; repeat for more. Its code is on Security in Ployz Cloud. |
 | `--no-passkeys` | Found the Cluster without trusting your passkeys; approve one later with ployz device approve. |
+| `--standalone` | Found or join a Cluster without Cloud. |
 | `--bucket <URL>` | Found the Cluster awaiting the Sealing Key backed up in this bucket, as https://&lt;endpoint>/&lt;bucket>; then run ployz recover --bucket. |
 | `--bucket-region <bucket-region>` | The bucket's region. Default `auto`. |
 | `--credentials-stdin` | Read the bucket's access key ID and secret access key from stdin, one per line. |
@@ -98,8 +99,6 @@ ployz server clean [OPTIONS]
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `--namespace <NAMESPACE>` | The Namespace to remove; without it, lists them. |
 | `-y, --yes` | Remove it without asking. |
-
-See [servers/remove-a-server.md](../../servers/remove-a-server.md).
 
 ## ployz server drain
 

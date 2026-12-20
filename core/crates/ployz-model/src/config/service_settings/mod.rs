@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use crate::ServiceName;
 use crate::config::{
     BRANCH_MAX, COMMAND_MAX, CPU_LIMIT_MAX, DOCKERFILE_PATH_MAX, HEALTHCHECK_PATH_MAX,
     HEALTHCHECK_TIMEOUT_DEFAULT, HEALTHCHECK_TIMEOUT_MAX, IMAGE_MAX, MAX_RETRIES_MAX,
@@ -11,7 +12,6 @@ use crate::config::{
     REPOSITORY_MAX, RESTART_POLICIES, STOP_GRACE_PERIOD_DEFAULT, STOP_GRACE_PERIOD_MAX,
     STOP_SIGNALS, ServiceRestartPolicy, UPDATE_ORDERS, default_max_retries, default_replicas,
 };
-use crate::{MachineId, ServiceName};
 
 #[cfg(test)]
 mod reference;
@@ -20,8 +20,6 @@ mod reference;
 const MEM_LIMIT_MIN: f64 = 0.01;
 /// A size with its unit, as `memLimit` takes one.
 const MEM_LIMIT_PATTERN: &str = "^[0-9]+(\\.[0-9]+)?\\s?(MB|GB|TB|MiB|GiB|TiB)$";
-/// The most patterns `watchPaths` holds.
-const WATCH_PATHS: usize = 50;
 
 /// Whether a change waits for a Deploy or takes effect at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,13 +106,11 @@ pub enum ServiceSetting {
     SnapshotBeforeStart,
     /// A Git-backed Service's source and build.
     Git(GitSetting),
-    /// A Git-backed Service's Deployment Policy.
-    Policy(PolicySetting),
 }
 
 impl ServiceSetting {
     /// Every Setting, in the order `get` lists them.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 28] = [
         Self::After,
         Self::CpuLimit,
         Self::Healthcheck,
@@ -143,10 +139,6 @@ impl ServiceSetting {
         Self::Git(GitSetting::BuildMethod),
         Self::Git(GitSetting::DockerfilePath),
         Self::Git(GitSetting::BuildCommand),
-        Self::Policy(PolicySetting::AutoDeploy),
-        Self::Policy(PolicySetting::WaitForCi),
-        Self::Policy(PolicySetting::WatchPaths),
-        Self::Policy(PolicySetting::PreferredBuilder),
     ];
 
     /// What this Setting is: one row for each.
@@ -497,7 +489,6 @@ impl ServiceSetting {
                 examples: || json!([60]),
             },
             Self::Git(git) => git.spec(),
-            Self::Policy(policy) => policy.spec(),
         }
     }
 }
@@ -589,74 +580,6 @@ impl GitSetting {
                 unset: None,
                 expected: command_line,
                 examples: || json!(["npm run build"]),
-            },
-        }
-    }
-}
-
-/// A Git-backed Service's Deployment Policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PolicySetting {
-    AutoDeploy,
-    WaitForCi,
-    WatchPaths,
-    PreferredBuilder,
-}
-
-impl PolicySetting {
-    /// What this Setting is: one row for each.
-    #[must_use]
-    pub const fn spec(self) -> Spec {
-        match self {
-            Self::AutoDeploy => Spec {
-                name: "autoDeploy",
-                label: "Auto-deploy",
-                description: "Deploy on each push to its branch through the GitHub App, or each new image of its tag. Takes effect at once.",
-                apply: Apply::Immediate,
-                needs: Needs::Sourced,
-                default: |_| json!(true),
-                unset: None,
-                expected: || json!({ "type": "boolean" }),
-                examples: || json!([false]),
-            },
-            Self::WaitForCi => Spec {
-                name: "waitForCi",
-                label: "Wait for CI",
-                description: "Hold an auto-deploy until every GitHub check suite of the commit passes. Takes effect at once.",
-                apply: Apply::Immediate,
-                needs: Needs::Git,
-                default: |_| json!(false),
-                unset: None,
-                expected: || json!({ "type": "boolean" }),
-                examples: || json!([true]),
-            },
-            Self::WatchPaths => Spec {
-                name: "watchPaths",
-                label: "Watch paths",
-                description: "Gitignore-style patterns of repository paths a push must change to auto-deploy; the last matching pattern wins and ! excludes. Patterns start at the repository root, whatever the root directory. Empty means any change. Takes effect at once.",
-                apply: Apply::Immediate,
-                needs: Needs::Git,
-                default: |_| json!([]),
-                unset: None,
-                expected: || {
-                    json!({
-                        "type": "array",
-                        "items": { "type": "string", "minLength": 1, "maxLength": 255 },
-                        "maxItems": WATCH_PATHS,
-                    })
-                },
-                examples: || json!([["apps/web/**", "!**/*.md"]]),
-            },
-            Self::PreferredBuilder => Spec {
-                name: "preferredBuilder",
-                label: "Preferred Builder",
-                description: "Who builds this Service first: \"github\" for GitHub Actions, or a Server's Machine ID; then the Organization's Build Order, without it. Unset follows the Build Order. Applies to the next build.",
-                apply: Apply::Immediate,
-                needs: Needs::Git,
-                default: |_| Value::Null,
-                unset: Some("Auto"),
-                expected: || json!({ "type": "string", "anyOf": [{ "const": "github" }, { "pattern": MachineId::PATTERN }] }),
-                examples: || json!(["github"]),
             },
         }
     }

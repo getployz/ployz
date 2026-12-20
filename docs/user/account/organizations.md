@@ -11,9 +11,7 @@ before anyone signs in, named Agent sandbox. Open its claim link within 24 hours
 ## Your organization
 
 You can invite people to work in your organization with you. See
-[Invite people](#invite-people). To let a CI job act for you, make a
-[CI key](../cli/overview.md#deploy-from-ci) with `ployz key add --ci --env ENV`. Its token shows under
-**Organization → Tokens**, where you can revoke it.
+[Invite people](#invite-people).
 
 To make another organization, open the account menu and click **Switch organization → New
 organization**. Name it, change its URL if you like, and click **Create**. You land in the new
@@ -39,22 +37,19 @@ In the sidebar, click **Organization** for its settings:
 - **Members**: who's in the organization, their roles, and, for owners and admins, pending
   invites. See
   [Invite people](#invite-people).
-- **Tokens**: the Cloud tokens of CI keys and agent logins, also listed by `ployz org token ls`
-  and revoked by `ployz org token rm ID`. See [Deploy from CI](../cli/overview.md#deploy-from-ci).
-- **Permissions**: **Agent deploys**, **Destructive deploys** and **Server removals**, whether an
-  agent asks a person first. Environments follow the first two unless they set their own. See
-  [Permissions](permissions.md#choose-what-asks-first).
+- **Tokens**: the Cloud tokens of agent logins, also listed by `ployz org token ls` and revoked
+  by `ployz org token rm ID`.
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
-- **Trash**: what was deleted, until it goes for good.
-- **Integrations**: Tailscale and GitHub. Each links to where you set it up.
+- **Backups**: your volumes' backups. See [Back up volumes](../services/backups.md).
+- **Trash**: deleted volume data, until it goes for good.
+- **Agents**: the visitor key that lets [Remote MCP](connect-an-agent.md) read your servers.
 - **Billing** (when billing is on): your plan.
 
 Your servers' settings live under **Servers**: **Public networking** (how visitors reach your
 servers, and every public address), **Private networking** (the cluster name, private addresses
-and Tailscale) and **Builds** (where builds run). See
-[Cloudflare Tunnel](../services/cloudflare-tunnel.md),
-[Private networking](../services/private-networking.md) and
-[Where builds run](../builds/where-builds-run.md).
+and Tailscale) and **Builds**. See
+[Cloudflare Tunnel](../services/cloudflare-tunnel.md) and
+[Private networking](../services/private-networking.md).
 
 ![Organization → General: its name and the Danger section](../images/organization-general.png)
 
@@ -121,85 +116,60 @@ else you can, including a value it can't read, but it can't delete the organizat
 
 ## Destructive actions ask first
 
-Some changes destroy things: a save or deploy that deletes a volume and its data, removing a
-server, renaming the cluster, cleaning up what a deleted environment left on your servers,
-removing a mirror, releasing or restoring a volume, deleting what a volume left behind, removing a
-project, an environment or the organization, and forgetting every server. Before one runs, Ployz
-shows what it destroys and you say yes where you are, once. Every organization works this way,
-and no setting turns it off. The one
-exception is an [Agent sandbox](try-without-an-account.md) nobody has claimed yet: no person could
-answer there, so nothing asks until someone keeps it.
+Some changes destroy things: a deploy that removes a service, removing or forgetting a server,
+renaming the cluster, removing the organization, and forgetting every server. Before one runs,
+Ployz shows what it destroys and you say yes where you are, once. Every organization works this
+way, and no setting turns it off. The one exception is an
+[Agent sandbox](try-without-an-account.md) nobody has claimed yet: no person could answer there,
+so nothing asks until someone keeps it.
 
 How you say yes depends on where the change starts:
 
-- **In a terminal**, the command lists what it destroys and asks yes or no, such as
-  `Remove Project shop? [y/N]` or `Delete the data of pg-data? [y/N]`, even with `--json` or
-  `TERM=dumb`. Say yes and it runs. Anything else, or Ctrl-C, changes nothing. Pass `--yes` to
-  answer ahead, as a script does.
+- **In a terminal**, the command lists what it destroys and asks yes or no. Say yes and it runs.
+  Anything else, or Ctrl-C, changes nothing. Pass `--yes` to answer ahead, as a script does.
 - **Without a terminal**, such as under cloud-init or cron, with `CI` set, or under a coding
   agent, it never asks. Without `--yes`, it changes nothing, exits 4 with
-  `confirmation_required`, says which of these stopped the question, and names the command to run
-  again with `--yes`.
+  `confirmation_required`, and names the command to run again with `--yes`.
 - **In the dashboard**, confirming a dialog is your yes.
-- **With a CI key** (`PLOYZ_KEY`), nothing that destroys something runs, even with `--yes`. A CI
-  key can't destroy at all, and a full token made before CI keys hears "This destroys something,
-  so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud."
-- **From an agent**, a [destructive](permissions.md#what-counts-as-destructive) change waits
-  for a person as a link or a **Proposal** card that lists what it destroys. Approve it and it
-  runs exactly as the card shows it; if what it would do changed since, nothing runs. Where the
-  environment's **Destructive deploys**, or for a server the organization's **Server removals**,
-  is **Allow**, the agent confirms it instead: a tool call comes back with what it destroys and
-  runs when the agent repeats it with the yes Ployz handed back, and `ployz` takes `--yes`.
-  From `ployz`, a removal that waits for a person, such as `ployz server rm`, `ployz env rm` or
-  `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
-  <id>` waits for the decision.
+- **From an agent**, a deploy that removes a service waits for a person to run `ployz deploy`.
+  Signed in to Ployz Cloud, an agent's changes go to you as a proposal; without Cloud, an agent
+  started with `ployz mcp --deploys allow` deploys the rest of what it staged on this computer.
 
 Which commands ask:
 
-- `ployz deploy`, `ployz deploy --skip-deploy` and `ployz deployment redeploy` ask
-  only when the change deletes a volume's data. Rolling out a new image, changing variables, or
-  removing a service or a domain never asks. A redeploy that rolls back later deploys asks about
-  that too.
-- `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
-  off the servers. `ployz org rm` and `ployz server forget` with no server named always ask. So
-  do removing a member and changing a member's role.
-- `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
-  would stop a service or delete volume data. `ployz volume mirror rm` and
-  `ployz volume restore` always ask.
-- `ployz server drain`, `ployz server upgrade`, `ployz volume set --size`, `ployz volume mirror`,
-  and starting, stopping or restarting a service never ask.
-
-Your yes covers exactly what the command showed. A deploy you said yes to deletes only the volumes
-it listed. If what it would destroy changes before it runs, such as when another deploy lands
-while you answer, it asks again: `What this deletes changed since your yes.`
-
-An agent's own sandbox doesn't ask. While only the agent owns it, nobody could answer, so its
-deploys and removals go ahead. Once a person keeps it, the agent asks like anywhere else.
+- `ployz deploy` asks when it removes a service, and before it signs staged changes: changes
+  staged in Ployz Cloud every time, and changes staged on this computer unless `--yes` answers
+  ahead or there's no terminal to ask in.
+- `ployz org rm` and `ployz server forget` with no server named always ask. So do removing a
+  member and changing a member's role.
+- `ployz server rm` and `ployz server forget SERVER` always ask.
+- `ployz server drain`, `ployz server upgrade`, and starting, stopping or restarting a service
+  never ask.
 
 This keeps a well-behaved agent from deleting something by mistake. It doesn't stop a program
 that's trying to get around it: anything that holds your own `ployz` login can say yes to its own
 `ployz` request with `--yes`, as if you'd answered in a terminal. An
-[agent login](../cli/overview.md#log-an-agent-in) and CI tokens can't. Keep tokens you give an agent short-lived: a token can't make or
-revoke tokens, so revoking it cuts the agent off. Keep
+[agent login](../cli/overview.md#log-an-agent-in) can't: it holds no device key, so it signs no
+deploy at all. Keep
 [backups](../services/backups.md) of data you can't lose.
 
 ## Billing
 
-Ployz is free on your own servers: unlimited servers and projects, preview environments,
-generated https addresses and custom domains. Your hosting provider bills you for the servers.
+Ployz is free on your own servers: unlimited servers and projects, generated https addresses and
+custom domains. Your hosting provider bills you for the servers.
 
 Pay when your cluster is in production. **Production** is $10 a month with two servers included,
 then $5 for each extra server. Production pays for what Ployz Cloud runs for you:
 
-- [Uptime checks](../observe/uptime.md) from outside your servers, and an email when a service goes
-  down or comes back.
 - [Web analytics](../observe/analytics.md) for your domains.
+- [Uptime checks](../observe/uptime.md) from outside your servers, with an email when a service
+  goes down or comes back. Ployz Cloud doesn't set up checks for the services you deploy in this
+  release, so only checks an earlier release made still run.
 - Longer log and metrics history, coming.
 
-Without Production, Ployz keeps checking your services and counting your visits. You can't see the
-results: the Monitoring tab, **Analytics**, `ployz uptime` and the Ployz agent ask you to add
-Production instead, and the uptime emails stop. Add Production and the results show again, as far
-back as Ployz keeps them. Everything else is free: metrics, logs, deploys and the crash emails.
+Without Production, Ployz keeps counting your visits. You can't see them: **Analytics**,
+`ployz uptime` and the Ployz agent ask you to add Production instead. Add Production and the
+results show again, as far back as Ployz keeps them. Everything else is free: metrics, logs, deploys and the crash emails.
 
 Click **Upgrade to production** on **Organization → Billing** to start. The page shows your server
 count and what you pay a month. A server you add is charged as soon as it joins. When you remove

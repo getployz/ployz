@@ -85,7 +85,7 @@ ployz analytics show errors --project shop --env production
 
 `--range` takes what **Web** takes: `today`, `7d`, `30d` or `2026-11-01..2026-11-07`. `--window`
 and `--service` take what **API** and **Errors** take. `--project` and `--env` work as they do
-for [`ployz uptime`](uptime.md#from-the-cli-or-an-agent). Each list shows up to 20 rows. The
+for [`ployz uptime`](uptime.md). Each list shows up to 20 rows. The
 sidebar and `ployz mcp` offer it as `analytics`. Where the page shows a notice instead of numbers,
 the command refuses with the same words.
 

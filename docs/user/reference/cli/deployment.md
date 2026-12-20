@@ -42,8 +42,6 @@ ployz deployment follow [OPTIONS] [id]
 | `<id>` | The Deployment's ID, or its number in the Environment. |
 | `--commit <SHA>` | Wait for the Deployment a push of this commit starts, by its full SHA, then follow it. |
 
-See [cli/overview.md](../../cli/overview.md).
-
 ## ployz deployment ls
 
 List Deployments, newest first
@@ -59,8 +57,6 @@ ployz deployment ls [OPTIONS]
 | `--limit <limit>` | At most this many, 1-100 [default: 20]. |
 | `--cursor <cursor>` | The next_cursor of the previous page. |
 | `--service <SERVICE>` | Only Deployments that ship this Service. |
-
-See [cli/overview.md](../../cli/overview.md).
 
 ## ployz deployment redeploy
 
@@ -82,7 +78,7 @@ ployz deployment redeploy [OPTIONS] <id>
 | `--approve <HOW>` | When this deploy needs a person's yes: link prints a link they approve and waits, then deploys; none refuses. One of `link`, `none`. Default `none`. Reads `PLOYZ_APPROVE`. |
 | `--no-wait` | Print the approval link and exit 4 instead of waiting for it. |
 
-Needs `changes:deploy`. See [cli/overview.md](../../cli/overview.md).
+Needs `changes:deploy`.
 
 ## ployz deployment show
 
@@ -97,8 +93,6 @@ ployz deployment show [OPTIONS] <id>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<id>` | The Deployment's ID, or its number in the Environment. |
-
-See [troubleshooting/deployments.md](../../troubleshooting/deployments.md).
 
 ## ployz deployment start
 

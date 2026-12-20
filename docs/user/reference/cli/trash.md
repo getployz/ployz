@@ -29,4 +29,4 @@ ployz trash rm [OPTIONS] <name>
 | `<name>` | What to delete, as ployz trash ls names it: a Project, as shop, or one of its Environments, as shop/staging. |
 | `-y, --yes` | Delete without asking. |
 
-Needs `trash:delete`. See [environments/environments.md](../../environments/environments.md).
+Needs `trash:delete`.

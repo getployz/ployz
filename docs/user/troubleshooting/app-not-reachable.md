@@ -10,11 +10,10 @@ won't load, one leg of the trip is broken.
 ```mermaid
 flowchart LR
   browser(["Browser"]) -- "DNS" --> server["One of your servers"]
-  server -- "PORT" --> app["Your app"]
+  server -- "Container port" --> app["Your app"]
 ```
 
-Start with your domain's status in the service's **Settings → Networking**: it names most of
-the problems below. Your app's own errors are in the service's **Logs**. To see which server
+Your app's own errors are in the service's **Logs**. To see which server
 answered and what it knows about your service, [trace a request](trace.md).
 
 When Ployz can't hand a request to your app, your server answers with its own page. Its title is
@@ -23,11 +22,9 @@ response header.
 
 ## My service has no address
 
-Services you add in the dashboard don't get a public address until you ask for one. In
-**Settings → Networking**, click **Generate Domain**, leave **Port** blank to use `PORT`, then
-deploy.
-
-![The Generate Service Domain dialog](../images/generate-domain-dialog.png)
+Services you add don't get a public address until you ask for one. Open the service, set the
+**Container port**, click **Generate domain**, then deploy. See
+[Generate a domain](../services/domains.md#generate-a-domain).
 
 ## This app didn't respond
 
@@ -35,20 +32,20 @@ You'll see `502 · NO_RESPONSE`, then `503 · NO_RESPONSE` for the next 30 secon
 server stops sending requests to a replica that didn't answer. Your server got the request, but
 your app didn't answer.
 
-1. **Listen on `0.0.0.0` and `PORT`.** An app listening on `localhost` or `127.0.0.1` turns
-   away requests from outside its container:
+1. **Listen on `0.0.0.0` and the domain's Container port.** An app listening on `localhost` or
+   `127.0.0.1` turns away requests from outside its container. For a Container port of `3000`:
 
-   | App | Listen on all addresses and `PORT` |
+   | App | Listen on all addresses and port 3000 |
    | --- | --- |
-   | Node.js, Express | `app.listen(process.env.PORT, "0.0.0.0")` |
-   | Next.js | `next start` already does. With `output: "standalone"`, add the variable `HOSTNAME=0.0.0.0`. |
-   | Vite preview | `vite preview --host 0.0.0.0 --port $PORT` |
-   | gunicorn | `gunicorn --bind 0.0.0.0:$PORT app:app` |
-   | uvicorn | `uvicorn main:app --host 0.0.0.0 --port $PORT` |
-   | Rails, Puma | `bundle exec puma -b tcp://0.0.0.0:$PORT` |
-   | Laravel | `php artisan serve --host=0.0.0.0 --port=$PORT` |
+   | Node.js, Express | `app.listen(3000, "0.0.0.0")` |
+   | Next.js | `next start -p 3000` already listens on all addresses. With `output: "standalone"`, add the variable `HOSTNAME=0.0.0.0`. |
+   | Vite preview | `vite preview --host 0.0.0.0 --port 3000` |
+   | gunicorn | `gunicorn --bind 0.0.0.0:3000 app:app` |
+   | uvicorn | `uvicorn main:app --host 0.0.0.0 --port 3000` |
+   | Rails, Puma | `bundle exec puma -b tcp://0.0.0.0:3000` |
+   | Laravel | `php artisan serve --host=0.0.0.0 --port=3000` |
 
-   Change it in your code or in **Settings → Deploy → Start command**. If Vite preview says
+   Change it in your code or in the service's **Start command**. If Vite preview says
    "Blocked request. This host is not allowed.", add your domain to `preview.allowedHosts` in
    `vite.config`.
 2. **Check the port matches.** See the next section.
@@ -96,13 +93,9 @@ the request to. The page reloads itself every 10 seconds.
 
 ## My app listens on a different port
 
-The domain's row says where traffic goes. **→ Uses PORT** means the `PORT` variable, which is
-`8080` unless you set it. Either:
-
-- add a `PORT` variable set to your app's port, then deploy, or
-- click the pencil on the domain and set **Target port** to the port your app listens on.
-
-The health check follows whichever you pick.
+A domain sends traffic to its **Container port**, `80` unless you entered another. Remove the
+domain, add it again with the port your app listens on, then deploy. See
+[Choose the port](../services/domains.md#choose-the-port).
 
 ## Nothing is deployed here
 
@@ -298,9 +291,8 @@ these settings. See [Ingress isn't running](#ingress-isnt-running).
 
 You'll see errors like `ECONNREFUSED 127.0.0.1:5432` or `getaddrinfo ENOTFOUND api.internal`.
 
-- Reference the other service's address, like `${{ postgres.PLOYZ_PRIVATE_DOMAIN }}`, never
-  `localhost`. Its private name is in that service's **Settings → Networking**, in the
-  **Private address** row.
+- Use the other service's private address, `NAME.internal` like `postgres.internal`, never
+  `localhost`.
 - Use the port it listens on inside its container, like `5432`.
 - For a web service, use `http://`, not `https://`: traffic between services stays on your
   private network.
@@ -316,8 +308,8 @@ See [Private networking](../services/private-networking.md).
   like `{"error":{"status":503,"code":"NOT_RUNNING",…}}`, and other clients get plain text.
   Every error page carries a request id, also in the `ployz-request-id` header. Include it in
   bug reports.
-- **A redirect fails the health check.** Point **Healthcheck path** at a page your app serves
-  directly; see [health checks](../deploy/zero-downtime.md).
-- **Private names stay inside one environment.** In a copy, reference
-  `${{ api.PLOYZ_PRIVATE_DOMAIN }}` rather than typing the name. To reach another environment's
-  service, set its address as a plain value, like `ployz set web.env.API_HOST=api.internal.example`.
+- **A redirect fails the health check.** A check on a path wants a 2xx answer, so serve that
+  path directly; changing a health check isn't available in this release.
+- **Bare private names stay inside one environment.** In staging, `api.internal` is staging's
+  `api`. Reach another environment's with its namespace, like `api.shop--production.internal`. See
+  [Private networking](../services/private-networking.md).

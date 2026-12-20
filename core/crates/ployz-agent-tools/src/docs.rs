@@ -205,19 +205,22 @@ mod tests {
     /// sections that answer them.
     const QUESTIONS: &[(&str, &[&str])] = &[
         ("how do I see logs", &["observe/logs.md#see-your-logs"]),
-        ("deploy a monorepo", &["deploy/github.md#deploy-a-monorepo"]),
+        (
+            "run a docker image",
+            &["deploy/docker-image.md#add-a-service-from-an-image"],
+        ),
         ("install the cli", &["cli/overview.md#install-the-cli"]),
         (
             "server shows offline",
             &["troubleshooting/servers.md#a-server-shows-offline"],
         ),
         (
-            "build on github actions",
-            &["builds/where-builds-run.md#build-on-github-actions"],
+            "connect my github account",
+            &["deploy/github.md#connect-github"],
         ),
         (
-            "mount a config file",
-            &["services/configs.md#mount-it-into-a-service"],
+            "add a config file",
+            &["services/configs.md#add-a-config-file"],
         ),
         (
             "healthcheck failing",
