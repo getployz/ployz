@@ -242,8 +242,16 @@ mod confirm {
             return Ok(Cleared { asked: false });
         }
         let sealed_here = crate::handlers::authoring::sealed_here(&authoring.config);
-        for line in signed_lines(from_staging, &authoring.base(), &sealed_here) {
+        let base = authoring.base();
+        for line in signed_lines(from_staging, &base, &sealed_here) {
             ui::note(line);
+        }
+        // A long file's line shows its ends; the person reads every byte it signs here.
+        for file in ployz_core::patch::confirm::staged_files(from_staging, &base) {
+            ui::note(format!("{} {}, whole:", file.service, file.name));
+            for line in file.lines {
+                ui::note(format!("  │ {line}"));
+            }
         }
         ui::confirm(
             &format!(

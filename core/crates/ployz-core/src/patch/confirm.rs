@@ -496,9 +496,8 @@ pub fn leaves(path: &str, value: &Value, secret: Secret<'_>, into: &mut BTreeMap
         false => format!("{path}.{key}"),
     };
     match value {
-        Value::Null => {
-            into.insert(path.to_owned(), "-".to_owned());
-        }
+        // Null is unset, as an absent field is: neither is a value a line can show.
+        Value::Null => {}
         Value::Bool(_) | Value::Number(_) => {
             into.insert(path.to_owned(), value.to_string());
         }
@@ -550,12 +549,63 @@ pub fn changed(
     let said = |leaves: &BTreeMap<String, String>, path: &str| {
         leaves.get(path).cloned().unwrap_or_else(|| "-".to_owned())
     };
-    // An unset field reads `-` whether absent or null, so a line is a difference a person sees.
     paths
         .into_iter()
+        .filter(|path| was.get(*path) != now.get(*path))
         .map(|path| (path.clone(), said(&was, path), said(&now, path)))
-        .filter(|(_, from, to)| from != to)
         .collect()
+}
+
+/// One config file a Patch stages, whole, as a person reads it before signing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct StagedFile {
+    /// The Service, by the name its Servers run it under when they do.
+    pub service: String,
+    pub name: String,
+    /// Each line escaped, or one line naming the size of binary content.
+    pub lines: Vec<String>,
+}
+
+/// Every config file `patch` writes, each in full: the signed lines show a long file's ends,
+/// and these are the lines between.
+#[must_use]
+pub fn staged_files(patch: &Patch, base: &Base) -> Vec<StagedFile> {
+    let file = |service: &str, name: &str, content: &[u8]| StagedFile {
+        service: escaped(service),
+        name: escaped(name),
+        lines: std::str::from_utf8(content).map_or_else(
+            |_| vec![format!("{} bytes of binary", content.len())],
+            |text| text.lines().map(escaped).collect(),
+        ),
+    };
+    let mut files = Vec::new();
+    for (id, change) in patch.services() {
+        let ServiceChange::Edit { edits, .. } = change else {
+            continue;
+        };
+        let service = (base.services())
+            .find(|(running, ..)| running == id)
+            .map_or_else(
+                || change.name().to_string(),
+                |(_, name, _)| name.to_string(),
+            );
+        for edit in edits {
+            if let Edit::Config {
+                name,
+                to: Some(content),
+                ..
+            } = edit
+            {
+                files.push(file(&service, name, content));
+            }
+        }
+    }
+    for draft in patch.new_services() {
+        for config in draft.configs() {
+            files.push(file(draft.name.as_str(), &config.name, &config.content));
+        }
+    }
+    files
 }
 
 /// The setting `edit` changes, as a person names it: `env.KEY` for a variable.
