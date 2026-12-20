@@ -120,8 +120,8 @@ A replica on web-2 may serve again once that server is back. Your next deploy of
 environment, with pruning on, removes it and names it.
 
 If web-2 stops answering in the middle of the switch, the deploy can fail instead, with
-`failed (2/3 ready)`, and exit 1, even though the new replicas serve
-([#2600](https://github.com/getployz/ployz/issues/2600)). Deploy again once web-2 is back.
+`failed (2/3 ready)`, and exit 1, even though the new replicas serve. Deploy again once web-2 is
+back.
 
 If the connection to a server drops while a new replica starts, the deploy fails with `create
 Container failed` and a cause such as `connection lost`. The server may have started that replica

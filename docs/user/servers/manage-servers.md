@@ -52,8 +52,7 @@ Click a server. Its page shows its status and public IP address, then:
 - **Host**: what the server reports about its OS: **Swap**, whether a **Reboot** is needed to
   finish an update, **Automatic OS updates**, **SSH password login** and the **Open ports** that
   answer on a public address. Ployz only reads these and never changes them, and a firewall in front
-  of the server can still block a listed port. A server that runs builds with little memory and no
-  swap warns that builds can run it out of memory.
+  of the server can still block a listed port.
 - **Running here**: each service on the server, with the CPU and memory it uses there now. Past
   five, **All 12 services** opens the full list. While the server is offline, each one says whether
   it's **Still on** another server or **Down**.
@@ -65,7 +64,7 @@ were when the snapshot was taken. Your next deploy updates them as usual.
 
 ## Change what a server does
 
-Every server runs services, takes web traffic and runs builds. Change that from the CLI, as an
+Every server runs services and takes web traffic. Change either from the CLI, as an
 owner or admin. To split the work, for example a database server the internet can't reach, see
 [Give servers different jobs](../services/scaling.md#give-servers-different-jobs).
 

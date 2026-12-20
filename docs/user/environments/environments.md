@@ -13,7 +13,10 @@ exists once they run something in it. A project's production made before 0.5, na
 
 ## Create staging
 
-Creating an environment is CLI-only for now. Stage a service in the new environment, then deploy it:
+In the dashboard, open the environment menu in the breadcrumbs, click **New environment**, enter a
+**Name** and click **Create environment**. Its canvas opens empty: add services, then deploy.
+
+From the CLI, stage a service in the new environment, then deploy it:
 
 ```sh
 ployz service add web --project my-app --env staging --image ghcr.io/acme/web:1.5.0

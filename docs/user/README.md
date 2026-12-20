@@ -1,6 +1,6 @@
 # Ployz docs
 
-Ployz turns your Linux servers into a deployment platform: Git push deploys,
+Ployz turns your Linux servers into a deployment platform: signed deploys,
 environments, databases and https, on servers you own. These docs cover the dashboard
 at [ployz.dev](https://ployz.dev).
 
@@ -11,7 +11,7 @@ Writing or editing a page? Read [STYLE.md](STYLE.md) first.
 New to Ployz? Follow these steps from a first deploy to real users.
 
 1. **Deploy an example app:** [Quick start](getting-started/quick-start.md)
-2. **Deploy your own app:** [Deploy from GitHub](deploy/github.md)
+2. **Deploy your own app:** [Deploy a Docker image](deploy/docker-image.md)
 3. **Configure it:** [Variables](services/variables.md) and [Databases](services/databases.md)
 4. **Test changes:** [Environments](environments/environments.md)
 5. **Get ready for production:** [Production checklist](production-checklist.md)
@@ -24,28 +24,28 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Deploy
 
-- [Deploy from GitHub](deploy/github.md): connect GitHub, deploy on push, build on GitHub Actions, monorepos
-- [Deploy a Docker image](deploy/docker-image.md): public and private registries
+- [Deploy from GitHub](deploy/github.md): connect GitHub and read repositories; builds from GitHub aren't in this release
+- [Deploy a Docker image](deploy/docker-image.md): public images, new versions, the start command
 - [Deploy your changes](deploy/deployments.md): staged changes, Deploy, approving what runs, deploying from the CLI
-- [Follow a deployment](deploy/follow-a-deployment.md): its page, its status, old replicas left running
+- [Follow a deployment](deploy/follow-a-deployment.md): how a deploy went on each server, old replicas left running
 - [History and rollback](deploy/history-and-rollback.md): the versions your servers keep, and rolling back to one
-- [Deploy without downtime](deploy/zero-downtime.md): health checks, update order, servers cut off mid-deploy
+- [Deploy without downtime](deploy/zero-downtime.md): how replicas are replaced, deploys that stop partway, servers cut off
 
 ## Services
 
-- [Services](services/services.md): add, rename, restart or delete a service
+- [Services](services/services.md): add, restart, stop or delete a service
 - [Service settings](reference/service-settings.md): what each field does
-- [Variables](services/variables.md): variables, secrets, references between services
-- [Databases](services/databases.md): PostgreSQL, MySQL, Redis and MongoDB, connecting, backups
+- [Variables](services/variables.md): variables and secrets
+- [Databases](services/databases.md): Postgres and Redis from templates, connecting, backups
 - [Volumes](services/volumes.md): files that survive deploys
-- [Configs](services/configs.md): shared text files mounted read-only into services
-- [Mirror, move or restore a volume](services/move-copy-or-restore-a-volume.md): when a volume's server goes down
+- [Configs](services/configs.md): text files mounted read-only into a service
+- [When a volume's server goes down](services/move-copy-or-restore-a-volume.md): what still works without mirrors or moves
 - [Back up volumes](services/backups.md): keep copies of every volume in your own S3 bucket
 - [Domains](services/domains.md): generated addresses, custom domains, https
 - [Cloudflare Tunnel](services/cloudflare-tunnel.md): serve your apps through a tunnel instead of open ports
 - [Private networking](services/private-networking.md): how services reach each other
 - [Scaling and multiple servers](services/scaling.md): replicas, more servers, when a server goes down
-- [Regions](services/regions.md): keep an environment's services on the servers in one region
+- [Regions](services/regions.md): give servers a region, and names that show in Ployz Cloud
 
 ## Environments
 
@@ -54,24 +54,24 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Builds
 
-- [How builds work](builds/overview.md): what triggers a build, when one is reused, build logs
-- [Build resources and cache](builds/build-resources-and-cache.md): limit what builds use, clear the cache
+- [How builds work](builds/overview.md): why builds from GitHub aren't in this release, and what to do meanwhile
+- [Build resources and cache](builds/build-resources-and-cache.md): clear a server's build cache
 
 ## Servers
 
 - [Add a server](servers/add-a-server.md): requirements, the install command, the ports to open
 - [Manage servers](servers/manage-servers.md): status, what runs where, draining, web traffic, regions
-- [Devices and keys](servers/devices-and-keys.md): approve a device, add a passkey, pin your cluster's key, CI and agent keys
+- [Devices and keys](servers/devices-and-keys.md): approve a device, add a passkey, pin your cluster's key, agent keys
 - [Upgrade servers](servers/upgrade-servers.md): by hand or automatically, Stable or Beta, from the CLI
-- [Remove a server](servers/remove-a-server.md): remove or forget a server, and clean up after a deleted environment
+- [Remove a server](servers/remove-a-server.md): remove or forget a server
 - [Recovery code](servers/recovery-code.md): see who keeps a copy of the key that opens your sealed values, print an optional code, and recover after you lose every server
 
 ## Observe
 
-- [Logs](observe/logs.md): service logs and deployment logs
-- [Metrics](observe/metrics.md): CPU, memory, network and disk per service and server
+- [Logs](observe/logs.md): what your services print, live and from Cloud's history
+- [Metrics](observe/metrics.md): CPU, memory, network and disk per server, and per service from the CLI
 - [Activity](observe/activity.md): deploys, crashes, healthcheck changes and servers joining or leaving, in one list
-- [Uptime](observe/uptime.md): whether visitors can reach each service, checks after each deploy and on demand. Part of Production
+- [Uptime](observe/uptime.md): checks from outside your servers, not set up for new services in this release
 - [Analytics](observe/analytics.md): visitors, pages, sources and goals per Environment, without cookies. Part of Production
 
 ## Account

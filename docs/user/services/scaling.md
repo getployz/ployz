@@ -15,7 +15,7 @@ flowchart LR
 
 ## Run more replicas
 
-1. Open your service and set its **Replicas**, up to 50.
+1. Open your service and set its **Replicas**.
 2. Click [**Deploy**](../deploy/deployments.md#deploy-your-changes) in the bottom bar.
 
 From the CLI, `ployz set web.replicas=3` stages the same.
@@ -47,7 +47,7 @@ services.
 
 ## Give servers different jobs
 
-Every server runs builds, runs services and takes web traffic. Turn jobs off to split the work,
+Every server runs services and takes web traffic. Turn either off to split the work,
 for example a database server the internet can't reach:
 
 ```sh

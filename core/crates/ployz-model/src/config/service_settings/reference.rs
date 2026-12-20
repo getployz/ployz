@@ -186,18 +186,33 @@ fn entry(out: &mut String, one: ServiceSetting, link: &str) {
         Apply::Staged => {}
         Apply::Immediate => facts.push("**takes effect at once**".to_owned()),
     }
+    if !settable_now(one) {
+        facts.push("**not settable in this release**".to_owned());
+    }
     writeln!(out, "{}. [More]({link})\n", facts.join(" · ")).unwrap();
+}
+
+/// What the dashboard and `ployz set` change in this release; the rest keep what an earlier
+/// release signed, or their default.
+fn settable_now(one: ServiceSetting) -> bool {
+    matches!(
+        one,
+        ServiceSetting::Image
+            | ServiceSetting::StartCommand
+            | ServiceSetting::ReplaceEntrypoint
+            | ServiceSetting::Replicas
+    )
 }
 
 fn page() -> String {
     let mut out = String::from(
         "---\ntitle: Service settings\ndescription: \"Every field in a service's Settings: what it does and its default.\"\n---\n\n\
          Every setting a service's signed version holds, with its default. In this release, the\n\
-         dashboard sets a service's **Image**, **Command**, **Replicas**, **Variables**, domains and\n\
-         config files, and `ployz set` takes `image`, `command`, `entrypoint`, `replicas` and\n\
-         `env.KEY`, such as `web.replicas` for a service named `web`. The other settings keep their\n\
-         default, or the value an earlier release set. Your changes are staged until you\n\
-         [deploy](../deploy/deployments.md).\n\
+         dashboard sets a service's **Image**, **Start command**, **Replicas**, **Variables**,\n\
+         domains and config files, and `ployz set` takes `image`, `command`, `entrypoint`,\n\
+         `replicas` and `env.KEY`, such as `web.replicas` for a service named `web`. The settings\n\
+         marked **not settable in this release** keep their default, or the value an earlier\n\
+         release set. Your changes are staged until you [deploy](../deploy/deployments.md).\n\
          \n\
          `ployz get web` lists a service's settings as your servers run them, with staged changes on\n\
          top. `ployz diff` shows what you staged, and `ployz discard` undoes it.\n",

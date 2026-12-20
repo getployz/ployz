@@ -1,5 +1,5 @@
 ---
-title: Mirror, move or restore a volume
+title: When a volume's server goes down
 description: What happens to a volume when its server goes down, or when it has no writer.
 ---
 

@@ -1,6 +1,6 @@
 ---
 title: Remove a server
-description: Remove a server, forget one that's gone or every server you deleted, and clean up after a deleted environment.
+description: Remove a server, or forget one that's gone or every server you deleted.
 ---
 
 Removing a server takes it out of your cluster and revokes its keys. Forgetting does the same for a

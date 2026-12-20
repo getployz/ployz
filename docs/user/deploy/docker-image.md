@@ -8,10 +8,8 @@ pulls the image onto your servers and runs it, with nothing to build.
 
 ## Add a service from an image
 
-Before you deploy, find the port the image listens on, like 80 for nginx. Ployz sends traffic
-to the port in the service's `PORT` variable, `8080` unless you set it, so give it the image's
-port: on the domain, as its **Container port**, or as a `PORT` [variable](../services/variables.md).
-See [Domains](../services/domains.md).
+Before you deploy, find the port the image listens on, like 80 for nginx. A domain sends traffic
+to its **Container port**, `80` unless you enter another. See [Domains](../services/domains.md).
 
 1. On the environment's canvas, click **Add service**.
 2. Enter a **Name** and the **Image**, such as `nginx:1.29-alpine`, and click **Stage service**.
@@ -76,7 +74,7 @@ out of it and make the repository public.
 ## Override the start command
 
 A service runs the image's own command. To run something else, such as a worker from the same
-image, open the service, enter its **Command** with one argument per line, like `npm`, `run` and
+image, open the service, enter its **Start command** with one argument per line, like `npm`, `run` and
 `worker`, then deploy the change.
 
 The command goes to the image's `ENTRYPOINT` as its arguments, replacing only its `CMD`, so an

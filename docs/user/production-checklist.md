@@ -13,11 +13,10 @@ list. Each item links to the page that does it.
 ## Before you move real users
 
 - **Back up your data.** [Back up your volumes](services/backups.md) to your own
-  bucket, and add a [mirror](services/move-copy-or-restore-a-volume.md) to each one you can't lose,
-  so you can move it to another server.
+  bucket.
   Or keep your hosted database and [point your app at it](services/databases.md#use-a-managed-database-instead).
-- **Add a health check.** Without one, a new replica gets traffic about a second after it starts,
-  ready or not. A crash after that second doesn't fail the deploy, and `ployz status` names the
+- **Start fast.** Without a health check, which you can't add in this release, a new replica gets
+  traffic about a second after it starts, ready or not. A crash after that second doesn't fail the deploy, and `ployz status` names the
   replica. See [Deploy without downtime](deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy).
 - **Run two replicas on two servers.** With one replica on one server, one failure takes your
   app down. [Add a second server](servers/add-a-server.md), then
@@ -40,12 +39,12 @@ list. Each item links to the page that does it.
 ## What Ployz doesn't do yet
 
 - **No automatic failover.** If a server dies, the services that ran only there stop, and a
-  database on it is down until the server is back or you fail it over to its mirror. See
+  database on it is down until the server is back. See
   [When a server goes down](services/scaling.md#when-a-server-goes-down).
 - **No automatic rollbacks.** A failed deploy doesn't undo itself. Your servers keep the last 10
-  versions of each service: roll one back from its **Versions**; see
-  [History and rollback](deploy/history-and-rollback.md). A rollback lasts until your next push or
-  deploy changes that service, so to keep it, revert the commit in Git too.
+  versions of each service: roll one back with **Roll back to this** in the environment's
+  **History**; see [History and rollback](deploy/history-and-rollback.md). A rollback lasts until
+  your next deploy changes that service.
 - **No Docker Compose files.** Add each container as its own service.
 - **No autoscaling.** You choose the number of replicas.
 - **Three roles.** An organization has owners, admins and members, with no finer permissions. See

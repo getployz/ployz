@@ -83,8 +83,7 @@ serving. The cause ends with what the last check said.
 
 - **Check the command.** Exit code 127 means the image doesn't have it. Run it in the image
   yourself, and use `127.0.0.1` to reach the service from inside.
-- **Listen on the checked port**: your domain's **Container port**, or `PORT` (`8080` unless you
-  set it).
+- **Listen on the checked port**: your domain's **Container port**.
 - **Listen on `0.0.0.0`**, not `127.0.0.1`. See
   [This app didn't respond](app-not-reachable.md#this-app-didnt-respond).
 - **Answer with a 2xx status, not a redirect** to `https://` or `/login`. See
@@ -97,8 +96,7 @@ That replica never gets requests, and the next deploy removes it.
 
 ## My new version runs out of memory
 
-`The Container ran out of memory under its 16 MiB memLimit`, with
-`next: ployz set 'web.memLimit=32MiB' …`
+`The Container ran out of memory under its 16 MiB memLimit`
 
 A process in the new replica went over the service's memory limit. Ployz stopped the replica and
 kept the old version serving. Changing a memory limit isn't available in this release, so make
@@ -129,7 +127,7 @@ The cause is the last line your app printed.
 
 - Run `ployz logs web` for the rest of what it printed.
 - Check the service's **Variables** for one your app needs that's missing or wrong.
-- Fix its **Command**, or clear it to run the image's own command. If the image's `ENTRYPOINT`
+- Fix its **Start command**, or clear it to run the image's own command. If the image's `ENTRYPOINT`
   didn't expect your command as its arguments, replace it with `ployz set web.entrypoint=…`.
 - Code `137` usually means the replica went over its memory limit: make your app use less memory.
 
@@ -137,7 +135,7 @@ The cause is the last line your app printed.
 
 `Dependency … failed its health gate`
 
-This service references another in its variables, or names it under **Start after**, and that
+This service depends on another, named in its signed version by an earlier release, and that
 one didn't come up healthy, so Ployz didn't start this one. Fix the service the message names
 first; its **Logs** say why. If the cause says a server `did not answer`, see
 [When a server goes down](../services/scaling.md#when-a-server-goes-down).
@@ -224,7 +222,7 @@ computer that runs them, so set that clock right first.
 
 `Another run reached some Servers during this deploy; run ployz deploy again to finish there.`
 
-Another deploy of the same environment, yours, a teammate's or a push, took its turn on some
+Another deploy of the same environment, yours or a teammate's, took its turn on some
 servers while yours ran, so those servers may run a mix. Run `ployz deploy` again: it finishes
 what's left and leaves what already landed.
 
@@ -284,7 +282,7 @@ stopped it.
 - Read the last lines in the service's **Logs**. If they end with no error, it may have run out
   of memory.
 - A command that finishes, instead of running a server, restarts over and over or stops. Set its
-  **Command** to the command that runs your app.
+  **Start command** to the command that runs your app.
 - If something outside your app stopped it, like a database that was down, run
   `ployz service restart web`. `ployz ps` names the command that brings it back.
 

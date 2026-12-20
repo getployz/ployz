@@ -12,11 +12,21 @@ runs on that server.
 
 ## Add a volume
 
-A volume comes with a [template](../cli/templates.md) that keeps data, such as Postgres or Redis:
-you pick the server under **Keep its data on**, and the template makes the volume there. Adding a
-volume to a service of your own, and choosing or changing its storage limit, isn't available in
-this release. When a staged service mounts a volume no server holds yet, `ployz volume add data
---server web-1` makes it on that server and deploys the service.
+In the dashboard, a volume comes with a [template](../cli/templates.md) that keeps data, such as
+Postgres or Redis: you pick the server under **Keep its data on**, and the template makes the
+volume there.
+
+From the CLI, add a new service that mounts a volume, then make the volume on a server, with its
+storage limit:
+
+```sh
+ployz service add web --image ghcr.io/acme/web:1.5.0 --volume data:/data
+ployz volume add data --server web-1 --size 20GB
+```
+
+`ployz volume add` makes the volume on that server and deploys the service. Adding a volume to a
+service that already exists, or changing a volume's storage limit, isn't available in this
+release.
 
 Click a volume on the canvas to see the services that mount it, the server that holds it, its
 name on that server, and how much of its storage it uses, like **Managed, 1.2 of 10 GB used**.

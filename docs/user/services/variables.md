@@ -23,8 +23,11 @@ ployz unset web.env.LOG_LEVEL
 ```
 
 Variables reach your service exactly as you typed them. A value like `${{ postgres.DATABASE_URL }}`
-is passed as that text: references to another service's variables, generated values and the
-`PLOYZ_*` variables aren't available in this release.
+is passed as that text: references to another service's variables and generated values aren't
+available in this release.
+
+Ployz adds two variables of its own: `PLOYZ_MACHINE_ID`, the ID of the server a container runs on,
+in every container, and `PLOYZ_HOOK_PRE_DEPLOY=true` in a pre-deploy command's container.
 
 ## Seal a secret
 

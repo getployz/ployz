@@ -19,10 +19,10 @@ The address is the service, environment and project under your organization's do
 
 ## Choose the port
 
-A domain sends traffic to its **Container port** inside your service. Left blank, it uses `PORT`,
-which is `8080` unless you set it. If your app listens on a fixed port, like 3000, set the
-domain's **Container port** to `3000`, or add a `PORT` [variable](variables.md) set to `3000`, and
-deploy. The healthcheck checks the port your domains send traffic to.
+A domain sends traffic to its **Container port** inside your service, `80` unless you change it.
+A blank or invalid port is refused. If your app listens on another port, like 3000, enter `3000`
+before you add the domain. To change the port of a domain you added, remove it and add it again
+with the new port, then deploy.
 
 ## Add a custom domain
 

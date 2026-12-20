@@ -161,15 +161,15 @@ custom domains. Your hosting provider bills you for the servers.
 Pay when your cluster is in production. **Production** is $10 a month with two servers included,
 then $5 for each extra server. Production pays for what Ployz Cloud runs for you:
 
-- [Uptime checks](../observe/uptime.md) from outside your servers, and an email when a service goes
-  down or comes back.
 - [Web analytics](../observe/analytics.md) for your domains.
+- [Uptime checks](../observe/uptime.md) from outside your servers, with an email when a service
+  goes down or comes back. Ployz Cloud doesn't set up checks for the services you deploy in this
+  release, so only checks an earlier release made still run.
 - Longer log and metrics history, coming.
 
-Without Production, Ployz keeps checking your services and counting your visits. You can't see the
-results: **Analytics**, `ployz uptime` and the Ployz agent ask you to add
-Production instead, and the uptime emails stop. Add Production and the results show again, as far
-back as Ployz keeps them. Everything else is free: metrics, logs, deploys and the crash emails.
+Without Production, Ployz keeps counting your visits. You can't see them: **Analytics**,
+`ployz uptime` and the Ployz agent ask you to add Production instead. Add Production and the
+results show again, as far back as Ployz keeps them. Everything else is free: metrics, logs, deploys and the crash emails.
 
 Click **Upgrade to production** on **Organization → Billing** to start. The page shows your server
 count and what you pay a month. A server you add is charged as soon as it joins. When you remove
