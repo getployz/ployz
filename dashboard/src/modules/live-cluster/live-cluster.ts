@@ -10,7 +10,7 @@
  * ```
  */
 import type {
-  ContainerObservation, DockerVolume, KeyMember, MachineDetails, MachineObservation, ResolvedServiceSpec, Signed,
+  ClusterProven, ContainerObservation, DockerVolume, KeyMember, MachineDetails, MachineObservation, ResolvedServiceSpec, Signed,
 } from "@ployz/sdk";
 import type { Machine } from "@ployz/sdk/browser";
 import { Option, Schema } from "effect";
@@ -61,7 +61,7 @@ export async function approveVisit(terms: Terms): Promise<{ readonly step: Signe
 }
 
 /** A Machine RPC's answer, typed as the Machine's RPC catalog names it for `command`. */
-export async function ask<Answer>(machine: Machine, command: string, payload: Readonly<Record<string, string>>): Promise<Answer> {
+export async function ask<Answer>(machine: Pick<Machine, "call">, command: string, payload: Readonly<Record<string, string>>): Promise<Answer> {
   // SAFETY: the daemon answers each command with the payload its catalog entry names; callers name that type.
   return (await machine.call(command, payload)) as Answer;
 }
@@ -142,7 +142,32 @@ export async function openFleet(terms: Terms): Promise<Fleet> {
   const keys = await Promise.allSettled(servers.flatMap((server) => server.machine === null ? []
     : [within(ask<MachineDetails>(server.machine, "inspect", {}), ANSWER_MS).then(sealingKey)]));
   const held = new Set(keys.flatMap((key) => key.status === "fulfilled" && key.value !== null ? [key.value] : []));
-  return new Fleet(servers, held.size === 1 ? [...held][0] ?? null : null);
+  const cluster = held.size === 1 ? [...held][0] ?? null : null;
+  // A Server is read only once it opens a nonce sealed to the Cluster's key over this browser's own connection:
+  // reporting the key, which is public, proves nothing.
+  const proven = await Promise.all(servers.map(async (server): Promise<ServerLink> => {
+    if (server.machine === null) return server;
+    const problem = cluster === null ? "Your servers don't agree on the cluster's key." : await proves(server.machine, cluster);
+    if (problem === null) return server;
+    await server.machine.close();
+    return { ...server, machine: null, problem };
+  }));
+  return new Fleet(proven, cluster);
+}
+
+const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
+/** Why `machine` didn't prove it holds the Cluster's Sealing key `cluster`, or null when it did. */
+export async function proves(machine: Pick<Machine, "call">, cluster: string): Promise<string | null> {
+  const { sealClusterProof } = await import("@ployz/sdk/authority");
+  const nonce = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const proof = sealClusterProof(cluster, secret(), nonce);
+    const answer = await within(ask<ClusterProven>(machine, "prove_cluster", { proof }), ANSWER_MS);
+    return answer.nonce === base64(nonce) ? null : "It didn't prove it holds your cluster's key.";
+  } catch (error) {
+    return `It didn't prove it holds your cluster's key: ${problemOf(error)}`;
+  }
 }
 
 /** One Service as the Servers run it in a Namespace: its copies and the specs they run. */
