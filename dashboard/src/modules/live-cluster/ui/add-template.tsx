@@ -58,12 +58,13 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
             namespace, name, first_on: home ?? "", made_at: Date.now(), seed: crypto.getRandomValues(new Uint8Array(16)),
           }),
         });
-        const saved = await stage.mutateAsync(specs.map((spec) => ({ put_new: { spec } })));
+        await stage.mutateAsync(specs.map((spec) => ({ put_new: { spec } })));
         const mounting = new Set(template.services.filter((service) => service.volume !== undefined).map((service) => service.name));
         setOpen(false);
         if (mounting.size === 0) return toast.success(`${template.name} is staged. Deploy starts it.`);
-        // Only the Services that mount a new Volume start now, each Volume on the server its birth names.
-        setMaking({ namespace, new: (saved.patch.new ?? []).filter((spec) => mounting.has(spec.name)) });
+        // Only the Services that mount a new Volume start now, each Volume on the server its birth names. They are the
+        // specs made here, never Cloud's copy of them.
+        setMaking({ namespace, new: specs.filter((spec) => mounting.has(spec.name)) });
       } catch (error) {
         setProblem(toErrorMessage(error, "It wasn't staged."));
       }

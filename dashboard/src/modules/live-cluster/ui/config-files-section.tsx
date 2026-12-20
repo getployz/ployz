@@ -9,7 +9,7 @@ import { Textarea } from "#/components/ui/textarea";
 import { type CanvasService, stagedValue } from "../environment-model";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-const decoder = new TextDecoder("utf-8", { fatal: true });
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** A file's bytes as text, or null when they aren't UTF-8 and only ployz can change them. */
 export function configText(content: ReadonlyArray<number>): string | null {
