@@ -4,8 +4,8 @@
  * Service in one passkey prompt. Nothing here takes a spec from Cloud: Cloud only names each tag's digest, which must be
  * that tag by digest, and the person reads the whole reference.
  */
-import type { Patch, PatchConflict, RequestedServiceSpec, SignedLine, Signed } from "@ployz/sdk";
-import { overlayPatch, signedLines } from "@ployz/sdk/config";
+import type { Patch, PatchConflict, RequestedServiceSpec, SignedLine, Signed, StagedFile } from "@ployz/sdk";
+import { overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
 import type { LiveNamespace } from "./live-cluster";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
@@ -25,6 +25,8 @@ export type Prepared =
     readonly kind: "ready";
     /** What the person reads, each line as `ployz deploy` prints it. */
     readonly lines: ReadonlyArray<SignedLine>;
+    /** Each config file it writes, whole. */
+    readonly files: ReadonlyArray<StagedFile>;
     readonly specs: ReadonlyArray<RequestedServiceSpec>;
     readonly removals: ReadonlyArray<string>;
     /** The tags to pin before signing. */
@@ -38,7 +40,9 @@ export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable
   const specs = landed.targets.filter((target) => !target.settled).map((target) => target.spec);
   if (specs.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
   const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !built(image)))];
-  return { kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere), specs, removals: landed.removals, tags };
+  return {
+    kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere),
+    files: stagedFiles(staged, live.installed, live.complete), specs, removals: landed.removals, tags };
 }
 
 export type Pinned = { readonly ok: true; readonly specs: RequestedServiceSpec[]; readonly pins: ReadonlyArray<{ readonly tag: string; readonly image: string }> }

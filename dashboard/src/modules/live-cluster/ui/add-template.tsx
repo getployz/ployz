@@ -25,7 +25,7 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
   const [picked, setPicked] = useState<Template["id"]>(TEMPLATES[0]?.id ?? "");
   const [server, setServer] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [making, setMaking] = useState<Patch | null>(null);
+  const [making, setMaking] = useState<{ readonly signs: Patch; readonly staged: Patch } | null>(null);
   const template = TEMPLATES.find((entry) => entry.id === picked);
   const servers = fleet?.reached ?? [];
   const home = server ?? (servers.length === 1 ? servers[0]?.id ?? null : null);
@@ -58,13 +58,17 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
             namespace, name, first_on: home ?? "", made_at: Date.now(), seed: crypto.getRandomValues(new Uint8Array(16)),
           }),
         });
-        await stage.mutateAsync(specs.map((spec) => ({ put_new: { spec } })));
+        const saved = await stage.mutateAsync(specs.map((spec) => ({ put_new: { spec } })));
         const mounting = new Set(template.services.filter((service) => service.volume !== undefined).map((service) => service.name));
         setOpen(false);
         if (mounting.size === 0) return toast.success(`${template.name} is staged. Deploy starts it.`);
         // Only the Services that mount a new Volume start now, each Volume on the server its birth names. They are the
         // specs made here, never Cloud's copy of them.
-        setMaking({ namespace, new: specs.filter((spec) => mounting.has(spec.name)) });
+        setMaking({
+          signs: { namespace, new: specs.filter((spec) => mounting.has(spec.name)) },
+          // Staging's copy of the same drafts, which leave staging once they run.
+          staged: { namespace, new: (saved.patch.new ?? []).filter((spec) => mounting.has(spec.name)) },
+        });
       } catch (error) {
         setProblem(toErrorMessage(error, "It wasn't staged."));
       }
@@ -124,7 +128,7 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {making !== null ? <DeployDialog namespace={namespace} live={live} only={making} onClose={() => setMaking(null)} /> : null}
+      {making !== null ? <DeployDialog namespace={namespace} live={live} only={making.signs} shipped={making.staged} onClose={() => setMaking(null)} /> : null}
     </>
   );
 }

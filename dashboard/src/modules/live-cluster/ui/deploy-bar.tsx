@@ -71,7 +71,14 @@ export function DeployBar({ namespace, live }: { namespace: string; live: LiveNa
  * What a passkey signs for `namespace`, then the hand-off that rolls it out. It signs every staged change, or only
  * `only`, a part of staging such as the new Services that make a template's Volumes.
  */
-export function DeployDialog({ namespace, live, only, onClose }: { namespace: string; live: LiveNamespace; only?: Patch; onClose: () => void }) {
+export function DeployDialog({ namespace, live, only, shipped, onClose }: {
+  namespace: string;
+  live: LiveNamespace;
+  only?: Patch;
+  /** Staging's own copy of `only`, which leaves staging once it runs; `only` itself when absent. */
+  shipped?: Patch;
+  onClose: () => void;
+}) {
   const { organizationSlug, sealed } = useLiveCluster();
   const fleet = useFleet();
   const { patch } = useStaging(namespace);
@@ -102,7 +109,7 @@ export function DeployDialog({ namespace, live, only, onClose }: { namespace: st
       );
       await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""),
-        plan: JSON.stringify({ specs: pinned.specs, versions }), removals: [...prepared.removals], firstCopies, shipped: JSON.stringify(shown),
+        plan: JSON.stringify({ specs: pinned.specs, versions }), removals: [...prepared.removals], firstCopies, shipped: JSON.stringify(shipped ?? shown),
       } });
     },
     onSuccess: () => {
@@ -134,7 +141,7 @@ export function DeployDialog({ namespace, live, only, onClose }: { namespace: st
           {prepared.kind === "ready" ? <>
             {!live.complete ? <p className="text-sm text-warning">{live.unanswered.map((server) => server.name).join(", ")} didn't answer. A service there may change too.</p> : null}
             <SignedLines lines={prepared.lines} />
-            <ConfigContents patch={shown} />
+            <ConfigContents files={prepared.files} />
             {Object.keys(firstCopies).length > 0 ? (
               <div className="flex flex-col gap-1">
                 <p className="text-sm font-medium">New volumes</p>
