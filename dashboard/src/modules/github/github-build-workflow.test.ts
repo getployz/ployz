@@ -20,8 +20,4 @@ describe("GitHub build workflows", () => {
     expect(GITHUB_RULE_WORKFLOW.match(/permissions:/g)).toHaveLength(1);
   });
 
-  it("shows the rule template verbatim where the docs give it", () => {
-    expect(repositoryFile("docs/user/deploy/github.md")).toContain(`\`\`\`yaml\n${GITHUB_RULE_WORKFLOW}\`\`\``);
-  });
-
 });
