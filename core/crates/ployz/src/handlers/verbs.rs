@@ -887,7 +887,7 @@ pub(crate) const BACKUP_NOW: Verb = Verb::cloud(
     "backup now",
     Never,
     volume::backup::now_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::backup::now),
 )
 .docs("reference/cli/backup.md");
 pub(crate) const RECOVER: Verb = Verb::local(
@@ -1133,21 +1133,21 @@ pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
     "volume inspect",
     Never,
     volume::inspect_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::inspect),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const VOLUME_LS: Verb = Verb::cloud(
     "volume ls",
     Never,
     volume::list_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::list),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const VOLUME_MIRROR: Verb = Verb::cloud(
     "volume mirror",
     Never,
     volume::mirror::add_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::mirror::add),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("reference/cli/volume.md");
@@ -1155,14 +1155,14 @@ pub(crate) const VOLUME_MIRROR_LS: Verb = Verb::cloud(
     "volume mirror ls",
     Never,
     volume::mirror::list_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::mirror::list),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
     "volume mirror rm",
     Always,
     volume::mirror::remove_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::mirror::remove),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
@@ -1180,9 +1180,9 @@ pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
 .docs("reference/cli/volume.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
-    Never,
+    Always,
     volume::remove_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::remove),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const INIT: Verb = Verb::cloud(
@@ -1246,14 +1246,14 @@ pub(crate) const VOLUME_SNAPSHOT: Verb = Verb::cloud(
     "volume snapshot",
     Never,
     volume::snapshot::command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::snapshot::run),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const VOLUME_SNAPSHOTS: Verb = Verb::cloud(
     "volume snapshots",
     Never,
     volume::snapshot::list_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::snapshot::list),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const VOLUME_TRASH_EMPTY: Verb = Verb::local(
@@ -1281,7 +1281,7 @@ pub(crate) const VOLUME_SET: Verb = Verb::cloud(
     "volume set",
     Depends,
     volume::set_command,
-    Run::Result(unavailable::result),
+    Run::Result(volume::set),
 )
 .docs("reference/cli/volume.md");
 

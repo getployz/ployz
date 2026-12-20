@@ -140,7 +140,7 @@ ployz volume restore [OPTIONS] --backup <DIGEST> --into <NAME>
 
 ## ployz volume rm
 
-Remove a Volume and detach it; a Deploy of the removal deletes its data
+Delete a Volume no running Service mounts; its data waits in its Server's Trash for 7 days
 
 ```sh
 ployz volume rm [OPTIONS] <volume>
@@ -151,6 +151,7 @@ ployz volume rm [OPTIONS] <volume>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
+| `-y, --yes` | Delete without asking. |
 
 ## ployz volume rollback
 
@@ -170,20 +171,18 @@ ployz volume rollback [OPTIONS] --to <SNAPSHOT> <volume>
 
 ## ployz volume set
 
-Change a Volume's storage before its first deployment, resize a deployed one, or whether it allows shared writes
+Resize a Volume on the Server that writes it, while it runs
 
 ```sh
-ployz volume set [OPTIONS] <--size <GB>|--docker|--shared-writes[=<shared-writes>]> <volume>
+ployz volume set [OPTIONS] --size <GB> <volume>
 ```
 
 | Argument | What it does |
 | --- | --- |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-| `--size <GB>` | Managed volume size limit in GB, such as 10GB; new Volumes default to 5GB. |
-| `--docker` | Use a plain Docker volume, with no size limit (not recommended). |
 | `<volume>` | Volume name. |
-| `--shared-writes <shared-writes>` | Let more than one container write it: replicas of one Service, or several Services. =false refuses a second writer. One of `true`, `false`. |
+| `--size <GB>` | Its new size limit in GB, such as 20GB; it shrinks no lower than its data leaves room for. |
 
 ## ployz volume snapshot
 

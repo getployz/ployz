@@ -12,10 +12,22 @@ use serde_json::json;
 
 use super::authoring::Authoring;
 use super::{Error, leaf_matches, place, runtime};
-use crate::cli::{base, positional, switch, value};
+use crate::cli::Rerun;
+use crate::cli::{base, positional, value};
+use crate::cluster::{Call, Deadline};
+use crate::connect::TARGET_RPC_TIMEOUT;
 use crate::ui::{Answer, Done};
+use crate::ui::{Cell, Fields, Table, Tone};
+use crate::volume::mirror::places as mirror_places;
+use located::{Environment, Located, Reach};
+use ployz_client::deploy::VolumeSnapshot;
+use ployz_core::{
+    MachineTarget, ObservedVolume, RpcError, RpcErrorCode, SetVolumeSizeRefused,
+    SetVolumeSizeRequest, SizeRefusal, VolumeCopy, VolumeName, op,
+};
 
 pub(super) mod backup;
+mod located;
 pub(crate) mod mirror;
 pub(super) mod snapshot;
 pub(crate) mod trash;
@@ -299,16 +311,25 @@ fn restamped(
 }
 
 pub(super) fn set_command(command: Command) -> Command {
-    storage_flags(place::scoped(command.about(
-        "Change a Volume's storage before its first deployment, resize a deployed one, or whether it allows shared writes",
-    )))
-    .arg(positional("volume", true).help("Volume name"))
-    .arg(shared_writes_flag())
-    .group(
-        clap::ArgGroup::new("volume-change")
-            .args(["size", "docker", "shared-writes"])
-            .required(true),
-    )
+    place::scoped(command.about("Resize a Volume on the Server that writes it, while it runs"))
+        .override_usage("ployz volume set [OPTIONS] --size <GB> <volume>")
+        .arg(positional("volume", true).help("Volume name"))
+        .arg(
+            size_flag().help("Its new size limit in GB, such as 20GB; it shrinks no lower than its data leaves room for"),
+        )
+        .arg(super::unavailable::unbuilt_switch("docker"))
+        .arg(
+            super::unavailable::unbuilt_value("shared-writes", "BOOL")
+                .num_args(0..=1)
+                .require_equals(true)
+                .default_missing_value("true")
+                .value_parser(clap::value_parser!(bool)),
+        )
+        .group(
+            clap::ArgGroup::new("volume-change")
+                .args(["size", "docker", "shared-writes"])
+                .required(true),
+        )
 }
 
 pub(super) fn inspect_command(command: Command) -> Command {
@@ -327,20 +348,11 @@ pub(super) fn rename_command(command: Command) -> Command {
 }
 
 pub(super) fn remove_command(command: Command) -> Command {
-    place::scoped(
-        command.about("Remove a Volume and detach it; a Deploy of the removal deletes its data"),
-    )
+    place::scoped(command.about(
+        "Delete a Volume no running Service mounts; its data waits in its Server's Trash for 7 days",
+    ))
     .arg(positional("volume", true).help("Volume name"))
-}
-
-/// `--shared-writes[=true|false]`: let more than one container write the Volume.
-fn shared_writes_flag() -> clap::Arg {
-    value("shared-writes", None)
-        .num_args(0..=1)
-        .require_equals(true)
-        .default_missing_value("true")
-        .value_parser(clap::value_parser!(bool))
-        .help("Let more than one container write it: replicas of one Service, or several Services. =false refuses a second writer")
+    .arg(crate::cli::yes("Delete without asking"))
 }
 
 fn size_flag() -> clap::Arg {
@@ -356,24 +368,287 @@ fn size_flag() -> clap::Arg {
         })
 }
 
-fn storage_flags(command: Command) -> Command {
-    command
-        .arg(
-            value("size", None)
-                .value_name("GB")
-                .value_parser(|size: &str| {
-                    let size = ProvisionedVolumeMaximumBytes::parse_gb(size)
-                        .map_err(|_| "Use a positive size in GB, such as 5GB or 0.5GB")?;
-                    if size.get() < MIN_MANAGED_VOLUME_BYTES {
-                        return Err("Use a size of at least 0.1GB, such as 5GB or 0.5GB");
-                    }
-                    Ok(size)
-                })
-                .help("Managed volume size limit in GB, such as 10GB; new Volumes default to 5GB"),
-        )
-        .arg(
-            switch("docker", None)
-                .conflicts_with("size")
-                .help("Use a plain Docker volume, with no size limit (not recommended)"),
-        )
+/// Resize a Volume on the Server that writes it. A shrink stops above what its data uses,
+/// which the Server checks, and at the size its running Services' specs declare, since a
+/// Deploy of one of them refuses a smaller copy.
+pub(super) fn set(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
+    super::unavailable::refuse_unbuilt(root, &["docker", "shared-writes"])?;
+    let matches = leaf_matches(root);
+    let name = located::named(matches, "volume")?;
+    let wanted = *matches
+        .get_one::<ProvisionedVolumeMaximumBytes>("size")
+        .ok_or_else(|| Error::usage("Name the new size limit with --size, such as --size 20GB."))?;
+    let (server, resized) = runtime()?.block_on(async {
+        let environment = Environment::open(root, Reach::Change).await?;
+        let volume = environment.volume(&name);
+        size_refusal(&volume, wanted)?;
+        let (writer, server) = environment.writer(&volume).await?;
+        let resized = environment
+            .client
+            .call_shared::<op::SetVolumeSize>(
+                SetVolumeSizeRequest {
+                    name: volume.docker.clone(),
+                    maximum_bytes: wanted,
+                    allow_shrink: true,
+                    deploy_lease: None,
+                },
+                Call::once()
+                    .to(&MachineTarget::from(&writer))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(|error| size_refused(&name, &server, crate::connect::rpc_error(error)))?;
+        Ok::<_, Error>((server, resized))
+    })?;
+    Ok(out.done(
+        &json!({ "volume": name, "server": server, "maximum_bytes": resized.bound_bytes }),
+        format!(
+            "{name} on {server} now holds up to {}.",
+            resized.bound_bytes
+        ),
+    )?)
 }
+
+/// Refuse a size below what a running Service's spec declares for the Volume: that
+/// Service's next Deploy would refuse the smaller copy.
+fn size_refusal(volume: &Located, wanted: ProvisionedVolumeMaximumBytes) -> Result<(), Error> {
+    match volume.declared() {
+        Some(declared) if wanted < declared => Err(Error::conflict(format!(
+            "{} is set to {declared} where {} mounts it, and a deploy needs at least that much. Use --size {declared} or more.",
+            volume.name,
+            volume.services(),
+        ))),
+        Some(_) | None => Ok(()),
+    }
+}
+
+/// A Server's refusal of a size, said with the floor it sent.
+fn size_refused(name: &VolumeName, server: &str, error: RpcError) -> Error {
+    match error.evidence::<SetVolumeSizeRefused>() {
+        Some(SetVolumeSizeRefused {
+            reason: SizeRefusal::BelowFloor,
+            floor_bytes: Some(floor),
+            ..
+        }) => Error::conflict(format!(
+            "{name}'s data on {server} needs room to keep writing, so it can't shrink below {floor}. Nothing changed."
+        ))
+        .hint(Hint::Next(format!("ployz volume set {name} --size {floor}"))),
+        _ => Error::from(error),
+    }
+}
+
+pub(super) fn list(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
+    let (namespace, listed) = runtime()?.block_on(async {
+        let environment = Environment::open(root, Reach::Read).await?;
+        let volumes = environment.volumes().await;
+        let rows = environment.client.runtime_rows().await?;
+        let mut listed = Vec::with_capacity(volumes.len());
+        for volume in volumes {
+            let places =
+                mirror_places(&environment.client, &rows, &volume.name, &volume.docker).await;
+            listed.push(Listed { volume, places });
+        }
+        Ok::<_, Error>((environment.namespace, listed))
+    })?;
+    let mut table = Table::new(
+        ["VOLUME", "MOUNTED BY", "SERVER", "USED", "MIRRORS"],
+        format!("No Volumes in {namespace} yet."),
+    );
+    for Listed { volume, places } in &listed {
+        let (protection, tone) = places.protection();
+        table.row([
+            Cell::from(volume.name.to_string()),
+            Cell::from(volume.services()),
+            Cell::from(places.server.clone().unwrap_or_default()),
+            match &places.warning {
+                Some(warning) => Cell::status(warning.clone(), Tone::Bad),
+                None => Cell::from(places.used().unwrap_or_default()),
+            },
+            Cell::status(protection, tone),
+        ]);
+    }
+    Ok(out.list(
+        &json!({ "namespace": namespace, "volumes": listed }),
+        &table,
+    )?)
+}
+
+#[derive(serde::Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    volume: Located,
+    places: crate::volume::mirror::Places,
+}
+
+pub(super) fn inspect(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
+    let name = located::named(leaf_matches(root), "volume")?;
+    let (namespace, volume, places) = runtime()?.block_on(async {
+        let environment = Environment::open(root, Reach::Read).await?;
+        let volume = environment.volume(&name);
+        let rows = environment.client.runtime_rows().await?;
+        let places = mirror_places(&environment.client, &rows, &name, &volume.docker).await;
+        Ok::<_, Error>((environment.namespace, volume, places))
+    })?;
+    if volume.mounts.is_empty() && places.server.is_none() && places.mirrors.is_empty() {
+        return Err(
+            Error::not_found(format!("No Volume {name} is in {namespace}."))
+                .hint(Hint::Inspect("ployz volume ls".into())),
+        );
+    }
+    let mut record = Fields::new()
+        .field("volume", &volume.name)
+        .field("on its server", &volume.docker);
+    for mount in &volume.mounts {
+        record.push(
+            "mounted by",
+            format_args!("{} (set to {})", mount.service, mount.maximum_bytes),
+        );
+    }
+    record.push(
+        "server",
+        places
+            .server
+            .as_deref()
+            .unwrap_or("no server says it holds it"),
+    );
+    record.push(
+        "in use",
+        match &places.in_use {
+            Some(container) => format!("yes, by {container}"),
+            None => "no".to_owned(),
+        },
+    );
+    if let Some(used) = places.used() {
+        record.push("used", used);
+    }
+    if let Some(warning) = &places.warning {
+        record.push("warning", warning);
+    }
+    record.push("protection", places.protection().0);
+    for mirror in &places.mirrors {
+        let size = mirror.size_bytes.map_or_else(String::new, |bytes| {
+            format!(" · {}", super::shared::disk::size(bytes))
+        });
+        record.push(
+            "mirror",
+            format_args!(
+                "{} on {}: {}{size}",
+                mirror.mirror, mirror.server, mirror.state
+            ),
+        );
+    }
+    for kept in &places.not_in_use {
+        record.push(
+            "not in use",
+            format_args!("on {}: {}", kept.server, kept.why),
+        );
+    }
+    for silent in &places.silent {
+        record.push("unknown", format_args!("{}: {}", silent.server, silent.why));
+    }
+    out.reply(
+        &json!({ "namespace": namespace, "volume": volume, "places": places }),
+        || {
+            crate::ui::record(&record);
+        },
+    )
+    .map_err(Into::into)
+}
+
+/// Delete a Volume no running Service mounts, every copy a Server holds by the copy it
+/// read, after the person's yes. Its data goes to each Server's Trash for 7 days.
+pub(super) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
+    let matches = leaf_matches(root);
+    let name = located::named(matches, "volume")?;
+    let removed = runtime()?.block_on(async {
+        let environment = Environment::open(root, Reach::Change).await?;
+        let volume = environment.volume(&name);
+        let (servers, _) =
+            crate::volume::mirror::seen_on(environment.client.clone(), &volume.docker).await?;
+        let mirrors: Vec<String> = (servers.seen.iter())
+            .filter(|seen| matches!(seen.copy, Ok(Some(VolumeCopy::Slot { .. }))))
+            .map(|seen| seen.name.clone())
+            .collect();
+        removal_refusal(&volume, &mirrors)?;
+        let observed = VolumeSnapshot::from_partial(
+            environment
+                .client
+                .list_volumes(&environment.live.machines)
+                .await,
+        )?;
+        let copies: Vec<(ObservedVolume, String)> = (observed.observations().iter())
+            .filter(|copy| copy.id.name == volume.docker)
+            .map(|copy| {
+                let server = (environment.live.machines.iter())
+                    .find(|machine| machine.machine.id == copy.id.machine_id)
+                    .map_or_else(
+                        || copy.id.machine_id.to_string(),
+                        |machine| machine.machine.name.to_string(),
+                    );
+                (observed.observed(copy.id.clone()), server)
+            })
+            .collect();
+        if copies.is_empty() {
+            return Err(Error::not_found(format!(
+                "No server holds {name} in {}.",
+                environment.namespace
+            ))
+            .hint(Hint::Inspect("ployz volume ls".into())));
+        }
+        let on: Vec<&str> = copies.iter().map(|(_, server)| server.as_str()).collect();
+        let on = on.join(", ");
+        if !matches.get_flag("yes") {
+            crate::ui::confirm(
+                &format!("Delete {name} on {on}? Its data waits in the trash for 7 days."),
+                |why| {
+                    Error::coded(
+                        RpcErrorCode::ConfirmationRequired,
+                        format!("Deleting a volume needs your yes, and {why}. Nothing changed."),
+                    )
+                    .hint(Rerun::again(root).switch("yes"))
+                },
+                "Nothing changed.",
+            )?;
+        }
+        for (copy, _) in &copies {
+            environment
+                .client
+                .remove_volume_on(copy, false, None)
+                .await?;
+        }
+        Ok::<_, Error>(on)
+    })?;
+    Ok(out.done(
+        &json!({ "volume": name, "servers": removed }),
+        format!(
+            "Deleted {name} on {removed}. ployz volume trash ls --server SERVER lists its data for 7 days."
+        ),
+    )?)
+}
+
+/// Why `volume rm` keeps the Volume before it asks: a running Service still mounts it, or
+/// a Mirror still copies it.
+fn removal_refusal(volume: &Located, mirrors: &[String]) -> Result<(), Error> {
+    let name = &volume.name;
+    if let Some(first) = volume.mounts.first() {
+        return Err(Error::conflict(format!(
+            "{} still mounts {name}. Remove it and deploy first; nothing changed.",
+            volume.services()
+        ))
+        .hint(Hint::Next(format!("ployz service rm {}", first.service))));
+    }
+    if let [server, ..] = mirrors {
+        return Err(Error::conflict(format!(
+            "{name} has a mirror on {}. Remove its mirrors first; nothing changed.",
+            mirrors.join(", ")
+        ))
+        .hint(Hint::Next(format!(
+            "ployz volume mirror rm {name}-{server}"
+        ))));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "volume_tests.rs"]
+mod tests;
