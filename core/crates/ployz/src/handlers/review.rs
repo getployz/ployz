@@ -210,35 +210,43 @@ pub(super) fn rows(patch: &Patch, landed: &Overlay, base: &Base) -> Vec<Row> {
             service: draft.name.clone(),
             service_id: None,
             change: "new",
-            edits: setting::every(draft)
-                .into_iter()
-                .filter(|(_, value)| {
-                    !value.is_null() && value.as_array().is_none_or(|words| !words.is_empty())
-                })
-                .map(|(setting, value)| {
-                    let to = match &setting {
-                        setting::Setting::Var(key) => draft
-                            .container
-                            .environment
-                            .get(key)
-                            .map_or_else(|| "-".to_owned(), |value| said(value, &masked)),
-                        setting::Setting::Image
-                        | setting::Setting::Command
-                        | setting::Setting::Entrypoint
-                        | setting::Setting::Replicas => {
+            edits: {
+                // A new Service's rows are what it sets beyond what every new one runs.
+                let plain = setting::draft(&draft.name, &draft.container.image);
+                setting::every(draft)
+                    .into_iter()
+                    .filter(|(setting, value)| {
+                        !value.is_null()
+                            && value.as_array().is_none_or(|words| !words.is_empty())
+                            && (*value != setting.shown(&plain)
+                                || matches!(
+                                    setting,
+                                    setting::Setting::Image
+                                        | setting::Setting::Replicas
+                                        | setting::Setting::Var(_)
+                                ))
+                    })
+                    .map(|(setting, value)| {
+                        let shown = if let setting::Setting::Var(key) = &setting {
+                            let to = (draft.container.environment.get(key))
+                                .map_or_else(|| "-".to_owned(), |value| said(value, &masked));
+                            vec![(setting.to_string(), "-".to_owned(), to)]
+                        } else {
                             let mut leaf = std::collections::BTreeMap::new();
-                            leaves("", &value, &masked, &mut leaf);
-                            leaf.into_values().next().unwrap_or_default()
+                            leaves(&setting.to_string(), &value, &masked, &mut leaf);
+                            (leaf.into_iter())
+                                .map(|(path, to)| (path, "-".to_owned(), to))
+                                .collect()
+                        };
+                        Side {
+                            setting: setting.to_string(),
+                            from: Value::Null,
+                            to: value,
+                            shown,
                         }
-                    };
-                    Side {
-                        setting: setting.to_string(),
-                        from: Value::Null,
-                        to: value,
-                        shown: vec![(setting.to_string(), "-".to_owned(), to)],
-                    }
-                })
-                .collect(),
+                    })
+                    .collect()
+            },
         }
     }));
     // A settled change already runs: a Deploy of it stopped before the staged copy was dropped.

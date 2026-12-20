@@ -1,10 +1,11 @@
 //! `ployz plan` and `ployz apply`: the changes that make an Environment run what
 //! `ployz.ts` declares, shown against what its Servers run, or staged for `ployz deploy`.
 //!
-//! The CLI applies a Service's image, start command, replicas and variables, and removes a
-//! Service `ployz.ts` no longer declares. It refuses what it can't apply yet without Ployz
-//! Cloud, naming it: builds from a repository, domains, healthchecks, generated or
-//! elsewhere values, Volumes and Configs. A Sealed variable set with `ployz set --secret`
+//! The CLI applies a Service's image, start command, replicas (by region too), variables,
+//! healthcheck, limits, pre-deploy command, restart policy and stop settings, and removes a
+//! Service `ployz.ts` no longer declares. It refuses what it can't apply yet, naming it:
+//! builds from a repository, templates, domains, an order after other Services, generated
+//! or elsewhere values, Volumes and Configs. A Sealed variable set with `ployz set --secret`
 //! stays, since `ployz.ts` holds no secret.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +59,22 @@ struct Declared {
     start: Option<String>,
     replicas: Option<String>,
     env: BTreeMap<String, String>,
+    /// Each Setting the file owns besides those, as it sets it, `None` where it sets none.
+    settings: Vec<(Setting, Option<String>)>,
 }
+
+/// The Settings `ployz.ts` owns by its field, in the order they stage: a pre-deploy
+/// command before its timeout.
+const OWNED: [(&str, Setting); 8] = [
+    ("healthcheck", Setting::Healthcheck),
+    ("cpuLimit", Setting::CpuLimit),
+    ("memLimit", Setting::MemLimit),
+    ("restartPolicy", Setting::RestartPolicy),
+    ("preDeployCommand", Setting::PreDeployCommand),
+    ("preDeployTimeout", Setting::PreDeployTimeout),
+    ("stopGracePeriod", Setting::StopGracePeriod),
+    ("stopSignal", Setting::StopSignal),
+];
 
 /// The Project `ployz.ts` names, and its Services.
 #[derive(Debug, PartialEq)]
@@ -155,15 +171,10 @@ fn changes(authoring: &Authoring, project: &Project) -> Result<Patch, Error> {
         let running = base.services().any(|(_, name, _)| *name == service.name);
         let named = match running {
             true => authoring.named(&base, &patch, service.name.as_str())?,
-            false => {
-                let draft = serde_json::from_value(json!({
-                    "name": service.name,
-                    "mode": {"mode": "replicated", "replicas": 1},
-                    "container": {"image": service.image, "pull_policy": "missing", "restart": {"name": "unless-stopped"}},
-                }))
-                .expect("a minimal Service spec");
-                Named::Draft(draft)
-            }
+            false => Named::Draft(Box::new(super::setting::draft(
+                &service.name,
+                &service.image,
+            ))),
         };
         let mut settings = vec![
             (Setting::Image, Typed::Text(service.image.clone())),
@@ -174,6 +185,27 @@ fn changes(authoring: &Authoring, project: &Project) -> Result<Patch, Error> {
         ];
         if let Some(replicas) = &service.replicas {
             settings.push((Setting::Replicas, Typed::Text(replicas.clone())));
+        }
+        for (setting, declared) in &service.settings {
+            let typed = match (declared, &named) {
+                (Some(text), _) => Typed::Text(text.clone()),
+                // A new Service starts with every default.
+                (None, Named::Draft(_)) => continue,
+                // No healthcheck declared leaves the image's own, unless one was set.
+                (None, Named::Running { specs, .. })
+                    if *setting == Setting::Healthcheck
+                        && specs.iter().all(|spec| {
+                            matches!(
+                                spec.container.healthcheck,
+                                None | Some(ployz_core::HealthcheckSpec::Disabled)
+                            )
+                        }) =>
+                {
+                    continue;
+                }
+                (None, Named::Running { .. }) => Typed::Unset,
+            };
+            settings.push((setting.clone(), typed));
         }
         for (key, value) in &service.env {
             settings.push((Setting::Var(key.clone()), Typed::Text(value.clone())));
@@ -296,16 +328,9 @@ fn service(declared: &Value) -> Result<Declared, Error> {
     for (field, what) in [
         ("build", "a build"),
         ("template", "a template"),
-        ("healthcheck", "a healthcheck"),
         ("domains", "domains"),
         ("public", "a generated domain"),
-        ("preDeployCommand", "a pre-deploy command"),
-        ("cpuLimit", "a CPU limit"),
-        ("memLimit", "a memory limit"),
         ("after", "an order after other Services"),
-        ("stopGracePeriod", "a stop grace period"),
-        ("stopSignal", "a stop signal"),
-        ("restartPolicy", "a restart policy"),
         ("replaceEntrypoint", "a replaced entrypoint"),
     ] {
         if present(field) {
@@ -326,14 +351,17 @@ fn service(declared: &Value) -> Result<Declared, Error> {
             return Err(unsupported(&format!("{name}'s start command")));
         }
     };
-    let replicas = match &declared["replicas"] {
+    let text = |value: &Value| match value {
         Value::Null => None,
-        Value::Number(count) => Some(count.to_string()),
-        Value::String(global) if global == "global" => Some(global.clone()),
-        Value::Bool(_) | Value::String(_) | Value::Array(_) | Value::Object(_) => {
-            return Err(unsupported(&format!("replicas by region on {name}")));
+        Value::String(text) => Some(text.clone()),
+        other @ (Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => {
+            Some(other.to_string())
         }
     };
+    let replicas = text(&declared["replicas"]);
+    let settings = (OWNED.iter())
+        .map(|(field, setting)| (setting.clone(), text(&declared[*field])))
+        .collect();
     let mut env = BTreeMap::new();
     for (key, entry) in declared["env"].as_object().into_iter().flatten() {
         let text = entry["value"].as_str().unwrap_or_default();
@@ -354,6 +382,7 @@ fn service(declared: &Value) -> Result<Declared, Error> {
         start,
         replicas,
         env,
+        settings,
     })
 }
 
@@ -416,24 +445,59 @@ mod tests {
         let shop = evaluated(
             r#"import { project, service } from "ployz";
 export default project("shop", { services: [
-  service("web", { image: "nginx:1.29-alpine", start: "nginx -g 'daemon off;'", replicas: 2, env: { LOG_LEVEL: "info" } }),
+  service("web", {
+    image: "nginx:1.29-alpine",
+    start: "nginx -g 'daemon off;'",
+    replicas: { fsn: 2 },
+    env: { LOG_LEVEL: "info" },
+    healthcheck: { path: "/health", timeoutSeconds: 60 },
+    cpu: 0.5,
+    memory: 1,
+    preDeploy: ["npm", "run", "migrate"],
+    stopSignal: "SIGINT",
+  }),
 ] });"#,
         );
+        let [web] = &project(&shop).unwrap().services[..] else {
+            panic!("one Service");
+        };
+        assert_eq!(web.start.as_deref(), Some("nginx -g 'daemon off;'"));
+        assert_eq!(web.replicas.as_deref(), Some(r#"{"fsn":2}"#));
         assert_eq!(
-            project(&shop).unwrap().services,
-            [Declared {
-                name: ServiceName::parse("web").unwrap(),
-                image: "nginx:1.29-alpine".into(),
-                start: Some("nginx -g 'daemon off;'".into()),
-                replicas: Some("2".into()),
-                env: BTreeMap::from([("LOG_LEVEL".into(), "info".into())]),
-            }]
+            web.env,
+            BTreeMap::from([("LOG_LEVEL".into(), "info".into())])
         );
+        let set = |wanted: &Setting| {
+            (web.settings.iter())
+                .find(|(setting, _)| setting == wanted)
+                .and_then(|(_, text)| text.clone())
+        };
+        // Each value is one `ployz set` takes, so it stages as the same Setting would.
+        let mut spec = super::super::setting::draft(&web.name, &web.image);
+        for (setting, text) in &web.settings {
+            if let Some(text) = text {
+                setting
+                    .write(&mut spec, super::super::setting::To::Text(text.clone()))
+                    .unwrap();
+            }
+        }
+        assert_eq!(set(&Setting::RestartPolicy), None);
+        assert_eq!(spec.container.stop_signal.as_deref(), Some("SIGINT"));
+        assert_eq!(
+            spec.pre_deploy.unwrap().command.as_slice(),
+            ["npm", "run", "migrate"]
+        );
+        assert!(matches!(
+            spec.container.healthcheck,
+            Some(ployz_core::HealthcheckSpec::Http(ref check)) if check.timeout_seconds == 60
+        ));
+        assert!(spec.container.resources.cpu_nanos.is_some());
+        assert!(spec.container.resources.memory_bytes.is_some());
         for (refused, named) in [
             (r#"service("web", { repo: "acme/web" })"#, "repository"),
             (
-                r#"service("web", { image: "x", healthcheck: { command: "true" } })"#,
-                "healthcheck",
+                r#"service("web", { image: "x", domains: [domain("shop.example.com")] })"#,
+                "domains",
             ),
             (
                 r#"service("web", { image: "x", env: { KEY: secret.generate(32) } })"#,
@@ -445,7 +509,7 @@ export default project("shop", { services: [
             ),
         ] {
             let source = format!(
-                "import {{ project, service, secret }} from \"ployz\";\nexport default project(\"shop\", {{ services: [{refused}] }});"
+                "import {{ project, service, secret, domain }} from \"ployz\";\nexport default project(\"shop\", {{ services: [{refused}] }});"
             );
             let error = project(&evaluated(&source)).unwrap_err().to_string();
             assert!(error.contains(named), "{refused}: {error}");

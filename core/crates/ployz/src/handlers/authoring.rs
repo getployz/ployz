@@ -316,13 +316,14 @@ impl Authoring {
                     .hint(Hint::Undo(format!("ployz discard {name}"))));
                 }
                 let mut identity = None;
-                let mut edits = Vec::new();
+                let mut changes = Vec::new();
                 for spec in &specs {
-                    let to = self.to(setting, &typed, spec, &mut identity)?;
-                    edits.push(setting.edit(spec, to)?);
+                    let was = super::setting::with_staged(spec, patch, id);
+                    let to = self.to(setting, &typed, &was, &mut identity)?;
+                    changes.push(setting.edits(&was, to)?);
                 }
-                edits.dedup();
-                let [edit] = &edits[..] else {
+                changes.dedup();
+                let [edits] = &changes[..] else {
                     return Err(Error::conflict(format!(
                         "{name}'s copies run different {setting} values; finish the deploy that left them so first."
                     )));
@@ -337,7 +338,9 @@ impl Authoring {
                         }),
                     );
                 }
-                patch.stage(id, name, edit.clone());
+                for edit in edits {
+                    patch.stage(id, name.clone(), edit.clone());
+                }
             }
             Named::Draft(mut spec) => {
                 let mut identity = None;
@@ -345,9 +348,7 @@ impl Authoring {
                 if identity.is_some() {
                     spec.container.sealed_identity = identity;
                 }
-                let edit = setting.edit(&spec, to)?;
-                edit.land(&mut spec)
-                    .expect("an edit made from the draft lands on it");
+                setting.write(&mut spec, to)?;
                 patch.put_new(*spec);
             }
         }

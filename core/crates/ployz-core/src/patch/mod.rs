@@ -376,7 +376,17 @@ pub fn edits_to(
     from: &crate::ResolvedServiceSpec,
     to: &RequestedServiceSpec,
 ) -> Result<Vec<Edit>, Unreachable> {
-    let was = from.to_requested();
+    edits_between(&from.to_requested(), to)
+}
+
+/// The edits that make `was` into `to`, each from what `was` holds.
+///
+/// # Errors
+/// [`Unreachable`] when `to` differs from `was` in a way no edit carries.
+pub fn edits_between(
+    was: &RequestedServiceSpec,
+    to: &RequestedServiceSpec,
+) -> Result<Vec<Edit>, Unreachable> {
     let (old, new) = (&was.container, &to.container);
     let mut edits = Vec::new();
     let mut edit = |changed: bool, made: Edit| {
@@ -463,7 +473,7 @@ pub fn edits_to(
             to: new.stop_signal.clone(),
         }),
     );
-    let (replicas_was, replicas_now) = (Replicas::of(&was), Replicas::of(to));
+    let (replicas_was, replicas_now) = (Replicas::of(was), Replicas::of(to));
     edit(
         replicas_was != replicas_now,
         Edit::Replicas(Change {
@@ -508,7 +518,7 @@ pub fn edits_to(
                 .find(|config| config.name == *name)
                 .map(|config| config.content.clone())
         };
-        let (before, after) = (content(&was), content(to));
+        let (before, after) = (content(was), content(to));
         edit(
             before != after,
             Edit::Config {

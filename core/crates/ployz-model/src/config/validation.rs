@@ -103,30 +103,7 @@ pub enum ServiceSettingInput {
 /// # Errors
 /// Returns ConfigError for an unknown field, invalid shape, unsupported value, or out-of-range setting.
 pub fn parse_service_setting(input: Value) -> Result<Value, ConfigError> {
-    let field = input
-        .get("field")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let value = input.get("value").cloned();
-    let own_words = match (field.as_str(), value) {
-        ("replicas", Some(rows @ Value::Array(_))) => {
-            serde_json::from_value::<Replicas>(rows).err()
-        }
-        ("placement", Some(placement @ Value::Object(_))) => {
-            serde_json::from_value::<crate::PlacementPreferences>(placement).err()
-        }
-        _ => None,
-    };
-    let mut setting: ServiceSettingInput =
-        serde_json::from_value(input).map_err(|_| match own_words {
-            Some(error) => ConfigError {
-                path: field.clone(),
-                message: error.to_string(),
-            },
-            None => ConfigError::at("setting", expected(&field)),
-        })?;
-    setting.normalize()?;
+    let setting = ServiceSettingInput::parse(input)?;
     Ok(serde_json::to_value(setting)
         .expect("setting is JSON")
         .get_mut("value")
@@ -356,6 +333,37 @@ fn variant_changed() -> ! {
 }
 
 impl ServiceSettingInput {
+    /// Decode and normalize one setting, `{"field": "cpuLimit", "value": 2}`.
+    ///
+    /// # Errors
+    /// Returns ConfigError for an unknown field, invalid shape, unsupported value, or
+    /// out-of-range setting.
+    pub fn parse(input: Value) -> Result<Self, ConfigError> {
+        let field = input
+            .get("field")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let own_words = match (field.as_str(), input.get("value").cloned()) {
+            ("replicas", Some(rows @ Value::Array(_))) => {
+                serde_json::from_value::<Replicas>(rows).err()
+            }
+            ("placement", Some(placement @ Value::Object(_))) => {
+                serde_json::from_value::<crate::PlacementPreferences>(placement).err()
+            }
+            _ => None,
+        };
+        let mut setting: Self = serde_json::from_value(input).map_err(|_| match own_words {
+            Some(error) => ConfigError {
+                path: field.clone(),
+                message: error.to_string(),
+            },
+            None => ConfigError::at("setting", expected(&field)),
+        })?;
+        setting.normalize()?;
+        Ok(setting)
+    }
+
     fn normalized(mut self) -> Result<Self, ConfigError> {
         self.normalize()?;
         Ok(self)

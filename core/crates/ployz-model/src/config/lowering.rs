@@ -836,7 +836,10 @@ fn lower_ports(
 }
 
 /// The pre-deploy hook: the Service's own command, then each setup command.
-fn lower_hook(
+///
+/// # Errors
+/// A setup command that is empty or too long.
+pub fn lower_hook(
     pre_deploy_command: Option<&ServiceCommand>,
     setup_commands: Vec<String>,
     timeout_seconds: Option<u16>,
@@ -934,7 +937,9 @@ const HEALTHCHECK_TIMEOUT_MILLIS: u64 = 5_000;
 const HEALTHCHECK_START_INTERVAL_MILLIS: u64 = 1_000;
 const HEALTHCHECK_RETRIES: u32 = 3;
 
-fn command_healthcheck(command: &ServiceCommand, timeout_seconds: u16) -> HealthcheckSpec {
+/// The check a command healthcheck runs, given `timeout_seconds` for its first pass.
+#[must_use]
+pub fn command_healthcheck(command: &ServiceCommand, timeout_seconds: u16) -> HealthcheckSpec {
     let timeout = u64::from(timeout_seconds) * 1_000;
     let test = match command {
         ServiceCommand::Line(line) => vec!["CMD-SHELL".to_owned(), line.clone()],
