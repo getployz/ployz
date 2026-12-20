@@ -17,6 +17,7 @@ const TRY_PROMISE_ALLOWLIST = new Set([
   "modules/github/github-oidc.server.ts",
   "modules/github/github-authority.server.ts",
   "modules/cluster-domain/hosted-dns.server.ts",
+  "modules/live-cluster/registry-host.server.ts",
   "modules/cluster-domain/ingress-probe.server.ts",
   "modules/config-store/store-sdk.server.ts",
   "modules/template-catalog/template-catalog.server.ts",

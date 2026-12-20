@@ -40,7 +40,7 @@ const BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like
  * Pages a cold load must keep cheap: at most one session lookup, and content (`shows`) that never waits on the Cluster.
  */
 const pages = {
-  projects: { path: "~", shows: "Projects aren’t in the dashboard yet" },
+  projects: { path: "~", shows: "Connect to your servers" },
 };
 
 /**
