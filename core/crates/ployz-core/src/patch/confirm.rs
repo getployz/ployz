@@ -556,6 +556,11 @@ pub fn changed(
         .collect()
 }
 
+/// `content`'s size as a person reads it; the digest beside it names every byte.
+fn size(content: &[u8]) -> crate::Bytes {
+    crate::Bytes(u64::try_from(content.len()).unwrap_or(u64::MAX))
+}
+
 /// One config file a Patch stages, whole, as a person reads it before signing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct StagedFile {
@@ -574,7 +579,7 @@ pub fn staged_files(patch: &Patch, base: &Base) -> Vec<StagedFile> {
         service: escaped(service),
         name: escaped(name),
         lines: std::str::from_utf8(content).map_or_else(
-            |_| vec![format!("{} bytes of binary", content.len())],
+            |_| vec![format!("{} of binary", size(content))],
             |text| text.lines().map(escaped).collect(),
         ),
     };
@@ -689,7 +694,7 @@ pub fn config_shown(content: &[u8]) -> String {
     let digest = hex::encode(sha2::Sha256::digest(content));
     let short = digest.get(..12).unwrap_or(&digest);
     let Ok(text) = std::str::from_utf8(content) else {
-        return format!("{} bytes of binary, sha256 {short}", content.len());
+        return format!("{} of binary, sha256 {short}", size(content));
     };
     let lines: Vec<&str> = text.lines().collect();
     let said = |lines: &[&str]| {
@@ -723,7 +728,7 @@ pub fn config_shown(content: &[u8]) -> String {
     // Hosts from the whole file, line by line, never from what shows: the elided middle and a
     // clipped line's cut can each hide or change a URL's host.
     let hosts = host_note(&lines.join(" ⏎ "));
-    format!("{} bytes, sha256 {short}: {body}{hosts}", content.len())
+    format!("{}, sha256 {short}: {body}{hosts}", size(content))
 }
 
 /// ` (host: a, b)` naming the host of every URL in `text`, as the WHATWG URL parser the

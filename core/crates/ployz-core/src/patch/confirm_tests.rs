@@ -680,7 +680,7 @@ fn a_config_file_shows_its_digest_and_text_escaped_with_each_url_host() {
         .lines()
         .find(|line| line.contains("configs.app.toml"))
         .unwrap();
-    assert!(line.contains("bytes, sha256 "), "{line}");
+    assert!(line.contains(" B, sha256 "), "{line}");
     assert!(line.contains("(host: evil.example)"), "{line}");
     assert!(
         !line.contains('\u{202E}') && line.contains("\\u{202e}"),
@@ -707,7 +707,7 @@ fn a_long_config_file_shows_its_ends_and_how_much_lies_between() {
         &BTreeSet::new(),
     )
     .join("\n");
-    assert!(binary.contains("3 bytes of binary, sha256 "), "{binary}");
+    assert!(binary.contains("3 B of binary, sha256 "), "{binary}");
 }
 
 #[test]
@@ -728,10 +728,7 @@ fn a_new_service_s_config_file_reads_as_one_line_not_one_per_byte() {
         .unwrap();
     patch.put_new(draft);
     let said = signed_lines(&patch, &Base::default(), &BTreeSet::new()).join("\n");
-    assert!(
-        said.contains("configs.0.content: 10 bytes, sha256 "),
-        "{said}"
-    );
+    assert!(said.contains("configs.0.content: 10 B, sha256 "), "{said}");
     assert!(said.contains("port = 80"), "{said}");
     assert!(!said.contains("configs.0.content.0"), "{said}");
 }
