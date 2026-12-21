@@ -40,7 +40,7 @@ Green is all ten tests passing, each in under a second. `a_clean_key_change_leav
 | `an_exit_code_docker_reported_is_no_evidence_the_command_ended` | `exit_code_ends` | 3 |
 | `a_cleared_doubt_drops_the_tie_it_owns_only_after_the_lock` | `drops_under_lock` (breaks no re-entry) | 3 |
 
-Each test's doc comment tells the real run it replays. `Stopped(seen)` leaves a doubt with no recheck, as `Bound::stopped` does since df4e9be1c9; the model gave it one until this skill was written.
+Each test's doc comment tells the real run it replays.
 
 ## Read a counterexample
 
