@@ -54,9 +54,9 @@ class AgentDocsTest(unittest.TestCase):
 
     def test_a_feature_map_docs_ref_to_a_moved_page_or_heading_fails(self):
         root = repo({
-            "docs/user/services/volumes.md": "# Volumes\n## Storage limits\n```sh\n# Choose a limit\n```\n## Good to know\n## Good to know\n",
+            "docs/user/services/volumes.md": "# Volumes\n## Storage limits\n```sh\n# Choose a limit\n```\n## Good to know\n## Good to know\n## Good to know\n",
             "dashboard/self-host/README.md": "# Self-host\n",
-            ".agents/feature-map/volumes.md": "- **Docs:** services/volumes.md#storage-limits, services/volumes.md#good-to-know-1\n"
+            ".agents/feature-map/volumes.md": "- **Docs:** services/volumes.md#storage-limits, services/volumes.md#good-to-know-2\n"
                                               "- **Docs:** dashboard/self-host/README.md, **undocumented**\n"
                                               "- **Docs:** services/volumes.md#choose-a-limit\n"
                                               "- **Docs:** services/settings.md#memory-limit\n"

@@ -188,7 +188,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) for `--volume` · Cloud: no (Standalone) or local Cloud
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon: absent in 0.3.19; silent (CI) deploys need `parent-versions.v1` on every Server, so a mixed cluster with a 0.3 Server refuses them
-- **Docs:** servers/devices-and-keys.md#manage-agent-keys
+- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
 
 ### SRV-30 Narrow or widen a key's scope
 - **Surface:** CLI
@@ -197,7 +197,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/devices-and-keys.md#manage-agent-keys
+- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
 
 ### SRV-31 Rotate a CI or agent key
 - **Surface:** CLI
@@ -206,7 +206,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/devices-and-keys.md#manage-agent-keys
+- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
 
 ### SRV-32 Remove a leaked CI or agent key
 - **Surface:** CLI
@@ -215,7 +215,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-service-floor
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/devices-and-keys.md#manage-agent-keys
+- **Docs:** servers/devices-and-keys.md#remove-a-key
 
 ### SRV-33 Change a server's name, labels, roles, public IP or build concurrency
 - **Surface:** CLI

@@ -227,7 +227,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** runner→Server: when any Server running a replica runs an older Ployz, every replica replaces instead
-- **Docs:** reference/service-settings.md#scale
+- **Docs:** troubleshooting/deployments.md#my-new-limit-didnt-apply
 
 ### SVC-27 Override the start command
 - **Surface:** CLI
@@ -380,7 +380,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/variables.md#variables-ployz-provides
+- **Docs:** services/variables.md#add-a-variable
 
 ### SVC-44 Ployz refuses variables Linux can't start
 - **Surface:** CLI
