@@ -322,8 +322,7 @@ where
 }
 
 impl LocalMachine {
-    #[expect(clippy::unused_async, reason = "served by the pass-through handlers")]
-    pub async fn acquire_deploy_lease(
+    pub fn acquire_deploy_lease(
         &self,
         request: AcquireDeployLeaseRequest,
     ) -> Result<DeployLeaseAcquired, Error> {
@@ -331,8 +330,7 @@ impl LocalMachine {
         Ok(self.deploy_leases.acquire(request, Instant::now()))
     }
 
-    #[expect(clippy::unused_async, reason = "served by the pass-through handlers")]
-    pub async fn renew_deploy_lease(
+    pub fn renew_deploy_lease(
         &self,
         request: RenewDeployLeaseRequest,
     ) -> Result<DeployLeaseRenewed, Error> {
@@ -340,8 +338,7 @@ impl LocalMachine {
         Ok(self.deploy_leases.renew(&request, Instant::now()))
     }
 
-    #[expect(clippy::unused_async, reason = "served by the pass-through handlers")]
-    pub async fn release_deploy_lease(
+    pub fn release_deploy_lease(
         &self,
         request: ReleaseDeployLeaseRequest,
     ) -> Result<DeployLeaseReleased, Error> {

@@ -1090,7 +1090,6 @@ async fn a_trash_restore_is_fenced_on_the_volume_its_entry_was() {
                     resend_key: ployz_core::DeployLeaseResendKey::random(),
                     ttl_seconds: 60,
                 })
-                .await
                 .unwrap();
             let ployz_core::DeployLeaseAcquired::Granted { lease_id, .. } = acquired else {
                 panic!("a free Environment is granted, got {acquired:?}");

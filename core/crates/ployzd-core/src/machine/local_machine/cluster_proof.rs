@@ -10,11 +10,7 @@ impl LocalMachine {
     /// # Errors
     /// [`Error::Unavailable`] when this Server holds no Sealing Key, the call came over no
     /// management connection, or the proof doesn't open for it.
-    #[expect(clippy::unused_async, reason = "served by the pass-through handlers")]
-    pub async fn prove_cluster(
-        &self,
-        request: ProveClusterRequest,
-    ) -> Result<ClusterProven, Error> {
+    pub fn prove_cluster(&self, request: ProveClusterRequest) -> Result<ClusterProven, Error> {
         let Caller::Management(client) = self.call().caller() else {
             return Err(Error::Unavailable(
                 "A cluster proof opens only for the management connection it was sealed for.",
