@@ -3,7 +3,7 @@ name: verify-certificate-transfer
 description: Model-check one certificate transfer between two holders of a hostname (the source's check and pick in one step, the recipient's checks before asking, during the send and before keeping the bytes, oversized hints, expiry, restarts) through policy writes that arrive late or never, two pins at one revision, a clear, and role or binding changes, with the Stateright model in core/crates/ployz-verify/src/certificate_transfer.rs, which calls ployz_decide::certificate_transfer. Use when a change touches core/crates/ployz-decide/src/certificate_transfer.rs (Policy::admits, agrees, usable, remaining, transfer, chosen, withhold), facts, serves, fetches or Exchange (publish, fetch, serve, revoked) in core/crates/ployzd-core/src/certificates/peer.rs, round in certificates.rs, the pull task fetch in certificates/service/tasks.rs, Service::adopt in certificates/service.rs, or certificate_policy in core/crates/ployzd-core/src/machine/waypost/setting.rs.
 covers:
   - core/crates/ployz-decide/src/certificate_transfer.rs: Offer, Policy, Policy::admits, Facts, agrees, usable, remaining, transfer, chosen, withhold
-  - core/crates/ployzd-core/src/certificates/peer.rs: facts, serves, fetches, budget, Exchange::publish, Exchange::fetch, Exchange::serve, Exchange::revoked
+  - core/crates/ployzd-core/src/certificates/peer.rs: facts, serves, fetches, Exchange::publish, Exchange::fetch, Exchange::serve, Exchange::revoked
   - core/crates/ployzd-core/src/certificates.rs: round
   - core/crates/ployzd-core/src/certificates/service/tasks.rs: fetch
   - core/crates/ployzd-core/src/certificates/service.rs: Service::adopt
@@ -36,7 +36,7 @@ cd core && cargo nextest run -p ployz-verify --all-features --locked -E 'test(/^
 
 Six tests take about three seconds together. Green means all six pass:
 
-- `a_transfer_carries_only_the_recipients_current_certificate` checks the shipped decisions over 573,594 states, depth 21. Both properties hold and every `sometimes` row is reached.
+- `a_transfer_carries_only_the_recipients_current_certificate` checks the shipped decisions over 454,970 states. Both properties hold and every `sometimes` row is reached.
 - Five tests each take out one rule (`Mutation`) and print the shortest run that breaks a property:
   - `RevisionOnly`: an offer at the policy's revision passes without its kind or fingerprint, so the other writer's pin at the same revision gets through. Breaks "faithful".
   - `IgnoreExpiry`: an expired offer is taken. Breaks "faithful".
@@ -64,4 +64,5 @@ The model leaves these out:
 - the source's own refusal. Only the recipient's adoption is a property, so dropping `transfer` from `chosen` stays green: the recipient's checks still refuse the bytes. A pair handed to a peer outside the role is not checked here;
 - reading the pair from disk at send time (`Installs::read`); a read that fails is a refused `Serve`;
 - which holder the recipient pulls from (`plan::pull`), how long a refused holder is passed over, and the bundle's bytes and chain, which `Material::from_transfer` validates;
-- the transfer budget and timeouts, taken as `Interrupt`.
+- the transfer budget and timeouts, taken as `Interrupt`;
+- the policy binding. No two ACME rounds share a revision and a pin ignores the binding, so `Policy::admits`'s binding test (and `Service::adopt`'s against `target.binding`) is never exercised.

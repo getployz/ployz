@@ -35,7 +35,7 @@ cd core && cargo nextest run -p ployz-verify --all-features --locked -E 'test(/^
 
 Eleven tests take about four seconds together. Green means all eleven pass:
 
-- `the_reader_is_safe_and_converges_everywhere` checks the shipped decisions over 1,191,486 states, depth 22, from a start with a scan and one without.
+- `the_reader_is_safe_and_converges_everywhere` checks the shipped decisions over 974,670 states, from a start with a scan and one without.
 - `broken_controls_have_shortest_counterexamples` takes out one control at a time (`Fault`) and prints the shortest run that breaks its property:
   - `UnreadAsEmpty` breaks "inspected": an unread side is taken as an empty scan.
   - `AcceptStale` breaks "fresh": a reply installs against the generation it asked for, not the live one.
