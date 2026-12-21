@@ -127,10 +127,9 @@ impl Environment {
                 .ask(&writer, &volume.docker, MirrorAsk::List)
                 .await
                 .map_err(|error| {
-                    Error::coded(
-                        RpcErrorCode::Unavailable,
-                        format!("{server} didn't list {name}'s Mirrors, so it can't be deleted yet: {error}. Nothing changed."),
-                    )
+                    error.context(format!(
+                        "{server} didn't list {name}'s Mirrors, so it can't be deleted yet. Nothing changed."
+                    ))
                 })?;
             return Ok((crate::volume::mirror::mirrors(listed).iter())
                 .map(|mirror| self.server(mirror.to))
@@ -206,9 +205,10 @@ pub(in crate::handlers) fn remove(root: &ArgMatches, out: Answer) -> Result<Done
         let leases = Leases::acquire(&environment.client, &ask, &machines)
             .await
             .map_err(|error| {
-                Error::coded(
+                Error::caused(
                     RpcErrorCode::Unavailable,
-                    format!("{error} Nothing changed."),
+                    "Another Deploy still holds this Environment on a Server. Nothing changed.",
+                    error,
                 )
             })?;
         let removed = delete_leased(&mut environment, &name, &asked, &leases).await;
@@ -268,13 +268,8 @@ async fn delete_leased(
             } else {
                 format!("Deleted it on {}", deleted.join(", "))
             };
-            return Err(Error::coded(
-                error.code,
-                format!(
-                    "{} refused to delete {name}: {}. {done}.",
-                    copy.server, error.message
-                ),
-            ));
+            return Err(Error::from(error)
+                .context(format!("{} refused to delete {name}. {done}.", copy.server)));
         }
         deleted.push(copy.server.clone());
     }
