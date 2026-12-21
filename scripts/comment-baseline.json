@@ -73,7 +73,6 @@
 "core/crates/ployz-client/src/patch.rs": 5,
 "core/crates/ployz-client/src/provisioning.rs": 9,
 "core/crates/ployz-client/src/provisioning/bootstrap.rs": 1,
-"core/crates/ployz-client/src/published/mod.rs": 1,
 "core/crates/ployz-client/src/sdk.rs": 3,
 "core/crates/ployz-client/src/sdk/agent.rs": 3,
 "core/crates/ployz-client/src/sdk/build.rs": 1,
