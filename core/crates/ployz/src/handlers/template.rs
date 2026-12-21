@@ -300,9 +300,10 @@ fn size(gib: u64) -> ProvisionedVolumeMaximumBytes {
 fn generated() -> Result<String, Error> {
     let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes).map_err(|error| {
-        Error::coded(
+        Error::caused(
             ployz_core::RpcErrorCode::Internal,
-            format!("This computer gave no random bytes for a password: {error}."),
+            "This computer gave no random bytes for a password.",
+            error,
         )
     })?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
