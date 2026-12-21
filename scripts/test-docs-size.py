@@ -28,6 +28,23 @@ class DocsSizeTest(unittest.TestCase):
             "scripts/docs-size.py: `gone.md` is no page; drop its ceiling",
         ])
 
+    def test_a_ceiling_over_the_budget_can_not_rise(self):
+        root = repo({"docs/user/big.md": 20_100, "docs/user/small.md": 900, "docs/user/new.md": 17_000,
+                     "docs/user/moved.md": 18_000})
+        base = {"big.md": 20_000, "small.md": 800, "old.md": 18_000}
+        ceilings = {"big.md": 20_100, "small.md": 900, "new.md": 17_000, "moved.md": 18_000}
+        self.assertEqual(size["check"](root, ceilings, base), [
+            "scripts/docs-size.py: `big.md` ceiling rises from 20000 to 20100, over the 16000-byte budget; a page over "
+            "its budget can only shrink, so rewrite the paragraph you touched instead, see docs/user/STYLE.md",
+        ])
+        del base["old.md"]
+        self.assertEqual(size["check"](root, ceilings, base)[1:], [
+            "scripts/docs-size.py: `moved.md` ceiling rises from 16000 to 18000, over the 16000-byte budget; a page over "
+            "its budget can only shrink, so rewrite the paragraph you touched instead, see docs/user/STYLE.md",
+            "scripts/docs-size.py: `new.md` ceiling rises from 16000 to 17000, over the 16000-byte budget; a page over "
+            "its budget can only shrink, so rewrite the paragraph you touched instead, see docs/user/STYLE.md",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
