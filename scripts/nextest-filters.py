@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = "core/.config/nextest.toml"
 SCOPES = {"package", "binary_id"}
+KNOWN = SCOPES | {"test", "binary", "kind", "all", "none"}
 TOKEN = re.compile(r"\s*(?:(?P<op>[()|&!])|(?P<word>and|or|not)\b|(?P<atom>[a-z_]+)\()")
 
 
@@ -26,9 +27,7 @@ class Atom:
         if self.kind == "none":
             return False
         value = {"test": test["name"], "package": test["package"], "binary_id": test["binary_id"],
-                 "binary": test["binary"], "kind": test["kind"]}.get(self.kind)
-        if value is None:
-            raise SyntaxError(f"`{self}` is not a predicate this check reads")
+                 "binary": test["binary"], "kind": test["kind"]}[self.kind]
         arg = self.arg
         if arg.startswith("="):
             return value == arg[1:]
@@ -156,11 +155,11 @@ def problems(config: str, listing: dict, members: set[str]) -> list[str]:
             except SyntaxError as error:
                 found.append(f"{where}: {error}")
                 continue
-            try:
-                selected = [test for test in all_tests if holds(tree, test)]
-            except SyntaxError as error:
-                found.append(f"{where}: {error}")
+            unknown = [str(atom) for atom, _ in pinned_atoms(tree) if atom.kind not in KNOWN]
+            if unknown:
+                found.append(f"{where}: `{unknown[0]}` is not a predicate this check reads")
                 continue
+            selected = [test for test in all_tests if holds(tree, test)]
             for atom, package in pinned_atoms(tree):
                 if atom.kind in {"all", "none"}:
                     continue
