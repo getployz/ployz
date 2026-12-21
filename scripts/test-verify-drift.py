@@ -29,7 +29,8 @@ class VerifyDriftTest(unittest.TestCase):
             (root / "core").mkdir()
             for name in ["moved.rs", "kept.rs"]:
                 (root / "core" / name).write_text("fn a() {}\n")
-            (root / "core/symbols.rs").write_text("// fn gone() {}\npub(crate) async fn kept() {}\nenum E {\n    Variant,\n}\n")
+            (root / "core/symbols.rs").write_text("// fn gone() {}\nuse other::moved;\npub(crate) async fn kept() {\n    moved(1);\n"
+                                                 "    let local = 2;\n}\nenum E {\n    Variant(u8),\n}\n")
             git("add", ".")
             git("commit", "-qm", "base")
             sync = git("rev-parse", "HEAD")
@@ -42,7 +43,7 @@ class VerifyDriftTest(unittest.TestCase):
             skill(root, "verify-gone", ["core/gone.rs"], sync)
             skill(root, "verify-bare", [], "")
             skill(root, "verify-foreign", ["core/kept.rs"], "0" * 40)
-            skill(root, "verify-symbols", ["core/symbols.rs: kept, E::Variant, gone"], sync)
+            skill(root, "verify-symbols", ["core/symbols.rs: kept, E::Variant, gone, moved, local"], sync)
             skill(root, "verify-removed", ["core/kept.rs"], sync,
                   ["core/gone.rs", "core/symbols.rs: gone", "core/moved.rs: b", "core/symbols.rs: gone, kept"])
             git("add", ".")
@@ -59,6 +60,10 @@ class VerifyDriftTest(unittest.TestCase):
                 "verify-removed: removed: lists core/symbols.rs: gone, kept, which is back; move it under covers: and "
                 "bring the model in line",
                 "verify-symbols: covers gone in core/symbols.rs, which no longer defines it; point covers: at what "
+                "replaced it and bring the model in line, or move the entry under removed:",
+                "verify-symbols: covers moved in core/symbols.rs, which no longer defines it; point covers: at what "
+                "replaced it and bring the model in line, or move the entry under removed:",
+                "verify-symbols: covers local in core/symbols.rs, which no longer defines it; point covers: at what "
                 "replaced it and bring the model in line, or move the entry under removed:",
                 "verify-unsynced: empty sync:; set it to the commit you last checked the model against",
             ])
