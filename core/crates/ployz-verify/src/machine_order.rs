@@ -14,8 +14,8 @@
 //! decision calls `CopyRotation::edge`. Each actor takes one step at a time:
 //!
 //! - **Create A** (`create_and_start` in container.rs): the create lock, the caller's
-//!   access, `Lifecycle::checked_replaces`, which refuses the create when Docker no longer
-//!   holds A0, Docker's create (the slow step, 10 to 22 s on a slow disk), then
+//!   access, `Lifecycle::checked_replaces`, Docker's create (the slow step, 10 to 22 s on a
+//!   slow disk), then
 //!   `put_created` (spec_store.rs), one transaction that writes the spec and records that
 //!   A1 replaces A0 only if A0 is In or Held then. Then `service_turn`: A's claim and the
 //!   gate shared, the caller's access again, and A1's start. Later the same caller writes
@@ -206,8 +206,7 @@ enum Op {
     Check,
     /// [`Broken::RecordReadBeforeCreate`]: A0's rotation, read before Docker's create.
     ReadEarly,
-    /// `checked_replaces`: the create is refused when Docker no longer holds A0.
-    CheckReplaces,
+    CheckedReplaces,
     /// Docker's create of A1: the slow step.
     DockerCreate,
     /// `put_created`: the spec and, when A0 is In or Held, the replacement record.
@@ -253,8 +252,6 @@ enum Broken {
     KeysWithoutCreates,
     /// A key change takes the gate before the create lock, against [`Claim`]'s order.
     KeysGateFirst,
-    /// The create reads the replaced copy's rotation before Docker's create, as the check
-    /// of the replaced copy once did, and records the replacement on that read.
     RecordReadBeforeCreate,
     /// A rotation write, start, stop or removal takes the gate alone, not its Service's
     /// claim, and `set_rotation_from` writes without comparing.
@@ -327,8 +324,7 @@ struct State {
     stops_overlapped: bool,
     in_write_during_create: bool,
     record_skipped: bool,
-    /// Ghost: `checked_replaces` refused the create because A0 was removed.
-    replaced_gone: bool,
+    refused_replaced_gone: bool,
     recorded: bool,
     volumes_dropped: bool,
     volumes_kept_with_record: bool,
@@ -523,7 +519,7 @@ impl MachineOrder {
                 self.has(Broken::RecordReadBeforeCreate)
                     .then_some(Op::ReadEarly),
             )
-            .chain([Op::CheckReplaces, Op::DockerCreate, Op::PutCreated])
+            .chain([Op::CheckedReplaces, Op::DockerCreate, Op::PutCreated])
             .chain(acquire(self.create_commit()))
             .chain([Op::Check, Op::StartA1, Op::Release])
             .chain(acquire(self.finish(&Work::Service(Service::A))))
@@ -789,7 +785,7 @@ impl Model for MachineOrder {
                 stops_overlapped: false,
                 in_write_during_create: false,
                 record_skipped: false,
-                replaced_gone: false,
+                refused_replaced_gone: false,
                 recorded: false,
                 volumes_dropped: false,
                 volumes_kept_with_record: false,
@@ -829,9 +825,9 @@ impl Model for MachineOrder {
                 }
             }
             Op::ReadEarly => state.early = state.rotation(Copy::A0),
-            Op::CheckReplaces => {
+            Op::CheckedReplaces => {
                 if !state.running(Copy::A0) {
-                    state.replaced_gone = true;
+                    state.refused_replaced_gone = true;
                     Self::refuse(&mut state, actor);
                 }
             }
@@ -1047,7 +1043,7 @@ impl Model for MachineOrder {
                 ),
                 Property::sometimes(
                     "a create whose replaced copy was removed first is refused before Docker's create",
-                    |_, state: &State| state.replaced_gone && !state.a1_running,
+                    |_, state: &State| state.refused_replaced_gone && !state.a1_running,
                 ),
                 Property::sometimes(VOLUMES_DROPPED, |_, state: &State| state.volumes_dropped),
                 Property::sometimes(
@@ -1093,7 +1089,7 @@ impl MachineOrder {
             Op::Acquire(claim) => format!("takes {claim:?}"),
             Op::Check => "checks the caller's access".to_owned(),
             Op::ReadEarly => "reads A0's rotation before Docker's create (Broken)".to_owned(),
-            Op::CheckReplaces => "checked_replaces asks Docker for A0".to_owned(),
+            Op::CheckedReplaces => "checked_replaces asks Docker for A0".to_owned(),
             Op::DockerCreate => "Docker creates A1 (the slow step)".to_owned(),
             Op::PutCreated => "put_created writes A1's spec and maybe the replacement".to_owned(),
             Op::StartA1 => "starts A1".to_owned(),
