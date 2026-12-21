@@ -365,7 +365,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixture assertions")]
     fn get_shows_staged_values_and_drafts_beside_what_runs() {
         let web = running("web", "0123456789abcdef0123456789abcdef");
         let base = Base::of([&web], true);

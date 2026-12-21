@@ -10,8 +10,8 @@ SOURCE = "core/clippy-bans.toml"
 UNRESOLVED = "?"
 
 
-def render(bans: list[dict]) -> str:
-    lines = ["disallowed-methods = [\n"]
+def render(settings: dict, bans: list[dict]) -> str:
+    lines = [*(f"{key} = {json.dumps(value)}\n" for key, value in settings.items()), "disallowed-methods = [\n"]
     for ban in bans:
         fields = [f"path = {json.dumps(ban['path'])}"]
         if ban.get("allow-invalid"):
@@ -25,6 +25,7 @@ def render(bans: list[dict]) -> str:
 def expected(root: Path) -> tuple[dict[str, str], list[str]]:
     source = tomllib.loads((root / SOURCE).read_text())
     bans, crates, problems = source["bans"], source["crates"], []
+    settings = source.get("settings", {})
 
     def gather(owner: str, groups: list[str]) -> list[dict]:
         out, seen = [], set()
@@ -40,7 +41,7 @@ def expected(root: Path) -> tuple[dict[str, str], list[str]]:
                 out.append({**ban, "allow-invalid": True} if group.endswith(UNRESOLVED) else ban)
         return out
 
-    files = {"core/clippy.toml": render(gather("root", source["root"]))}
+    files = {"core/clippy.toml": render(settings, gather("root", source["root"]))}
     on_disk = {path.parent.name for path in (root / "core/crates").glob("*/Cargo.toml")}
     for crate in sorted(on_disk - crates.keys()):
         problems.append(
@@ -51,7 +52,7 @@ def expected(root: Path) -> tuple[dict[str, str], list[str]]:
         problems.append(f"{SOURCE}: [crates] lists `{crate}`, which is not a crate in core/crates")
     for crate, groups in crates.items():
         if crate in on_disk and groups != source["root"]:
-            files[f"core/crates/{crate}/clippy.toml"] = render(gather(crate, groups))
+            files[f"core/crates/{crate}/clippy.toml"] = render(settings, gather(crate, groups))
     used = {group.removesuffix(UNRESOLVED) for group in [*source["root"], *(g for gs in crates.values() for g in gs)]}
     problems += [f"{SOURCE}: no crate uses the ban group `{group}`" for group in bans if group not in used]
     return files, problems

@@ -51,7 +51,6 @@ fn files(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
 }
 
 #[test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 fn an_agent_is_refused_until_it_says_why() {
     let home = tempfile::tempdir().unwrap();
     for args in [
@@ -98,7 +97,6 @@ fn an_agent_is_refused_until_it_says_why() {
 /// anything but where it points), shows as a placeholder, and no part of it reaches stdout,
 /// stderr or `--json`.
 #[test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 fn a_refusal_repeats_no_value_that_did_not_parse_as_its_kind() {
     let home = tempfile::tempdir().unwrap();
     for (command, next) in [

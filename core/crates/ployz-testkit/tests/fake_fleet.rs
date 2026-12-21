@@ -1,8 +1,4 @@
 //! The fake fleet's own checks: a scenario it refuses, and the bin the agent eval runs.
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Fixed test fixtures use indexing; missing entries must fail the test."
-)]
 
 use std::{
     io::{BufRead, BufReader, Write},

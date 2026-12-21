@@ -48,7 +48,6 @@ fn reach(spec: Value, image_login: bool) -> Option<DataReach> {
 }
 
 #[test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture")]
 fn a_spec_needs_a_signature_exactly_when_it_reaches_data() {
     assert_eq!(reach(free(), false), None);
     assert_eq!(reach(free(), true), Some(DataReach::ImageLogin));

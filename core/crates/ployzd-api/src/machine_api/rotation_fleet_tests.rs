@@ -1,5 +1,3 @@
-#![expect(clippy::indexing_slicing, reason = "JSON fixture reads")]
-
 use ployzd_core::progress::Answered as _;
 use std::{
     collections::{BTreeMap, BTreeSet},

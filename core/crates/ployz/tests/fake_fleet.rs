@@ -1,8 +1,4 @@
 //! The fake fleet as the eval sees it: through the SDK's unix `Connection` seam.
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Fixed test fixtures use indexing; missing entries must fail the test."
-)]
 
 use ployz::connect::Call;
 use std::{

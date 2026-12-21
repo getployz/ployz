@@ -131,7 +131,6 @@ fn a_crash_renders_as_the_otlp_record_cloud_reads() {
 }
 
 #[test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 fn a_queued_health_change_is_posted_after_a_restart_as_its_own_event() {
     let (_root, store) = store();
     let failing = MetricMarker {
@@ -171,7 +170,6 @@ fn attribute_keys(record: &Value) -> Vec<&str> {
 }
 
 #[test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 fn a_crash_without_a_deployment_or_exit_code_omits_those_attributes() {
     let record = rendered(MetricMarker {
         deployment_id: None,
@@ -192,7 +190,6 @@ fn a_crash_without_a_deployment_or_exit_code_omits_those_attributes() {
 }
 
 #[test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 fn a_plain_failed_exit_names_its_code_and_is_not_out_of_memory() {
     let record = rendered(MetricMarker {
         kind: MarkerKind::Exit {
@@ -242,7 +239,6 @@ impl Collector {
         collector.replies.lock().unwrap().pop().unwrap()
     }
 
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     fn event_ids(&self) -> Vec<Vec<String>> {
         self.bodies
             .lock()
@@ -331,7 +327,6 @@ async fn without_a_push_target_nothing_is_posted_and_the_crashes_wait() {
 }
 
 #[tokio::test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 async fn a_post_carries_at_most_a_hundred_of_the_oldest_crashes() {
     let (_root, store) = store();
     let outbox = Outbox::open(&store).unwrap();

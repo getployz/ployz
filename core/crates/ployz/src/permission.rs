@@ -77,11 +77,6 @@ impl fmt::Display for Permission {
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::indexing_slicing,
-        reason = "the fixture is fixed; a missing entry must fail the test"
-    )]
-
     use serde_json::Value;
 
     use super::Permission;

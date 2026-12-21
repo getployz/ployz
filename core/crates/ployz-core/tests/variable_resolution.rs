@@ -1,8 +1,3 @@
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Fixed test fixtures use indexing; missing entries must fail the test."
-)]
-
 use ployz_core::config::{
     ResolveVariablesInput, VariableProducer, parse_variable_template, resolve_config_file,
     resolve_variables,

@@ -1,5 +1,3 @@
-#![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
-
 use crate::AttestKey;
 use crate::RecipientKey;
 use crate::RuleId;

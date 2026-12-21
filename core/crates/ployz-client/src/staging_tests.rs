@@ -1,5 +1,3 @@
-#![expect(clippy::indexing_slicing, reason = "fixture assertions")]
-
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 

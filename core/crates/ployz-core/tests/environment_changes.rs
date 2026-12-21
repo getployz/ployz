@@ -1,8 +1,3 @@
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Fixed test fixtures use indexing; missing entries must fail the test."
-)]
-
 use ployz_core::config::project_environment_changes;
 use serde_json::{Value, json};
 

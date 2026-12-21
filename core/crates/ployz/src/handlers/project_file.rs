@@ -1270,7 +1270,6 @@ export default project("shop", { services: [
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixture assertions")]
     fn a_config_lands_on_each_service_it_mounts_as_ployz_always_named_it() {
         let shop = declared_project(
             r#"{ services: [service("web", { image: "nginx" })], configs: [config("nginx", { files: { "site.conf": "listen 80;" }, mounts: [{ service: "web", path: "/etc/nginx/conf.d/" }] })] }"#,

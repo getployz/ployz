@@ -77,10 +77,6 @@ fn a_server_leaves_a_commit_that_holds_the_rules_workflow_to_github_actions() {
     ));
 }
 
-#[expect(
-    clippy::indexing_slicing,
-    reason = "the fixture rule approves one Service"
-)]
 mod held_rule {
     use std::collections::BTreeMap;
 

@@ -291,7 +291,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed Compose fixture")]
     fn declared_args_get_private_values_and_share_secret_cleanup() {
         use std::os::unix::fs::PermissionsExt as _;
         let root = Root::new();

@@ -722,7 +722,6 @@ fn raised(route: &Value) -> Vec<(String, u64)> {
 }
 
 #[tokio::test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 async fn caddy_answers_a_stopped_app_and_an_unknown_hostname_with_their_own_error_pages() {
     let mut harness = Harness::new();
     harness.start_caddy("{}");

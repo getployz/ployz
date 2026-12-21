@@ -1,10 +1,5 @@
 //! Current SDK evidence admission and complete per-Service operation outcomes.
 
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Test JSON fixtures assert public response fields."
-)]
-
 use ployz_core::config::{parse_runtime_preview, project_runtime_outcome};
 use ployz_core::{ConfigSpec, DeployOperation, DeployPreview, ResolvedServiceSpec};
 use serde_json::{Value, json};

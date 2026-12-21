@@ -393,7 +393,6 @@ fn a_server_nothing_is_known_about_is_unchecked() {
 // Catches `server set` taking the role back for a failure that isn't the role's, or
 // keeping it when the Server's ports are taken.
 #[test]
-#[expect(clippy::indexing_slicing, reason = "A fixed fixture.")]
 fn a_failed_follow_names_each_server_and_how_its_start_failed() {
     let machines = vec![door('a', "one"), door('b', "two"), door('c', "three")];
     let answers = vec![

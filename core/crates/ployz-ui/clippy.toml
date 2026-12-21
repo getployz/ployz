@@ -1,3 +1,4 @@
+allow-indexing-slicing-in-tests = true
 disallowed-methods = [
     { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
     { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },

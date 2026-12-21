@@ -278,7 +278,6 @@ mod tests {
         "FROM scratch\nRUN --mount=type=secret,id=NPM_TOKEN,env=NPM_TOKEN true\n";
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn a_sealed_value_rides_sealed_in_private_material_and_mounts_as_a_secret() {
         let root = tempfile::tempdir().unwrap();
         let (intent, sealed) = sealed_intent(7);
@@ -330,7 +329,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn a_sealed_part_of_a_template_is_carried_whole() {
         let root = tempfile::tempdir().unwrap();
         let (mut intent, sealed) = sealed_intent(7);
@@ -360,7 +358,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn a_railpack_build_names_sealed_values_by_fingerprint_only() {
         let root = tempfile::tempdir().unwrap();
         let fingerprints = [7, 8].map(|byte| {
@@ -391,7 +388,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn a_dockerfile_reading_a_sealed_value_gets_one_hash_of_its_fingerprints() {
         let root = tempfile::tempdir().unwrap();
         let hashes = [7, 8].map(|byte| {
@@ -513,7 +509,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn a_dockerfile_captures_only_the_sealed_values_it_may_read() {
         let root = tempfile::tempdir().unwrap();
         let (mut intent, _) = sealed_intent(7);
@@ -616,7 +611,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn a_dockerfile_declaring_a_sealed_value_as_arg_captures_only_its_name() {
         let root = tempfile::tempdir().unwrap();
         let (intent, _) = sealed_intent(7);
@@ -728,7 +722,6 @@ RUN --mount=type=secret,id=RAILPACK_BUILD_CMD true
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn a_runner_holding_its_sealed_values_plans_railpack_with_them() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("repository");
@@ -796,7 +789,6 @@ RUN --mount=type=secret,id=RAILPACK_BUILD_CMD true
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn an_explicit_build_command_wins_over_a_sealed_one() {
         let root = tempfile::tempdir().unwrap();
         let (mut intent, _) = sealed_intent(7);
