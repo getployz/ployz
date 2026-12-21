@@ -50,6 +50,11 @@ class NextestFiltersTest(unittest.TestCase):
         self.assertEqual(len(found), 2)
         self.assertIn("`package(ployz-store)` is pinned to `ployz-store`, which is not a workspace crate", found[0])
 
+    def test_a_predicate_the_check_cannot_read_is_reported(self):
+        found = lint["problems"](config("package(ployz) & deps(ployz-core)"), listing(ployz=["x"]), MEMBERS)
+        self.assertEqual(len(found), 1)
+        self.assertIn("`deps(ployz-core)` is not a predicate this check reads", found[0])
+
     def test_live_filters_pass(self):
         text = config("binary_id(ployz::integration) & (\n  test(=cloud_init::recovery::a)\n"
                       "  | test(=cloud_init::recovery::b)\n)\n| package(ployz-build) & test(/^tests::/)")
