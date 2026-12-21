@@ -2453,7 +2453,6 @@ async fn a_grant_waits_for_an_unleased_step_its_caller_abandoned() {
                     resend_key: DeployLeaseResendKey::random(),
                     ttl_seconds: 60,
                 })
-                .await
                 .unwrap()
         }
     };

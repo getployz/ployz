@@ -308,27 +308,28 @@ macro_rules! fenced {
     }};
 }
 
-/// Handlers that decode the request, pass it to the [`LocalMachine`] method of the same
-/// name, and answer its result. Written as `async_trait` expands
-/// an `async fn`, because the attribute leaves a macro in the impl unexpanded.
+/// Written as `async_trait` expands an `async fn`, because the attribute leaves a macro in
+/// the impl unexpanded.
 macro_rules! pass_through {
-    ($($method:ident,)+) => {
-        $(
-            fn $method<'life0, 'async_trait>(
-                &'life0 self,
-                request: Request<OpaquePayload>,
-            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Answer> + Send + 'async_trait>>
-            where
-                'life0: 'async_trait,
-                Self: 'async_trait,
-            {
-                Box::pin(async move {
-                    let local = self.at(&request);
-                    let request = expect::<op_of!($method)>(request)?;
-                    finish(local.$method(request).await)
-                })
-            }
-        )+
+    (async: [$($method:ident,)+], sync: [$($sync:ident,)+],) => {
+        $(pass_through!(@handler $method .await);)+
+        $(pass_through!(@handler $sync);)+
+    };
+    (@handler $method:ident $($await:tt)*) => {
+        fn $method<'life0, 'async_trait>(
+            &'life0 self,
+            request: Request<OpaquePayload>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Answer> + Send + 'async_trait>>
+        where
+            'life0: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                let local = self.at(&request);
+                let request = expect::<op_of!($method)>(request)?;
+                finish(local.$method(request)$($await)*)
+            })
+        }
     };
 }
 
@@ -349,44 +350,48 @@ impl MachineRpc for MachineService {
     type RestoreHandoffStream = ProgressStream;
 
     pass_through! {
-        enroll,
-        enroll_for_recovery,
-        recover_sealing_key,
-        wrap_recovery_copy,
-        recover_with_copy,
-        approve_join,
-        register,
-        set_management_client,
-        set_device,
-        key_step,
-        set_key,
-        forget_versions,
-        prove_cluster,
-        set_push_target,
-        update_machine,
-        share_sealing_key,
-        request_machine_upgrade,
-        leave,
-        forget,
-        prune_images,
-        list_kept_volumes,
-        list_snapshots,
-        set_ingress_doors,
-        set_private_access,
-        set_backup_bucket,
-        backup_now,
-        keep_key_copy,
-        read_bucket_key_copy,
-        read_bucket_record,
-        list_bucket_backups,
-        acquire_deploy_lease,
-        renew_deploy_lease,
-        release_deploy_lease,
-        break_deploy_lease,
-        list_service_versions,
-        list_deploy_history,
-        list_rules,
-        hold_rule,
+        async: [
+            enroll,
+            enroll_for_recovery,
+            recover_sealing_key,
+            wrap_recovery_copy,
+            recover_with_copy,
+            approve_join,
+            register,
+            set_management_client,
+            set_device,
+            key_step,
+            set_key,
+            forget_versions,
+            set_push_target,
+            update_machine,
+            share_sealing_key,
+            request_machine_upgrade,
+            leave,
+            forget,
+            prune_images,
+            list_kept_volumes,
+            list_snapshots,
+            set_ingress_doors,
+            set_private_access,
+            set_backup_bucket,
+            backup_now,
+            keep_key_copy,
+            read_bucket_key_copy,
+            read_bucket_record,
+            list_bucket_backups,
+            break_deploy_lease,
+            list_service_versions,
+            list_deploy_history,
+            hold_rule,
+        ],
+        sync: [
+            prove_cluster,
+            acquire_deploy_lease,
+            renew_deploy_lease,
+            release_deploy_lease,
+            list_rules,
+        ],
     }
 
     async fn describe_contract(&self, request: Request<OpaquePayload>) -> Answer {
