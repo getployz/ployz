@@ -6,9 +6,9 @@ description: Give your servers a region, and a name that shows in Ployz Cloud.
 A region is a label you give your servers, such as `fsn` for Falkenstein or `syd` for Sydney. A
 server with no region is in `default`.
 
-Keeping an environment, or a service's replicas, in chosen regions isn't available in this release.
-A service you deploy now runs on any of your servers that takes services. A service whose signed
-version already names a region, from an earlier release, keeps running in it.
+A service runs on any of your servers that takes services. To keep it in one region, open it,
+pick the region under **Region**, and deploy. Keeping a whole environment in one region isn't
+available in this release.
 
 ## Give a server a region
 

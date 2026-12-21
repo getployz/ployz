@@ -13,6 +13,7 @@ import type {
   ClusterProven, ContainerObservation, DockerVolume, KeyMember, MachineDetails, MachineObservation, ResolvedServiceSpec, Signed,
 } from "@ployz/sdk";
 import type { Machine } from "@ployz/sdk/browser";
+import { parseRegion } from "@ployz/sdk/config";
 import { Option, Schema } from "effect";
 import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
@@ -75,7 +76,25 @@ const Dialable = Schema.Struct({ management_identity: Schema.String.check(Schema
 const identityOf = (observation: MachineObservation): string | null =>
   Option.getOrNull(Option.map(Schema.decodeUnknownOption(Dialable)(observation.machine.runtime), (runtime) => runtime.management_identity));
 
-export type ServerLink = { readonly id: string; readonly name: string; readonly machine: Machine | null; readonly problem: string | null };
+export type ServerLink = {
+  readonly id: string;
+  readonly name: string;
+  /** Its region as the Servers list it, or null for one Cloud named that no Server listed. */
+  readonly region: string | null;
+  readonly machine: Machine | null;
+  readonly problem: string | null;
+};
+
+/** The region a Server's `region` Label puts it in: `default` with none, or with one that is no region, as `Region::labelled` reads it. */
+function regionOf(observation: MachineObservation): string {
+  const label = observation.machine.labels["region"];
+  if (label === undefined) return "default";
+  try {
+    return parseRegion(label);
+  } catch {
+    return "default";
+  }
+}
 
 /** Every Server this browser reached, each by its own connection, and the Sealing key the entry holds. */
 export class Fleet {
@@ -124,18 +143,19 @@ export async function openFleet(terms: Terms): Promise<Fleet> {
       problems.set(server.id, problemOf(error));
     }
   }
-  if (entry === null) return new Fleet(terms.servers.map(({ id, name }) => ({ id, name, machine: null, problem: problems.get(id) ?? "Not reached." })), null);
+  if (entry === null) return new Fleet(terms.servers.map(({ id, name }) => ({ id, name, region: null, machine: null, problem: problems.get(id) ?? "Not reached." })), null);
   const listed = await within(ask<{ machines: MachineObservation[] }>(entry.machine, "list_machines", {}), ANSWER_MS);
   const opened = entry;
   const servers = await Promise.all(listed.machines.map(async (observation): Promise<ServerLink> => {
     const { id, name } = observation.machine;
+    const region = regionOf(observation);
     const identity = identityOf(observation);
-    if (identity === null) return { id, name, machine: null, problem: "It doesn't say how to reach it. Upgrade it." };
-    if (identity === opened.identity) return { id, name, machine: opened.machine, problem: null };
+    if (identity === null) return { id, name, region, machine: null, problem: "It doesn't say how to reach it. Upgrade it." };
+    if (identity === opened.identity) return { id, name, region, machine: opened.machine, problem: null };
     try {
-      return { id, name, machine: await dial(identity), problem: null };
+      return { id, name, region, machine: await dial(identity), problem: null };
     } catch (error) {
-      return { id, name, machine: null, problem: problemOf(error) };
+      return { id, name, region, machine: null, problem: problemOf(error) };
     }
   }));
   if (!servers.some((server) => server.machine === opened.machine)) await opened.machine.close();
@@ -246,14 +266,27 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
   };
 }
 
-/** Every Namespace a Service runs in on the Servers that answered, read redacted. */
-export async function readNamespaces(fleet: Fleet): Promise<{ namespaces: string[]; complete: boolean }> {
+/** One Service by name, in the Namespace it runs in. */
+export type NamedService = { readonly namespace: string; readonly name: string };
+
+/** Every Namespace a Service runs in on the Servers that answered, and each Service's name there, read redacted. */
+export async function readNamespaces(fleet: Fleet): Promise<{ namespaces: string[]; services: NamedService[]; complete: boolean }> {
   const answers = await Promise.allSettled(fleet.reached.map((server) =>
     within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", {}), ANSWER_MS)));
-  const namespaces = new Set<string>();
+  const services = new Map<string, NamedService>();
   for (const answer of answers) {
     if (answer.status !== "fulfilled") continue;
-    for (const copy of answer.value.containers) if (copy.kind === "service_container") namespaces.add(copy.namespace);
+    for (const copy of answer.value.containers) {
+      if (copy.kind !== "service_container") continue;
+      const { namespace } = copy;
+      const { name } = copy.resolved_spec;
+      services.set(`${namespace}/${name}`, { namespace, name });
+    }
   }
-  return { namespaces: [...namespaces].sort(), complete: fleet.complete && answers.every((answer) => answer.status === "fulfilled") };
+  const named = [...services.values()].sort((left, right) => left.namespace.localeCompare(right.namespace) || left.name.localeCompare(right.name));
+  return {
+    namespaces: [...new Set(named.map((service) => service.namespace))].sort(),
+    services: named,
+    complete: fleet.complete && answers.every((answer) => answer.status === "fulfilled"),
+  };
 }

@@ -65,3 +65,21 @@ export const deployHistoryQuery = (fleet: Fleet | null, serviceId: string) => qu
   queryFn: fleet === null ? skipToken : () => readHistory(fleet, serviceId),
   staleTime: 10_000,
 });
+
+/** The Cluster's name as the first Server that answers says it, or null while it has none. */
+async function readClusterName(fleet: Fleet): Promise<string | null> {
+  for (const server of fleet.reached) {
+    try {
+      return (await ask<{ name?: string | null }>(server.machine, "read_cluster_name", {})).name ?? null;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+export const clusterNameQuery = (fleet: Fleet | null) => queryOptions({
+  queryKey: ["live-cluster-name", fleet] as const,
+  queryFn: fleet === null ? skipToken : () => readClusterName(fleet),
+  staleTime: READ_EVERY_MS * 3,
+});

@@ -5,10 +5,11 @@ description: "Every field in a service's Settings: what it does and its default.
 
 Every setting a service's signed version holds, with its default. In this release, the
 dashboard sets a service's **Image**, **Start command**, **Replicas**, **Variables**,
-domains and config files, and `ployz set` takes `image`, `command`, `entrypoint`,
-`replicas` and `env.KEY`, such as `web.replicas` for a service named `web`. The settings
-marked **not settable in this release** keep their default, or the value an earlier
-release set. Your changes are staged until you [deploy](../deploy/deployments.md).
+domains, config files, **Healthcheck**, CPU and memory limits, restart policy, stop signal
+and grace period, update order, pre-deploy command and region. `ployz set` takes `image`,
+`command`, `entrypoint`, `replicas` and `env.KEY`, such as `web.replicas` for a service
+named `web`. The settings marked **not settable in this release** keep their default, or the
+value an earlier release set. Your changes are staged until you [deploy](../deploy/deployments.md).
 
 `ployz get web` lists a service's settings as your servers run them, with staged changes on
 top. `ployz diff` shows what you staged, and `ployz discard` undoes it.
@@ -79,13 +80,13 @@ The name other Services in the Environment reach it at, as NAME.internal. Renami
 
 Most vCPUs each replica may use. It reserves nothing, so leave the Server room. Unset means no limit.
 
-`web.cpuLimit` · default **No limit** · up to 64 · **not settable in this release**. [More](../services/scaling.md#run-more-replicas)
+`web.cpuLimit` · default **No limit** · up to 64. [More](../services/scaling.md#run-more-replicas)
 
 ### Memory limit
 
 Most memory each replica may use. A number is GB; a string takes a unit. Unset means no limit.
 
-`web.memLimit` · default **No limit** · 0.01 to 1024 · **not settable in this release**. [More](../services/scaling.md#run-more-replicas)
+`web.memLimit` · default **No limit** · 0.01 to 1024. [More](../services/scaling.md#run-more-replicas)
 
 ### Placement
 
@@ -133,25 +134,25 @@ Services, by private address, that start healthy before this one. Services its v
 
 A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300, up to 3600). Text sets the path. Unset turns it off, along with the image's own check.
 
-`web.healthcheck` · unset by default · **not settable in this release**. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
+`web.healthcheck` · unset by default. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
 
 ### Max retries
 
 How often an on-failure restart policy restarts a replica before it stays stopped.
 
-`web.maxRetries` · default `10` · 0 to 100 · **not settable in this release**. [More](../troubleshooting/deployments.md#my-service-shows-not-running)
+`web.maxRetries` · default `10` · 0 to 100. [More](../troubleshooting/deployments.md#my-service-shows-not-running)
 
 ### Pre-deploy command
 
 Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell. Turn it off and the next Deploy removes the old pre-deploy containers.
 
-`web.preDeployCommand` · unset by default · **not settable in this release**. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
+`web.preDeployCommand` · unset by default. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
 
 ### Pre-deploy timeout
 
 Seconds the pre-deploy command may run before the Deploy fails. Raise it for a slow first migration.
 
-`web.preDeployTimeout` · default `300` · 1 to 3600 · **not settable in this release**. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
+`web.preDeployTimeout` · default `300` · 1 to 3600. [More](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy)
 
 ### Replace entrypoint
 
@@ -163,7 +164,7 @@ Run the start command in place of the ENTRYPOINT.
 
 When a stopped replica restarts: unless-stopped, unless you stopped it; on-failure, only after an error, so a finished task stays stopped; always, whenever it stops; no, never. A replica you or Ployz stopped stays stopped under any policy, even when its Server restarts.
 
-`web.restartPolicy` · default `unless-stopped` · one of `always`, `no`, `on-failure`, `unless-stopped` · **not settable in this release**. [More](../troubleshooting/deployments.md#my-service-shows-not-running)
+`web.restartPolicy` · default `unless-stopped` · one of `always`, `no`, `on-failure`, `unless-stopped`. [More](../troubleshooting/deployments.md#my-service-shows-not-running)
 
 ### Snapshot before start
 
@@ -181,16 +182,16 @@ Arguments to the image's ENTRYPOINT, or its replacement with replaceEntrypoint.
 
 Seconds a replica gets to stop before it's killed. Raise it for workers with long jobs.
 
-`web.stopGracePeriod` · default `30` · 1 to 600 · **not settable in this release**. [More](../services/services.md#restart-stop-or-open-a-shell)
+`web.stopGracePeriod` · default `30` · 1 to 600. [More](../services/services.md#restart-stop-or-open-a-shell)
 
 ### Stop signal
 
 Auto: SIGTERM when a start command runs in place of the image's, else the image's. Choose SIGTERM for a queue worker that finishes its job on it. Any case, with or without SIG.
 
-`web.stopSignal` · default **Auto** · one of `SIGTERM`, `SIGINT`, `SIGQUIT`, `SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGWINCH` · **not settable in this release**. [More](../services/services.md#restart-stop-or-open-a-shell)
+`web.stopSignal` · default **Auto** · one of `SIGTERM`, `SIGINT`, `SIGQUIT`, `SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGWINCH`. [More](../services/services.md#restart-stop-or-open-a-shell)
 
 ### Update order
 
 How a Deploy replaces replicas; rolling stops one Server's at a time. Unset is stop-first with a Volume, start-first without.
 
-`web.updateOrder` · default **Automatic** · one of `start-first`, `stop-first`, `rolling` · **not settable in this release**. [More](../deploy/zero-downtime.md#choose-how-a-deploy-replaces-replicas)
+`web.updateOrder` · default **Automatic** · one of `start-first`, `stop-first`, `rolling`. [More](../deploy/zero-downtime.md#choose-how-a-deploy-replaces-replicas)

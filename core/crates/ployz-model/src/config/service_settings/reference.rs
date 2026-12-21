@@ -201,6 +201,16 @@ fn settable_now(one: ServiceSetting) -> bool {
             | ServiceSetting::StartCommand
             | ServiceSetting::ReplaceEntrypoint
             | ServiceSetting::Replicas
+            | ServiceSetting::Healthcheck
+            | ServiceSetting::CpuLimit
+            | ServiceSetting::MemLimit
+            | ServiceSetting::RestartPolicy
+            | ServiceSetting::MaxRetries
+            | ServiceSetting::StopSignal
+            | ServiceSetting::StopGracePeriod
+            | ServiceSetting::UpdateOrder
+            | ServiceSetting::PreDeployCommand
+            | ServiceSetting::PreDeployTimeout
     )
 }
 
@@ -209,10 +219,11 @@ fn page() -> String {
         "---\ntitle: Service settings\ndescription: \"Every field in a service's Settings: what it does and its default.\"\n---\n\n\
          Every setting a service's signed version holds, with its default. In this release, the\n\
          dashboard sets a service's **Image**, **Start command**, **Replicas**, **Variables**,\n\
-         domains and config files, and `ployz set` takes `image`, `command`, `entrypoint`,\n\
-         `replicas` and `env.KEY`, such as `web.replicas` for a service named `web`. The settings\n\
-         marked **not settable in this release** keep their default, or the value an earlier\n\
-         release set. Your changes are staged until you [deploy](../deploy/deployments.md).\n\
+         domains, config files, **Healthcheck**, CPU and memory limits, restart policy, stop signal\n\
+         and grace period, update order, pre-deploy command and region. `ployz set` takes `image`,\n\
+         `command`, `entrypoint`, `replicas` and `env.KEY`, such as `web.replicas` for a service\n\
+         named `web`. The settings marked **not settable in this release** keep their default, or the\n\
+         value an earlier release set. Your changes are staged until you [deploy](../deploy/deployments.md).\n\
          \n\
          `ployz get web` lists a service's settings as your servers run them, with staged changes on\n\
          top. `ployz diff` shows what you staged, and `ployz discard` undoes it.\n",

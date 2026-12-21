@@ -102,7 +102,7 @@ on each server.
 
 ## Connect to another service
 
-Use the other service's private address, `NAME.internal`, in a variable your app reads:
+Use the other service's `NAME.internal`, listed under **Servers → Private networking**, in a variable:
 
 ```sh
 ployz set worker.env.WEB_URL=http://web.internal:8080
@@ -112,7 +112,7 @@ ployz set worker.env.WEB_URL=http://web.internal:8080
 - Any port works. You don't declare ports for private traffic.
 - `localhost` is the service's own container, never another service.
 
-A service's private name is its name. If a connection fails, see
+If a connection fails, see
 [One service can't reach another](../troubleshooting/app-not-reachable.md#one-service-cant-reach-another).
 
 ## Name your cluster

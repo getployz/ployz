@@ -88,8 +88,8 @@ serving. The cause ends with what the last check said.
   [This app didn't respond](app-not-reachable.md#this-app-didnt-respond).
 - **Answer with a 2xx status, not a redirect** to `https://` or `/login`. See
   [Deploy without downtime](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy).
-- **Start within the check's timeout**, 300 seconds by default. Changing a healthcheck isn't
-  available in this release, so make your app start faster.
+- **Start within the check's timeout**, 300 seconds by default. Raise it in the service's
+  **Healthcheck**, or make your app start faster.
 
 If its server stops answering, Ployz can't stop the new replica and names it as `left running`.
 That replica never gets requests, and the next deploy removes it.
@@ -99,7 +99,7 @@ That replica never gets requests, and the next deploy removes it.
 `The Container ran out of memory under its 16 MiB memLimit`
 
 A process in the new replica went over the service's memory limit. Ployz stopped the replica and
-kept the old version serving. Changing a memory limit isn't available in this release, so make
+kept the old version serving. Raise **Memory** under the service's **Limits** and deploy, or make
 your app use less memory.
 
 ## My new limit didn't apply

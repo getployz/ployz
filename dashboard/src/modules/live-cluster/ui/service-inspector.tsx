@@ -18,6 +18,7 @@ import type { StageAction } from "#/modules/drafts/drafts.server";
 import { ConfigFilesSection } from "./config-files-section";
 import { DomainsSection } from "./domains-section";
 import { copiesState } from "./environment-canvas";
+import { DeployField, HealthcheckField, LimitsField, RegionField, StopsField } from "./service-settings";
 
 type Params = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
@@ -42,6 +43,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
   takenHosts: ReadonlySet<string>;
 }) {
   const { patch, stage } = useStaging(namespace);
+  const regions = [...new Set((useFleet()?.servers ?? []).flatMap((server) => server.region ?? []))];
   const state = copiesState(service);
 
   /** Stage `edit` on a running Service, or fold it into a new one's draft. */
@@ -73,6 +75,11 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
         <Variables namespace={namespace} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <HealthcheckField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <LimitsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <StopsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <DeployField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <RegionField service={service} regions={regions} disabled={service.mixed || stage.isPending} onStage={edit} />
         {service.isNew ? null : (
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold">Copies</h3>
@@ -118,12 +125,20 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
 /** A new Service's draft with `edits` landed on it, the way a running Service's staged edits land. */
 function landNew(draft: RequestedServiceSpec, edits: PatchEdit[]): RequestedServiceSpec {
   let container = { ...draft.container };
-  let { mode, ports, configs } = draft;
+  let { mode, ports, configs, placement, regions, rows, pre_deploy, update } = draft;
   for (const change of edits) {
     if ("image" in change) container = { ...container, image: change.image.to };
     if ("command" in change) container = { ...container, command: change.command.to };
     if ("sealed_identity" in change) container = { ...container, sealed_identity: change.sealed_identity.to ?? undefined };
-    if ("replicas" in change) mode = change.replicas.to.mode;
+    if ("replicas" in change) ({ mode, regions, rows } = change.replicas.to);
+    if ("healthcheck" in change) container = { ...container, healthcheck: change.healthcheck.to };
+    if ("resources" in change) container = { ...container, resources: change.resources.to };
+    if ("restart" in change) container = { ...container, restart: change.restart.to };
+    if ("stop_timeout" in change) container = { ...container, stop_timeout_secs: change.stop_timeout.to };
+    if ("stop_signal" in change) container = { ...container, stop_signal: change.stop_signal.to ?? undefined };
+    if ("placement" in change) placement = change.placement.to;
+    if ("pre_deploy" in change) pre_deploy = change.pre_deploy.to;
+    if ("update" in change) update = change.update.to;
     if ("var" in change) {
       const environment = { ...container.environment };
       if (change.var.to === null) delete environment[change.var.key];
@@ -138,7 +153,7 @@ function landNew(draft: RequestedServiceSpec, edits: PatchEdit[]): RequestedServ
       configs = to === null ? others : [...others, { name, content: to }];
     }
   }
-  return { ...draft, mode, ports, configs, container };
+  return { ...draft, mode, ports, configs, placement, regions, rows, pre_deploy, update, container };
 }
 
 type FieldProps = { service: CanvasService; disabled: boolean; onStage: (edit: PatchEdit, also?: PatchEdit[]) => void };

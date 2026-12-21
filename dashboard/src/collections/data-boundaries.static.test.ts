@@ -65,6 +65,7 @@ const SPINNER_FILES = {
   "modules/live-cluster/ui/connect-gate.tsx": "the passkey prompt approving this visit, then each Server trusting its key",
   "modules/live-cluster/ui/add-template.tsx": "sealing a template's secrets and staging its services",
   "modules/live-cluster/ui/domains-section.tsx": "reserving the organization's cluster domain for a generated domain",
+  "modules/live-cluster/ui/private-addresses.tsx": "the passkey prompt approving this visit, then each Server trusting its key",
   "modules/live-cluster/ui/deploy-bar.tsx": "each tag's digest being read, then the passkey prompt and the hand-off of a Deploy",
 };
 
