@@ -146,7 +146,6 @@ impl Fixture {
         command
             .current_dir(dir)
             .env("HOME", self.home.path())
-            .env("AI_AGENT", "0")
             .env_remove("XDG_CONFIG_HOME")
             .env("PLOYZ_CONFIG", self.config())
             .env(
