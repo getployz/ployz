@@ -6,7 +6,7 @@ covers:
   - core/crates/ployz-core/src/rpc/deploy_lease.rs
   - core/crates/ployzd-api/src/machine_api/local.rs
   - core/crates/ployzd-core/src/machine/local_machine/deploy_lease.rs
-sync:
+sync: 9eefff12073577c93d95806971eb25bbbdfbff49
 ---
 
 # Verify Deploy leases

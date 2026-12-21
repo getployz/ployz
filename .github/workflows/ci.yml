@@ -89,12 +89,18 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Validate workflow YAML
         run: |
           bash dashboard/scripts/install-actionlint.sh "$RUNNER_TEMP/ployz-tools"
           "$RUNNER_TEMP/ployz-tools/actionlint"
       - name: Check routing and the required result
         run: python3 scripts/test-ci.py && python3 scripts/test-verify-drift.py
+      - name: Keep each verify model's skill naming code that exists, with a sync commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base || '' }}
+        run: python3 scripts/verify-drift.py --problems "$BASE_SHA"
       - name: Keep agent docs pointing at real code and within their context budget
         run: python3 scripts/test-agent-docs.py && python3 scripts/agent-docs.py
       - name: Keep each user docs page at or under its size ceiling
