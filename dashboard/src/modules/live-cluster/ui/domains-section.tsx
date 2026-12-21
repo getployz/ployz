@@ -12,7 +12,7 @@ import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import { reserveClusterDomainServerFn } from "#/modules/cluster-domain/cluster-domain.functions";
-import { type Ingress, inheritedLogin, isIngress, newDomain, withDomain } from "../domain-login";
+import { type Ingress, type LoginDraft, inheritedLogin, isIngress, newDomain, withDomain, withLoginOptions } from "../domain-login";
 import { type CanvasService, stagedValue } from "../environment-model";
 import { DomainLogin } from "./domain-login";
 
@@ -61,8 +61,7 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
     setProblem(null);
     setHostname("");
     setGated(null);
-    const login = gated ?? inheritedLogin(ports, running) !== null;
-    onPorts((latest) => withDomain(latest, host, newDomain(latest, running, host, containerPort, login)));
+    onPorts((latest) => withDomain(latest, host, newDomain(latest, running, host, containerPort, gated)));
   };
   const reserve = useMutation({
     mutationFn: () => clusterDomain !== null ? Promise.resolve({ name: clusterDomain }) : reserveClusterDomainServerFn({ data: { organizationSlug: place.organizationSlug } }),
@@ -70,6 +69,7 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
   });
   const remove = (host: string) => onPorts((latest) => withDomain(latest, host, null));
   const replace = (next: Ingress) => onPorts((latest) => withDomain(latest, next.hostname, next));
+  const saveOptions = (host: string, draft: LoginDraft) => onPorts((latest) => withLoginOptions(latest, host, draft));
 
   const ingress = ports.filter(isIngress);
   return (
@@ -85,7 +85,7 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
                 <span className="font-mono text-xs text-muted-foreground">→ {entry.container_port}</span>
                 <Button variant="ghost" size="xs" disabled={disabled} onClick={() => remove(entry.hostname)}>Remove</Button>
               </div>
-              <DomainLogin entry={entry} disabled={disabled} onChange={replace} />
+              <DomainLogin entry={entry} disabled={disabled} onChange={replace} onOptions={(draft) => saveOptions(entry.hostname, draft)} />
             </li>
           ))}
         </ul>

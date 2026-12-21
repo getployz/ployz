@@ -38,12 +38,14 @@ export function withLogin(entry: Ingress, login: Login | null): Ingress {
 
 /**
  * A new domain on a Service whose ports are `staged` and `running`. With `gated` on it takes the Service's login, or
- * every path when it has none, so adding a domain never exposes the app by accident.
+ * every path when it has none, so adding a domain never exposes the app by accident. With `gated` null it follows the
+ * Service: behind the login when any of its domains is.
  */
 export function newDomain(
-  staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>, hostname: string, containerPort: number, gated: boolean,
+  staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>, hostname: string, containerPort: number, gated: boolean | null,
 ): Ingress {
-  const login = gated ? inheritedLogin(staged, running) ?? {} : null;
+  const inherited = inheritedLogin(staged, running);
+  const login = (gated ?? inherited !== null) ? inherited ?? {} : null;
   return withLogin({ mode: "ingress", hostname, load_balancer_port: 443, container_port: containerPort, http_protocol: "https" }, login);
 }
 
@@ -82,15 +84,25 @@ export function loginDraft(login: Login): LoginDraft {
   return { kind, paths: (kind === "only" ? login.only : login.open)?.join("\n") ?? "", header: login.user_header ?? "", was: login };
 }
 
-/** The login `draft` stands for. A path can hold a comma, so only a line break separates two; untouched paths stay as they were. */
-export function loginOf(draft: LoginDraft): Login {
+/**
+ * `ports` with the login options of the domain `hostname` set from `draft`. Only the fields the person changed in the
+ * form apply. The rest come from `ports`, so options changed elsewhere since the form opened stay. A path can hold a
+ * comma, so only a line break separates two. Refuses a domain removed since.
+ */
+export function withLoginOptions(ports: ReadonlyArray<PortPublication>, hostname: string, draft: LoginDraft): PortPublication[] {
+  const entry = ports.find((port): port is Ingress => isIngress(port) && port.hostname === hostname);
+  if (entry === undefined) throw new Error(`${hostname} changed elsewhere. Check its domains and try again.`);
+  const latest = entry.mode === "ingress_login" ? entry.login : {};
   const untouched = loginDraft(draft.was);
-  const paths = draft.kind === untouched.kind && draft.paths === untouched.paths && draft.kind !== "all"
-    ? draft.was[draft.kind] ?? []
-    : draft.paths.split("\n").map((path) => path.trim()).filter((path) => path !== "");
+  const pathsTouched = draft.kind !== untouched.kind || (draft.kind !== "all" && draft.paths !== untouched.paths);
+  const paths = draft.paths.split("\n").map((path) => path.trim()).filter((path) => path !== "");
   const header = draft.header.trim();
   const login: Login = {};
-  if (draft.kind !== "all" && paths.length > 0) login[draft.kind] = paths;
-  if (header !== "") login.user_header = header;
-  return login;
+  if (!pathsTouched) {
+    if (latest.open !== undefined) login.open = latest.open;
+    if (latest.only !== undefined) login.only = latest.only;
+  } else if (draft.kind !== "all" && paths.length > 0) login[draft.kind] = paths;
+  const user_header = header === (draft.was.user_header ?? "") ? latest.user_header : header === "" ? undefined : header;
+  if (user_header !== undefined) login.user_header = user_header;
+  return withDomain(ports, hostname, withLogin(entry, login));
 }

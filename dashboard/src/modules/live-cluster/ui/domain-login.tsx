@@ -6,7 +6,7 @@ import { Input } from "#/components/ui/input";
 import { RadioGroupItem, RadioGroup } from "#/components/ui/radio-group";
 import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
-import { type Ingress, type Login, type LoginDraft, type PathsKind, loginDraft, loginOf, withLogin } from "../domain-login";
+import { type Ingress, type Login, type LoginDraft, type PathsKind, loginDraft, withLogin } from "../domain-login";
 
 const KINDS: ReadonlyArray<{ kind: PathsKind; title: string }> = [
   { kind: "all", title: "Every path" },
@@ -15,7 +15,13 @@ const KINDS: ReadonlyArray<{ kind: PathsKind; title: string }> = [
 ];
 
 /** A domain's Ployz login: on or off, and which paths it covers and what it tells the app. */
-export function DomainLogin({ entry, disabled, onChange }: { entry: Ingress; disabled: boolean; onChange: (next: Ingress) => void }) {
+export function DomainLogin({ entry, disabled, onChange, onOptions }: {
+  entry: Ingress;
+  disabled: boolean;
+  onChange: (next: Ingress) => void;
+  /** Save the login options the person set in the form. */
+  onOptions: (draft: LoginDraft) => void;
+}) {
   const login = entry.mode === "ingress_login" ? entry.login : null;
   const id = `login-${entry.hostname}`;
   return (
@@ -28,7 +34,7 @@ export function DomainLogin({ entry, disabled, onChange }: { entry: Ingress; dis
         <Collapsible className="flex flex-col gap-2">
           <CollapsibleTrigger render={<Button variant="link" size="sm" className="self-start" aria-label={`Login options for ${entry.hostname}`} />}>Login options</CollapsibleTrigger>
           <CollapsibleContent>
-            <LoginOptions key={JSON.stringify(login)} id={id} login={login} disabled={disabled} onSave={(next) => onChange(withLogin(entry, next))} />
+            <LoginOptions key={JSON.stringify(login)} id={id} login={login} disabled={disabled} onSave={onOptions} />
           </CollapsibleContent>
         </Collapsible>
       )}
@@ -36,11 +42,11 @@ export function DomainLogin({ entry, disabled, onChange }: { entry: Ingress; dis
   );
 }
 
-function LoginOptions({ id, login, disabled, onSave }: { id: string; login: Login; disabled: boolean; onSave: (next: Login) => void }) {
+function LoginOptions({ id, login, disabled, onSave }: { id: string; login: Login; disabled: boolean; onSave: (draft: LoginDraft) => void }) {
   const [draft, setDraft] = useState<LoginDraft>(() => loginDraft(login));
   const set = (change: Partial<LoginDraft>) => setDraft((was) => ({ ...was, ...change }));
   return (
-    <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); onSave(loginOf(draft)); }}>
+    <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); onSave(draft); }}>
       <FieldSet>
         <FieldLegend variant="label">Paths</FieldLegend>
         <RadioGroup value={draft.kind} onValueChange={(next) => { const kind = KINDS.find((one) => one.kind === next)?.kind; if (kind !== undefined) set({ kind }); }}>
