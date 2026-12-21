@@ -2,23 +2,23 @@
 name: verify-volume-delete
 description: Model-check a delete of one Docker Volume by the copy an operator observed (the operator's live or lagging read, the delete resent and landing late, the exact route and the by-name fallback, the Machine's read and removal under the Switch) while the name is made again under it by a fresh create or Mirror landing, a Trash restore or a Move away and back, and the daemon is rolled back and upgraded, with the Stateright model in core/crates/ployz-verify/src/volume_delete.rs, which calls ployz_decide::volume_delete. Use when a change touches core/crates/ployz-decide/src/volume_delete.rs, Work::VolumeDelete in ployz-decide's order.rs, LocalMachine::remove_volume_exact or finish_volume_delete in ployzd-core, Volumes::designated or the incarnation read in ployzd-core's docker/volume.rs, RootRead::incarnation or VolumeStorage::incarnation in ployzd-volplugin, the fence and landing renames in volume_plugin/mirror.rs, Client::remove_volume_on in ployz-connect's cluster.rs, VolumeSnapshot::observed, or ObservedDataLoss::require.
 covers:
-  - core/crates/ployz-client/src/deploy.rs
-  - core/crates/ployz-client/src/deploy/machine_calls.rs
-  - core/crates/ployz-connect/src/cluster.rs
-  - core/crates/ployz-core/src/data_loss.rs
-  - core/crates/ployz-decide/src/order.rs
-  - core/crates/ployz-decide/src/volume_delete.rs
-  - core/crates/ployzd-api/src/machine_api/local.rs
-  - core/crates/ployzd-core/src/docker/volume.rs
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs
-  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/departure.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/marks.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/removal.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/seed.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/trash.rs
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+  - core/crates/ployz-client/src/deploy.rs: VolumeSnapshot::observed
+  - core/crates/ployz-client/src/deploy/machine_calls.rs: remove_volume
+  - core/crates/ployz-connect/src/cluster.rs: Client::remove_volume_on
+  - core/crates/ployz-core/src/data_loss.rs: ObservedDataLoss::require
+  - core/crates/ployz-decide/src/order.rs: Work::VolumeDelete
+  - core/crates/ployz-decide/src/volume_delete.rs: volume_delete, Designated, VolumeDelete
+  - core/crates/ployzd-api/src/machine_api/local.rs: remove_volume_exact
+  - core/crates/ployzd-core/src/docker/volume.rs: Volumes::designated, incarnation
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: LocalMachine::remove_volume_exact
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs: finish_volume_delete
+  - core/crates/ployzd-volplugin/src/volume_plugin/departure.rs: demote_copy
+  - core/crates/ployzd-volplugin/src/volume_plugin/marks.rs: RootRead::incarnation
+  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: volume_fence, mirror_land
+  - core/crates/ployzd-volplugin/src/volume_plugin/removal.rs: VolumeStorage::incarnation
+  - core/crates/ployzd-volplugin/src/volume_plugin/seed.rs: Copied::land
+  - core/crates/ployzd-volplugin/src/volume_plugin/trash.rs: discard, restore_trash
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify a Volume delete by its copy
@@ -51,4 +51,4 @@ A counterexample is a lead. Check each step of the printed story against `volume
 
 ## Bounds and blind spots
 
-`MAX_COPIES` 3, `MAX_DAEMON_FLIPS` 2, `MAX_SENDS` 2, `MAX_RESTORES` 2. Each test runs in under 0.1 s. Out of scope: a delete read from a Machine that named no copy (it goes by name, today's behaviour, and claims no check), plain Volumes (their token is the data directory's birth time and inode, which the model takes as unique), a copy whose token the Machine can't read (`Designated::Unreadable` refuses like a changed copy), mirror slots (Docker never lists one, so no delete names one), a v0.4 daemon's `zfs:<guid>:<generation>` token, since a 0.4 record never upgrades in place to this line (`check_version` in `ployzd-core/src/installer/release.rs` refuses another line, and 47416c0b8d keeps refusing a 0.x record), and the claims themselves, which `verify-machine-order` covers for `Work::Keys`, whose claims `Work::VolumeDelete` takes.
+`MAX_COPIES` 3, `MAX_DAEMON_FLIPS` 2, `MAX_SENDS` 2, `MAX_RESTORES` 2. Each test runs in under 0.1 s. Out of scope: the Deploy lease fence (`fenced!` on both remove routes in `ployzd-api`, which `verify-deploy-lease` checks), whose refusal removes nothing; a delete read from a Machine that named no copy (it goes by name, today's behaviour, and claims no check), plain Volumes (their token is the data directory's birth time and inode, which the model takes as unique), a copy whose token the Machine can't read (`Designated::Unreadable` refuses like a changed copy), mirror slots (Docker never lists one, so no delete names one), a v0.4 daemon's `zfs:<guid>:<generation>` token, since a 0.4 record never upgrades in place to this line (`check_version` in `ployzd-core/src/installer/release.rs` refuses another line, and 47416c0b8d keeps refusing a 0.x record), and the claims themselves, which `verify-machine-order` covers for `Work::Keys`, whose claims `Work::VolumeDelete` takes.
