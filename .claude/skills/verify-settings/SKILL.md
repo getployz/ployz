@@ -12,7 +12,7 @@ sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 
 # Verify settings
 
-The model in `core/crates/ployz-verify/src/settings.rs` keeps one Cluster setting as signed changes on up to four Servers. Every rule is the real `ployz_decide::settings`, called the way the daemon calls it; the module doc names the daemon function each step copies.
+The model in `core/crates/ployz-verify/src/settings.rs` keeps one Cluster setting as signed changes on up to four Servers. Every rule is the real `ployz_decide::settings`, called the way the daemon calls it.
 
 - **Writes** go through `next_counted` and the writer's own `admit`, as `write_setting` does over `setting_next`.
 - **Offers.** Any change ever signed reaches any live Server at any moment, alone or in a batch walked in either order, any number of times or never. A batch is vouched, admitted to a fixpoint and pruned as `accept_settings` does. A Server keeps only what it admitted, so a later offer is the retry.
@@ -57,7 +57,7 @@ Twenty-two tests. Green means all pass. The four shipped tests, each with every 
 | `approvals_count_only_while_their_device_is_trusted` | Bucket | 549,547 | 15 | 28 s |
 | `an_installed_approval_alone_outlives_its_device` | Installed | 100,779 | 15 | 4 s |
 
-Eighteen tests each change one rule (`Control`) and print the shortest run that breaks the property named in the test. `a_repeated_old_clear_erases_its_successor_when_reads_follow_delivery` (`StaleClear`) explores the whole Original world and takes about four minutes. The rest take seconds. The controls: `NoWait`, `StaleClear`, `LatestWins`, `DepartedWidens`, `DepartedSilenced`, `NoWitness`, `NoReattest`, `TentativeRoots`, `NoPrune`, `RemovedWitnessCounts`, `NoEarly`, `FallBack`, `PlainNext`, `TrustIgnored`, `TrustAtAdmission` (as before 864bbf1211), `InstallForgotten` (as before 72c2f73a45), `InstallByDevice` and `InstallShared`. Each one's doc comment says what it changes.
+Eighteen tests each change one rule (`Control`) and print the shortest run that breaks the property named in the test. `a_repeated_old_clear_erases_its_successor_when_reads_follow_delivery` (`StaleClear`) explores the whole Original world and takes about four minutes. The rest take seconds. Each `Control` variant's doc comment says what it takes out.
 
 ## Read a counterexample
 
