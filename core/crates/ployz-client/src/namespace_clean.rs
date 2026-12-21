@@ -12,7 +12,7 @@ use ployz_core::{
 use tokio_util::sync::CancellationToken;
 
 use crate::connect::Client;
-use crate::deploy::lease::{LeaseAsk, LeaseCalls, LeaseError, Leases};
+use crate::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use crate::deploy::pipeline::{CensusTail, DeployClientExt as _};
 use crate::deploy::{Approvals, Approved, DeployPlan, VolumeFate, cleanup::fresh_run};
 
@@ -22,6 +22,7 @@ const LEASE_TTL: Duration = Duration::from_secs(60);
 const LEASE_PATIENCE: Duration = Duration::from_secs(90);
 
 /// What removing a Namespace would do, read under the clean's leases.
+#[derive(Default)]
 pub(crate) struct Removal<P> {
     pub plan: P,
     /// The Volumes it deletes.
@@ -69,7 +70,7 @@ pub async fn clean(
     namespace: &Namespace,
     shown: &BTreeSet<DockerVolumeId>,
     cancellation: &CancellationToken,
-) -> Result<DeployOutcome<ExecutionError>, CleanError> {
+) -> Result<Cleaned, CleanError> {
     run(&mut Live { client }, namespace, shown, cancellation).await
 }
 
@@ -78,7 +79,7 @@ pub(crate) async fn run<C: CleanCalls>(
     namespace: &Namespace,
     shown: &BTreeSet<DockerVolumeId>,
     cancellation: &CancellationToken,
-) -> Result<DeployOutcome<ExecutionError>, CleanError> {
+) -> Result<Cleaned, CleanError> {
     let run = fresh_run();
     let ask = LeaseAsk {
         environment: namespace.clone(),
@@ -127,8 +128,40 @@ pub(crate) async fn run<C: CleanCalls>(
             }
         }
     };
-    leases.release(calls).await;
-    Ok(outcome)
+    let partial = (leases.release(calls).await.into_iter())
+        .filter(|(_, held)| *held == Held::Partial)
+        .map(|(machine, _)| machine)
+        .collect();
+    Ok(Cleaned {
+        removed: removed(&outcome),
+        outcome,
+        partial,
+    })
+}
+
+/// What a clean did.
+#[derive(Debug)]
+pub struct Cleaned {
+    pub outcome: DeployOutcome<ExecutionError>,
+    /// The Volumes it deleted, now in their Server's Trash.
+    pub removed: Vec<DockerVolumeId>,
+    /// Servers where another run's steps may have run inside this one: its lease lapsed or
+    /// passed on before the release.
+    pub partial: BTreeSet<MachineId>,
+}
+
+fn removed(outcome: &DeployOutcome<ExecutionError>) -> Vec<DockerVolumeId> {
+    let (DeployOutcome::Success { completed, .. }
+    | DeployOutcome::Failed { completed, .. }
+    | DeployOutcome::Interrupted { completed, .. }) = outcome;
+    (completed.iter())
+        .filter_map(|operation| {
+            let DeployOperation::RemoveVolume { id } = operation else {
+                return None;
+            };
+            Some(id.id.clone())
+        })
+        .collect()
 }
 
 struct Live<'client> {

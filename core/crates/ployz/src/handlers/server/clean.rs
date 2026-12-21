@@ -8,8 +8,8 @@ use ployz_client::cluster_teardown::{SeenNamespaces, TeardownClientExt as _};
 use ployz_client::deploy::lease::LeaseError;
 use ployz_client::namespace_clean::{self, CleanError};
 use ployz_core::{
-    DeployOutcome, DockerVolumeId, ExecutionError, Hint, Namespace, NamespaceObservation,
-    RpcErrorCode,
+    DeployOutcome, DockerVolumeId, ExecutionError, Hint, MachineId, Namespace,
+    NamespaceObservation, RpcErrorCode,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -68,7 +68,10 @@ struct Report<'a> {
 #[derive(Serialize)]
 struct Cleaned {
     namespace: Namespace,
-    volumes: Vec<DockerVolumeId>,
+    /// The Volumes it deleted, now in their Server's Trash.
+    removed: Vec<DockerVolumeId>,
+    /// Servers where another run's steps may have run inside this one.
+    partial: BTreeSet<MachineId>,
     outcome: DeployOutcome<ExecutionError>,
 }
 
@@ -109,30 +112,46 @@ pub(crate) fn clean(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     )?;
     // Exactly what the person saw and said yes to, under a lease no Deploy shares.
     let shown: BTreeSet<DockerVolumeId> = stray.volumes.iter().cloned().collect();
-    let outcome = runtime
+    let cleaned = runtime
         .block_on(async {
             let token = crate::cancellation::on_ctrl_c();
             namespace_clean::clean(&mut client, &namespace, &shown, &token).await
         })
         .map_err(|error| refused(&namespace, error))?;
-    let removed = matches!(outcome, DeployOutcome::Success { .. });
+    let finished = matches!(cleaned.outcome, DeployOutcome::Success { .. });
     let report = Cleaned {
         namespace,
-        volumes: stray.volumes,
-        outcome,
+        removed: cleaned.removed,
+        partial: cleaned.partial,
+        outcome: cleaned.outcome,
     };
-    let done = out.reply(&report, || match removed {
-        true => ui::stream(format_args!(
-            "Removed Namespace {}. Its Volumes are in the Trash for 7 days: \
-             ployz volume trash ls --server SERVER",
-            report.namespace
-        )),
-        false => ui::stream(format_args!(
-            "Removing Namespace {} didn't finish; run the same command again.",
-            report.namespace
-        )),
+    let gaps = &seen.gaps;
+    let done = out.reply(&report, || {
+        let namespace = &report.namespace;
+        match (finished, report.removed.as_slice()) {
+            (true, _) => ui::stream(format_args!(
+                "Removed Namespace {namespace}. Its Volumes are in the Trash for 7 days: \
+                 ployz volume trash ls --server SERVER"
+            )),
+            (false, []) => ui::stream(format_args!(
+                "Removing Namespace {namespace} didn't finish, and no Volume was deleted; run the same command again."
+            )),
+            (false, removed) => ui::stream(format_args!(
+                "Removing Namespace {namespace} didn't finish; run the same command again. In the Trash now: {}.",
+                volume_names(removed, gaps)
+            )),
+        }
+        if !report.partial.is_empty() {
+            let servers: Vec<String> = (report.partial.iter())
+                .map(|machine| gaps.name(machine))
+                .collect();
+            ui::warn(format!(
+                "Another deploy may have run in {namespace} on {} while this ran.",
+                joined(&servers)
+            ));
+        }
     })?;
-    match removed {
+    match finished && report.partial.is_empty() {
         true => Ok(done),
         false => Err(Error::partial()),
     }
