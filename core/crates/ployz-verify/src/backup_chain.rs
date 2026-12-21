@@ -47,8 +47,7 @@ enum Uploader {
     Reserved(usize),
     Put(usize),
     Publishing(usize, Catalog),
-    /// Crashed with its reservation kept on disk, which the next pass retires first.
-    Kept(usize),
+    CrashedWithReservation(usize),
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -187,10 +186,8 @@ enum Action {
     Put,
     ReadToPublish,
     Publish,
-    /// The uploader dies; `kept` when its reservation was already kept on disk.
-    CrashUploader {
-        kept: bool,
-    },
+    CrashUploader,
+    CrashKeepingReservation,
     Retire,
     Read(usize),
     Commit(usize),
@@ -390,8 +387,6 @@ impl BackupChain {
         Uploader::Idle
     }
 
-    /// `Upload::settle_and_reserve`'s `VolumeBackups::retire` of the kept reservation: a
-    /// conditional write retried until it lands, so one step.
     fn retire(state: &mut State, upload: usize) {
         if state.catalog.listed.contains(&upload) || !state.catalog.pending.contains(&upload) {
             return;
@@ -522,11 +517,14 @@ impl Model for BackupChain {
             Uploader::Reserved(_) => actions.push(Action::Put),
             Uploader::Put(_) => actions.push(Action::ReadToPublish),
             Uploader::Publishing(..) => actions.push(Action::Publish),
-            Uploader::Kept(_) => actions.push(Action::Retire),
+            Uploader::CrashedWithReservation(_) => actions.push(Action::Retire),
         }
-        if !idle && !matches!(state.uploader, Uploader::Kept(_)) && state.crashes > 0 {
-            actions.push(Action::CrashUploader { kept: false });
-            actions.push(Action::CrashUploader { kept: true });
+        if !idle
+            && !matches!(state.uploader, Uploader::CrashedWithReservation(_))
+            && state.crashes > 0
+        {
+            actions.push(Action::CrashUploader);
+            actions.push(Action::CrashKeepingReservation);
         }
         for (index, pruner) in state.pruners.iter().enumerate() {
             match &pruner.phase {
@@ -586,25 +584,21 @@ impl Model for BackupChain {
                 };
                 state.uploader = self.publish(&mut state, upload, &read);
             }
-            Action::CrashUploader { kept } => {
+            Action::CrashUploader => {
+                state.uploader = Uploader::Idle;
+                state.crashes -= 1;
+            }
+            Action::CrashKeepingReservation => {
                 state.uploader = match state.uploader {
                     Uploader::Reserved(upload)
                     | Uploader::Put(upload)
-                    | Uploader::Publishing(upload, _)
-                        if kept =>
-                    {
-                        Uploader::Kept(upload)
-                    }
-                    Uploader::Idle
-                    | Uploader::Reserved(_)
-                    | Uploader::Put(_)
-                    | Uploader::Publishing(..)
-                    | Uploader::Kept(_) => Uploader::Idle,
+                    | Uploader::Publishing(upload, _) => Uploader::CrashedWithReservation(upload),
+                    Uploader::Idle | Uploader::CrashedWithReservation(_) => return None,
                 };
                 state.crashes -= 1;
             }
             Action::Retire => {
-                let Uploader::Kept(upload) = state.uploader else {
+                let Uploader::CrashedWithReservation(upload) = state.uploader else {
                     return None;
                 };
                 Self::retire(&mut state, upload);

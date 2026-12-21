@@ -6,27 +6,20 @@
 //! sends the promote (`promote`), which may land at any later moment, after the CLI timed
 //! out or gave up. The promote runs under its Server's lock and refuses unless the entry is
 //! still there with its own pin, the Server holds no root of the Volume, and no other entry
-//! of the Volume there is pinned (`admit_promote`). A named `trash empty`, or the sweep after
-//! 7 days, destroys an entry at any moment.
-//!
-//! With `replace`, a restore may instead put its entry back in place of its own Server's
-//! copy (`--replace`): its proof passes over a copy on its own Server only, and the promote
-//! (`replace`) moves that copy into the Trash before it promotes, under the same lock.
+//! of the Volume there is pinned. A named `trash empty`, or the sweep after 7 days, destroys
+//! an entry at any moment.
 //!
 //! DESIGN.md bet 6 needs one writer: no two Servers hold a root of the Volume. On one Server,
 //! the promote's check for a root holds it, whatever lands late, even for a caller that sends
 //! the promote without asking anyone (`direct`). Across Servers, a restore whose promote is
 //! still in flight is invisible to another restore's reads unless each Server's answer lists
-//! the pins it holds, which a proof asks for (`prove_copy` in
-//! core/crates/ployzd-volplugin/src/volume_plugin/inspect.rs, `proven` in
-//! core/crates/ployz-client/src/volume/trash.rs): every restore pins before it reads, so of
-//! two in flight, one then reads the other's pin.
+//! the pins it holds, which a proof asks for: every restore pins before it reads, so of two
+//! in flight, one then reads the other's pin.
 //!
 //! With `late_join`, B joins the Cluster at any moment, holding its entry, and its own
 //! restore can start only then. A restore asks the members of the runtime frame it fetched,
-//! after its pin (`restore_here` in core/crates/ployz/src/handlers/volume/trash.rs,
-//! `restore_one` in core/crates/ployz-client/src/sdk/trash.rs). A frame taken before the
-//! pin, at connect, misses a Server that joined between the two.
+//! after its pin. A frame taken before the pin, at connect, misses a Server that joined
+//! between the two.
 //!
 //! The model is a hand-written copy of that logic; it calls none of it.
 
@@ -88,11 +81,10 @@ enum Run {
     Done,
 }
 
-/// Whether a restore puts its entry back beside nothing or in place of its Server's copy.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Mode {
-    New,
-    Replace,
+    Beside,
+    InPlace,
 }
 
 /// One entry's data and its restore.
@@ -110,7 +102,6 @@ pub(crate) struct State {
     e3: Slot,
     /// Whether B is a member yet.
     joined: bool,
-    /// A restore moved its Server's copy into the Trash and took its place.
     replaced: bool,
 }
 
@@ -170,8 +161,7 @@ pub(crate) enum Broken {
     AnswersWithoutPins,
     /// The restore asks the members of the frame it fetched at connect, before its pin.
     FrameBeforePin,
-    /// A replacing restore's proof passes over a copy on every Server, not only its own.
-    ReplaceIgnoresEveryCopy,
+    ReplacePassesOverOtherServers,
 }
 
 #[derive(Clone, Debug)]
@@ -182,7 +172,6 @@ pub(crate) struct TrashRestore {
     direct: bool,
     /// B joins the Cluster during the run.
     late_join: bool,
-    /// A restore may put its entry back in place of its Server's copy.
     replace: bool,
 }
 
@@ -223,7 +212,7 @@ impl Model for TrashRestore {
         let gone = Slot {
             held: Held::Gone,
             run: Run::Idle,
-            mode: Mode::New,
+            mode: Mode::Beside,
         };
         let mut state = State {
             e1: gone,
@@ -249,9 +238,9 @@ impl Model for TrashRestore {
             }
             match state.at(entry).run {
                 Run::Idle => {
-                    actions.push(Action::Connect(entry, Mode::New));
+                    actions.push(Action::Connect(entry, Mode::Beside));
                     if self.replace {
-                        actions.push(Action::Connect(entry, Mode::Replace));
+                        actions.push(Action::Connect(entry, Mode::InPlace));
                     }
                 }
                 Run::Connected { .. } => actions.push(Action::Pin(entry)),
@@ -312,9 +301,9 @@ impl Model for TrashRestore {
             Action::Read(entry, server) => {
                 let pinned = self.broken != Some(Broken::AnswersWithoutPins)
                     && Self::pinned_beside(state, server, entry);
-                let passed_over = slot.mode == Mode::Replace
+                let passed_over = slot.mode == Mode::InPlace
                     && (server == entry.server()
-                        || self.broken == Some(Broken::ReplaceIgnoresEveryCopy));
+                        || self.broken == Some(Broken::ReplacePassesOverOtherServers));
                 if (Self::roots(state, server) && !passed_over) || pinned {
                     slot.run = Run::Done;
                 } else if let Run::Reading { a, b } = slot.run {
@@ -332,11 +321,11 @@ impl Model for TrashRestore {
                     self.broken != Some(Broken::NoLocalRootCheck) && Self::roots(state, server);
                 slot.run = Run::Done;
                 if slot.held == (Held::Trash { pinned: true })
-                    && (mode == Mode::Replace || !rooted)
+                    && (mode == Mode::InPlace || !rooted)
                     && !Self::pinned_beside(state, server, entry)
                 {
                     slot.held = Held::Root;
-                    if mode == Mode::Replace {
+                    if mode == Mode::InPlace {
                         for other in Self::of(server).filter(|other| *other != entry) {
                             let copy = next.at_mut(other);
                             if copy.held == Held::Root {
@@ -451,9 +440,6 @@ mod tests {
         );
     }
 
-    /// A restore in place of a copy passes over only its own Server's copy, which its promote
-    /// moves into the Trash. A proof that passes over a copy on another Server lands a
-    /// second writer beside it.
     #[test]
     fn a_restore_in_place_of_its_servers_copy_leaves_one_writer() {
         let model = TrashRestore {
@@ -469,7 +455,7 @@ mod tests {
         .assert_properties();
         breaks(
             TrashRestore {
-                broken: Some(Broken::ReplaceIgnoresEveryCopy),
+                broken: Some(Broken::ReplacePassesOverOtherServers),
                 ..model
             },
             "one writer",

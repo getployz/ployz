@@ -12,7 +12,7 @@ sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 
 # Verify Trash restores
 
-The model in `core/crates/ployz-verify/src/trash_restore.rs` is a hand-written copy of a restore; it calls none of the code. The Volume has three root entries in the Trash: E1 and E3 on Server A, E2 on Server B. Each entry has one restore, run as the CLI and the SDK run it: connect, pin the entry under its Server's lock, fetch the runtime frame, ask each member for its copy and the pins it holds, then send the promote. The promote may land at any later moment and refuses unless the entry still carries its own pin, its Server holds no root of the Volume, and no other entry of the Volume there is pinned. A restore with `--replace` (`Mode::Replace`) passes over a copy on its own Server only, and its promote moves that copy into the Trash before promoting. `trash empty` or the 7-day sweep destroys an entry at any moment.
+The model in `core/crates/ployz-verify/src/trash_restore.rs` is a hand-written copy of a restore; it calls none of the code. The Volume has three root entries in the Trash: E1 and E3 on Server A, E2 on Server B. Each entry has one restore, run as the CLI and the SDK run it: connect, pin the entry under its Server's lock, fetch the runtime frame, ask each member for its copy and the pins it holds, then send the promote. The promote may land at any later moment and refuses unless the entry still carries its own pin, its Server holds no root of the Volume, and no other entry of the Volume there is pinned. A restore with `--replace` (`Mode::InPlace`) passes over a copy on its own Server only, and its promote moves that copy into the Trash before promoting. `trash empty` or the 7-day sweep destroys an entry at any moment.
 
 The property, from DESIGN.md bet 6:
 
@@ -33,7 +33,7 @@ Four tests, about a second each. Each checks the shipped world, then takes one g
 - `restores_on_one_server_leave_one_writer` (A only, `direct`): with `NoLocalRootCheck`, a promote sent without reads lands beside the other entry's root.
 - `a_server_that_joins_before_the_pin_is_asked` (`late_join`): with `FrameBeforePin`, a restore asks the frame it took at connect, misses B, and both land.
 - `restores_across_servers_leave_one_writer_through_the_pins_in_each_answer`: with `AnswersWithoutPins`, a restore whose promote is in flight is invisible to the other's reads, and both land.
-- `a_restore_in_place_of_its_servers_copy_leaves_one_writer` (`replace`, both Servers, and A only with `direct`): with `ReplaceIgnoresEveryCopy`, a replacing restore on B passes over A's root and lands beside it.
+- `a_restore_in_place_of_its_servers_copy_leaves_one_writer` (`replace`, both Servers, and A only with `direct`): with `ReplacePassesOverOtherServers`, a replacing restore on B passes over A's root and lands beside it.
 
 ## Read a counterexample
 
