@@ -968,7 +968,6 @@ async fn a_runner_holds_only_its_rules_lease_and_deploys_only_under_it() {
             resend_key: ployz_core::DeployLeaseResendKey::random(),
             ttl_seconds: 60,
         })
-        .await
         .unwrap();
     let DeployLeaseAcquired::Granted {
         lease_id: other, ..
@@ -1294,7 +1293,6 @@ async fn a_server_holds_and_lists_only_a_rule_a_trusted_key_signed() {
         fixture
             .machine
             .list_rules(ListRulesRequest {})
-            .await
             .unwrap()
             .rules
     };

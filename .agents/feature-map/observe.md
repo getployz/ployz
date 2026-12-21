@@ -99,7 +99,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** Cloud→Server
-- **Docs:** account/agent-sidebar.md#what-it-can-do-on-your-servers
+- **Docs:** observe/logs.md#ask-an-agent
 
 ### OBS-12 The Collector ships every container's logs to Cloud
 - **Surface:** daemon

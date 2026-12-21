@@ -72,7 +72,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
-- **Docs:** account/account.md#sessions
+- **Docs:** account/security.md#sessions
 
 ### ACC-09 Add a passkey on the Account page
 - **Surface:** dashboard

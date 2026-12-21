@@ -1,0 +1,108 @@
+root = ["tls"]
+
+[crates]
+ployz = ["tls", "cause-chains", "masked-output", "writer-handouts", "clap-output", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
+ployz-agent-tools = ["tls"]
+ployz-authority = ["tls"]
+ployz-build = ["tls", "build-prints-nothing"]
+ployz-client = ["tls", "cause-chains", "masked-output", "writer-handouts?", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
+ployz-config-wasm = ["tls"]
+ployz-connect = ["tls", "cause-chains", "masked-output", "writer-handouts?", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
+ployz-connect-wasm = ["tls"]
+ployz-core = ["tls"]
+ployz-decide = ["tls", "pure-decisions"]
+ployz-host = ["tls"]
+ployz-model = ["tls"]
+ployz-project = ["tls"]
+ployz-sdk = ["tls", "napi-numbers"]
+ployz-testkit = ["tls"]
+ployz-ui = ["tls", "masked-output", "writer-handouts", "clap-output", "foreign-hints", "terminal-checks"]
+ployz-verify = ["tls"]
+ployzd = ["tls", "host-programs"]
+ployzd-api = ["tls", "host-programs"]
+ployzd-core = ["tls", "host-programs"]
+ployzd-volplugin = ["tls", "host-programs"]
+sqlite-probe = ["tls"]
+
+[bans]
+tls = [
+    { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
+    { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
+]
+cause-chains = [
+    { path = "ployz_core::error_chain::inline", reason = "keep the cause chain: Failure::caused or .context, or ployz_core::error_chain::row" },
+]
+masked-output = [
+    { path = "std::io::stdout", reason = "write through ployz_ui, whose stdout masks URL user info and dies of SIGPIPE when the reader is gone" },
+    { path = "anstream::stdout", reason = "write through ployz_ui, whose stdout masks URL user info and dies of SIGPIPE when the reader is gone" },
+    { path = "tokio::io::stdout", reason = "write through ployz_ui, whose stdout masks URL user info" },
+    { path = "std::io::stderr", reason = "write through ployz_ui, whose stderr masks URL user info" },
+    { path = "anstream::stderr", reason = "write through ployz_ui, whose stderr masks URL user info" },
+    { path = "tokio::io::stderr", reason = "write through ployz_ui, whose stderr masks URL user info" },
+    { path = "console::Term::stderr", reason = "write through ployz_ui, whose stderr masks URL user info" },
+    { path = "console::Term::buffered_stderr", reason = "write through ployz_ui, whose stderr masks URL user info" },
+    { path = "console::Term::stdout", reason = "write through ployz_ui, whose stdout masks URL user info" },
+    { path = "console::Term::buffered_stdout", reason = "write through ployz_ui, whose stdout masks URL user info" },
+    { path = "ployz_ui::stream::relayed_stdout", reason = "passes bytes on unmasked: only what another program or a file wrote, byte for byte; name why" },
+    { path = "ployz_ui::stream::relayed_stderr", reason = "passes bytes on unmasked: only what another program or a file wrote, byte for byte; name why" },
+    { path = "ployz_ui::stream::child_stderr", reason = "a child writes on stderr unmasked: only a program whose own output that is; name why" },
+    { path = "ployz_ui::stream::async_stdout", reason = "unmasked: only the MCP server's JSON-RPC stream; name why" },
+]
+clap-output = [
+    { path = "clap_builder::error::Error::exit", reason = "print clap's render through ployz_ui::stderr, which masks URL user info" },
+    { path = "clap_builder::error::Error::print", reason = "print clap's render through ployz_ui::stderr, which masks URL user info" },
+    { path = "clap::Command::print_help", reason = "print clap's render_help through ployz_ui so a closed stdout dies of SIGPIPE" },
+    { path = "clap::Command::print_long_help", reason = "print clap's render_long_help through ployz_ui so a closed stdout dies of SIGPIPE" },
+]
+foreign-hints = [
+    { path = "ployz_core::Hint::from_details", reason = "reads hints another process wrote, a retry among them; a hint this CLI gives is typed" },
+]
+typed-retries = [
+    { path = "ployz_core::RetryCommand::rendered", reason = "build a retry from the command line clap parsed: crate::cli::Rerun, which keeps the flags given and withholds secrets" },
+    { path = "ployz_connect::shown::Shown::verbatim", allow-invalid = true, reason = "a Shown never comes from text: output repeats a value only once it parsed into a Public type, else its placeholder" },
+]
+terminal-checks = [
+    { path = "std::io::IsTerminal::is_terminal", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked(); whether a stream is a terminal is ployz_ui::stdin_is_terminal, stdout_is_terminal or stderr_is_terminal" },
+    { path = "console::Term::is_term", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+    { path = "console::user_attended", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+    { path = "console::user_attended_stderr", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+]
+mode-checks = [
+    { path = "ployz_ui::agent_issued", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked(), which counts CI, --json and a missing terminal too; agent_issued only says an agent issues the run: name why that matters here" },
+    { path = "ployz_ui::mode", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked(); mode decides rendering only: name what it renders" },
+]
+build-prints-nothing = [
+    { path = "std::io::stdout", reason = "ployz-build prints nothing itself: progress goes to the `show` writer its caller passes, which the CLI masks" },
+    { path = "std::io::stderr", reason = "ployz-build prints nothing itself: progress goes to the `show` writer its caller passes, which the CLI masks; log through tracing" },
+]
+pure-decisions = [
+    { path = "std::time::Instant::now", reason = "a decision takes its time as a Duration or SystemTime parameter, so a model can pass any clock" },
+    { path = "std::time::SystemTime::now", reason = "a decision takes its time as a Duration or SystemTime parameter, so a model can pass any clock" },
+    { path = "std::fs::read", reason = "a decision is pure over plain facts; the caller reads the file and passes what it holds" },
+    { path = "std::fs::read_to_string", reason = "a decision is pure over plain facts; the caller reads the file and passes what it holds" },
+    { path = "std::fs::read_dir", reason = "a decision is pure over plain facts; the caller lists the directory and passes what it holds" },
+    { path = "std::fs::metadata", reason = "a decision is pure over plain facts; the caller asks the filesystem and passes the answer" },
+    { path = "std::fs::write", reason = "a decision is pure over plain facts; the caller performs the write" },
+    { path = "std::fs::rename", reason = "a decision is pure over plain facts; the caller performs the rename" },
+    { path = "std::fs::remove_file", reason = "a decision is pure over plain facts; the caller performs the removal" },
+    { path = "std::fs::create_dir_all", reason = "a decision is pure over plain facts; the caller creates the directory" },
+    { path = "std::fs::File::open", reason = "a decision is pure over plain facts; the caller opens the file" },
+    { path = "std::fs::File::create", reason = "a decision is pure over plain facts; the caller creates the file" },
+]
+napi-numbers = [
+    { path = "ployz_core::decode::decode", reason = "decode a JS value with crate::from_js: napi hands whole numbers above u32::MAX over as floats" },
+    { path = "serde_json::from_value", reason = "decode a JS value with crate::from_js: napi hands whole numbers above u32::MAX over as floats" },
+    { path = "ployz_agent_tools::start", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
+    { path = "ployz_client::sdk::Session::volume_switch", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
+]
+host-programs = [
+    { path = "bollard::Docker::start_container", reason = "start through crate::docker::holder::start, which refuses a second running holder of a Volume" },
+    { path = "std::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
+    { path = "tokio::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
+]
+writer-handouts = [
+    { path = "ployz_ui::out::Answer::unlisted", reason = "a writer comes from the command's declared kind; only dispatch's own answers take one here; name why" },
+    { path = "ployz_ui::out::Follow::past_dispatch", reason = "a writer comes from the command's declared kind; only the installer seam the cloud_init tests drive takes one here; name why" },
+    { path = "ployz_ui::out::Run::call", reason = "calling a Run hands out its writer: only Verb::call does, for the kind the command declares; name why" },
+]

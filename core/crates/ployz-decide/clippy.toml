@@ -1,4 +1,7 @@
 disallowed-methods = [
+    { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
+    { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
     { path = "std::time::Instant::now", reason = "a decision takes its time as a Duration or SystemTime parameter, so a model can pass any clock" },
     { path = "std::time::SystemTime::now", reason = "a decision takes its time as a Duration or SystemTime parameter, so a model can pass any clock" },
     { path = "std::fs::read", reason = "a decision is pure over plain facts; the caller reads the file and passes what it holds" },

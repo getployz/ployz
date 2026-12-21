@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import subprocess
 import sys
 from pathlib import Path
@@ -73,16 +74,35 @@ def pages(root: Path) -> dict[str, int]:
     return {p.removeprefix(f"{DOCS}/"): (root / p).stat().st_size for p in paths}
 
 
-def check(root: Path, ceilings: dict[str, int] = CEILINGS) -> list[str]:
+def ceilings_at(root: Path, rev: str) -> dict[str, int]:
+    source = subprocess.run(["git", "show", f"{rev}:scripts/docs-size.py"], cwd=root, capture_output=True, text=True,
+                            check=True).stdout
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "CEILINGS" for t in node.targets):
+            return ast.literal_eval(node.value)
+    return {}
+
+
+def raises(base: dict[str, int], ceilings: dict[str, int]) -> list[str]:
+    moved = max((base[page] for page in set(base) - set(ceilings)), default=0)
+    return [f"scripts/docs-size.py: `{page}` ceiling rises from {base.get(page, NEW_PAGE_CEILING)} to {ceiling}, over "
+            f"the {NEW_PAGE_CEILING}-byte budget; a page over its budget can only shrink, so rewrite the paragraph "
+            f"you touched instead, see {DOCS}/STYLE.md"
+            for page, ceiling in sorted(ceilings.items())
+            if ceiling > max(base.get(page, NEW_PAGE_CEILING), NEW_PAGE_CEILING) and (page in base or ceiling > moved)]
+
+
+def check(root: Path, ceilings: dict[str, int] = CEILINGS, base: dict[str, int] | None = None) -> list[str]:
     sizes = {page: size for page, size in pages(root).items() if page not in UNSERVED and not page.startswith(GENERATED)}
     problems = [f"{DOCS}/{page}: {size} bytes, over its {ceilings.get(page, NEW_PAGE_CEILING)}-byte ceiling; "
                 f"rewrite or delete instead of adding, see {DOCS}/STYLE.md"
                 for page, size in sorted(sizes.items()) if size > ceilings.get(page, NEW_PAGE_CEILING)]
     problems += [f"scripts/docs-size.py: `{page}` is no page; drop its ceiling" for page in sorted(set(ceilings) - set(sizes))]
+    problems += raises(base, ceilings) if base is not None else []
     return problems
 
 
 if __name__ == "__main__":
-    found = check(ROOT)
+    found = check(ROOT, base=ceilings_at(ROOT, sys.argv[1]) if len(sys.argv) > 1 else None)
     print("\n".join(found))
     sys.exit(1 if found else 0)

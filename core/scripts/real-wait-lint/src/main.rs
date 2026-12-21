@@ -20,6 +20,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
+use std::time::Duration;
 use std::{env, fs};
 
 use proc_macro2::{Span, TokenStream, TokenTree};
@@ -28,6 +30,7 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 const MARKER: &str = "real-wait:";
+const SHORT: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     let dirs: Vec<PathBuf> = env::args().skip(1).map(PathBuf::from).collect();
@@ -35,9 +38,27 @@ fn main() -> ExitCode {
         eprintln!("real-wait-lint: name at least one crate directory");
         return ExitCode::from(2);
     }
-    let mut findings = Vec::new();
-    for dir in dirs {
-        if let Err(error) = check_crate(&dir, &mut findings) {
+    let mut report = Report::default();
+    for dir in &dirs {
+        if let Err(error) = check_crate(dir, &mut report) {
+            eprintln!("real-wait-lint: {error}");
+            return ExitCode::from(2);
+        }
+    }
+    let mut findings = report.findings;
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("short-waits.txt");
+    let ratcheted = core
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", core.display()))
+        .and_then(|core| {
+            let text = fs::read_to_string(&list)
+                .map_err(|error| format!("{}: {error}", list.display()))?;
+            ratchet(&core, &text, &report.scanned, &report.short_waits)
+        });
+    match ratcheted {
+        Ok(over) => findings.extend(over),
+        Err(error) => {
             eprintln!("real-wait-lint: {error}");
             return ExitCode::from(2);
         }
@@ -50,16 +71,78 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         eprintln!(
-            "\n{} real-clock wait(s) in test code. Await the event that marks the milestone, run on \
-             paused time (#[tokio::test(start_paused = true)]), or, for an OS wait with nothing to \
-             await, add `// {MARKER} <reason>`.",
+            "\n{} real-clock wait(s) in test code. Await the event that marks the milestone, give a \
+             deadline on an event that must come a budget only a hang exceeds (30s, like SETTLES), \
+             run on paused time (#[tokio::test(start_paused = true)]), or, for an OS wait with \
+             nothing to await, add `// {MARKER} <reason>`.",
             findings.len()
         );
         ExitCode::FAILURE
     }
 }
 
-fn check_crate(dir: &Path, findings: &mut Vec<String>) -> Result<(), String> {
+#[derive(Default)]
+struct Report {
+    findings: Vec<String>,
+    short_waits: HashMap<PathBuf, Vec<String>>,
+    scanned: HashSet<PathBuf>,
+}
+
+fn ratchet(
+    core: &Path,
+    text: &str,
+    scanned: &HashSet<PathBuf>,
+    short_waits: &HashMap<PathBuf, Vec<String>>,
+) -> Result<Vec<String>, String> {
+    let mut allowed = HashMap::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let parsed = line
+            .rsplit_once(' ')
+            .and_then(|(path, count)| Some((core.join(path), count.parse::<usize>().ok()?)));
+        let Some((path, count)) = parsed else {
+            return Err(format!("short-waits.txt: `{line}` is not `<path> <count>`"));
+        };
+        allowed.insert(path, count);
+    }
+    let mut over = Vec::new();
+    let shown = |path: &Path| {
+        path.strip_prefix(core)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    };
+    for (path, waits) in short_waits {
+        let allows = allowed.get(path).copied().unwrap_or(0);
+        if waits.len() > allows {
+            over.extend(waits.iter().cloned());
+        } else if waits.len() < allows {
+            over.push(format!(
+                "{}: {} short deadline(s) left; lower its count in short-waits.txt from {allows}",
+                shown(path),
+                waits.len()
+            ));
+        }
+    }
+    for (path, allows) in allowed {
+        if short_waits.contains_key(&path) {
+            continue;
+        }
+        if scanned.contains(&path) {
+            over.push(format!(
+                "{}: 0 short deadline(s) left; remove its line ({allows}) from short-waits.txt",
+                shown(&path)
+            ));
+        } else if !path.exists() {
+            over.push(format!(
+                "{}: gone; remove its line ({allows}) from short-waits.txt",
+                shown(&path)
+            ));
+        }
+    }
+    Ok(over)
+}
+
+fn check_crate(dir: &Path, report: &mut Report) -> Result<(), String> {
     if !dir.join("Cargo.toml").is_file() {
         return Err(format!("{} is not a crate directory", dir.display()));
     }
@@ -87,7 +170,7 @@ fn check_crate(dir: &Path, findings: &mut Vec<String>) -> Result<(), String> {
     for (root, in_test) in roots {
         if root.is_file() {
             let dir = root.parent().map(Path::to_path_buf).unwrap_or_default();
-            check_file(&root, &dir, in_test, &mut seen, findings)?;
+            check_file(&root, &dir, in_test, &mut seen, report)?;
         }
     }
     if seen.is_empty() {
@@ -114,7 +197,7 @@ fn check_file(
     mod_dir: &Path,
     in_test: bool,
     seen: &mut HashSet<(PathBuf, bool)>,
-    findings: &mut Vec<String>,
+    report: &mut Report,
 ) -> Result<(), String> {
     if !seen.insert((path.to_path_buf(), in_test)) {
         return Ok(());
@@ -123,12 +206,25 @@ fn check_file(
         fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let file = syn::parse_file(&source).map_err(|error| format!("{}: {error}", path.display()))?;
     let analysis = analyze(&source, &file, in_test);
-    findings.extend(
+    report.findings.extend(
         analysis
             .findings
             .iter()
             .map(|f| format!("{}:{f}", path.display())),
     );
+    let key = path
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    report.scanned.insert(key.clone());
+    if !analysis.short_waits.is_empty() {
+        let waits = report.short_waits.entry(key).or_default();
+        for wait in analysis.short_waits {
+            let wait = format!("{}:{wait}", path.display());
+            if !waits.contains(&wait) {
+                waits.push(wait);
+            }
+        }
+    }
     let file_dir = path.parent().unwrap_or(Path::new(""));
     for decl in analysis.mods {
         let inline_dir = decl
@@ -162,7 +258,7 @@ fn check_file(
             &normalize(&child_dir),
             decl.in_test,
             seen,
-            findings,
+            report,
         )?;
     }
     Ok(())
@@ -186,6 +282,7 @@ fn normalize(path: &Path) -> PathBuf {
 struct Analysis {
     /// `line: message`, without the file path.
     findings: Vec<String>,
+    short_waits: Vec<String>,
     mods: Vec<ModDecl>,
 }
 
@@ -205,8 +302,16 @@ enum Clock {
     Tokio,
 }
 
-struct Sleep {
+#[derive(Clone, Copy, PartialEq)]
+enum WaitKind {
+    Sleep,
+    ShortOkTimeout,
+    ShortElapsedBound,
+}
+
+struct Wait {
     line: usize,
+    kind: WaitKind,
     clock: Clock,
     /// The function's clock was paused here: `start_paused`, or a `pause()` above it with
     /// no `resume()` between.
@@ -229,11 +334,14 @@ struct TestFn {
     paused: bool,
     resumes: bool,
     callees: Vec<Call>,
-    sleeps: Vec<Sleep>,
+    waits: Vec<Wait>,
 }
 
 fn analyze(source: &str, file: &syn::File, in_test: bool) -> Analysis {
+    let mut consts = DurationConsts::default();
+    consts.visit_file(file);
     let mut items = Items {
+        duration_consts: Rc::new(consts.0),
         imported_sleeps: imported_sleeps(&file.items),
         imported_paths: imported_paths(&file.items, &[]),
         fns: Vec::new(),
@@ -291,27 +399,39 @@ fn analyze(source: &str, file: &syn::File, in_test: bool) -> Analysis {
 
     let lines: Vec<&str> = source.lines().collect();
     let mut findings = Vec::new();
+    let mut short_waits = Vec::new();
     for test_fn in &fns {
-        for sleep in &test_fn.sleeps {
+        for wait in &test_fn.waits {
             let helper_paused = !test_fn.resumes && inherited.contains(&test_fn.name);
-            let real = sleep.clock == Clock::Thread || !(sleep.paused || helper_paused);
-            match (real, marked(&lines, sleep.line)) {
+            let real = wait.clock == Clock::Thread || !(wait.paused || helper_paused);
+            match (real, marked(&lines, wait.line)) {
                 (true, Some(true)) | (false, None) => {}
-                (true, None) => {
-                    findings.push(format!("{}: real-clock sleep in test code", sleep.line))
-                }
+                (true, None) => match wait.kind {
+                    WaitKind::Sleep => {
+                        findings.push(format!("{}: real-clock sleep in test code", wait.line))
+                    }
+                    WaitKind::ShortOkTimeout => short_waits.push(format!(
+                        "{}: real-clock timeout under 5s on an event the test expects",
+                        wait.line
+                    )),
+                    WaitKind::ShortElapsedBound => short_waits.push(format!(
+                        "{}: real-clock `elapsed()` bound under 5s in test code",
+                        wait.line
+                    )),
+                },
                 (true, Some(false)) => {
-                    findings.push(format!("{}: `// {MARKER}` needs a reason", sleep.line))
+                    findings.push(format!("{}: `// {MARKER}` needs a reason", wait.line))
                 }
                 (false, Some(_)) => findings.push(format!(
                     "{}: `// {MARKER}` on a sleep that runs on paused time; remove it",
-                    sleep.line
+                    wait.line
                 )),
             }
         }
     }
     Analysis {
         findings,
+        short_waits,
         mods: items.mods,
     }
 }
@@ -366,6 +486,7 @@ fn marked(lines: &[&str], line: usize) -> Option<bool> {
 }
 
 struct Items {
+    duration_consts: Rc<HashMap<String, syn::Expr>>,
     /// The clock of each sleep a `use` brings in, by the name it is called under.
     imported_sleeps: HashMap<String, Clock>,
     imported_paths: HashMap<String, Vec<String>>,
@@ -475,6 +596,7 @@ impl Items {
             .chain([sig.ident.to_string()])
             .collect();
         let mut body = Body {
+            duration_consts: Rc::clone(&self.duration_consts),
             name: name.clone(),
             nested_fns: Vec::new(),
             imported_sleeps: self.imported_sleeps.clone(),
@@ -487,7 +609,7 @@ impl Items {
             loops: Vec::new(),
             returns: None,
             callees: Vec::new(),
-            sleeps: Vec::new(),
+            waits: Vec::new(),
         };
         body.visit_block(block);
         self.fns.extend(body.nested_fns);
@@ -498,7 +620,7 @@ impl Items {
             paused: body.paused,
             resumes: body.resumes,
             callees: body.callees,
-            sleeps: body.sleeps,
+            waits: body.waits,
         });
     }
 }
@@ -515,6 +637,7 @@ struct Loop {
 }
 
 struct Body {
+    duration_consts: Rc<HashMap<String, syn::Expr>>,
     name: Vec<String>,
     nested_fns: Vec<TestFn>,
     scope: Vec<String>,
@@ -536,7 +659,7 @@ struct Body {
     /// its returns end the block, not the function. `Some(None)` before the first.
     returns: Option<Option<bool>>,
     callees: Vec<Call>,
-    sleeps: Vec<Sleep>,
+    waits: Vec<Wait>,
 }
 
 impl Body {
@@ -588,7 +711,7 @@ impl Body {
         visit: impl Fn(&mut Self),
     ) -> (Option<bool>, Option<bool>) {
         let start = self.paused;
-        let found = (self.sleeps.len(), self.callees.len(), self.nested_fns.len());
+        let found = (self.waits.len(), self.callees.len(), self.nested_fns.len());
         let iterate = |body: &mut Self, paused: bool| {
             body.loops.push(Loop {
                 label: label.map(|label| label.name.ident.to_string()),
@@ -601,7 +724,7 @@ impl Body {
             (ended, end)
         };
         let (first, end) = iterate(self, start);
-        self.sleeps.truncate(found.0);
+        self.waits.truncate(found.0);
         self.callees.truncate(found.1);
         self.nested_fns.truncate(found.2);
         let later = [Some(start), end, first.continues]
@@ -666,8 +789,9 @@ impl Body {
             _ => None,
         });
         if let Some(clock) = clock.filter(|_| self.in_test) {
-            self.sleeps.push(Sleep {
+            self.waits.push(Wait {
                 line: span.start().line,
+                kind: WaitKind::Sleep,
                 clock,
                 paused: self.paused,
             });
@@ -687,6 +811,62 @@ impl Body {
             paused: self.paused,
             in_test: self.in_test,
         });
+    }
+
+    fn record_short_ok_timeout(&mut self, expr: &syn::Expr) {
+        let syn::Expr::Await(awaited) = strip(expr) else {
+            return;
+        };
+        let syn::Expr::Call(call) = strip(&awaited.base) else {
+            return;
+        };
+        let syn::Expr::Path(func) = &*call.func else {
+            return;
+        };
+        let segments = self.expand_path(
+            &func
+                .path
+                .segments
+                .iter()
+                .map(|seg| seg.ident.to_string())
+                .collect::<Vec<_>>(),
+        );
+        let is_timeout = segments.last().is_some_and(|last| last == "timeout")
+            && (segments.len() == 1 || segments.iter().any(|seg| seg == "time"));
+        if is_timeout
+            && call.args.len() == 2
+            && self.short(&call.args[0])
+            && let Some(last) = func.path.segments.last()
+        {
+            self.record(last.ident.span(), WaitKind::ShortOkTimeout);
+        }
+    }
+
+    fn record_short_elapsed_bound(&mut self, condition: &syn::Expr) {
+        if let syn::Expr::Binary(binary) = strip(condition)
+            && matches!(binary.op, syn::BinOp::Lt(_) | syn::BinOp::Le(_))
+            && let syn::Expr::MethodCall(call) = strip(&binary.left)
+            && call.method == "elapsed"
+            && call.args.is_empty()
+            && self.short(&binary.right)
+        {
+            self.record(call.method.span(), WaitKind::ShortElapsedBound);
+        }
+    }
+
+    fn record(&mut self, span: Span, kind: WaitKind) {
+        if self.in_test {
+            self.waits.push(Wait {
+                line: span.start().line,
+                kind,
+                clock: Clock::Tokio,
+                paused: self.paused,
+            });
+        }
+    }
+
+    fn short(&self, expr: &syn::Expr) -> bool {
+        literal_duration(expr, &self.duration_consts, 0).is_some_and(|value| value < SHORT)
     }
 
     fn expand_path(&self, path: &[String]) -> Vec<String> {
@@ -749,6 +929,27 @@ impl<'ast> Visit<'ast> for Body {
         self.in_test = in_test;
     }
 
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if let Some(init) = &local.init
+            && is_ok_pattern(&local.pat)
+        {
+            self.record_short_ok_timeout(&init.expr);
+        }
+        syn::visit::visit_local(self, local);
+    }
+
+    fn visit_expr_let(&mut self, expr: &'ast syn::ExprLet) {
+        if is_ok_pattern(&expr.pat) {
+            self.record_short_ok_timeout(&expr.expr);
+        }
+        syn::visit::visit_expr_let(self, expr);
+    }
+
+    fn visit_expr_try(&mut self, expr: &'ast syn::ExprTry) {
+        self.record_short_ok_timeout(&expr.expr);
+        syn::visit::visit_expr_try(self, expr);
+    }
+
     fn visit_local_init(&mut self, init: &'ast syn::LocalInit) {
         self.visit_expr(&init.expr);
         let paused = self.paused;
@@ -785,6 +986,9 @@ impl<'ast> Visit<'ast> for Body {
             self.visit_attribute(attr);
         }
         self.visit_expr(&expr.expr);
+        if expr.arms.iter().any(|arm| is_ok_pattern(&arm.pat)) {
+            self.record_short_ok_timeout(&expr.expr);
+        }
         let start = self.paused;
         // A failed guard has run before the next arm is tried.
         let mut next = start;
@@ -947,6 +1151,7 @@ impl<'ast> Visit<'ast> for Body {
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         let mut items = Items {
+            duration_consts: Rc::clone(&self.duration_consts),
             imported_sleeps: self.imported_sleeps.clone(),
             imported_paths: self.imported_paths.clone(),
             fns: Vec::new(),
@@ -1019,6 +1224,12 @@ impl<'ast> Visit<'ast> for Body {
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         syn::visit::visit_expr_method_call(self, call);
+        if matches!(
+            call.method.to_string().as_str(),
+            "unwrap" | "expect" | "is_ok"
+        ) {
+            self.record_short_ok_timeout(&call.receiver);
+        }
         self.callees.push(Call {
             path: vec![call.method.to_string()],
             method: true,
@@ -1031,8 +1242,35 @@ impl<'ast> Visit<'ast> for Body {
     /// such as `select!`, may run only some of theirs.
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         let name = mac.path.segments.last().map(|seg| seg.ident.to_string());
-        match name.as_deref() {
-            Some("join" | "try_join") => self.tokens(mac.tokens.clone()),
+        let assert_args = matches!(
+            name.as_deref(),
+            Some(
+                "assert"
+                    | "assert_eq"
+                    | "assert_ne"
+                    | "debug_assert"
+                    | "debug_assert_eq"
+                    | "debug_assert_ne"
+            )
+        )
+        .then(|| {
+            mac.parse_body_with(
+                syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+            )
+            .ok()
+        })
+        .flatten();
+        match (name.as_deref(), assert_args) {
+            (Some("assert" | "debug_assert"), Some(args)) => self.may_not_run(|body| {
+                if let Some(condition) = args.first() {
+                    body.record_short_elapsed_bound(condition);
+                }
+                args.iter().for_each(|arg| body.visit_expr(arg));
+            }),
+            (_, Some(args)) => {
+                self.may_not_run(|body| args.iter().for_each(|arg| body.visit_expr(arg)))
+            }
+            (Some("join" | "try_join"), None) => self.tokens(mac.tokens.clone()),
             _ => self.may_not_run(|body| body.tokens(mac.tokens.clone())),
         }
         if matches!(
@@ -1169,6 +1407,105 @@ fn imported_sleeps<'a>(items: impl IntoIterator<Item = &'a syn::Item>) -> HashMa
     globs
 }
 
+#[derive(Default)]
+struct DurationConsts(HashMap<String, syn::Expr>);
+
+impl<'ast> Visit<'ast> for DurationConsts {
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        if let syn::Type::Path(ty) = &*item.ty
+            && ty
+                .path
+                .segments
+                .last()
+                .is_some_and(|seg| seg.ident == "Duration")
+        {
+            self.0.insert(item.ident.to_string(), (*item.expr).clone());
+        }
+        syn::visit::visit_item_const(self, item);
+    }
+}
+
+fn literal_duration(
+    expr: &syn::Expr,
+    consts: &HashMap<String, syn::Expr>,
+    depth: u8,
+) -> Option<Duration> {
+    if depth > 8 {
+        return None;
+    }
+    let number = |expr: &syn::Expr| match strip(expr) {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(int),
+            ..
+        }) => int.base10_parse::<f64>().ok(),
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Float(float),
+            ..
+        }) => float.base10_parse::<f64>().ok(),
+        _ => None,
+    };
+    match strip(expr) {
+        syn::Expr::Call(call) if call.args.len() == 1 => {
+            let syn::Expr::Path(func) = &*call.func else {
+                return None;
+            };
+            let unit = match func.path.segments.last()?.ident.to_string().as_str() {
+                "from_secs" | "from_secs_f64" | "from_secs_f32" => 1.0,
+                "from_millis" => 1e-3,
+                "from_micros" => 1e-6,
+                "from_nanos" => 1e-9,
+                _ => return None,
+            };
+            Duration::try_from_secs_f64(number(&call.args[0])? * unit).ok()
+        }
+        syn::Expr::Path(path) => {
+            let name = path.path.segments.last()?.ident.to_string();
+            literal_duration(consts.get(&name)?, consts, depth + 1)
+        }
+        syn::Expr::Binary(binary) => {
+            let left = literal_duration(&binary.left, consts, depth + 1);
+            let right = literal_duration(&binary.right, consts, depth + 1);
+            match (&binary.op, left, right) {
+                (syn::BinOp::Add(_), Some(left), Some(right)) => left.checked_add(right),
+                (syn::BinOp::Sub(_), Some(left), Some(right)) => left.checked_sub(right),
+                (syn::BinOp::Mul(_), Some(value), None) => {
+                    Duration::try_from_secs_f64(value.as_secs_f64() * number(&binary.right)?).ok()
+                }
+                (syn::BinOp::Mul(_), None, Some(value)) => {
+                    Duration::try_from_secs_f64(value.as_secs_f64() * number(&binary.left)?).ok()
+                }
+                (syn::BinOp::Div(_), Some(value), None) => {
+                    Duration::try_from_secs_f64(value.as_secs_f64() / number(&binary.right)?).ok()
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn strip(mut expr: &syn::Expr) -> &syn::Expr {
+    loop {
+        match expr {
+            syn::Expr::Paren(inner) => expr = &inner.expr,
+            syn::Expr::Group(inner) => expr = &inner.expr,
+            _ => return expr,
+        }
+    }
+}
+
+fn is_ok_pattern(pat: &syn::Pat) -> bool {
+    match pat {
+        syn::Pat::TupleStruct(tuple) => tuple
+            .path
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "Ok"),
+        syn::Pat::Paren(pat) => is_ok_pattern(&pat.pat),
+        _ => false,
+    }
+}
+
 fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         let syn::Meta::List(list) = &attr.meta else {
@@ -1235,7 +1572,12 @@ mod tests {
     use super::*;
 
     fn lint(source: &str) -> Vec<String> {
-        analyze(source, &syn::parse_file(source).unwrap(), false).findings
+        let analysis = analyze(source, &syn::parse_file(source).unwrap(), false);
+        analysis
+            .findings
+            .into_iter()
+            .chain(analysis.short_waits)
+            .collect()
     }
 
     #[test]
@@ -1333,6 +1675,137 @@ fn waits() {
             [
                 "5: real-clock sleep in test code",
                 "8: real-clock sleep in test code"
+            ]
+        );
+    }
+
+    #[test]
+    fn flags_a_short_real_timeout_the_test_needs_to_finish() {
+        let source = r#"
+use tokio::time::timeout;
+
+const FIRST_LOAD: Duration = Duration::from_millis(250);
+const SETTLES: Duration = Duration::from_secs(30);
+const TICK: Duration = Duration::from_millis(100);
+
+#[tokio::test]
+async fn waits() -> Result<(), Elapsed> {
+    timeout(FIRST_LOAD, rx.recv()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("loads");
+    timeout(TICK * 3, rx.recv()).await?;
+    let Ok(_) = timeout(Duration::from_millis(500), rx.recv()).await else { panic!() };
+    if let Ok(_) = timeout(Duration::from_secs_f64(0.5), rx.recv()).await {}
+    match timeout(Duration::from_secs(1), rx.recv()).await { Ok(_) => {}, Err(_) => panic!() }
+    assert!(timeout(Duration::from_secs(1), rx.recv()).await.is_ok());
+    assert!(timeout(Duration::from_millis(300), rx.recv()).await.is_err());
+    assert_eq!(timeout(Duration::from_millis(250), rx.recv()).await.unwrap(), Some(1));
+    timeout(SETTLES, rx.recv()).await.unwrap();
+    timeout(TICK * 50, rx.recv()).await.unwrap();
+    timeout(budget(), rx.recv()).await.unwrap();
+    let _ = timeout(Duration::from_millis(5), rx.recv()).await;
+    // real-wait: the child exits on its own with nothing to await
+    timeout(Duration::from_secs(1), child.wait()).await.unwrap();
+    Ok(())
+}
+"#;
+        assert_eq!(
+            lint(source),
+            [
+                "10: real-clock timeout under 5s on an event the test expects",
+                "11: real-clock timeout under 5s on an event the test expects",
+                "12: real-clock timeout under 5s on an event the test expects",
+                "13: real-clock timeout under 5s on an event the test expects",
+                "14: real-clock timeout under 5s on an event the test expects",
+                "15: real-clock timeout under 5s on an event the test expects",
+                "16: real-clock timeout under 5s on an event the test expects",
+                "18: real-clock timeout under 5s on an event the test expects",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_holds_its_listed_count_of_short_waits() {
+        let core = env::temp_dir().join("real-wait-lint-no-such-dir");
+        let path = |name: &str| core.join(name);
+        let list = "kept.rs 2\nadded.rs 1\nfixed.rs 2\ncleared.rs 1\ngone.rs 1\nunscanned.rs 1\n";
+        let wait = |name: &str, line: u32| format!("{name}:{line}: short");
+        let short_waits = HashMap::from([
+            (
+                path("kept.rs"),
+                vec![wait("kept.rs", 1), wait("kept.rs", 2)],
+            ),
+            (
+                path("added.rs"),
+                vec![wait("added.rs", 1), wait("added.rs", 9)],
+            ),
+            (path("fixed.rs"), vec![wait("fixed.rs", 1)]),
+            (path("new.rs"), vec![wait("new.rs", 3)]),
+        ]);
+        let scanned = ["kept.rs", "added.rs", "fixed.rs", "cleared.rs", "new.rs"]
+            .map(path)
+            .into();
+        let mut over = ratchet(&core, list, &scanned, &short_waits).unwrap();
+        over.sort();
+        assert_eq!(
+            over,
+            [
+                "added.rs:1: short".to_owned(),
+                "added.rs:9: short".to_owned(),
+                "cleared.rs: 0 short deadline(s) left; remove its line (1) from short-waits.txt"
+                    .to_owned(),
+                "fixed.rs: 1 short deadline(s) left; lower its count in short-waits.txt from 2"
+                    .to_owned(),
+                "gone.rs: gone; remove its line (1) from short-waits.txt".to_owned(),
+                "new.rs:3: short".to_owned(),
+                "unscanned.rs: gone; remove its line (1) from short-waits.txt".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn allows_a_short_timeout_on_paused_time_and_in_production() {
+        let source = r#"
+async fn production() {
+    timeout(Duration::from_secs(1), rx.recv()).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn paused() {
+    timeout(Duration::from_secs(1), rx.recv()).await.unwrap();
+}
+
+#[tokio::test]
+async fn resumed() {
+    tokio::time::pause();
+    timeout(Duration::from_secs(1), rx.recv()).await.unwrap();
+    tokio::time::resume();
+    timeout(Duration::from_secs(1), rx.recv()).await.unwrap();
+}
+"#;
+        assert_eq!(
+            lint(source),
+            ["16: real-clock timeout under 5s on an event the test expects"]
+        );
+    }
+
+    #[test]
+    fn flags_a_short_real_elapsed_bound() {
+        let source = r#"
+const SHORT: Duration = Duration::from_millis(100);
+
+#[test]
+fn waits() {
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() <= SHORT * 3, "too slow");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() >= SHORT);
+}
+"#;
+        assert_eq!(
+            lint(source),
+            [
+                "6: real-clock `elapsed()` bound under 5s in test code",
+                "7: real-clock `elapsed()` bound under 5s in test code",
             ]
         );
     }

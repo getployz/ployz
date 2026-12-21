@@ -1,14 +1,12 @@
-//! - Cloud's `Grant`: `admit_grant` restates `LocalMachine::admit_rule_grant`
-//!   (ployzd-core's machine/local_machine/rule_grant.rs), with the pick's floor and the
-//!   spend in `ConsumptionLog::consume_rule_proof` (consumption.rs), and the cache in
-//!   `cache_scope` (ployz's handlers/build/rule.rs, called from `built_under_rule` in
-//!   handlers/build.rs) and `AutoDeployRule::build_policy` (ployz-authority's
-//!   authority/rule.rs).
+//! - Cloud's `Grant`: `admit_rule_grant` restates `LocalMachine::admit_rule_grant`
+//!   (rule_grant.rs), with the pick's floor and the spend in
+//!   `ConsumptionLog::consume_rule_proof`, and the cache in `AutoDeployRule::build_policy`
+//!   and `cache_scope` (ployz's handlers/build/rule.rs).
 //! - Cloud's `ServerBuild`: `admit_server_build` restates `LocalMachine::check_rule_build`
 //!   (rule_deploy.rs), called from build/source.rs and `still_approved` in ployzd-core's
 //!   build.rs, then the branch-head check in build/source.rs, and `SealingKey::rule_built`
 //!   (sealing_key.rs).
-//! - Cloud's `Create`: `admit_create` restates `admit_rule_deploy` and
+//! - Cloud's `Create`: `admit_rule_deploy` restates its namesake and
 //!   `rule_deploy_admitted` (rule_deploy.rs) with `AutoDeployRule::verify_creation`,
 //!   `rule_floor`, `issued_floor`, and `holds` and `issue` over `VerifiedBuild::input`.
 //! - Cloud's `KeptStart`: `admit_kept` restates `Standing::admits` on `AdmittedBy::Rule`
@@ -434,7 +432,7 @@ impl SelectedCommit {
         Ok(())
     }
 
-    fn admit_grant(&self, state: &mut State, ask: Grant) -> Result<bool, Why> {
+    fn admit_rule_grant(&self, state: &mut State, ask: Grant) -> Result<bool, Why> {
         let Grant {
             machine: m,
             rule,
@@ -476,7 +474,7 @@ impl SelectedCommit {
         })
     }
 
-    fn admit_create(&self, state: &mut State, ask: Create) -> Result<(Receipt, u8), Why> {
+    fn admit_rule_deploy(&self, state: &mut State, ask: Create) -> Result<(Receipt, u8), Why> {
         let Create {
             machine: m,
             service,
@@ -754,7 +752,7 @@ impl Model for SelectedCommit {
                 }
             }
             Action::Grant(ask) => {
-                if let Ok(cache) = self.admit_grant(&mut state, ask) {
+                if let Ok(cache) = self.admit_rule_grant(&mut state, ask) {
                     Self::granted(&mut state, ask, cache);
                 }
             }
@@ -765,7 +763,7 @@ impl Model for SelectedCommit {
                 }
             }
             Action::Create(ask) => {
-                if let Ok((claim, built)) = self.admit_create(&mut state, ask) {
+                if let Ok((claim, built)) = self.admit_rule_deploy(&mut state, ask) {
                     let replay = matches!(ask.evidence, Evidence::Verified(_));
                     Self::started(
                         &mut state,
@@ -953,7 +951,7 @@ fn reads_as(model: &SelectedCommit, last: &State, action: Action) -> String {
         Action::Learn(m, fact) => format!("{m:?} learns the {fact:?}"),
         Action::Crash(m) => format!("{m:?} crashes, stopping its kept Container"),
         Action::Grant(ask) => {
-            let result = model.admit_grant(&mut last.clone(), ask);
+            let result = model.admit_rule_grant(&mut last.clone(), ask);
             format!(
                 "Cloud: asks {:?}'s admit_rule_grant for {:?}'s build of input {:?} under rule {:?} with {:?}{under}: {}",
                 ask.machine,
@@ -984,7 +982,7 @@ fn reads_as(model: &SelectedCommit, last: &State, action: Action) -> String {
             )
         }
         Action::Create(ask) => {
-            let result = model.admit_create(&mut last.clone(), ask);
+            let result = model.admit_rule_deploy(&mut last.clone(), ask);
             format!(
                 "Cloud: asks {:?}'s admit_rule_deploy for {:?} under rule {:?} on {:?}{under}: {}",
                 ask.machine,

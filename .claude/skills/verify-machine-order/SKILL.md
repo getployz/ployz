@@ -1,31 +1,31 @@
 ---
 name: verify-machine-order
-description: Model-check the claims work takes on one Machine (switch, create lock, membership lock, each Service's claim, access gate, stop slots) and what they order (Service create, rotation writes, stops/removals, key change, exclusive work, Register/Forget) via core/crates/ployz-verify/src/machine_order.rs (ployz_decide::order). Use when a change touches core/crates/ployz-decide/src/order.rs (Work, Claim, admit, commit), core/crates/ployzd-core/src/machine/local_machine/turns.rs (claim, claim_all, finish_create, finish_service, finish_members, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn) or order.rs (Claims), rotation.rs write or start_routed, create_and_start, converge_now, stop_checked, Leaving or Fence in container.rs, switch.rs finish_key_change, retire, replaced, rotation_turn, slot_taken or create_and_record in docker/lifecycle.rs, or put_created or set_rotation_from in docker/spec_store.rs.
+description: Model-check the claims work takes on one Machine (switch, create lock, membership lock, each Service's claim, access gate, stop slots) and what they order (Service create, rotation writes, stops/removals, key change, exclusive work, Register/Forget) via core/crates/ployz-verify/src/machine_order.rs (ployz_decide::order). Use when a change touches core/crates/ployz-decide/src/order.rs (Work, Claim, admit, commit), core/crates/ployzd-core/src/machine/local_machine/turns.rs (claim, claim_all, finish_create, finish_service, finish_members, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn) or order.rs (Claims), rotation.rs write or start_routed, create_and_start, converge_now, stop_checked, Leaving or Fence in container.rs, switch.rs finish_key_change, retire, replaced, rotation_turn, checked_replaces or create_and_record in docker/lifecycle.rs, or put_created or set_rotation_from in docker/spec_store.rs.
 covers:
-  - core/crates/ployz-decide/src/order.rs
-  - core/crates/ployz-model/src/domain/rotation.rs
-  - core/crates/ployzd-core/src/docker/lifecycle.rs
-  - core/crates/ployzd-core/src/docker/spec_store.rs
-  - core/crates/ployzd-core/src/machine/local_machine/call.rs
+  - core/crates/ployz-decide/src/order.rs: Work, Work::admit, Work::commit, Claim, Side
+  - core/crates/ployz-model/src/domain/rotation.rs: CopyRotation, CopyRotation::edge
+  - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::checked_replaces, Lifecycle::create_and_record, Lifecycle::replaced, Lifecycle::retire, Lifecycle::rotation_turn
+  - core/crates/ployzd-core/src/docker/spec_store.rs: put_created, set_rotation_from, update_turn
+  - core/crates/ployzd-core/src/machine/local_machine/call.rs: checked_under, scope_as_it_stands
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs
-  - core/crates/ployzd-core/src/machine/local_machine/departure.rs
-  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs
-  - core/crates/ployzd-core/src/machine/local_machine/order.rs
-  - core/crates/ployzd-core/src/machine/local_machine/register.rs
-  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
-  - core/crates/ployzd-core/src/machine/local_machine/switch.rs
-  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: create_and_start, converge_now, stop_out_of_rotation, stop_checked, leave_rotation, Leaving, Leaving::withdraw, Leaving::check
+  - core/crates/ployzd-core/src/machine/local_machine/departure.rs: forget
+  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: refuse_removed
+  - core/crates/ployzd-core/src/machine/local_machine/order.rs: Claims, Claims::service
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs: register
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs: write, start_routed
+  - core/crates/ployzd-core/src/machine/local_machine/switch.rs: finish_key_change
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs: claim, claim_all, commit_turn, finish_create, finish_service, finish_members, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn
   - core/crates/ployzd-core/src/machine/record_owner.rs
-  - core/crates/ployzd-core/src/machine/store.rs
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+  - core/crates/ployzd-core/src/machine/store.rs: remove_members
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify the Machine's claim order
 
 The model in `core/crates/ployz-verify/src/machine_order.rs` explores every interleaving of the actors on one Machine, one step at a time, in two configurations (below):
 
-- **Create A** takes the create lock, checks its caller, runs Docker's create (the slow step), then `put_created` writes A1's spec and records that A1 replaces A0 in the same transaction, only if A0 is In or Held then. It takes A's claim and the gate for the start, checks again, starts A1, and later writes A1 In.
+- **Create A** takes the create lock, checks its caller, is refused by `checked_replaces` when Docker no longer holds A0, runs Docker's create (the slow step), then `put_created` writes A1's spec and records that A1 replaces A0 in the same transaction, only if A0 is In or Held then. It takes A's claim and the gate for the start, checks again, starts A1, and later writes A1 In.
 - **Retire A0** writes A0 Out, then removes it under `service_turn`, dropping A0's anonymous volumes only when the record names a running In or Held A1.
 - **In-write B** writes B's new copy In under `finish_service`, with the compare-and-set.
 - **Stop B1** and **Stop B2** withdraw their copy outside any claim, then take `stop_turn` (B's claim and the gate, both shared), re-read the rotation and stop.
@@ -46,7 +46,7 @@ The properties:
 - **No join behind a create.** A Register or a Forget never waits on a claim Create A holds in Docker's create. A join queued behind a Deploy's creates timed out Cloud's dials (NIC-131).
 - **No join after a Forget.** Once a Forget recorded the Member removed, no Register admits it.
 
-Each interesting interleaving is a `sometimes`: B's In-write landing during Docker's create, the key change and work that runs alone waiting out the create, a start refused after the key change, a record written and one skipped because A0 went Out first, volumes dropped and kept, a stop refused because an In-write beat it, two stops of B overlapping, a Register admitting during Docker's create, and a Register refused on the removal a Forget recorded.
+Each interesting interleaving is a `sometimes`: B's In-write landing during Docker's create, the key change and work that runs alone waiting out the create, a start refused after the key change, a create refused because A0 was removed first, a record written and one skipped because A0 went Out first, volumes dropped and kept, a stop refused because an In-write beat it, two stops of B overlapping, a Register admitting during Docker's create, and a Register refused on the removal a Forget recorded.
 
 ## Run it
 
@@ -54,7 +54,7 @@ Each interesting interleaving is a `sometimes`: B's In-write landing during Dock
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features --locked -E 'test(/^machine_order::/)'
 ```
 
-About 5 s warm (`each_piece_of_work_waits_only_on_the_work_it_touches`; every other test under 0.3 s). The model runs twice: with Retire A0, In-write B and B's stops, about 1,149,000 states with any free side taken and 838,000 with the fair locks; and with Register and Forget in their place, about 7,500. All nine actors at once are too many to explore in CI. CI runs it in the workspace nextest.
+About 5 s warm (`each_piece_of_work_waits_only_on_the_work_it_touches`; every other test under 0.3 s). The model runs twice: with Retire A0, In-write B and B's stops, about 1,192,000 states with any free side taken and 866,000 with the fair locks; and with Register and Forget in their place, about 7,700. All nine actors at once are too many to explore in CI. CI runs it in the workspace nextest.
 
 Green means all eight tests pass:
 

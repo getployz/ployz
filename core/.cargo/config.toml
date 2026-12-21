@@ -1,0 +1,2 @@
+[env]
+AI_AGENT = { value = "off", force = true }

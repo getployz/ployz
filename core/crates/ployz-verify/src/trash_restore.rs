@@ -13,15 +13,13 @@
 //! the promote's check for a root holds it, whatever lands late, even for a caller that sends
 //! the promote without asking anyone (`direct`). Across Servers, a restore whose promote is
 //! still in flight is invisible to another restore's reads unless each Server's answer lists
-//! the pins it holds, which a proof asks for (`prove_copy` in
-//! core/crates/ployzd-volplugin/src/volume_plugin/inspect.rs, `proven` in
-//! core/crates/ployz/src/handlers/volume/trash.rs): every restore pins before it reads, so of
-//! two in flight, one then reads the other's pin.
+//! the pins it holds, which a proof asks for: every restore pins before it reads, so of two
+//! in flight, one then reads the other's pin.
 //!
 //! With `late_join`, B joins the Cluster at any moment, holding its entry, and its own
 //! restore can start only then. A restore asks the members of the runtime frame it fetched,
-//! after its pin (`restore` in core/crates/ployz/src/handlers/volume/trash.rs). A frame taken
-//! before the pin, at connect, misses a Server that joined between the two.
+//! after its pin. A frame taken before the pin, at connect, misses a Server that joined
+//! between the two.
 //!
 //! The model is a hand-written copy of that logic; it calls none of it.
 
@@ -83,11 +81,18 @@ enum Run {
     Done,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Beside,
+    InPlace,
+}
+
 /// One entry's data and its restore.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Slot {
     held: Held,
     run: Run,
+    mode: Mode,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -97,6 +102,7 @@ pub(crate) struct State {
     e3: Slot,
     /// Whether B is a member yet.
     joined: bool,
+    replaced: bool,
 }
 
 impl State {
@@ -124,7 +130,7 @@ impl State {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Action {
     Join,
-    Connect(Entry),
+    Connect(Entry, Mode),
     Pin(Entry),
     Read(Entry, Server),
     Send(Entry),
@@ -136,7 +142,7 @@ impl Action {
     const fn entry(self) -> Option<Entry> {
         Some(match self {
             Self::Join => return None,
-            Self::Connect(entry)
+            Self::Connect(entry, _)
             | Self::Pin(entry)
             | Self::Read(entry, _)
             | Self::Send(entry)
@@ -155,6 +161,7 @@ pub(crate) enum Broken {
     AnswersWithoutPins,
     /// The restore asks the members of the frame it fetched at connect, before its pin.
     FrameBeforePin,
+    ReplacePassesOverOtherServers,
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +172,7 @@ pub(crate) struct TrashRestore {
     direct: bool,
     /// B joins the Cluster during the run.
     late_join: bool,
+    replace: bool,
 }
 
 impl TrashRestore {
@@ -174,6 +182,7 @@ impl TrashRestore {
             entries,
             direct: false,
             late_join: false,
+            replace: false,
         }
     }
 
@@ -203,12 +212,14 @@ impl Model for TrashRestore {
         let gone = Slot {
             held: Held::Gone,
             run: Run::Idle,
+            mode: Mode::Beside,
         };
         let mut state = State {
             e1: gone,
             e2: gone,
             e3: gone,
             joined: !self.late_join,
+            replaced: false,
         };
         for entry in self.entries {
             state.at_mut(*entry).held = Held::Trash { pinned: false };
@@ -226,7 +237,12 @@ impl Model for TrashRestore {
                 continue;
             }
             match state.at(entry).run {
-                Run::Idle => actions.push(Action::Connect(entry)),
+                Run::Idle => {
+                    actions.push(Action::Connect(entry, Mode::Beside));
+                    if self.replace {
+                        actions.push(Action::Connect(entry, Mode::InPlace));
+                    }
+                }
                 Run::Connected { .. } => actions.push(Action::Pin(entry)),
                 Run::Reading { a: true, b: true } => actions.push(Action::Send(entry)),
                 Run::Reading { a, b } => {
@@ -257,7 +273,10 @@ impl Model for TrashRestore {
         let slot = next.at_mut(entry);
         match action {
             Action::Join => {}
-            Action::Connect(_) => slot.run = Run::Connected { b: state.joined },
+            Action::Connect(_, mode) => {
+                slot.run = Run::Connected { b: state.joined };
+                slot.mode = mode;
+            }
             Action::Pin(_) => {
                 let Run::Connected { b: at_connect } = slot.run else {
                     return None;
@@ -282,7 +301,10 @@ impl Model for TrashRestore {
             Action::Read(entry, server) => {
                 let pinned = self.broken != Some(Broken::AnswersWithoutPins)
                     && Self::pinned_beside(state, server, entry);
-                if Self::roots(state, server) || pinned {
+                let passed_over = slot.mode == Mode::InPlace
+                    && (server == entry.server()
+                        || self.broken == Some(Broken::ReplacePassesOverOtherServers));
+                if (Self::roots(state, server) && !passed_over) || pinned {
                     slot.run = Run::Done;
                 } else if let Run::Reading { a, b } = slot.run {
                     slot.run = match server {
@@ -294,15 +316,25 @@ impl Model for TrashRestore {
             Action::Send(_) => slot.run = Run::Sent,
             Action::Promote(entry) => {
                 let server = entry.server();
+                let mode = slot.mode;
                 let rooted =
                     self.broken != Some(Broken::NoLocalRootCheck) && Self::roots(state, server);
+                slot.run = Run::Done;
                 if slot.held == (Held::Trash { pinned: true })
-                    && !rooted
+                    && (mode == Mode::InPlace || !rooted)
                     && !Self::pinned_beside(state, server, entry)
                 {
                     slot.held = Held::Root;
+                    if mode == Mode::InPlace {
+                        for other in Self::of(server).filter(|other| *other != entry) {
+                            let copy = next.at_mut(other);
+                            if copy.held == Held::Root {
+                                copy.held = Held::Gone;
+                                next.replaced = true;
+                            }
+                        }
+                    }
                 }
-                slot.run = Run::Done;
             }
             Action::Empty(_) => slot.held = Held::Gone,
         }
@@ -310,7 +342,7 @@ impl Model for TrashRestore {
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
-        vec![
+        let mut properties = vec![
             Property::always("one writer", |_, state: &State| {
                 state
                     .held()
@@ -322,7 +354,14 @@ impl Model for TrashRestore {
             Property::sometimes("restored", |_, state: &State| {
                 state.held().contains(&Held::Root)
             }),
-        ]
+        ];
+        if self.replace {
+            properties.push(Property::sometimes(
+                "restored in place of its Server's copy",
+                |_, state: &State| state.replaced,
+            ));
+        }
+        properties
     }
 }
 
@@ -396,6 +435,28 @@ mod tests {
             TrashRestore {
                 broken: Some(Broken::AnswersWithoutPins),
                 ..TrashRestore::on(BOTH)
+            },
+            "one writer",
+        );
+    }
+
+    #[test]
+    fn a_restore_in_place_of_its_servers_copy_leaves_one_writer() {
+        let model = TrashRestore {
+            replace: true,
+            ..TrashRestore::on(BOTH)
+        };
+        check(model.clone()).assert_properties();
+        check(TrashRestore {
+            direct: true,
+            replace: true,
+            ..TrashRestore::on(ONE_SERVER)
+        })
+        .assert_properties();
+        breaks(
+            TrashRestore {
+                broken: Some(Broken::ReplacePassesOverOtherServers),
+                ..model
             },
             "one writer",
         );

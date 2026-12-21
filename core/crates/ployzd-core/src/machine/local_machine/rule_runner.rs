@@ -74,8 +74,7 @@ fn refused(refusal: RuleRunnerRefusal) -> Error {
 impl LocalMachine {
     /// Every rule this Server holds that a key it trusts now signed, with each Service's
     /// spec.
-    #[expect(clippy::unused_async, reason = "served by the pass-through handlers")]
-    pub async fn list_rules(&self, _: ListRulesRequest) -> Result<HeldRules, Error> {
+    pub fn list_rules(&self, _: ListRulesRequest) -> Result<HeldRules, Error> {
         let rules = self
             .record()
             .held_rules()
@@ -409,39 +408,24 @@ impl LocalMachine {
                 holder_run,
                 resend_key,
                 ttl_seconds,
-            } => RuleRunnerReply::LeaseAcquired(
-                // The holder's name is a person's or another run's, not this runner's to read.
-                match self
-                    .acquire_deploy_lease(AcquireDeployLeaseRequest {
-                        environment: rule.namespace,
-                        holder_run,
-                        resend_key,
-                        ttl_seconds,
-                    })
-                    .await?
-                {
-                    DeployLeaseAcquired::Held {
-                        expires_in_seconds, ..
-                    } => DeployLeaseAcquired::Held {
-                        holder_run: None,
-                        expires_in_seconds,
-                    },
-                    granted @ DeployLeaseAcquired::Granted { .. } => granted,
+            } => RuleRunnerReply::LeaseAcquired(withhold_holder(self.acquire_deploy_lease(
+                AcquireDeployLeaseRequest {
+                    environment: rule.namespace,
+                    holder_run,
+                    resend_key,
+                    ttl_seconds,
                 },
-            ),
-            // A lease of another Environment is not this rule's to keep or end.
+            )?)),
             RuleLeaseStep::Renew { lease_id } => RuleRunnerReply::LeaseRenewed(
                 if self.deploy_leases.granted(&rule.namespace, lease_id) {
-                    self.renew_deploy_lease(RenewDeployLeaseRequest { lease_id })
-                        .await?
+                    self.renew_deploy_lease(RenewDeployLeaseRequest { lease_id })?
                 } else {
                     DeployLeaseRenewed::Lost
                 },
             ),
             RuleLeaseStep::Release { lease_id } => RuleRunnerReply::LeaseReleased(
                 if self.deploy_leases.granted(&rule.namespace, lease_id) {
-                    self.release_deploy_lease(ReleaseDeployLeaseRequest { lease_id })
-                        .await?
+                    self.release_deploy_lease(ReleaseDeployLeaseRequest { lease_id })?
                 } else {
                     DeployLeaseReleased::Lost
                 },
@@ -835,6 +819,18 @@ fn rule_machines(
             }
         })
         .collect()
+}
+
+fn withhold_holder(acquired: DeployLeaseAcquired) -> DeployLeaseAcquired {
+    match acquired {
+        DeployLeaseAcquired::Held {
+            expires_in_seconds, ..
+        } => DeployLeaseAcquired::Held {
+            holder_run: None,
+            expires_in_seconds,
+        },
+        granted @ DeployLeaseAcquired::Granted { .. } => granted,
+    }
 }
 
 #[cfg(test)]

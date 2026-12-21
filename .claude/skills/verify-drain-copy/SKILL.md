@@ -2,15 +2,15 @@
 name: verify-drain-copy
 description: Model-check a drain's start of its new copy on the destination Server (slot key minted once, handler plan, recovery of a half-made Container, create or adopt, image check by ID, start and final read, other ensure.v1 callers in `move:{old}` and a second drain's slot, Machine restore, and cancel, resend, Gone by key, and report) via core/crates/ployz-verify/src/drain_copy.rs. Use when a change touches converge_now, create_and_start, create_refusal, image_differs, runs or plan_docker (ployzd-core local_machine/container.rs), start_checked (admission.rs), matching_creation, resolve_slot, create_with_admission, create_admitted or create_and_record (ployzd-core docker/lifecycle.rs), ensure, ensure_pinned_container or pinned_shape (ployzd-api machine_api/local.rs), move_container, Started, emptied or MoveEnd (ployz-client deploy/exec/start.rs), ensure_new or ensure_created (deploy/machine_calls.rs), RestartTolerant, redial_since, Outstanding, ensure_new_noting or wait_out_restart (machine_calls/transport.rs), or reply_lost or target_unanswered (ployz-model rpc_error.rs).
 covers:
-  - core/crates/ployz-client/src/deploy/exec/start.rs
-  - core/crates/ployz-client/src/deploy/machine_calls.rs
-  - core/crates/ployz-client/src/deploy/machine_calls/transport.rs
-  - core/crates/ployz-model/src/rpc_error.rs
-  - core/crates/ployzd-api/src/machine_api/local.rs
-  - core/crates/ployzd-core/src/docker/lifecycle.rs
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+  - core/crates/ployz-client/src/deploy/exec/start.rs: move_container, Started, emptied, MoveEnd
+  - core/crates/ployz-client/src/deploy/machine_calls.rs: ensure_new, ensure_created
+  - core/crates/ployz-client/src/deploy/machine_calls/transport.rs: RestartTolerant, redial_since, Outstanding, ensure_new_noting, wait_out_restart
+  - core/crates/ployz-model/src/rpc_error.rs: reply_lost, target_unanswered
+  - core/crates/ployzd-api/src/machine_api/local.rs: ensure, ensure_admitted, ensure_pinned_container, pinned_shape
+  - core/crates/ployzd-core/src/docker/lifecycle.rs: matching_creation, resolve_slot, create_with_admission, create_admitted, create_and_record
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: start_checked
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: converge_now, create_and_start, create_container_admitted, create_refusal, image_differs, runs, plan_docker
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify drain copy
@@ -77,6 +77,8 @@ The model leaves these out:
 - who signed the spec, and the peer image copy; every Container is signed, as `create_admitted` refuses an unsigned create, so `plan_docker`'s and `matching_creation`'s refusal of an unsigned occupant never fires;
 - the refusals `create_and_start` and `create_container_admitted` add for a restored run, a preview and a reserved Service, which answer like the model's `Error`: nothing made, no `Present`;
 - a create whose name Docker still holds for a dead daemon's create (`create_and_record` retries once, then errs);
+- the Deploy lease fence (`fenced!`, which `verify-deploy-lease` checks): a refusal there makes nothing, like the model's `Error`;
+- `checked_replaces`: a move sends no `replaces`;
 - a registry rule's pin that `runs` prefers over the caller's: admission refuses a caller pin naming other content, so the pin the handler checks is the drain's.
 
 A send still out when the Gone runs can make its Container after it. The model reaches that case, exempts that Container from "nothing of ours is left", and the drain's report says it may still be there.
