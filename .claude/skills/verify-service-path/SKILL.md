@@ -16,7 +16,7 @@ The model in `core/crates/ployz-verify/src/service_path.rs` runs the daemon's ow
 
 Around the passes, independently: Local's copy is withdrawn and returns; Remote's control link, its daemon and each direction of its service path go up and down; a scan reads whole or partial while control and the daemon answer; the feed marks a scan unread after they stop; a probe is sent, and its result arrives late, or is lost; and Remote's binding changes once (removal or a key replaced under the same ID), which drops its scan, path result and copies.
 
-Properties, each about the last pass:
+Properties, each about the last pass except `NO_STALE_ACK`, which holds in every state:
 
 | Property | Harm when it breaks |
 | --- | --- |
@@ -37,7 +37,7 @@ Eleven `COVERAGE` rows show the branches are reached, among them a one-way failu
 cd core && cargo nextest run -p ployz-verify --all-features --config 'profile.dev.package.ployz-core.opt-level=3' -E 'test(/^service_path::/)'
 ```
 
-Green is all six tests passing. `shipped_holds_every_property` explores the whole space (1,260,512 states at depth 38, about 30 seconds with ployz-core at opt-level 3) and checks every property and coverage row. The other five each apply one `Mutation` and expect the shortest path that breaks a property to end on a pass:
+Green is all six tests passing. `shipped_holds_every_property` explores the whole space (1,260,512 states, about 30 seconds with ployz-core at opt-level 3) and checks every property and coverage row. The other five each apply one `Mutation` and expect the shortest path that breaks a property to end on a pass:
 
 - `control_never_stands_in_for_the_path`: `ControlAsPath` breaks `NO_UNPROVEN_ROUTE`.
 - `unknown_is_never_down`: `UnknownAsDown` breaks `CARRIED_STAYS`.

@@ -41,7 +41,8 @@ Each line is one body arriving at the mark it found (`Refresh arrives at mark So
 
 ## Keep it in step
 
-- A new input to what a mark refuses, raises or admits: change `Mark` in `ployz-decide` and the model picks it up. A new body kind gets a `Body` with its mark.
+- What a mark refuses and admits comes from `Mark` (`check_mark`, the `AdmittedBy::Rule` arm), so a change there reaches the model. `raise_mark` writes the raise in its own SQL and does not call `Mark::rises_to`, so a change to either must be matched in the other by hand.
+- A new body kind gets a `Body` with its mark.
 - A new place that deploys under a rule without `check_mark`, or a new recheck that skips `Mark::admits`, is outside the model: add it as an action.
 - Keep `generations_only` as the old mark and its test expecting both counterexamples.
 
