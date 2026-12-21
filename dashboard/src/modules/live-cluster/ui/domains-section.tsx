@@ -1,4 +1,4 @@
-import type { PatchEdit, PortPublication } from "@ployz/sdk";
+import type { PortPublication } from "@ployz/sdk";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
@@ -11,10 +11,9 @@ import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import { reserveClusterDomainServerFn } from "#/modules/cluster-domain/cluster-domain.functions";
+import { isIngress, newDomain, withDomain } from "../domain-login";
 import { type CanvasService, stagedValue } from "../environment-model";
-
-type Ingress = Extract<PortPublication, { mode: "ingress" | "ingress_login" }>;
-const isIngress = (port: PortPublication): port is Ingress => port.mode === "ingress" || port.mode === "ingress_login";
+import { ServiceAccess } from "./service-access";
 
 /** A hostname as a browser reaches it: lowercase, its labels letters, digits and hyphens, with a dot between them. */
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -26,24 +25,27 @@ export function generatedLabel(service: string, environment: string, project: st
 }
 
 /**
- * A Service's domains: the hostnames its ingress answers, each to a container port. Adding or removing one stages the
- * Service's ports, which a Deploy signs; a generated one lives under the Organization's cluster domain, which the first
- * one reserves.
+ * A Service's domains: the hostnames its ingress answers, each to a container port, all open to anyone or all behind
+ * one Ployz login. Each change stages the Service's ports, which a Deploy signs. A generated domain lives
+ * under the Organization's cluster domain, which the first one reserves.
  */
-export function DomainsSection({ service, place, taken, disabled, onStage }: {
+export function DomainsSection({ service, place, taken, disabled, onPorts }: {
   service: CanvasService;
   place: { readonly organizationSlug: string; readonly projectSlug: string; readonly environmentSlug: string };
   /** Hostnames another Service here already answers. */
   taken: ReadonlySet<string>;
   disabled: boolean;
-  onStage: (edit: PatchEdit) => void;
+  /** Stage `change` to the ports staged when it's sent. */
+  /** Stage `change` to the ports staged when it's sent, calling `onRefused` when the Servers' rules refuse it. */
+  onPorts: (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[], onRefused?: () => void) => void;
 }) {
   const scope = useCollectionScope();
   const { data: domains } = useLiveQuery(getClusterDomainCollection(place.organizationSlug, scope));
   const clusterDomain = domains?.[0]?.name ?? null;
   const staged = stagedValue(service.edits, "ports");
   const ports = staged?.to ?? service.spec.ports;
-  const from = staged?.from ?? service.spec.ports;
+  /** What its copies run now. A new Service runs nothing yet. */
+  const running = service.isNew ? [] : service.spec.ports;
   const [hostname, setHostname] = useState("");
   const [port, setPort] = useState("80");
   const [problem, setProblem] = useState<string | null>(null);
@@ -56,29 +58,33 @@ export function DomainsSection({ service, place, taken, disabled, onStage }: {
     if (taken.has(host) || ports.some((existing) => isIngress(existing) && existing.hostname === host)) return setProblem(`${host} is already in use here.`);
     setProblem(null);
     setHostname("");
-    onStage({ ports: { from, to: [...ports, { mode: "ingress", hostname: host, load_balancer_port: 443, container_port: containerPort, http_protocol: "https" }] } });
+    onPorts((latest) => withDomain(latest, host, newDomain(latest, running, host, containerPort)));
   };
   const reserve = useMutation({
     mutationFn: () => clusterDomain !== null ? Promise.resolve({ name: clusterDomain }) : reserveClusterDomainServerFn({ data: { organizationSlug: place.organizationSlug } }),
     onSuccess: ({ name }) => add(`${generatedLabel(service.name, place.environmentSlug, place.projectSlug)}.${name}`),
   });
-  const remove = (host: string) =>
-    onStage({ ports: { from, to: ports.filter((existing) => !(isIngress(existing) && existing.hostname === host)) } });
+  const remove = (host: string) => onPorts((latest) => withDomain(latest, host, null));
 
   const ingress = ports.filter(isIngress);
+  const gated = ingress.some((entry) => entry.mode === "ingress_login");
   return (
     <section className="flex flex-col gap-2">
       <h3 className="flex items-center gap-2 text-sm font-semibold">Domains {staged !== undefined ? <Badge variant="changed">Staged</Badge> : null}</h3>
       {ingress.length === 0 ? <p className="text-sm text-muted-foreground">No domain reaches {service.name}.</p> : (
-        <ul className="flex flex-col gap-1">
-          {ingress.map((entry) => (
-            <li key={entry.hostname} className="flex items-center gap-2 text-sm">
-              <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.hostname}</span>
-              <span className="font-mono text-xs text-muted-foreground">→ {entry.container_port}</span>
-              <Button variant="ghost" size="xs" disabled={disabled} onClick={() => remove(entry.hostname)}>Remove</Button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ServiceAccess name={service.name} ports={ingress} disabled={disabled} onPorts={onPorts} />
+          <ul className="flex flex-col divide-y">
+            {ingress.map((entry) => (
+              <li key={entry.hostname} className="flex items-center gap-2 py-1 text-sm">
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.hostname}</span>
+                <span className="font-mono text-xs text-muted-foreground">→ {entry.container_port}</span>
+                {gated && entry.mode === "ingress" ? <span className="text-xs text-muted-foreground">Open to anyone</span> : null}
+                <Button variant="ghost" size="xs" disabled={disabled} onClick={() => remove(entry.hostname)}>Remove</Button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       <div className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex gap-2">

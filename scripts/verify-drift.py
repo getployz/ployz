@@ -45,9 +45,10 @@ def tracked(root, path):
 
 def defines(root, path, name):
     name = re.escape(name.split("::")[-1])
-    keyword = re.compile(rf"\b(fn|struct|enum|trait|type|const|static|mod|union|macro_rules!|function|class|interface"
-                         rf"|let|var)\s+{name}\b")
-    member = re.compile(rf"^\s*(pub(\([^)]*\))?\s+|export\s+|async\s+|static\s+)*{name}\s*[(<{{,:=]")
+    keyword = re.compile(rf"\b(fn|struct|enum|trait|type|const|static|mod|union|macro_rules!|function|class|interface)"
+                         rf"\s+{name}\b")
+    member = re.compile(rf"^\s*(pub(\([^)]*\))?\s+|export\s+|async\s+|static\s+)*{name}\s*(<[^>]*>)?"
+                        rf"(\(.*\)\s*([:-]>?[^;=]*)?\{{?,?|[,{{]|:\s.*)\s*$")
     lines = [line for line in (root / path).read_text().splitlines() if not COMMENT.match(line)]
     return any(keyword.search(line) or member.match(line) for line in lines)
 
@@ -147,7 +148,7 @@ def report(problems, stale, stale_images):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--problems"]:
-        base = sys.argv[2] if len(sys.argv) > 2 and git(ROOT, "cat-file", "-e", f"{sys.argv[2]}^{{commit}}").returncode == 0 else None
+        base = sys.argv[2] if len(sys.argv) > 2 and git(ROOT, "cat-file", "-e", f"{sys.argv[2]}^{{commit}}").returncode == 0 else "HEAD"
         problems = drift(ROOT, base)[0] + screenshots(ROOT)[0]
         print(report(problems, [], []))
         sys.exit(1 if problems else 0)

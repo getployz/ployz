@@ -2,18 +2,18 @@
 name: verify-retired-fence
 description: Model-check the reset fence on removed Containers' bridge addresses (Gone's arm at drain floor before stop, Held stop never arming and its restore, Retired's arm before Docker remove, disarm after failed remove, hand_out before create, rebuild from kernel PLOYZ-RETIRED at daemon start, keeper's diff-only re-apply after external flush, reboot) and proxy carried route dropping deleted rows, via core/crates/ployz-verify/src/retired_fence.rs (ployz_decide::retired_fence, ployz_core::reach::Reach). Use when a change touches core/crates/ployz-decide/src/retired_fence.rs, core/crates/ployzd-core/src/network/linux/bridge/retired.rs, stop_checked, Leaving or StopThenRemove in core/crates/ployzd-core/src/machine/local_machine/container.rs, Lifecycle::retire, create_container or join_bridge in core/crates/ployzd-core/src/docker/lifecycle.rs, install, Installed::reapply, owned_writer, write_retired or rebuild_retired in core/crates/ployzd-core/src/network/firewall.rs, carried_in_view or proxy_routes in core/crates/ployz-core/src/service/serving.rs, Reach::pass in ployz-core service/reach.rs, or Serving::apply in ployzd-core serving.rs.
 covers:
-  - core/crates/ployz-core/src/service/reach.rs
-  - core/crates/ployz-core/src/service/serving.rs
-  - core/crates/ployz-decide/src/retired_fence.rs
-  - core/crates/ployzd-core/src/docker/lifecycle.rs
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs
-  - core/crates/ployzd-core/src/network/firewall.rs
+  - core/crates/ployz-core/src/service/reach.rs: Reach::new, Reach::keep, Reach::pass
+  - core/crates/ployz-core/src/service/serving.rs: carried_in_view, proxy_routes, serving_containers
+  - core/crates/ployz-decide/src/retired_fence.rs: arm, clear, Remove, disarms, rebuild
+  - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::retire, create_container, join_bridge
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: stop_checked, Leaving, StopThenRemove
+  - core/crates/ployzd-core/src/network/firewall.rs: install, Installed::reapply, Writer, owned_writer, write_retired, rebuild_retired, apply_firewall_rules
   - core/crates/ployzd-core/src/network/linux.rs
-  - core/crates/ployzd-core/src/network/linux/bridge.rs
-  - core/crates/ployzd-core/src/network/linux/bridge/retired.rs
-  - core/crates/ployzd-core/src/network/linux/firewall_keeper.rs
-  - core/crates/ployzd-core/src/serving.rs
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+  - core/crates/ployzd-core/src/network/linux/bridge.rs: ensure_docker_network, hand_out
+  - core/crates/ployzd-core/src/network/linux/bridge/retired.rs: Retired, Retired::rebuild, Retired::arm, Retired::disarm, Retired::hand_out
+  - core/crates/ployzd-core/src/network/linux/firewall_keeper.rs: keep_firewall
+  - core/crates/ployzd-core/src/serving.rs: Serving::apply
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify the retired fence

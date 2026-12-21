@@ -18,7 +18,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#make-an-organization-token mentions only that they refuse `--context`; listing, selecting a connection and removing are **undocumented** (only --help)
+- **Docs:** cli/overview.md#sign-in, cli/overview.md#use-ployz-in-scripts; listing and removing are **undocumented** (only --help)
 
 ### CLI-03 Pick a context per command (`--context`, `-c`, `PLOYZ_CONTEXT`)
 - **Surface:** CLI
@@ -27,7 +27,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-04 Link a directory to a Project and Environment
 - **Surface:** CLI
@@ -45,7 +45,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** CLI→Cloud, CLI→daemon
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-06 `ployz status` names servers that don't answer
 - **Surface:** CLI
@@ -54,7 +54,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-07 `ployz status` names replicas that aren't serving
 - **Surface:** CLI
@@ -63,7 +63,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-08 `ployz status` on a server waiting to join, and its WireGuard key
 - **Surface:** CLI
@@ -72,7 +72,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`, `add`)
 - **Compat:** CLI→daemon
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-09 Search the docs offline (`ployz docs`)
 - **Surface:** CLI
@@ -117,7 +117,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-14 `retry:` lines and placeholders
 - **Surface:** CLI
@@ -126,7 +126,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-15 Output never shows URL credentials or a mistyped secret
 - **Surface:** CLI
@@ -135,7 +135,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-16 Colors follow the terminal
 - **Surface:** CLI
@@ -144,7 +144,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-17 A yes confirms a deletion
 - **Surface:** CLI
@@ -153,7 +153,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### CLI-18 A change whose reply was lost says it may have applied
 - **Surface:** CLI
@@ -162,7 +162,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** CLI→Cloud
-- **Docs:** cli/overview.md#make-an-organization-token
+- **Docs:** cli/overview.md#use-ployz-in-scripts
 
 ### AGT-01 Give a coding agent Ployz tools with `ployz mcp`
 - **Surface:** MCP
