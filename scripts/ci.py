@@ -25,6 +25,7 @@ CONTRACT_SCRIPTS = {
     "agent-docs.py", "test-agent-docs.py", "docs-size.py", "test-docs-size.py", "membership-lint.py", "test-membership-lint.py",
     "helper-copies-lint.py", "test-helper-copies-lint.py",
     "quorum-lint.py", "verify-drift.py", "test-verify-drift.py", "bytes-lint.py", "test-bytes-lint.py",
+    "comment-lint.py", "test-comment-lint.py", "comment-baseline.json",
 }
 
 
