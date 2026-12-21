@@ -1,4 +1,4 @@
-import type { EnvValue, PatchEdit, RequestedServiceSpec, SealedIdentity, Signed } from "@ployz/sdk";
+import type { EnvValue, PatchEdit, PortPublication, RequestedServiceSpec, SealedIdentity, Signed } from "@ployz/sdk";
 import { environmentId, sealedDigest } from "@ployz/sdk/config";
 import { useQuery } from "@tanstack/react-query";
 import { Option, Schema } from "effect";
@@ -11,6 +11,7 @@ import { Label } from "#/components/ui/label";
 import { Textarea } from "#/components/ui/textarea";
 import { toErrorMessage } from "#/lib/error-message";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
+import { portsAction } from "../domain-login";
 import { type CanvasService, stagedValue, stagedVars } from "../environment-model";
 import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
 import { serviceVersionsQuery } from "../live-cluster.queries";
@@ -57,6 +58,10 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
     stage.mutate([{ put_new: { spec: landNew(draft, [...also, change]) } }]);
   };
 
+  /** Change the Service's ports against the staging that stands when the change is sent. */
+  const editPorts = (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[], onRefused?: () => void) =>
+    stage.mutate({ fromLatest: (latest) => [portsAction(latest, service, change)] }, { onError: onRefused });
+
   return (
     <div className="flex h-full flex-col">
       <CanvasInspectorHeader params={params}>
@@ -73,7 +78,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <Variables namespace={namespace} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onPorts={editPorts} />
         <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <HealthcheckField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <LimitsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
