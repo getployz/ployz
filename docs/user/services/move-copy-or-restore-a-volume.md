@@ -3,10 +3,23 @@ title: When a volume's server goes down
 description: What happens to a volume when its server goes down, or when it has no writer.
 ---
 
-A [volume](volumes.md) lives on one server. Mirroring a volume to a second server, moving it with
-its service, and restoring a snapshot or a backup into a new volume aren't available in this
-release. Your servers still take [backups](backups.md) on schedule, and keep a volume's data
-where it is.
+A [volume](volumes.md) lives on one server. Moving it with its service, and restoring a snapshot
+or a backup into a new volume, aren't available in this release. Your servers still take
+[backups](backups.md) on schedule, and keep a volume's data where it is.
+
+## Keep a mirror on a second server
+
+A mirror is a read-only copy of a volume on another server, which pulls a new point every 15
+minutes:
+
+```sh
+ployz volume mirror data --to web-2
+ployz volume mirror ls data
+ployz volume mirror rm data-web-2
+```
+
+`mirror ls` shows how far behind each mirror is. `mirror rm` asks first, or takes `--yes`, and
+puts the mirror's copy in its server's trash.
 
 ## When a volume's server goes down
 

@@ -76,6 +76,9 @@ global service mounts, and one no service mounts. Their
 backups stay until their **kept until** date, then go. So do a deleted volume's: you can restore
 them until then.
 
+To back up a volume right away, such as before a risky change, run `ployz backup now data`. It
+starts the upload on the volume's server; `ployz backup list` shows the backup once it's done.
+
 A volume with no backup yet isn't listed in the dashboard. A backup still uploading after 14 days
 may be dropped, and the volume can stay unprotected. Use a faster link or a bucket closer to the
 server.

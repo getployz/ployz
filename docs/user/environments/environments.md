@@ -49,7 +49,7 @@ ployz deploy --project my-app --env staging
 script. Nothing stops until the deploy.
 
 Once no server runs a service in it, `ployz env ls` no longer lists it. Its volumes, with their
-data, stay on their servers: deleting a volume isn't available in this release.
+data, stay on their servers until you delete each with `ployz volume rm`.
 
 ### Delete a project
 
