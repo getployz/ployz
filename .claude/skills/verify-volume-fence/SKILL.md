@@ -35,7 +35,7 @@ Six tests, under a second each. Green means all six pass:
 - `two_moves_retries_restarts_and_power_cuts_never_make_two_writers_or_lose_a_write` checks the whole world, prints its state count, and reaches every witness.
 - Five tests each turn on one `Unsafe` switch and print the shortest run that breaks a property, each with the fewest `World` actors it needs:
   - `lands_without_fence`: the Move pulls and lands without fencing A, another deploy starts A again, and both run. Breaks no TwoWriters.
-  - `fence_names_no_destination`: A's fence answers the Move to C after fencing for B, so B and C both land. Breaks no TwoWriters.
+  - `fence_names_no_destination`: A's fence answers one Move after fencing for the other, so B and C both land. Breaks no TwoWriters.
   - `promotes_mirror_while_a_off`: an operator renames B's Mirror into a root while A is off and unfenced, and A restarts on boot. Breaks no TwoWriters.
   - `unfences_a`: an operator renames A's fenced copy back into a root after B landed. Breaks no TwoWriters.
   - `promotes_mirror_while_a_off` with `a_lost_for_good`: B's Mirror predates a write on A, and A never comes back. Breaks no LostAckedWrite.

@@ -61,5 +61,6 @@ Left out:
 - Back up now (`When::Now`), which reserves an hourly whether or not one is due;
 - one attempt per upload number: the sweep's extra clause for an attempt the catalog doesn't name, and `put_manifest`'s check of a manifest already stored, are not modelled;
 - a base snapshot gone from this Server (`Since::Elsewhere`, `Uploaded::BaseElsewhere`) and a full Pool (`Uploaded::PoolFull`), which stop an upload before its objects, as a crash does;
+- a crash between a publish landing and the kept reservation's removal, and a crashed reservation left until a prune abandons it: `retire` answers both without a write;
 - the bucket record, the Sealing Key copy and the backup holds on snapshots;
 - the bytes of a send and a restore.

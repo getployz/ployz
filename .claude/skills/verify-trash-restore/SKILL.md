@@ -28,7 +28,7 @@ Switches: `direct` lets a caller send the promote right after its pin, skipping 
 cd core && cargo nextest run -p ployz-verify --all-features -E 'test(/^trash_restore::/)' --no-capture
 ```
 
-Four tests, about a second each. Each checks the shipped world, then takes one guard out (`Broken`) and prints the shortest run that breaks one writer:
+Four tests, well under a second each. Each checks the shipped world, then takes one guard out (`Broken`) and prints the shortest run that breaks one writer:
 
 - `restores_on_one_server_leave_one_writer` (A only, `direct`): with `NoLocalRootCheck`, a promote sent without reads lands beside the other entry's root.
 - `a_server_that_joins_before_the_pin_is_asked` (`late_join`): with `FrameBeforePin`, a restore asks the frame it took at connect, misses B, and both land.
