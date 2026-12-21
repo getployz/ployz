@@ -89,7 +89,7 @@ enum Action {
     Start,
     /// The process stops, its start fails, or the push lands, whether or not anyone sees it.
     Stop,
-    /// `Bound::stopped`, its holder having last seen this.
+    /// `Bound::stopped`, its holder having last seen this: a doubt with no recheck unless it ended.
     Stopped(Seen),
     /// `Bound::unconfirmed`, with a recheck or without. A recheck that takes the Tie owns
     /// it from then on, and the holder's own copy goes.
@@ -333,7 +333,7 @@ impl Model for BoundWork {
                     state.misreported = true;
                 }
                 let doubt = Doubt {
-                    recheck: true,
+                    recheck: false,
                     owns_tie: false,
                 };
                 self.release(&mut state, seen, doubt);
@@ -453,8 +453,8 @@ impl Model for BoundWork {
                     |_, state: &State| state.reported && state.phase == Phase::Pending,
                 ),
                 Property::sometimes(
-                    "a stop reported on a false sighting clears once a look sees the work end",
-                    |_, state: &State| state.misreported && state.reported && state.clean,
+                    "a key change reports work its holder said stopped on a false sighting",
+                    |_, state: &State| state.misreported && state.reported,
                 ),
                 Property::sometimes(
                     "a key change clears a doubt whose recheck owned the Tie, and the Tie goes",
