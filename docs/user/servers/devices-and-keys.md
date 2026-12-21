@@ -160,7 +160,7 @@ your computer. If your cluster's key changes, as after you
 ## Manage agent keys
 
 An agent key lets a coding agent deploy without your device key. Making a new one isn't available
-in this release, as it came from `ployz login --agent`. The keys you have keep working.
+in this release, as it came from an agent login. The keys you have keep working.
 
 ### Remove a key
 
