@@ -58,8 +58,9 @@ In the CLI, `ployz discard` drops every staged change and `ployz discard web` dr
 ## Deploy from the CLI
 
 `ployz diff` shows what's staged against what your servers run, and `ployz deploy` signs and ships
-it with your approved device's key. With nothing staged, `ployz deploy` still moves tags to their
-newest image. `ployz deploy web` ships only web's staged changes.
+it with your approved device's key. `ployz deploy web` ships only web's staged changes. Every
+deploy also moves tags to their newest image; `ployz update` does only that, and leaves what's
+staged for later.
 
 Before it signs staged changes, `ployz deploy` prints each one and asks:
 

@@ -1,11 +1,11 @@
 ---
 title: ployz history
-description: "Show earlier versions to undo or roll back to"
+description: "Show the versions each Service's Servers keep, to roll back to"
 ---
 
 ## ployz history
 
-Show earlier versions to undo or roll back to
+Show the versions each Service's Servers keep, to roll back to
 
 ```sh
 ployz history [OPTIONS] [COMMAND]
@@ -13,21 +13,22 @@ ployz history [OPTIONS] [COMMAND]
 
 | Argument | What it does |
 | --- | --- |
-| `--limit <limit>` | How many of the newest versions to show [default: 50]. |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `--service <SERVICE>` | Only this Service's versions [default: every Service's]. |
+| `--limit <limit>` | How many of each Service's newest versions to show [default: all kept, up to 10]. |
 
 ## ployz history restore
 
-Roll back to an earlier version's settings. Deploy to apply.
+Stage a rollback of a Service to a version its Servers keep; ployz deploy ships it
 
 ```sh
-ployz history restore [OPTIONS] <revision>
+ployz history restore [OPTIONS] <service> <version>
 ```
 
 | Argument | What it does |
 | --- | --- |
-| `<revision>` | The version's number, from ployz history. |
-| `--preview` | Show changes and overwritten draft fields without writing. |
-| `--accept-overwrite` | Accept the reviewed draft fields being overwritten. |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `<service>` | The Service, by name or Service ID. |
 
 ## ployz history undo
 

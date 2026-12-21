@@ -55,7 +55,7 @@ fn project_name(value: String) -> Result<ProjectName, RpcError> {
         .map_err(|_| RpcError::invalid_argument(format!("Expected a Project name: {PROJECT_RULE}")))
 }
 
-fn environment_name(value: String) -> Result<EnvironmentName, RpcError> {
+pub(crate) fn environment_name(value: String) -> Result<EnvironmentName, RpcError> {
     EnvironmentName::parse(value).map_err(|_| {
         RpcError::invalid_argument(format!("Expected an Environment name: {ENVIRONMENT_RULE}"))
     })

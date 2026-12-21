@@ -117,8 +117,36 @@ async fn nothing_staged_reads_as_an_empty_patch_and_discard_removes_the_file() {
         })
         .await
         .unwrap();
+    assert_eq!(
+        staging.drafts().await.unwrap(),
+        std::slice::from_ref(&staged)
+    );
+    // Forgetting an emptied Environment never drops what is staged in it.
+    assert!(!staging.forget_if_empty(&shop).await.unwrap());
     assert_eq!(staging.drafts().await.unwrap(), [staged]);
     assert!(staging.discard(&shop).await.unwrap());
+    assert!(staging.drafts().await.unwrap().is_empty());
+
+    // A deploy that shipped everything leaves an empty Patch, which forgetting removes.
+    staging
+        .update::<Failed>(&shop, |patch| {
+            patch.stage(id, name.clone(), var("A", "1"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    staging
+        .update::<Failed>(&shop, |patch| {
+            patch.unstage(&id);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        staging.drafts().await.unwrap(),
+        [Patch::empty(shop.clone())]
+    );
+    assert!(staging.forget_if_empty(&shop).await.unwrap());
     assert!(staging.drafts().await.unwrap().is_empty());
 }
 

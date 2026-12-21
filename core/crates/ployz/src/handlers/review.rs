@@ -24,22 +24,34 @@ pub(super) fn diff_command(command: Command) -> Command {
 
 pub(super) fn history_command(command: Command) -> Command {
     // Global, so `--project`/`--env` reach the action before or after its name.
-    scoped(command.about("Show earlier versions to undo or roll back to"))
-        .mut_arg("project", |arg| arg.global(true))
-        .mut_arg("env", |arg| arg.global(true))
-        .subcommand_required(false)
-        .arg(
-            value("limit", None)
-                .value_parser(clap::value_parser!(u32).range(1..))
-                .help("How many of the newest versions to show [default: 50]"),
-        )
+    scoped(base(
+        command,
+        "Show the versions each Service's Servers keep, to roll back to",
+    ))
+    .mut_arg("project", |arg| arg.global(true))
+    .mut_arg("env", |arg| arg.global(true))
+    .subcommand_required(false)
+    .arg(
+        value("service", None)
+            .value_name("SERVICE")
+            .help("Only this Service's versions [default: every Service's]"),
+    )
+    .arg(
+        value("limit", None)
+            .value_parser(clap::value_parser!(u32).range(1..))
+            .help(
+                "How many of each Service's newest versions to show [default: all kept, up to 10]",
+            ),
+    )
 }
 
 pub(super) fn restore_command(command: Command) -> Command {
-    history_action(
+    base(
         command,
-        "Roll back to an earlier version's settings. Deploy to apply.",
+        "Stage a rollback of a Service to a version its Servers keep; ployz deploy ships it",
     )
+    .arg(positional("service", true).help("The Service, by name or Service ID"))
+    .arg(positional("version", true).help("The version, or the start of it, from ployz history"))
 }
 
 pub(super) fn undo_command(command: Command) -> Command {

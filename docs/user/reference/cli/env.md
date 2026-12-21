@@ -60,7 +60,7 @@ See [cli/overview.md](../../cli/overview.md).
 
 ## ployz env new
 
-Create an Environment. With --from, it's a copy of that Environment: its Services, Volumes, Configs, settings and plain variables arrive as staged changes to review and deploy. Secrets arrive Not set, and each copy runs its own Services with empty Volumes. Without --from, it starts empty. Example: ployz env new staging --from production
+An Environment starts with its first Service: ployz service add web --env staging --image IMAGE, then ployz deploy --env staging. This command stages nothing.
 
 ```sh
 ployz env new [OPTIONS] <name>
@@ -70,7 +70,6 @@ ployz env new [OPTIONS] <name>
 | --- | --- |
 | `<name>` | The new Environment's name, unique in the Project. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
-| `--from <ENV>` | Copy this Environment of the Project [default: start empty]. |
 
 Needs `environment:create`.
 
@@ -124,7 +123,7 @@ Needs `changes:deploy`.
 
 ## ployz env rm
 
-Remove an Environment. If anything of it ran, a removal Deployment takes it off the Servers first, deleting its deployed Volumes; then it waits in Trash, where ployz env restore brings it back, until its configuration and history go for good. It lists what goes and asks first; without a terminal, pass --yes.
+Stage removing every Service in an Environment, and drop its drafts. Nothing stops until ployz deploy --env NAME. Its Volumes keep their data. It asks you to type the Environment's name; without a terminal, pass --yes.
 
 ```sh
 ployz env rm [OPTIONS] <name>
@@ -135,12 +134,9 @@ ployz env rm [OPTIONS] <name>
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `<name>` | The Environment to remove. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
-| `-y, --yes` | Remove without asking. |
-| `--expect-version <VERSION>` | Refuse unless this is still the reviewed version; a data-loss refusal names it. |
-| `--events <FILE>` | Also write progress to FILE as NDJSON. |
-| `--detach` | Return the queued Deployment at once instead of following it. |
+| `-y, --yes` | Stage the removal without asking. |
 
-Needs `environment:delete`.
+Needs `environment:delete`. See [environments/environments.md](../../environments/environments.md).
 
 ## ployz env shutdown
 

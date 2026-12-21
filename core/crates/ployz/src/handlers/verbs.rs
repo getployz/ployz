@@ -9,8 +9,8 @@ use serde::Serialize;
 use super::debug;
 use super::{
     Error, account, backup, build, catalog, cloud, cluster, completion, config, config_item,
-    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
-    login, mcp, metrics, open, operator, permissions, preview, private_access, project,
+    context, deploy, device, docs, domain, env, events, github, github_rule, history, ingress, key,
+    link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
     project_file, project_init, recovery, region, review, server, service, template, trash,
     unavailable, up, volume,
 };
@@ -340,7 +340,7 @@ pub(crate) const DEPLOYMENT_LS: Verb = Verb::cloud(
     "deployment ls",
     Never,
     deploy::ls_command,
-    Run::Result(unavailable::result),
+    Run::Result(history::ls),
 )
 .docs("reference/cli/deployment.md");
 pub(crate) const DEPLOYMENT_REDEPLOY: Verb = Verb::cloud(
@@ -355,7 +355,7 @@ pub(crate) const DEPLOYMENT_SHOW: Verb = Verb::cloud(
     "deployment show",
     Never,
     deploy::show_command,
-    Run::Result(unavailable::result),
+    Run::Result(history::show),
 )
 .docs("reference/cli/deployment.md");
 pub(crate) const DEPLOYMENT_START: Verb = Verb::cloud(
@@ -488,14 +488,10 @@ pub(crate) const ENV_DEFAULT: Verb = Verb::cloud(
 .docs("reference/cli/env.md");
 pub(crate) const ENV_LS: Verb =
     Verb::cloud("env ls", Never, env::ls_command, Run::Result(env::ls)).docs("cli/overview.md");
-pub(crate) const ENV_NEW: Verb = Verb::cloud(
-    "env new",
-    Never,
-    env::new_command,
-    Run::Result(unavailable::result),
-)
-.needs(Permission::EnvironmentCreate)
-.docs("reference/cli/env.md");
+pub(crate) const ENV_NEW: Verb =
+    Verb::cloud("env new", Never, env::new_command, Run::Result(env::new))
+        .needs(Permission::EnvironmentCreate)
+        .docs("reference/cli/env.md");
 pub(crate) const ENV_PR: Verb = Verb::cloud(
     "env pr",
     Depends,
@@ -511,14 +507,10 @@ pub(crate) const ENV_REGION: Verb = Verb::cloud(
     Run::Result(unavailable::result),
 )
 .docs("reference/cli/env.md");
-pub(crate) const ENV_RM: Verb = Verb::cloud(
-    "env rm",
-    Always,
-    env::rm_command,
-    Run::Events(unavailable::events),
-)
-.docs("reference/cli/env.md")
-.needs(Permission::EnvironmentDelete);
+pub(crate) const ENV_RM: Verb =
+    Verb::cloud("env rm", Always, env::rm_command, Run::Result(env::rm))
+        .docs("environments/environments.md")
+        .needs(Permission::EnvironmentDelete);
 pub(crate) const ENV_RESTORE: Verb = Verb::cloud(
     "env restore",
     Never,
@@ -626,7 +618,7 @@ pub(crate) const HISTORY: Verb = Verb::cloud(
     "history",
     Never,
     review::history_command,
-    Run::Result(unavailable::result),
+    Run::Result(history::history),
 )
 .docs("reference/cli/history.md");
 pub(crate) const INGRESS: Verb = Verb::cloud(
@@ -724,7 +716,7 @@ pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud(
     "history restore",
     Never,
     review::restore_command,
-    Run::Result(unavailable::result),
+    Run::Result(history::restore),
 )
 .docs("reference/cli/history.md");
 pub(crate) const HISTORY_UNDO: Verb = Verb::cloud(
@@ -1125,9 +1117,10 @@ pub(crate) const UPDATE: Verb = Verb::cloud(
     "update",
     Never,
     config::update_command,
-    Run::Result(unavailable::result),
+    Run::Events(deploy::run::update),
 )
-.docs("reference/cli/update.md");
+.docs("deploy/deployments.md")
+.needs(Permission::ChangesDeploy);
 pub(crate) const UP: Verb =
     Verb::cloud("up", Depends, up::command, Run::Events(unavailable::events));
 pub(crate) const VOLUME_ADD: Verb = Verb::cloud(

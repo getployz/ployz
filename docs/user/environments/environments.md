@@ -23,9 +23,10 @@ ployz service add web --project my-app --env staging --image ghcr.io/acme/web:1.
 ployz deploy --project my-app --env staging
 ```
 
-Staging starts empty: add each service it needs, with its own variables and volumes. Copying
-another environment, or syncing changes between two, isn't available in this release, so stage
-each change in each environment you want it in.
+Staging starts empty: add each service it needs, with its own variables and volumes. An
+environment with no service doesn't exist, so `ployz env new` refuses and names these two
+commands. Copying another environment, or syncing changes between two, isn't available in this
+release, so stage each change in each environment you want it in.
 
 `ployz env ls` lists the environments your servers run, and the ones you've staged.
 
@@ -37,12 +38,15 @@ there. Once it works, stage the same change in production and deploy it. See
 
 ## Delete an environment
 
-Stage removing each of its services with `ployz service rm`, then deploy:
+Stage removing every service in it, then deploy:
 
 ```sh
-ployz service rm web --project my-app --env staging
+ployz env rm staging --project my-app
 ployz deploy --project my-app --env staging
 ```
+
+`ployz env rm` lists the services and asks you to type the environment's name; pass `--yes` in a
+script. Nothing stops until the deploy.
 
 Once no server runs a service in it, `ployz env ls` no longer lists it. Its volumes, with their
 data, stay on their servers: deleting a volume isn't available in this release.

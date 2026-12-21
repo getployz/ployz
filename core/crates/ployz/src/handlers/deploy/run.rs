@@ -28,9 +28,25 @@ pub(crate) struct Asked {
     pub(crate) inline: Vec<(String, Setting, String)>,
     pub(crate) plan: bool,
     pub(crate) yes: bool,
+    /// Whether it ships newer images for tags alone, leaving what is staged staged:
+    /// `ployz update`.
+    pub(crate) tags_only: bool,
 }
 
 impl Asked {
+    /// What `ployz update` asks: the newest image of each tag the named Services run.
+    fn update(matches: &ArgMatches) -> Self {
+        Self {
+            only: (matches.get_many::<String>("service").into_iter().flatten())
+                .cloned()
+                .collect(),
+            inline: Vec::new(),
+            plan: matches.get_flag("plan"),
+            yes: false,
+            tags_only: true,
+        }
+    }
+
     fn of(matches: &ArgMatches) -> Result<Self, Error> {
         let many = |id| {
             matches
@@ -71,26 +87,39 @@ impl Asked {
             inline,
             plan: matches.get_flag("plan"),
             yes: matches.get_flag("yes"),
+            tags_only: false,
         })
     }
 }
 
 pub(crate) fn deploy(root: &ArgMatches, out: Follow) -> Result<Done, Error> {
     super::super::unavailable::refuse_unbuilt(root, &super::UNBUILT.map(|(id, _)| id))?;
-    let asked = Asked::of(leaf_matches(root))?;
+    run(root, Asked::of(leaf_matches(root))?, out)
+}
+
+/// `ployz update`: deploy the newest image of each tag, and nothing staged.
+pub(crate) fn update(root: &ArgMatches, out: Follow) -> Result<Done, Error> {
+    run(root, Asked::update(leaf_matches(root)), out)
+}
+
+fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
     let config = config_path(leaf_matches(root))?;
     runtime()?.block_on(async {
         let mut authoring = Authoring::open(root).await?;
-        let staged = authoring.staged().await?;
-        let (patch, from_staging) = shipped(&authoring, &staged, &asked).await?;
+        let held = authoring.staged().await?;
+        let staged = takes(&asked, &held);
+        let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
         let namespace = authoring.namespace.clone();
         if patch.is_empty() {
-            return Ok(out.answer().done(
-                &json!({ "namespace": namespace, "deployed": false }),
-                format!(
+            let said = match asked.tags_only {
+                true => format!("Every tag in {namespace} already runs its newest image."),
+                false => format!(
                     "Nothing to deploy in {namespace}: nothing is staged and every tag is current."
                 ),
-            )?);
+            };
+            return Ok(out
+                .answer()
+                .done(&json!({ "namespace": namespace, "deployed": false }), said)?);
         }
         let removals = overlay(&patch, &authoring.base()).removals;
         if asked.plan {
@@ -169,6 +198,15 @@ pub(crate) fn deploy(root: &ArgMatches, out: Follow) -> Result<Done, Error> {
         };
         finish(root, &authoring, &staged, &patch, deployed, out).await
     })
+}
+
+/// What a deploy may take from `held`, everything staged, and so drop from it once
+/// shipped: nothing for `update`, which leaves every staged change staged.
+fn takes(asked: &Asked, held: &Patch) -> Patch {
+    match asked.tags_only {
+        true => Patch::empty(held.namespace().clone()),
+        false => held.clone(),
+    }
 }
 
 /// Whether a deploy ran every step and held each Server's lease throughout, so what it
@@ -300,16 +338,31 @@ pub(crate) fn signed_lines(
 
 /// The Patch this deploy ships, and the staged part of it: what is staged (of the named
 /// Services, when it names any), the inline changes, and a newer digest for every tag a
-/// shipped Service runs.
+/// shipped Service runs. `held` is everything staged; `update` passes an empty `staged`,
+/// and leaves alone each Service `held` stages a new image for, or removes.
 async fn shipped(
     authoring: &Authoring,
     staged: &Patch,
+    held: &Patch,
     asked: &Asked,
 ) -> Result<(Patch, Patch), Error> {
     let base = authoring.base();
-    let from_staging = match asked.only.is_empty() {
-        true => staged.clone(),
-        false => only(authoring, &base, staged, &asked.only)?,
+    let from_staging = match (asked.tags_only, asked.only.is_empty()) {
+        (false, true) => staged.clone(),
+        (false, false) => only(authoring, &base, staged, &asked.only)?,
+        (true, _) => {
+            for typed in &asked.only {
+                if let super::super::authoring::Named::Draft(spec) =
+                    authoring.named(&base, held, typed)?
+                {
+                    return Err(Error::conflict(format!(
+                        "{} hasn't deployed yet, so it has no image to update; ployz deploy ships it.",
+                        spec.name
+                    )));
+                }
+            }
+            staged.clone()
+        }
     };
     let mut patch = from_staging.clone();
     for (service, setting, value) in &asked.inline {
@@ -321,12 +374,15 @@ async fn shipped(
             asked.only.is_empty()
                 || (asked.only.iter()).any(|typed| typed == name.as_str() || typed == id.as_str())
         })
-        .filter(|(id, ..)| match patch.services().get(id) {
-            Some(ServiceChange::Remove { .. }) => false,
-            Some(ServiceChange::Edit { edits, .. }) => {
-                !edits.iter().any(|edit| matches!(edit, Edit::Image(_)))
+        .filter(|(id, name, _)| match keeps_image(&patch, id) && keeps_image(held, id) {
+            true => true,
+            false if asked.tags_only => {
+                ui::note(format!(
+                    "{name} has a staged image or removal, so update leaves it; ployz deploy ships it."
+                ));
+                false
             }
-            None => true,
+            false => false,
         })
         .filter_map(|(id, name, specs)| {
             let [spec] = specs else { return None };
@@ -358,6 +414,18 @@ async fn shipped(
         }
     }
     Ok((patch, from_staging))
+}
+
+/// Whether `patch` leaves Service `id`'s image as it runs: it neither removes the Service
+/// nor stages another image.
+fn keeps_image(patch: &Patch, id: &ployz_core::ServiceId) -> bool {
+    match patch.services().get(id) {
+        Some(ServiceChange::Remove { .. }) => false,
+        Some(ServiceChange::Edit { edits, .. }) => {
+            !edits.iter().any(|edit| matches!(edit, Edit::Image(_)))
+        }
+        None => true,
+    }
 }
 
 /// The tag a running image was pinned from, `nginx:1.29-alpine` of
@@ -487,6 +555,10 @@ async fn finish(
                 Ok::<_, Error>(())
             })
             .await?;
+        // A deploy that only removed Services leaves no Patch worth listing.
+        if overlay.targets.is_empty() {
+            authoring.staging.forget_if_empty(namespace).await?;
+        }
     }
     let services: Vec<String> = (overlay.targets.iter())
         .map(|target| target.spec.name.to_string())
@@ -547,7 +619,7 @@ mod tests {
     use ployz_core::patch::{Change, Edit, Patch};
     use ployz_core::{Namespace, ServiceId, ServiceName};
 
-    use super::{Signs, signs_staged, ui};
+    use super::{Asked, Signs, signs_staged, takes, ui};
 
     fn staged() -> Patch {
         let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
@@ -586,6 +658,23 @@ mod tests {
             Signs::AskPerson,
             "--yes never stands in for the person"
         );
+    }
+
+    #[test]
+    fn update_takes_nothing_staged_and_deploy_takes_it_all() {
+        let staged = staged();
+        let asked = |tags_only| Asked {
+            only: Vec::new(),
+            inline: Vec::new(),
+            plan: false,
+            yes: false,
+            tags_only,
+        };
+        assert_eq!(
+            takes(&asked(true), &staged),
+            Patch::empty(staged.namespace().clone())
+        );
+        assert_eq!(takes(&asked(false), &staged), staged);
     }
 
     #[test]
