@@ -13,7 +13,7 @@ ployz domain [OPTIONS] [COMMAND]
 
 ## ployz domain add
 
-Give a Service a domain you own; staged until you deploy
+Give a Service a domain you own; staged until you deploy. A hostname behind a Ployz login on any Service keeps it, and a Service behind one gives it that login
 
 ```sh
 ployz domain add [OPTIONS] <service> <host>
@@ -27,6 +27,10 @@ ployz domain add [OPTIONS] <service> <host>
 | `<service>` | Service name. |
 | `<host>` | Hostname, like app.example.com. |
 | `--port <port>` | Container port it reaches [default: the Service's PORT variable, else 80]. |
+| `--login <on\|off>` | Ask visitors to sign in with Ployz first; off lets everyone in. One of `on`, `off`. |
+| `--login-open <PATH>` | A path anyone reaches without signing in, like /webhook/\*; repeat for more. |
+| `--login-only <PATH>` | Ask for the login only on this path, like /admin/\*; repeat for more. |
+| `--login-user-header <HEADER>` | Send who signed in to the app in this header too, like X-WEBAUTH-USER. |
 
 ## ployz domain check
 
@@ -43,7 +47,7 @@ ployz domain check [OPTIONS] <domain>
 
 ## ployz domain ls
 
-List domains, each with its Service and port
+List domains, each with its Service, port and Ployz login
 
 ```sh
 ployz domain ls [OPTIONS] [service]
@@ -73,10 +77,10 @@ ployz domain rm [OPTIONS] <domain>
 
 ## ployz domain set
 
-Change the container port a domain reaches; staged until you deploy
+Change a domain's port or its Ployz login, which the login flags given replace; staged until you deploy
 
 ```sh
-ployz domain set [OPTIONS] --port <port> <domain>
+ployz domain set [OPTIONS] <domain>
 ```
 
 | Argument | What it does |
@@ -86,3 +90,7 @@ ployz domain set [OPTIONS] --port <port> <domain>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<domain>` | Hostname, like app.example.com. |
 | `--port <port>` | Container port it reaches. |
+| `--login <on\|off>` | Ask visitors to sign in with Ployz first; off lets everyone in. One of `on`, `off`. |
+| `--login-open <PATH>` | A path anyone reaches without signing in, like /webhook/\*; repeat for more. |
+| `--login-only <PATH>` | Ask for the login only on this path, like /admin/\*; repeat for more. |
+| `--login-user-header <HEADER>` | Send who signed in to the app in this header too, like X-WEBAUTH-USER. |

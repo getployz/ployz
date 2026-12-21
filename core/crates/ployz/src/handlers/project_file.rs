@@ -464,6 +464,7 @@ fn ports(
             (None, port) => ports.push(super::domain::new_domain(
                 host.clone(),
                 port.unwrap_or(fallback),
+                None,
             )),
         }
     }
@@ -1177,6 +1178,7 @@ export default project("shop", { services: [
             super::super::domain::new_domain(
                 IngressHost::parse(host).unwrap(),
                 NonZeroU16::new(80).unwrap(),
+                None,
             )
         };
         let mount = |target: &str| ConfigMount {
