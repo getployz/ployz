@@ -23,7 +23,6 @@ def config(filter_text: str) -> str:
 
 class NextestFiltersTest(unittest.TestCase):
     def test_a_test_the_daemon_split_moved_fails(self):
-        # Before #5417: build::tests moved from ployzd to ployzd-api as build_tests.
         old = config("package(ployzd) & (\n  test(/^build::tests::/)\n  | test(=daemon::tests::startup)\n)")
         found = lint["problems"](old, listing(ployzd=["daemon::tests::startup", "main::tests::parse"]), MEMBERS)
         self.assertEqual(len(found), 1)

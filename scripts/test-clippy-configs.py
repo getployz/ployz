@@ -45,8 +45,6 @@ class ClippyConfigsTest(unittest.TestCase):
                       (root / "core/crates/ployz/clippy.toml").read_text())
 
     def test_a_ban_added_to_one_copy_by_hand_fails(self):
-        # 98e39700ab added the is_terminal bans to ployz, ployz-client and ployz-ui by hand, and ployz-connect
-        # never got them.
         root = repo()
         lint["write"](root)
         ui = root / "core/crates/ployz-ui/clippy.toml"

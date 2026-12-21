@@ -1,5 +1,3 @@
-# clippy reads only the clippy.toml nearest a crate, never a parent's, so scripts/clippy-configs.py
-# writes each crate's from this file. Edit here, then run: python3 scripts/clippy-configs.py
 root = ["tls"]
 
 [crates]
