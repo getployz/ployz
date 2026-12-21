@@ -19,7 +19,8 @@
 //! counting in its reads once its Device leaves (`bucket_approval(installed)`), though not
 //! in its writes. Any other record counts only while its Device is trusted, a later one
 //! from the same Device included, so a Server that never installed a record cannot take it
-//! after its Device left.
+//! after its Device left. A held rule (`Value::Rule`) counts by its signer's current trust
+//! the same way and is never installed, so the `Bucket` slice stands for it.
 //!
 //! Every writer is a Member from the start, so `admit` never asks whether an author is a
 //! known Member. Vouching for a change only from an exactly known Member is checked outside
