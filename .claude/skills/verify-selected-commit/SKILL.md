@@ -2,7 +2,7 @@
 name: verify-selected-commit
 description: Model-check a person's pick of an older commit (SelectedCommit, CommitAuthority::Selected) against each Machine's rule gates, a breached Cloud that replays any stored rule, statement, claim, VerifiedBuild or commit input to any Service on any Machine, a new generation or the rule's end, a key removal, a forget, a push, and Machines that learn changes on their own and crash, with the Stateright model in core/crates/ployz-verify/src/selected_commit.rs. Use when a change touches SelectedCommit, RuleBodyDigest, verify_selected, Ask::Selected, build_policy or cache_scope, admit_rule_grant (rule_grant.rs), admit_rule_deploy, check_rule_build, issued_floor, holds or issue (rule_deploy.rs), SealingKey::rule_built, VerifiedBuild::input or verify_creation (ployz-authority's rule.rs), mark_rule or check_mark (consumption.rs), ployz_decide::rule_mark, rule_floor, or AdmittedBy::Rule's selected arm in Standing::admits.
 covers:
-  - core/crates/ployz-authority/src/authority/rule.rs: AutoDeployRule::build_policy, AutoDeployRule::verify_selected, AutoDeployRule::verify_authority, AutoDeployRule::verify_creation, VerifiedBuild::input, SelectedCommit, RuleBodyDigest, CommitAuthority
+  - core/crates/ployz-authority/src/authority/rule.rs: AutoDeployRule::build_policy, AutoDeployRule::verify_selected, AutoDeployRule::verify_authority, AutoDeployRule::verify_creation, VerifiedBuild::input, SelectedCommit, RuleBodyDigest::of, CommitAuthority
   - core/crates/ployz-authority/src/authority/scope.rs: Ask
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys::covers
   - core/crates/ployz-decide/src/rule_mark.rs: Mark, Mark::supersedes, Mark::rises_to, Mark::admits
@@ -88,4 +88,4 @@ Not covered: the grant's rechecks after GitHub answers (trust on a fresh clock, 
 
 ## Keep the model in step
 
-When a gate changes, change its restatement in the same PR: `admit_grant` for `admit_rule_grant`, `admit_create` for `admit_rule_deploy` and `verify_creation`, `admit_kept` for `Standing::admits`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
+When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` for `Standing::admits`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
