@@ -180,9 +180,9 @@ fn refused(namespace: &Namespace, error: CleanError) -> Error {
         CleanError::Unreached { .. } => unavailable(format!(
             "A Server that holds a Volume of {namespace} didn't answer. Nothing removed."
         )),
-        CleanError::Incomplete(reason) => {
-            unavailable(format!("{reason}. Nothing removed from {namespace}."))
-        }
+        CleanError::Incomplete => unavailable(format!(
+            "Some Servers didn't answer, so {namespace} may still run there. Nothing removed."
+        )),
         CleanError::Lease(LeaseError::Refused { source, .. }) | CleanError::Read(source) => {
             Error::from(source)
         }

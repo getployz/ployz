@@ -29,8 +29,8 @@ pub(crate) struct Removal<P> {
     pub volumes: BTreeSet<DockerVolumeId>,
     /// Whether it does anything else, such as remove a container.
     pub more: bool,
-    /// Why it deletes no Volume, when the read was incomplete.
-    pub refused: Option<String>,
+    /// Whether it deletes no Volume because a Server missed the read.
+    pub incomplete: bool,
 }
 
 pub(crate) trait CleanCalls: LeaseCalls {
@@ -53,8 +53,8 @@ pub enum CleanError {
     Unreached { machines: BTreeSet<MachineId> },
     #[error("It changed since you said yes.")]
     Changed,
-    #[error("{0}")]
-    Incomplete(String),
+    #[error("A Server missed the read under the lease.")]
+    Incomplete,
     #[error(transparent)]
     Read(RpcError),
 }
@@ -101,10 +101,10 @@ pub(crate) async fn run<C: CleanCalls>(
             return Err(CleanError::Read(error));
         }
     };
-    let refused = match removal.refused {
-        Some(reason) => Some(CleanError::Incomplete(reason)),
-        None if removal.more || removal.volumes != *shown => Some(CleanError::Changed),
-        None => None,
+    let refused = match removal.incomplete {
+        true => Some(CleanError::Incomplete),
+        false if removal.more || removal.volumes != *shown => Some(CleanError::Changed),
+        false => None,
     };
     if let Some(refused) = refused {
         leases.release(calls).await;
@@ -212,15 +212,12 @@ impl CleanCalls for Live<'_> {
                 more = true;
             }
         }
-        let refused = plan
-            .preview()
-            .prune_refusal
-            .map(|reason| reason.to_string());
+        let incomplete = plan.preview().prune_refusal.is_some();
         Ok(Removal {
             plan,
             volumes,
             more,
-            refused,
+            incomplete,
         })
     }
 

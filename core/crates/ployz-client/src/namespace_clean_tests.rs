@@ -33,15 +33,15 @@ impl Fake {
                 plan: (),
                 volumes: volumes.iter().map(|name| volume(name)).collect(),
                 more,
-                refused: None,
+                incomplete: false,
             },
             ..Self::default()
         }
     }
 
-    fn refusing(reason: &str) -> Self {
+    fn incomplete() -> Self {
         let mut fake = Self::new(&[], false);
-        fake.plan.refused = Some(reason.to_owned());
+        fake.plan.incomplete = true;
         fake
     }
 
@@ -107,7 +107,7 @@ impl CleanCalls for Fake {
             plan: (),
             volumes: self.plan.volumes.clone(),
             more: self.plan.more,
-            refused: self.plan.refused.clone(),
+            incomplete: self.plan.incomplete,
         })
     }
 
@@ -182,7 +182,7 @@ async fn clean_names_a_server_whose_lease_lapsed_while_it_ran() {
 async fn clean_changes_nothing_when_the_namespace_changed_after_the_yes() {
     let changed: fn(&CleanError) -> bool = |error| matches!(error, CleanError::Changed);
     let unreached: fn(&CleanError) -> bool = |error| matches!(error, CleanError::Unreached { .. });
-    let incomplete: fn(&CleanError) -> bool = |error| matches!(error, CleanError::Incomplete(_));
+    let incomplete: fn(&CleanError) -> bool = |error| matches!(error, CleanError::Incomplete);
     let down = Fake {
         down: true,
         ..Fake::new(&["old--prod_pgdata"], false)
@@ -214,7 +214,7 @@ async fn clean_changes_nothing_when_the_namespace_changed_after_the_yes() {
         // A Server missed the read under the lease, so the plan deletes nothing it knows of.
         (
             "an incomplete read",
-            Fake::refusing("Some Servers didn't answer"),
+            Fake::incomplete(),
             incomplete,
             &["acquire", "plan", "release"],
         ),
