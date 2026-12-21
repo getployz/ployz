@@ -27,10 +27,31 @@ DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.m
              ".agents/**/*.md", ".claude/**/*.md"]
 EXT = "rs|ts|tsx|js|mjs|cjs|md|json|ya?ml|toml|sh|py|sql|css|html|txt|lock"
 PATH = re.compile(rf"`((?:\.{{1,2}}/|[\w.-]+/)[\w./$~@#+-]*\.(?:{EXT})|[\w.-]+/[\w./$~@#+-]+/)`")
-SYMBOL_DOCS = re.compile(r"(^|/)(AGENTS|CODING_STANDARDS|DESIGN)\.md$|^\.claude/skills/verify-")
-SYMBOL = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z]\w+::[a-z_]\w*)\(?\)?`")
+SYMBOL = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+"
+                    r"|[A-Z]\w+::[a-z_]\w*)(?:\(\)(?:\.\w+)?)?`")
+CODE_EXT = "rs|ts|tsx|js|mjs|cjs|py|sh|sql|css"
+BARE_FILE = re.compile(rf"`([\w-]+(?:\.[\w-]+)*\.(?:{CODE_EXT}))`")
+COMMENT = re.compile(r"^\s*(?://|/\*|\*(?:\s|/|$)|#(?:\s|$)|--\s)|\s//\s.*$")
 SKILL_SCRATCH_TEST_PREFIX = "scratch_"
-BETTER_AUTH_SYMBOLS = {"consumeOne", "createSession"}
+FOREIGN = {"consumeOne", "createSession", "redeemDeviceCode", "parent_not_active", "preview_evaluate", "t3_thread_send",
+           "spa_write_cachefile", "ployz.sh"}
+REMOVED_MAY_RETURN = {
+    "approval_ls": "#5479", "config_write": "#5483", "copies_left_pending": "#5483", "copies_not_serving": "#5483",
+    "delete_now": "#5528", "deployment_cancel": "#5483", "deployment_list": "#5483", "deployment_show": "#5483",
+    "deployment_start": "#5483", "domain_check": "#5483", "domain_remove": "#5483", "domain_set": "#5483",
+    "environment_create": "#5483", "environment_protect": "#5483", "environment_remove": "#5483",
+    "environment_setup": "#5483", "environment_show": "#5483", "no_server_answers": "#5483", "node_outcomes": "#5483",
+    "organization_rules": "#5136", "project_create": "#5483", "project_remove": "#5483", "project_rename": "#5483",
+    "region_list": "#5483", "region_rename": "#5483", "routes_not_acked": "#5483", "routes_stale_address": "#5483",
+    "server_add": "#5483", "server_show": "#5483", "service_action": "#5483", "service_add": "#5483",
+    "service_remove": "#5483", "service_rename": "#5483", "service_show": "#5483", "service_update": "#5483",
+    "skip_deploy": "#5483", "this_server": "#5483", "until_minutes": "#5483", "volume_add": "#5483",
+    "volume_mirror": "#5483", "volume_move": "#5483", "volume_remove": "#5483", "volume_restore": "#5483",
+    "volume_show": "#5483", "volume_update": "#5483", "waiting_on": "#5528", "AwaitableQuery": "#5528",
+    "ClusterQuery": "#5528", "useStoreWriter": "#5528", "store.route-data.ts": "#5528",
+    "uptime.route-data.ts": "#5528", "seed-sealed.ts": "#5479", "SetVolumeCopy": "#5454",
+    "VolumeInOtherRegion": "#4374",
+}
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
 CALL = re.compile(r"(?:^[ \t>]*|[`$|&;(] ?|sudo |[A-Za-z]+: |[A-Z_]+=\S+ )ployz(?: +--json| +--(?:why|context|connect)[ =](?:'[^']*'|\S+))*"
@@ -72,10 +93,12 @@ def symbols_in_code(root: Path, names: set[str]) -> set[str]:
     if not names:
         return set()
     found = set()
-    pattern = "|".join(sorted(re.escape(n.split("::")[-1]) for n in names))
-    out = subprocess.run(["git", "grep", "-ohwE", pattern, "--", "core", "dashboard", "minter", "scripts", ".agents",
-                          ":!*.md", ":!**/docs/**"], cwd=root, capture_output=True, text=True).stdout
-    present = set(out.split())
+    words = {n.split("::")[-1] for n in names}
+    pattern = "|".join(sorted(re.escape(w) for w in words))
+    out = subprocess.run(["git", "grep", "-hwE", pattern, "--", "core", "dashboard", "minter", "scripts", ".agents",
+                          ":!*.md", ":!**/docs/**", ":!scripts/*agent-docs.py"], cwd=root, capture_output=True, text=True).stdout
+    present = {w for line in out.splitlines() if not COMMENT.match(line)
+               for w in re.findall(r"\w+", COMMENT.sub("", line)) if w in words}
     for n in names:
         if n.split("::")[-1] in present:
             found.add(n)
@@ -130,13 +153,14 @@ def frontmatter(text: str) -> dict[str, str]:
     return fields
 
 
-def check(root: Path) -> list[str]:
+def check(root: Path, removed: dict[str, str] = REMOVED_MAY_RETURN) -> list[str]:
     problems = []
     docs = tracked(root)
     files = {f for f in subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout.decode().split("\0")
              if f and (root / f).exists()}
     dirs = {str(Path(f).parents[i]) for f in files if f for i in range(len(Path(f).parents) - 1)}
     symbol_refs: dict[str, list[str]] = {}
+    named: set[str] = set()
     known = command_paths(root)
     for rel in docs:
         doc = root / rel
@@ -152,16 +176,26 @@ def check(root: Path) -> list[str]:
                     continue
                 if not exists(root, doc, ref, files, dirs):
                     problems.append(f"{rel}: `{ref}` does not exist")
-            for sym in SYMBOL.findall(line) if SYMBOL_DOCS.search(rel) else []:
-                if sym.startswith(SKILL_SCRATCH_TEST_PREFIX) or sym in BETTER_AUTH_SYMBOLS:
+            for name in BARE_FILE.findall(line):
+                named.add(name)
+                if name not in FOREIGN | set(removed) and not any(f == name or f.endswith("/" + name) for f in files):
+                    problems.append(f"{rel}: `{name}` does not exist; fix the name, or if its code was removed and may "
+                                    f"return, add it to REMOVED_MAY_RETURN in scripts/agent-docs.py with the removing PR")
+            for sym in SYMBOL.findall(line):
+                named.add(sym)
+                if sym.startswith(SKILL_SCRATCH_TEST_PREFIX) or sym in FOREIGN:
                     continue
                 symbol_refs.setdefault(sym, []).append(rel)
     for rel in tracked(root, USER_DOCS):
         problems += [f"{rel}:{bad}" for bad in unknown_calls((root / rel).read_text(), known | STABLE_ONLY_COMMANDS)]
-    missing = set(symbol_refs) - symbols_in_code(root, set(symbol_refs))
-    for sym in sorted(missing):
+    in_code = symbols_in_code(root, set(symbol_refs))
+    for sym in sorted(set(symbol_refs) - in_code - set(removed)):
         for rel in sorted(set(symbol_refs[sym])):
-            problems.append(f"{rel}: `{sym}` names no symbol in code")
+            problems.append(f"{rel}: `{sym}` names no symbol in code; fix the name, or if its code was removed and may "
+                            f"return, add it to REMOVED_MAY_RETURN in scripts/agent-docs.py with the removing PR")
+    in_code |= {n for n in removed if any(f == n or f.endswith("/" + n) for f in files)}
+    for name in sorted(set(removed) & (in_code | (set(removed) - named))):
+        problems.append(f"scripts/agent-docs.py: `{name}` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN")
 
     agents = root / "AGENTS.md"
     if agents.exists() and len(agents.read_bytes()) > ROOT_BUDGET:
