@@ -18,8 +18,8 @@ def repo(files: dict[str, str]) -> Path:
     return root
 
 
-def check(root: Path, removed: dict[str, str] | None = None) -> list[str]:
-    return docs["check"](root, removed or {})
+def check(root: Path, removed: dict[str, str] | None = None, removed_docs: dict[str, str] | None = None) -> list[str]:
+    return docs["check"](root, removed or {}, removed_docs or {})
 
 
 SKILL = "---\nname: {name}\ndescription: {description}\n---\nbody\n"
@@ -50,6 +50,30 @@ class AgentDocsTest(unittest.TestCase):
             "scripts/agent-docs.py: `plan_one_service` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN",
             "scripts/agent-docs.py: `seed-sealed.ts` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN",
             "scripts/agent-docs.py: `volume_add` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN",
+        ])
+
+    def test_a_feature_map_docs_ref_to_a_moved_page_or_heading_fails(self):
+        root = repo({
+            "docs/user/services/volumes.md": "# Volumes\n## Storage limits\n```sh\n# Choose a limit\n```\n## Good to know\n## Good to know\n## Good to know\n",
+            "dashboard/self-host/README.md": "# Self-host\n",
+            ".agents/feature-map/volumes.md": "- **Docs:** services/volumes.md#storage-limits, services/volumes.md#good-to-know-2\n"
+                                              "- **Docs:** dashboard/self-host/README.md, **undocumented**\n"
+                                              "- **Docs:** services/volumes.md#choose-a-limit\n"
+                                              "- **Docs:** services/settings.md#memory-limit\n"
+                                              "- **Docs:** services/volumes.md#share-a-volume\n",
+        })
+        self.assertEqual(check(root, removed_docs={"services/volumes.md#share-a-volume": "#5534",
+                                                   "services/volumes.md#storage-limits": "#1", "gone.md": "#2"}), [
+            ".agents/feature-map/volumes.md:3: `services/volumes.md#choose-a-limit` is no docs/user page or heading; point "
+            "it at where the section moved, or if its feature was removed and may return, add it to "
+            "REMOVED_DOCS_MAY_RETURN in scripts/agent-docs.py with the removing PR",
+            ".agents/feature-map/volumes.md:4: `services/settings.md#memory-limit` is no docs/user page or heading; point "
+            "it at where the section moved, or if its feature was removed and may return, add it to "
+            "REMOVED_DOCS_MAY_RETURN in scripts/agent-docs.py with the removing PR",
+            "scripts/agent-docs.py: `gone.md` is back in docs/user or no feature map names it; drop it from "
+            "REMOVED_DOCS_MAY_RETURN",
+            "scripts/agent-docs.py: `services/volumes.md#storage-limits` is back in docs/user or no feature map names "
+            "it; drop it from REMOVED_DOCS_MAY_RETURN",
         ])
 
     def test_a_link_to_a_deleted_doc_fails(self):

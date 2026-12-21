@@ -59,6 +59,87 @@ CALL = re.compile(r"(?:^[ \t>]*|[`$|&;(] ?|sudo |[A-Za-z]+: |[A-Z_]+=\S+ )ployz(
 VERB = re.compile(r":\s*Verb\s*=\s*Verb::\w+\(\s*\"([^\"]+)\"")
 PUBLISHED = re.compile(r"path: \[[^]]+\]")
 GONE = re.compile(r"\"(ployz )?([a-z][a-z-]*( [a-z][a-z-]*)*)( --[a-z-]+)? is gone")
+DOCS_LINE = re.compile(r"^- \*\*Docs:\*\* (.*)")
+DOCS_REF = re.compile(r"([\w/.-]+\.md)(?:#([\w-]+))?")
+REMOVED_DOCS_MAY_RETURN = {
+    "account/agent-sidebar.md#approve-or-deny-a-deploy": "#5365",
+    "account/agent-sidebar.md#approve-several-steps-at-once": "#5534",
+    "account/agent-sidebar.md#what-it-can-do-on-your-servers": "#5534",
+    "account/connect-an-agent.md#approve-a-deploy": "#5365",
+    "account/permissions.md#give-ci-one-job": "#5534",
+    "builds/build-resources-and-cache.md#cap-cpu-memory-and-cache": "#5534",
+    "builds/build-resources-and-cache.md#give-builds-more-time": "#5534",
+    "cli/overview.md#deploy-from-ci": "#5534",
+    "cli/overview.md#deploy-without-a-key": "#5534",
+    "cli/overview.md#follow-and-inspect-deployments": "#5534",
+    "deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once": "#5534",
+    "deploy/deployments.md#confirm-a-deploy-that-deletes-data": "#5534",
+    "deploy/deployments.md#deploy-from-an-approved-device": "#5534",
+    "deploy/deployments.md#deploy-from-ci-with-a-key": "#5534",
+    "deploy/deployments.md#save-without-deploying": "#5534",
+    "deploy/docker-image.md#deploy-each-new-image-without-a-prompt": "#5041",
+    "deploy/github.md#add-a-service-from-a-repository": "#5534",
+    "deploy/github.md#approve-a-rule-for-deploys-on-push": "#5534",
+    "deploy/github.md#choose-the-git-branch": "#5534",
+    "deploy/github.md#deploy-a-monorepo": "#5534",
+    "deploy/github.md#deploy-on-push": "#5534",
+    "deploy/history-and-rollback.md#forget-older-versions": "#5534",
+    "deploy/history-and-rollback.md#redeploy-or-cancel-a-deployment": "#5534",
+    "deploy/history-and-rollback.md#undo-or-roll-back-a-saved-version": "#5534",
+    "environments/environments.md#bring-productions-changes-into-staging": "#5534",
+    "environments/environments.md#change-the-default-environment": "#5534",
+    "environments/environments.md#get-a-deleted-one-back": "#5534",
+    "environments/environments.md#start-with-an-empty-environment": "#5534",
+    "environments/environments.md#sync-the-change-to-production": "#5534",
+    "environments/environments.md#test-staging-at-its-own-address": "#5534",
+    "environments/preview-environments.md#previews-dont-deploy-in-this-version": "#4756",
+    "environments/preview-environments.md#shut-down-a-preview": "#4756",
+    "environments/preview-environments.md#turn-on-preview-environments": "#4756",
+    "environments/preview-environments.md#what-each-pull-request-gets": "#4756",
+    "observe/logs.md#see-a-deployments-logs": "#5534",
+    "observe/metrics.md#ask-an-agent": "#5534",
+    "observe/metrics.md#spot-trouble-on-the-canvas": "#5534",
+    "observe/uptime.md#check-right-after-a-deploy": "#5534",
+    "observe/uptime.md#from-the-cli-or-an-agent": "#5534",
+    "observe/uptime.md#good-to-know": "#5534",
+    "observe/uptime.md#see-a-services-uptime": "#5534",
+    "servers/add-a-server.md#choose-a-name-and-cloudflare-tunnel-first": "#5479",
+    "servers/devices-and-keys.md#add-a-ci-or-agent-key": "#5534",
+    "servers/manage-servers.md#rename-a-region": "#5534",
+    "servers/manage-servers.md#services-with-a-volume": "#5534",
+    "servers/remove-a-server.md#clean-up-after-a-deleted-environment": "#5534",
+    "services/configs.md#mount-it-into-a-service": "#5534",
+    "services/configs.md#reference-a-services-variable": "#5534",
+    "services/configs.md#set-file-permissions": "#5534",
+    "services/domains.md#add-another-generated-domain": "#5534",
+    "services/domains.md#check-a-domains-status": "#5534",
+    "services/domains.md#move-a-domain-to-another-environment": "#5534",
+    "services/move-copy-or-restore-a-volume.md#add-a-mirror": "#5534",
+    "services/move-copy-or-restore-a-volume.md#check-on-a-mirror": "#5534",
+    "services/move-copy-or-restore-a-volume.md#move-a-volume": "#5534",
+    "services/move-copy-or-restore-a-volume.md#remove-a-mirror": "#5534",
+    "services/move-copy-or-restore-a-volume.md#restore-a-snapshot": "#5534",
+    "services/private-networking.md#change-a-services-private-name": "#5534",
+    "services/regions.md#a-new-environments-region": "#5534",
+    "services/regions.md#good-to-know": "#5534",
+    "services/regions.md#run-a-service-in-more-than-one-region": "#5534",
+    "services/regions.md#set-an-environments-region": "#5534",
+    "services/regions.md#when-a-volume-is-outside-the-region": "#5534",
+    "services/regions.md#when-no-server-is-in-the-region": "#5534",
+    "services/scaling.md#move-a-replica": "#5534",
+    "services/scaling.md#run-replicas-on-chosen-servers": "#5534",
+    "services/scaling.md#steer-where-replicas-go": "#5534",
+    "services/services.md#rename-a-service": "#5534",
+    "services/variables.md#generate-a-value": "#5534",
+    "services/variables.md#paste-many-at-once": "#5534",
+    "services/variables.md#reference-another-services-variable": "#5534",
+    "services/variables.md#rename-a-variable": "#5534",
+    "services/volumes.md#detach-a-volume": "#5534",
+    "services/volumes.md#share-a-volume": "#5534",
+    "troubleshooting/deployments.md#deploy-says-a-service-must-build-again-from-an-earlier-upload": "#5534",
+    "troubleshooting/volumes.md#a-move-says-the-other-server-cant-start-the-service": "#5534",
+    "troubleshooting/volumes.md#ployz-keeps-a-copy-that-may-hold-writes-no-other-server-has": "#5534",
+}
 
 
 def tracked(root: Path, globs: list[str] = DOC_GLOBS) -> list[str]:
@@ -139,6 +220,37 @@ def unknown_calls(text: str, paths: set[str]) -> list[str]:
     return list(bad.values())
 
 
+def anchors(text: str) -> set[str]:
+    slugs: list[str] = []
+    seen: dict[str, int] = {}
+    for heading in re.findall(r"^#+\s+(.*)", re.sub(r"```.*?```", "", text, flags=re.S), re.M):
+        slug = re.sub(r"[^\w\- ]", "", re.sub(r"[`*_]", "", heading.strip().lower())).replace(" ", "-")
+        seen[slug] = seen.get(slug, -1) + 1
+        slugs.append(f"{slug}-{seen[slug]}" if seen[slug] else slug)
+    return set(slugs)
+
+
+def docs_refs(root: Path, removed: dict[str, str]) -> list[str]:
+    problems, named, back = [], set(), set()
+    for rel in tracked(root, [".agents/feature-map/*.md"]):
+        for n, line in enumerate((root / rel).read_text().splitlines(), 1):
+            m = DOCS_LINE.match(line)
+            for page, anchor in DOCS_REF.findall(m.group(1)) if m else []:
+                ref = f"{page}#{anchor}" if anchor else page
+                named.add(ref)
+                doc = next((d for d in (root / "docs/user" / page, root / page) if d.is_file()), None)
+                if doc and (not anchor or anchor in anchors(doc.read_text())):
+                    back.add(ref)
+                elif ref not in removed:
+                    problems.append(f"{rel}:{n}: `{ref}` is no docs/user page or heading; point it at where the section "
+                                    f"moved, or if its feature was removed and may return, add it to "
+                                    f"REMOVED_DOCS_MAY_RETURN in scripts/agent-docs.py with the removing PR")
+    for ref in sorted(set(removed) & (back | (set(removed) - named))):
+        problems.append(f"scripts/agent-docs.py: `{ref}` is back in docs/user or no feature map names it; drop it from "
+                        f"REMOVED_DOCS_MAY_RETURN")
+    return problems
+
+
 def frontmatter(text: str) -> dict[str, str]:
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
     fields = {}
@@ -153,7 +265,8 @@ def frontmatter(text: str) -> dict[str, str]:
     return fields
 
 
-def check(root: Path, removed: dict[str, str] = REMOVED_MAY_RETURN) -> list[str]:
+def check(root: Path, removed: dict[str, str] = REMOVED_MAY_RETURN,
+          removed_docs: dict[str, str] = REMOVED_DOCS_MAY_RETURN) -> list[str]:
     problems = []
     docs = tracked(root)
     files = {f for f in subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout.decode().split("\0")
@@ -215,7 +328,7 @@ def check(root: Path, removed: dict[str, str] = REMOVED_MAY_RETURN) -> list[str]
                 problems.append(f"{skill.relative_to(root)}: description is {len(meta['description'])} chars, over "
                                 f"{budget}; it loads into every session")
 
-    return problems
+    return problems + docs_refs(root, removed_docs)
 
 
 if __name__ == "__main__":
