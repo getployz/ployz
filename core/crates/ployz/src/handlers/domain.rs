@@ -27,7 +27,7 @@ pub(super) fn group(command: Command) -> Command {
 pub(super) fn add_command(command: Command) -> Command {
     place::scoped(base(
         command,
-        "Give a Service a domain you own; staged until you deploy. A Service behind a Ployz login gives it that login",
+        "Give a Service a domain you own; staged until you deploy. A hostname behind a Ployz login on any Service keeps it, and a Service behind one gives it that login",
     ))
     .arg(positional("service", true).help("Service name"))
     .arg(positional("host", true).help("Hostname, like app.example.com"))
@@ -94,10 +94,11 @@ pub(super) fn check_command(command: Command) -> Command {
         .arg(positional("domain", true).help("Hostname, like app.example.com"))
 }
 
-/// What a command or `ployz.ts` asks of a domain's Ployz login.
+/// What a command asks of a domain's Ployz login.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum LoginAsk {
-    /// Nothing said: a domain keeps the login it has, and a new one takes its Service's.
+enum LoginAsk {
+    /// Nothing said: a domain keeps the login it has, and a new one takes its hostname's
+    /// or its Service's.
     Unsaid,
     Off,
     /// This whole login, in place of any the domain had.
@@ -106,12 +107,12 @@ pub(super) enum LoginAsk {
 
 impl LoginAsk {
     /// The login asked for in `ServiceRouteLogin`'s terms, lowered as the Servers read it.
-    pub(super) fn on(asked: &ServiceRouteLogin) -> Result<Self, ployz_core::ValueError> {
+    fn on(asked: &ServiceRouteLogin) -> Result<Self, ployz_core::ValueError> {
         asked.lowered().map(Self::On)
     }
 
     /// A new domain's login: this one, or `inherited` when nothing was said.
-    pub(super) fn added(&self, inherited: Option<IngressLogin>) -> Option<IngressLogin> {
+    fn added(&self, inherited: Option<IngressLogin>) -> Option<IngressLogin> {
         match self {
             Self::Unsaid => inherited,
             Self::Off | Self::On(_) => self.kept(None),
@@ -119,7 +120,7 @@ impl LoginAsk {
     }
 
     /// A held domain's login with this asked of it.
-    pub(super) fn kept(&self, held: Option<&IngressLogin>) -> Option<IngressLogin> {
+    fn kept(&self, held: Option<&IngressLogin>) -> Option<IngressLogin> {
         match self {
             Self::Unsaid => held.cloned(),
             Self::Off => None,
@@ -156,9 +157,16 @@ fn login_ask(matches: &ArgMatches) -> Result<LoginAsk, Error> {
     }
 }
 
-/// The login a new domain takes when none is asked, from the Service's other domains.
+/// The login a new domain takes when none is asked: its hostname's own, else from the
+/// Service's other domains.
 #[derive(Clone, Debug, PartialEq)]
 enum Inherited {
+    /// The hostname is gated on `on`, deployed or staged, so it keeps that login when it
+    /// moves there or comes back.
+    Own {
+        login: IngressLogin,
+        on: ServiceName,
+    },
     /// Every gated domain asks for this login; `from` is one of them.
     Shared {
         login: IngressLogin,
@@ -171,7 +179,7 @@ enum Inherited {
 impl Inherited {
     fn login(&self) -> IngressLogin {
         match self {
-            Self::Shared { login, .. } => login.clone(),
+            Self::Own { login, .. } | Self::Shared { login, .. } => login.clone(),
             Self::Differing => every_path(),
         }
     }
@@ -199,6 +207,20 @@ fn inherited(ports: &[PortPublication]) -> Option<Inherited> {
             from: from.clone(),
         },
         false => Inherited::Differing,
+    })
+}
+
+/// The login `host` asks for on any Service, staged or deployed: moving a gated hostname
+/// to another Service before deploying doesn't leave it public.
+fn own(held: &[Held], host: &IngressHost) -> Option<Inherited> {
+    held.iter().find_map(|service| {
+        (service.staged.iter().chain(&service.running)).find_map(|(had, _, login)| match login {
+            Some(login) if had == host => Some(Inherited::Own {
+                login: login.clone(),
+                on: service.name.clone(),
+            }),
+            Some(_) | None => None,
+        })
     })
 }
 
@@ -455,7 +477,7 @@ fn stage(
         Change::Add {
             login: LoginAsk::Unsaid,
             ..
-        } => inherited(&every_copy(&named, patch)),
+        } => own(&services, host).or_else(|| inherited(&every_copy(&named, patch))),
         Change::Add { .. } | Change::Set { .. } | Change::Remove { .. } => None,
     };
     let mut added = None;
@@ -526,6 +548,9 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let (port, login) = staged.added.expect("an add adds");
     let reaching = format!("{host} for {service}, reaching port {port}");
     let what = match (&staged.taken, &login) {
+        (Some(Inherited::Own { on, .. }), _) => {
+            format!("{reaching} behind the Ployz login it had on {on}")
+        }
         (Some(Inherited::Shared { from, .. }), _) => {
             format!("{reaching} behind the Ployz login it took from {from}")
         }
@@ -535,9 +560,10 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         (None, Some(login)) => format!("{reaching}, which {}", login.shown()),
         (None, None) => reaching,
     };
-    let login_from = match &staged.taken {
-        Some(Inherited::Shared { from, .. }) => Some(from),
-        Some(Inherited::Differing) | None => None,
+    let (login_from, login_from_service) = match &staged.taken {
+        Some(Inherited::Own { on, .. }) => (Some(host), Some(on)),
+        Some(Inherited::Shared { from, .. }) => (Some(from), None),
+        Some(Inherited::Differing) | None => (None, None),
     };
     Ok(out.done(
         &json!({
@@ -547,6 +573,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             "port": port,
             "login": login,
             "login_from": login_from,
+            "login_from_service": login_from_service,
             "logins_differed": staged.taken == Some(Inherited::Differing),
             "proposed": authoring.staging.proposes(),
         }),

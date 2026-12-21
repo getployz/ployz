@@ -31,7 +31,15 @@ fn patch() -> Patch {
     Patch::empty(ployz_core::Namespace::parse("shop--production").unwrap())
 }
 
-/// `ployz domain ARGV` staged on Service web, run as `copies`, on top of `patch`.
+/// A copy of another Service, api, publishing `ports`.
+fn api(ports: Value) -> ResolvedServiceSpec {
+    let mut spec = copy(ports);
+    spec.service_id = serde_json::from_value(json!("fedcba9876543210fedcba9876543210")).unwrap();
+    spec.name = ServiceName::parse("api").unwrap();
+    spec
+}
+
+/// `ployz domain ARGV` staged on the Services `copies` run, on top of `patch`.
 fn run(
     copies: &[&ResolvedServiceSpec],
     patch: &mut Patch,
@@ -50,10 +58,12 @@ fn run(
         _ => Change::remove(&root),
     }
     .map_err(|error| error.report().code)?;
-    let first = copies.first().expect("a Service runs");
     let base = Base::of(copies.iter().copied(), true);
     let named = |_: &Patch, typed: &str| -> Result<Named, Error> {
-        assert_eq!(typed, "web");
+        let copies: Vec<_> = (copies.iter())
+            .filter(|copy| copy.name.as_str() == typed)
+            .collect();
+        let first = copies.first().expect("the Service runs");
         let mut specs: Vec<_> = copies.iter().map(|copy| copy.to_requested()).collect();
         specs.dedup();
         Ok(Named::Running {
@@ -73,6 +83,25 @@ fn ports_after(was: &ResolvedServiceSpec, argv: &[&str]) -> Result<Value, RpcErr
     Ok(serde_json::to_value(landed.ports).unwrap())
 }
 
+/// A case's name, what runs, the command, and the ports it leaves or its refusal.
+type FlagCase<'a> = (
+    &'a str,
+    &'a ResolvedServiceSpec,
+    Vec<&'a str>,
+    Result<Value, RpcErrorCode>,
+);
+
+/// A case's name, what runs, what's staged first, then the add, the domain it makes and
+/// where its login came from.
+type AddCase<'a> = (
+    &'a str,
+    Vec<&'a ResolvedServiceSpec>,
+    Vec<Vec<&'a str>>,
+    Vec<&'a str>,
+    Value,
+    Option<Inherited>,
+);
+
 #[test]
 fn each_flag_combination_stages_its_ports_or_is_refused() {
     let app = ingress("app.example.com", 3000, None);
@@ -86,12 +115,7 @@ fn each_flag_combination_stages_its_ports_or_is_refused() {
         ingress("other.example.com", 3000, None),
     ]));
     let new = |login| ingress("new.example.com", 3000, login);
-    let cases: Vec<(
-        &str,
-        &ResolvedServiceSpec,
-        Vec<&str>,
-        Result<Value, RpcErrorCode>,
-    )> = vec![
+    let cases: Vec<FlagCase<'_>> = vec![
         (
             "add takes PORT",
             &open,
@@ -287,19 +311,20 @@ fn a_new_domain_takes_the_login_every_gated_domain_shares_or_asks_on_every_path(
             Some(json!({"only": ["/admin/*"]}))
         ),
     ]));
+    let bare = api(json!([]));
+    let gated_api = api(json!([ingress("api.example.com", 3000, Some(json!({})))]));
     let new = |login| ingress("new.example.com", 3000, login);
+    let own = |on: &str| {
+        Some(Inherited::Own {
+            login: serde_json::from_value(webhook().unwrap()).unwrap(),
+            on: ServiceName::parse(on).unwrap(),
+        })
+    };
     // Each case: what runs, what's staged first, then the add and what it gets.
-    let cases: Vec<(
-        &str,
-        &ResolvedServiceSpec,
-        Vec<Vec<&str>>,
-        Vec<&str>,
-        Value,
-        Option<Inherited>,
-    )> = vec![
+    let cases: Vec<AddCase<'_>> = vec![
         (
             "the one login there is",
-            &gated,
+            vec![&gated],
             vec![],
             vec!["add", "web", "new.example.com"],
             new(webhook()),
@@ -310,7 +335,7 @@ fn a_new_domain_takes_the_login_every_gated_domain_shares_or_asks_on_every_path(
         ),
         (
             "logins that differ",
-            &differing,
+            vec![&differing],
             vec![],
             vec!["add", "web", "new.example.com"],
             new(Some(json!({}))),
@@ -318,7 +343,7 @@ fn a_new_domain_takes_the_login_every_gated_domain_shares_or_asks_on_every_path(
         ),
         (
             "a staged login that differs from the deployed one",
-            &gated,
+            vec![&gated],
             vec![vec!["set", "app.example.com", "--login-only", "/admin/*"]],
             vec!["add", "web", "new.example.com"],
             new(Some(json!({}))),
@@ -326,7 +351,7 @@ fn a_new_domain_takes_the_login_every_gated_domain_shares_or_asks_on_every_path(
         ),
         (
             "rm of the only gated domain, then add",
-            &gated,
+            vec![&gated],
             vec![vec!["rm", "app.example.com"]],
             vec!["add", "web", "new.example.com"],
             new(webhook()),
@@ -337,30 +362,54 @@ fn a_new_domain_takes_the_login_every_gated_domain_shares_or_asks_on_every_path(
         ),
         (
             "rm then add of the same host",
-            &gated,
+            vec![&gated],
             vec![vec!["rm", "app.example.com"]],
             vec!["add", "web", "app.example.com"],
             ingress("app.example.com", 3000, webhook()),
-            Some(Inherited::Shared {
-                login: serde_json::from_value(webhook().unwrap()).unwrap(),
-                from: IngressHost::parse("app.example.com").unwrap(),
-            }),
+            own("web"),
+        ),
+        (
+            "a gated host moved to a Service with no domains",
+            vec![&gated, &bare],
+            vec![vec!["rm", "app.example.com"]],
+            vec!["add", "api", "app.example.com"],
+            ingress("app.example.com", 3000, webhook()),
+            own("web"),
+        ),
+        (
+            "a gated host moved to a Service behind another login",
+            vec![&gated, &gated_api],
+            vec![vec!["rm", "app.example.com"]],
+            vec!["add", "api", "app.example.com"],
+            ingress("app.example.com", 3000, webhook()),
+            own("web"),
+        ),
+        (
+            "a gated host moved with --login off",
+            vec![&gated, &bare],
+            vec![vec!["rm", "app.example.com"]],
+            vec!["add", "api", "app.example.com", "--login", "off"],
+            ingress("app.example.com", 3000, None),
+            None,
         ),
         (
             "rm then add --login off",
-            &gated,
+            vec![&gated],
             vec![vec!["rm", "app.example.com"]],
             vec!["add", "web", "new.example.com", "--login", "off"],
             new(None),
             None,
         ),
     ];
-    for (case, was, before, add, got, taken) in cases {
+    for (case, runs, before, add, got, taken) in cases {
         let mut patch = patch();
         for argv in &before {
-            run(&[was], &mut patch, argv).unwrap();
+            run(&runs, &mut patch, argv).unwrap();
         }
-        let staged = run(&[was], &mut patch, &add).unwrap();
+        let staged = run(&runs, &mut patch, &add).unwrap();
+        let was = (runs.iter())
+            .find(|copy| add.get(1) == Some(&copy.name.as_str()))
+            .unwrap();
         assert_eq!(staged.taken, taken, "{case}");
         let landed =
             super::super::setting::with_staged(&was.to_requested(), &patch, was.service_id);

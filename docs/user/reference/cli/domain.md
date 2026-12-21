@@ -13,7 +13,7 @@ ployz domain [OPTIONS] [COMMAND]
 
 ## ployz domain add
 
-Give a Service a domain you own; staged until you deploy. A Service behind a Ployz login gives it that login
+Give a Service a domain you own; staged until you deploy. A hostname behind a Ployz login on any Service keeps it, and a Service behind one gives it that login
 
 ```sh
 ployz domain add [OPTIONS] <service> <host>
