@@ -50,7 +50,7 @@ REMOVED_MAY_RETURN = {
     "volume_show": "#5483", "volume_update": "#5483", "waiting_on": "#5528", "AwaitableQuery": "#5528",
     "ClusterQuery": "#5528", "useStoreWriter": "#5528", "store.route-data.ts": "#5528",
     "uptime.route-data.ts": "#5528", "seed-sealed.ts": "#5479", "SetVolumeCopy": "#5454",
-    "VolumeInOtherRegion": "#4374",
+    "VolumeInOtherRegion": "#4374", "operations.server.ts": "#5479",
 }
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)

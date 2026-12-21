@@ -31,7 +31,7 @@
 //!   it last reported them. It stops answering the Engine's listing before the Engine's
 //!   second read (`Action::Unlisted`). Cloud and the Engine observe it apart (bet 1).
 //! - **The remover** revokes the caller's management access on a Machine once
-//!   (`Action::Revoke`): a Full caller's `set_device` removes the Device and its slot under
+//!   (`Action::KeyStopsCounting`): a Full caller's `set_device` removes the Device and its slot under
 //!   `finish_key_change`, which takes `finish_keys`: the switch, the create lock and the
 //!   gate exclusive (`ployzd-core/src/machine/local_machine/management_client.rs`,
 //!   `switch.rs`).
@@ -340,7 +340,7 @@ enum Why {
     EngineGlobal,
     /// The Engine's `chosen_on` got no listing from the drained Server (`Unobservable`).
     Unobservable,
-    /// `ManagementRevoked`: no slot accepts the caller's key.
+    /// `ManagementRevoked` or `ReadOnly`: the caller's key no longer counts.
     Revoked,
 }
 
@@ -546,8 +546,8 @@ enum Action {
     Silent,
     /// The drained Server stops answering the Engine's listing.
     Unlisted,
-    /// The remover revokes the caller's management access.
-    Revoke,
+    /// The caller's key stops counting: removed, lapsed, or narrowed to read-only.
+    KeyStopsCounting,
     /// The executor sends its request.
     Send,
     /// Cloud's second Store call, with the yes (before f06d2a6351).
@@ -895,7 +895,7 @@ impl Model for ApprovalBinding {
         }
         self.server_changes(state, actions);
         if self.command.machine() && state.trusted {
-            actions.push(Action::Revoke);
+            actions.push(Action::KeyStopsCounting);
         }
         match state.exec {
             Exec::Ready => actions.push(Action::Send),
@@ -937,7 +937,7 @@ impl Model for ApprovalBinding {
                 });
             }
             Action::Unlisted => state.unlisted = true,
-            Action::Revoke => state.trusted = false,
+            Action::KeyStopsCounting => state.trusted = false,
             Action::Send => match self.command {
                 Command::Store(write) => self.send_store(&mut state, write),
                 Command::Drain => self.send_drain(&mut state),
@@ -1289,8 +1289,8 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
                 .to_owned()
         }
         Action::Unlisted => "server: it stops answering the Engine's listing".to_owned(),
-        Action::Revoke => {
-            "remover: set_device removes the Device and its slot under finish_keys, the gate exclusive"
+        Action::KeyStopsCounting => {
+            "remover: the caller's key stops counting (set_device removes it under finish_keys, the gate exclusive, or its approval lapses or narrows to read-only)"
                 .to_owned()
         }
         Action::Crash => {
