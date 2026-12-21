@@ -66,18 +66,20 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
   const remove = (host: string) => onPorts((latest) => withDomain(latest, host, null));
 
   const ingress = ports.filter(isIngress);
+  const now = access(ports, running);
   return (
     <section className="flex flex-col gap-2">
       <h3 className="flex items-center gap-2 text-sm font-semibold">Domains {staged !== undefined ? <Badge variant="changed">Staged</Badge> : null}</h3>
       {ingress.length === 0 ? <p className="text-sm text-muted-foreground">No domain reaches {service.name}.</p> : (
         <>
-          <ServiceAccess name={service.name} access={access(ports, running)} disabled={disabled}
+          <ServiceAccess name={service.name} access={now} disabled={disabled}
             onChange={(change) => onPorts((latest) => withAccess(latest, change))} />
           <ul className="flex flex-col divide-y">
             {ingress.map((entry) => (
               <li key={entry.hostname} className="flex items-center gap-2 py-1 text-sm">
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.hostname}</span>
                 <span className="font-mono text-xs text-muted-foreground">→ {entry.container_port}</span>
+                {now.kind === "mixed" && entry.mode === "ingress" ? <span className="text-xs text-muted-foreground">Open to anyone</span> : null}
                 <Button variant="ghost" size="xs" disabled={disabled} onClick={() => remove(entry.hostname)}>Remove</Button>
               </li>
             ))}

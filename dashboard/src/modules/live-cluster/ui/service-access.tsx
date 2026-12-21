@@ -5,7 +5,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { type Access, type Login, type LoginChange, closePath, makePrivate, openPath, userHeader } from "../domain-login";
+import { type Access, type Login, type LoginChange, type LoginDraft, loginEdits, makePrivate } from "../domain-login";
 
 const PUBLIC: LoginChange = () => null;
 
@@ -60,32 +60,42 @@ function LoginPaths({ login, disabled, onChange }: { login: Login; disabled: boo
         <span className="text-xs text-muted-foreground">Open to anyone:</span>
         {open.length === 0 ? <span className="text-xs text-muted-foreground">Nothing</span>
           : open.map((path) => <Badge key={path} variant="secondary" className="font-mono">{path}</Badge>)}
-        <Popover>
-          <PopoverTrigger render={<Button variant="link" size="xs" disabled={disabled}>Edit</Button>} />
-          <PopoverContent align="start" className="w-96">
-            <OpenPathsEditor login={login} disabled={disabled} onChange={onChange} />
-          </PopoverContent>
-        </Popover>
+        <OpenPathsPopover login={login} disabled={disabled} onChange={onChange} />
       </div>
     </>
   );
 }
 
-function OpenPathsEditor({ login, disabled, onChange }: { login: Login; disabled: boolean; onChange: (change: LoginChange) => void }) {
+/** Edits a copy of the open paths and header, and stages the difference once when it closes. */
+function OpenPathsPopover({ login, disabled, onChange }: { login: Login; disabled: boolean; onChange: (change: LoginChange) => void }) {
+  const [draft, setDraft] = useState<LoginDraft | null>(null);
+  return (
+    <Popover open={draft !== null} onOpenChange={(open) => {
+      if (open) return setDraft({ open: login.open ?? [], header: login.user_header ?? "" });
+      const change = draft === null ? null : loginEdits(login, draft);
+      setDraft(null);
+      if (change !== null) onChange(change);
+    }}>
+      <PopoverTrigger render={<Button variant="link" size="xs" disabled={disabled}>Edit</Button>} />
+      <PopoverContent align="start" className="w-96">
+        {draft === null ? null : <OpenPathsEditor draft={draft} onDraft={setDraft} />}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function OpenPathsEditor({ draft, onDraft }: { draft: LoginDraft; onDraft: (draft: LoginDraft) => void }) {
   const [path, setPath] = useState("");
-  const open = login.open ?? [];
-  const header = login.user_header ?? "";
-  const setHeader = (next: string) => { if (next.trim() !== header) onChange(userHeader(next.trim())); };
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <p className="text-sm font-medium">Open to anyone</p>
         <p className="text-xs text-muted-foreground">Paths visitors reach without signing in, like a health check or a webhook.</p>
-        {open.length === 0 ? null : (
+        {draft.open.length === 0 ? null : (
           <div className="flex flex-wrap items-center gap-1.5">
-            {open.map((one) => (
+            {draft.open.map((one) => (
               <Badge key={one} variant="secondary" className="font-mono"
-                render={<button type="button" aria-label={`Remove ${one}`} disabled={disabled} onClick={() => onChange(closePath(one))} />}>
+                render={<button type="button" aria-label={`Remove ${one}`} onClick={() => onDraft({ ...draft, open: draft.open.filter((other) => other !== one) })} />}>
                 {one}<X aria-hidden />
               </Badge>
             ))}
@@ -93,20 +103,20 @@ function OpenPathsEditor({ login, disabled, onChange }: { login: Login; disabled
         )}
         <form className="flex gap-2" onSubmit={(event) => {
           event.preventDefault();
-          if (path.trim() === "") return;
-          onChange(openPath(path.trim()));
+          const next = path.trim();
+          if (next === "") return;
+          if (!draft.open.includes(next)) onDraft({ ...draft, open: [...draft.open, next] });
           setPath("");
         }}>
-          <Input aria-label="Path open to anyone" className="font-mono" placeholder="/webhook/*" value={path} disabled={disabled}
+          <Input aria-label="Path open to anyone" className="font-mono" placeholder="/webhook/*" value={path}
             onChange={(event) => setPath(event.target.value)} />
-          <Button type="submit" variant="outline" disabled={disabled || path.trim() === ""}><Plus data-icon="inline-start" />Add</Button>
+          <Button type="submit" variant="outline" disabled={path.trim() === ""}><Plus data-icon="inline-start" />Add</Button>
         </form>
       </div>
       <div className="flex flex-col gap-2">
         <p className="text-sm font-medium">Tell your app who signed in</p>
-        <Input key={header} aria-label="Header" className="font-mono" placeholder="X-WEBAUTH-USER" defaultValue={header} disabled={disabled}
-          onBlur={(event) => setHeader(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Enter") setHeader(event.currentTarget.value); }} />
+        <Input aria-label="Header" className="font-mono" placeholder="X-WEBAUTH-USER" value={draft.header}
+          onChange={(event) => onDraft({ ...draft, header: event.target.value })} />
         <p className="text-xs text-muted-foreground">Your app gets the visitor's email in this header. Leave it empty to send nothing.</p>
       </div>
     </div>

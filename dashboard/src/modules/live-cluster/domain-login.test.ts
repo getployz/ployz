@@ -1,6 +1,6 @@
 import type { Patch, PortPublication, ServiceId } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
-import { type Ingress, type Login, access, closePath, makePrivate, newDomain, openPath, portsAction, userHeader, withAccess, withDomain, withLogin } from "./domain-login";
+import { type Ingress, type Login, access, closePath, loginEdits, makePrivate, newDomain, openPath, portsAction, userHeader, withAccess, withDomain, withLogin } from "./domain-login";
 
 const port = { load_balancer_port: 443, container_port: 80, http_protocol: "http" } as const;
 const health = { open: ["/health"], user_header: "X-WEBAUTH-USER" };
@@ -46,9 +46,14 @@ describe("changing who can open a Service", () => {
     ["opening a path leaves public domains public", [open], openPath("/webhook/*"), [open]],
     ["closing the last open path drops the list", [admin], closePath("/health"), [gated(admin.hostname, { user_header: "X-WEBAUTH-USER" })]],
     ["clearing the header keeps the paths", [admin, ops], userHeader(""), [gated(admin.hostname, { open: ["/health"] }), ops]],
+    ["an edited copy opens what it added and closes what it removed", [admin, ops], loginEdits(health, { open: ["/webhook/*", "/metrics"], header: "X-WEBAUTH-USER" }) ?? ((login: Login | null) => login), [gated(admin.hostname, { user_header: "X-WEBAUTH-USER", open: ["/webhook/*", "/metrics"] }), gated(ops.hostname, { only: ["/admin"], open: ["/webhook/*", "/metrics"] })]],
   ] as const)("%s", (_, ports, change, expected) => {
     expect(withAccess(ports, change)).toEqual(expected);
   });
+});
+
+it("an edited copy that ends where it started changes nothing", () => {
+  expect(loginEdits(health, { open: ["/health"], header: " X-WEBAUTH-USER " })).toBeNull();
 });
 
 describe("a domain edit", () => {

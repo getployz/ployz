@@ -77,6 +77,21 @@ export const userHeader = (header: string): LoginChange => (login) => {
   return header === "" ? rest : { ...rest, user_header: header };
 };
 
+/** The open paths and header a login is edited to. */
+export type LoginDraft = { open: ReadonlyArray<string>; header: string };
+
+/** The change that takes `before` to the paths and header in `after`, or null when they're the same. */
+export function loginEdits(before: Login, after: LoginDraft): LoginChange | null {
+  const was = before.open ?? [];
+  const header = after.header.trim();
+  const changes = [
+    ...after.open.filter((path) => !was.includes(path)).map(openPath),
+    ...was.filter((path) => !after.open.includes(path)).map(closePath),
+    ...(header === (before.user_header ?? "") ? [] : [userHeader(header)]),
+  ];
+  return changes.length === 0 ? null : (login) => changes.reduce((next, change) => change(next), login);
+}
+
 /** `ports` with the domain `hostname` set to `entry`, added when it's new, or taken out when `entry` is null. */
 export function withDomain(ports: ReadonlyArray<PortPublication>, hostname: string, entry: Ingress | null): PortPublication[] {
   const at = ports.findIndex((port) => isIngress(port) && port.hostname === hostname);
