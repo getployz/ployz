@@ -1,6 +1,6 @@
 # Organization: projects, servers and settings
 
-The organization pages sit under `~`: Projects, Servers, Activity, Organization (settings, integrations, billing) and the per-user Account and Security. Behavior: `docs/user/account/`, `docs/user/servers/`.
+The organization pages sit under `~`: Projects, Servers, Drafts (see [changes-and-deploy.md](changes-and-deploy.md)), Activity, Organization (settings, integrations, billing) and the per-user Account and Security. Behavior: `docs/user/account/`, `docs/user/servers/`.
 
 ## Sub-features
 
