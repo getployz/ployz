@@ -18,7 +18,7 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ployz_core::{
-    IngressHost, IngressLogin,
+    IngressHost, IngressLogin, SealingPublicKey,
     authority::{
         Approver, AuthorityRefusal, LoginAccepted, LoginApproval, LoginNonce, PasskeyAccount,
         Signed, Timestamp, TrustedKeys, validity::CLOCK_SKEW_MILLIS,
@@ -45,6 +45,7 @@ pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "ployz-cookie";
 
 pub trait Authority: Send + Sync + 'static {
     fn trusted(&self) -> TrustedKeys;
+    fn cluster(&self) -> Option<SealingPublicKey>;
     fn cookie_mac(&self) -> Option<CookieMac>;
     fn now(&self) -> Timestamp;
     fn admit(
@@ -127,6 +128,8 @@ struct Site {
     login: IngressLogin,
     request: String,
     html: bool,
+    /// The visitor's request only reads (`GET` or `HEAD`), so it can be sent elsewhere to sign in.
+    reads: bool,
 }
 
 impl Site {
@@ -138,6 +141,7 @@ impl Site {
             login: serde_json::from_slice(&login).ok()?,
             request: text(REQUEST_HEADER).unwrap_or_default().to_owned(),
             html: text(header::ACCEPT.as_str()).is_some_and(|accept| accept.contains("text/html")),
+            reads: text(METHOD_HEADER).is_some_and(|method| matches!(method, "GET" | "HEAD")),
         })
     }
 
@@ -179,7 +183,7 @@ async fn check<A: Authority>(State(gate): State<Arc<Gate<A>>>, headers: HeaderMa
     let to = same_site_path(uri).unwrap_or("/");
     match gate.visitor(&site, &cookies.passes) {
         Visitor::Member(user) => passed(user.as_ref(), &cookies.rest),
-        Visitor::Anonymous => site.show(gate.sign_in_page(&site, to, false)),
+        Visitor::Anonymous => gate.ask_to_sign_in(&site, to),
         Visitor::Removed => site.show(Page::NoAccess { to }),
     }
 }
@@ -295,15 +299,43 @@ impl<A: Authority> Gate<A> {
         }
     }
 
+    /// A browser that only reads goes straight to the passkey sign-in; anything else, or a
+    /// Server with nowhere to send it, gets the sign-in page.
+    fn ask_to_sign_in(&self, site: &Site, to: &str) -> Response {
+        let page = self.sign_in_page(site, to, false);
+        if let Page::SignIn {
+            link: Some(link), ..
+        } = &page
+            && site.html
+            && site.reads
+        {
+            return match HeaderValue::from_str(link) {
+                Ok(location) => {
+                    (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
+                }
+                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            };
+        }
+        site.show(page)
+    }
+
     fn sign_in_page<'a>(&self, site: &Site, to: &'a str, device_refused: bool) -> Page<'a> {
         let trusted = self.authority.trusted();
-        let link = trusted.passkeys().next().and_then(|held| {
-            let mut link = held.passkey.relying_party.origin.join("login-gate").ok()?;
-            link.query_pairs_mut()
-                .append_pair("host", site.host.as_str())
-                .append_pair("to", to);
-            Some(link.to_string())
-        });
+        let cluster = self.authority.cluster();
+        let link = trusted
+            .passkeys()
+            .next()
+            .zip(cluster)
+            .and_then(|(held, cluster)| {
+                let mut link = held.passkey.relying_party.origin.join("login-gate").ok()?;
+                let place = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("host", site.host.as_str())
+                    .append_pair("cluster", &cluster.to_string())
+                    .append_pair("to", to)
+                    .finish();
+                link.set_fragment(Some(&place));
+                Some(link.to_string())
+            });
         Page::SignIn {
             link,
             device_refused,
@@ -378,7 +410,7 @@ async fn login<A: Authority>(
     };
     let to = query(&uri, "to");
     let to = to.as_deref().and_then(same_site_path).unwrap_or("/");
-    site.show(gate.sign_in_page(&site, to, false))
+    gate.ask_to_sign_in(&site, to)
 }
 
 async fn callback<A: Authority>(

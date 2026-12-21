@@ -16,6 +16,7 @@ import { Route as PublicRouteRouteImport } from './routes/_public/route'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as DeviceRouteImport } from './routes/device'
 import { Route as HomeRouteImport } from './routes/home'
+import { Route as LoginGateRouteImport } from './routes/login-gate'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as DotwellKnownMcpRegistryAuthRouteImport } from './routes/[.]well-known/mcp-registry-auth'
 import { Route as ProtectedCloudRouteRouteImport } from './routes/_protected/cloud/route'
@@ -129,6 +130,11 @@ const DeviceRoute = DeviceRouteImport.update({
 const HomeRoute = HomeRouteImport.update({
   id: '/home',
   path: '/home',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginGateRoute = LoginGateRouteImport.update({
+  id: '/login-gate',
+  path: '/login-gate',
   getParentRoute: () => rootRouteImport,
 } as any)
 const McpRoute = McpRouteImport.update({
@@ -608,6 +614,7 @@ export interface FileRoutesByFullPath {
   '/connect': typeof ConnectRoute
   '/device': typeof DeviceRoute
   '/home': typeof HomeRoute
+  '/login-gate': typeof LoginGateRoute
   '/mcp': typeof McpRoute
   '/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
@@ -693,6 +700,7 @@ export interface FileRoutesByTo {
   '/connect': typeof ConnectRoute
   '/device': typeof DeviceRoute
   '/home': typeof HomeRoute
+  '/login-gate': typeof LoginGateRoute
   '/mcp': typeof McpRoute
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/dashboard': typeof ProtectedDashboardRoute
@@ -777,6 +785,7 @@ export interface FileRoutesById {
   '/connect': typeof ConnectRoute
   '/device': typeof DeviceRoute
   '/home': typeof HomeRoute
+  '/login-gate': typeof LoginGateRoute
   '/mcp': typeof McpRoute
   '/_protected/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
@@ -867,6 +876,7 @@ export interface FileRouteTypes {
     | '/connect'
     | '/device'
     | '/home'
+    | '/login-gate'
     | '/mcp'
     | '/cloud'
     | '/.well-known/mcp-registry-auth'
@@ -952,6 +962,7 @@ export interface FileRouteTypes {
     | '/connect'
     | '/device'
     | '/home'
+    | '/login-gate'
     | '/mcp'
     | '/.well-known/mcp-registry-auth'
     | '/dashboard'
@@ -1035,6 +1046,7 @@ export interface FileRouteTypes {
     | '/connect'
     | '/device'
     | '/home'
+    | '/login-gate'
     | '/mcp'
     | '/_protected/cloud'
     | '/.well-known/mcp-registry-auth'
@@ -1126,6 +1138,7 @@ export interface RootRouteChildren {
   ConnectRoute: typeof ConnectRoute
   DeviceRoute: typeof DeviceRoute
   HomeRoute: typeof HomeRoute
+  LoginGateRoute: typeof LoginGateRoute
   McpRoute: typeof McpRoute
   DotwellKnownMcpRegistryAuthRoute: typeof DotwellKnownMcpRegistryAuthRoute
   ApiSplatRoute: typeof ApiSplatRoute
@@ -1221,6 +1234,13 @@ declare module '@tanstack/react-router' {
       path: '/home'
       fullPath: '/home'
       preLoaderRoute: typeof HomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login-gate': {
+      id: '/login-gate'
+      path: '/login-gate'
+      fullPath: '/login-gate'
+      preLoaderRoute: typeof LoginGateRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/mcp': {
@@ -2006,6 +2026,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectRoute: ConnectRoute,
   DeviceRoute: DeviceRoute,
   HomeRoute: HomeRoute,
+  LoginGateRoute: LoginGateRoute,
   McpRoute: McpRoute,
   DotwellKnownMcpRegistryAuthRoute: DotwellKnownMcpRegistryAuthRoute,
   ApiSplatRoute: ApiSplatRoute,

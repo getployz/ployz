@@ -1,5 +1,5 @@
 use ployz_core::{
-    IngressHost,
+    IngressHost, SealingPublicKey,
     authority::{LoginAccepted, LoginApproval, LoginFacts, Signed, Timestamp, TrustedKeys, login},
 };
 
@@ -9,6 +9,10 @@ use crate::ingress::login::{Authority, CookieMac, Refused};
 impl Authority for LocalMachine {
     fn trusted(&self) -> TrustedKeys {
         self.record().trusted_keys()
+    }
+
+    fn cluster(&self) -> Option<SealingPublicKey> {
+        self.cluster_key(self.record().phase())
     }
 
     fn cookie_mac(&self) -> Option<CookieMac> {
