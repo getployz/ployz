@@ -6,10 +6,6 @@ on:
   # Marking a PR ready starts CI, later pushes run it again, and converting back to draft skips CI ready again.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-  # The merge queue runs the PR checks on the PR merged with main and the PRs queued ahead of it, and writes kache.
-  # The queue then fast-forwards main to that exact commit. What can't catch two PRs breaking each other (the
-  # images, the verify binaries, the macOS check and release builds after a Cargo change) waits for the push to
-  # main, in main.yml, so it never holds up a merge.
   merge_group:
   workflow_dispatch:
     inputs:
@@ -337,6 +333,21 @@ jobs:
       packages: write
     secrets: inherit
 
+  macos-cli:
+    defaults:
+      run:
+        working-directory: core
+    needs: changes
+    if: github.event_name == 'merge_group' && contains(fromJSON(needs.changes.outputs.jobs), 'macos-cli')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: macos-cli
+      - run: cargo check --package ployz --all-targets --locked
+
   release-contracts:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'release-contracts')
@@ -351,7 +362,7 @@ jobs:
     # Skipped only on a draft. Branch protection counts a skipped required check as passing, so every other run
     # must reach the step below, whatever its checks did: a draft can't merge, and the queue runs this job again.
     if: ${{ always() && !github.event.pull_request.draft }}
-    needs: [changes, contracts, rust-lint, rust-tests, uptime, minter, cloud, release-contracts]
+    needs: [changes, contracts, rust-lint, rust-tests, uptime, minter, cloud, macos-cli, release-contracts]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
