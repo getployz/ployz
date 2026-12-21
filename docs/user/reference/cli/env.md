@@ -60,7 +60,7 @@ See [cli/overview.md](../../cli/overview.md).
 
 ## ployz env new
 
-An Environment exists once a Service runs or is staged in it, so it starts with its first Service: ployz service add web --env staging --image IMAGE, then ployz deploy --env staging. This checks the name and prints those commands; it stages nothing.
+An Environment starts with its first Service: ployz service add web --env staging --image IMAGE, then ployz deploy --env staging. This command stages nothing.
 
 ```sh
 ployz env new [OPTIONS] <name>
@@ -123,7 +123,7 @@ Needs `changes:deploy`.
 
 ## ployz env rm
 
-Stage removing every Service in an Environment, and drop the drafts staged there. Nothing stops until you deploy it with ployz deploy --env NAME, which asks again. Its Volumes, with their data, stay on their Servers. It lists what goes and asks you to type the Environment's name; without a terminal, pass --yes.
+Stage removing every Service in an Environment, and drop its drafts. Nothing stops until ployz deploy --env NAME. Its Volumes keep their data. It asks you to type the Environment's name; without a terminal, pass --yes.
 
 ```sh
 ployz env rm [OPTIONS] <name>

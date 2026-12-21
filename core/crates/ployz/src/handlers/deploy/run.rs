@@ -551,6 +551,9 @@ async fn finish(
                 Ok::<_, Error>(())
             })
             .await?;
+        if overlay.targets.is_empty() {
+            authoring.staging.forget_if_empty(namespace).await?;
+        }
     }
     let services: Vec<String> = (overlay.targets.iter())
         .map(|target| target.spec.name.to_string())

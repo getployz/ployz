@@ -435,6 +435,25 @@ impl Staging {
         }
     }
 
+    /// Forget `namespace`'s staging when nothing is staged there, as after a deploy that
+    /// removed its last Service: an empty Patch file would keep listing the Environment.
+    /// Cloud's inbox never lists an empty draft, so it has nothing to forget.
+    ///
+    /// # Errors
+    /// When the staged changes can't be read or removed.
+    pub async fn forget_if_empty(&self, namespace: &Namespace) -> Result<(), StagingError> {
+        match self {
+            Self::Files(files) => {
+                let _lock = files.lock(namespace)?;
+                if files.read(namespace)?.is_empty() {
+                    files.remove(namespace)?;
+                }
+                Ok(())
+            }
+            Self::Inbox(_) => Ok(()),
+        }
+    }
+
     /// Every Environment with a Patch staged, empty ones included, by Namespace.
     ///
     /// # Errors
