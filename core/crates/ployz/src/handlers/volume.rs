@@ -314,9 +314,7 @@ pub(super) fn set_command(command: Command) -> Command {
     place::scoped(command.about("Resize a Volume on the Server that writes it, while it runs"))
         .override_usage("ployz volume set [OPTIONS] --size <GB> <volume>")
         .arg(positional("volume", true).help("Volume name"))
-        .arg(
-            size_flag().help("Its new size limit in GB, such as 20GB; it shrinks no lower than its data leaves room for"),
-        )
+        .arg(size_flag().help("New size limit in GB, such as 20GB"))
         .arg(super::unavailable::unbuilt_switch("docker"))
         .arg(
             super::unavailable::unbuilt_value("shared-writes", "BOOL")
@@ -413,11 +411,17 @@ pub(super) fn set(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
 /// Service's next Deploy would refuse the smaller copy.
 fn size_refusal(volume: &Located, wanted: ProvisionedVolumeMaximumBytes) -> Result<(), Error> {
     match volume.declared() {
-        Some(declared) if wanted < declared => Err(Error::conflict(format!(
-            "{} is set to {declared} where {} mounts it, and a deploy needs at least that much. Use --size {declared} or more.",
-            volume.name,
-            volume.services(),
-        ))),
+        Some(declared) if wanted < declared => {
+            let name = &volume.name;
+            let at_least = gb_flag(declared);
+            Err(Error::conflict(format!(
+                "{} deploys {name} at {at_least}, so it can't shrink below that. Nothing changed.",
+                volume.services(),
+            ))
+            .hint(Hint::Next(format!(
+                "ployz volume set {name} --size {at_least}"
+            ))))
+        }
         Some(_) | None => Ok(()),
     }
 }
@@ -429,18 +433,30 @@ fn size_refused(name: &VolumeName, server: &str, error: RpcError) -> Error {
             reason: SizeRefusal::BelowFloor,
             floor_bytes: Some(floor),
             ..
-        }) => Error::conflict(format!(
-            "{name}'s data on {server} needs room to keep writing, so it can't shrink below {floor}. Nothing changed."
-        ))
-        .hint(Hint::Next(format!("ployz volume set {name} --size {floor}"))),
+        }) => {
+            let at_least = gb_flag(floor);
+            Error::conflict(format!(
+                "{name} on {server} holds too much data to shrink below {at_least}. Nothing changed."
+            ))
+            .hint(Hint::Next(format!("ployz volume set {name} --size {at_least}")))
+        }
         _ => Error::from(error),
+    }
+}
+
+/// `size` as `--size` takes it, rounded up to a tenth of a GB: `5GB`, `5.7GB`.
+fn gb_flag(size: ProvisionedVolumeMaximumBytes) -> String {
+    let tenths = size.get().div_ceil(100_000_000);
+    match tenths % 10 {
+        0 => format!("{}GB", tenths / 10),
+        rest => format!("{}.{rest}GB", tenths / 10),
     }
 }
 
 pub(super) fn list(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let (namespace, listed) = runtime()?.block_on(async {
         let environment = Environment::open(root, Reach::Read).await?;
-        let volumes = environment.volumes().await;
+        let volumes = environment.volumes();
         let rows = environment.client.runtime_rows().await?;
         let mut listed = Vec::with_capacity(volumes.len());
         for volume in volumes {
@@ -504,13 +520,7 @@ pub(super) fn inspect(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             format_args!("{} (set to {})", mount.service, mount.maximum_bytes),
         );
     }
-    record.push(
-        "server",
-        places
-            .server
-            .as_deref()
-            .unwrap_or("no server says it holds it"),
-    );
+    record.push("server", places.server.as_deref().unwrap_or("unknown"));
     record.push(
         "in use",
         match &places.in_use {
@@ -570,12 +580,7 @@ pub(super) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             .map(|seen| seen.name.clone())
             .collect();
         removal_refusal(&volume, &mirrors)?;
-        let observed = VolumeSnapshot::from_partial(
-            environment
-                .client
-                .list_volumes(&environment.live.machines)
-                .await,
-        )?;
+        let observed = VolumeSnapshot::from_partial(environment.held.clone())?;
         let copies: Vec<(ObservedVolume, String)> = (observed.observations().iter())
             .filter(|copy| copy.id.name == volume.docker)
             .map(|copy| {
@@ -590,7 +595,7 @@ pub(super) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             .collect();
         if copies.is_empty() {
             return Err(Error::not_found(format!(
-                "No server holds {name} in {}.",
+                "No Server holds {name} in {}.",
                 environment.namespace
             ))
             .hint(Hint::Inspect("ployz volume ls".into())));
@@ -599,11 +604,11 @@ pub(super) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         let on = on.join(", ");
         if !matches.get_flag("yes") {
             crate::ui::confirm(
-                &format!("Delete {name} on {on}? Its data waits in the trash for 7 days."),
+                &format!("Delete {name} on {on}? Its data waits in the Trash for 7 days."),
                 |why| {
                     Error::coded(
                         RpcErrorCode::ConfirmationRequired,
-                        format!("Deleting a volume needs your yes, and {why}. Nothing changed."),
+                        format!("Deleting a Volume needs your yes, and {why}. Nothing changed."),
                     )
                     .hint(Rerun::again(root).switch("yes"))
                 },
@@ -620,9 +625,7 @@ pub(super) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     })?;
     Ok(out.done(
         &json!({ "volume": name, "servers": removed }),
-        format!(
-            "Deleted {name} on {removed}. ployz volume trash ls --server SERVER lists its data for 7 days."
-        ),
+        format!("Deleted {name} on {removed}. Its data waits in the Trash for 7 days."),
     )?)
 }
 
@@ -632,14 +635,14 @@ fn removal_refusal(volume: &Located, mirrors: &[String]) -> Result<(), Error> {
     let name = &volume.name;
     if let Some(first) = volume.mounts.first() {
         return Err(Error::conflict(format!(
-            "{} still mounts {name}. Remove it and deploy first; nothing changed.",
+            "{} still mounts {name}. Remove it and deploy first. Nothing changed.",
             volume.services()
         ))
         .hint(Hint::Next(format!("ployz service rm {}", first.service))));
     }
     if let [server, ..] = mirrors {
         return Err(Error::conflict(format!(
-            "{name} has a mirror on {}. Remove its mirrors first; nothing changed.",
+            "{name} has a Mirror on {}. Remove it first. Nothing changed.",
             mirrors.join(", ")
         ))
         .hint(Hint::Next(format!(

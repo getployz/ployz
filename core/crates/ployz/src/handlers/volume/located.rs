@@ -5,8 +5,8 @@
 use clap::ArgMatches;
 use ployz_client::patch::Observed;
 use ployz_core::{
-    DockerVolumeName, Hint, MachineId, Namespace, ProvisionedVolumeMaximumBytes, RawVolumeSource,
-    ServiceName, VolumeName, VolumeOrigin,
+    DockerVolumeName, Hint, MachineId, Namespace, PartialResult, ProvisionedVolumeMaximumBytes,
+    RawVolumeSource, RpcError, ServiceName, VolumeInventory, VolumeName, VolumeOrigin,
 };
 use serde::Serialize;
 
@@ -18,6 +18,8 @@ pub(in crate::handlers) struct Environment {
     pub(in crate::handlers) client: Client,
     pub(in crate::handlers) live: Observed,
     pub(in crate::handlers) namespace: Namespace,
+    /// The Docker Volumes each Server that answered holds.
+    pub(in crate::handlers) held: PartialResult<VolumeInventory, RpcError>,
 }
 
 /// How a command reaches the Servers: a read takes any access, a change full access.
@@ -59,12 +61,19 @@ impl Environment {
             Reach::Change => route::connect_full(leaf, context).await?,
         };
         let live = ployz_client::patch::read_live(&mut client).await?;
+        let held = client.list_volumes(&live.machines).await;
+        // An Environment whose last Service was removed lives on in the Volumes it left.
+        let holding: Vec<Namespace> = (held.successes.iter())
+            .flat_map(|success| &success.value.volumes)
+            .filter_map(|volume| Namespace::of_volume(&volume.id.name))
+            .collect();
         let scope = crate::scope::Scope::flags(leaf)?.at();
-        let namespace = place::resolve(&scope, live.namespaces())?;
+        let namespace = place::resolve(&scope, live.namespaces().chain(&holding))?;
         Ok(Self {
             client,
             live,
             namespace,
+            held,
         })
     }
 
@@ -104,7 +113,7 @@ impl Environment {
 
     /// Every Volume a running Service here mounts, and every one a Server that answered
     /// holds under this Environment, by name.
-    pub(in crate::handlers) async fn volumes(&self) -> Vec<Located> {
+    pub(in crate::handlers) fn volumes(&self) -> Vec<Located> {
         let prefix = format!("{}_", self.namespace);
         let mut names: std::collections::BTreeSet<VolumeName> = std::collections::BTreeSet::new();
         for (_, _, specs) in self.live.base(&self.namespace).services() {
@@ -121,8 +130,7 @@ impl Environment {
                 }
             }
         }
-        let held = self.client.list_volumes(&self.live.machines).await;
-        for success in &held.successes {
+        for success in &self.held.successes {
             for volume in &success.value.volumes {
                 if let Some(name) = logical(&prefix, &volume.id.name) {
                     names.insert(name);

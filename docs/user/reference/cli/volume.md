@@ -182,7 +182,7 @@ ployz volume set [OPTIONS] --size <GB> <volume>
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
-| `--size <GB>` | Its new size limit in GB, such as 20GB; it shrinks no lower than its data leaves room for. |
+| `--size <GB>` | New size limit in GB, such as 20GB. |
 
 ## ployz volume snapshot
 

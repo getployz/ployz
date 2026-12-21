@@ -25,11 +25,11 @@ ployz volume add data --server web-1 --size 20GB
 ```
 
 `ployz volume add` makes the volume on that server and deploys the service. Adding a volume to a
-service that already exists, or changing a volume's storage limit, isn't available in this
-release.
+service that already exists isn't available in this release.
 
-Click a volume on the canvas to see the services that mount it, the server that holds it, its
-name on that server, and how much of its storage it uses, like **Managed, 1.2 of 10 GB used**.
+Click a volume on the canvas, or run `ployz volume ls` or `ployz volume inspect data`, to see the
+services that mount it, the server that holds it, and how much of its storage it uses, like
+**Managed, 1.2 of 10 GB used**.
 Once a volume's data passes 90% of its limit, its server logs a warning every hour until it drops
 below.
 
@@ -43,6 +43,10 @@ the server's disk, so a deploy fails if the server has no room for it.
   trash holds, until when, and how to empty it.
 - **A server whose volumes live on its main disk keeps their space** until its last volume is
   deleted and its trash is empty. Then Ployz gives it back to the disk within the hour.
+
+Change a volume's limit while its service runs with `ployz volume set data --size 50GB`. A volume
+shrinks no lower than the size its service was deployed with, or than its data leaves room for;
+the command names the smallest size it takes.
 
 ## One writer at a time
 
@@ -68,7 +72,9 @@ volume's newest. Over 95%, it takes only the one before a deploy. When a volume'
 limit, the hourly ones go first, then those before a deploy, then those before another service
 starts. Snapshots live on the volume's own server, so they are lost with it.
 
-Listing and restoring snapshots isn't available in this release.
+Take one yourself before a risky change with `ployz volume snapshot data`, and list a volume's
+snapshots, newest first, with `ployz volume snapshots data`. Restoring a snapshot isn't available
+in this release.
 
 ## When your servers show Docker only
 
@@ -80,9 +86,15 @@ database gets. [Add a server](../servers/add-a-server.md) with managed volumes.
 
 ## Delete a volume
 
-Deleting a volume isn't available in this release: removing the service that mounts it keeps
-the volume and its data on its server. Data a volume left in a server's trash, from an earlier release or a server
-you reinstalled, still comes back as below.
+Removing the service that mounts a volume keeps the volume and its data on its server. Once no
+running service mounts it and it has no [mirror](move-copy-or-restore-a-volume.md#keep-a-mirror-on-a-second-server),
+delete it:
+
+```sh
+ployz volume rm data
+```
+
+It asks first, or takes `--yes`. Its data waits in its server's trash for 7 days.
 
 ### Get deleted data back
 

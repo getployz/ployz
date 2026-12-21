@@ -198,7 +198,7 @@ pub(in crate::handlers) fn remove(root: &ArgMatches, out: Answer) -> Result<Done
     let signer = device_signer(root)?;
     let (volume, server, released) = runtime()?.block_on(async {
         let environment = Environment::open(root, Reach::Change).await?;
-        let names: Vec<VolumeName> = (environment.volumes().await.into_iter())
+        let names: Vec<VolumeName> = (environment.volumes().into_iter())
             .map(|volume| volume.name)
             .collect();
         let MirrorName { volume, slot } = MirrorName::named(&names, &typed, on.as_deref())?;

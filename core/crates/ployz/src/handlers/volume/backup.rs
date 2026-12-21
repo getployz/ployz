@@ -30,7 +30,7 @@ pub(in crate::handlers) fn now(root: &ArgMatches, out: Answer) -> Result<Done, E
             .find_map(|mount| mount.origin)
             .ok_or_else(|| {
                 Error::conflict(format!(
-                    "No running service mounts {name}, so its server doesn't back it up."
+                    "No running Service mounts {name}, so no Server backs it up."
                 ))
                 .hint(Hint::Inspect("ployz volume ls".into()))
             })?;
@@ -52,7 +52,7 @@ pub(in crate::handlers) fn now(root: &ArgMatches, out: Answer) -> Result<Done, E
             format!("Backing up {name} from {server}. ployz backup list shows it once it's done.")
         }
         BackupNowDone::AlreadyRunning => {
-            format!("{server} is already backing up; try again once it's done.")
+            format!("{server} is already running a backup. Try again once it's done.")
         }
         BackupNowDone::UpToDate { .. } => {
             format!("Nothing changed in {name} since its last backup.")

@@ -45,6 +45,10 @@ fn a_volume_shrinks_no_lower_than_a_running_service_declares() {
     let mounted = data(&[("web", "10GB"), ("worker", "20GB")]);
     let error = size_refusal(&mounted, gb("15GB")).unwrap_err();
     assert_eq!(error.report().code, RpcErrorCode::Conflict);
+    assert_eq!(
+        error.hints(),
+        [Hint::Next("ployz volume set data --size 20GB".into())]
+    );
     size_refusal(&mounted, gb("20GB")).unwrap();
     size_refusal(&mounted, gb("50GB")).unwrap();
     size_refusal(&data(&[]), gb("1GB")).unwrap();
@@ -53,7 +57,8 @@ fn a_volume_shrinks_no_lower_than_a_running_service_declares() {
 #[test]
 fn a_shrink_below_the_data_is_refused_with_the_floor_the_server_sent() {
     let name = VolumeName::parse("data").unwrap();
-    let floor = gb("22GB");
+    let floor =
+        ProvisionedVolumeMaximumBytes::new(std::num::NonZeroU64::new(5_668_493_824).unwrap());
     let refused = SetVolumeSizeRefused {
         reason: SizeRefusal::BelowFloor,
         bound_bytes: Some(gb("40GB")),
@@ -65,7 +70,7 @@ fn a_shrink_below_the_data_is_refused_with_the_floor_the_server_sent() {
     assert_eq!(error.report().code, RpcErrorCode::Conflict);
     assert_eq!(
         error.hints(),
-        [Hint::Next(format!("ployz volume set data --size {floor}"))]
+        [Hint::Next("ployz volume set data --size 5.7GB".into())]
     );
 
     let other = size_refused(&name, "web-1", RpcError::unavailable("down"));

@@ -58,7 +58,7 @@ CEILINGS = {
     "services/scaling.md": 9134,
     "services/services.md": 6105,
     "services/variables.md": 3288,
-    "services/volumes.md": 7534,
+    "services/volumes.md": 8000,
     "troubleshooting/app-not-reachable.md": 17735,
     "troubleshooting/deployments.md": 18151,
     "troubleshooting/servers.md": 36352,
