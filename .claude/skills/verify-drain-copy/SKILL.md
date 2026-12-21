@@ -77,8 +77,8 @@ The model leaves these out:
 - who signed the spec, and the peer image copy; every Container is signed, as `create_admitted` refuses an unsigned create, so `plan_docker`'s and `matching_creation`'s refusal of an unsigned occupant never fires;
 - the refusals `create_and_start` and `create_container_admitted` add for a restored run, a preview and a reserved Service, which answer like the model's `Error`: nothing made, no `Present`;
 - a create whose name Docker still holds for a dead daemon's create (`create_and_record` retries once, then errs);
-- the Deploy lease fence `ensure` runs first (`fenced!`, which `verify-deploy-lease` checks): a refusal there makes nothing, like the model's `Error`;
-- `checked_replaces`, which refuses a stale `replaces`: a move sends none;
+- the Deploy lease fence (`fenced!`, which `verify-deploy-lease` checks): a refusal there makes nothing, like the model's `Error`;
+- `checked_replaces`: a move sends no `replaces`;
 - a registry rule's pin that `runs` prefers over the caller's: admission refuses a caller pin naming other content, so the pin the handler checks is the drain's.
 
 A send still out when the Gone runs can make its Container after it. The model reaches that case, exempts that Container from "nothing of ours is left", and the drain's report says it may still be there.
