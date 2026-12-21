@@ -178,18 +178,6 @@ pub(super) fn rm(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     super::runtime()?.block_on(async {
         let authoring = super::authoring::Authoring::open_named(root, name.clone()).await?;
         let namespace = authoring.namespace.clone();
-        if authoring.new {
-            return Err(Error::not_found(format!(
-                "Nothing runs or is staged in {namespace}."
-            ))
-            .hint(Hint::Next("ployz env ls".into())));
-        }
-        if !authoring.live.complete() {
-            return Err(Error::conflict(format!(
-                "Not every Server answered, so Ployz can't list everything in {namespace}; nothing was staged."
-            ))
-            .hint(crate::cli::Rerun::again(root)));
-        }
         let base = authoring.base();
         let running: Vec<(ployz_core::ServiceId, ployz_core::ServiceName)> = (base.services())
             .map(|(id, name, _)| (id, name.clone()))
@@ -197,11 +185,25 @@ pub(super) fn rm(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         let drafts: Vec<ployz_core::ServiceName> = (authoring.staged().await?.new_services().iter())
             .map(|draft| draft.name.clone())
             .collect();
-        if running.is_empty() && drafts.is_empty() {
-            authoring.staging.forget_if_empty(&namespace).await?;
+        let plan = removal(
+            &namespace,
+            authoring.live.complete(),
+            authoring.new,
+            running.len(),
+            drafts.len(),
+        )
+        .map_err(|refused| refused.hint(crate::cli::Rerun::again(root)))?;
+        if plan == Removal::Forget {
+            let forgot = authoring.staging.forget_if_empty(&namespace).await?;
+            let said = match forgot {
+                true => format!("Forgot {namespace}: nothing ran or was staged there."),
+                false => format!(
+                    "Nothing runs in {namespace}, but changes to Services no longer there are still staged; ployz discard drops them."
+                ),
+            };
             return Ok(out.done(
-                &json!({ "namespace": namespace, "removing": [], "dropped": [] }),
-                format!("Forgot {namespace}: nothing ran or was staged there."),
+                &json!({ "namespace": namespace, "removing": [], "dropped": [], "forgot": forgot }),
+                said,
             )?);
         }
         let names: Vec<&ployz_core::ServiceName> =
@@ -285,6 +287,45 @@ pub(super) fn restore_command(command: Command) -> Command {
         .arg(project_arg())
 }
 
+/// What `env rm` does in an Environment.
+#[derive(Debug, PartialEq, Eq)]
+enum Removal {
+    /// Nothing runs or is staged to start: forget its empty staging.
+    Forget,
+    /// Stage removing what runs and drop the drafts.
+    Stage,
+}
+
+/// What `env rm` does, from whether every Server answered, whether the Environment is new
+/// (nothing runs or is staged), and how many Services run and drafts are staged there.
+///
+/// # Errors
+/// `conflict` when a Server didn't answer, since what only it runs would stay; `not_found`
+/// when nothing runs or is staged.
+fn removal(
+    namespace: &ployz_core::Namespace,
+    complete: bool,
+    new: bool,
+    running: usize,
+    drafts: usize,
+) -> Result<Removal, Error> {
+    if !complete {
+        return Err(Error::conflict(format!(
+            "Not every Server answered, so Ployz can't list everything in {namespace}; nothing was staged."
+        )));
+    }
+    if new {
+        return Err(
+            Error::not_found(format!("Nothing runs or is staged in {namespace}."))
+                .hint(Hint::Next("ployz env ls".into())),
+        );
+    }
+    Ok(match running + drafts {
+        0 => Removal::Forget,
+        _ => Removal::Stage,
+    })
+}
+
 pub(super) fn sync_command(command: Command) -> Command {
     place::scoped(
         command
@@ -366,4 +407,31 @@ pub(super) fn pr_command(command: Command) -> Command {
         .arg(super::preview::servers_arg())
         .arg(super::preview::limit_arg())
         .arg(crate::cli::yes("Sign without asking"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Removal, removal};
+
+    #[test]
+    fn env_rm_refuses_a_partial_view_before_anything_else() {
+        let staging = ployz_core::Namespace::parse("shop--staging").unwrap();
+        let code = |result: Result<Removal, super::Error>| {
+            result.map_err(|refused| refused.report().code.as_str().to_owned())
+        };
+        for (complete, new, running, drafts, want) in [
+            (false, false, 2, 1, Err("conflict")),
+            (false, true, 0, 0, Err("conflict")),
+            (true, true, 0, 0, Err("not_found")),
+            (true, false, 0, 0, Ok(Removal::Forget)),
+            (true, false, 0, 1, Ok(Removal::Stage)),
+            (true, false, 2, 0, Ok(Removal::Stage)),
+        ] {
+            assert_eq!(
+                code(removal(&staging, complete, new, running, drafts)),
+                want.map_err(str::to_owned),
+                "{complete} {new} {running} {drafts}"
+            );
+        }
+    }
 }

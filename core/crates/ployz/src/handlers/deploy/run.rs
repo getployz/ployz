@@ -107,12 +107,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
     runtime()?.block_on(async {
         let mut authoring = Authoring::open(root).await?;
         let held = authoring.staged().await?;
-        // What this deploy may take from staging, and so drop from it once shipped: nothing
-        // for `update`, which leaves every staged change staged.
-        let staged = match asked.tags_only {
-            true => Patch::empty(authoring.namespace.clone()),
-            false => held.clone(),
-        };
+        let staged = takes(&asked, &held);
         let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
         let namespace = authoring.namespace.clone();
         if patch.is_empty() {
@@ -203,6 +198,15 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         };
         finish(root, &authoring, &staged, &patch, deployed, out).await
     })
+}
+
+/// What a deploy may take from `held`, everything staged, and so drop from it once
+/// shipped: nothing for `update`, which leaves every staged change staged.
+fn takes(asked: &Asked, held: &Patch) -> Patch {
+    match asked.tags_only {
+        true => Patch::empty(held.namespace().clone()),
+        false => held.clone(),
+    }
 }
 
 /// Whether a deploy ran every step and held each Server's lease throughout, so what it
@@ -551,6 +555,7 @@ async fn finish(
                 Ok::<_, Error>(())
             })
             .await?;
+        // A deploy that only removed Services leaves no Patch worth listing.
         if overlay.targets.is_empty() {
             authoring.staging.forget_if_empty(namespace).await?;
         }
@@ -614,7 +619,7 @@ mod tests {
     use ployz_core::patch::{Change, Edit, Patch};
     use ployz_core::{Namespace, ServiceId, ServiceName};
 
-    use super::{Signs, signs_staged, ui};
+    use super::{Asked, Signs, signs_staged, takes, ui};
 
     fn staged() -> Patch {
         let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
@@ -653,6 +658,23 @@ mod tests {
             Signs::AskPerson,
             "--yes never stands in for the person"
         );
+    }
+
+    #[test]
+    fn update_takes_nothing_staged_and_deploy_takes_it_all() {
+        let staged = staged();
+        let asked = |tags_only| Asked {
+            only: Vec::new(),
+            inline: Vec::new(),
+            plan: false,
+            yes: false,
+            tags_only,
+        };
+        assert_eq!(
+            takes(&asked(true), &staged),
+            Patch::empty(staged.namespace().clone())
+        );
+        assert_eq!(takes(&asked(false), &staged), staged);
     }
 
     #[test]

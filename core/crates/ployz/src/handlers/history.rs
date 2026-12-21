@@ -70,8 +70,28 @@ struct Deployment {
     at: Timestamp,
     services: BTreeSet<ServiceName>,
     servers: BTreeSet<MachineName>,
-    outcome: String,
+    /// How many copies ended each way: `{"started": 2, "failed": 1}`.
+    outcome: BTreeMap<&'static str, usize>,
     records: Vec<Record>,
+}
+
+impl Deployment {
+    /// [`Self::outcome`] as a person reads it: `started`, or `2 started, 1 failed`.
+    fn said(&self) -> String {
+        match self.outcome.len() {
+            1 => self
+                .outcome
+                .keys()
+                .next()
+                .copied()
+                .unwrap_or_default()
+                .to_owned(),
+            _ => (self.outcome.iter())
+                .map(|(word, count)| format!("{count} {word}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
 }
 
 /// What every answering Server keeps of the Environment's Services, `only` one when named.
@@ -256,14 +276,21 @@ pub(super) fn restore(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         .unwrap_or_default();
     runtime()?.block_on(async {
         let authoring = Authoring::open(root).await?;
-        let (histories, _gaps) = read(&authoring, Some(&typed)).await?;
+        let (histories, gaps) = read(&authoring, Some(&typed)).await?;
+        let partial = !gaps.failures.is_empty() || !gaps.omitted.is_empty();
         let [history] = &histories[..] else {
             return Err(Error::not_found(format!(
                 "No Service {typed} runs in {}.",
                 authoring.namespace
             )));
         };
-        let version = chosen(history, &wanted)?;
+        let digests: Vec<PayloadDigest> =
+            history.versions.iter().map(|version| version.digest).collect();
+        let picked = chosen(&history.service, &digests, &wanted, partial)?;
+        let Some(version) = (history.versions.iter()).find(|version| version.digest == picked)
+        else {
+            return Err(Error::not_found(format!("No Server keeps that version of {typed}.")));
+        };
         let base = authoring.base();
         let Some((_, _, specs)) = base.services().find(|(id, ..)| *id == history.service_id)
         else {
@@ -325,34 +352,37 @@ pub(super) fn restore(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     })
 }
 
-/// The kept version of `history` that `wanted`, a digest or the start of one, names.
-fn chosen<'h>(history: &'h ServiceHistory, wanted: &str) -> Result<&'h Version, Error> {
+/// The digest in `kept`, a Service's kept versions, that `wanted` names: a digest or
+/// the start of one, in either case. `partial` says some Server didn't answer, so a version
+/// only it keeps can't be found.
+fn chosen(
+    service: &ServiceName,
+    kept: &[PayloadDigest],
+    wanted: &str,
+    partial: bool,
+) -> Result<PayloadDigest, Error> {
     let wanted = wanted.trim().to_ascii_lowercase();
-    let matching: Vec<&Version> = (history.versions.iter())
-        .filter(|version| !wanted.is_empty() && version.digest.to_string().starts_with(&wanted))
+    let matching: Vec<PayloadDigest> = (kept.iter())
+        .filter(|digest| !wanted.is_empty() && digest.to_string().starts_with(&wanted))
+        .copied()
         .collect();
     match matching[..] {
         [one] => Ok(one),
-        [] => Err(Error::not_found(format!(
-            "No Server keeps a version {wanted} of {}.",
-            history.service
-        ))
-        .hint(Hint::Valid(
-            history
-                .versions
-                .iter()
-                .map(|version| short(&version.digest))
-                .collect(),
-        ))),
+        [] => {
+            let unreachable = match partial {
+                true => " Some Servers didn't answer, so a version only they keep can't be found.",
+                false => "",
+            };
+            Err(Error::not_found(format!(
+                "No Server keeps a version {wanted} of {service}.{unreachable}"
+            ))
+            .hint(Hint::Valid(kept.iter().map(short).collect())))
+        }
         _ => Err(Error::ambiguous(format!(
-            "More than one kept version of {} starts with {wanted}; give more of it.",
-            history.service
+            "More than one kept version of {service} starts with {wanted}; give more of it."
         ))
         .hint(Hint::Valid(
-            matching
-                .iter()
-                .map(|version| version.digest.to_string())
-                .collect(),
+            matching.iter().map(ToString::to_string).collect(),
         ))),
     }
 }
@@ -377,17 +407,10 @@ fn deployments(histories: &[ServiceHistory]) -> Vec<Deployment> {
 
 fn deployment(id: Option<DeploymentLogId>, mut records: Vec<Record>) -> Deployment {
     records.sort_by_key(|record| std::cmp::Reverse(record.at));
-    let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut outcome: BTreeMap<&'static str, usize> = BTreeMap::new();
     for record in &records {
-        *counts.entry(word(&record.outcome)).or_default() += 1;
+        *outcome.entry(word(&record.outcome)).or_default() += 1;
     }
-    let outcome = match counts.len() {
-        1 => counts.keys().next().copied().unwrap_or_default().to_owned(),
-        _ => (counts.iter())
-            .map(|(word, count)| format!("{count} {word}"))
-            .collect::<Vec<_>>()
-            .join(", "),
-    };
     Deployment {
         id,
         at: records.first().map_or(Timestamp::now(), |record| record.at),
@@ -447,7 +470,7 @@ pub(super) fn ls(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                 when(deployment.at),
                 super::joined(&deployment.services.iter().collect::<Vec<_>>()),
                 super::joined(&deployment.servers.iter().collect::<Vec<_>>()),
-                deployment.outcome.clone(),
+                deployment.said(),
             ]);
         }
         Ok(out.fanout("deployments", &every, &gaps, || ui::rows(&table))?)
@@ -507,9 +530,36 @@ pub(super) fn show(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                 "Deployment {} in {}: {}",
                 run_id(deployment.id.as_ref()),
                 authoring.namespace,
-                deployment.outcome
+                deployment.said()
             ));
             ui::rows(&table);
         })?)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_is_chosen_by_a_unique_start_of_its_digest_in_either_case() {
+        let web = ServiceName::parse("web").unwrap();
+        let digest = |start: &str| PayloadDigest::parse(&format!("{start:0<64}")).unwrap();
+        let (a, b, c) = (digest("424c7e84"), digest("4241aaaa"), digest("7fd5e75e"));
+        let kept = [a, b, c];
+        for (wanted, partial, chose) in [
+            ("7fd5", false, Ok(c)),
+            ("424C", false, Ok(a)),
+            (" 4241 ", false, Ok(b)),
+            ("", false, Err("not_found")),
+            ("beef", false, Err("not_found")),
+            ("424", false, Err("ambiguous")),
+        ] {
+            let got = chosen(&web, &kept, wanted, partial)
+                .map_err(|refused| refused.report().code.as_str().to_owned());
+            assert_eq!(got, chose.map_err(str::to_owned), "{wanted:?}");
+        }
+        let refused = chosen(&web, &kept, "beef", true).unwrap_err();
+        assert!(refused.report().message.contains("didn't answer"));
+    }
 }

@@ -122,7 +122,7 @@ async fn nothing_staged_reads_as_an_empty_patch_and_discard_removes_the_file() {
         std::slice::from_ref(&staged)
     );
     // Forgetting an emptied Environment never drops what is staged in it.
-    staging.forget_if_empty(&shop).await.unwrap();
+    assert!(!staging.forget_if_empty(&shop).await.unwrap());
     assert_eq!(staging.drafts().await.unwrap(), [staged]);
     assert!(staging.discard(&shop).await.unwrap());
     assert!(staging.drafts().await.unwrap().is_empty());
@@ -146,7 +146,7 @@ async fn nothing_staged_reads_as_an_empty_patch_and_discard_removes_the_file() {
         staging.drafts().await.unwrap(),
         [Patch::empty(shop.clone())]
     );
-    staging.forget_if_empty(&shop).await.unwrap();
+    assert!(staging.forget_if_empty(&shop).await.unwrap());
     assert!(staging.drafts().await.unwrap().is_empty());
 }
 
