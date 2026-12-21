@@ -181,15 +181,7 @@ fn install(
     let dockerd = Dockerd::find();
     let ipv4_listing = Listing::read("iptables")?;
     let ipv6_listing = Listing::read("ip6tables")?;
-    let gateway = subnet.gateway().0;
-    let dns_port = dns::PORT;
-    let mut ipv4 = mesh_ports();
-    ipv4.push(format!("-p udp --dport {WAYPOST_PORT} -j ACCEPT"));
-    for protocol in ["udp", "tcp"] {
-        ipv4.push(format!(
-            "-i {DOCKER_NETWORK_NAME} -d {gateway} -p {protocol} --dport {dns_port} -j ACCEPT"
-        ));
-    }
+    let ipv4 = ipv4_input(subnet.gateway().0);
     let mut ipv4_document =
         Chain::input().document(&ipv4_listing, &ipv4, &[], &mut restored.displaced)?;
     ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", retired_chain(fenced)));
@@ -1049,6 +1041,18 @@ fn mesh_ports() -> Vec<String> {
     rules
 }
 
+fn ipv4_input(gateway: Ipv4Addr) -> Vec<String> {
+    let dns_port = dns::PORT;
+    let mut rules = mesh_ports();
+    rules.push(format!("-p udp --dport {WAYPOST_PORT} -j ACCEPT"));
+    for protocol in ["udp", "tcp"] {
+        rules.push(format!(
+            "-i {DOCKER_NETWORK_NAME} -d {gateway} -p {protocol} --dport {dns_port} -j ACCEPT"
+        ));
+    }
+    rules
+}
+
 /// Accepts come first: the drops close the management ports to everything the
 /// accepts don't name.
 fn management_policy(management_address: ManagementAddress) -> Vec<String> {
@@ -1454,6 +1458,49 @@ mod tests {
                 "-m cgroup --path /system.slice/docker-abc.scope -d 100.64.0.0/10 -j DROP",
                 "-m cgroup --path /system.slice/docker-abc.scope -d 168.63.129.16/32 -j DROP",
             ]
+        );
+    }
+
+    #[test]
+    fn every_port_a_server_takes_from_anywhere_is_in_the_docs_firewall_table() {
+        let dials_fall_back_to_the_relay = format!("UDP {MANAGEMENT_PORT}");
+        let rules = [
+            ipv4_input(Ipv4Addr::new(10, 210, 0, 1)),
+            management_policy(ManagementAddress("fdcc::1".parse().unwrap())),
+        ]
+        .concat();
+        let open: BTreeSet<String> = rules
+            .iter()
+            .filter(|rule| {
+                rule.ends_with("-j ACCEPT") && !rule.contains("-i ") && !rule.contains("-s ")
+            })
+            .map(|rule| {
+                let mut words = rule.split(' ').skip_while(|word| *word != "-p").skip(1);
+                let protocol = words.next().unwrap().to_uppercase();
+                let port = words.skip_while(|word| *word != "--dport").nth(1).unwrap();
+                format!("{protocol} {port}")
+            })
+            .filter(|port| *port != dials_fall_back_to_the_relay)
+            .collect();
+        let page = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../docs/user/servers/add-a-server.md"
+        ))
+        .unwrap();
+        let (_, section) = page.split_once("\n## Open the firewall\n").unwrap();
+        let section = section.split("\n## ").next().unwrap();
+        let listed: Vec<&str> = section
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .filter_map(|row| row.split(" |").next())
+            .collect();
+        let missing: Vec<&String> = open
+            .iter()
+            .filter(|port| !listed.iter().any(|cell| cell.contains(port.as_str())))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "docs/user/servers/add-a-server.md#open-the-firewall doesn't list {missing:?}, which a Server accepts from any address"
         );
     }
 

@@ -54,8 +54,8 @@ it doesn't show up, see [Troubleshooting servers](../troubleshooting/servers.md)
 
 While the server joins, the line prints `Waiting for the Server's daemon to start…` if it
 catches the Ployz daemon restarting after it enrolls, and `Catching up with your other Servers…`
-while the server catches up, which usually takes under a minute. If it is still catching up after a minute, the line says so
-and names UDP 51820, which your servers use to reach each other. The wait gives up after 5
+while the server catches up, usually under a minute. If it is still catching up after a minute, the line says so
+and names the UDP ports your servers use to reach each other. The wait gives up after 5
 minutes.
 
 ### Put the server in a region
@@ -423,16 +423,16 @@ a database's included, fails to deploy until you open it and tick **Use a plain 
 ## Open the firewall
 
 Ployz opens the ports it needs on the server itself. If your provider runs a firewall in front of
-it, like a Hetzner Cloud Firewall, a DigitalOcean Cloud Firewall or an AWS security group, allow
+it, like a Hetzner or DigitalOcean Cloud Firewall or an AWS security group, allow
 these there:
 
 | Port | From | Needed for |
 | --- | --- | --- |
 | TCP 80, TCP and UDP 443 | Anywhere | Your apps over https, and their certificates, on servers that take web traffic. Not needed behind a [Cloudflare Tunnel](../services/cloudflare-tunnel.md) |
 | UDP 51820 | Your other servers | Services on different servers reaching each other |
+| UDP 7575 | Your other servers | Servers joining and confirming each other |
 
-On a server that runs firewalld (`systemctl is-active firewalld` says `active`), also open UDP
-51820 and trust `ployz-wg` in firewalld, as
+On a server that runs firewalld, also open both UDP ports and trust `ployz-wg` there, as
 [A server that runs firewalld doesn't answer your other servers](../troubleshooting/servers.md#a-server-that-runs-firewalld-doesnt-answer-your-other-servers)
 shows.
 
