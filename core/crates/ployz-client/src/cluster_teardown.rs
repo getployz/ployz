@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
+
 use crate::cluster::Call;
 use ployz_core::{
-    ClusterTeardown, DataLoss, DataLossConfirmation, DescribeContractRequest, MachineFailure,
-    MachineSuccess, ObservedDataLoss, PartialResult, RpcError, UnconfirmedDataLoss,
-    derive_namespaces, op,
+    ClusterTeardown, DataLoss, DataLossConfirmation, DescribeContractRequest, DockerVolumeId,
+    DockerVolumeStorageObservation, MachineFailure, MachineSuccess, ObservedDataLoss,
+    PartialResult, RpcError, UnconfirmedDataLoss, derive_namespaces, op,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -12,11 +14,19 @@ use crate::{
     ui::Gaps,
 };
 
+/// What [`TeardownClientExt::namespaces`] saw.
+#[derive(Debug)]
+pub struct SeenNamespaces {
+    pub namespaces: Vec<ployz_core::NamespaceObservation>,
+    /// The Docker Volumes no Pool holds, so deleting one destroys its data at once
+    /// instead of moving it to the Server's Trash.
+    pub untrashed: BTreeSet<DockerVolumeId>,
+    pub gaps: Gaps,
+}
+
 #[expect(async_fn_in_trait, reason = "internal workspace trait")]
 pub trait TeardownClientExt {
-    async fn namespaces(
-        &mut self,
-    ) -> Result<(Vec<ployz_core::NamespaceObservation>, Gaps), RpcError>;
+    async fn namespaces(&mut self) -> Result<SeenNamespaces, RpcError>;
 
     async fn data_loss_if_cluster_destroyed(&mut self) -> Result<ObservedDataLoss, RpcError>;
 
@@ -28,16 +38,14 @@ pub trait TeardownClientExt {
 }
 
 impl TeardownClientExt for Client {
-    /// Every user Namespace the Cluster runs, with its Services and Docker Volumes,
+    /// Every user Namespace the Cluster holds, with its Services and Docker Volumes,
     /// as far as the Machines that answered show it, and the Machines whose
     /// Containers or Volumes went unseen.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] when listing Machines fails.
-    async fn namespaces(
-        &mut self,
-    ) -> Result<(Vec<ployz_core::NamespaceObservation>, Gaps), RpcError> {
+    async fn namespaces(&mut self) -> Result<SeenNamespaces, RpcError> {
         let machines = self.machines().await.map_err(RpcError::from)?;
         let mut gaps = Gaps::default().observed(&machines);
         let snapshot = self
@@ -66,7 +74,17 @@ impl TeardownClientExt for Client {
         .into_iter()
         .filter(|namespace| !namespace.name.is_system())
         .collect();
-        Ok((namespaces, gaps))
+        let untrashed = seen
+            .observations()
+            .iter()
+            .filter(|volume| matches!(volume.storage, DockerVolumeStorageObservation::Plain { .. }))
+            .map(|volume| volume.id.clone())
+            .collect();
+        Ok(SeenNamespaces {
+            namespaces,
+            untrashed,
+            gaps,
+        })
     }
 
     /// Live Observation of Data Loss that destroying this Cluster would cause.

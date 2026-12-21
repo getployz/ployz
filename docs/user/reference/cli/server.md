@@ -88,7 +88,7 @@ See [builds/build-resources-and-cache.md](../../builds/build-resources-and-cache
 
 ## ployz server clean
 
-Remove a Namespace the Servers run that no Environment owns, such as one a failed teardown left behind: its containers, and its Volumes with their data. Without --namespace, lists those Namespaces. It lists the Volumes whose data goes and asks yes or no; --yes answers it, and without a terminal or --yes it fails with exit 4.
+Delete the Volumes of a Namespace that no Environment runs or stages, such as one a failed teardown left behind. Their data goes to each Server's Trash for 7 days. Without --namespace, lists those Namespaces. It lists the Volumes and asks yes or no; --yes answers it, and without a terminal or --yes it fails with exit 4. It refuses while a Server doesn't answer, for a plain Docker volume, whose data would skip the Trash, and when the Namespace changed since you said yes.
 
 ```sh
 ployz server clean [OPTIONS]
@@ -99,6 +99,8 @@ ployz server clean [OPTIONS]
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `--namespace <NAMESPACE>` | The Namespace to remove; without it, lists them. |
 | `-y, --yes` | Remove it without asking. |
+
+See [servers/manage-servers.md](../../servers/manage-servers.md).
 
 ## ployz server drain
 

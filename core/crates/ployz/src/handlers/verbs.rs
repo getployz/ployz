@@ -951,9 +951,9 @@ pub(crate) const SERVER_CLEAN: Verb = Verb::cloud(
     "server clean",
     Depends,
     server::clean::command,
-    Run::Result(unavailable::result),
+    Run::Result(server::clean::clean),
 )
-.docs("reference/cli/server.md");
+.docs("servers/manage-servers.md");
 pub(crate) const SERVER_DRAIN: Verb = Verb::cloud(
     "server drain",
     Depends,
