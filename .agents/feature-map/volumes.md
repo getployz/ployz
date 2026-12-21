@@ -63,7 +63,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/volumes.md#choose-the-storage-limit
+- **Docs:** services/volumes.md#storage-limits
 
 ### VOL-08 Grow a deployed Volume while its Service runs
 - **Surface:** CLI
@@ -72,7 +72,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`)
 - **Compat:** Cloud→Server: a Server whose Ployz is too old to grow is refused by name before confirm
-- **Docs:** services/volumes.md#choose-the-storage-limit
+- **Docs:** services/volumes.md#storage-limits
 
 ### VOL-09 Shrink a deployed Volume
 - **Surface:** CLI
@@ -81,7 +81,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** Cloud→Server: a Server too old to shrink is named
-- **Docs:** services/volumes.md#choose-the-storage-limit
+- **Docs:** services/volumes.md#storage-limits
 
 ### VOL-10 Share a Volume between writers
 - **Surface:** CLI

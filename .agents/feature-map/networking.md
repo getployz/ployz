@@ -216,7 +216,7 @@ How visitors and services reach each other: generated and custom domains, their 
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone) · External: a Cloudflare account, tunnel token and zone
 - **Drive:** verify-server; verify-acme-issuance for "every Server uses the tunnel stops orders"
 - **Compat:** CLI→daemon, Server↔Server: 0.3.19 has no Tunnel Door, and a Server whose `ployz` is too old can't join a closed or tunnel Cluster
-- **Docs:** services/cloudflare-tunnel.md#open-the-tunnel-from-the-cli
+- **Docs:** services/cloudflare-tunnel.md#open-a-tunnel-you-made-yourself
 
 ### NET-25 Go back to open ports from the CLI
 - **Surface:** CLI
@@ -234,7 +234,7 @@ How visitors and services reach each other: generated and custom domains, their 
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server (`verify-cluster up --bare`)
 - **Compat:** Server↔Server: a Server too old to follow the Doors can't join and is told to update
-- **Docs:** services/cloudflare-tunnel.md#open-the-tunnel-from-the-cli
+- **Docs:** services/cloudflare-tunnel.md#open-a-tunnel-you-made-yourself
 
 ### NET-30 A custom domain behind the Cloudflare Tunnel
 - **Surface:** dashboard

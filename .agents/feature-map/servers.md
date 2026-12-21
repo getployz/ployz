@@ -98,7 +98,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 0–1 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1 to see a Server arrive)
 - **Compat:** Cloud→install line: the line pins the release Cloud's SDK speaks
-- **Docs:** servers/add-a-server.md#add-servers-from-the-dashboard
+- **Docs:** servers/add-a-server.md#add-a-server-from-the-dashboard
 
 ### SRV-11 Name the Cluster and start it behind Cloudflare Tunnel
 - **Surface:** dashboard
@@ -188,7 +188,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) for `--volume` · Cloud: no (Standalone) or local Cloud
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon: absent in 0.3.19; silent (CI) deploys need `parent-versions.v1` on every Server, so a mixed cluster with a 0.3 Server refuses them
-- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#manage-agent-keys
 
 ### SRV-30 Narrow or widen a key's scope
 - **Surface:** CLI
@@ -197,7 +197,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#manage-agent-keys
 
 ### SRV-31 Rotate a CI or agent key
 - **Surface:** CLI
@@ -206,7 +206,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#manage-agent-keys
 
 ### SRV-32 Remove a leaked CI or agent key
 - **Surface:** CLI
@@ -215,7 +215,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-service-floor
 - **Compat:** CLI→daemon: absent in 0.3.19
-- **Docs:** servers/devices-and-keys.md#add-a-ci-or-agent-key
+- **Docs:** servers/devices-and-keys.md#manage-agent-keys
 
 ### SRV-33 Change a server's name, labels, roles, public IP or build concurrency
 - **Surface:** CLI
@@ -502,7 +502,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1–2 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server `--cloud`
 - **Compat:** CLI→daemon: `recover` exists in 0.3.19
-- **Docs:** servers/recovery-code.md#when-a-server-shows-needs-recovery
+- **Docs:** servers/recovery-code.md#when-sealed-values-are-locked
 
 ### SRV-77 Every holder keeps a copy of the Sealing Key
 - **Surface:** CLI, daemon, dashboard

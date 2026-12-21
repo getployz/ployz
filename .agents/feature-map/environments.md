@@ -123,7 +123,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** CLI→Cloud
-- **Docs:** environments/environments.md#choose-what-asks-first
+- **Docs:** account/permissions.md#choose-what-asks-first
 
 ### ENV-23 Agent deploys follow the environment's setting
 - **Surface:** MCP

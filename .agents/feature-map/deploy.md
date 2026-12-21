@@ -297,7 +297,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** Cloud→Server
-- **Docs:** deploy/follow-a-deployment.md#watch-a-deployment
+- **Docs:** deploy/follow-a-deployment.md#see-how-a-deploy-went
 
 ### DEP-34 Cleanup of old replicas after a dashboard deploy
 - **Surface:** dashboard
