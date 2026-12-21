@@ -6,10 +6,6 @@ on:
   # Marking a PR ready starts CI, later pushes run it again, and converting back to draft skips CI ready again.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-  # The merge queue runs the PR checks on the PR merged with main and the PRs queued ahead of it, and writes kache.
-  # The queue then fast-forwards main to that exact commit. What can't catch two PRs breaking each other (the
-  # images, the verify binaries, the macOS check and release builds after a Cargo change) waits for the push to
-  # main, in main.yml, so it never holds up a merge.
   merge_group:
   workflow_dispatch:
     inputs:
@@ -89,16 +85,30 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Validate workflow YAML
         run: |
           bash dashboard/scripts/install-actionlint.sh "$RUNNER_TEMP/ployz-tools"
           "$RUNNER_TEMP/ployz-tools/actionlint"
       - name: Check routing and the required result
         run: python3 scripts/test-ci.py && python3 scripts/test-verify-drift.py
+      - name: Keep each verify model's skill naming code that exists, with a sync commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base || '' }}
+        run: python3 scripts/verify-drift.py --problems "$BASE_SHA"
       - name: Keep agent docs pointing at real code and within their context budget
         run: python3 scripts/test-agent-docs.py && python3 scripts/agent-docs.py
       - name: Keep each user docs page at or under its size ceiling
-        run: python3 scripts/test-docs-size.py && python3 scripts/docs-size.py
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base || '' }}
+        run: |
+          python3 scripts/test-docs-size.py
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --quiet --depth=1 origin "$BASE_SHA" && python3 scripts/docs-size.py FETCH_HEAD
+          else
+            python3 scripts/docs-size.py
+          fi
       - name: Decide on a Server's reach with invites_rpc, not Down
         run: python3 scripts/test-membership-lint.py && python3 scripts/membership-lint.py
       - name: Keep one home for short commits, image digests, plural and useNow
@@ -236,9 +246,10 @@ jobs:
               connections:
                 - tcp: 127.0.0.1:1
           EOF
-      - name: Test with a hostile ambient Ployz context
+      - name: Test in a coding agent's shell with a hostile ambient Ployz context
         env:
           PLOYZ_CONFIG: ${{ runner.temp }}/hostile-ployz-config.yaml
+          CLAUDECODE: '1'
           # Built above with `eval`; the SDK tests would otherwise rebuild it with other features.
           PLOYZ_SDK_ADDON: ${{ github.workspace }}/core/target/debug/libployz_sdk.so
         run: cargo nextest run ${{ matrix.packages }} --partition hash:${{ matrix.half }}/2 --all-features --locked --no-fail-fast
@@ -331,6 +342,21 @@ jobs:
       packages: write
     secrets: inherit
 
+  macos-cli:
+    defaults:
+      run:
+        working-directory: core
+    needs: changes
+    if: github.event_name == 'merge_group' && contains(fromJSON(needs.changes.outputs.jobs), 'macos-cli')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: macos-cli
+      - run: cargo check --package ployz --all-targets --locked
+
   release-contracts:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'release-contracts')
@@ -345,7 +371,7 @@ jobs:
     # Skipped only on a draft. Branch protection counts a skipped required check as passing, so every other run
     # must reach the step below, whatever its checks did: a draft can't merge, and the queue runs this job again.
     if: ${{ always() && !github.event.pull_request.draft }}
-    needs: [changes, contracts, rust-lint, rust-tests, uptime, minter, cloud, release-contracts]
+    needs: [changes, contracts, rust-lint, rust-tests, uptime, minter, cloud, macos-cli, release-contracts]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

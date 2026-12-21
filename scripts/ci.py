@@ -9,13 +9,12 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-JOBS = {"contracts", "rust-lint", "rust-tests", "uptime", "minter", "cloud", "release-contracts"}
-NORMAL = JOBS - {"release-contracts"}
+JOBS = {"contracts", "rust-lint", "rust-tests", "uptime", "minter", "cloud", "release-contracts", "macos-cli"}
+NORMAL = JOBS - {"release-contracts", "macos-cli"}
 RUST = {"rust-lint", "rust-tests"}
 # Checks main's run makes after a commit lands: none of them can catch two PRs breaking each other.
-AFTER_MERGE = {"macos-cli", "release-contracts"}
-# What a change that could reach anything selects; select drops the macOS check, which main's run makes.
-EVERYTHING = NORMAL | {"macos-cli"}
+AFTER_MERGE = {"release-contracts"}
+WIDE = NORMAL | {"macos-cli"}
 CONTRACT_SCRIPTS = {
     "check-layer3-runner.sh",
     "run-layer3-tests.sh", "test-cli-installer.sh", "test-daemon-lifecycle.sh",
@@ -29,27 +28,23 @@ CONTRACT_SCRIPTS = {
 }
 
 
-def select(paths):
-    """The checks a PR or merge queue run gates on."""
-    selected = select_normal(paths) - {"macos-cli"}
+def select(paths, event):
+    selected = select_normal(paths)
+    if event != "merge_group":
+        selected.discard("macos-cli")
     if release_inputs_changed(paths):
         selected.add("release-contracts")
     return selected
 
 
 def after_merge(paths):
-    """What main's run checks once a commit lands. A Cargo-only change leaves the release builds to main: two
-    macOS builds cost a PR more than every other check together, and they almost never fail where the Linux
-    checks pass. The macOS check runs here too: macOS minutes cost ten times Linux ones, and over two weeks it
-    never failed on a PR without another check failing too."""
     cargo_changed = any(
         path.startswith("core/.cargo/") or (path.startswith("core/") and Path(path).name in {"Cargo.toml", "Cargo.lock"})
         for path in paths
     )
-    selected = select_normal(paths) & {"macos-cli"}
     if cargo_changed and not release_inputs_changed(paths):
-        selected.add("release-contracts")
-    return selected
+        return {"release-contracts"}
+    return set()
 
 
 def release_inputs_changed(paths):
@@ -89,7 +84,7 @@ def select_normal(paths):
         if path.startswith("dashboard/scripts/verify/") and not path.endswith((".ts", ".tsx")):
             continue
         if path.startswith(".github/") or Path(path).name in {"Cargo.toml", "Cargo.lock"}:
-            return EVERYTHING.copy()
+            return WIDE.copy()
         if path.startswith("dashboard/"):
             selected.add("cloud")
             # The uptime tests apply every migration and read the dashboard's incident fence.
@@ -97,7 +92,7 @@ def select_normal(paths):
                 selected.add("uptime")
         elif path.startswith("core/crates/"):
             if path.count("/") < 3:
-                return EVERYTHING.copy()
+                return WIDE.copy()
             _, _, crate, relative = path.split("/", 3)
             selected |= RUST
             if crate in {"ployz-model", "ployz-authority", "ployz-core"} and not relative.startswith("tests/"):
@@ -116,7 +111,7 @@ def select_normal(paths):
                     selected.add("cloud")
                 continue
             if crate not in sdk_and_config_wasm_crates():
-                return EVERYTHING.copy()
+                return WIDE.copy()
             # The Cloud's parity tests read ployz-agent-tools' snapshots.
             if not relative.startswith("tests/") or crate == "ployz-sdk" or relative.startswith("tests/snapshots/"):
                 selected.add("cloud")
@@ -135,7 +130,7 @@ def select_normal(paths):
         elif path.startswith(("scripts/", "core/scripts/")) and Path(path).name in CONTRACT_SCRIPTS:
             continue
         elif not release_inputs_changed([path]):
-            return EVERYTHING.copy()
+            return WIDE.copy()
     return selected
 
 
@@ -240,10 +235,9 @@ def main():
             with open(os.environ["GITHUB_OUTPUT"], "a") as file:
                 file.write(f"jobs={output}\n")
     elif args.command == "select":
-        # The queue runs what a PR runs, on the PR merged with main and the entries ahead of it.
         # A manual quick run covers every normal check, without release/cluster work.
         if args.base and set(args.base) != {"0"}:
-            selected = select(changed_paths(args.base, args.head))
+            selected = select(changed_paths(args.base, args.head), os.environ.get("GITHUB_EVENT_NAME"))
         else:
             selected = NORMAL
         output = json.dumps(sorted(selected))

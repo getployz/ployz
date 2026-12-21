@@ -2,16 +2,22 @@
 name: verify-region-placement
 description: Model-check what a runner's Deploy does to a Service's replicas as Servers change region, join, leave and stop taking new starts, and as the Environment's region, a Service's counts and its version change, with the Stateright model in core/crates/ployz-verify/src/region_placement.rs, which calls the real planner. Use when changing region placement in the Deploy planner (`plan_one_service`, `spread_machines`, `eligible_machines`, or `placement_error` in core/crates/ployz-client/src/deploy/planning.rs; `Spread`, `Quota`, `select_replicated`, `plan_replicated` or `withdraw` in planning/placement.rs; `refuse_volume_conflicts`, `reserve_shared`, `place` or `constrain_candidates` in planning/volumes.rs; `PlanError::blocked_kind` in deploy.rs), or the lowering of `replicas` and the Environment's region (ployz-model config/lowering.rs).
 covers:
-  - core/crates/ployz-client/src/deploy.rs
-  - core/crates/ployz-client/src/deploy/exec/mod.rs
-  - core/crates/ployz-client/src/deploy/planning.rs
-  - core/crates/ployz-client/src/deploy/planning/placement.rs
-  - core/crates/ployz-client/src/deploy/planning/volumes.rs
-  - core/crates/ployz-core/src/service/eligibility.rs
-  - core/crates/ployz-model/src/config/lowering.rs
-  - core/crates/ployz-model/src/domain/deploy.rs
-  - core/crates/ployz-model/src/domain/placement.rs
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+  - core/crates/ployz-client/src/deploy.rs: PlanError::blocked_kind
+  - core/crates/ployz-client/src/deploy/exec/mod.rs: Switches::finished
+  - core/crates/ployz-client/src/deploy/planning.rs: preview_deploy, plan_operations, assemble_plan, plan_one_service, place_service, spread_machines, eligible_machines, placement_error, configured_regions
+  - core/crates/ployz-client/src/deploy/planning/placement.rs: Spread, Quota, select_replicated, plan_replicated, withdraw, remove_unused
+  - core/crates/ployz-client/src/deploy/planning/volumes.rs: refuse_volume_conflicts, shared_elsewhere, reserve_shared, place, constrain_candidates, planned_volume_constraints
+  - core/crates/ployz-core/src/service/eligibility.rs: Where
+  - core/crates/ployz-model/src/config/lowering.rs: lower_snapshot, lower_placement
+  - core/crates/ployz-model/src/domain/deploy.rs: DeployPreview::waits, WaitingReplicas, RegionWait, RowWait
+  - core/crates/ployz-model/src/domain/placement.rs: Pool, ReplicaRowSpec::admits
+removed:
+  - core/crates/ployz-store/src/deployment/history.rs
+  - core/crates/ployz-store/src/deployment/mod.rs
+  - core/crates/ployz-store/src/deployment/outcomes.rs
+  - core/crates/ployz-store/src/deployment/record.rs
+  - core/crates/ployz-store/src/rules.rs
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify region placement
@@ -24,13 +30,15 @@ Three pieces are hand copies, and drift unless you keep them in step:
 - `counts_menu` never offers counts in two regions to a Service with a Volume, as the Store refused that config at save. The planner's own `PlanError::VolumeInSeveralRegions` is never reached.
 - `Verdict::advanced`, `applied`, `all_waiting` and `live` copy the Store's record of the Deploy. A Service's node is Not attempted when blocked, Deployed when the preview planned work for it, and Unchanged otherwise (`node_outcomes`). A Refusal fails the Deployment (`record` in deployment/record.rs). `all_waiting` (deployment/mod.rs) reads it as nothing applied. `live` (deployment/history.rs) names the newest Deployment whose run `record` stamped `live_at`: the runner asks for the stamp at the traffic switch, once every operation completed and there was at least one (`Switches::finished` in ployz-client `deploy/exec/mod.rs`), and `record` stamps it only when the preview left no Service waiting or refused. So a Deploy with a Wait, or with no operations, never moves Live (655bd3a61c, 1d8f9f1353, 1e839dc978); `live`'s fallback to the newest Applied Deployment that is not `all_waiting` reads only Deployments recorded before tracks_live, which the model never makes.
 
+The Store the last two copy left main with `ployz-store` in b045754529, so the header's `removed:` lists `rules.rs` and the `deployment/` files, and both copies stay for its bring-back. Until it is back, nothing refuses counts in two regions for a Service with a Volume before the planner, so a user meets `PlanError::VolumeInSeveralRegions`, which `counts_menu` never offers.
+
 ## Run it
 
 ```
 cd core && CARGO_INCREMENTAL=0 cargo test -p ployz-verify region_placement
 ```
 
-About 55 s warm on four threads (`plain_holds_but_for_its_findings` alone is about 50 s), plus a few minutes to build `ployz` cold. CI runs it in the workspace nextest, so a red model blocks the PR.
+About 55 s warm on four threads (`plain_holds_but_for_its_findings` alone is about 50 s), plus a few minutes to build `ployz` cold.
 
 It is green when all ten tests pass:
 

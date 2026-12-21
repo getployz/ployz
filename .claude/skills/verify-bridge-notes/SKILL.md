@@ -2,22 +2,22 @@
 name: verify-bridge-notes
 description: Model-check the ployz bridge's two member notes across daemon starts, bridge-stopped-members.json (Stopped) and bridge-member-addresses.json (Pins), through readdress, pin pass and Stopped::start, against crashes, Docker refusing start/listing/connect/disconnect, restart policy, failed note writes and operator start/stop/hold/remove, via core/crates/ployz-verify/src/bridge_notes.rs. Use when a change touches core/crates/ployzd-core/src/network/linux/bridge.rs (ensure_docker_network, ensure_docker_network_shape, readdress_docker_network, replace_docker_network, pin_members, detach, stop, settle, rejoin, rejoin_with, bridge_members, needs_pin, addresses, restart_policy), core/crates/ployzd-core/src/network/linux/bridge/stopped.rs (Stopped::load, note, start, gone), core/crates/ployz-decide/src/bridge.rs (settle, Settle, needs_pin, gone, between_restarts), core/crates/ployzd-core/src/docker/create.rs (docker_restart), core/crates/ployzd-core/src/network/linux/bridge/pins.rs (Pins::load, restore, record, finish), or ContainerStep::Start, Stop, Hold and Lifecycle::stop.
 covers:
-  - core/crates/ployz-core/src/private_fs.rs
-  - core/crates/ployz-decide/src/bridge.rs
-  - core/crates/ployz-model/src/host_config.rs
-  - core/crates/ployzd-api/src/daemon.rs
-  - core/crates/ployzd-core/src/docker/create.rs
-  - core/crates/ployzd-core/src/docker/holder.rs
-  - core/crates/ployzd-core/src/docker/lifecycle.rs
-  - core/crates/ployzd-core/src/machine/local_machine.rs
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs
-  - core/crates/ployzd-core/src/network/linux/bridge.rs
-  - core/crates/ployzd-core/src/network/linux/bridge/address.rs
-  - core/crates/ployzd-core/src/network/linux/bridge/pins.rs
-  - core/crates/ployzd-core/src/network/linux/bridge/retired.rs
-  - core/crates/ployzd-core/src/network/linux/bridge/stopped.rs
-  - core/crates/ployzd-volplugin/src/filesystem.rs
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+  - core/crates/ployz-core/src/private_fs.rs: replace_file, ReplaceError
+  - core/crates/ployz-decide/src/bridge.rs: settle, Settle, needs_pin, between_restarts, gone
+  - core/crates/ployz-model/src/host_config.rs: RestartPolicy
+  - core/crates/ployzd-api/src/daemon.rs: start_planes
+  - core/crates/ployzd-core/src/docker/create.rs: docker_restart
+  - core/crates/ployzd-core/src/docker/holder.rs: start
+  - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::stop, Lifecycle::stop_if, idempotent_lifecycle_result, Lifecycle::start_inspected, join_bridge
+  - core/crates/ployzd-core/src/machine/local_machine.rs: restore_held_at_boot
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: ContainerStep, converge_now
+  - core/crates/ployzd-core/src/network/linux/bridge.rs: ensure_docker_network, ensure_docker_network_shape, readdress_docker_network, replace_docker_network, create_bridge, bridge_members, pin_members, detach, stop, rejoin, hand_out, rejoin_with, addresses, restart_policy, settle, between_restarts, BridgeMember::needs_pin
+  - core/crates/ployzd-core/src/network/linux/bridge/address.rs: next
+  - core/crates/ployzd-core/src/network/linux/bridge/pins.rs: Pins::load, Pins::restore, Pins::record, Pins::finish
+  - core/crates/ployzd-core/src/network/linux/bridge/retired.rs: Retired::hand_out, Retired::rebuild
+  - core/crates/ployzd-core/src/network/linux/bridge/stopped.rs: Stopped::load, Stopped::note, Stopped::start, routed_first, on_bridge, gone
+  - core/crates/ployzd-volplugin/src/filesystem.rs: atomic_write
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify the bridge member notes

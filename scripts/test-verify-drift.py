@@ -9,11 +9,12 @@ import unittest
 drift = runpy.run_path(str(Path(__file__).with_name("verify-drift.py")))
 
 
-def skill(root, name, covers, sync):
+def skill(root, name, covers, sync, removed=(), model=""):
     path = root / ".claude/skills" / name / "SKILL.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = "".join(f"  - {covered}\n" for covered in covers)
-    path.write_text(f"---\nname: {name}\ndescription: A model.\ncovers:\n{lines}sync: {sync}\n---\n\n# {name}\n")
+    gone = "removed:\n" + "".join(f"  - {entry}\n" for entry in removed) if removed else ""
+    path.write_text(f"---\nname: {name}\ndescription: A model.\ncovers:\n{lines}{gone}sync: {sync}\n---\n\n# {name}\n{model}")
 
 
 class VerifyDriftTest(unittest.TestCase):
@@ -28,6 +29,8 @@ class VerifyDriftTest(unittest.TestCase):
             (root / "core").mkdir()
             for name in ["moved.rs", "kept.rs"]:
                 (root / "core" / name).write_text("fn a() {}\n")
+            (root / "core/symbols.rs").write_text("// fn gone() {}\nuse other::moved;\npub(crate) async fn kept() {\n    moved(1);\n"
+                                                 "    let local = 2;\n}\nenum E {\n    Variant(u8),\n}\n")
             git("add", ".")
             git("commit", "-qm", "base")
             sync = git("rev-parse", "HEAD")
@@ -40,17 +43,54 @@ class VerifyDriftTest(unittest.TestCase):
             skill(root, "verify-gone", ["core/gone.rs"], sync)
             skill(root, "verify-bare", [], "")
             skill(root, "verify-foreign", ["core/kept.rs"], "0" * 40)
+            skill(root, "verify-symbols", ["core/symbols.rs: kept, E::Variant, gone, moved, local"], sync)
+            skill(root, "verify-removed", ["core/kept.rs"], sync,
+                  ["core/gone.rs", "core/symbols.rs: gone", "core/moved.rs: b", "core/symbols.rs: gone, kept"])
             git("add", ".")
             git("commit", "-qm", "skills")
 
-            problems, stale, unsynced = drift["drift"](root)
+            problems, stale = drift["drift"](root)
             self.assertEqual(stale, [(1, "verify-stale", sync[:10])])
-            self.assertEqual(unsynced, ["verify-unsynced"])
             self.assertEqual(problems, [
                 "verify-bare: no covers: list in its header",
                 f"verify-foreign: sync {'0' * 40} is not a commit on this branch",
                 "verify-gone: covers core/gone.rs, which is not in the repository",
+                "verify-removed: removed: lists core/moved.rs: b, which is back; move it under covers: and bring the model "
+                "in line",
+                "verify-removed: removed: lists core/symbols.rs: gone, kept, which is back; move it under covers: and "
+                "bring the model in line",
+                "verify-symbols: covers gone in core/symbols.rs, which no longer defines it; point covers: at what "
+                "replaced it and bring the model in line, or move the entry under removed:",
+                "verify-symbols: covers moved in core/symbols.rs, which no longer defines it; point covers: at what "
+                "replaced it and bring the model in line, or move the entry under removed:",
+                "verify-symbols: covers local in core/symbols.rs, which no longer defines it; point covers: at what "
+                "replaced it and bring the model in line, or move the entry under removed:",
+                "verify-unsynced: empty sync:; set it to the commit you last checked the model against",
             ])
+
+    def test_lists_models_no_skill_names_or_only_those_added_since_a_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = lambda *args: subprocess.run(["git", *args], cwd=root, check=True, capture_output=True,
+                                               text=True).stdout.strip()
+            git("init", "-q")
+            git("config", "user.email", "test@example.test")
+            git("config", "user.name", "test")
+            models = root / "core/crates/ployz-verify/src"
+            models.mkdir(parents=True)
+            (models / "lib.rs").write_text("#[cfg(test)]\nmod harness;\n#[cfg(test)]\nmod old;\nmod named;\n")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (models / "lib.rs").write_text((models / "lib.rs").read_text() + "mod fresh;\n")
+            skill(root, "verify-named", ["core/crates/ployz-verify/src/lib.rs"], base,
+                  model="The model in core/crates/ployz-verify/src/named.rs.\n")
+            git("add", ".")
+            git("commit", "-qm", "fresh")
+
+            orphan = "core/crates/ployz-verify/src/{}.rs: no verify skill names it; write one with covers: and sync:"
+            self.assertEqual(drift["drift"](root)[0], [orphan.format("fresh"), orphan.format("old")])
+            self.assertEqual(drift["drift"](root, base)[0], [orphan.format("fresh")])
 
     def test_lists_screenshots_whose_covered_code_changed_since_taken_and_unlisted_images(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -55,38 +55,38 @@ class CiTest(unittest.TestCase):
         ]
         for paths, expected in cases:
             with self.subTest(paths=paths):
-                self.assertEqual(ci["select"](paths), expected)
+                self.assertEqual(ci["select"](paths, "pull_request"), expected)
         for path in [".github/workflows/ci.yml", "core/crates/new-config", "core/crates/not-a-member/src/lib.rs", "unknown.config",
                      "core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
             with self.subTest(path=path):
-                self.assertEqual(ci["select"]([path]), ci["NORMAL"])
+                self.assertEqual(ci["select"]([path], "pull_request"), ci["NORMAL"])
         for path in [".github/workflows/release.yml", ".github/workflows/release-contracts.yml"]:
             with self.subTest(path=path):
-                self.assertEqual(ci["select"]([path]), ci["JOBS"])
+                self.assertEqual(ci["select"]([path], "pull_request"), ci["JOBS"] - {"macos-cli"})
+                self.assertEqual(ci["select"]([path], "merge_group"), ci["JOBS"])
         for path in [".github/workflows/release-contracts.yml", "core/.goreleaser.yaml", "core/crates/ployz-core/release-archives.txt", "core/scripts/release-archives.sh", "core/crates/sqlite-probe/src/main.rs", "core/crates/sqlite-probe/Cargo.toml"]:
             with self.subTest(path=path):
-                self.assertIn("release-contracts", ci["select"]([path]))
-        self.assertIn("release-contracts", ci["select"]([".github/workflows/ci.yml", "core/.goreleaser.yaml"]))
-        self.assertIn("cloud", ci["select"](["core/crates/ployz-sdk/tests/config-contract.mjs"]))
-        for path in ["core/crates/ployz/src/main.rs", ".github/workflows/ci.yml"]:
+                self.assertIn("release-contracts", ci["select"]([path], "pull_request"))
+        self.assertIn("release-contracts", ci["select"]([".github/workflows/ci.yml", "core/.goreleaser.yaml"], "pull_request"))
+        self.assertIn("cloud", ci["select"](["core/crates/ployz-sdk/tests/config-contract.mjs"], "pull_request"))
+
+    def test_the_macos_check_follows_the_cli_sources_and_gates_only_the_queue(self):
+        for path in ["core/crates/ployz/src/main.rs", "core/crates/ployz-host/src/facts.rs", "core/Cargo.toml", ".github/workflows/ci.yml"]:
             with self.subTest(path=path):
-                self.assertNotIn("macos-cli", ci["select"]([path]))
+                self.assertNotIn("macos-cli", ci["select"]([path], "pull_request"))
+                self.assertIn("macos-cli", ci["select"]([path], "merge_group"))
+        for path in ["core/crates/ployzd/src/main.rs", "dashboard/src/app.tsx", "core/DESIGN.md"]:
+            with self.subTest(path=path):
+                self.assertNotIn("macos-cli", ci["select"]([path], "merge_group"))
 
     def test_main_runs_what_cant_catch_two_prs_breaking_each_other(self):
         # A Cargo-only change leaves the release builds to main; a PR changing release inputs ran them already.
         for path in ["core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
             with self.subTest(path=path):
                 self.assertIn("release-contracts", ci["after_merge"]([path]))
-        for path in ["core/.goreleaser.yaml", "dashboard/src/app.tsx", "core/crates/ployzd/src/main.rs"]:
+        for path in ["core/.goreleaser.yaml", "dashboard/src/app.tsx", "core/crates/ployzd/src/main.rs", "core/crates/ployz/src/main.rs"]:
             with self.subTest(path=path):
-                self.assertNotIn("release-contracts", ci["after_merge"]([path]))
-        # The macOS check follows the CLI's sources, which the daemon's aren't.
-        for path in ["core/crates/ployz/src/main.rs", "core/crates/ployz-core/src/rpc.rs", ".github/workflows/ci.yml"]:
-            with self.subTest(path=path):
-                self.assertIn("macos-cli", ci["after_merge"]([path]))
-        for path in ["core/crates/ployzd/src/main.rs", "dashboard/src/app.tsx", "core/DESIGN.md"]:
-            with self.subTest(path=path):
-                self.assertNotIn("macos-cli", ci["after_merge"]([path]))
+                self.assertEqual(ci["after_merge"]([path]), set())
 
     def test_only_dns_soak_reaches_rust_from_the_verify_harness(self):
         # select runs no Rust check for core/scripts/verify/; a crate that reads another of its files must join dns-soak.sh.
@@ -103,10 +103,10 @@ class CiTest(unittest.TestCase):
         # Cloud's `pnpm test` drives the sidebar's tools; rust-tests drives the tools' own tests.
         for path in ["core/crates/ployz-agent-tools/src/lib.rs", "core/crates/ployz/src/handlers/mcp.rs", "core/crates/ployz/src/agent_call/mcp.rs", "dashboard/src/modules/agent/agent-tools.ts"]:
             with self.subTest(path=path):
-                self.assertIn("cloud", ci["select"]([path]))
+                self.assertIn("cloud", ci["select"]([path], "pull_request"))
         for path in ["core/crates/ployz-agent-tools/src/lib.rs", "core/crates/ployz/src/handlers/mcp.rs"]:
             with self.subTest(path=path):
-                self.assertIn("rust-tests", ci["select"]([path]))
+                self.assertIn("rust-tests", ci["select"]([path], "pull_request"))
 
     def test_renames_and_deletions_include_the_old_production_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -129,7 +129,7 @@ class CiTest(unittest.TestCase):
             failed = subprocess.run([sys.executable, str(SCRIPT), "select", "missing-base"], cwd=root, env=env, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)
 
-    def test_a_merge_queue_run_selects_what_a_pr_does(self):
+    def test_a_merge_queue_run_selects_what_a_pr_does_plus_the_macos_check(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def git(*args):
@@ -150,15 +150,16 @@ class CiTest(unittest.TestCase):
             manifest.write_text("[workspace]\nmembers = [\"crates/ployzd\"]\nresolver = \"3\"\n")
             git("commit", "--quiet", "-am", "bump")
             env = {key: value for key, value in os.environ.items() if key not in {"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"}}
-            for head in ["HEAD~", "HEAD"]:
+            for head, macos in [("HEAD~", set()), ("HEAD", {"macos-cli"})]:
                 outputs = {}
                 for event in ["pull_request", "merge_group"]:
                     written = root / f"{event}.out"
                     subprocess.check_output([sys.executable, str(SCRIPT), "select", base, head], cwd=root, env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(written)}, text=True)
-                    outputs[event] = written.read_text()
+                    outputs[event] = set(json.loads(written.read_text().removeprefix("jobs=")))
                     written.unlink()
                 with self.subTest(head=head):
-                    self.assertEqual(outputs["pull_request"], outputs["merge_group"])
+                    self.assertEqual(outputs["merge_group"], outputs["pull_request"] | macos)
+                    self.assertNotIn("macos-cli", outputs["pull_request"])
                     self.assertNotIn("release-contracts", outputs["merge_group"])
             # Main's run makes the release builds the Cargo change skipped, and a push of unknown before makes every one.
             landed = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "after-merge", base], cwd=root, env=env, text=True))
@@ -203,12 +204,12 @@ class CiTest(unittest.TestCase):
 
     def test_a_red_nightly_opens_bumps_and_closes_one_issue(self):
         run = "https://example.test/run/1"
-        red = {"models": {"result": "failure"}, "commit": {"result": "skipped"}, "macos-cli": {"result": "cancelled"}}
+        red = {"models": {"result": "failure"}, "commit": {"result": "skipped"}, "cloud": {"result": "cancelled"}}
         green = {"models": {"result": "success"}, "commit": {"result": "skipped"}}
         self.assertEqual(ci["failed_jobs"](green), [])
         failed = ci["failed_jobs"](red)
-        self.assertEqual(failed, ["macos-cli", "models"])
-        self.assertEqual(ci["nightly_body"](red, failed, run), f"[Nightly run]({run}) failed: macos-cli (cancelled), models (failure)")
+        self.assertEqual(failed, ["cloud", "models"])
+        self.assertEqual(ci["nightly_body"](red, failed, run), f"[Nightly run]({run}) failed: cloud (cancelled), models (failure)")
 
         def gh_with(open_issues):
             calls = []

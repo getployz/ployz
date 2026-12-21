@@ -2,17 +2,17 @@
 name: verify-join-consumption
 description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, redraft_refused_join, admit_join and draft_join, consume_join, held_cluster_key before the consume, the confirmation through settle_join, publish_member and the MAC'd restrictions, resume_membership, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and X's row arriving from another entry, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment, replay_join or confirm_registration in register.rs, publish_member or resume_membership in directory.rs, or the join-approval refusal in share_sealing_key in sealing.rs.
 covers:
-  - core/crates/ployz-authority/src/authority/validity.rs
-  - core/crates/ployz-decide/src/join_consumption.rs
-  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
-  - core/crates/ployzd-core/src/machine/local_machine/directory.rs
-  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs
-  - core/crates/ployzd-core/src/machine/local_machine/register.rs
-  - core/crates/ployzd-core/src/machine/local_machine/sealing.rs
-  - core/crates/ployzd-core/src/machine/local_machine/sealing_recovery.rs
-  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
-  - core/crates/ployzd-core/src/sealing_key.rs
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+  - core/crates/ployz-authority/src/authority/validity.rs: verify
+  - core/crates/ployz-decide/src/join_consumption.rs: confirm, Confirmation
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::approve_join, ConsumptionLog::release_join, ConsumptionLog::draft_join, ConsumptionLog::consume_join, ConsumptionLog::settle_join, observed_now, pass_or_keep_refusal
+  - core/crates/ployzd-core/src/machine/local_machine/directory.rs: publish_member, resume_membership
+  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: approve_join, verify_registration, require_replaceable, active_member, give_way_to_a_fresh_approval, enter_join, redraft_refused_join, admit_join, draft_join, consume_join
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs: publish_assignment, require_unused, replay_join, confirm_registration
+  - core/crates/ployzd-core/src/machine/local_machine/sealing.rs: share_sealing_key
+  - core/crates/ployzd-core/src/machine/local_machine/sealing_recovery.rs: held_cluster_key
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs: finish_members, boot_members_claim
+  - core/crates/ployzd-core/src/sealing_key.rs: restrict_join
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify join consumption

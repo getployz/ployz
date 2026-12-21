@@ -128,7 +128,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: reads each Server; 0.3.19 CLI against 0.4 needs a cell
-- **Docs:** troubleshooting/deployments.md#my-service-shows-crashed-or-stopped
+- **Docs:** troubleshooting/deployments.md#my-service-shows-not-running
 
 ### SVC-15 Forward a local port to a service
 - **Surface:** CLI
@@ -146,7 +146,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud: Config Store read
-- **Docs:** services/settings.md
+- **Docs:** reference/service-settings.md
 
 ### SVC-17 Stage and unset settings from the CLI
 - **Surface:** CLI
@@ -155,7 +155,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud: a 0.3.19 CLI's `set` writes a field subset main's Config Store accepts
-- **Docs:** services/settings.md
+- **Docs:** reference/service-settings.md
 
 ### SVC-18 Explain a setting and print the settings schema
 - **Surface:** CLI
@@ -164,7 +164,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md
+- **Docs:** reference/service-settings.md
 
 ### SVC-19 Switch a service between an image and a repository
 - **Surface:** CLI
@@ -173,7 +173,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: GitHub (FAKE_GITHUB=1 covers it)
 - **Drive:** verify-dashboard (FAKE_GITHUB=1)
 - **Compat:** CLI→Cloud: Config Store write
-- **Docs:** services/settings.md#switch-between-an-image-and-a-repository
+- **Docs:** reference/service-settings.md#source
 
 ### SVC-20 An empty service needs a source before it deploys
 - **Surface:** dashboard
@@ -182,7 +182,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)
 - **Compat:** none
-- **Docs:** services/settings.md#add-a-source
+- **Docs:** reference/service-settings.md#source
 
 ### SVC-22 Pull a private image with sealed registry credentials
 - **Surface:** CLI
@@ -191,7 +191,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone) · External: a private registry image and token
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud: main's Cloud refuses a plaintext registry login from a 0.3.19 CLI and tells it to update (migration 0055)
-- **Docs:** services/settings.md#registry-credentials
+- **Docs:** reference/service-settings.md#registry-credentials
 
 ### SVC-23 Change a service's private address
 - **Surface:** CLI
@@ -200,7 +200,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md#private-address
+- **Docs:** reference/service-settings.md#private-address
 
 ### SVC-24 Run more replicas, one per server first
 - **Surface:** CLI
@@ -218,7 +218,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md#memory-limit
+- **Docs:** reference/service-settings.md#memory-limit
 
 ### SVC-26 A limit change applies in place without a restart
 - **Surface:** daemon
@@ -227,7 +227,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** runner→Server: when any Server running a replica runs an older Ployz, every replica replaces instead
-- **Docs:** services/settings.md#changing-a-limit
+- **Docs:** troubleshooting/deployments.md#my-new-limit-didnt-apply
 
 ### SVC-27 Override the start command
 - **Surface:** CLI
@@ -236,7 +236,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md#start-command
+- **Docs:** reference/service-settings.md#start-command
 
 ### SVC-28 Run a pre-deploy command before each deploy
 - **Surface:** CLI
@@ -245,7 +245,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md#pre-deploy-command
+- **Docs:** reference/service-settings.md#pre-deploy-command
 
 ### SVC-29 A healthcheck gates a new replica's traffic
 - **Surface:** daemon
@@ -254,7 +254,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-dashboard (SERVERS=1) for the ⚠
 - **Compat:** none
-- **Docs:** services/settings.md#healthcheck
+- **Docs:** reference/service-settings.md#healthcheck
 
 ### SVC-30 Servers restart a crashed replica by its restart policy
 - **Surface:** daemon
@@ -263,7 +263,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md#restart-policy
+- **Docs:** reference/service-settings.md#restart-policy
 
 ### SVC-31 Choose how a deploy replaces replicas
 - **Surface:** CLI
@@ -272,7 +272,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md#update-order
+- **Docs:** reference/service-settings.md#update-order
 
 ### SVC-32 Set a stop signal and grace period
 - **Surface:** CLI
@@ -281,7 +281,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/settings.md#stop-signal
+- **Docs:** reference/service-settings.md#stop-signal
 
 ### SVC-33 Add, change or remove a variable
 - **Surface:** dashboard
@@ -380,7 +380,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/variables.md#variables-ployz-provides
+- **Docs:** services/variables.md#add-a-variable
 
 ### SVC-44 Ployz refuses variables Linux can't start
 - **Surface:** CLI
@@ -398,7 +398,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
-- **Docs:** services/configs.md#create-a-config
+- **Docs:** services/configs.md#add-a-config-file
 
 ### SVC-46 Manage configs from the CLI
 - **Surface:** CLI
@@ -443,7 +443,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)
 - **Compat:** none
-- **Docs:** services/configs.md#review-or-discard-file-changes
+- **Docs:** services/configs.md#review-the-files-before-you-deploy
 
 ### SVC-51 Ployz refuses configs too large to mount
 - **Surface:** CLI

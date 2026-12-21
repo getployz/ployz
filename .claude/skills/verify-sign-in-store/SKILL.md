@@ -2,19 +2,21 @@
 name: verify-sign-in-store
 description: Model-check this device's Cloud sign-in file, cloud.json, against two `ployz login` processes, another Cloud command's `signed_in`, `ployz logout` and the browser approving, denying or letting a code lapse, each stepping between any two of the others' reads and writes, with the model in core/crates/ployz-verify/src/sign_in_store.rs. Use when a change touches core/crates/ployz-client/src/cloud/login.rs (CredentialStore's load, replaceable, save, clear and set_organization; signed_in, start, wait, logout, request_code, poll_once, poll, finish, session, forget) or core/crates/ployz-client/src/cloud/login/wire.rs (DeviceTokenError), core/crates/ployz/src/handlers/login.rs (login and logout), core/crates/ployz-client/src/atomic_file.rs (replace), signed_in's callers in core/crates/ployz-client/src/cloud/account/credential.rs (credential), core/crates/ployz/src/handlers/login/agent.rs and core/crates/ployz/src/handlers/key.rs (person), or device authorization in dashboard/src/modules/identity/auth.server.ts.
 covers:
-  - core/crates/ployz-client/src/atomic_file.rs
-  - core/crates/ployz-client/src/cloud/account/credential.rs
-  - core/crates/ployz-client/src/cloud/account/org.rs
-  - core/crates/ployz-client/src/cloud/login.rs
-  - core/crates/ployz-client/src/cloud/login/wire.rs
+  - core/crates/ployz-client/src/atomic_file.rs: replace
+  - core/crates/ployz-client/src/cloud/account/credential.rs: credential
+  - core/crates/ployz-client/src/cloud/account/org.rs: use_organization, new_organization
+  - core/crates/ployz-client/src/cloud/login.rs: CredentialStore, CredentialStore::load, CredentialStore::stored_sign_in, CredentialStore::replaceable, CredentialStore::save, CredentialStore::clear, CredentialStore::set_organization, signed_in, start, wait, logout, request_code, poll_once, poll, finish, session, forget
+  - core/crates/ployz-client/src/cloud/login/wire.rs: DeviceTokenError, DeviceTokenError::from_wire
   - core/crates/ployz-client/src/failure.rs
-  - core/crates/ployz/src/handlers/key.rs
-  - core/crates/ployz/src/handlers/key/login.rs
-  - core/crates/ployz/src/handlers/login.rs
-  - core/crates/ployz/src/handlers/login/agent.rs
+  - core/crates/ployz/src/handlers/key.rs: person
+  - core/crates/ployz/src/handlers/key/login.rs: trust_this_device
+  - core/crates/ployz/src/handlers/login.rs: login, announce, logout
+  - core/crates/ployz/src/handlers/login/agent.rs: logout
   - dashboard/pnpm-lock.yaml
   - dashboard/src/modules/identity/auth.server.ts
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+removed:
+  - core/crates/ployz/src/handlers/login/agent.rs: login
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify the Cloud sign-in store
@@ -63,7 +65,7 @@ Inside that package:
   - `:334-345` deletes a denied row and answers `access_denied`;
   - `:357` consumes an approved row (`consumeOne`), and `:371-372` answers `invalid_grant` if another request consumed it first;
   - `:456` opens a session for the token (`createSession`).
-- `better-auth@1.7.16/dist/db/internal-adapter.mjs:23` gives a session 604800 s, 7 days, unless `session.expiresIn` is set. The dashboard's `session` option sets only `additionalFields` (`dashboard/src/modules/identity/auth.server.ts:501-503`).
+- `better-auth@1.7.16/dist/db/internal-adapter.mjs:23` gives a session 604800 s, 7 days, unless `session.expiresIn` is set. The dashboard's `session` option sets only `additionalFields` (`dashboard/src/modules/identity/auth.server.ts:508-510`).
 
 So the first token request for an approved code spends it, and every later request finds no row and gets `invalid_grant`. `dashboard/src/modules/identity/auth.server.postgres.test.ts:268-269` pins that answer. `poll` reads `invalid_grant` and `expired_token` alike as Expired (`:674-683`): `DeviceTokenError::from_wire` maps both to `Expired` (`core/crates/ployz-client/src/cloud/login/wire.rs:42`, the comment at `core/crates/ployz-client/src/cloud/login/wire.rs:33`), and `poll` answers that `Poll::Expired` (`:679`).
 
@@ -91,7 +93,7 @@ The same broken state has four more routes, each with its own test:
 - **Terminal B** prints the same code with no browser opened, since it resumed (`core/crates/ployz/src/handlers/login.rs:131-132`). It then fails with "the sign-in code expired before it was approved" (`:71`), with `next: ployz login` (`impl From<LoginError> for Failure` in `core/crates/ployz-client/src/failure.rs`).
 - **The next Cloud command** with no `cloud.json` and no pasted token gets `SignedOut`, "Not signed in to Cloud." (`:69`, `:441`), with `next: ployz login` (`impl From<LoginError> for Failure` in `core/crates/ployz-client/src/failure.rs`).
 - **Cloud still holds the winner's session.** The token's `createSession` (`better-auth@1.7.16/dist/plugins/device-authorization/routes.mjs:456`) opened it, and no step ended it. The token was only in the file the loser removed. `ployz logout` then finds no file, clears nothing and prints "Not signed in." (`:548-551`, `core/crates/ployz/src/handlers/login.rs:182`), so it cannot revoke the session. The session ends in one of two ways:
-  - **It lapses 7 days after it opened**, since nobody holds the token to use it (`better-auth@1.7.16/dist/db/internal-adapter.mjs:23`, `dashboard/src/modules/identity/auth.server.ts:501-503`).
+  - **It lapses 7 days after it opened**, since nobody holds the token to use it (`better-auth@1.7.16/dist/db/internal-adapter.mjs:23`, `dashboard/src/modules/identity/auth.server.ts:508-510`).
   - **`ployz account session rm <id>` from a new sign-in**, the same computer's included. `ployz account session ls` lists the caller's sessions (`listAccountSessions`), so an orphan is told apart from the current one by its `this_device` mark.
 
   Account → Sessions signs it out too.

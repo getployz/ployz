@@ -1,9 +1,6 @@
 name: Main
 
 on:
-  # Each commit that lands on main. What can't catch two PRs breaking each other runs here, after the merge, so it
-  # never holds one up: the Cloud and uptime images Railway pins, the verify binaries, the macOS check, and release
-  # builds after a Cargo change. This includes commits merged around the queue.
   push:
     branches: [main]
   schedule:
@@ -162,23 +159,6 @@ jobs:
           retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
           if-no-files-found: error
 
-  # macOS minutes cost ten times Linux ones, and over two weeks this never failed on a PR without another check
-  # failing too, so it checks main rather than gate merges.
-  macos-cli:
-    defaults:
-      run:
-        working-directory: core
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'macos-cli')
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: macos-cli
-      - run: cargo check --package ployz --all-targets --locked
-
   # A PR changing release inputs runs these before it merges; a Cargo-only change leaves them to main.
   release-contracts:
     needs: changes
@@ -232,7 +212,7 @@ jobs:
           fi
 
   nightly-issue:
-    needs: [commit, changes, cloud, uptime-image, verify-binaries, macos-cli, release-contracts, models, verify-drift]
+    needs: [commit, changes, cloud, uptime-image, verify-binaries, release-contracts, models, verify-drift]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

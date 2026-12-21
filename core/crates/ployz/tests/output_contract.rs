@@ -258,7 +258,6 @@ fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
         .args(args)
         .current_dir(home)
         .env("HOME", home)
-        .env("AI_AGENT", "off")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .stdin(Stdio::null());
     for unset in [
