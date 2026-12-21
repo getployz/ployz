@@ -93,7 +93,7 @@ fn a_server_that_failed_to_list_the_volume_is_named_as_unread() {
     .unwrap();
     let picked = copies(&data(&[]), &snapshot, named).unwrap();
     assert_eq!(picked.delete.len(), 1);
-    assert_eq!(picked.unread, [named(machine(2)), named(machine(3))]);
+    assert_eq!(picked.unread, [machine(2), machine(3)]);
 }
 
 #[test]

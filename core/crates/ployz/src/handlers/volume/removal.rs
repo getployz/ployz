@@ -12,13 +12,12 @@ use ployz_core::{
     DeploymentLogId, DockerVolumeStorageObservation, Hint, MachineId, MirrorAsk, ObservedVolume,
     RpcErrorCode, VolumeCopy,
 };
-use serde::Serialize;
 use serde_json::json;
 
 use super::located::{Environment, Located, Reach, named};
 use crate::cli::Rerun;
 use crate::handlers::{Error, leaf_matches, runtime};
-use crate::ui::{Answer, Done};
+use crate::ui::{Answer, Done, Gaps};
 
 const LEASE_TTL: Duration = Duration::from_secs(60);
 const LEASE_PATIENCE: Duration = Duration::from_secs(90);
@@ -32,11 +31,10 @@ pub(super) struct Copy {
 
 /// The copies a listing shows of one Volume, and the Servers whose listing of it is
 /// incomplete, where a copy may stay.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Copies {
-    #[serde(skip)]
     pub(super) delete: Vec<Copy>,
-    pub(super) unread: Vec<String>,
+    pub(super) unread: Vec<MachineId>,
 }
 
 /// The copies of `volume` that `snapshot` lists. A copy in Docker storage is refused:
@@ -67,7 +65,7 @@ pub(super) fn copies(
             server: server(copy.id.machine_id),
         })
         .collect();
-    let unread: BTreeSet<String> = (snapshot.machine_failures().iter())
+    let unread: BTreeSet<MachineId> = (snapshot.machine_failures().iter())
         .map(|failure| failure.machine_id)
         .chain(snapshot.omissions().iter().copied())
         .chain(
@@ -75,7 +73,6 @@ pub(super) fn copies(
                 .filter(|failure| failure.id.name == volume.docker)
                 .map(|failure| failure.id.machine_id),
         )
-        .map(&server)
         .collect();
     Ok(Copies {
         delete,
@@ -158,17 +155,16 @@ impl Environment {
     }
 }
 
-/// What deleted before a Server refused the next copy.
-#[derive(Debug, Serialize)]
+/// Where `volume rm` deleted the Volume, and the Servers that may still hold a copy.
 struct Removed {
     deleted: Vec<String>,
-    unread: Vec<String>,
+    unread: Vec<MachineId>,
 }
 
 pub(in crate::handlers) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let matches = leaf_matches(root);
     let name = named(matches, "volume")?;
-    let removed = runtime()?.block_on(async {
+    let (removed, machines) = runtime()?.block_on(async {
         let mut environment = Environment::open(root, Reach::Change).await?;
         let asked = environment.checked(&environment.volume(&name)).await?;
         if asked.delete.is_empty() {
@@ -202,7 +198,7 @@ pub(in crate::handlers) fn remove(root: &ArgMatches, out: Answer) -> Result<Done
             ttl: LEASE_TTL,
             patience: LEASE_PATIENCE,
         };
-        let leases = Leases::acquire(&environment.client, &ask, &machines)
+        let mut leases = Leases::acquire(&environment.client, &ask, &machines)
             .await
             .map_err(|error| {
                 Error::caused(
@@ -211,27 +207,24 @@ pub(in crate::handlers) fn remove(root: &ArgMatches, out: Answer) -> Result<Done
                     error,
                 )
             })?;
-        let removed = delete_leased(&mut environment, &name, &asked, &leases).await;
+        let removed = delete_leased(&mut environment, &name, &asked, &mut leases).await;
         leases.release(&environment.client).await;
-        removed
+        Ok::<_, Error>((removed?, environment.live.machines))
     })?;
-    let Removed { deleted, unread } = &removed;
+    let Removed { deleted, unread } = removed;
+    // A Server that may still hold a copy makes the answer partial, as any fan-out's is.
+    let gaps = Gaps::from_parts(Vec::new(), unread).observed(&machines);
     let on = deleted.join(", ");
-    out.reply(
-        &json!({ "volume": name, "servers": deleted, "unanswered": unread }),
+    Ok(out.fanout(
+        "removed",
+        &json!({ "volume": name, "servers": deleted }),
+        &gaps,
         || {
             crate::ui::stream(format_args!(
                 "Deleted {name} on {on}. Its data waits in the Trash for 7 days."
             ));
-            if !unread.is_empty() {
-                crate::ui::note(format_args!(
-                    "{} didn't answer fully, so any copy there stays. Run this again once it's back.",
-                    unread.join(", ")
-                ));
-            }
         },
-    )
-    .map_err(Into::into)
+    )?)
 }
 
 /// Under the leases, read again, refuse unless the copies are those the person confirmed,
@@ -240,10 +233,15 @@ async fn delete_leased(
     environment: &mut Environment,
     name: &ployz_core::VolumeName,
     asked: &Copies,
-    leases: &Leases,
+    leases: &mut Leases,
 ) -> Result<Removed, Error> {
     environment.reread().await?;
     let now = environment.checked(&environment.volume(name)).await?;
+    if now.delete.is_empty() {
+        return Err(Error::not_found(format!(
+            "No Server holds {name} any more. Nothing changed."
+        )));
+    }
     if now.delete != asked.delete {
         return Err(Error::conflict(format!(
             "{name} changed since you confirmed: it's now on {}. Run this again. Nothing changed.",
@@ -253,9 +251,11 @@ async fn delete_leased(
     let mut deleted = Vec::new();
     let mut unread = now.unread.clone();
     for copy in &now.delete {
-        // A Server this run holds no lease on didn't answer the lease, so it isn't fenced.
+        // Each delete can wait on its Server; renewing first keeps every lease live.
+        leases.renew(&environment.client).await;
+        // A Server this run holds no lease on, or lost it to another run, isn't fenced.
         let Some(lease) = leases.lease(&copy.observed.id.machine_id) else {
-            unread.push(copy.server.clone());
+            unread.push(copy.observed.id.machine_id);
             continue;
         };
         if let Err(error) = environment
@@ -278,7 +278,10 @@ async fn delete_leased(
             RpcErrorCode::Unavailable,
             format!(
                 "No Server holding {name} answered, so nothing was deleted. Run this again once {} is back.",
-                unread.join(", ")
+                (unread.iter())
+                    .map(|id| environment.server(*id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         ));
     }
