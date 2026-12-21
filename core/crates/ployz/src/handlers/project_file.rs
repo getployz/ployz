@@ -186,7 +186,7 @@ fn changes(authoring: &Authoring, project: &Project) -> Result<Patch, Error> {
             }
         }
         stage_all(authoring, &mut patch, &named, settings)?;
-        // A variable the file dropped goes, except a PORT the file's own check reads.
+        // A variable the file dropped goes, once its other settings are landed.
         let staged = match &named {
             Named::Running { id, specs, .. } => (specs.iter())
                 .map(|spec| super::setting::with_staged(spec, &patch, *id))
@@ -303,23 +303,16 @@ fn resets(
 }
 
 /// The plain variables `staged`, the running specs with the file's settings landed, hold
-/// and the file doesn't declare. A PORT the Service's HTTP check reads stays: the check
-/// set it, as a Deploy of the check does.
+/// and the file doesn't declare. Unsetting a PORT an HTTP check reads gives it the default
+/// port again, as a Deploy of that check does, so a second apply changes nothing.
 fn dropped_vars(
     service: &Declared,
     staged: &[ployz_core::RequestedServiceSpec],
 ) -> BTreeSet<String> {
     (staged.iter())
-        .flat_map(|spec| {
-            let reads_port = super::setting::check_reading_port(spec).is_some();
-            (spec.container.environment.iter())
-                .filter(move |(key, value)| {
-                    !value.is_sealed()
-                        && !service.env.contains_key(*key)
-                        && !(reads_port && *key == "PORT")
-                })
-                .map(|(key, _)| key.clone())
-        })
+        .flat_map(|spec| spec.container.environment.iter())
+        .filter(|(key, value)| !value.is_sealed() && !service.env.contains_key(*key))
+        .map(|(key, _)| key.clone())
         .collect()
 }
 
@@ -686,5 +679,18 @@ export default project("shop", { services: [
             );
             assert_eq!(applied(&service, &once), once, "{env:?}");
         }
+        // Dropping PORT from the file probes the default port again; dropping the check too
+        // drops the PORT it set.
+        let with_port = applied(
+            &declared(&[(Setting::Healthcheck, check)], &[("PORT", "3000")]),
+            &spec,
+        );
+        let dropped = applied(&declared(&[(Setting::Healthcheck, check)], &[]), &with_port);
+        assert_eq!(
+            dropped.container.environment.get("PORT"),
+            Some(&ployz_core::EnvValue::Text("8080".into()))
+        );
+        let neither = applied(&declared(&[(Setting::Healthcheck, None)], &[]), &dropped);
+        assert_eq!(neither.container.environment.get("PORT"), None);
     }
 }

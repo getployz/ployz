@@ -585,7 +585,7 @@ fn put_http_check(
 }
 
 /// The HTTP check of `spec` that probes the port PORT gives it, so a new PORT moves it.
-pub(crate) fn check_reading_port(spec: &RequestedServiceSpec) -> Option<(String, u16)> {
+fn check_reading_port(spec: &RequestedServiceSpec) -> Option<(String, u16)> {
     let Some(HealthcheckSpec::Http(check)) = &spec.container.healthcheck else {
         return None;
     };
