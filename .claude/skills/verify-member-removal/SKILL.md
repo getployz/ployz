@@ -2,30 +2,30 @@
 name: verify-member-removal
 description: Model-check how a Member keeps a removed Server C out (an approved Forget, a denial a surviving publisher returns on a prompted or periodic pull, a disconnect, a resent Register, a WireGuard peer plan, a grant in flight and a restart), and how a withdrawal stops a Volume pull from a removed source, with the Stateright models in core/crates/ployz-verify/src/member_removal.rs. Use when a change touches removes_member, permits_grant, standings or import in core/crates/ployz-decide/src/member_removal.rs, receive_facts, review or contact in ployzd-core's machine/local_machine/directory.rs, visit::pull or Embedded::refresh in machine/waypost, rebuild_latest in network/linux/wireguard.rs, volume_source_disconnect in core/crates/ployzd-core/src/machine/record_watch.rs, or Stop::watch_source in core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs.
 covers:
-  - core/crates/ployz-authority/src/authority/removal.rs
-  - core/crates/ployz-core/src/rpc/machine.rs
-  - core/crates/ployz-decide/src/member_removal.rs
-  - core/crates/ployzd-api/src/machine_api/mesh.rs
-  - core/crates/ployzd-core/src/machine/local_machine/departure.rs
-  - core/crates/ployzd-core/src/machine/local_machine/directory.rs
-  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs
-  - core/crates/ployzd-core/src/machine/local_machine/mirror.rs
-  - core/crates/ployzd-core/src/machine/local_machine/register.rs
-  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
-  - core/crates/ployzd-core/src/machine/mod.rs
-  - core/crates/ployzd-core/src/machine/record_owner.rs
-  - core/crates/ployzd-core/src/machine/record_watch.rs
-  - core/crates/ployzd-core/src/machine/store.rs
-  - core/crates/ployzd-core/src/machine/waypost.rs
-  - core/crates/ployzd-core/src/machine/waypost/directory.rs
-  - core/crates/ployzd-core/src/machine/waypost/visit.rs
-  - core/crates/ployzd-core/src/network/linux.rs
-  - core/crates/ployzd-core/src/network/linux/wireguard.rs
+  - core/crates/ployz-authority/src/authority/removal.rs: verify
+  - core/crates/ployz-core/src/rpc/machine.rs: ForgetRequest, RemovedMember
+  - core/crates/ployz-decide/src/member_removal.rs: import, merge, permits_grant, removes_member, standings
+  - core/crates/ployzd-api/src/machine_api/mesh.rs: MeshIo::incoming
+  - core/crates/ployzd-core/src/machine/local_machine/departure.rs: LocalMachine::forget, admit_removal
+  - core/crates/ployzd-core/src/machine/local_machine/directory.rs: receive_facts, LocalMachineRecord::review, LocalMachineRecord::contact, resume_membership
+  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: refuse_removed
+  - core/crates/ployzd-core/src/machine/local_machine/mirror.rs: admission
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs: LocalMachine::register
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs: finish_members
+  - core/crates/ployzd-core/src/machine/mod.rs: accepts_machine, removes_member
+  - core/crates/ployzd-core/src/machine/record_owner.rs: RecordOwner::peer_disconnect, mesh_member_at
+  - core/crates/ployzd-core/src/machine/record_watch.rs: LocalMachineStore::volume_source_disconnect, load_membership
+  - core/crates/ployzd-core/src/machine/store.rs: remove_members, hold_removed_grants
+  - core/crates/ployzd-core/src/machine/waypost.rs: PeerUpdates::notice, Embedded::refresh, Embedded::follow
+  - core/crates/ployzd-core/src/machine/waypost/directory.rs: Withdrawal::verified, Withdrawal::confirmed_by
+  - core/crates/ployzd-core/src/machine/waypost/visit.rs: pull, Server::serve
+  - core/crates/ployzd-core/src/network/linux.rs: NetworkPlane::start
+  - core/crates/ployzd-core/src/network/linux/wireguard.rs: NetworkPlane::rebuild_latest, assigned_peers, poll_endpoints, apply_choice
   - core/crates/ployzd-core/src/owners/refresh.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs
-  - core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: VolumeStorage::pull_stream
+  - core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs: Stop::watch_source, open_stream, receive_opened
   - core/crates/ployzd/src/main.rs
-sync: 1e8715b35b01c649d7e9fcd8b4ec36eb7772f961
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify member removal
