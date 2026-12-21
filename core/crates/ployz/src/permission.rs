@@ -77,7 +77,6 @@ impl fmt::Display for Permission {
 
 #[cfg(test)]
 mod tests {
-
     use serde_json::Value;
 
     use super::Permission;

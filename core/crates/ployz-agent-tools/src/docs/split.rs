@@ -223,7 +223,6 @@ pub(crate) fn resolve(page: &str, target: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
 
     const PAGE: &str = "---\ntitle: Domains\ndescription: x\n---\n\nIntro with a [link](scaling.md#x).\n\n## Add a custom domain\n\nPoint `*.example.com` at **your** server.\n\n### Use Cloudflare\n\nTurn off the proxy.\n\n## FAQ\n\n```bash\n## not a heading\nployz deploy *\n```\n\n## FAQ\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n";
