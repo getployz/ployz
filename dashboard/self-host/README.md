@@ -120,7 +120,7 @@ addresses.
 
    | Variable | Value |
    | --- | --- |
-   | `APP_URL` | Your public address, like `https://cloud.example.com` |
+   | `APP_URL` | Your public address, like `https://cloud.example.com`, with the scheme browsers use: on `https` served over plain http, no one stays signed in. |
    | `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, `APP_ENCRYPTION_SECRET`, `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` | The generated secrets |
    | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The OAuth App's client ID and secret |
    | `GITHUB_APP_ID`, `GITHUB_APP_SLUG` | The GitHub App's ID and slug |

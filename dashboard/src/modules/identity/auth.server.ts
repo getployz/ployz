@@ -345,6 +345,13 @@ const BETTER_AUTH_LOGS = {
 } as const;
 
 /**
+ * Whether session cookies take the `__Secure-` prefix and `Secure`. Better Auth decides from NODE_ENV when the base URL
+ * is dynamic, and a browser refuses such a cookie from a plain-http origin, so a self-hosted Cloud on http never kept
+ * a session. Hosted Cloud always serves https, so a mistyped `APP_URL` never drops `Secure` there.
+ */
+const secureCookies = (appUrl: URL, hosted: boolean) => hosted || appUrl.protocol === "https:";
+
+/**
  * Better Auth's message, then its values. Some callers pass an error as the message; kept a value, redaction can name
  * it by its kind. A value is a query's where clause, an error's message or stack as a string, or an error: only an
  * error is kept, for redaction to name.
@@ -505,7 +512,11 @@ const makeAuth = Effect.gen(function* () {
       additionalFields: userAdditionalFields,
     },
     rateLimit: { storage: hosted ? "database" : "memory" },
-    advanced: { database: { generateId: "uuid" }, ipAddress: { ipAddressHeaders: config.auth.clientIpHeaders } },
+    advanced: {
+      database: { generateId: "uuid" },
+      ipAddress: { ipAddressHeaders: config.auth.clientIpHeaders },
+      useSecureCookies: secureCookies(config.app.url, hosted),
+    },
     databaseHooks: {
       account: {
         create: { before: async (linked) => ({ data: { ...linked, ...NO_PROVIDER_TOKENS } }) },

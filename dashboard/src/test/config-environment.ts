@@ -29,6 +29,15 @@ export const testConfigLayer = (overrides: Readonly<Record<string, string>> = {}
 
 const POLAR_VARIABLES = ["POLAR_ACCESS_TOKEN", "POLAR_SERVER", "POLAR_WEBHOOK_SECRET", "POLAR_PRODUCT_ID"] as const;
 
+/** The Polar settings the app's own runtime reads now, which decide whether it runs as hosted Cloud. A test that signs in
+ * through its own Auth layer and then calls the app spreads these, so both agree on the session cookie's name. */
+export function appPolarEnvironment(): Record<string, string> {
+  return Object.fromEntries(POLAR_VARIABLES.flatMap((name) => {
+    const value = process.env[name];
+    return value === undefined ? [] : [[name, value]];
+  }));
+}
+
 /** Runs the calling test file as a Self-hosted Cloud, one with no Polar settings, through the app's own runtime.
  * Call it at module load: the runtime reads the settings when the file's first request builds it. */
 export function runAsSelfHostedCloud() {

@@ -67,9 +67,9 @@ another server already holds the image.
 
 ## Use a private image
 
-Images that need registry credentials to pull aren't available in this release: there's no way
-yet to give your servers a registry login. Push the image to a public registry, or keep secrets
-out of it and make the repository public.
+No pull sends a registry login in this release. A new server, a drain or a move copies a private
+image from a server that already holds it, and fails once none of those is reachable. Keep such a
+server up, or make the image public.
 
 ## Override the start command
 

@@ -1041,9 +1041,14 @@ pub enum SharedHome {
     Unmade,
 }
 
-fn volume_outside_region(volume: &str, region: &Region, at: &Region) -> String {
+fn volume_outside_region(
+    volume: &str,
+    machine: &MachineName,
+    region: &Region,
+    at: &Region,
+) -> String {
     format!(
-        "its Volume {volume} is in {at}. Move it with ployz volume mirror {volume} --to <a server in {region}>, then ployz service move to that server, or run it in {at}"
+        "its Volume {volume} is on {machine}, in {at}. Run it in {at}, or put {machine} in {region} with ployz server set {machine} --region {region}"
     )
 }
 
@@ -1284,7 +1289,7 @@ pub enum PlanError {
     #[error("{service} has a Volume, so its replicas run in one region")]
     VolumeInSeveralRegions { service: ServiceName },
     /// The Service is kept in a region, and its Volume is on a Server outside it.
-    #[error("{}", volume_outside_region(volume, region, volume_region))]
+    #[error("{}", volume_outside_region(volume, machine, region, volume_region))]
     VolumeOutsideRegion {
         /// The Volume, as its owner named it.
         volume: String,
@@ -1297,7 +1302,7 @@ pub enum PlanError {
         replicas: Option<std::num::NonZeroU32>,
     },
     #[error(
-        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Move it with ployz volume mirror {volume} --to <a server the row matches>, then ployz service move to that server, or set the row to match {machine}"
+        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Set the row to match {machine}, or give {machine} the row's region, pool and labels with ployz server set {machine}"
     )]
     VolumeOutsideRows {
         volume: String,

@@ -26,8 +26,6 @@ with the new port, then deploy.
 
 ## Add a custom domain
 
-Custom domains are free.
-
 1. Under the service's domains, enter the **Domain**, like `app.example.com`, and its
    **Container port**.
 2. Click **Add domain**.
@@ -44,7 +42,7 @@ organization's generated domains for names under `ployz.app`.
 | A subdomain, like `app.example.com` | CNAME | `app` | your organization's domain, like `acme-x7q2.ployz.app` |
 | The root, like `example.com` | A (AAAA for IPv6) | `@` | the public IP of each server that takes web traffic, one record each |
 
-Delete any old A or AAAA records for the same name, like your previous host's.
+Delete any other A or AAAA records for that name, like your previous host's.
 
 A CNAME follows your servers as you add and remove them. A records don't, so update them when
 your servers change. If your DNS provider supports ALIAS records or CNAME flattening, point the
@@ -96,10 +94,10 @@ deploy, then add it to the other service and deploy again. The domain is down be
 - **A signed service keeps its domains.** While a service from a signed deploy serves a domain,
   no container started any other way gets its traffic, even one that claims the domain first.
 - **No wildcards.** Ployz doesn't support domains like `*.example.com`. Add each hostname.
-- **No variable holds your public address.** If your app needs it, add one, like
+- **No variable holds your public address.** Add one if your app needs it, like
   `APP_URL=https://app.example.com`.
-- **No login in front of a domain yet.** Requiring a Ployz login for a domain isn't available in
-  this release.
+- **A Ployz login lets no one in from a browser yet.** If it sends no user header, run
+  `ployz open app.example.com` on an approved device.
 - **Behind Cloudflare?** Set **SSL/TLS** to **Full (strict)**. See
   [My domain is behind Cloudflare](../troubleshooting/app-not-reachable.md#my-domain-is-behind-cloudflare). Your apps
   see the visitor's address, not Cloudflare's.

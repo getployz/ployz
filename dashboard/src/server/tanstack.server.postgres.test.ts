@@ -1,4 +1,4 @@
-import { testConfigEnvironment } from "#/test/config-environment";
+import { appPolarEnvironment, testConfigEnvironment } from "#/test/config-environment";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -102,7 +102,7 @@ async function startCloud() {
   const run = <A>(effect: Effect.Effect<A, never, Scope.Scope>) => Effect.runPromise(effect.pipe(Scope.provide(scope)));
   const testDatabase = await run(postgresTestDatabase);
   const provider = ConfigProvider.fromEnv({
-    env: { ...testConfigEnvironment(), NODE_ENV: "test", DATABASE_URL: testDatabase.url.href },
+    env: { ...testConfigEnvironment(), ...appPolarEnvironment(), NODE_ENV: "test", DATABASE_URL: testDatabase.url.href },
   });
   const configLayer = AppConfig.layer.pipe(Layer.provide(ConfigProvider.layer(provider)));
   const databaseLayer = DatabaseLive.pipe(Layer.provide(configLayer));

@@ -1148,13 +1148,14 @@ fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_lefto
                 "ployz diff",
                 "ployz discard api",
                 "ployz discard volumes.data",
-                "ployz volume mirror data-old --to second --wait",
-                "ployz service move api --to second",
+                "Keep data-old and run api there",
             ],
             vec![
                 "volume release",
                 "volume rm",
                 "mirror rm",
+                "volume mirror",
+                "service move",
                 "--from",
                 "ployz discard volumes.data-old",
             ],
@@ -1367,7 +1368,7 @@ fn a_volume_outside_the_region_stops_its_service_and_stays_where_it_is() {
     let rpc = &blocked.error;
     assert_eq!(
         rpc.message,
-        "its Volume data is in syd. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in syd"
+        "its Volume data is on second, in syd. Run it in syd, or put second in fsn with ployz server set second --region fsn"
     );
     assert_eq!(
         rpc.details.get("reason"),
@@ -1488,7 +1489,7 @@ fn a_volume_only_one_region_mounts_keeps_its_service_waiting_beside_a_shared_one
     assert_eq!(blocked.service, worker.name);
     assert_eq!(
         blocked.error.message,
-        "its Volume scratch is in syd. Move it with ployz volume mirror scratch --to <a server in fsn>, then ployz service move to that server, or run it in syd"
+        "its Volume scratch is on first, in syd. Run it in syd, or put first in fsn with ployz server set first --region fsn"
     );
     assert_eq!(
         blocked.error.details.get("reason"),
@@ -1854,13 +1855,13 @@ fn a_service_naming_no_region_leaves_a_shared_volume_to_wait_on_labels_alone() {
             "holder with no region label, in default",
             ["syd", "fsn"],
             false,
-            "its Volume data is in default. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in default",
+            "its Volume data is on second, in default. Run it in default, or put second in fsn with ployz server set second --region fsn",
         ),
         (
             "holder in syd",
             ["fsn", "syd"],
             true,
-            "its Volume data is in syd. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in syd",
+            "its Volume data is on second, in syd. Run it in syd, or put second in fsn with ployz server set second --region fsn",
         ),
     ] {
         let mut snapshot = shared_data_snapshot();

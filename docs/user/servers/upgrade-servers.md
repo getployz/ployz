@@ -1,71 +1,26 @@
 ---
 title: Upgrade servers
-description: Keep Ployz up to date on your servers, by hand or automatically, on Stable or Beta releases.
+description: Keep Ployz up to date on your servers with ployz server upgrade.
 ---
 
-Each server's page shows the Ployz release it runs. Ployz upgrades your servers one at a time while
-your apps keep running, and a server whose upgrade fails goes back to the release it ran before.
+Each server's page shows the Ployz release it runs. You upgrade servers from the CLI, one at a time
+while your apps keep running, and a server whose upgrade fails goes back to the release it ran
+before. Nothing upgrades your servers for you, and Ployz Cloud has no upgrade button.
 
-## Upgrade every server
+## Upgrade your servers
 
-When a newer release is out on your organization's channel and a server is behind, the top of the
-**Servers** page offers **Upgrade to `0.4.6`**. Click it to upgrade every server that's behind, one
-at a time in name order. Each server it takes reads **Queued**, the one upgrading reads
-**Upgrading**, and the top of the page reads **Upgrading web-2 · 2 of 4**.
+```sh
+ployz server upgrade stable web-1 web-2
+```
 
-Only owners and admins, or [Ployz support](../account/organizations.md#let-ployz-support-in), can
-upgrade servers, and only while they're online and not building. One upgrade runs at a time in an
-organization.
+This upgrades the servers you name, in that order, to the newest stable release on their line, and
+stops at the first one that fails. To get prereleases like `0.4.7-beta.1`, name `beta`. Ctrl-C stops
+the command, not the upgrade: `ployz server show web-1` says how it ended.
 
 An upgrade also brings a `ployz` CLI installed on the server up to the server's new release. A
 replica whose volume couldn't mount while the upgrade ran starts again once it's over; if one still
 won't start, the upgrade reports it as failed and names the `ployz service start` command for each
 service still down.
-
-## Upgrade one server
-
-Open the server: its **Ployz** section reads **`0.4.6` is out**. Click **Upgrade**.
-
-## Turn on automatic upgrades
-
-Automatic upgrades are off until you turn them on. Click the **Upgrade settings** icon at the top of
-the **Servers** page and turn on **Upgrade automatically**. Ployz starts upgrading at once, then
-checks every hour. Turn it off to go back to upgrading by hand.
-
-Automatic upgrades wait until a release has been out for 3 days. To take a release sooner, upgrade
-by hand. A server that's offline or building upgrades at a later check; an offline one reads
-**Upgrades to `0.4.6` when it's back** on its page.
-
-## Choose Stable or Beta releases
-
-In **Upgrade settings**, set **Releases** to **Stable**, the default, or **Beta**, which gets fixes
-early as prereleases like `0.4.7-beta.1`. It applies to every upgrade, automatic or by hand, and the
-**Servers** page then offers the newest release on that channel.
-
-Switching back to Stable never downgrades a server. A server on a beta ahead of Stable reads as
-current and waits until Stable catches up.
-
-## When an upgrade fails
-
-**Upgrade failed** means a server's upgrade didn't install and went back to the release before,
-stopped partway, or ended where Ployz Cloud couldn't see how, so the server may already run the new
-release; `ployz server show` says which. The servers after it wait. On its page, **Show details** has the error to copy, and
-**Try again** retries. Automatic upgrades skip that release until a newer one is out or an upgrade
-of it succeeds.
-
-A server that was busy with another install, went offline or couldn't be reached when its turn came
-reads **Didn't upgrade**, and its page says why. Nothing changed on it, and the other servers carry
-on.
-
-Each of these puts one notification per server in your [Inbox](../account/notifications.md), and a
-later upgrade that succeeds clears it. An upgrade that failed, went back or stopped reporting for 20
-minutes also emails every member, except those who set **Failed upgrades** to **None**.
-
-## Upgrade from the CLI
-
-`ployz server upgrade stable web-1 web-2` upgrades the servers you name, in that order, to the
-newest release on that channel, and stops at the first one that fails. To get prereleases, name
-`beta`. Ctrl-C stops the command, not the upgrade: `ployz server show web-1` says how it ended.
 
 Only SSH, the server itself or an [approved device](devices-and-keys.md#approve-a-device) can name
 an exact version, on the same release line as the CLI and the server:
@@ -96,7 +51,7 @@ sudo ployzd install --version stable --software-only
 ```
 
 If the upgrade fails, the server goes back to the release it ran before and keeps running; run it
-again. Once one server runs the new release, upgrade the rest from the **Servers** page.
+again. Once one server runs the new release, upgrade the rest with `ployz server upgrade`.
 
 A server on 0.3 upgrades to 0.4 the same way, with `ployz server upgrade stable web-1`. Run it with a
 0.4 CLI: an older CLI upgrades the server but leaves ports 80 and 443 closed, so your apps stop
@@ -106,8 +61,7 @@ a 0.4 CLI.
 ## New release lines
 
 Upgrades stay on your servers' release line, such as `0.4.x`, since each 0.x line can break what
-came before. When a new line is published, the top of the **Servers** page links **Ployz 0.5 is
-out** to its release notes. Nothing installs the new line for you.
+came before. Nothing installs a new line for you.
 
 > [!WARNING]
 > The private 0.5 preview needs fresh servers. Its installer refuses a 0.4 installation, 0.4 and

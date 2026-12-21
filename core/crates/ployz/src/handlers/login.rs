@@ -15,12 +15,11 @@ mod agent;
 
 pub(super) fn login_command(command: Command) -> Command {
     super::key::scope_args(crate::cli::base(command, "Sign this device in to Ployz Cloud and approve it on your servers"))
-        .long_about("Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.\n\nWith --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it, and calls made with it always count as an agent's.")
+        .long_about("Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.")
         .after_help(concat!(
             "Examples:\n",
             "  ployz login\n",
-            "  ployz login --agent --env staging\n",
-            "  PLOYZ_LOGIN=agent ployz set --env staging web.replicas=2",
+            "  ployz login --wait",
         ))
         .arg(
             crate::cli::cloud_url()
@@ -31,11 +30,12 @@ pub(super) fn login_command(command: Command) -> Command {
                 .help("Wait for approval, also with --json")
                 .conflicts_with("agent"),
         )
-        .arg(switch("agent", None).help("Add an agent login for coding agents on this computer; calls made with it always count as an agent's"))
-        .mut_arg("env", |arg| arg.requires("agent").required_if_eq("agent", "true"))
-        .mut_arg("service", |arg| arg.requires("agent"))
-        .mut_arg("volume", |arg| arg.requires("agent"))
-        .mut_arg("name", |arg| arg.requires("agent"))
+        // `--agent` isn't available in this release: parsed only to refuse it, so its flags stay hidden.
+        .arg(switch("agent", None).hide(true))
+        .mut_arg("env", |arg| arg.requires("agent").required_if_eq("agent", "true").hide(true))
+        .mut_arg("service", |arg| arg.requires("agent").hide(true))
+        .mut_arg("volume", |arg| arg.requires("agent").hide(true))
+        .mut_arg("name", |arg| arg.requires("agent").hide(true))
 }
 
 pub(super) fn logout_command(command: Command) -> Command {

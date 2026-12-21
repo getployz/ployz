@@ -4,14 +4,16 @@
 use std::io::Read;
 
 use clap::{ArgMatches, Command};
-use ployz_core::{Hint, MachineFailure, RpcError, RpcErrorCode, authority::Signer};
+use ployz_core::{
+    Hint, MachineFailure, MachineObservation, RpcError, RpcErrorCode, authority::Signer,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{Error, leaf_matches, with_client};
 use crate::cli::{base, switch};
 use crate::private_access::{
-    AccessChanged, AccessMachine, MachineAccess, device_approval, key_refused, observe_access,
-    seal_key, shown, turn_off, turn_on,
+    AccessChanged, MachineAccess, device_approval, key_refused, observe_access, seal_key, shown,
+    skipped, turn_off, turn_on,
 };
 use crate::ui::{self, Cell, Gaps, Table};
 
@@ -68,12 +70,7 @@ pub(crate) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         Box::pin(async move {
             let observed = observe_access(client).await?;
             let rows = shown(&observed);
-            let gaps = Gaps::of(&observed.listed).named(
-                observed
-                    .machines
-                    .iter()
-                    .map(|machine| (machine.id, &machine.name)),
-            );
+            let gaps = Gaps::of(&observed.listed).observed(&observed.observed);
             let table = table(&rows);
             out.fanout("machines", &rows, &gaps, || {
                 if rows.iter().any(|row| row.router) {
@@ -111,7 +108,7 @@ pub(crate) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
                 )?),
                 None => None,
             };
-            let addressed = observed.machines.clone();
+            let listed = observed.observed;
             let changed = turn_on(
                 &*client,
                 observed.machines,
@@ -123,7 +120,7 @@ pub(crate) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
             let AccessChanged { machines, failures } = changed;
             let refused = failures.iter().any(|failure| key_refused(&failure.error));
             let any_ran = machines.iter().any(|machine| machine.router);
-            let gaps = gaps_of(&addressed, failures);
+            let gaps = gaps_of(&listed, failures);
             let table = table(&machines);
             let outcome = out.fanout("machines", &machines, &gaps, || {
                 if machines.is_empty() && gaps.is_complete() {
@@ -150,9 +147,9 @@ pub(crate) fn off(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     with_client(root, |client| {
         Box::pin(async move {
             let observed = observe_access(client).await?;
-            let addressed = observed.machines.clone();
+            let listed = observed.observed;
             let changed = turn_off(&*client, observed.machines, &CancellationToken::new()).await;
-            let gaps = gaps_of(&addressed, changed.failures);
+            let gaps = gaps_of(&listed, changed.failures);
             let table = table(&changed.machines);
             out.fanout("machines", &changed.machines, &gaps, || {
                 if changed.machines.is_empty() && gaps.is_complete() {
@@ -179,11 +176,12 @@ fn table(rows: &[MachineAccess]) -> Table {
     table
 }
 
-/// The gaps in a change, naming every Machine the command addressed: one whose answer
-/// was a failure has no row, and its warning still carries its name.
-fn gaps_of(addressed: &[AccessMachine], failures: Vec<MachineFailure<RpcError>>) -> Gaps {
-    Gaps::from_parts(failures, Vec::new())
-        .named(addressed.iter().map(|machine| (machine.id, &machine.name)))
+/// The gaps in a change, naming every Machine: one whose answer was a failure has no
+/// row and its warning still carries its name, and one the command couldn't reach is
+/// named as left out, with why when it's down, so the change never reads as complete
+/// without it.
+fn gaps_of(listed: &[MachineObservation], failures: Vec<MachineFailure<RpcError>>) -> Gaps {
+    Gaps::from_parts(failures, skipped(listed)).observed(listed)
 }
 
 fn read_key(stdin: impl Read) -> Result<String, Error> {
@@ -233,18 +231,15 @@ fn ask_key() -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use ployz_core::{MachineId, MachineName};
+    use ployz_core::MembershipObservation;
 
     use super::*;
 
     #[test]
     fn a_machine_whose_off_failed_is_named_in_its_warning() {
-        let id = MachineId::parse("a".repeat(32)).unwrap();
-        let machines = vec![AccessMachine {
-            id,
-            name: MachineName::parse("machine-1").unwrap(),
-            supported: true,
-        }];
+        let machine = crate::global_fixtures::machine('a', "machine-1");
+        let id = machine.id;
+        let listed = [MachineObservation::new(machine, MembershipObservation::Up)];
         let failures = vec![MachineFailure {
             machine_id: id,
             error: RpcError::internal(
@@ -252,13 +247,30 @@ mod tests {
                     .to_owned(),
             ),
         }];
-        let gaps = gaps_of(&machines, failures);
+        let gaps = gaps_of(&listed, failures);
         assert!(!gaps.is_complete());
         assert!(
             gaps.stopped_answering(&id).starts_with("machine-1 "),
             "{}",
             gaps.stopped_answering(&id)
         );
+    }
+
+    // #5516: a Server that wasn't taking RPCs was left out of `on` and `off` with no
+    // word, and the command exited 0.
+    #[test]
+    fn a_down_machine_the_change_couldnt_reach_is_named_and_the_change_is_incomplete() {
+        let up = crate::global_fixtures::machine('a', "machine-1");
+        let down = crate::global_fixtures::machine('b', "machine-2");
+        let down_id = down.id;
+        let listed = [
+            MachineObservation::new(up, MembershipObservation::Up),
+            MachineObservation::new(down, MembershipObservation::Down),
+        ];
+        assert_eq!(skipped(&listed), [down_id]);
+        let gaps = gaps_of(&listed, Vec::new());
+        assert!(gaps.outcome().is_err());
+        assert_eq!(gaps.name(&down_id), "machine-2");
     }
 
     #[test]

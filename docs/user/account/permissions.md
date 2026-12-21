@@ -50,13 +50,12 @@ each command asks.
 
 - The [Ployz agent](agent-sidebar.md) in the dashboard.
 - An agent through [Remote MCP](connect-an-agent.md) or Local MCP (`ployz mcp`).
-- Anything signed in with [`ployz login --agent`](../cli/overview.md#log-an-agent-in), always.
 - Your own `ployz` login run by a coding agent, when Ployz recognizes it.
 
 Ployz recognizes a coding agent by the variables its harness sets, such as `CLAUDECODE`,
 `CODEX_THREAD_ID` or `CURSOR_AGENT`, or by `AI_AGENT=<name>`. This is best effort: a program
-running as you can hide them. To be sure an agent never signs for you, give it an agent login,
-alone or through `ployz mcp`. If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
+running as you can hide them. To be sure an agent never signs for you, connect it through
+[Remote MCP](connect-an-agent.md). If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
 
 ## See what you can do
 
