@@ -309,7 +309,7 @@ See [Private networking](../services/private-networking.md).
   Every error page carries a request id, also in the `ployz-request-id` header. Include it in
   bug reports.
 - **A redirect fails the health check.** A check on a path wants a 2xx answer, so serve that
-  path directly; changing a health check isn't available in this release.
+  path directly, or change the check in the service's **Healthcheck**.
 - **Bare private names stay inside one environment.** In staging, `api.internal` is staging's
   `api`. Reach another environment's with its namespace, like `api.shop--production.internal`. See
   [Private networking](../services/private-networking.md).

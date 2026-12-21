@@ -22,10 +22,9 @@ repository isn't available in this release; see [How builds work](../builds/over
 
 ## Find your way around a service
 
-Click a service on the canvas to open its panel. It holds the service's **Image**, **Start command** and
-**Replicas**, its [**Variables**](variables.md), [domains](domains.md) and
-[**Config files**](configs.md), its **Copies** on your servers, and its **Versions**. The
-environment's **Logs** in the sidebar shows what it [prints](../observe/logs.md).
+Click a service on the canvas to open its panel: its [settings](../reference/service-settings.md),
+[**Variables**](variables.md), [domains](domains.md), [**Config files**](configs.md), **Copies**
+on your servers and **Versions**. **Logs** in the sidebar shows what it [prints](../observe/logs.md).
 
 Renaming a service isn't available in this release.
 

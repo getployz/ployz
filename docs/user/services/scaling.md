@@ -27,8 +27,8 @@ likely to get a new replica. A replica that crashes gets no traffic until it rec
 gets none until it passes its healthcheck; once it has, it keeps getting traffic if the check fails
 later.
 
-Running replicas only on chosen servers, steering them toward or away from servers, and setting
-CPU and memory limits aren't available in this release.
+Cap each replica's **CPU** and **Memory** under the service's **Limits**. Steering replicas
+toward or away from servers isn't in this release.
 
 ## Add a server
 

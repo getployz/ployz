@@ -15,11 +15,11 @@ Your app keeps serving the whole time.
 
 ## Keep your app serving through a deploy
 
-- **Be ready the moment you start.** Without a health check, the old replica stops about a second
-  after the new one starts, ready or not. A new replica that crashes after that second doesn't
-  fail the deploy; `ployz status` names it. Setting a health check, a pre-deploy command or
-  **Start after** isn't available in this release, so make your app start fast and serve as soon
-  as it listens.
+- **Give it a health check.** Without one, the old replica stops about a second after the new
+  one starts, ready or not. Set the service's **Healthcheck**, and a new replica takes traffic
+  only once it passes.
+- **Run migrations in its Pre-deploy command**, which runs once before new replicas start.
+  **Start after** isn't in this release.
 - **A service with a [volume](../services/volumes.md) has a short gap.** Its old replica stops
   first, so two never write the same files.
 - **Services start in the order their signed versions name**, from an earlier release. A service
@@ -28,7 +28,7 @@ Your app keeps serving the whole time.
 ## Choose how a deploy replaces replicas
 
 A service without a volume starts its new replicas first; one with a volume stops its old replica
-first. Choosing another order isn't available in this release.
+first. Pick another under the service's **Deploys**.
 
 | Order | What happens | Downtime |
 | --- | --- | --- |

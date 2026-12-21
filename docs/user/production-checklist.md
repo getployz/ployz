@@ -15,7 +15,7 @@ list. Each item links to the page that does it.
 - **Back up your data.** [Back up your volumes](services/backups.md) to your own
   bucket.
   Or keep your hosted database and [point your app at it](services/databases.md#use-a-managed-database-instead).
-- **Start fast.** Without a health check, which you can't add in this release, a new replica gets
+- **Start fast, or add a health check.** Without a health check, a new replica gets
   traffic about a second after it starts, ready or not. A crash after that second doesn't fail the deploy, and `ployz status` names the
   replica. See [Deploy without downtime](deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy).
 - **Run two replicas on two servers.** With one replica on one server, one failure takes your

@@ -6,6 +6,7 @@ import { streamRemote } from "#/collections/route-data";
 import { docsUrl } from "#/lib/docs";
 import { clusterScopeOf, useClusterScope } from "#/modules/cluster/cluster-scope";
 import { useMemberGate } from "#/modules/organization/members.queries";
+import { PrivateAddresses } from "#/modules/live-cluster/ui/private-addresses";
 import { privateAccessQueryOptions } from "#/modules/private-access/private-access.queries";
 import { TailscaleSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/integrations";
 import { PrivateNetworkingOverview } from "./-components/private-networking-overview";
@@ -32,6 +33,7 @@ function RouteComponent() {
       </Button>
     )}>
       <PrivateNetworkingOverview scope={scope} />
+      <PrivateAddresses organizationSlug={scope.organizationSlug} />
       <TailscaleSection organizationSlug={scope.organizationSlug} editable={editable} />
     </DashboardPage>
   );
