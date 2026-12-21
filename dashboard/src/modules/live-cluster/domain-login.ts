@@ -11,35 +11,35 @@ export type Login = Extract<PortPublication, { mode: "ingress_login" }>["login"]
 
 export const isIngress = (port: PortPublication): port is Ingress => port.mode === "ingress" || port.mode === "ingress_login";
 
-/**
- * Who can open a Service's domains: anyone, the organization behind one login, some domains public beside one shared
- * login, or gated domains whose logins differ, `hostname` being the first of them and `login` its login.
- */
-export type Access =
-  | { kind: "anyone" }
-  | { kind: "organization"; login: Login }
-  | { kind: "mixed"; login: Login }
-  | { kind: "differing"; hostname: string; login: Login };
+/** Who can open a Service's domains: anyone, the organization behind one login, or a mix of public domains and logins. */
+export type Access = { kind: "anyone" } | { kind: "organization"; login: Login } | { kind: "mixed" };
 
 const loginKey = (login: Login) => JSON.stringify([login.open ?? [], login.only ?? [], login.user_header ?? null]);
 
+const logins = (ports: ReadonlyArray<PortPublication>) => ports.flatMap((port) => port.mode === "ingress_login" ? [port.login] : []);
+
 /**
- * Who can open a Service's domains, read from its `staged` ports and the `running` ones staged away from it, so a
- * private domain removed to add it again stays private.
+ * The one login for every domain in `ports`: the login every gated domain shares, or else one on every path that keeps
+ * the header when they all send the same one. It's never looser than any gated domain's login.
  */
-export function access(staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>): Access {
-  const stagedIngress = staged.filter(isIngress);
-  const hosts = new Set(stagedIngress.map((port) => port.hostname));
-  const ingress = [...stagedIngress, ...running.filter((port): port is Ingress => isIngress(port) && !hosts.has(port.hostname))];
-  const gated = ingress.flatMap((port) => port.mode === "ingress_login" ? [port] : [])
-    .sort((left, right) => left.hostname.localeCompare(right.hostname));
+export function unified(ports: ReadonlyArray<PortPublication>): Login {
+  const gated = logins(ports);
+  const [first] = gated;
+  if (first === undefined) return {};
+  if (gated.every((login) => loginKey(login) === loginKey(first))) return first;
+  const headers = new Set(gated.map((login) => login.user_header));
+  const [header] = headers;
+  return headers.size === 1 && header !== undefined ? { user_header: header } : {};
+}
+
+/** Who can open a Service whose domains are `ports`. */
+export function access(ports: ReadonlyArray<PortPublication>): Access {
+  const ingress = ports.filter(isIngress);
+  const gated = logins(ingress);
   const [first] = gated;
   if (first === undefined) return { kind: "anyone" };
-  if (gated.some((port) => loginKey(port.login) !== loginKey(first.login))) {
-    const shown = gated.find((port) => hosts.has(port.hostname)) ?? first;
-    return { kind: "differing", hostname: shown.hostname, login: shown.login };
-  }
-  return { kind: gated.length === ingress.length ? "organization" : "mixed", login: first.login };
+  const one = gated.length === ingress.length && gated.every((login) => loginKey(login) === loginKey(first));
+  return one ? { kind: "organization", login: first } : { kind: "mixed" };
 }
 
 /** `entry` with `login` in front of it, or with none. */
@@ -49,15 +49,22 @@ export function withLogin(entry: Ingress, login: Login | null): Ingress {
   return login === null ? { mode: "ingress", ...base } : { mode: "ingress_login", ...base, login };
 }
 
+/** The domains a new one takes its login from: those `staged`, and those `running` that are staged away from it. */
+function inherited(staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>): Ingress[] {
+  const ingress = staged.filter(isIngress);
+  const hosts = new Set(ingress.map((port) => port.hostname));
+  return [...ingress, ...running.filter((port): port is Ingress => isIngress(port) && !hosts.has(port.hostname))];
+}
+
 /**
- * A new domain on a Service whose ports are `staged` and `running`, public only when the whole Service is. Beside
- * logins that differ it asks for one on every path, so it's never less protected than any of them.
+ * A new domain on a Service whose ports are `staged` and `running`, public only when none of them has a login, so a
+ * private domain removed to add it again stays private.
  */
 export function newDomain(
   staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>, hostname: string, containerPort: number,
 ): Ingress {
-  const now = access(staged, running);
-  const login = now.kind === "anyone" ? null : now.kind === "differing" ? {} : now.login;
+  const from = inherited(staged, running);
+  const login = logins(from).length > 0 ? unified(from) : null;
   return withLogin({ mode: "ingress", hostname, load_balancer_port: 443, container_port: containerPort, http_protocol: "https" }, login);
 }
 
@@ -68,8 +75,8 @@ export function withAccess(ports: ReadonlyArray<PortPublication>, change: LoginC
   return ports.map((port) => isIngress(port) ? withLogin(port, change(port.mode === "ingress_login" ? port.login : null)) : port);
 }
 
-/** Every domain behind the login `now` names, or one on every path when no domain has one. */
-export const makePrivate = (now: Access): LoginChange => () => now.kind === "anyone" ? {} : now.login;
+/** `ports` with every domain behind the one login `unified` makes of them. */
+export const makePrivate = (ports: ReadonlyArray<PortPublication>): PortPublication[] => withAccess(ports, () => unified(ports));
 
 /** A login with `path` open to anyone. A login asked for only on some paths stays as it is: the Servers refuse both. */
 export const openPath = (path: string): LoginChange => (login) =>

@@ -1,3 +1,4 @@
+import type { PortPublication } from "@ployz/sdk";
 import { Globe, Lock, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "#/components/ui/badge";
@@ -5,18 +6,23 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { type Access, type Login, type LoginChange, type LoginDraft, loginDraft, loginEdits, makePrivate } from "../domain-login";
+import { type Ingress, type Login, type LoginChange, type LoginDraft, access, loginDraft, loginEdits, makePrivate, withAccess } from "../domain-login";
 
-const PUBLIC: LoginChange = () => null;
+type PortsChange = (ports: ReadonlyArray<PortPublication>) => PortPublication[];
 
-/** Who can open a Service, one setting every domain follows, with the paths left open and the header the app gets. */
-export function ServiceAccess({ name, access, disabled, onChange }: {
+/**
+ * Who can open a Service whose domains are `ports`, one setting every domain follows, with the paths left open and the
+ * header the app gets. Each change applies to the ports staged when it's sent.
+ */
+export function ServiceAccess({ name, ports, disabled, onPorts }: {
   name: string;
-  access: Access;
+  ports: ReadonlyArray<Ingress>;
   disabled: boolean;
-  onChange: (change: LoginChange) => void;
+  onPorts: (change: PortsChange) => void;
 }) {
-  const value = access.kind === "anyone" ? ["anyone"] : access.kind === "organization" ? ["organization"] : [];
+  const now = access(ports);
+  const onChange = (change: LoginChange) => onPorts((latest) => withAccess(latest, change));
+  const value = now.kind === "anyone" ? ["anyone"] : now.kind === "organization" ? ["organization"] : [];
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -25,22 +31,19 @@ export function ServiceAccess({ name, access, disabled, onChange }: {
           <span className="text-xs text-muted-foreground">Every domain below follows this.</span>
         </div>
         <ToggleGroup variant="outline" size="sm" spacing={0} aria-label={`Who can open ${name}`} value={value} disabled={disabled}
-          onValueChange={([next]) => { if (next !== undefined) onChange(next === "organization" ? makePrivate(access) : PUBLIC); }}>
+          onValueChange={([next]) => { if (next !== undefined) onPorts(next === "organization" ? makePrivate : (latest) => withAccess(latest, () => null)); }}>
           <ToggleGroupItem value="anyone"><Globe />Anyone</ToggleGroupItem>
           <ToggleGroupItem value="organization"><Lock />Your organization</ToggleGroupItem>
         </ToggleGroup>
       </div>
-      {access.kind === "mixed" ? (
+      {now.kind === "mixed" ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="flex-1 text-xs text-muted-foreground">Some domains are open to anyone and some aren't.</p>
-          <Button variant="outline" size="xs" disabled={disabled} onClick={() => onChange(makePrivate(access))}>Make all private</Button>
+          <p className="flex-1 text-xs text-muted-foreground">
+            {ports.every((port) => port.mode === "ingress_login") ? "Domains ask for sign-in differently." : "Some domains are open to anyone."}
+          </p>
+          <Button variant="outline" size="xs" disabled={disabled} onClick={() => onPorts(makePrivate)}>Make all private</Button>
         </div>
-      ) : access.kind === "differing" ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="flex-1 text-xs text-muted-foreground">Domains ask for sign-in differently.</p>
-          <Button variant="outline" size="xs" disabled={disabled} onClick={() => onChange(makePrivate(access))}>Match {access.hostname}</Button>
-        </div>
-      ) : access.kind === "organization" ? <LoginPaths login={access.login} disabled={disabled} onChange={onChange} /> : null}
+      ) : now.kind === "organization" ? <LoginPaths login={now.login} disabled={disabled} onChange={onChange} /> : null}
     </div>
   );
 }

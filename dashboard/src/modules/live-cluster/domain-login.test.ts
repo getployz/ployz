@@ -1,6 +1,6 @@
 import type { Patch, PortPublication, ServiceId } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
-import { type Ingress, type Login, type LoginChange, access, closePath, loginDraft, loginEdits, makePrivate, newDomain, openPath, portsAction, userHeader, withAccess, withDomain, withLogin } from "./domain-login";
+import { type Ingress, type Login, type LoginChange, access, closePath, loginDraft, loginEdits, makePrivate, newDomain, openPath, portsAction, unified, userHeader, withAccess, withDomain, withLogin } from "./domain-login";
 
 const port = { load_balancer_port: 443, container_port: 80, http_protocol: "http" } as const;
 const health = { open: ["/health"], user_header: "X-WEBAUTH-USER" };
@@ -12,16 +12,26 @@ const tcp: PortPublication = { mode: "host", bind: { kind: "all" }, published_po
 
 describe("who can open a Service", () => {
   it.each([
-    ["anyone with no domain", [], [], { kind: "anyone" }],
-    ["anyone when every domain is public", [open], [], { kind: "anyone" }],
-    ["the organization when every domain has one login", [admin, gated("api.example.com", { user_header: "X-WEBAUTH-USER", open: ["/health"] })], [], { kind: "organization", login: health }],
-    ["mixed when some domains are public", [admin, open], [], { kind: "mixed", login: health }],
-    ["the first gated domain by name when the logins differ", [ops, admin, open], [], { kind: "differing", hostname: "admin.example.com", login: health }],
-    ["what runs when no domain is staged", [tcp], [admin], { kind: "organization", login: health }],
-    ["what runs on a private domain staged away from it", [open], [admin], { kind: "mixed", login: health }],
-    ["what is staged on a domain over what runs on it", [{ ...open, hostname: admin.hostname }], [admin], { kind: "anyone" }],
-  ] as const)("is %s", (_, staged, running, expected) => {
-    expect(access(staged, running)).toEqual(expected);
+    ["anyone with no domain", [tcp], { kind: "anyone" }],
+    ["anyone when every domain is public", [open], { kind: "anyone" }],
+    ["the organization when every domain has one login", [admin, gated("api.example.com", { user_header: "X-WEBAUTH-USER", open: ["/health"] })], { kind: "organization", login: health }],
+    ["mixed when some domains are public", [admin, open], { kind: "mixed" }],
+    ["mixed when the logins differ", [ops, admin], { kind: "mixed" }],
+    ["the organization once its only public domain is removed", withDomain([admin, open], open.hostname, null), { kind: "organization", login: health }],
+  ] as const)("is %s", (_, ports, expected) => {
+    expect(access(ports)).toEqual(expected);
+  });
+});
+
+describe("the one login for every domain", () => {
+  it.each([
+    ["is the login they share", [admin, open, gated("api.example.com", health)], health],
+    ["asks on every path when their paths differ", [admin, ops], {}],
+    ["keeps a header every login sends", [admin, gated("api.example.com", { user_header: "X-WEBAUTH-USER" })], { user_header: "X-WEBAUTH-USER" }],
+    ["drops a header they don't all send", [admin, gated("api.example.com", { user_header: "X-USER" })], {}],
+    ["asks on every path when no domain has a login", [open], {}],
+  ] as const)("%s", (_, ports, expected) => {
+    expect(unified(ports)).toEqual(expected);
   });
 });
 
@@ -44,8 +54,6 @@ const reports = loginDraft({ open: ["/reports"] });
 
 describe("changing who can open a Service", () => {
   it.each([
-    ["making it private gives public domains the shared login", [admin, open, tcp], makePrivate(access([admin, open], [])), [admin, gated(open.hostname, health), tcp]],
-    ["matching a domain gives every domain its login", [ops, admin, open], makePrivate(access([ops, admin, open], [])), [gated(ops.hostname, health), admin, gated(open.hostname, health)]],
     ["making it public clears every login", [admin, ops, tcp], () => null, [{ ...open, hostname: admin.hostname }, { ...open, hostname: ops.hostname }, tcp]],
     ["opening a path keeps the rest of each login and leaves one asked only on some paths", [admin, ops], openPath("/webhook/*"), [gated(admin.hostname, { ...health, open: ["/health", "/webhook/*"] }), ops]],
     ["opening a path leaves public domains public", [open], openPath("/webhook/*"), [open]],
@@ -56,6 +64,25 @@ describe("changing who can open a Service", () => {
     ["a copy with a new header leaves a path closed elsewhere since closed", [gated(admin.hostname, {})], loginEdits({ ...reports, header: "X-USER" }) ?? keep, [gated(admin.hostname, { user_header: "X-USER" })]],
   ] as const)("%s", (_, ports, change, expected) => {
     expect(withAccess(ports, change)).toEqual(expected);
+  });
+});
+
+describe("making every domain private", () => {
+  it.each([
+    ["gives public domains the shared login", [admin, open, tcp], [admin, gated(open.hostname, health), tcp]],
+    ["asks on every path when the logins differ, never copying one domain's paths to another", [admin, ops, open], [gated(admin.hostname, {}), gated(ops.hostname, {}), gated(open.hostname, {})]],
+  ] as const)("%s", (_, ports, expected) => {
+    expect(makePrivate(ports)).toEqual(expected);
+  });
+
+  it("works on what is staged when it's sent, so a path closed elsewhere since stays closed", () => {
+    const id = "a".repeat(32) as ServiceId;
+    const shown = [gated(admin.hostname, { open: ["/reports"] }), open];
+    const closed = [gated(admin.hostname, {}), open];
+    const latest: Patch = { namespace: "ns", services: { [id]: { edit: { name: "web", edits: [{ ports: { from: shown, to: closed } }] } } } };
+    expect(portsAction(latest, { id, name: "web", spec: { ports: shown } }, makePrivate)).toEqual({
+      stage: { service_id: id, name: "web", edit: { ports: { from: shown, to: [gated(admin.hostname, {}), gated(open.hostname, {})] } } },
+    });
   });
 });
 
