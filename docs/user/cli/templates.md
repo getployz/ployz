@@ -1,30 +1,36 @@
 ---
 title: Application templates
-description: Add Nginx, Redis, or Postgres with Adminer to an environment from a template.
+description: Add a database, Grafana, Uptime Kuma or Nginx to an environment from a template.
 ---
 
-A template stages one or more ready-made services in one step. Ployz has three:
+A template stages one or more ready-made services in one step. Passwords are generated and
+[sealed](../services/variables.md#seal-a-secret) where you install, so Ployz Cloud never sees them.
 
 | Template | What it stages |
 | --- | --- |
 | **Nginx** | An `nginx` web server. |
-| **Redis** | A `redis` service with a 5 GB volume for its data. |
-| **Postgres and Adminer** | A `postgres` database with a generated password and a 10 GB volume, and `adminer`, a web page to browse it. |
+| **Postgres and Adminer** | A `postgres` database and `adminer`, a web page to browse it. |
+| **MySQL**, **MariaDB**, **MongoDB** | A database with generated passwords. See [Databases](../services/databases.md). |
+| **Redis**, **Valkey** | A key-value store that saves to disk, with no password. |
+| **Grafana** | Dashboards with a generated `admin` password. |
+| **Uptime Kuma** | Watches your sites and alerts you when one goes down. |
+
+Every template but Nginx keeps its data on a volume.
 
 ## Add a template
 
 1. On the environment's canvas, click **Add from template** and pick a **Template**.
-2. For a template with a volume, pick the server under **Keep its data on**. Its data stays on
-   that server.
-3. Click **Stage**. For a template with a volume, click **Stage and make its volume** and approve
-   with your passkey.
+2. For a template with a volume, pick the server under **Keep its data on**.
+3. Click **Stage**, or **Stage and make its volume** and approve with your passkey.
 
-A template without a volume is staged like any change: click **Deploy** in the bottom bar. A
-template with a volume deploys its services straight away, since the volume's first copy has to
-start on the server you picked.
+A template with a volume deploys its services straight away, since the volume's first copy has
+to start on the server you picked. Give a web app such as Grafana a [domain](../services/domains.md)
+to open it.
 
-Passwords are made and sealed in this browser to your servers' key, so Ployz Cloud never sees
-them. A template refuses a volume another server already holds data for, so it never starts a second
-copy.
+From the CLI, `ployz template ls` lists them and `ployz template show mysql` shows what one adds.
+`ployz template install mysql` stages it. Then run `ployz volume add mysql-data --server SERVER`,
+or `ployz deploy` for a template without a volume.
+
+A template refuses a service name or a volume that's already in the environment.
 
 Next: [run your own image](../deploy/docker-image.md).

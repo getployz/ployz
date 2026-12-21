@@ -17,23 +17,20 @@ ployz template [OPTIONS] [COMMAND]
 
 ## ployz template install
 
-Stage an application template into an Environment
+Stage a template's services
 
 ```sh
-ployz template install [OPTIONS] [template]
+ployz template install [OPTIONS] <template>
 ```
 
 | Argument | What it does |
 | --- | --- |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-| `<template>` | Template ID, such as n8n or postgres. |
-| `--file <PATH>` | Install a TemplateSpec JSON file from PATH, or - for stdin. |
-| `--variant <VARIANT>` | Which variant of the template, such as queue for n8n; the default when omitted. |
-| `--name <PREFIX>` | Prefix for staged Service, Volume, and Config names. |
-| `--set <KEY=VALUE>` | Set a non-secret template input; repeatable (refuses secret inputs). |
-| `--secret-file <KEY=PATH>` | Read a secret template input from PATH (- for stdin); repeatable. |
-| `--domain <MEMBER=generated\|HOST\|none>` | Override a public member's domain; repeatable. |
+| `<template>` | Template ID, such as mysql or postgres. |
+
+See [cli/templates.md](../../cli/templates.md).
 
 ## ployz template ls
 
@@ -43,13 +40,11 @@ List application templates
 ployz template ls [OPTIONS]
 ```
 
-| Argument | What it does |
-| --- | --- |
-| `--kind <kind>` | List only templates or only databases. One of `template`, `database`. |
+See [cli/templates.md](../../cli/templates.md).
 
 ## ployz template show
 
-Show a template's services, volumes, public routes, and inputs
+Show what a template adds
 
 ```sh
 ployz template show [OPTIONS] <template>
@@ -57,5 +52,6 @@ ployz template show [OPTIONS] <template>
 
 | Argument | What it does |
 | --- | --- |
-| `<template>` | Template ID, such as n8n or postgres. |
-| `--variant <VARIANT>` | Which variant of the template, such as queue for n8n; the default when omitted. |
+| `<template>` | Template ID, such as mysql or postgres. |
+
+See [cli/templates.md](../../cli/templates.md).

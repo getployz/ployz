@@ -1,10 +1,11 @@
 /**
- * The template catalog: Services that run together, shipped with the dashboard as static data. Installing one stages
- * each Service as a new one. A template's secrets are made and sealed in this browser to the Cluster's Sealing Key,
- * so Cloud only ever holds ciphertext. A template that keeps data declares Managed Volumes, each born on the Server
- * the person picks, which a signed Deploy makes before anything else, as `ployz volume add` does.
+ * The template catalog: Services that run together, shipped as static data that `ployz template` reads too. Installing
+ * one stages each Service as a new one. A template's secrets are made and sealed in this browser to the Cluster's
+ * Sealing Key, so Cloud only ever holds ciphertext. A template that keeps data declares Managed Volumes, each born on
+ * the Server the person picks, which a signed Deploy makes before anything else, as `ployz volume add` does.
  */
 import type { EnvValue, RequestedServiceSpec, SealedIdentity, ServiceVolume, VolumeBirth } from "@ployz/sdk";
+import catalog from "@ployz/sdk/templates.json";
 
 const GIB = 1024 ** 3;
 
@@ -30,43 +31,12 @@ export type Template = {
   readonly services: ReadonlyArray<TemplateService>;
 };
 
-export const TEMPLATES: ReadonlyArray<Template> = [
-  {
-    id: "nginx",
-    name: "Nginx",
-    summary: "A web server for static files.",
-    secrets: [],
-    services: [{ name: "nginx", image: "nginx:1.29-alpine" }],
-  },
-  {
-    id: "redis",
-    name: "Redis",
-    summary: "A key-value store that saves to disk.",
-    secrets: [],
-    services: [{
-      name: "redis",
-      image: "redis:8-alpine",
-      command: ["redis-server", "--appendonly", "yes"],
-      volume: { name: "redis-data", target: "/data", gib: 5 },
-    }],
-  },
-  {
-    id: "postgres",
-    name: "Postgres and Adminer",
-    summary: "A database with a generated password, and a web page to browse it.",
-    secrets: ["password"],
-    services: [
-      {
-        name: "postgres",
-        image: "postgres:17-alpine",
-        environment: { POSTGRES_USER: "app", POSTGRES_DB: "app", PGDATA: "/var/lib/postgresql/data/pgdata" },
-        secrets: { POSTGRES_PASSWORD: "password" },
-        volume: { name: "postgres-data", target: "/var/lib/postgresql/data", gib: 10 },
-      },
-      { name: "adminer", image: "adminer:5", environment: { ADMINER_DEFAULT_SERVER: "postgres" } },
-    ],
-  },
-];
+// SAFETY: a JSON import widens each entry with `?: undefined` keys. The CLI parses this file with unknown fields
+// refused, and its test checks every entry, so each is a Template.
+const catalogued = catalog.templates as ReadonlyArray<Template>;
+
+/** The same catalog `ployz template` reads, so the CLI and the dashboard install the same Services. */
+export const TEMPLATES: ReadonlyArray<Template> = catalogued;
 
 export const keepsData = (template: Template) => template.services.some((service) => service.volume !== undefined);
 

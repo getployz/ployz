@@ -1,0 +1,131 @@
+{
+  "templates": [
+    {
+      "id": "nginx",
+      "name": "Nginx",
+      "summary": "A web server for static files.",
+      "secrets": [],
+      "services": [{ "name": "nginx", "image": "nginx:1.31-alpine" }]
+    },
+    {
+      "id": "postgres",
+      "name": "Postgres and Adminer",
+      "summary": "A database with a generated password, and a web page to browse it.",
+      "secrets": ["password"],
+      "services": [
+        {
+          "name": "postgres",
+          "image": "postgres:17-alpine",
+          "environment": { "POSTGRES_USER": "app", "POSTGRES_DB": "app", "PGDATA": "/var/lib/postgresql/data/pgdata" },
+          "secrets": { "POSTGRES_PASSWORD": "password" },
+          "volume": { "name": "postgres-data", "target": "/var/lib/postgresql/data", "gib": 10 }
+        },
+        { "name": "adminer", "image": "adminer:5", "environment": { "ADMINER_DEFAULT_SERVER": "postgres" } }
+      ]
+    },
+    {
+      "id": "mysql",
+      "name": "MySQL",
+      "summary": "A database with generated passwords.",
+      "secrets": ["password", "root-password"],
+      "services": [
+        {
+          "name": "mysql",
+          "image": "mysql:9",
+          "command": ["mysqld", "--innodb-use-native-aio=0", "--disable-log-bin", "--performance-schema=0"],
+          "environment": { "MYSQL_USER": "app", "MYSQL_DATABASE": "app" },
+          "secrets": { "MYSQL_PASSWORD": "password", "MYSQL_ROOT_PASSWORD": "root-password" },
+          "volume": { "name": "mysql-data", "target": "/var/lib/mysql", "gib": 10 }
+        }
+      ]
+    },
+    {
+      "id": "mariadb",
+      "name": "MariaDB",
+      "summary": "A MySQL-compatible database with generated passwords.",
+      "secrets": ["password", "root-password"],
+      "services": [
+        {
+          "name": "mariadb",
+          "image": "mariadb:11",
+          "command": ["mariadbd", "--innodb-use-native-aio=0"],
+          "environment": { "MARIADB_USER": "app", "MARIADB_DATABASE": "app" },
+          "secrets": { "MARIADB_PASSWORD": "password", "MARIADB_ROOT_PASSWORD": "root-password" },
+          "volume": { "name": "mariadb-data", "target": "/var/lib/mysql", "gib": 10 }
+        }
+      ]
+    },
+    {
+      "id": "mongodb",
+      "name": "MongoDB",
+      "summary": "A document database with a generated password.",
+      "secrets": ["password"],
+      "services": [
+        {
+          "name": "mongodb",
+          "image": "mongo:8",
+          "command": ["mongod", "--ipv6", "--bind_ip", "::,0.0.0.0", "--setParameter", "diagnosticDataCollectionEnabled=false"],
+          "environment": { "MONGO_INITDB_ROOT_USERNAME": "mongo" },
+          "secrets": { "MONGO_INITDB_ROOT_PASSWORD": "password" },
+          "volume": { "name": "mongodb-data", "target": "/data/db", "gib": 10 }
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "name": "Redis",
+      "summary": "A key-value store that saves to disk.",
+      "secrets": [],
+      "services": [
+        {
+          "name": "redis",
+          "image": "redis:8-alpine",
+          "command": ["redis-server", "--appendonly", "yes"],
+          "volume": { "name": "redis-data", "target": "/data", "gib": 5 }
+        }
+      ]
+    },
+    {
+      "id": "valkey",
+      "name": "Valkey",
+      "summary": "A Redis-compatible key-value store that saves to disk.",
+      "secrets": [],
+      "services": [
+        {
+          "name": "valkey",
+          "image": "valkey/valkey:9-alpine",
+          "command": ["valkey-server", "--appendonly", "yes"],
+          "volume": { "name": "valkey-data", "target": "/data", "gib": 5 }
+        }
+      ]
+    },
+    {
+      "id": "grafana",
+      "name": "Grafana",
+      "summary": "Dashboards and alerts, with a generated admin password.",
+      "secrets": ["admin-password"],
+      "services": [
+        {
+          "name": "grafana",
+          "image": "grafana/grafana:13.4",
+          "environment": { "GF_SECURITY_ADMIN_USER": "admin" },
+          "secrets": { "GF_SECURITY_ADMIN_PASSWORD": "admin-password" },
+          "volume": { "name": "grafana-data", "target": "/var/lib/grafana", "gib": 5 }
+        }
+      ]
+    },
+    {
+      "id": "uptime-kuma",
+      "name": "Uptime Kuma",
+      "summary": "Watches your sites and alerts you when one goes down.",
+      "secrets": [],
+      "services": [
+        {
+          "name": "uptime-kuma",
+          "image": "louislam/uptime-kuma:2",
+          "volume": { "name": "uptime-kuma-data", "target": "/app/data", "gib": 5 }
+        }
+      ]
+    }
+  ]
+}
