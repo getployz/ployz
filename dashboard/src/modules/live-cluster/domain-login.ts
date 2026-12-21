@@ -14,7 +14,8 @@ export const isIngress = (port: PortPublication): port is Ingress => port.mode =
 /** Who can open a Service's domains: anyone, the organization behind one login, or a mix of public domains and logins. */
 export type Access = { kind: "anyone" } | { kind: "organization"; login: Login } | { kind: "mixed" };
 
-const loginKey = (login: Login) => JSON.stringify([login.open ?? [], login.only ?? [], login.user_header ?? null]);
+/** A login as the Servers apply it: the order of its paths doesn't matter. */
+const loginKey = (login: Login) => JSON.stringify([[...login.open ?? []].sort(), [...login.only ?? []].sort(), login.user_header ?? null]);
 
 const logins = (ports: ReadonlyArray<PortPublication>) => ports.flatMap((port) => port.mode === "ingress_login" ? [port.login] : []);
 

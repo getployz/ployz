@@ -36,7 +36,8 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
   taken: ReadonlySet<string>;
   disabled: boolean;
   /** Stage `change` to the ports staged when it's sent. */
-  onPorts: (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[]) => void;
+  /** Stage `change` to the ports staged when it's sent, calling `onRefused` when the Servers' rules refuse it. */
+  onPorts: (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[], onRefused?: () => void) => void;
 }) {
   const scope = useCollectionScope();
   const { data: domains } = useLiveQuery(getClusterDomainCollection(place.organizationSlug, scope));

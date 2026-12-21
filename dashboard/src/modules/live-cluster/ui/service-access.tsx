@@ -18,10 +18,10 @@ export function ServiceAccess({ name, ports, disabled, onPorts }: {
   name: string;
   ports: ReadonlyArray<Ingress>;
   disabled: boolean;
-  onPorts: (change: PortsChange) => void;
+  onPorts: (change: PortsChange, onRefused?: () => void) => void;
 }) {
   const now = access(ports);
-  const onChange = (change: LoginChange) => onPorts((latest) => withAccess(latest, change));
+  const onChange = (change: LoginChange, onRefused: () => void) => onPorts((latest) => withAccess(latest, change), onRefused);
   const value = now.kind === "anyone" ? ["anyone"] : now.kind === "organization" ? ["organization"] : [];
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
@@ -48,7 +48,7 @@ export function ServiceAccess({ name, ports, disabled, onPorts }: {
   );
 }
 
-function LoginPaths({ login, disabled, onChange }: { login: Login; disabled: boolean; onChange: (change: LoginChange) => void }) {
+function LoginPaths({ login, disabled, onChange }: { login: Login; disabled: boolean; onChange: (change: LoginChange, onRefused: () => void) => void }) {
   const only = login.only ?? [];
   const [label, paths] = only.length > 0 ? ["Sign-in needed only on:", only] : ["Open to anyone:", login.open ?? []];
   return (
@@ -65,7 +65,7 @@ function LoginPaths({ login, disabled, onChange }: { login: Login; disabled: boo
  * Edits a copy of the login's open paths and header, and stages what changed once: when it closes, or when it goes
  * away still open, as it does when another tab's edit redraws the inspector.
  */
-function LoginPopover({ login, disabled, onChange }: { login: Login; disabled: boolean; onChange: (change: LoginChange) => void }) {
+function LoginPopover({ login, disabled, onChange }: { login: Login; disabled: boolean; onChange: (change: LoginChange, onRefused: () => void) => void }) {
   const [draft, setDraft] = useState<LoginDraft | null>(null);
   const editing = useRef<LoginDraft | null>(null);
   const stage = useRef(onChange);
@@ -75,9 +75,10 @@ function LoginPopover({ login, disabled, onChange }: { login: Login; disabled: b
     setDraft(next);
   };
   const finish = () => {
-    const change = editing.current === null ? null : loginEdits(editing.current);
+    const left = editing.current;
+    const change = left === null ? null : loginEdits(left);
     edit(null);
-    if (change !== null) stage.current(change);
+    if (change !== null) stage.current(change, () => edit(left));
   };
   useEffect(() => finish, []);
   return (

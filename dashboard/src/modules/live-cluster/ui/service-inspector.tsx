@@ -59,8 +59,8 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
   };
 
   /** Change the Service's ports against the staging that stands when the change is sent. */
-  const editPorts = (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[]) =>
-    stage.mutate({ fromLatest: (latest) => [portsAction(latest, service, change)] });
+  const editPorts = (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[], onRefused?: () => void) =>
+    stage.mutate({ fromLatest: (latest) => [portsAction(latest, service, change)] }, { onError: onRefused });
 
   return (
     <div className="flex h-full flex-col">

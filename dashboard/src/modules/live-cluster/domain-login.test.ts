@@ -26,6 +26,7 @@ describe("who can open a Service", () => {
 describe("the one login for every domain", () => {
   it.each([
     ["is the login they share", [admin, open, gated("api.example.com", health)], health],
+    ["keeps open paths listed in another order", [gated("a.example.com", { open: ["/health", "/webhook/*"] }), gated("b.example.com", { open: ["/webhook/*", "/health"] })], { open: ["/health", "/webhook/*"] }],
     ["asks on every path when their paths differ", [admin, ops], {}],
     ["keeps a header every login sends", [admin, gated("api.example.com", { user_header: "X-WEBAUTH-USER" })], { user_header: "X-WEBAUTH-USER" }],
     ["drops a header they don't all send", [admin, gated("api.example.com", { user_header: "X-USER" })], {}],
