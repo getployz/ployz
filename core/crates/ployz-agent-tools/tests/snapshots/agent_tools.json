@@ -4,7 +4,7 @@
   "title": "Ployz",
   "tools": [
     {
-      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: production-checklist, self-hosting, account/{account,agent-sidebar,connect-an-agent,deploy-with-ai-agents,notifications,organizations,permissions,security,try-without-an-account}, builds/{build-resources-and-cache,overview}, cli/{overview,ployz-ts,templates}, deploy/{deployments,docker-image,follow-a-deployment,github,history-and-rollback,zero-downtime}, environments/{environments,preview-environments}, getting-started/{introduction,quick-start,the-basics}, observe/{activity,analytics,logs,metrics,uptime}, reference/service-settings, servers/{add-a-server,devices-and-keys,manage-servers,recovery-code,remove-a-server,upgrade-servers}, services/{backups,cloudflare-tunnel,configs,databases,domains,move-copy-or-restore-a-volume,private-networking,regions,scaling,services,variables,volumes}, troubleshooting/{app-not-reachable,deployments,servers,trace,volumes}.",
+      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: <every docs/user page>.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
