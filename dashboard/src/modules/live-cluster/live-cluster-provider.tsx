@@ -101,8 +101,11 @@ export function useStaging(namespace: string) {
   const options = stagingQueryOptions(organizationSlug, namespace);
   const staging = useQuery(options);
   const stage = useMutation({
-    mutationFn: (actions: ReadonlyArray<StageAction>) =>
-      stageDraftEditServerFn({ data: { organizationSlug, namespace, actions: JSON.stringify(actions) } }),
+    /** Actions, or how to make them from the staging that stands when the edit is sent. */
+    mutationFn: async (actions: ReadonlyArray<StageAction> | { fromLatest: (latest: Patch) => ReadonlyArray<StageAction> }) => {
+      const sent = "fromLatest" in actions ? actions.fromLatest((await queryClient.fetchQuery({ ...options, staleTime: 0 })).patch) : actions;
+      return stageDraftEditServerFn({ data: { organizationSlug, namespace, actions: JSON.stringify(sent) } });
+    },
     onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
   });
   const patch: Patch = staging.data?.patch ?? { namespace };

@@ -50,7 +50,7 @@ case "${1:-}" in
     [ -s "$run/cluster" ] || { echo "passkey.sh: no cluster; run up.sh with SERVERS=N" >&2; exit 1; }
     ab open "$base/cloud/ada/~/security" >/dev/null; ab wait --text "Passkeys" >/dev/null
     check=$(code) || { echo "passkey.sh: no passkey waits for approval" >&2; exit 1; }
-    "$wt/core/scripts/verify-cluster" cli "$(cat "$run/cluster")" -- device approve "$check" --yes
+    "$wt/core/scripts/verify-cluster" cli "$(cat "$run/cluster")" -- --why "trust the verify passkey for a dashboard check" device approve "$check" --yes
     ;;
   *) echo "usage: scripts/verify/passkey.sh add | trust" >&2; exit 2 ;;
 esac
