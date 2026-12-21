@@ -8,8 +8,9 @@ change what it does, or put it in a region. To add one, see [Add a server](add-a
 
 ## Check your servers
 
-Each row shows a server's name and up to three of its services, then a count like **+2**. A green dot means the server is online, and the row says nothing more. A row names its
-status only when someone should look.
+Each row shows a server's name and up to three of its services, then a count like **+2**. A
+green dot means the server is online, and the row says nothing more. A row names its status only
+when someone should look.
 
 ![The Servers page, listing each server, what runs on it and its status](../images/servers-page.png)
 
@@ -23,8 +24,8 @@ status only when someone should look.
 | **Queued**, **Upgrading** | Waiting for its upgrade, or upgrading now. See [Upgrade servers](upgrade-servers.md). |
 | **Upgrade failed**, **Didn't upgrade** | Its last upgrade failed, stopped partway or ended unseen, or never started. See [When an upgrade fails](upgrade-servers.md#when-an-upgrade-fails). |
 
-When the list is wide enough, each row also shows the server's region and how much of its CPU and
-memory is in use now. A dash means no recent reading reached Ployz.
+When the list is wide enough, each row also shows the server's region and the CPU and memory in
+use now. A dash means no recent reading reached Ployz.
 
 A server that can hold [managed volumes](../services/volumes.md) shows nothing about storage.
 **Docker only** means it holds plain Docker volumes only; see
@@ -49,10 +50,11 @@ Click a server. Its page shows its status and public IP address, then:
 
 - **Host**: what the server reports about its OS: **Swap**, whether a **Reboot** is needed to
   finish an update, **Automatic OS updates**, **SSH password login** and the **Open ports** that
-  answer on a public address. Ployz only reads these; a firewall in front of the server can still
-  block a listed port.
-- **Running here**: each service on the server, with the CPU and memory it uses now. While the
-  server is offline, each one says whether it's **Still on** another server or **Down**.
+  answer on a public address. Ployz only reads these, and a firewall can still block a listed
+  port.
+- **Running here**: each service on the server, with the CPU and memory it uses now. Past five,
+  **All 12 services** opens the full list. While the server is offline, each one says whether it's
+  **Still on** another server or **Down**.
 - **Trash**: volumes deleted on this server, which you can get back for a while. See
   [Get deleted data back](../services/volumes.md#get-deleted-data-back).
 
@@ -110,10 +112,10 @@ off.
 
 ## Remove what a failed teardown left
 
-`ployz server clean` lists namespaces holding containers or volumes but no environment.
-`--namespace NAME` shows what goes and asks first. Volume data goes to its server's
+`ployz server clean` lists namespaces that hold volumes but no environment.
+`--namespace NAME` lists the volumes and asks first; their data goes to their server's
 [Trash](../services/volumes.md#get-deleted-data-back) for 7 days. It refuses while a server is
-silent, or for a plain Docker volume, which skips the Trash.
+silent, or for a plain Docker volume.
 
 ## Set a server's region
 

@@ -32,6 +32,7 @@ pub mod image;
 pub use image::{PinError, pin_public};
 pub mod ingress;
 pub mod namespace;
+pub mod namespace_clean;
 pub mod operator;
 pub mod patch;
 pub mod private_access;

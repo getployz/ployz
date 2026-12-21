@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use ployz_client::cluster_teardown::SeenNamespaces;
 use ployz_core::{
-    DockerVolumeId, DockerVolumeName, MachineId, Namespace, NamespaceObservation, RpcErrorCode,
+    DockerVolumeId, DockerVolumeName, MachineId, Namespace, NamespaceObservation, QualifiedService,
+    RpcErrorCode, ServiceName,
 };
 
 use super::judge;
@@ -20,7 +21,7 @@ fn volume(name: &str) -> DockerVolumeId {
 }
 
 /// The Servers hold `left` with Volume `left-data`, and `shop--prod` with `shop-data`;
-/// `plain` holds a plain Docker volume.
+/// `plain` holds a plain Docker volume, and `hook` a container beside `hook-data`.
 fn seen() -> SeenNamespaces {
     let held = |name: &str, volume_name: &str| NamespaceObservation {
         name: namespace(name),
@@ -32,6 +33,13 @@ fn seen() -> SeenNamespaces {
             held("left", "left-data"),
             held("shop--prod", "shop-data"),
             held("plain", "plain-data"),
+            NamespaceObservation {
+                services: vec![QualifiedService::new(
+                    namespace("hook"),
+                    ServiceName::parse("migrate").unwrap(),
+                )],
+                ..held("hook", "hook-data")
+            },
         ],
         untrashed: BTreeSet::from([volume("plain-data")]),
         gaps: Gaps::default(),
@@ -57,6 +65,8 @@ fn judge_removes_only_a_stray_namespace_every_server_saw() {
         ("ployz-system", true, RpcErrorCode::InvalidArgument),
         // An Environment runs it, or a Patch stages it.
         ("shop--prod", true, RpcErrorCode::Conflict),
+        // A container runs in it.
+        ("hook", true, RpcErrorCode::Conflict),
         // A Server that didn't answer could run a Service in it.
         ("left", false, RpcErrorCode::Unavailable),
         ("gone", false, RpcErrorCode::Unavailable),

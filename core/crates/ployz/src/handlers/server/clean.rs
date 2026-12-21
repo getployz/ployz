@@ -1,15 +1,15 @@
-//! `server clean`: remove a Namespace the Servers hold Containers or Volumes in that no
-//! Environment runs or stages, such as one a teardown left half done. Its Volumes' data
-//! goes to each Server's Trash.
+//! `server clean`: delete the Volumes of a Namespace that no Environment runs or stages,
+//! such as one a teardown left half done. Their data goes to each Server's Trash.
 
 use std::collections::BTreeSet;
 
 use clap::{ArgMatches, Command};
 use ployz_client::cluster_teardown::{SeenNamespaces, TeardownClientExt as _};
-use ployz_client::deploy::{DeployClientExt as _, VolumeFate};
+use ployz_client::deploy::lease::LeaseError;
+use ployz_client::namespace_clean::{self, CleanError};
 use ployz_core::{
-    DataLoss, DeployOutcome, DockerVolumeId, ExecutionError, Hint, Namespace, NamespaceObservation,
-    RpcErrorCode, ServiceName, UnconfirmedDataLoss,
+    DeployOutcome, DockerVolumeId, ExecutionError, Hint, Namespace, NamespaceObservation,
+    RpcErrorCode,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -21,15 +21,15 @@ use crate::ui::{self, Gaps, Table};
 pub(crate) fn command(command: Command) -> Command {
     base(
         command,
-        "Remove a Namespace your Servers hold that no Environment runs; lists them without --namespace",
+        "Delete the Volumes of a Namespace no Environment runs; lists them without --namespace",
     )
     .long_about(
-        "Remove a Namespace your Servers hold containers or Volumes in that no Environment \
-         runs or stages, such as one a failed teardown left behind: its containers, and its \
-         Volumes, whose data goes to each Server's Trash for 7 days. Without --namespace, \
-         lists those Namespaces. It lists what goes and asks yes or no; --yes answers it, and \
-         without a terminal or --yes it fails with exit 4. It refuses while a Server doesn't \
-         answer, and for a plain Docker volume, whose data would skip the Trash.",
+        "Delete the Volumes of a Namespace that no Environment runs or stages, such as one a \
+         failed teardown left behind. Their data goes to each Server's Trash for 7 days. \
+         Without --namespace, lists those Namespaces. It lists the Volumes and asks yes or no; \
+         --yes answers it, and without a terminal or --yes it fails with exit 4. It refuses \
+         while a Server doesn't answer, for a plain Docker volume, whose data would skip the \
+         Trash, and when the Namespace changed since you said yes.",
     )
     .arg(
         value("namespace", None)
@@ -39,22 +39,17 @@ pub(crate) fn command(command: Command) -> Command {
     .arg(crate::cli::yes("Remove it without asking").requires("namespace"))
 }
 
-/// A Namespace no Environment runs or stages, and what removing it takes.
+/// A Namespace no Environment runs or stages, and the Volumes cleaning it deletes.
 #[derive(Serialize)]
 struct Stray {
     namespace: Namespace,
-    services: Vec<ServiceName>,
     volumes: Vec<DockerVolumeId>,
 }
 
 impl From<&NamespaceObservation> for Stray {
     fn from(observed: &NamespaceObservation) -> Self {
-        let services: BTreeSet<_> = (observed.services.iter())
-            .map(|service| service.name.clone())
-            .collect();
         Self {
             namespace: observed.name.clone(),
-            services: services.into_iter().collect(),
             volumes: observed.volumes.clone(),
         }
     }
@@ -91,51 +86,48 @@ pub(crate) fn clean(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         .transpose()?;
     let context = matches.get_one::<String>("context").map(String::as_str);
     let runtime = runtime()?;
-    let (mut client, seen, held, live_gaps) = runtime.block_on(async {
+    let (mut client, mut seen, held, live_gaps) = runtime.block_on(async {
         let mut client = route::connect(matches, context).await?;
         let (listed, live_gaps) = authoring::environments_on(matches, context, &mut client).await?;
         let seen = client.namespaces().await?;
         let held: BTreeSet<Namespace> = listed.into_iter().map(|listed| listed.namespace).collect();
         Ok::<_, Error>((client, seen, held, live_gaps))
     })?;
-    let complete = seen.gaps.is_complete() && live_gaps.is_complete();
+    // A Server that missed either read could run a Service in a Namespace that looks stray.
+    seen.gaps.extend(&live_gaps.failures, &live_gaps.omitted);
+    let complete = seen.gaps.is_complete();
     let Some(namespace) = named else {
         return list(root, &seen, &held, out);
     };
     let stray = Stray::from(judge(&namespace, &seen, &held, complete)?);
-    let retry = again(root, &namespace);
-    let loss = runtime
-        .block_on(client.data_loss_if_namespace_destroyed(&namespace, VolumeFate::Destroy))?;
     crate::yes::ask(
         matches,
-        &removes(&stray, &seen.gaps),
+        &deletes(&stray, &seen.gaps),
         &format!("Remove Namespace {namespace}?"),
         "Nothing removed.",
-        retry,
+        again(root, &namespace),
     )?;
-    let confirmation = loss
-        .confirm_names(loss.data_loss.iter().map(DataLoss::name))
-        .map_err(UnconfirmedDataLoss::into_rpc_error)?;
-    let outcome = runtime.block_on(async {
-        let token = crate::cancellation::on_ctrl_c();
-        client
-            .destroy_namespace(&namespace, &confirmation, VolumeFate::Destroy, &token, None)
-            .await
-    })?;
+    // Exactly what the person saw and said yes to, under a lease no Deploy shares.
+    let shown: BTreeSet<DockerVolumeId> = stray.volumes.iter().cloned().collect();
+    let outcome = runtime
+        .block_on(async {
+            let token = crate::cancellation::on_ctrl_c();
+            namespace_clean::clean(&mut client, &namespace, &shown, &token).await
+        })
+        .map_err(|error| refused(&namespace, error))?;
     let removed = matches!(outcome, DeployOutcome::Success { .. });
     let report = Cleaned {
         namespace,
         volumes: stray.volumes,
         outcome,
     };
-    let done = out.reply(&report, || match (removed, report.volumes.len()) {
-        (true, 0) => ui::stream(format_args!("Removed Namespace {}.", report.namespace)),
-        (true, _) => ui::stream(format_args!(
+    let done = out.reply(&report, || match removed {
+        true => ui::stream(format_args!(
             "Removed Namespace {}. Its Volumes are in the Trash for 7 days: \
              ployz volume trash ls --server SERVER",
             report.namespace
         )),
-        (false, _) => ui::stream(format_args!(
+        false => ui::stream(format_args!(
             "Removing Namespace {} didn't finish; run the same command again.",
             report.namespace
         )),
@@ -146,12 +138,49 @@ pub(crate) fn clean(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     }
 }
 
-/// Every Namespace the Servers hold that no Environment runs or stages.
+/// Why the clean changed nothing.
+fn refused(namespace: &Namespace, error: CleanError) -> Error {
+    let unavailable = |message: String| {
+        Error::detailed(
+            RpcErrorCode::Unavailable,
+            message,
+            json!({ "namespace": namespace }),
+        )
+    };
+    match error {
+        CleanError::Changed => Error::detailed(
+            RpcErrorCode::Conflict,
+            format!(
+                "{namespace} changed since you said yes. Nothing removed; run the command again to see it now."
+            ),
+            json!({ "namespace": namespace }),
+        ),
+        CleanError::Lease(LeaseError::Held { .. }) => unavailable(format!(
+            "A deploy is running in {namespace}. Nothing removed."
+        )),
+        CleanError::Unreached { .. } => unavailable(format!(
+            "A Server that holds a Volume of {namespace} didn't answer. Nothing removed."
+        )),
+        CleanError::Incomplete(reason) => {
+            unavailable(format!("{reason}. Nothing removed from {namespace}."))
+        }
+        CleanError::Lease(LeaseError::Refused { source, .. }) | CleanError::Read(source) => {
+            Error::from(source)
+        }
+    }
+}
+
+/// Every Namespace the Servers hold only Volumes in, which no Environment runs or stages.
 fn strays<'a>(
     seen: &'a SeenNamespaces,
     held: &'a BTreeSet<Namespace>,
 ) -> impl Iterator<Item = &'a NamespaceObservation> {
-    (seen.namespaces.iter()).filter(|observed| !held.contains(&observed.name))
+    (seen.namespaces.iter()).filter(|observed| !runs(observed, held))
+}
+
+/// Whether `observed` runs or stages anything: a Namespace with a container runs it.
+fn runs(observed: &NamespaceObservation, held: &BTreeSet<Namespace>) -> bool {
+    held.contains(&observed.name) || !observed.services.is_empty()
 }
 
 fn list(
@@ -165,13 +194,12 @@ fn list(
         .first()
         .map(|first| again(root, &first.namespace).line());
     let mut table = Table::new(
-        ["NAMESPACE", "SERVICES", "VOLUMES"],
+        ["NAMESPACE", "VOLUMES"],
         "Every Namespace on the Servers that answered runs or is staged.",
     );
     for stray in &strays {
         table.row([
             stray.namespace.to_string(),
-            names_or_none(&stray.services),
             volume_names(&stray.volumes, &seen.gaps),
         ]);
     }
@@ -203,7 +231,11 @@ fn judge<'a>(
             "{namespace} is Ployz's own Namespace. Nothing removed."
         )));
     }
-    if held.contains(namespace) {
+    let found = seen
+        .namespaces
+        .iter()
+        .find(|observed| &observed.name == namespace);
+    if held.contains(namespace) || found.is_some_and(|found| runs(found, held)) {
         return Err(Error::detailed(
             RpcErrorCode::Conflict,
             format!(
@@ -213,10 +245,6 @@ fn judge<'a>(
         )
         .hint(Hint::Next("ployz env ls".into())));
     }
-    let found = seen
-        .namespaces
-        .iter()
-        .find(|observed| &observed.name == namespace);
     let found = match (found, complete) {
         (Some(found), true) => found,
         (None, true) => {
@@ -253,23 +281,15 @@ fn judge<'a>(
     Ok(found)
 }
 
-/// What removing `stray` does, a line each.
-fn removes(stray: &Stray, gaps: &Gaps) -> Vec<String> {
-    let containers = match stray.services.as_slice() {
-        [] => None,
-        services => Some(format!(
-            "The containers of {} are removed.",
-            joined(services)
-        )),
-    };
-    containers
-        .into_iter()
-        .chain(stray.volumes.iter().map(|volume| {
+/// What cleaning `stray` deletes, a line each.
+fn deletes(stray: &Stray, gaps: &Gaps) -> Vec<String> {
+    (stray.volumes.iter())
+        .map(|volume| {
             format!(
                 "Volume {} goes to the Trash for 7 days.",
                 on_server(volume, gaps)
             )
-        }))
+        })
         .collect()
 }
 
@@ -280,13 +300,6 @@ fn again(root: &ArgMatches, namespace: &Namespace) -> Rerun {
 
 fn on_server(volume: &DockerVolumeId, gaps: &Gaps) -> String {
     format!("{} on {}", volume.name, gaps.name(&volume.machine_id))
-}
-
-fn names_or_none(services: &[ServiceName]) -> String {
-    match services {
-        [] => "(none)".to_owned(),
-        services => joined(services),
-    }
 }
 
 fn volume_names(volumes: &[DockerVolumeId], gaps: &Gaps) -> String {
