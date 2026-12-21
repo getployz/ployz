@@ -12,7 +12,7 @@ import { InngestClient } from "#/modules/inngest/client";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { AppConfig } from "#/server/config.server";
 import { DatabaseLive } from "#/server/database.server";
-import { testConfigEnvironment } from "#/test/config-environment";
+import { appPolarEnvironment, testConfigEnvironment } from "#/test/config-environment";
 import { postgresTestDatabase } from "#/test/postgres";
 
 const configFile = fileURLToPath(new URL("../../../vite.config.ts", import.meta.url));
@@ -26,7 +26,7 @@ it(
     Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const testDatabase = yield* postgresTestDatabase;
       const configLayer = AppConfig.layer.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({
-        env: { ...testConfigEnvironment(), NODE_ENV: "test", DATABASE_URL: testDatabase.url.href },
+        env: { ...testConfigEnvironment(), ...appPolarEnvironment(), NODE_ENV: "test", DATABASE_URL: testDatabase.url.href },
       }))));
       const authLayer = AuthLive.pipe(Layer.provide(Layer.mergeAll(
         configLayer,
