@@ -2,23 +2,23 @@
 name: verify-published-acks
 description: Check the proxy answers that let a rolling Deploy, LastIn, a dependency or boot cleanup advance. Use for changes to Ackers, RouteEvidence, live_routes, the proxy reads, fenced retirement, copy rotation, the publish and cleanup waits, or the choice of which copies publish a hostname.
 covers:
-  - core/crates/ployz-client/src/deploy/cleanup.rs
-  - core/crates/ployz-client/src/deploy/exec/mod.rs
-  - core/crates/ployz-client/src/deploy/exec/publish.rs
-  - core/crates/ployz-client/src/deploy/machine_calls.rs
-  - core/crates/ployz-client/src/deploy/schedule.rs
-  - core/crates/ployz-core/src/rpc/ingress.rs
-  - core/crates/ployz-core/src/service/serving.rs
-  - core/crates/ployz-decide/src/caddy_load.rs
-  - core/crates/ployz-decide/src/fenced_skip.rs
-  - core/crates/ployz-decide/src/route_acks.rs
-  - core/crates/ployz-model/src/domain/spec.rs
-  - core/crates/ployzd-api/src/machine_api/local.rs
-  - core/crates/ployzd-core/src/boot_pass.rs
-  - core/crates/ployzd-core/src/live_routes.rs
-  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
-  - core/crates/ployzd-core/src/route_acks.rs
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+  - core/crates/ployz-client/src/deploy/cleanup.rs: wait_listed_until, wait_none_listed, send_out_retrying_last_in, routed_elsewhere, retire_listed, ProxyWait::skips
+  - core/crates/ployz-client/src/deploy/exec/mod.rs: PlanFacts::proxy_wait, PlanFacts::publishes_hostname
+  - core/crates/ployz-client/src/deploy/exec/publish.rs: publish_group, owner_sees_no_proxy_routing, route_new, wait_new_routes
+  - core/crates/ployz-client/src/deploy/machine_calls.rs: read_live_routes, listed_copies
+  - core/crates/ployz-client/src/deploy/schedule.rs: Schedule::publishing_service, Schedule::dependencies
+  - core/crates/ployz-core/src/rpc/ingress.rs: Asked, Routed, RoutesRead, routes_all, routes_none, Unacked
+  - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view, proxy_routes, publishes_hostname_anywhere
+  - core/crates/ployz-decide/src/caddy_load.rs: RouteEvidence, RouteEvidence::settled, RouteEvidence::widened, RouteEvidence::answer
+  - core/crates/ployz-decide/src/fenced_skip.rs: PlannedCopies, fenced_retry_has_nothing_stale
+  - core/crates/ployz-decide/src/route_acks.rs: Ackers, Ackers::listed, Ackers::complete, Ackers::unacked
+  - core/crates/ployz-model/src/domain/spec.rs: publishes_hostname
+  - core/crates/ployzd-api/src/machine_api/local.rs: read_live_routes
+  - core/crates/ployzd-core/src/boot_pass.rs: SETTLE, pass, judge
+  - core/crates/ployzd-core/src/live_routes.rs: LiveRoutes, Heard::routes_in, covers, read_out
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs: routed, last_in, guard_reads
+  - core/crates/ployzd-core/src/route_acks.rs: Membership, required_ackers
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify published acknowledgements
@@ -61,6 +61,6 @@ Trace a failure through the reader's list, the question, send and delivery, the 
 
 ## Limits
 
-Two proxies, one entry, one run, two copies and a stray. Each enabled restart has one occurrence per role. One lapse can hide one proxy or the entire list. Each reply is an observation at one instant. The model abstracts the stream, timers, reader sharing, stop-first deploys, drains and health beyond running or stopped. It assumes an entry eventually learns the copies.
+Two proxies, one entry, one run, two copies and a stray. Every copy routes under one name: a rename's copies left under the old name, which the waits, the fenced skip and LastIn read under the name each routes, are out. LastIn's sibling sits on another Machine, so its local-sibling read (a copy leaving there too, or not serving) is out. Each enabled restart has one occurrence per role. One lapse can hide one proxy or the entire list. Each reply is an observation at one instant. The model abstracts the stream, timers, reader sharing, stop-first deploys, drains and health beyond running or stopped. It assumes an entry eventually learns the copies.
 
 Use `route_watch` for shared rounds and the paused-clock lane tests for timing and address changes. Use `caddy_load::serving_bound` for the live DNS and Caddy check, including the conditions for a DNS-only answer. This model consumes `Routed::confirmed`. It does not simulate DNS or a disabled proxy separately. Copies without a hostname skip the proxy wait.

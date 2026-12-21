@@ -1,16 +1,17 @@
 //! - Cloud's `Grant`: `admit_grant` restates `LocalMachine::admit_rule_grant`
-//!   (ployzd-core's machine/local_machine/rule_grant.rs), with the pick's floor and the
-//!   spend in `ConsumptionLog::consume_rule_proof` (consumption.rs), and the cache in
-//!   `cache_scope` (ployz's handlers/build/rule.rs, called from `built_under_rule` in
-//!   handlers/build.rs) and `AutoDeployRule::build_policy` (ployz-authority's
-//!   authority/rule.rs).
+//!   (ployzd-core's machine/local_machine/rule_grant.rs), reached from Cloud's relay and
+//!   from `rule_runner_grant` (rule_runner.rs), with the pick's floor and the spend in
+//!   `ConsumptionLog::consume_rule_proof` (consumption.rs). The cache is
+//!   `AutoDeployRule::build_policy` (ployz-authority's authority/rule.rs), whose `Off`
+//!   for a pick `cache_scope` (ployz's handlers/build/rule.rs) reads.
 //! - Cloud's `ServerBuild`: `admit_server_build` restates `LocalMachine::check_rule_build`
 //!   (rule_deploy.rs), called from build/source.rs and `still_approved` in ployzd-core's
 //!   build.rs, then the branch-head check in build/source.rs, and `SealingKey::rule_built`
 //!   (sealing_key.rs).
 //! - Cloud's `Create`: `admit_create` restates `admit_rule_deploy` and
 //!   `rule_deploy_admitted` (rule_deploy.rs) with `AutoDeployRule::verify_creation`,
-//!   `rule_floor`, `issued_floor`, and `holds` and `issue` over `VerifiedBuild::input`.
+//!   `rule_floor`, `issued_floor`, and `holds` and `issue` over `VerifiedBuild::input`,
+//!   reached from Cloud's relay and from `rule_runner_deploy` (rule_runner.rs).
 //! - Cloud's `KeptStart`: `admit_kept` restates `Standing::admits` on `AdmittedBy::Rule`
 //!   and its `selected: KeptSelected` (admission.rs).
 //! - `verify_selected` restates `AutoDeployRule::verify_selected` (rule.rs), its signer

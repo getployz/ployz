@@ -2,21 +2,27 @@
 name: verify-selected-commit
 description: Model-check a person's pick of an older commit (SelectedCommit, CommitAuthority::Selected) against each Machine's rule gates, a breached Cloud that replays any stored rule, statement, claim, VerifiedBuild or commit input to any Service on any Machine, a new generation or the rule's end, a key removal, a forget, a push, and Machines that learn changes on their own and crash, with the Stateright model in core/crates/ployz-verify/src/selected_commit.rs. Use when a change touches SelectedCommit, RuleBodyDigest, verify_selected, Ask::Selected, build_policy or cache_scope, admit_rule_grant (rule_grant.rs), admit_rule_deploy, check_rule_build, issued_floor, holds or issue (rule_deploy.rs), SealingKey::rule_built, VerifiedBuild::input or verify_creation (ployz-authority's rule.rs), mark_rule or check_mark (consumption.rs), ployz_decide::rule_mark, rule_floor, or AdmittedBy::Rule's selected arm in Standing::admits.
 covers:
-  - core/crates/ployz-authority/src/authority/rule.rs
-  - core/crates/ployz-authority/src/authority/scope.rs
-  - core/crates/ployz-authority/src/authority/trusted_key.rs
-  - core/crates/ployz-decide/src/rule_mark.rs
-  - core/crates/ployz-decide/src/service_floor.rs
-  - core/crates/ployz/src/handlers/build.rs
-  - core/crates/ployzd-api/src/machine_api/local.rs
-  - core/crates/ployzd-core/src/build.rs
-  - core/crates/ployzd-core/src/build/source.rs
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs
-  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
-  - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs
-  - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs
-  - core/crates/ployzd-core/src/sealing_key.rs
-sync: 1e8715b35b01c649d7e9fcd8b4ec36eb7772f961
+  - core/crates/ployz-authority/src/authority/rule.rs: AutoDeployRule::build_policy, AutoDeployRule::verify_selected, AutoDeployRule::verify_authority, AutoDeployRule::verify_creation, VerifiedBuild::input, SelectedCommit, RuleBodyDigest, CommitAuthority
+  - core/crates/ployz-authority/src/authority/scope.rs: Ask
+  - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys::covers
+  - core/crates/ployz-decide/src/rule_mark.rs: Mark, Mark::supersedes, Mark::rises_to, Mark::admits
+  - core/crates/ployz-decide/src/service_floor.rs: admits
+  - core/crates/ployz/src/handlers/build/rule.rs: build_service, cache_scope
+  - core/crates/ployzd-api/src/machine_api/local.rs: admit_rule_grant
+  - core/crates/ployzd-core/src/build.rs: still_approved
+  - core/crates/ployzd-core/src/build/source.rs: captured, held_rule_build
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::mark_rule, check_mark, ConsumptionLog::consume_rule_proof
+  - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: admit_rule_deploy, rule_deploy_admitted, check_rule_build, rule_floor, issued_floor, holds, issue
+  - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs: admit_rule_grant
+  - core/crates/ployzd-core/src/machine/local_machine/rule_runner.rs: rule_runner_grant, rule_runner_deploy
+  - core/crates/ployzd-core/src/sealing_key.rs: SealingKey::rule_built
+removed:
+  - core/crates/ployz/src/handlers/build.rs: built_under_rule
+  - core/crates/ployz/src/handlers/build/rule.rs: CheckedIn
+  - core/crates/ployz/src/handlers/deploy/approve.rs
+  - core/crates/ployz-store/src/deployment/pick.rs
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify a selected commit
@@ -61,7 +67,7 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `no_body_hash` | `rule_body_sha256` against the body's SHA-256 | `s_binds_the_rule_body`, `SECRETS_ONLY_SIGNED` (body B at the same generation) |
 | `mac_crosses_generations` | The VerifiedBuild MAC over the body, and `claim.generation == rule.generation` | `a_verified_build_stays_in_its_generation`, `NO_CROSS_GENERATION` |
 | `sha_as_commit` | `commit == grant.commit` (the checked-out commit), using GitHub's `sha` instead | `the_checked_out_commit_is_the_one_s_names`, `CHECKED_OUT_IS_SIGNED` |
-| `cache_on` | `cache_scope` is `None` for Selected, and the policy forces `cache: Off` | `a_picked_build_never_shares_the_head_cache`, `NO_SHARED_CACHE` |
+| `cache_on` | `build_policy` forces `cache: Off` for Selected, so `cache_scope` is `None` | `a_picked_build_never_shares_the_head_cache`, `NO_SHARED_CACHE` |
 | `kept_start_skips_selected` | `AdmittedBy::Rule`'s `selected` signer and floor at a kept start | `a_kept_start_rechecks_s`, `TRUST_AND_FLOOR_LIVE` |
 | `ended_unchecked` | The grant's `rule.ended` refusal | `an_ended_rule_grants_nothing`, `ENDED_STAYS_ENDED` |
 | `server_build_takes_pick` | `verify_authority`'s refusal of `ChargedAuthority::Selected` in `check_rule_build` | `a_server_build_refuses_a_pick`, `SECRETS_ONLY_SIGNED` |
@@ -75,6 +81,8 @@ Each failing path prints as a numbered story. Every Cloud step names the gate it
 ## Bounds and blind spots
 
 One rule ID and one repository, so the Cluster, Namespace, repository, ref, workflow and builder checks hold for every request and are left out. Preview rules are out. Every Machine is in `rule.machines`. One forget, of `web`'s floor. A VerifiedBuild is kept only for P. The Sealed digest and the spent `jti` hold for every request: a re-dispatch is the same consent. The builder's checkout is folded into the grant: the audience binds the dispatch input as `grant.commit`. The mark is the real `ployz_decide::rule_mark::Mark`, so an end beats a live body at its own generation; only the both-ends run signs both. Server builds run apart from grants and creates; their VerifiedBuild is left out, since it is of the head, which an online create of P already receipts.
+
+On main no shipped path signs or builds a pick: the CLI's signing, Cloud's pick and the builder's Selected check-in went with ployz-store, and a rule build (`build_service`) now asks every grant for the head. They are under `removed:` pending their return. The Machine gates the model copies still take a Selected authority from Cloud's relay or a runner (`rule_runner_grant`, `rule_runner_deploy`), so the model still holds them to S.
 
 Not covered: the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
 
