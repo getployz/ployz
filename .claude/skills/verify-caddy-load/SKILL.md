@@ -3,18 +3,18 @@ name: verify-caddy-load
 description: Check the Caddy load, its restart file, DNS confirmation and live route answers on a Server. Use after changing Publisher, Serving, CaddyLoad, RouteEvidence, proxy_proof or confirmed.
 covers:
   - core/crates/ployz-core/src/private_fs.rs
-  - core/crates/ployz-decide/src/caddy_load.rs
-  - core/crates/ployz-decide/src/caddy_load/serving.rs
+  - core/crates/ployz-decide/src/caddy_load.rs: CaddyLoad, PassOutcome, RouteEvidence, CaddyFile, Probe, Applied, Through, CaddyLoad::skip, CaddyLoad::after, CaddyLoad::claim, RouteEvidence::settled, RouteEvidence::widened
+  - core/crates/ployz-decide/src/caddy_load/serving.rs: ProxyProof, ProxySeen, proxy_proof, confirmed
   - core/crates/ployz-model/src/domain/ingress.rs
-  - core/crates/ployzd-core/src/certificates/service.rs
+  - core/crates/ployzd-core/src/certificates/service.rs: prune_unserved
   - core/crates/ployzd-core/src/dns/publication.rs
-  - core/crates/ployzd-core/src/dns/service.rs
-  - core/crates/ployzd-core/src/docker/mod.rs
-  - core/crates/ployzd-core/src/ingress.rs
-  - core/crates/ployzd-core/src/ingress/caddy.rs
-  - core/crates/ployzd-core/src/serving.rs
-  - core/crates/ployzd-volplugin/src/filesystem.rs
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+  - core/crates/ployzd-core/src/dns/service.rs: DnsService::publish, DnsService::floor, Publish
+  - core/crates/ployzd-core/src/docker/mod.rs: runs_ingress_proxy
+  - core/crates/ployzd-core/src/ingress.rs: Publisher, Publisher::apply, Publisher::recheck, PublishedRoutes, through_admin, through_file, name_files, settle
+  - core/crates/ployzd-core/src/ingress/caddy.rs: Admin, Admin::load, Admin::marker_after, Admin::listening, write_config, Marker::fresh
+  - core/crates/ployzd-core/src/serving.rs: Serving, Serving::run
+  - core/crates/ployzd-volplugin/src/filesystem.rs: atomic_write, set_ployz_group
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify a serving change
