@@ -59,9 +59,6 @@ Main has removed part of what it copies, and bring-back PRs are coming, so those
 
 - The Store-write arms (`store_gate`, `send_store` and the Save, Deploy, Retry, RemovalRetry, ShutDown, Remove, Cancel, Move and Latest commands) copy the Config Store, which b045754529 deleted with `ployz-store`.
 - Cloud's half of the Drain and the Proposal path (`drainServer`, `executeDrainOnce`, `stillCovered`, `drainRefusal`, `drainPlan`, `runCall`, `writeCall`, `decideProposal`, `handleConfigRequest`, and `callCloud`'s `act`) went in 3902661091, and `writeDecided` in 7f6376ffac. 3902661091 also dropped `gateOperation`'s branch for a dashboard caller carrying `approved`, the exact compare `send_drain` and `gate_skips_yes` copy. `removed:` can't name a branch, so bring it back with `operations.server.ts`.
-- The Engine's half of the Drain (`drain.rs`) and the Machine routes are still on main, and so are `gateOperation`'s `you:destroys` compare, `decide` and `PERSON_ONLY`.
-
-When a `removed:` entry comes back, `scripts/verify-drift.py` fails until you move it under `covers:` and reread its arm against it.
 
 ## Run it
 
@@ -167,7 +164,7 @@ Reread these when a diff touches them:
 - `core/crates/ployz-client/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not; `DrainScope::includes`.
 - `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd-core/src/machine/local_machine/admission.rs`: the `Scope::Full` arm (how a user's Global reaches a Drain).
 - `core/crates/ployzd-core/src/machine/local_machine/turns.rs`: `admit_installation`, `finish_mutation`, `finish_shared`, `finish_members`, `finish_keys`, `finish_volume_delete`, `finish_service`, `finish_create`, `finish_admitted`, `finish_installed`, and `Installed`'s `exclusive_turn`, `service_turn`, `free_turn` and `stop_turn`.
-- `core/crates/ployzd-core/src/machine/local_machine.rs`: `require_management_access`; `local_machine/call.rs`: `checked_under` and `scope_as_it_stands`, which refuse under the turn a key no slot or live approval accepts, and a caller the keys now hold read-only. `Action::Revoke` stands for each way the caller's key stops counting: `set_device` removes its Device, its browser or visitor approval lapses or is removed, or a newer approval narrows it to read-only (726b2e23e3, 0ed5c8a472, 32994ba083).
+- `core/crates/ployzd-core/src/machine/local_machine.rs`: `require_management_access`; `local_machine/call.rs`: `checked_under` and `scope_as_it_stands`, which refuse under the turn a key no slot or live approval accepts, and a caller the keys now hold read-only. `Action::KeyStopsCounting` stands for each way the caller's key stops counting: `set_device` removes its Device, its browser or visitor approval lapses or is removed, or a newer approval narrows it to read-only (726b2e23e3, 0ed5c8a472, 32994ba083).
 - `core/crates/ployzd-core/src/machine/local_machine/container.rs`: the turns `ContainerStep::StopThenRemove`, `ContainerStep::Remove` and `stop_out_of_rotation` take inside `finish_installed` work; `private_access.rs` and `ingress_doors.rs`: their `exclusive_turn` calls.
 - `core/crates/ployzd-core/src/machine/local_machine/departure.rs`: `forget`, `admit_removal`.
 - `core/crates/ployzd-core/src/machine/local_machine/management_client.rs`: `set_device`, and `switch.rs`: `finish_key_change`.

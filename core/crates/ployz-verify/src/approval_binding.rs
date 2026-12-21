@@ -31,12 +31,10 @@
 //!   it last reported them. It stops answering the Engine's listing before the Engine's
 //!   second read (`Action::Unlisted`). Cloud and the Engine observe it apart (bet 1).
 //! - **The remover** revokes the caller's management access on a Machine once
-//!   (`Action::Revoke`): a Full caller's `set_device` removes the Device and its slot under
+//!   (`Action::KeyStopsCounting`): a Full caller's `set_device` removes the Device and its slot under
 //!   `finish_key_change`, which takes `finish_keys`: the switch, the create lock and the
 //!   gate exclusive (`ployzd-core/src/machine/local_machine/management_client.rs`,
-//!   `switch.rs`). A browser's or visitor's key stops counting the same way, at any step:
-//!   its approval lapses on the Machine's clock (`live_client`), a key step removes it, or
-//!   a newer approval narrows it to read-only, which `checked_under` refuses.
+//!   `switch.rs`).
 //!
 //! Each gate is restated by hand from the function it copies, with each shortcut that once
 //! skipped the digest comparison as a `Broken` flag that restores it:
@@ -342,8 +340,7 @@ enum Why {
     EngineGlobal,
     /// The Engine's `chosen_on` got no listing from the drained Server (`Unobservable`).
     Unobservable,
-    /// `ManagementRevoked`: no slot or live approval accepts the caller's key; or
-    /// `ReadOnly`: the keys now hold it read-only.
+    /// `ManagementRevoked`: no slot accepts the caller's key.
     Revoked,
 }
 
@@ -544,14 +541,14 @@ enum Action {
     /// The editor moves the plan.
     Edit(Plan),
     /// A user Global lands on the drained Server, a Service the Drain's scope chose or not.
-    Global { chosen: bool },
+    Global {
+        chosen: bool,
+    },
     /// The drained Server stops answering Cloud's probes.
     Silent,
     /// The drained Server stops answering the Engine's listing.
     Unlisted,
-    /// The caller's key stops counting: the remover revokes it, or its approval lapses or
-    /// narrows to read-only.
-    Revoke,
+    KeyStopsCounting,
     /// The executor sends its request.
     Send,
     /// Cloud's second Store call, with the yes (before f06d2a6351).
@@ -899,7 +896,7 @@ impl Model for ApprovalBinding {
         }
         self.server_changes(state, actions);
         if self.command.machine() && state.trusted {
-            actions.push(Action::Revoke);
+            actions.push(Action::KeyStopsCounting);
         }
         match state.exec {
             Exec::Ready => actions.push(Action::Send),
@@ -941,7 +938,7 @@ impl Model for ApprovalBinding {
                 });
             }
             Action::Unlisted => state.unlisted = true,
-            Action::Revoke => state.trusted = false,
+            Action::KeyStopsCounting => state.trusted = false,
             Action::Send => match self.command {
                 Command::Store(write) => self.send_store(&mut state, write),
                 Command::Drain => self.send_drain(&mut state),
@@ -1293,7 +1290,7 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
                 .to_owned()
         }
         Action::Unlisted => "server: it stops answering the Engine's listing".to_owned(),
-        Action::Revoke => {
+        Action::KeyStopsCounting => {
             "remover: set_device removes the Device and its slot under finish_keys, the gate exclusive"
                 .to_owned()
         }
