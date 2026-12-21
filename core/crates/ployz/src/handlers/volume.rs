@@ -205,7 +205,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
 
 /// Each draft in `patch` that mounts Managed Volume `name`, with the size and birth it
 /// declares.
-fn declared(
+pub(super) fn declared(
     patch: &Patch,
     name: &DockerVolumeName,
 ) -> Vec<(ServiceName, ProvisionedVolumeMaximumBytes, VolumeBirth)> {

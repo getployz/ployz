@@ -7,6 +7,7 @@ use std::num::NonZeroU64;
 
 use base64::Engine as _;
 use clap::{ArgMatches, Command};
+use ployz_core::patch::Patch;
 use ployz_core::{DockerVolumeName, Hint, ProvisionedVolumeMaximumBytes, ServiceName};
 use serde::Deserialize;
 use serde_json::json;
@@ -14,7 +15,7 @@ use serde_json::json;
 use super::authoring::{Authoring, Typed};
 use super::service::authored;
 use super::setting::Setting;
-use super::{Error, leaf_matches, place, runtime};
+use super::{Error, leaf_matches, place, runtime, volume};
 use crate::cli::{base, positional};
 use crate::ui::{self, Answer, Cell, Done, Table};
 
@@ -192,21 +193,21 @@ pub(super) fn install(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             authoring.trust_sealing(root).await?;
         }
         let base = authoring.base();
-        let staged = authoring.staged().await?;
+        let namespace = &authoring.namespace;
         for (name, spec, mounts, _) in &mut drafts {
-            let taken = base.services().any(|(_, running, _)| running == name)
-                || staged.new_services().iter().any(|draft| draft.name == *name);
-            if taken {
-                return Err(Error::conflict(format!(
-                    "{name} is already a Service in {}.",
-                    authoring.namespace
-                )));
+            if base.services().any(|(_, running, _)| running == name) {
+                return Err(taken(name, namespace));
             }
             authored::mount(&authoring, spec, mounts).await?;
         }
         authoring
             .staging
-            .update(&authoring.namespace, |patch| {
+            .update(namespace, |patch| {
+                // Checked against what is staged now, so a draft staged since is never replaced or shared.
+                let wanted: Vec<_> = (drafts.iter())
+                    .map(|(name, _, mounts, _)| (name, mounts.iter().map(|(volume, ..)| volume).collect()))
+                    .collect();
+                refuse_staged(patch, &wanted, namespace)?;
                 for (name, spec, _, sealed) in &drafts {
                     patch.put_new(spec.clone());
                     for (key, secret) in sealed.iter() {
@@ -226,7 +227,6 @@ pub(super) fn install(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         let volumes: Vec<&str> = (template.services.iter())
             .filter_map(|service| service.volume.as_ref().map(|volume| volume.name.as_str()))
             .collect();
-        let namespace = &authoring.namespace;
         let proposed = authoring.staging.proposes();
         // A Volume's first copy starts on the Server `volume add` names, so that comes first.
         let sentence = match (&volumes[..], proposed) {
@@ -245,6 +245,37 @@ pub(super) fn install(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         }
         Ok(done)
     })
+}
+
+/// Refuse a Service name a draft in `patch` already has, and a Volume a draft already mounts:
+/// `volume add` would start both drafts on one Volume.
+fn refuse_staged(
+    patch: &Patch,
+    wanted: &[(&ServiceName, Vec<&DockerVolumeName>)],
+    namespace: &ployz_core::Namespace,
+) -> Result<(), Error> {
+    for (name, volumes) in wanted {
+        if patch
+            .new_services()
+            .iter()
+            .any(|draft| draft.name == **name)
+        {
+            return Err(taken(name, namespace));
+        }
+        for volume in volumes {
+            if let Some((other, ..)) = volume::declared(patch, volume).first() {
+                return Err(Error::conflict(format!(
+                    "Volume {volume} is already staged for {other} in {namespace}."
+                ))
+                .hint(Hint::Next(format!("ployz discard {other}"))));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn taken(name: &ServiceName, namespace: &ployz_core::Namespace) -> Error {
+    Error::conflict(format!("{name} is already a Service in {namespace}."))
 }
 
 fn names(template: &Template) -> Vec<&str> {
@@ -280,6 +311,54 @@ fn generated() -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn staged(namespace: &ployz_core::Namespace, service: &str, volume: &str) -> Patch {
+        let name = ServiceName::parse(service).unwrap();
+        let volume = DockerVolumeName::parse(volume).unwrap();
+        let birth = ployz_core::VolumeBirth {
+            namespace: namespace.clone(),
+            name: volume.to_string(),
+            made_at: ployz_core::authority::Timestamp::now(),
+            nonce: ployz_core::BirthNonce::from_bytes([7; 16]),
+            adopts: None,
+            first_on: None,
+            restored: false,
+        };
+        let mut spec = serde_json::to_value(authored::draft(&name)).unwrap();
+        let graph = ployz_client::patch::volume_mount(&volume, size(5), &birth, "/data");
+        if let (Some(spec), serde_json::Value::Object(graph)) = (spec.as_object_mut(), graph) {
+            spec.extend(graph);
+        }
+        let mut patch = Patch::empty(namespace.clone());
+        patch.put_new(serde_json::from_value(spec).unwrap());
+        patch
+    }
+
+    /// Two drafts that mount one Volume would both start on it, so a template refuses a name
+    /// or a Volume that a draft staged since already has.
+    #[test]
+    fn a_staged_name_or_volume_is_refused() {
+        let namespace = ployz_core::Namespace::parse("shop--production").unwrap();
+        let patch = staged(&namespace, "db", "mysql-data");
+        let mysql = ServiceName::parse("mysql").unwrap();
+        let db = ServiceName::parse("db").unwrap();
+        let data = DockerVolumeName::parse("mysql-data").unwrap();
+        let other = DockerVolumeName::parse("mongodb-data").unwrap();
+
+        let shared = refuse_staged(&patch, &[(&mysql, vec![&data])], &namespace).unwrap_err();
+        assert!(
+            shared
+                .to_string()
+                .contains("Volume mysql-data is already staged for db"),
+            "{shared}"
+        );
+        let renamed = refuse_staged(&patch, &[(&db, vec![&other])], &namespace).unwrap_err();
+        assert!(
+            renamed.to_string().contains("db is already a Service"),
+            "{renamed}"
+        );
+        refuse_staged(&patch, &[(&mysql, vec![&other])], &namespace).unwrap();
+    }
 
     /// The catalog is bytes the dashboard reads too: every template parses, every secret a
     /// Service names is one the template makes, and every name is one the Servers accept.

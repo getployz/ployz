@@ -50,7 +50,7 @@ CEILINGS = {
     "services/backups.md": 4654,
     "services/cloudflare-tunnel.md": 4134,
     "services/configs.md": 1554,
-    "services/databases.md": 4475,
+    "services/databases.md": 4846,
     "services/domains.md": 5134,
     "services/move-copy-or-restore-a-volume.md": 2919,
     "services/private-networking.md": 13013,

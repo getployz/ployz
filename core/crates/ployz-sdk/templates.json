@@ -5,7 +5,7 @@
       "name": "Nginx",
       "summary": "A web server for static files.",
       "secrets": [],
-      "services": [{ "name": "nginx", "image": "nginx:1.29-alpine" }]
+      "services": [{ "name": "nginx", "image": "nginx:1.31-alpine" }]
     },
     {
       "id": "postgres",
@@ -107,7 +107,7 @@
       "services": [
         {
           "name": "grafana",
-          "image": "grafana/grafana:13.0",
+          "image": "grafana/grafana:13.4",
           "environment": { "GF_SECURITY_ADMIN_USER": "admin" },
           "secrets": { "GF_SECURITY_ADMIN_PASSWORD": "admin-password" },
           "volume": { "name": "grafana-data", "target": "/var/lib/grafana", "gib": 5 }

@@ -36,11 +36,15 @@ MariaDB), and `MONGO_INITDB_ROOT_PASSWORD`. **Adminer** is a web page to browse 
 Your app reaches the database at its [private address](private-networking.md), like
 `postgres.internal`, so the connection stays on your servers' private network.
 
-1. Read the password from a terminal: `ployz exec postgres -- printenv POSTGRES_PASSWORD`.
+1. Read the password from a terminal: `ployz exec postgres -- printenv POSTGRES_PASSWORD`. For
+   the others, print `MYSQL_PASSWORD`, `MARIADB_PASSWORD` or `MONGO_INITDB_ROOT_PASSWORD` from
+   `mysql`, `mariadb` or `mongodb`.
 2. In your app's **Variables**, add `DATABASE_URL` as a secret, like
    `postgres://app:PASSWORD@postgres.internal:5432/app`,
-   `mysql://app:PASSWORD@mysql.internal:3306/app` or
-   `mongodb://mongo:PASSWORD@mongodb.internal:27017`.
+   `mysql://app:PASSWORD@mysql.internal:3306/app`,
+   `mysql://app:PASSWORD@mariadb.internal:3306/app` or
+   `mongodb://mongo:PASSWORD@mongodb.internal:27017`. A MongoDB URL that names a database, like
+   `/app`, needs `?authSource=admin`.
 3. Deploy.
 
 ## Connect from your laptop
@@ -74,6 +78,9 @@ ployz exec -T postgres -- pg_dump -U app --format=custom app > postgres.dump
 
 # MySQL
 ployz exec -T mysql -- sh -c 'mysqldump --no-tablespaces -uapp -p"$MYSQL_PASSWORD" app' > mysql.sql
+
+# MariaDB
+ployz exec -T mariadb -- sh -c 'mariadb-dump -uapp -p"$MARIADB_PASSWORD" app' > mariadb.sql
 
 # MongoDB
 ployz exec -T mongodb -- sh -c 'mongodump -u mongo -p "$MONGO_INITDB_ROOT_PASSWORD" --archive' > mongo.archive
