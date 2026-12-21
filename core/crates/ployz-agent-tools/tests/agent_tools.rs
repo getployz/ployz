@@ -11,8 +11,20 @@ fn snapshot_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/agent_tools.json")
 }
 
+/// The docs tool's page list is left out: `build.rs` writes it from `docs/user`,
+/// so it changes with every docs page added, removed or renamed.
 fn compact() -> Value {
-    json!({ "title": TITLE, "description": DESCRIPTION, "instructions": INSTRUCTIONS, "tools": catalog(&[]) })
+    let mut tools = catalog(&[]);
+    let docs = tools
+        .iter_mut()
+        .find(|tool| tool.name == "docs")
+        .expect("the catalog has the docs tool");
+    let (head, _) = docs
+        .description
+        .split_once("Pages: ")
+        .expect("the docs tool lists its pages");
+    docs.description = format!("{head}Pages: <every docs/user page>.");
+    json!({ "title": TITLE, "description": DESCRIPTION, "instructions": INSTRUCTIONS, "tools": tools })
 }
 
 #[test]
