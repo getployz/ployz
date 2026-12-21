@@ -312,7 +312,7 @@
 "core/crates/ployzd-core/src/machine/local_machine/rotation.rs": 15,
 "core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs": 10,
 "core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs": 9,
-"core/crates/ployzd-core/src/machine/local_machine/rule_runner.rs": 14,
+"core/crates/ployzd-core/src/machine/local_machine/rule_runner.rs": 12,
 "core/crates/ployzd-core/src/machine/local_machine/sealing.rs": 9,
 "core/crates/ployzd-core/src/machine/local_machine/sealing_recovery.rs": 2,
 "core/crates/ployzd-core/src/machine/local_machine/settings.rs": 1,
