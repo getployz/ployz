@@ -874,3 +874,29 @@ fn a_staged_file_shows_a_lone_carriage_return_and_a_missing_final_newline() {
     };
     assert_eq!(file.lines, ["c = 3\\u{d}"]);
 }
+
+#[test]
+fn a_move_of_replicas_between_regions_at_the_same_count_is_shown() {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    let in_region = |region: &str| crate::patch::Replicas {
+        mode: crate::ServiceMode::Replicated {
+            replicas: std::num::NonZeroU32::new(2).unwrap(),
+        },
+        regions: [(
+            crate::Region::parse(region).unwrap(),
+            std::num::NonZeroU32::new(2).unwrap(),
+        )]
+        .into(),
+        rows: Vec::new(),
+    };
+    patch.stage(
+        ServiceId::parse(WEB).unwrap(),
+        ServiceName::parse("web").unwrap(),
+        Edit::Replicas(Change {
+            from: in_region("fsn"),
+            to: in_region("nbg"),
+        }),
+    );
+    let said = signed_lines(&patch, &running_web(), &BTreeSet::new()).join("\n");
+    assert!(said.contains("fsn") && said.contains("nbg"), "{said}");
+}

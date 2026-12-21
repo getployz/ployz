@@ -676,7 +676,7 @@ pub fn edit_shown(edit: &Edit, secret: Secret<'_>) -> Vec<(String, String, Strin
         Edit::Restart(change) => pair(json!(change.from), json!(change.to)),
         Edit::StopTimeout(change) => pair(json!(change.from), json!(change.to)),
         Edit::StopSignal(change) => pair(json!(change.from), json!(change.to)),
-        Edit::Replicas(change) => pair(json!(change.from.mode), json!(change.to.mode)),
+        Edit::Replicas(change) => pair(json!(change.from), json!(change.to)),
         Edit::Placement(change) => pair(json!(change.from), json!(change.to)),
         Edit::Ports(change) => pair(json!(change.from), json!(change.to)),
         Edit::PreDeploy(change) => pair(json!(change.from), json!(change.to)),

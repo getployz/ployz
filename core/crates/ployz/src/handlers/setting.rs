@@ -7,7 +7,8 @@ use std::num::NonZeroU32;
 
 use ployz_core::authority::deploy::pins_tag;
 use ployz_core::config::{
-    self, ServiceHealthcheck, ServiceSettingInput, command_healthcheck, lower_hook, lower_placement,
+    self, ServiceHealthcheck, ServiceSettingInput, command_healthcheck, http_healthcheck_port,
+    lower_hook, lower_placement,
 };
 use ployz_core::patch::{Edit, Patch, ServiceChange, edits_between, land_edits};
 use ployz_core::{
@@ -150,6 +151,7 @@ impl Setting {
         let service = spec.name.clone();
         let to = match (self, to) {
             (Self::Var(key), to) => {
+                let reading = (key == "PORT").then(|| check_reading_port(spec)).flatten();
                 match to {
                     To::Text(text) => spec
                         .container
@@ -158,6 +160,9 @@ impl Setting {
                     To::Sealed(value) => spec.container.environment.insert(key.clone(), value),
                     To::Unset => spec.container.environment.remove(key),
                 };
+                if let Some((path, timeout)) = reading {
+                    put_http_check(spec, path, None, timeout)?;
+                }
                 return Ok(());
             }
             (_, To::Sealed(_)) => {
@@ -209,6 +214,10 @@ impl Setting {
     }
 
     /// `text` as the authored setting this one is, checked by the rules the dashboard uses.
+    ///
+    /// Text that reads as a JSON array or object, or a number, is that JSON, so
+    /// `["npm","run","migrate"]` is a pre-deploy command run without a shell. Text that
+    /// starts so but isn't JSON, such as `[ -f done ] || migrate`, stays a line.
     fn authored(&self, text: &str) -> Result<ServiceSettingInput, config::ConfigError> {
         let mut value = match text.trim_start().starts_with(['[', '{']) || is_number(text) {
             true => serde_json::from_str(text).unwrap_or_else(|_| json!(text)),
@@ -535,48 +544,54 @@ pub(crate) fn every(spec: &RequestedServiceSpec) -> Vec<(Setting, Value)> {
         .collect()
 }
 
-/// An HTTP check on `port`, else the port the Service's domains share, else its PORT.
-/// With no PORT it sets PORT to the default port the check probes, as a Deploy of the
-/// setting does, so an app that reads PORT listens there.
+/// The ports the Service's domains send traffic to.
+fn routed(spec: &RequestedServiceSpec) -> Vec<std::num::NonZeroU16> {
+    (spec.ports.iter())
+        .filter_map(|port| match port {
+            ployz_core::PortPublication::Ingress { container_port, .. } => Some(*container_port),
+            ployz_core::PortPublication::Host { .. } => None,
+        })
+        .collect()
+}
+
+/// An HTTP check on `port`, chosen by the rule a Deploy of the setting uses. A check that
+/// reads PORT on a Service without one sets it to the port probed, as that Deploy does.
 fn put_http_check(
     spec: &mut RequestedServiceSpec,
     path: String,
     port: Option<u16>,
     timeout_seconds: u16,
 ) -> Result<(), Error> {
-    let routed: std::collections::BTreeSet<u16> = (spec.ports.iter())
-        .filter_map(|port| match port {
-            ployz_core::PortPublication::Ingress { container_port, .. } => {
-                Some(container_port.get())
-            }
-            ployz_core::PortPublication::Host { .. } => None,
-        })
-        .collect();
-    let environment = &mut spec.container.environment;
-    let port = match (port, routed.len()) {
-        (Some(port), _) => Some(port),
-        (None, 1) => routed.first().copied(),
-        (None, _) => match environment.get("PORT") {
-            None => {
-                let port = config::DEFAULT_SERVICE_PORT;
-                environment.insert("PORT".into(), EnvValue::Text(port.to_string()));
-                Some(port)
-            }
-            Some(value) => value.text().and_then(|text| text.parse().ok()),
-        },
-    };
-    let port = port.and_then(std::num::NonZeroU16::new).ok_or_else(|| {
-        Error::usage(format!(
-            "{}.healthcheck needs a port: give one, as in {{\"path\":\"/health\",\"port\":3000}}, or set PORT to 1 to 65535.",
-            spec.name
-        ))
-    })?;
+    let (port, reads) =
+        http_healthcheck_port(port, &routed(spec), &spec.container.environment).map_err(
+            |_| {
+                Error::usage(format!(
+                    "{}.healthcheck needs a port: give one, as in {{\"path\":\"/health\",\"port\":3000}}, or set PORT to 1 to 65535.",
+                    spec.name
+                ))
+            },
+        )?;
+    if reads {
+        (spec.container.environment)
+            .entry("PORT".into())
+            .or_insert_with(|| EnvValue::Text(port.to_string()));
+    }
     spec.container.healthcheck = Some(HealthcheckSpec::Http(HttpHealthcheck {
         path,
         port,
         timeout_seconds,
     }));
     Ok(())
+}
+
+/// The HTTP check of `spec` that probes the port PORT gives it, so a new PORT moves it.
+pub(crate) fn check_reading_port(spec: &RequestedServiceSpec) -> Option<(String, u16)> {
+    let Some(HealthcheckSpec::Http(check)) = &spec.container.healthcheck else {
+        return None;
+    };
+    let (port, reads) =
+        http_healthcheck_port(None, &routed(spec), &spec.container.environment).ok()?;
+    (reads && port == check.port).then(|| (check.path.clone(), check.timeout_seconds))
 }
 
 /// A start command or entrypoint, split as a shell would. Unset is an empty one, the image's own.
@@ -719,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn each_setting_writes_what_a_deploy_of_it_would_run() {
+    fn each_setting_writes_its_value_into_the_spec() {
         assert_eq!(
             set("command", "nginx -c '/etc/a b.conf'").container.command,
             ["nginx", "-c", "/etc/a b.conf"]
@@ -800,6 +815,61 @@ mod tests {
                 ServiceName::parse("db").unwrap()
             ]
         );
+    }
+
+    /// The check and PORT a Deploy of the authored healthcheck runs, as Cloud lowered it.
+    fn lowered(env: Value) -> (Value, Value) {
+        let intent = config::lower_deployment(
+            serde_json::from_value(json!({
+                "namespace": "production",
+                "snapshots": [{
+                    "config": {
+                        "version": 2, "privateDns": "web",
+                        "source": {"version": 1, "type": "image", "image": "nginx:1.29-alpine", "credentials": {"type": "none"}},
+                        "healthcheck": {"type": "http", "path": "/health", "timeoutSeconds": 10},
+                        "restartPolicy": "unless-stopped",
+                    },
+                    "resolvedEnv": env,
+                }],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let intent = serde_json::to_value(intent).unwrap();
+        let at = |path: &str| intent.pointer(path).cloned().unwrap_or(Value::Null);
+        (
+            at("/target/0/container/healthcheck"),
+            at("/target/0/container/environment/PORT"),
+        )
+    }
+
+    #[test]
+    fn an_http_check_probes_the_port_a_deploy_of_it_would_whichever_is_set_first() {
+        let check = r#"{"path":"/health","timeoutSeconds":10}"#;
+        let ran = |spec: &RequestedServiceSpec| {
+            (
+                json!(spec.container.healthcheck),
+                json!(spec.container.environment.get("PORT")),
+            )
+        };
+        let mut alone = draft(&ServiceName::parse("web").unwrap(), "nginx:1.29-alpine");
+        Setting::Healthcheck
+            .write(&mut alone, To::Text(check.into()))
+            .unwrap();
+        assert_eq!(ran(&alone), lowered(json!({})));
+        let mut port_after = alone.clone();
+        Setting::Var("PORT".into())
+            .write(&mut port_after, To::Text("3000".into()))
+            .unwrap();
+        assert_eq!(ran(&port_after), lowered(json!({"PORT": "3000"})));
+        let mut port_first = draft(&ServiceName::parse("web").unwrap(), "nginx:1.29-alpine");
+        Setting::Var("PORT".into())
+            .write(&mut port_first, To::Text("3000".into()))
+            .unwrap();
+        Setting::Healthcheck
+            .write(&mut port_first, To::Text(check.into()))
+            .unwrap();
+        assert_eq!(ran(&port_first), ran(&port_after));
     }
 
     #[test]

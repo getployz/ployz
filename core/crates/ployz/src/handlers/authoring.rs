@@ -42,7 +42,7 @@ pub(super) enum Named {
 }
 
 /// What a person typed for a Setting: plain text, a secret to seal, or nothing.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Typed {
     Text(String),
     Secret(String),

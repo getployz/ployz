@@ -186,6 +186,13 @@ fn entry(out: &mut String, one: ServiceSetting, link: &str) {
         Apply::Staged => {}
         Apply::Immediate => facts.push("**takes effect at once**".to_owned()),
     }
+    if matches!(
+        one,
+        ServiceSetting::UpdateOrder | ServiceSetting::SnapshotBeforeStart
+    ) {
+        facts
+            .push("deploys with a change that starts new replicas, such as a new image".to_owned());
+    }
     if !settable_now(one) {
         facts.push("**not settable in this release**".to_owned());
     }
