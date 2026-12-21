@@ -12,25 +12,34 @@ export type Login = Extract<PortPublication, { mode: "ingress_login" }>["login"]
 export const isIngress = (port: PortPublication): port is Ingress => port.mode === "ingress" || port.mode === "ingress_login";
 
 /**
- * Who can open a Service's domains: anyone, the organization behind one login, or a mix. In a mix, `login` is the one
- * login every gated domain shares, or null when theirs differ.
+ * Who can open a Service's domains: anyone, the organization behind one login, some domains public beside one shared
+ * login, or gated domains whose logins differ, `hostname` being the first of them and `login` its login.
  */
-export type Access = { kind: "anyone" } | { kind: "organization"; login: Login } | { kind: "mixed"; login: Login | null };
+export type Access =
+  | { kind: "anyone" }
+  | { kind: "organization"; login: Login }
+  | { kind: "mixed"; login: Login }
+  | { kind: "differing"; hostname: string; login: Login };
 
 const loginKey = (login: Login) => JSON.stringify([login.open ?? [], login.only ?? [], login.user_header ?? null]);
 
 /**
- * Who can open a Service's domains, read from its `staged` ports, or from the `running` ones when none are staged, so
- * a Service whose last domain was removed to add another stays private.
+ * Who can open a Service's domains, read from its `staged` ports and the `running` ones staged away from it, so a
+ * private domain removed to add it again stays private.
  */
 export function access(staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>): Access {
   const stagedIngress = staged.filter(isIngress);
-  const ingress = stagedIngress.length > 0 ? stagedIngress : running.filter(isIngress);
-  const logins = ingress.flatMap((port) => port.mode === "ingress_login" ? [port.login] : []);
-  const [first] = logins;
+  const hosts = new Set(stagedIngress.map((port) => port.hostname));
+  const ingress = [...stagedIngress, ...running.filter((port): port is Ingress => isIngress(port) && !hosts.has(port.hostname))];
+  const gated = ingress.flatMap((port) => port.mode === "ingress_login" ? [port] : [])
+    .sort((left, right) => left.hostname.localeCompare(right.hostname));
+  const [first] = gated;
   if (first === undefined) return { kind: "anyone" };
-  const shared = logins.every((login) => loginKey(login) === loginKey(first)) ? first : null;
-  return shared !== null && logins.length === ingress.length ? { kind: "organization", login: shared } : { kind: "mixed", login: shared };
+  if (gated.some((port) => loginKey(port.login) !== loginKey(first.login))) {
+    const shown = gated.find((port) => hosts.has(port.hostname)) ?? first;
+    return { kind: "differing", hostname: shown.hostname, login: shown.login };
+  }
+  return { kind: gated.length === ingress.length ? "organization" : "mixed", login: first.login };
 }
 
 /** `entry` with `login` in front of it, or with none. */
@@ -40,12 +49,15 @@ export function withLogin(entry: Ingress, login: Login | null): Ingress {
   return login === null ? { mode: "ingress", ...base } : { mode: "ingress_login", ...base, login };
 }
 
-/** A new domain on a Service whose ports are `staged` and `running`, public only when the whole Service is. */
+/**
+ * A new domain on a Service whose ports are `staged` and `running`, public only when the whole Service is. Beside
+ * logins that differ it asks for one on every path, so it's never less protected than any of them.
+ */
 export function newDomain(
   staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>, hostname: string, containerPort: number,
 ): Ingress {
   const now = access(staged, running);
-  const login = now.kind === "anyone" ? null : makePrivate(now)(null);
+  const login = now.kind === "anyone" ? null : now.kind === "differing" ? {} : now.login;
   return withLogin({ mode: "ingress", hostname, load_balancer_port: 443, container_port: containerPort, http_protocol: "https" }, login);
 }
 
@@ -56,11 +68,12 @@ export function withAccess(ports: ReadonlyArray<PortPublication>, change: LoginC
   return ports.map((port) => isIngress(port) ? withLogin(port, change(port.mode === "ingress_login" ? port.login : null)) : port);
 }
 
-/** Every domain behind a login: gated ones keep theirs, public ones take the one the gated share, or every path. */
-export const makePrivate = (now: Access): LoginChange => (login) => login ?? (now.kind === "anyone" ? null : now.login) ?? {};
+/** Every domain behind the login `now` names, or one on every path when no domain has one. */
+export const makePrivate = (now: Access): LoginChange => () => now.kind === "anyone" ? {} : now.login;
 
-/** A login with `path` open to anyone. */
-export const openPath = (path: string): LoginChange => (login) => login && { ...login, open: [...new Set([...(login.open ?? []), path])] };
+/** A login with `path` open to anyone. A login asked for only on some paths stays as it is: the Servers refuse both. */
+export const openPath = (path: string): LoginChange => (login) =>
+  login === null || (login.only?.length ?? 0) > 0 ? login : { ...login, open: [...new Set([...(login.open ?? []), path])] };
 
 /** A login with `path` behind it again. */
 export const closePath = (path: string): LoginChange => (login) => {
@@ -77,17 +90,22 @@ export const userHeader = (header: string): LoginChange => (login) => {
   return header === "" ? rest : { ...rest, user_header: header };
 };
 
-/** The open paths and header a login is edited to. */
-export type LoginDraft = { open: ReadonlyArray<string>; header: string };
+/** A copy of the login `was`, edited to these open paths and header. */
+export type LoginDraft = { was: Login; open: ReadonlyArray<string>; header: string };
 
-/** The change that takes `before` to the paths and header in `after`, or null when they're the same. */
-export function loginEdits(before: Login, after: LoginDraft): LoginChange | null {
-  const was = before.open ?? [];
-  const header = after.header.trim();
+export const loginDraft = (login: Login): LoginDraft => ({ was: login, open: login.open ?? [], header: login.user_header ?? "" });
+
+/**
+ * The change that takes the login a draft copied to the draft, or null when they're the same. It holds only what the
+ * person changed, so whatever changed elsewhere since the copy stays.
+ */
+export function loginEdits(draft: LoginDraft): LoginChange | null {
+  const was = draft.was.open ?? [];
+  const header = draft.header.trim();
   const changes = [
-    ...after.open.filter((path) => !was.includes(path)).map(openPath),
-    ...was.filter((path) => !after.open.includes(path)).map(closePath),
-    ...(header === (before.user_header ?? "") ? [] : [userHeader(header)]),
+    ...draft.open.filter((path) => !was.includes(path)).map(openPath),
+    ...was.filter((path) => !draft.open.includes(path)).map(closePath),
+    ...(header === (draft.was.user_header ?? "") ? [] : [userHeader(header)]),
   ];
   return changes.length === 0 ? null : (login) => changes.reduce((next, change) => change(next), login);
 }
