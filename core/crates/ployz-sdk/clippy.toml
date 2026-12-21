@@ -1,4 +1,7 @@
 disallowed-methods = [
+    { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
+    { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
     { path = "ployz_core::decode::decode", reason = "decode a JS value with crate::from_js: napi hands whole numbers above u32::MAX over as floats" },
     { path = "serde_json::from_value", reason = "decode a JS value with crate::from_js: napi hands whole numbers above u32::MAX over as floats" },
     { path = "ployz_agent_tools::start", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },

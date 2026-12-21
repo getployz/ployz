@@ -113,6 +113,9 @@ jobs:
         run: python3 scripts/test-membership-lint.py && python3 scripts/membership-lint.py
       - name: Keep one home for short commits, image digests, plural and useNow
         run: python3 scripts/test-helper-copies-lint.py && python3 scripts/helper-copies-lint.py
+      - name: Generate every crate's clippy.toml from core/clippy-bans.toml
+        run: python3 scripts/test-clippy-configs.py && python3 scripts/clippy-configs.py --check
+      - run: python3 scripts/test-nextest-filters.py
       - name: Keep quorums and majorities out of the Engine
         run: python3 scripts/quorum-lint.py
       - name: Say sizes in GB, not raw byte counts
@@ -250,6 +253,11 @@ jobs:
           # Built above with `eval`; the SDK tests would otherwise rebuild it with other features.
           PLOYZ_SDK_ADDON: ${{ github.workspace }}/core/target/debug/libployz_sdk.so
         run: cargo nextest run ${{ matrix.packages }} --partition hash:${{ matrix.half }}/2 --all-features --locked --no-fail-fast
+      - name: Check every nextest override still names a test of this group
+        if: matrix.half == 1 && !cancelled()
+        run: |
+          cargo nextest list ${{ matrix.packages }} --all-features --locked --message-format json > "$RUNNER_TEMP/nextest-list.json"
+          python3 ../scripts/nextest-filters.py "$RUNNER_TEMP/nextest-list.json"
       - name: Doc tests with a hostile ambient Ployz context
         if: matrix.half == 1 && !cancelled()
         env:

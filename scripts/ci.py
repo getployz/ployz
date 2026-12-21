@@ -23,6 +23,7 @@ CONTRACT_SCRIPTS = {
     "publish-github-release.sh",
     "agent-docs.py", "test-agent-docs.py", "docs-size.py", "test-docs-size.py", "membership-lint.py", "test-membership-lint.py",
     "helper-copies-lint.py", "test-helper-copies-lint.py",
+    "clippy-configs.py", "test-clippy-configs.py", "test-nextest-filters.py",
     "quorum-lint.py", "verify-drift.py", "test-verify-drift.py", "bytes-lint.py", "test-bytes-lint.py",
 }
 
