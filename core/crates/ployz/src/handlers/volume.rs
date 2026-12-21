@@ -621,12 +621,37 @@ pub(super) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                 .remove_volume_on(copy, false, None)
                 .await?;
         }
-        Ok::<_, Error>(on)
+        // A Server that didn't answer may hold a copy, which stays.
+        let silent: Vec<String> = (observed.machine_failures().iter())
+            .map(|failure| failure.machine_id)
+            .chain(observed.omissions().iter().copied())
+            .map(|id| {
+                (environment.live.machines.iter())
+                    .find(|machine| machine.machine.id == id)
+                    .map_or_else(
+                        || id.to_string(),
+                        |machine| machine.machine.name.to_string(),
+                    )
+            })
+            .collect();
+        Ok::<_, Error>((on, silent))
     })?;
-    Ok(out.done(
-        &json!({ "volume": name, "servers": removed }),
-        format!("Deleted {name} on {removed}. Its data waits in the Trash for 7 days."),
-    )?)
+    let (removed, silent) = removed;
+    out.reply(
+        &json!({ "volume": name, "servers": removed, "unanswered": silent }),
+        || {
+            crate::ui::stream(format_args!(
+                "Deleted {name} on {removed}. Its data waits in the Trash for 7 days."
+            ));
+            if !silent.is_empty() {
+                crate::ui::note(format_args!(
+                    "{} didn't answer, so any copy there stays. Run this again once it's back.",
+                    silent.join(", ")
+                ));
+            }
+        },
+    )
+    .map_err(Into::into)
 }
 
 /// Why `volume rm` keeps the Volume before it asks: a running Service still mounts it, or
