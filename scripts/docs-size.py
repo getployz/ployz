@@ -53,7 +53,7 @@ CEILINGS = {
     "services/databases.md": 4846,
     "services/domains.md": 5134,
     "services/move-copy-or-restore-a-volume.md": 2919,
-    "services/private-networking.md": 13013,
+    "services/private-networking.md": 12992,
     "services/regions.md": 1197,
     "services/scaling.md": 9134,
     "services/services.md": 6105,
