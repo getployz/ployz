@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = "core/clippy-bans.toml"
+UNRESOLVED = "?"
 
 
 def render(bans: list[dict]) -> str:
@@ -28,14 +29,15 @@ def expected(root: Path) -> tuple[dict[str, str], list[str]]:
     def gather(owner: str, groups: list[str]) -> list[dict]:
         out, seen = [], set()
         for group in groups:
-            if group not in bans:
-                problems.append(f"{SOURCE}: {owner} names `{group}`, which is not under [bans]")
+            name = group.removesuffix(UNRESOLVED)
+            if name not in bans:
+                problems.append(f"{SOURCE}: {owner} names `{name}`, which is not under [bans]")
                 continue
-            for ban in bans[group]:
+            for ban in bans[name]:
                 if ban["path"] in seen:
                     problems.append(f"{SOURCE}: {owner} bans `{ban['path']}` twice")
                 seen.add(ban["path"])
-                out.append(ban)
+                out.append({**ban, "allow-invalid": True} if group.endswith(UNRESOLVED) else ban)
         return out
 
     files = {"core/clippy.toml": render(gather("root", source["root"]))}
@@ -50,7 +52,7 @@ def expected(root: Path) -> tuple[dict[str, str], list[str]]:
     for crate, groups in crates.items():
         if crate in on_disk and groups != source["root"]:
             files[f"core/crates/{crate}/clippy.toml"] = render(gather(crate, groups))
-    used = set(source["root"]).union(*crates.values())
+    used = {group.removesuffix(UNRESOLVED) for group in [*source["root"], *(g for gs in crates.values() for g in gs)]}
     problems += [f"{SOURCE}: no crate uses the ban group `{group}`" for group in bans if group not in used]
     return files, problems
 

@@ -1,13 +1,13 @@
 root = ["tls"]
 
 [crates]
-ployz = ["tls", "cause-chains", "masked-output", "clap-output", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
+ployz = ["tls", "cause-chains", "masked-output", "writer-handouts", "clap-output", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
 ployz-agent-tools = ["tls"]
 ployz-authority = ["tls"]
 ployz-build = ["tls", "build-prints-nothing"]
-ployz-client = ["tls", "cause-chains", "masked-output", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
+ployz-client = ["tls", "cause-chains", "masked-output", "writer-handouts?", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
 ployz-config-wasm = ["tls"]
-ployz-connect = ["tls", "cause-chains", "masked-output", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
+ployz-connect = ["tls", "cause-chains", "masked-output", "writer-handouts?", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
 ployz-connect-wasm = ["tls"]
 ployz-core = ["tls"]
 ployz-decide = ["tls", "pure-decisions"]
@@ -16,7 +16,7 @@ ployz-model = ["tls"]
 ployz-project = ["tls"]
 ployz-sdk = ["tls", "napi-numbers"]
 ployz-testkit = ["tls"]
-ployz-ui = ["tls", "masked-output", "clap-output", "foreign-hints", "terminal-checks"]
+ployz-ui = ["tls", "masked-output", "writer-handouts", "clap-output", "foreign-hints", "terminal-checks"]
 ployz-verify = ["tls"]
 ployzd = ["tls", "host-programs"]
 ployzd-api = ["tls", "host-programs"]
@@ -28,7 +28,6 @@ sqlite-probe = ["tls"]
 tls = [
     { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
     { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
-    { path = "reqwest::Client::default", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
     { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
 ]
 cause-chains = [
@@ -48,9 +47,6 @@ masked-output = [
     { path = "ployz_ui::stream::relayed_stdout", reason = "passes bytes on unmasked: only what another program or a file wrote, byte for byte; name why" },
     { path = "ployz_ui::stream::relayed_stderr", reason = "passes bytes on unmasked: only what another program or a file wrote, byte for byte; name why" },
     { path = "ployz_ui::stream::child_stderr", reason = "a child writes on stderr unmasked: only a program whose own output that is; name why" },
-    { path = "ployz_ui::out::Answer::unlisted", reason = "a writer comes from the command's declared kind; only dispatch's own answers take one here; name why" },
-    { path = "ployz_ui::out::Follow::past_dispatch", reason = "a writer comes from the command's declared kind; only the installer seam the cloud_init tests drive takes one here; name why" },
-    { path = "ployz_ui::out::Run::call", reason = "calling a Run hands out its writer: only Verb::call does, for the kind the command declares; name why" },
     { path = "ployz_ui::stream::async_stdout", reason = "unmasked: only the MCP server's JSON-RPC stream; name why" },
 ]
 clap-output = [
@@ -104,4 +100,9 @@ host-programs = [
     { path = "bollard::Docker::start_container", reason = "start through crate::docker::holder::start, which refuses a second running holder of a Volume" },
     { path = "std::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
     { path = "tokio::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
+]
+writer-handouts = [
+    { path = "ployz_ui::out::Answer::unlisted", reason = "a writer comes from the command's declared kind; only dispatch's own answers take one here; name why" },
+    { path = "ployz_ui::out::Follow::past_dispatch", reason = "a writer comes from the command's declared kind; only the installer seam the cloud_init tests drive takes one here; name why" },
+    { path = "ployz_ui::out::Run::call", reason = "calling a Run hands out its writer: only Verb::call does, for the kind the command declares; name why" },
 ]

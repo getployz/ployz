@@ -26,7 +26,9 @@ class Atom:
         if self.kind == "none":
             return False
         value = {"test": test["name"], "package": test["package"], "binary_id": test["binary_id"],
-                 "binary": test["binary"], "kind": test["kind"]}[self.kind]
+                 "binary": test["binary"], "kind": test["kind"]}.get(self.kind)
+        if value is None:
+            raise SyntaxError(f"`{self}` is not a predicate this check reads")
         arg = self.arg
         if arg.startswith("="):
             return value == arg[1:]
@@ -154,9 +156,15 @@ def problems(config: str, listing: dict, members: set[str]) -> list[str]:
             except SyntaxError as error:
                 found.append(f"{where}: {error}")
                 continue
-            selected = [test for test in all_tests if holds(tree, test)]
+            try:
+                selected = [test for test in all_tests if holds(tree, test)]
+            except SyntaxError as error:
+                found.append(f"{where}: {error}")
+                continue
             for atom, package in pinned_atoms(tree):
                 if atom.kind in {"all", "none"}:
+                    continue
+                if package is None and atom.kind != "test":
                     continue
                 if package is None:
                     found.append(f"{where}: `{atom}` names no package; pin it with package(...) or binary_id(...) "
