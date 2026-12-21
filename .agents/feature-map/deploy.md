@@ -297,7 +297,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** Cloud→Server
-- **Docs:** deploy/follow-a-deployment.md#watch-a-deployment
+- **Docs:** deploy/follow-a-deployment.md#see-how-a-deploy-went
 
 ### DEP-34 Cleanup of old replicas after a dashboard deploy
 - **Surface:** dashboard
@@ -315,7 +315,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud: older CLIs read `cancelled`/`interrupted` rows as failed
-- **Docs:** cli/overview.md#follow-and-inspect-deployments
+- **Docs:** deploy/history-and-rollback.md#see-a-services-history
 
 ### DEP-36 Follow a deploy in the CLI with exit codes
 - **Surface:** CLI
@@ -378,7 +378,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#follow-and-inspect-deployments
+- **Docs:** deploy/history-and-rollback.md#roll-back-a-service
 
 ### DEP-43 Confirm a deploy that deletes data
 - **Surface:** dashboard

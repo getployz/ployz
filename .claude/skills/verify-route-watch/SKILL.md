@@ -2,12 +2,12 @@
 name: verify-route-watch
 description: Model-check how one Deploy run's waiters share live route reads (RouteWatch's rounds per observer, the leader that sleeps until the round's start and sends one ReadLiveRoutes, ACK_POLL spacing between an observer's reads, a waiter dropped while waiting, while leading or with its read out, and the hand-off of a dropped leader's round) across two observers and two Services, with the Stateright model in core/crates/ployz-verify/src/route_watch.rs, which calls ployz_decide::route_rounds. Use when a change touches core/crates/ployz-decide/src/route_rounds.rs, RouteWatch or Place in core/crates/ployz-client/src/deploy/machine_calls/route_watch.rs, watched_routes_once in deploy/machine_calls/transport.rs, or the ACK_POLL sleep in wait_routes in deploy/cleanup.rs.
 covers:
-  - core/crates/ployz-client/src/deploy/cleanup.rs
+  - core/crates/ployz-client/src/deploy/cleanup.rs: wait_routes, ACK_POLL, UNANSWERED_READS_FOR
   - core/crates/ployz-client/src/deploy/machine_calls.rs
-  - core/crates/ployz-client/src/deploy/machine_calls/route_watch.rs
-  - core/crates/ployz-client/src/deploy/machine_calls/transport.rs
-  - core/crates/ployz-decide/src/route_rounds.rs
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+  - core/crates/ployz-client/src/deploy/machine_calls/route_watch.rs: RouteWatch, Place
+  - core/crates/ployz-client/src/deploy/machine_calls/transport.rs: watched_routes_once
+  - core/crates/ployz-decide/src/route_rounds.rs: Rounds, Ticket, Step, Rounds::join, Rounds::step, Rounds::step_beside_out, Rounds::send, Rounds::answer, Rounds::leave
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify route watch
