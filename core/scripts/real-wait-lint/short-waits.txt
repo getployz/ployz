@@ -7,7 +7,7 @@ crates/ployz/src/handlers/server/upgrade.rs 1
 crates/ployz/tests/cloud_init/main.rs 1
 crates/ployz/tests/connect/sdk.rs 4
 crates/ployz/tests/connect/sdk_register.rs 2
-crates/ployz/tests/connect/sdk_runtime_changes.rs 6
+crates/ployz/tests/connect/sdk_runtime_changes.rs 8
 crates/ployz/tests/deploy_client.rs 1
 crates/ployzd-core/src/dns/tests.rs 2
 crates/ployzd-core/src/dns/tests/serving.rs 2

@@ -46,7 +46,17 @@ fn main() -> ExitCode {
         }
     }
     let mut findings = report.findings;
-    match ratchet(report.short_waits) {
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("short-waits.txt");
+    let ratcheted = core
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", core.display()))
+        .and_then(|core| {
+            let text = fs::read_to_string(&list)
+                .map_err(|error| format!("{}: {error}", list.display()))?;
+            ratchet(&core, &text, &report.scanned, &report.short_waits)
+        });
+    match ratcheted {
         Ok(over) => findings.extend(over),
         Err(error) => {
             eprintln!("real-wait-lint: {error}");
@@ -75,36 +85,33 @@ fn main() -> ExitCode {
 struct Report {
     findings: Vec<String>,
     short_waits: HashMap<PathBuf, Vec<String>>,
+    scanned: HashSet<PathBuf>,
 }
 
-fn ratchet(short_waits: HashMap<PathBuf, Vec<String>>) -> Result<Vec<String>, String> {
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let core = core
-        .canonicalize()
-        .map_err(|error| format!("{}: {error}", core.display()))?;
-    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("short-waits.txt");
-    let text = fs::read_to_string(&list).map_err(|error| format!("{}: {error}", list.display()))?;
+fn ratchet(
+    core: &Path,
+    text: &str,
+    scanned: &HashSet<PathBuf>,
+    short_waits: &HashMap<PathBuf, Vec<String>>,
+) -> Result<Vec<String>, String> {
     let mut allowed = HashMap::new();
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let parsed = line
             .rsplit_once(' ')
             .and_then(|(path, count)| Some((core.join(path), count.parse::<usize>().ok()?)));
         let Some((path, count)) = parsed else {
-            return Err(format!(
-                "{}: `{line}` is not `<path> <count>`",
-                list.display()
-            ));
+            return Err(format!("short-waits.txt: `{line}` is not `<path> <count>`"));
         };
         allowed.insert(path, count);
     }
     let mut over = Vec::new();
     let shown = |path: &Path| {
-        path.strip_prefix(&core)
+        path.strip_prefix(core)
             .unwrap_or(path)
             .display()
             .to_string()
     };
-    for (path, waits) in &short_waits {
+    for (path, waits) in short_waits {
         let allows = allowed.get(path).copied().unwrap_or(0);
         if waits.len() > allows {
             over.extend(waits.iter().cloned());
@@ -117,7 +124,15 @@ fn ratchet(short_waits: HashMap<PathBuf, Vec<String>>) -> Result<Vec<String>, St
         }
     }
     for (path, allows) in allowed {
-        if !short_waits.contains_key(&path) && !path.exists() {
+        if short_waits.contains_key(&path) {
+            continue;
+        }
+        if scanned.contains(&path) {
+            over.push(format!(
+                "{}: 0 short deadline(s) left; remove its line ({allows}) from short-waits.txt",
+                shown(&path)
+            ));
+        } else if !path.exists() {
             over.push(format!(
                 "{}: gone; remove its line ({allows}) from short-waits.txt",
                 shown(&path)
@@ -197,10 +212,11 @@ fn check_file(
             .iter()
             .map(|f| format!("{}:{f}", path.display())),
     );
+    let key = path
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    report.scanned.insert(key.clone());
     if !analysis.short_waits.is_empty() {
-        let key = path
-            .canonicalize()
-            .map_err(|error| format!("{}: {error}", path.display()))?;
         let waits = report.short_waits.entry(key).or_default();
         for wait in analysis.short_waits {
             let wait = format!("{}:{wait}", path.display());
@@ -826,14 +842,8 @@ impl Body {
         }
     }
 
-    fn record_short_elapsed_bound(&mut self, mac: &syn::Macro) {
-        let Ok(args) = mac.parse_body_with(
-            syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
-        ) else {
-            return;
-        };
-        let Some(first) = args.first() else { return };
-        if let syn::Expr::Binary(binary) = strip(first)
+    fn record_short_elapsed_bound(&mut self, condition: &syn::Expr) {
+        if let syn::Expr::Binary(binary) = strip(condition)
             && matches!(binary.op, syn::BinOp::Lt(_) | syn::BinOp::Le(_))
             && let syn::Expr::MethodCall(call) = strip(&binary.left)
             && call.method == "elapsed"
@@ -841,11 +851,6 @@ impl Body {
             && self.short(&binary.right)
         {
             self.record(call.method.span(), WaitKind::ShortElapsedBound);
-        }
-        if let syn::Expr::MethodCall(call) = strip(first)
-            && call.method == "is_ok"
-        {
-            self.record_short_ok_timeout(&call.receiver);
         }
     }
 
@@ -1237,11 +1242,35 @@ impl<'ast> Visit<'ast> for Body {
     /// such as `select!`, may run only some of theirs.
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         let name = mac.path.segments.last().map(|seg| seg.ident.to_string());
-        if matches!(name.as_deref(), Some("assert" | "debug_assert")) {
-            self.record_short_elapsed_bound(mac);
-        }
-        match name.as_deref() {
-            Some("join" | "try_join") => self.tokens(mac.tokens.clone()),
+        let assert_args = matches!(
+            name.as_deref(),
+            Some(
+                "assert"
+                    | "assert_eq"
+                    | "assert_ne"
+                    | "debug_assert"
+                    | "debug_assert_eq"
+                    | "debug_assert_ne"
+            )
+        )
+        .then(|| {
+            mac.parse_body_with(
+                syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+            )
+            .ok()
+        })
+        .flatten();
+        match (name.as_deref(), assert_args) {
+            (Some("assert" | "debug_assert"), Some(args)) => self.may_not_run(|body| {
+                if let Some(condition) = args.first() {
+                    body.record_short_elapsed_bound(condition);
+                }
+                args.iter().for_each(|arg| body.visit_expr(arg));
+            }),
+            (_, Some(args)) => {
+                self.may_not_run(|body| args.iter().for_each(|arg| body.visit_expr(arg)))
+            }
+            (Some("join" | "try_join"), None) => self.tokens(mac.tokens.clone()),
             _ => self.may_not_run(|body| body.tokens(mac.tokens.clone())),
         }
         if matches!(
@@ -1669,6 +1698,7 @@ async fn waits() -> Result<(), Elapsed> {
     match timeout(Duration::from_secs(1), rx.recv()).await { Ok(_) => {}, Err(_) => panic!() }
     assert!(timeout(Duration::from_secs(1), rx.recv()).await.is_ok());
     assert!(timeout(Duration::from_millis(300), rx.recv()).await.is_err());
+    assert_eq!(timeout(Duration::from_millis(250), rx.recv()).await.unwrap(), Some(1));
     timeout(SETTLES, rx.recv()).await.unwrap();
     timeout(TICK * 50, rx.recv()).await.unwrap();
     timeout(budget(), rx.recv()).await.unwrap();
@@ -1688,6 +1718,46 @@ async fn waits() -> Result<(), Elapsed> {
                 "14: real-clock timeout under 5s on an event the test expects",
                 "15: real-clock timeout under 5s on an event the test expects",
                 "16: real-clock timeout under 5s on an event the test expects",
+                "18: real-clock timeout under 5s on an event the test expects",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_holds_its_listed_count_of_short_waits() {
+        let core = env::temp_dir();
+        let path = |name: &str| core.join(name);
+        let list = "kept.rs 2\nadded.rs 1\nfixed.rs 2\ncleared.rs 1\ngone.rs 1\nunscanned.rs 1\n";
+        let wait = |name: &str, line: u32| format!("{name}:{line}: short");
+        let short_waits = HashMap::from([
+            (
+                path("kept.rs"),
+                vec![wait("kept.rs", 1), wait("kept.rs", 2)],
+            ),
+            (
+                path("added.rs"),
+                vec![wait("added.rs", 1), wait("added.rs", 9)],
+            ),
+            (path("fixed.rs"), vec![wait("fixed.rs", 1)]),
+            (path("new.rs"), vec![wait("new.rs", 3)]),
+        ]);
+        let scanned = ["kept.rs", "added.rs", "fixed.rs", "cleared.rs", "new.rs"]
+            .map(path)
+            .into();
+        let mut over = ratchet(&core, list, &scanned, &short_waits).unwrap();
+        over.sort();
+        assert_eq!(
+            over,
+            [
+                "added.rs:1: short".to_owned(),
+                "added.rs:9: short".to_owned(),
+                "cleared.rs: 0 short deadline(s) left; remove its line (1) from short-waits.txt"
+                    .to_owned(),
+                "fixed.rs: 1 short deadline(s) left; lower its count in short-waits.txt from 2"
+                    .to_owned(),
+                "gone.rs: gone; remove its line (1) from short-waits.txt".to_owned(),
+                "new.rs:3: short".to_owned(),
+                "unscanned.rs: gone; remove its line (1) from short-waits.txt".to_owned(),
             ]
         );
     }
