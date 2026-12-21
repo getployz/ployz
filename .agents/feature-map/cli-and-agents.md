@@ -18,7 +18,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** cli/overview.md#sign-in mentions only that they refuse `--context`; listing, selecting a connection and removing are **undocumented** (only --help)
+- **Docs:** cli/overview.md#sign-in, cli/overview.md#use-ployz-in-scripts; listing and removing are **undocumented** (only --help)
 
 ### CLI-03 Pick a context per command (`--context`, `-c`, `PLOYZ_CONTEXT`)
 - **Surface:** CLI
