@@ -47,6 +47,8 @@ enum Uploader {
     Reserved(usize),
     Put(usize),
     Publishing(usize, Catalog),
+    /// Crashed with its reservation kept on disk, which the next pass retires first.
+    Kept(usize),
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -77,6 +79,7 @@ enum Event {
     KeptForDependent,
     Abandoned,
     Swept,
+    Retired,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -184,7 +187,11 @@ enum Action {
     Put,
     ReadToPublish,
     Publish,
-    CrashUploader,
+    /// The uploader dies; `kept` when its reservation was already kept on disk.
+    CrashUploader {
+        kept: bool,
+    },
+    Retire,
     Read(usize),
     Commit(usize),
     Sweep(usize),
@@ -383,6 +390,16 @@ impl BackupChain {
         Uploader::Idle
     }
 
+    /// `Upload::settle_and_reserve`'s `VolumeBackups::retire` of the kept reservation: a
+    /// conditional write retried until it lands, so one step.
+    fn retire(state: &mut State, upload: usize) {
+        if state.catalog.listed.contains(&upload) || !state.catalog.pending.contains(&upload) {
+            return;
+        }
+        state.catalog.pending.retain(|held| *held != upload);
+        state.event = Some(Event::Retired);
+    }
+
     fn commit(self, state: &mut State, index: usize, read: &Catalog) -> Option<Phase> {
         let clock = state.now + state.pruners.get(index)?.clock_ahead;
         let listed = state.listed(read);
@@ -505,9 +522,11 @@ impl Model for BackupChain {
             Uploader::Reserved(_) => actions.push(Action::Put),
             Uploader::Put(_) => actions.push(Action::ReadToPublish),
             Uploader::Publishing(..) => actions.push(Action::Publish),
+            Uploader::Kept(_) => actions.push(Action::Retire),
         }
-        if !idle && state.crashes > 0 {
-            actions.push(Action::CrashUploader);
+        if !idle && !matches!(state.uploader, Uploader::Kept(_)) && state.crashes > 0 {
+            actions.push(Action::CrashUploader { kept: false });
+            actions.push(Action::CrashUploader { kept: true });
         }
         for (index, pruner) in state.pruners.iter().enumerate() {
             match &pruner.phase {
@@ -567,9 +586,29 @@ impl Model for BackupChain {
                 };
                 state.uploader = self.publish(&mut state, upload, &read);
             }
-            Action::CrashUploader => {
-                state.uploader = Uploader::Idle;
+            Action::CrashUploader { kept } => {
+                state.uploader = match state.uploader {
+                    Uploader::Reserved(upload)
+                    | Uploader::Put(upload)
+                    | Uploader::Publishing(upload, _)
+                        if kept =>
+                    {
+                        Uploader::Kept(upload)
+                    }
+                    Uploader::Idle
+                    | Uploader::Reserved(_)
+                    | Uploader::Put(_)
+                    | Uploader::Publishing(..)
+                    | Uploader::Kept(_) => Uploader::Idle,
+                };
                 state.crashes -= 1;
+            }
+            Action::Retire => {
+                let Uploader::Kept(upload) = state.uploader else {
+                    return None;
+                };
+                Self::retire(&mut state, upload);
+                state.uploader = Uploader::Idle;
             }
             Action::Read(index) => {
                 let read = state.catalog.clone();
@@ -704,6 +743,12 @@ const COVERAGE: &[Coverage<BackupChain>] = &[
         on: busy,
         omit: None,
         reached: |_, state| state.event == Some(Event::Abandoned),
+    },
+    Coverage {
+        name: "the next pass retires an upload a crash left pending",
+        on: busy,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::Retired),
     },
     Coverage {
         name: "a sweep deletes objects the catalog no longer names",
