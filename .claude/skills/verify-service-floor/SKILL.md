@@ -2,20 +2,24 @@
 name: verify-service-floor
 description: Model-check a Service's floor on one Machine (a forget raising it, the first floor read and the recheck of a new Container's admission, a picked commit held to the floor at its pick's time too, an Operator's start of a kept Container, a key removal or narrowing, a crash) with the Stateright model in core/crates/ployz-verify/src/service_floor.rs. Use when a change touches core/crates/ployz-decide/src/service_floor.rs, ConsumptionLog's floor, raise_floors, admit_versions or floor_key in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, forget.rs, AdmittedBy, KeptSelected, Standing::admits, approved_versions, versions_admit, operator_start_refusal or full_access in admission.rs, rule_floor or issued_floor in rule_deploy.rs, the floor check in rule_grant.rs, covers_kept in core/crates/ployz-authority/src/authority/trusted_key.rs, or verify_forget in core/crates/ployz-authority/src/authority/version.rs.
 covers:
-  - core/crates/ployz-authority/src/authority/scope.rs
-  - core/crates/ployz-authority/src/authority/trusted_key.rs
-  - core/crates/ployz-authority/src/authority/version.rs
-  - core/crates/ployz-decide/src/service_floor.rs
-  - core/crates/ployzd-core/src/docker/lifecycle.rs
-  - core/crates/ployzd-core/src/docker/spec_store.rs
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs
-  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
+  - core/crates/ployz-authority/src/authority/scope.rs: allows
+  - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys, TrustedKeys::covers_kept
+  - core/crates/ployz-authority/src/authority/version.rs: verify_forget
+  - core/crates/ployz-decide/src/service_floor.rs: admit, admits, keys_stand, raise, Raise, Signature
+  - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::admitted_by
+  - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: AdmittedBy, AdmittedSpec, AdmittedSpec::still_holds, KeptSelected, Standing, Standing::admits, approved_versions, versions_admit, operator_start_refusal, full_access, Checked::start_checked
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog, ConsumptionLog::raise_floors, ConsumptionLog::admit_versions, floor_key
   - core/crates/ployzd-core/src/machine/local_machine/container.rs
-  - core/crates/ployzd-core/src/machine/local_machine/forget.rs
+  - core/crates/ployzd-core/src/machine/local_machine/forget.rs: forget_versions
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
-  - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs
-  - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs
-sync: 1e8715b35b01c649d7e9fcd8b4ec36eb7772f961
+  - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: rule_deploy_admitted, rule_floor, issued_floor
+  - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs: admit_rule_grant
+removed:
+  - core/crates/ployz-decide/src/session_version.rs
+  - core/crates/ployz-authority/src/authority/session.rs
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: SessionAdmit, session_clock, floor_and_read_session_clock
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify the service floor
