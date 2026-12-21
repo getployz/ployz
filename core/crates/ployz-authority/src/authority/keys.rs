@@ -405,7 +405,6 @@ impl fmt::Display for Approver {
 }
 
 #[cfg(test)]
-#[expect(clippy::indexing_slicing, reason = "JSON fixtures")]
 mod tests {
     use super::{KeySignature, SigningPublicKey};
 

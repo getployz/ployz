@@ -1,5 +1,3 @@
-#![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
-
 use ployz_core::{
     DeviceKey, GithubToken, Namespace, ServiceName,
     authority::{

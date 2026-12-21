@@ -705,7 +705,6 @@ fn range(valid: bool, path: &str, message: &str) -> Result<(), ConfigError> {
 }
 
 #[cfg(test)]
-#[expect(clippy::indexing_slicing, reason = "JSON fixtures")]
 mod tests {
     use super::*;
 

@@ -326,7 +326,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     fn with_no_site_the_file_is_still_read_and_every_line_dropped() {
         let config = parsed(&fragment(&[]));
         assert!(config["receivers"]["filelog/requests"].is_object());
@@ -341,7 +340,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     fn each_site_day_window_gets_its_own_redaction_keyed_by_its_salt() {
         let config = parsed(&fragment(&[
             (
@@ -379,7 +377,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     fn what_leaves_the_machine_is_an_allowlist_without_the_address_or_headers() {
         let config = parsed(&fragment(&[(
             namespace("acme-prod"),

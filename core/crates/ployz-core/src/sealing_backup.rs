@@ -127,10 +127,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "tampers with a fixed-length backup"
-    )]
     fn malformed_backup_is_refused() {
         let code = RecoveryCode::generate();
         let bytes = back_up(&[4; 32], &code).as_bytes().to_vec();

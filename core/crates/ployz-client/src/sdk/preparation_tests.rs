@@ -1820,7 +1820,6 @@ async fn one_image_build_returns_the_receipt_prepare_reuses() {
 }
 
 /// An uploaded Service with no source of its own: `source` is Empty.
-#[expect(clippy::indexing_slicing, reason = "A fixed fixture.")]
 fn uploaded(root: &Path, with_source: bool) -> crate::sdk::PreparationInput {
     let mut snapshot = git("one", "dockerfile");
     snapshot["config"]["source"] = json!({"type": "empty", "version": 1, "rootDir": "/"});
@@ -1847,10 +1846,6 @@ fn uploaded(root: &Path, with_source: bool) -> crate::sdk::PreparationInput {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::indexing_slicing,
-    reason = "Fixed fixtures; a missing entry must fail the test."
-)]
 async fn an_upload_without_its_source_is_served_only_by_a_usable_receipt() {
     let (root, service, builds) = fixture();
     let (session, server) = session(service).await;
@@ -1951,7 +1946,6 @@ async fn an_upload_without_its_source_is_served_only_by_a_usable_receipt() {
 }
 
 #[tokio::test]
-#[expect(clippy::indexing_slicing, reason = "A fixed fixture.")]
 async fn a_settings_only_deploy_of_an_upload_rebuilds_from_the_held_upload() {
     let (root, service, builds) = fixture();
     fs::remove_file(root.join("Dockerfile")).unwrap();

@@ -437,7 +437,6 @@ pub(super) fn serve(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
 }
 
 #[cfg(test)]
-#[expect(clippy::indexing_slicing, reason = "fixture assertions")]
 mod tests {
     use super::*;
 

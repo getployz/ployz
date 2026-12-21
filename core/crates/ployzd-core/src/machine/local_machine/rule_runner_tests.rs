@@ -1,5 +1,3 @@
-#![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
-
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicUsize, Ordering},

@@ -44,7 +44,6 @@ fn with(parent: &[&str], key: &str, value: Value) -> RequestedServiceSpec {
     spec(spec_value)
 }
 
-#[expect(clippy::indexing_slicing, reason = "JSON fixture")]
 fn mounting(source: Value) -> RequestedServiceSpec {
     let mut value = contained();
     let mut push = |list: &str, entry: Value| value[list].as_array_mut().unwrap().push(entry);

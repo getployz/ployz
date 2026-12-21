@@ -223,7 +223,6 @@ pub(crate) fn resolve(page: &str, target: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::indexing_slicing, reason = "tests index known sections")]
 
     use super::*;
 

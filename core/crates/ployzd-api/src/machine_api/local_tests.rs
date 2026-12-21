@@ -1890,7 +1890,6 @@ mod ensure_container {
         spec_with(image, vec![])
     }
 
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     fn spec_with(image: &str, sources: Vec<ployz_core::VolumeSource>) -> Value {
         let mut spec = serde_json::to_value(spec_with_sources(sources)).unwrap();
         spec["container"]["image"] = json!(image);
@@ -2008,7 +2007,6 @@ mod ensure_container {
     }
 
     #[tokio::test]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture edits")]
     async fn a_prepared_image_is_never_pulled_again_at_creation() {
         let (data_dir, service, fake) = device_service("ployzd-ensure-prepared").await;
         let mut spec = spec("example.test/api:1");
@@ -2329,7 +2327,6 @@ mod ensure_container {
     }
 
     #[tokio::test]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture edits")]
     async fn a_request_past_tonic_s_default_4_mib_still_creates_the_container() {
         use std::os::unix::fs::MetadataExt;
         let fixture = device_enforcement::enforced("ployzd-ensure-large").await;
@@ -2624,7 +2621,6 @@ mod ensure_container {
         }
 
         #[track_caller]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
         fn refused_build(status: &Status, capability: &str) {
             assert_eq!(
                 status.code(),
@@ -2712,7 +2708,6 @@ mod ensure_container {
         }
 
         #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
         async fn a_rule_mint_refuses_a_moved_head_before_the_sealed_record_opens() {
             use ployzd_core::machine::local_machine::rule_grant::tests as rule;
             let mut fixture = enforced_sealing("ployzd-enforce-rule-mint").await;
@@ -3055,7 +3050,6 @@ mod ensure_container {
         }
 
         /// Ensure `want` with `versions`, as an Operator or as a Full caller.
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
         async fn deploy_versions(
             service: &MachineService,
             want: Value,
@@ -3082,7 +3076,6 @@ mod ensure_container {
         }
 
         #[track_caller]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
         fn deploy_refused(result: Result<EnsuredContainer, Status>, reason: &str) {
             let status = result.expect_err("the creation must be refused");
             assert_eq!(
@@ -3132,7 +3125,6 @@ mod ensure_container {
         }
 
         #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
         async fn an_operator_spec_is_refused_with_no_signature() {
             let fixture = enforced("ployzd-data-spec").await;
             let service = &fixture.service;
@@ -3329,7 +3321,6 @@ mod ensure_container {
         }
 
         #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
         async fn full_local_access_refuses_a_spec_no_key_can_sign() {
             let fixture = enforced("ployzd-unsignable-spec").await;
             // A negative number, Docker's "no limit", has no place in a signed body.

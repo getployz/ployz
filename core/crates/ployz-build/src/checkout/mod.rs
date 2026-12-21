@@ -489,7 +489,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn dockerfile_capture_follows_its_ignore_rules_and_freezes_variables() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("repository");
@@ -576,7 +575,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::indexing_slicing, reason = "fixed capture fixture")]
     fn railpack_capture_applies_config_exclusions_and_keeps_variables_private() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path();

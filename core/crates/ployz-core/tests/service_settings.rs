@@ -1,8 +1,3 @@
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Fixed test fixtures use indexing; missing entries must fail the test."
-)]
-
 use ployz_core::config::{
     Place, Setting, compare_service_settings, parse_service_config, parse_service_setting,
 };

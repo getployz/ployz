@@ -1860,7 +1860,6 @@ mod revoked {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
     async fn a_hook_start_queued_while_its_device_slot_goes_runs_no_hook_again() {
         use ployz_core::MachineRpc;
         let machine = Enforcing::new().await;
@@ -1904,7 +1903,6 @@ mod revoked {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
     async fn a_full_create_queued_while_its_device_slot_goes_pulls_nothing() {
         use ployz_core::MachineRpc;
         let machine = Enforcing::new().await;
@@ -1973,7 +1971,6 @@ mod revoked {
     /// A hook another Device created and never started, in the slot a Device's create
     /// names with the same spec, sent at Full access while the Device slot goes.
     #[tokio::test(flavor = "multi_thread")]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
     async fn a_create_queued_while_its_device_slot_goes_adopts_no_hook_another_key_made() {
         use ployz_core::MachineRpc;
         let machine = Enforcing::new().await;
@@ -2025,7 +2022,6 @@ mod revoked {
     /// Provisioned Volume. Its ensure holds the doors lock, which a Volume step inside the
     /// switch takes too, so it must not wait for the switch.
     #[tokio::test(flavor = "multi_thread")]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
     async fn a_reserved_slot_mounting_a_volume_is_refused_before_the_switch() {
         use ployz_core::MachineRpc;
         let machine = Enforcing::new().await;

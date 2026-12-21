@@ -838,10 +838,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "Fixed fixtures; a missing entry must fail the test."
-    )]
     fn a_sealed_value_is_a_build_input_whatever_the_dockerfile_declares() {
         use base64::Engine as _;
         let root = tempfile::tempdir().unwrap();
@@ -1097,10 +1093,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "Fixed fixtures; a missing entry must fail the test."
-    )]
     fn an_uploaded_source_has_its_own_identity_and_needs_its_content_or_a_receipt() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(

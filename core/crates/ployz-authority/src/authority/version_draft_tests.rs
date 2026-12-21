@@ -1,5 +1,3 @@
-#![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
-
 use serde_json::json;
 
 use super::*;

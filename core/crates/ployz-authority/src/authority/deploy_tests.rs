@@ -88,7 +88,6 @@ fn requested(value: Value) -> RequestedServiceSpec {
     serde_json::from_value(value).unwrap()
 }
 
-#[expect(clippy::indexing_slicing, reason = "JSON fixture")]
 fn contained_json() -> Value {
     let mut spec = requested_json();
     let container = spec["container"].as_object_mut().unwrap();
@@ -810,7 +809,6 @@ fn the_fixture_digest_is_golden() {
 }
 
 /// Each way a spec reaches past its own Environment, set on the contained fixture.
-#[expect(clippy::indexing_slicing, reason = "JSON fixture")]
 fn reaching_specs() -> Vec<(&'static str, Value)> {
     let edit = |edit: &dyn Fn(&mut Value)| {
         let mut spec = contained_json();

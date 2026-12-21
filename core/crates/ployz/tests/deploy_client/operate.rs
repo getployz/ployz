@@ -1,9 +1,5 @@
 //! Operating Services: `ps` and `service start|stop|restart` across the Cluster's
 //! Servers.
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Fixed JSON results use indexing; a missing entry must fail the test."
-)]
 
 use super::*;
 use serde_json::Value;

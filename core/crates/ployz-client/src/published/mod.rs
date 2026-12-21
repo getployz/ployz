@@ -600,7 +600,6 @@ fn kind(schema: &Value) -> Option<ArgKind> {
 }
 
 #[cfg(test)]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 mod tests {
     use super::*;
 

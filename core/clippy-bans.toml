@@ -2,6 +2,9 @@
 # writes each crate's from this file. Edit here, then run: python3 scripts/clippy-configs.py
 root = ["tls"]
 
+[settings]
+allow-indexing-slicing-in-tests = true
+
 [crates]
 ployz = ["tls", "cause-chains", "masked-output", "clap-output", "foreign-hints", "typed-retries", "terminal-checks", "mode-checks"]
 ployz-agent-tools = ["tls"]
