@@ -39,6 +39,10 @@ impl Authority for Server {
         self.trusted.clone()
     }
 
+    fn cluster(&self) -> Option<SealingPublicKey> {
+        Some(cluster())
+    }
+
     fn cookie_mac(&self) -> Option<CookieMac> {
         Some(self.mac.clone())
     }
@@ -414,7 +418,7 @@ async fn the_check_refuses_ambiguous_paths_and_forged_users_even_on_open_paths()
     let body = String::from_utf8(body.to_vec()).unwrap();
     assert!(
         body.contains(
-            "href=\"https://ployz.cloud/login-gate?host=grafana.acme.com&amp;to=%2Fadmin%3Ftab%3Dusers\""
+            "href=\"https://ployz.cloud/login-gate#host=grafana.acme.com&amp;cluster=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk%3D&amp;to=%2Fadmin%3Ftab%3Dusers\""
         ),
         "{body}"
     );

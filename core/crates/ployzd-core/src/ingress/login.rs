@@ -18,7 +18,7 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ployz_core::{
-    IngressHost, IngressLogin,
+    IngressHost, IngressLogin, SealingPublicKey,
     authority::{
         Approver, AuthorityRefusal, LoginAccepted, LoginApproval, LoginNonce, PasskeyAccount,
         Signed, Timestamp, TrustedKeys, validity::CLOCK_SKEW_MILLIS,
@@ -45,6 +45,7 @@ pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "ployz-cookie";
 
 pub trait Authority: Send + Sync + 'static {
     fn trusted(&self) -> TrustedKeys;
+    fn cluster(&self) -> Option<SealingPublicKey>;
     fn cookie_mac(&self) -> Option<CookieMac>;
     fn now(&self) -> Timestamp;
     fn admit(
@@ -297,13 +298,21 @@ impl<A: Authority> Gate<A> {
 
     fn sign_in_page<'a>(&self, site: &Site, to: &'a str, device_refused: bool) -> Page<'a> {
         let trusted = self.authority.trusted();
-        let link = trusted.passkeys().next().and_then(|held| {
-            let mut link = held.passkey.relying_party.origin.join("login-gate").ok()?;
-            link.query_pairs_mut()
-                .append_pair("host", site.host.as_str())
-                .append_pair("to", to);
-            Some(link.to_string())
-        });
+        let cluster = self.authority.cluster();
+        let link = trusted
+            .passkeys()
+            .next()
+            .zip(cluster)
+            .and_then(|(held, cluster)| {
+                let mut link = held.passkey.relying_party.origin.join("login-gate").ok()?;
+                let place = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("host", site.host.as_str())
+                    .append_pair("cluster", &cluster.to_string())
+                    .append_pair("to", to)
+                    .finish();
+                link.set_fragment(Some(&place));
+                Some(link.to_string())
+            });
         Page::SignIn {
             link,
             device_refused,
