@@ -72,16 +72,13 @@ ports can use a [Cloudflare Tunnel](cloudflare-tunnel.md) instead.
 
 ## Require a Ployz login
 
-Turn on a domain's **Require Ployz login** and deploy. Visitors tap a passkey your servers trust
-and stay signed in a day.
+Under **Who can open** a service, pick **Your organization** and deploy. Every domain of the
+service follows it. Visitors tap a passkey your servers trust and stay signed in a day.
 
-In **Login options**, **Every path except…** leaves listed paths open, like `/webhook/*`,
-and **Only…** asks for it on those alone. **Send who signed in as** puts the visitor's
-email in a header you name, like `X-WEBAUTH-USER`. Your other services can send it too,
-so trust it no more than them.
-
-A new domain gets the login of the service's other domains, or one on every path if theirs
-differ. `ployz open <domain>` works on a domain that sends no header.
+**Edit** leaves paths you list open to anyone, like `/webhook/*`. **Tell your app who signed
+in** puts the visitor's email in a header you name, like `X-WEBAUTH-USER`. Your other services
+can send it too, so trust it no more than them. `ployz open <domain>` works on a domain that
+sends no header.
 
 ## Remove a domain
 

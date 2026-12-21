@@ -6,15 +6,14 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
-import { Switch } from "#/components/ui/switch";
 import { getClusterDomainCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import { reserveClusterDomainServerFn } from "#/modules/cluster-domain/cluster-domain.functions";
-import { type Ingress, type LoginDraft, inheritedLogin, isIngress, newDomain, withDomain, withLoginOptions } from "../domain-login";
+import { access, isIngress, newDomain, withAccess, withDomain } from "../domain-login";
 import { type CanvasService, stagedValue } from "../environment-model";
-import { DomainLogin } from "./domain-login";
+import { ServiceAccess } from "./service-access";
 
 /** A hostname as a browser reaches it: lowercase, its labels letters, digits and hyphens, with a dot between them. */
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -26,8 +25,8 @@ export function generatedLabel(service: string, environment: string, project: st
 }
 
 /**
- * A Service's domains: the hostnames its ingress answers, each to a container port, some behind a Ployz login. Each
- * change stages the Service's ports, which a Deploy signs, touching only its own hostname. A generated domain lives
+ * A Service's domains: the hostnames its ingress answers, each to a container port, all open to anyone or all behind
+ * one Ployz login. Each change stages the Service's ports, which a Deploy signs. A generated domain lives
  * under the Organization's cluster domain, which the first one reserves.
  */
 export function DomainsSection({ service, place, taken, disabled, onPorts }: {
@@ -49,8 +48,6 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
   const [hostname, setHostname] = useState("");
   const [port, setPort] = useState("80");
   const [problem, setProblem] = useState<string | null>(null);
-  /** Whether the next domain requires a login, or null to follow the Service's other domains. */
-  const [gated, setGated] = useState<boolean | null>(null);
 
   const add = (name: string) => {
     const host = name.trim().toLowerCase();
@@ -60,35 +57,32 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
     if (taken.has(host) || ports.some((existing) => isIngress(existing) && existing.hostname === host)) return setProblem(`${host} is already in use here.`);
     setProblem(null);
     setHostname("");
-    setGated(null);
-    onPorts((latest) => withDomain(latest, host, newDomain(latest, running, host, containerPort, gated)));
+    onPorts((latest) => withDomain(latest, host, newDomain(latest, running, host, containerPort)));
   };
   const reserve = useMutation({
     mutationFn: () => clusterDomain !== null ? Promise.resolve({ name: clusterDomain }) : reserveClusterDomainServerFn({ data: { organizationSlug: place.organizationSlug } }),
     onSuccess: ({ name }) => add(`${generatedLabel(service.name, place.environmentSlug, place.projectSlug)}.${name}`),
   });
   const remove = (host: string) => onPorts((latest) => withDomain(latest, host, null));
-  const replace = (next: Ingress) => onPorts((latest) => withDomain(latest, next.hostname, next));
-  const saveOptions = (host: string, draft: LoginDraft) => onPorts((latest) => withLoginOptions(latest, host, draft));
 
   const ingress = ports.filter(isIngress);
   return (
     <section className="flex flex-col gap-2">
       <h3 className="flex items-center gap-2 text-sm font-semibold">Domains {staged !== undefined ? <Badge variant="changed">Staged</Badge> : null}</h3>
       {ingress.length === 0 ? <p className="text-sm text-muted-foreground">No domain reaches {service.name}.</p> : (
-        <ul className="flex flex-col gap-3">
-          {ingress.map((entry) => (
-            <li key={entry.hostname} className="flex flex-col gap-1 text-sm">
-              <div className="flex items-center gap-2">
+        <>
+          <ServiceAccess name={service.name} access={access(ports, running)} disabled={disabled}
+            onChange={(change) => onPorts((latest) => withAccess(latest, change))} />
+          <ul className="flex flex-col divide-y">
+            {ingress.map((entry) => (
+              <li key={entry.hostname} className="flex items-center gap-2 py-1 text-sm">
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.hostname}</span>
-                {entry.mode === "ingress_login" ? <Badge variant="secondary">Login</Badge> : null}
                 <span className="font-mono text-xs text-muted-foreground">→ {entry.container_port}</span>
                 <Button variant="ghost" size="xs" disabled={disabled} onClick={() => remove(entry.hostname)}>Remove</Button>
-              </div>
-              <DomainLogin entry={entry} disabled={disabled} onChange={replace} onOptions={(draft) => saveOptions(entry.hostname, draft)} />
-            </li>
-          ))}
-        </ul>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       <div className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex gap-2">
@@ -97,10 +91,6 @@ export function DomainsSection({ service, place, taken, disabled, onPorts }: {
           <Label className="sr-only" htmlFor="domain-port">Container port</Label>
           <Input id="domain-port" aria-label="Container port" className="w-24 font-mono" inputMode="numeric" value={port} disabled={disabled}
             onChange={(event) => setPort(event.target.value)} />
-        </div>
-        <div className="flex items-center gap-2">
-          <Switch id="domain-login" checked={gated ?? inheritedLogin(ports, running) !== null} disabled={disabled} onCheckedChange={setGated} />
-          <Label htmlFor="domain-login">Require Ployz login</Label>
         </div>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" disabled={disabled || reserve.isPending} onClick={() => reserve.mutate()}>
