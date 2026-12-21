@@ -28,7 +28,8 @@ Your app keeps serving the whole time.
 ## Choose how a deploy replaces replicas
 
 A service without a volume starts its new replicas first; one with a volume stops its old replica
-first. Pick another under the service's **Deploys**.
+first. Pick another under the service's **Deploys**. It deploys with a change that starts new
+replicas.
 
 | Order | What happens | Downtime |
 | --- | --- | --- |

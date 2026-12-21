@@ -4,10 +4,9 @@
  * signs. The values are the spec's own, lowered as `ployz.ts` lowers them, so the Servers see one shape either way.
  */
 import type {
-  ContainerResources, HealthcheckSpec, PatchChange, PatchEdit, PatchReplicas, Placement, PreDeployHook, RestartPolicy, ServiceSettingInput,
+  ContainerResources, HealthcheckSpec, PatchChange, PatchEdit, PatchReplicas, Placement, PreDeployHook, RestartPolicy,
   UpdateConfig, UpdateOrder,
 } from "@ployz/sdk";
-import { parseServiceSetting } from "@ployz/sdk/config";
 import { Schema } from "effect";
 import { useState } from "react";
 import { Badge } from "#/components/ui/badge";
@@ -16,8 +15,8 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Textarea } from "#/components/ui/textarea";
-import { toErrorMessage } from "#/lib/error-message";
 import { type CanvasService, stagedValue } from "../environment-model";
+import { type CheckDraft, type CheckKind, checkDraft, checkOf, hookDraft, hookOf, refusal } from "../settings-values";
 
 type FieldProps = { service: CanvasService; disabled: boolean; onStage: (edit: PatchEdit) => void };
 
@@ -60,18 +59,6 @@ function setting<K extends keyof Values>(service: CanvasService, key: K, running
     edit: (to: Values[K]) => EDITS[key]({ from, to }),
   };
 }
-
-/** The message `ployz.ts` refuses `setting` with, or null when it takes it. */
-function refusal(setting: ServiceSettingInput): string | null {
-  try {
-    parseServiceSetting(setting.field, setting.value);
-    return null;
-  } catch (error) {
-    return toErrorMessage(error, "That value isn't allowed.");
-  }
-}
-
-const seconds = (millis: number | null | undefined) => millis === null || millis === undefined ? "" : String(Math.round(millis / 1000));
 
 function Heading({ children, staged }: { children: string; staged: boolean }) {
   return <h3 className="flex items-center gap-2 text-sm font-semibold">{children}{staged ? <Badge variant="changed">Staged</Badge> : null}</h3>;
@@ -124,12 +111,6 @@ function NumberBox({ id, label, value, suffix, staged, disabled, onCommit }: {
   );
 }
 
-type CheckKind = "image" | "off" | "http" | "command";
-type CheckDraft = { kind: CheckKind; path: string; port: string; command: string; timeout: string };
-
-/** The seconds a new copy may take to pass, as `ployz.ts` lowers a healthcheck with none set. */
-const CHECK_TIMEOUT = 300;
-
 const isText = Schema.is(Schema.String);
 
 /** The port an HTTP check probes when none is set: the domains' port, else PORT, else 8080, as lowering picks it. */
@@ -138,42 +119,6 @@ function defaultPort(service: CanvasService): string {
   if (routed.length > 0 && routed.every((port) => port === routed[0])) return String(routed[0]);
   const declared = service.spec.container.environment["PORT"];
   return isText(declared) && /^\d+$/u.test(declared) ? declared : "8080";
-}
-
-function draftOf(check: HealthcheckSpec | null, port: string): CheckDraft {
-  const blank = { path: "/", port, command: "", timeout: String(CHECK_TIMEOUT) };
-  if (check === null) return { kind: "image", ...blank };
-  switch (check.state) {
-    case "disabled": return { kind: "off", ...blank };
-    case "http": return { ...blank, kind: "http", path: check.path, port: String(check.port), timeout: String(check.timeout_seconds) };
-    case "configured": {
-      const [form, ...rest] = check.test;
-      // A CMD check's arguments show joined, and stage as one shell line only if edited.
-      return { ...blank, kind: "command", command: form === "CMD-SHELL" ? rest[0] ?? "" : rest.join(" "), timeout: seconds(check.deadline_millis ?? check.start_period_millis) || String(CHECK_TIMEOUT) };
-    }
-  }
-}
-
-/** The healthcheck `draft` asks for, or why `ployz.ts` would refuse it. Keeps a command check's own timings. */
-function checkOf(draft: CheckDraft, was: HealthcheckSpec | null): { ok: true; check: HealthcheckSpec | null } | { ok: false; why: string } {
-  if (draft.kind === "image") return { ok: true, check: null };
-  if (draft.kind === "off") return { ok: true, check: { state: "disabled" } };
-  const timeoutSeconds = Number(draft.timeout === "" ? CHECK_TIMEOUT : draft.timeout);
-  if (draft.kind === "http") {
-    const port = Number(draft.port);
-    const why = refusal({ field: "healthcheck", value: { type: "http", path: draft.path.trim(), port, timeoutSeconds } });
-    if (why !== null) return { ok: false, why };
-    return { ok: true, check: { state: "http", path: draft.path.trim(), port, timeout_seconds: timeoutSeconds } };
-  }
-  const line = draft.command.trim();
-  const why = refusal({ field: "healthcheck", value: { type: "command", command: line, timeoutSeconds } });
-  if (why !== null) return { ok: false, why };
-  const timings = was?.state === "configured" ? was : {
-    interval_millis: 10_000, timeout_millis: 5_000, start_interval_millis: 1_000, retries: 3,
-  };
-  return { ok: true, check: {
-    state: "configured", ...timings, test: ["CMD-SHELL", line], start_period_millis: timeoutSeconds * 1000, deadline_millis: timeoutSeconds * 1000,
-  } };
 }
 
 const CHECK_KINDS = [
@@ -191,15 +136,16 @@ export function HealthcheckField(props: FieldProps) {
 }
 
 function HealthcheckForm({ service, disabled, onStage, field }: FieldProps & { field: ReturnType<typeof setting<"healthcheck">> }) {
-  const shown = draftOf(field.now, defaultPort(service));
+  const port = defaultPort(service);
+  const shown = checkDraft(field.now, port);
   const [draft, setDraft] = useState(shown);
   const [problem, setProblem] = useState<string | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(shown);
   const set = (change: Partial<CheckDraft>) => { setProblem(null); setDraft({ ...draft, ...change }); };
   const stage = () => {
-    const next = checkOf(draft, field.now);
+    const next = checkOf(draft, field.now, port);
     if (!next.ok) return setProblem(next.why);
-    onStage(field.edit(next.check));
+    onStage(field.edit(next.value));
   };
   return (
     <section className="flex flex-col gap-2">
@@ -332,16 +278,6 @@ const ORDERS = [
 ] as const satisfies ReadonlyArray<{ value: UpdateOrder | typeof AUTO; label: string }>;
 
 
-/** A pre-deploy command as a person types it: what `/bin/sh -c` runs, else its arguments. */
-function hookLine(hook: PreDeployHook | null) {
-  if (hook === null) return "";
-  const { command } = hook;
-  return command.length === 3 && command[0] === "/bin/sh" && command[1] === "-c" ? command[2] ?? "" : command.join(" ");
-}
-
-/** The seconds a pre-deploy command may run with none set, as `ployz.ts` lowers it. */
-const HOOK_TIMEOUT = 300;
-
 /** How a Deploy replaces the Service's copies, and the command it runs once before it starts them. */
 export function DeployField({ service, disabled, onStage }: FieldProps) {
   const { spec } = service;
@@ -354,6 +290,7 @@ export function DeployField({ service, disabled, onStage }: FieldProps) {
         <Label className="font-normal">Update order</Label>
         <Choice label="Update order" value={update.now.order ?? AUTO} items={ORDERS} staged={update.staged} disabled={disabled}
           onChange={(order) => onStage(update.edit({ ...update.now, order: order === AUTO ? null : order }))} />
+        {update.staged ? <p className="text-xs text-muted-foreground">It deploys with a change that starts new copies.</p> : null}
       </div>
       <PreDeploy key={JSON.stringify(hook.now)} hook={hook} disabled={disabled} onStage={onStage} />
     </section>
@@ -361,20 +298,14 @@ export function DeployField({ service, disabled, onStage }: FieldProps) {
 }
 
 function PreDeploy({ hook, disabled, onStage }: { hook: ReturnType<typeof setting<"pre_deploy">>; disabled: boolean; onStage: (edit: PatchEdit) => void }) {
-  const shown = { line: hookLine(hook.now), timeout: seconds(hook.now?.timeout_millis) || String(HOOK_TIMEOUT) };
+  const shown = hookDraft(hook.now);
   const [draft, setDraft] = useState(shown);
   const [problem, setProblem] = useState<string | null>(null);
   const dirty = draft.line !== shown.line || draft.timeout !== shown.timeout;
   const stage = () => {
-    const line = draft.line.trim();
-    if (line === "") return onStage(hook.edit(null));
-    const timeout = Number(draft.timeout === "" ? HOOK_TIMEOUT : draft.timeout);
-    const why = refusal({ field: "preDeployCommand", value: line }) ?? refusal({ field: "preDeployTimeout", value: timeout });
-    if (why !== null) return setProblem(why);
-    onStage(hook.edit({
-      environment: {}, privileged: null, user: null, ...hook.now,
-      command: ["/bin/sh", "-c", line], timeout_millis: timeout * 1000,
-    }));
+    const next = hookOf(draft, hook.now);
+    if (!next.ok) return setProblem(next.why);
+    onStage(hook.edit(next.value));
   };
   return (
     <div className="flex flex-col gap-2">
@@ -429,6 +360,7 @@ export function RegionField({ service, regions, disabled, onStage }: FieldProps 
     <section className="flex flex-col gap-2">
       <Heading staged={placement.staged}>Region</Heading>
       <Choice label="Region" value={kept} items={items} staged={placement.staged} disabled={disabled} onChange={pick} />
+      {service.spec.volumes.length > 0 ? <p className="text-xs text-muted-foreground">It has a volume, so pick the region its volume is in.</p> : null}
     </section>
   );
 }
@@ -458,6 +390,7 @@ function RegionCounts({ replicas, counts, disabled, onStage }: {
             disabled={disabled} onCommit={(text) => commit(region, text)} />
         ))}
       </div>
+      <p className="text-xs text-muted-foreground">Adding or removing a region isn't available in this release.</p>
       <Problem text={problem} />
     </section>
   );
