@@ -1,4 +1,7 @@
-//! - Cloud's `Grant`: `admit_rule_grant` restates `LocalMachine::admit_rule_grant`.
+//! - Cloud's `Grant`: `admit_rule_grant` restates `LocalMachine::admit_rule_grant`
+//!   (rule_grant.rs), with the pick's floor and the spend in
+//!   `ConsumptionLog::consume_rule_proof`, and the cache in `AutoDeployRule::build_policy`
+//!   and `cache_scope` (ployz's handlers/build/rule.rs).
 //! - Cloud's `ServerBuild`: `admit_server_build` restates `LocalMachine::check_rule_build`
 //!   (rule_deploy.rs), called from build/source.rs and `still_approved` in ployzd-core's
 //!   build.rs, then the branch-head check in build/source.rs, and `SealingKey::rule_built`

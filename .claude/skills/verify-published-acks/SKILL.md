@@ -6,7 +6,7 @@ covers:
   - core/crates/ployz-client/src/deploy/exec/mod.rs: PlanFacts::proxy_wait, PlanFacts::publishes_hostname
   - core/crates/ployz-client/src/deploy/exec/publish.rs: publish_group, owner_sees_no_proxy_routing, route_new, wait_new_routes
   - core/crates/ployz-client/src/deploy/machine_calls.rs: read_live_routes, listed_copies
-  - core/crates/ployz-client/src/deploy/schedule.rs: Schedule::publishing_service, Schedule::dependencies
+  - core/crates/ployz-client/src/deploy/schedule.rs: ServiceGroup::publishing_service, ServiceGroup::dependencies
   - core/crates/ployz-core/src/rpc/ingress.rs: Asked, Routed, RoutesRead, routes_all, routes_none, Unacked
   - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view, proxy_routes, publishes_hostname_anywhere
   - core/crates/ployz-decide/src/caddy_load.rs: RouteEvidence, RouteEvidence::settled, RouteEvidence::widened, RouteEvidence::answer

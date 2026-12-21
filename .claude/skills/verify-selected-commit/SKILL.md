@@ -10,12 +10,11 @@ covers:
   - core/crates/ployz/src/handlers/build/rule.rs: build_service, cache_scope
   - core/crates/ployzd-api/src/machine_api/local.rs: admit_rule_grant
   - core/crates/ployzd-core/src/build.rs: still_approved
-  - core/crates/ployzd-core/src/build/source.rs: captured, held_rule_build
+  - core/crates/ployzd-core/src/build/source.rs: captured
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::mark_rule, check_mark, ConsumptionLog::consume_rule_proof
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: admit_rule_deploy, rule_deploy_admitted, check_rule_build, rule_floor, issued_floor, holds, issue
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs: admit_rule_grant
-  - core/crates/ployzd-core/src/machine/local_machine/rule_runner.rs: rule_runner_grant, rule_runner_deploy
   - core/crates/ployzd-core/src/sealing_key.rs: SealingKey::rule_built
 removed:
   - core/crates/ployz/src/handlers/build.rs: built_under_rule
@@ -82,7 +81,7 @@ Each failing path prints as a numbered story. Every Cloud step names the gate it
 
 One rule ID and one repository, so the Cluster, Namespace, repository, ref, workflow and builder checks hold for every request and are left out. Preview rules are out. Every Machine is in `rule.machines`. One forget, of `web`'s floor. A VerifiedBuild is kept only for P. The Sealed digest and the spent `jti` hold for every request: a re-dispatch is the same consent. The builder's checkout is folded into the grant: the audience binds the dispatch input as `grant.commit`. The mark is the real `ployz_decide::rule_mark::Mark`, so an end beats a live body at its own generation; only the both-ends run signs both. Server builds run apart from grants and creates; their VerifiedBuild is left out, since it is of the head, which an online create of P already receipts.
 
-On main no shipped path signs or builds a pick: the CLI's signing, Cloud's pick and the builder's Selected check-in went with ployz-store, and a rule build (`build_service`) now asks every grant for the head. They are under `removed:` pending their return. The Machine gates the model copies still take a Selected authority from Cloud's relay or a runner (`rule_runner_grant`, `rule_runner_deploy`), so the model still holds them to S.
+On main nothing calls a path that signs or builds a pick: the CLI's signing, Cloud's pick and the builder's Selected check-in went with ployz-store (under `removed:` pending their return), a rule build (`build_service`) asks every grant for the head, and `VersionsAsked::draft` still drafts a `SelectedCommit` step with no caller. `admit_rule_grant`, `admit_rule_deploy` and `Standing::admits` still take a Selected authority from Cloud's relay or a runner (rule_runner.rs), so the model still holds them to S.
 
 Not covered: the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
 
