@@ -340,7 +340,7 @@ enum Why {
     EngineGlobal,
     /// The Engine's `chosen_on` got no listing from the drained Server (`Unobservable`).
     Unobservable,
-    /// `ManagementRevoked`: no slot accepts the caller's key.
+    /// `ManagementRevoked` or `ReadOnly`: the caller's key no longer counts.
     Revoked,
 }
 
@@ -541,13 +541,12 @@ enum Action {
     /// The editor moves the plan.
     Edit(Plan),
     /// A user Global lands on the drained Server, a Service the Drain's scope chose or not.
-    Global {
-        chosen: bool,
-    },
+    Global { chosen: bool },
     /// The drained Server stops answering Cloud's probes.
     Silent,
     /// The drained Server stops answering the Engine's listing.
     Unlisted,
+    /// The caller's key stops counting: removed, lapsed, or narrowed to read-only.
     KeyStopsCounting,
     /// The executor sends its request.
     Send,
@@ -1291,7 +1290,7 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
         }
         Action::Unlisted => "server: it stops answering the Engine's listing".to_owned(),
         Action::KeyStopsCounting => {
-            "remover: set_device removes the Device and its slot under finish_keys, the gate exclusive"
+            "remover: the caller's key stops counting (set_device removes it under finish_keys, the gate exclusive, or its approval lapses or narrows to read-only)"
                 .to_owned()
         }
         Action::Crash => {

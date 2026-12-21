@@ -15,7 +15,7 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/private_access.rs: set_private_access, restore_private_access
   - core/crates/ployzd-core/src/machine/local_machine/switch.rs: finish_key_change
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs: admit_installation, finish_mutation, finish_shared, finish_members, finish_keys, finish_volume_delete, finish_service, finish_create, finish_admitted, finish_installed, Installed::exclusive_turn, Installed::service_turn, Installed::free_turn, Installed::stop_turn
-  - dashboard/src/modules/operations/gate.server.ts: gateOperation, operationDigest, yoursToAnswer
+  - dashboard/src/modules/operations/gate.server.ts: gateOperation, operationDigest
   - dashboard/src/modules/organization/permissions.ts: PERSON_ONLY
   - dashboard/src/modules/policy/decide.ts: decide, destroys, NEVER_CONFIRMED
 removed:
