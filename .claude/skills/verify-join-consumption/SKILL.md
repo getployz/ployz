@@ -53,7 +53,7 @@ The properties:
 cd core && cargo test -p ployz-verify join_consumption -- --nocapture
 ```
 
-The check takes well under a second (5,354 states, depth 23). Green means the shipped model passes every property and reaches every coverage row, and each row becomes unreachable once its omission is applied:
+The check takes well under a second (5,354 states, depth 22). Green means the shipped model passes every property and reaches every coverage row, and each row becomes unreachable once its omission is applied:
 
 - the give-way row without `NoGiveWay`.
 - the late confirmation row without `ReplayRechecksWindow`.
