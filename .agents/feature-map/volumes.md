@@ -63,7 +63,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
-- **Docs:** services/volumes.md#choose-the-storage-limit
+- **Docs:** services/volumes.md#storage-limits
 
 ### VOL-08 Grow a deployed Volume while its Service runs
 - **Surface:** CLI
@@ -72,7 +72,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`)
 - **Compat:** Cloud→Server: a Server whose Ployz is too old to grow is refused by name before confirm
-- **Docs:** services/volumes.md#choose-the-storage-limit
+- **Docs:** services/volumes.md#storage-limits
 
 ### VOL-09 Shrink a deployed Volume
 - **Surface:** CLI
@@ -81,7 +81,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** Cloud→Server: a Server too old to shrink is named
-- **Docs:** services/volumes.md#choose-the-storage-limit
+- **Docs:** services/volumes.md#storage-limits
 
 ### VOL-10 Share a Volume between writers
 - **Surface:** CLI
@@ -99,7 +99,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** Server upgrade: pre-upgrade containers need one signed deploy before an Operator start is admitted
-- **Docs:** services/volumes.md#share-a-volume
+- **Docs:** services/volumes.md#one-writer-at-a-time
 
 ### VOL-12 Use a plain Docker volume when no Server has Managed volumes
 - **Surface:** dashboard
@@ -252,7 +252,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** Cloud→Server: as VOL-31
-- **Docs:** services/move-copy-or-restore-a-volume.md#add-a-mirror
+- **Docs:** services/move-copy-or-restore-a-volume.md#keep-a-mirror-on-a-second-server
 
 ### VOL-33 Refresh a mirror, by hand or every 15 minutes
 - **Surface:** CLI
@@ -261,7 +261,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2 for the panel
 - **Compat:** Cloud→Server: the 15-minute refresh waits while any Server is too old
-- **Docs:** services/move-copy-or-restore-a-volume.md#add-a-mirror
+- **Docs:** services/move-copy-or-restore-a-volume.md#keep-a-mirror-on-a-second-server
 
 ### VOL-35 Remove a mirror in the dashboard
 - **Surface:** dashboard
@@ -279,7 +279,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** Cloud→Server: a pre-`--if-old-copy` Cloud refuses the flag and deletes nothing; a beta.2 self-host Cloud can't remove a Move's old copy
-- **Docs:** services/move-copy-or-restore-a-volume.md#remove-a-mirror
+- **Docs:** services/move-copy-or-restore-a-volume.md#keep-a-mirror-on-a-second-server
 
 ### VOL-37 The agent removes every read-only copy at once
 - **Surface:** MCP
@@ -342,7 +342,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2 for the Server page
 - **Compat:** CLI→Cloud: 0.3.19's CLI has no `server clean`
-- **Docs:** servers/remove-a-server.md#clean-up-after-a-deleted-environment
+- **Docs:** servers/manage-servers.md#remove-what-a-failed-teardown-left
 
 ### VOL-47 A member's Volume changes don't wait for an owner
 - **Surface:** CLI

@@ -104,7 +104,15 @@ jobs:
       - name: Keep agent docs pointing at real code and within their context budget
         run: python3 scripts/test-agent-docs.py && python3 scripts/agent-docs.py
       - name: Keep each user docs page at or under its size ceiling
-        run: python3 scripts/test-docs-size.py && python3 scripts/docs-size.py
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base || '' }}
+        run: |
+          python3 scripts/test-docs-size.py
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --quiet --depth=1 origin "$BASE_SHA" && python3 scripts/docs-size.py FETCH_HEAD
+          else
+            python3 scripts/docs-size.py
+          fi
       - name: Decide on a Server's reach with invites_rpc, not Down
         run: python3 scripts/test-membership-lint.py && python3 scripts/membership-lint.py
       - name: Keep one home for short commits, image digests, plural and useNow
