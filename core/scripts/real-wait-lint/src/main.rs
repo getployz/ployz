@@ -1725,7 +1725,7 @@ async fn waits() -> Result<(), Elapsed> {
 
     #[test]
     fn a_file_holds_its_listed_count_of_short_waits() {
-        let core = env::temp_dir();
+        let core = env::temp_dir().join("real-wait-lint-no-such-dir");
         let path = |name: &str| core.join(name);
         let list = "kept.rs 2\nadded.rs 1\nfixed.rs 2\ncleared.rs 1\ngone.rs 1\nunscanned.rs 1\n";
         let wait = |name: &str, line: u32| format!("{name}:{line}: short");
