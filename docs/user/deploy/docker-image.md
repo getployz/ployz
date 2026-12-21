@@ -67,9 +67,9 @@ another server already holds the image.
 
 ## Use a private image
 
-No pull sends a registry login in this release. A server that holds a private image keeps running
-it, but a new server, a drain or a move can't pull it. Keep the service on one server, or make the
-image public.
+No pull sends a registry login in this release. A new server, a drain or a move copies a private
+image from a server that already holds it, and fails once none of those is reachable. Keep such a
+server up, or make the image public.
 
 ## Override the start command
 

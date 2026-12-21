@@ -17,8 +17,6 @@ If a key leaks, run ployz key rm <code>, then deploy on a Device, answering y. D
 
 ## ployz key add
 
-An agent gets its key from ployz login --agent.
-
 With --visitor or --browser, trust a key that only connects, on every server, until it expires. It signs nothing, so it never deploys on its own.
 
 With the key from an install command (pk1_…), trust it on this Server only. Run it on each Server that should trust it. Before a Server joins a Cluster, it replaces the key the Server trusts to join or found one, once you confirm at this Server's terminal.
@@ -86,7 +84,7 @@ See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).
 
 ## ployz key rotate
 
-Replace an agent key, and redeploy what it signed
+Replace an agent key, and redeploy what it signed. Not available in this release
 
 ```sh
 ployz key rotate [OPTIONS] <code>
@@ -109,7 +107,7 @@ Examples:
 
 ## ployz key scope
 
-Change where an agent key may deploy, on every server
+Change where an agent key may deploy, on every server. Not available in this release
 
 ```sh
 ployz key scope [OPTIONS] <code>

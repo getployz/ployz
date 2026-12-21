@@ -51,7 +51,6 @@ pub(crate) fn add_command(command: Command) -> Command {
         "Trust a browser or visitor key, or the key from an install command on this Server",
     ))
     .long_about(concat!(
-        "An agent gets its key from ployz login --agent.\n\n",
         "With --visitor or --browser, trust a key that only connects, on every server, until ",
         "it expires. It signs nothing, so it never deploys on its own.\n\n",
         "With the key from an install command (pk1_…), trust it on this Server only. Run it ",
@@ -91,7 +90,7 @@ pub(crate) fn add_command(command: Command) -> Command {
 pub(crate) fn scope_command(command: Command) -> Command {
     scope_args(base(
         command,
-        "Change where an agent key may deploy, on every server",
+        "Change where an agent key may deploy, on every server. Not available in this release",
     ))
     .after_help(concat!(
         "The flags name the whole new grant: a volume or name the key holds and the flags ",

@@ -41,8 +41,7 @@ pub(super) fn open(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
     let signing = DeviceSigning::load(&crate::device::key::path(&config_path(matches)?))?
         .ok_or_else(|| {
             Error::usage(
-                "This computer has no device key to sign in with. Open the domain in a browser \
-                 and sign in with Ployz Cloud instead.",
+                "This computer has no device key to sign in with. Run this on an approved device.",
             )
         })?;
     let servers = super::server::servers(matches)?;

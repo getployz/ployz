@@ -1302,7 +1302,7 @@ pub enum PlanError {
         replicas: Option<std::num::NonZeroU32>,
     },
     #[error(
-        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Set the row to match {machine}, or give {machine} a region the row matches with ployz server set {machine} --region <region>"
+        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Set the row to match {machine}, or give {machine} the row's region, pool and labels with ployz server set {machine}"
     )]
     VolumeOutsideRows {
         volume: String,

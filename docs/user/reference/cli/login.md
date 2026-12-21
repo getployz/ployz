@@ -7,8 +7,6 @@ description: "Sign this device in to Ployz Cloud and approve it on your servers"
 
 Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.
 
-With --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it, and calls made with it always count as an agent's.
-
 ```sh
 ployz login [OPTIONS]
 ```
@@ -19,17 +17,11 @@ ployz login [OPTIONS]
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--cloud-url <cloud-url>` | Cloud to sign in to [default: the pending or signed-in Cloud, else ployz.dev]. Reads `PLOYZ_CLOUD_URL`. |
 | `--wait` | Wait for approval, also with --json. |
-| `--agent` | Add an agent login for coding agents on this computer; calls made with it always count as an agent's. |
-| `--env <ENV>` | An environment the key may deploy to; repeat for more. At least one. |
-| `--service <SERVICE>` | Only this service, in the one --env. |
-| `--volume <SERVICE/VOLUME>` | A volume the key's deploys may mount, in each --env; repeat for more. |
-| `--name <NAME>` | What to call the key, such as the pipeline that holds it. |
 
 ```text
 Examples:
   ployz login
-  ployz login --agent --env staging
-  PLOYZ_LOGIN=agent ployz set --env staging web.replicas=2
+  ployz login --wait
 ```
 
 See [account/security.md](../../account/security.md).

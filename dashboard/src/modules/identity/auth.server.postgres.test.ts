@@ -18,13 +18,14 @@ import {
   postgresTestDatabase,
 } from "#/test/postgres";
 
-const authLayer = Effect.gen(function* () {
+const authLayerWith = (overrides: Readonly<Record<string, string>>) => Effect.gen(function* () {
   const testDatabase = yield* postgresTestDatabase;
   const provider = ConfigProvider.fromEnv({
     env: {
       ...testConfigEnvironment(),
       NODE_ENV: "test",
       DATABASE_URL: testDatabase.url.href,
+      ...overrides,
     },
   });
   const configLayer = AppConfig.layer.pipe(
@@ -40,6 +41,43 @@ const authLayer = Effect.gen(function* () {
     )),
   );
 });
+
+const authLayer = authLayerWith({});
+
+const HOSTED = {
+  POLAR_ACCESS_TOKEN: "test-polar-access-token",
+  POLAR_SERVER: "sandbox",
+  POLAR_WEBHOOK_SECRET: "test-polar-webhook-secret",
+  POLAR_PRODUCT_ID: "06cdcd79-3dcd-46a5-939e-8784efa55034",
+};
+
+// #5531: a self-hosted Cloud on plain http set a __Secure- session cookie, which browsers refuse there.
+it.live(
+  "sets a __Secure- session cookie only when Cloud is hosted or served over https",
+  () =>
+    Effect.forEach([
+      { appUrl: "http://192.168.1.20:3000", polar: {}, secure: false },
+      { appUrl: "https://cloud.example.test", polar: {}, secure: true },
+      { appUrl: "http://localhost:3000", polar: HOSTED, secure: true },
+    ], ({ appUrl, polar, secure }) =>
+      Effect.gen(function* () {
+        const layer = yield* authLayerWith({ ...polar, APP_URL: appUrl });
+        yield* Effect.gen(function* () {
+          const auth = yield* Auth;
+          const response = yield* auth.handler(new Request(new URL("/api/auth/sign-up/email", appUrl), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email: "cookie@example.test", name: "Cookie", password: "correct-horse-battery-staple" }),
+          }));
+          assert.strictEqual(response.status, 200);
+          const session = response.headers.getSetCookie().find((cookie) => cookie.includes("better-auth.session_token="));
+          assert.isDefined(session, appUrl);
+          assert.strictEqual(session?.startsWith("__Secure-better-auth.session_token="), secure, appUrl);
+          assert.strictEqual(/;\s*secure/i.test(session ?? ""), secure, appUrl);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped),
+    { discard: true }),
+);
 
 const origin = "http://localhost:3000";
 

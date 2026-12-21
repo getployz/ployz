@@ -325,31 +325,31 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Docs:** servers/manage-servers.md#rename-a-region
 
 ### SRV-45 Upgrade every server that's behind from the Servers page
-- **Surface:** dashboard
+- **Surface:** dashboard: unavailable in this release; the Servers page has no upgrade button
 - **Reach:** `/cloud/ada/~/servers` → **Upgrade to `<version>`**
 - **Proof:** top reads **Upgrading 1/N**, each row **Upgrading** in name order; afterwards each server page shows the new release and `ployz server ls --json` agrees; curl to an app keeps answering (brief 503 allowed)
 - **Needs:** 2 Machines on an older release (`verify-cluster up --daemon <older>`) · Volumes: none · Cloud: local Cloud · External: a channel pointer newer than the Servers (`PLOYZ_CHANNEL_URL` test channel)
 - **Drive:** verify-dashboard SERVERS=2 plus verify-server; verify-upgrade-attempt
 - **Compat:** upgrade: channels keep 0.3.x on 0.3.x, so a 0.3.19 Cluster is never offered 0.4 here
-- **Docs:** servers/upgrade-servers.md#upgrade-your-servers
+- **Docs:** none (not in this release)
 
 ### SRV-46 Upgrade servers automatically on the Release Channel
-- **Surface:** daemon
+- **Surface:** daemon: unavailable in this release; nothing upgrades Servers automatically
 - **Reach:** **Upgrade settings** icon → **Upgrade automatically** on
 - **Proof:** upgrading starts at once, then hourly; only releases out ≥3 days are taken; an offline Server reads **Upgrades to `<v>` when it's back**; a failing upgrade rolls that Server back, it reads **Upgrade failed**, the rest wait, and each member gets one email (MAIL=1)
 - **Needs:** 2 Machines on an older release · Volumes: none · Cloud: local Cloud · External: a channel release ≥3 days old (test channel)
 - **Drive:** verify-server; verify-dashboard MAIL=1; verify-upgrade-attempt
 - **Compat:** upgrade: no 0.3 Server reaches 0.4 by channel
-- **Docs:** servers/upgrade-servers.md#turn-on-automatic-upgrades
+- **Docs:** none (not in this release)
 
 ### SRV-47 Upgrade one server from its page
-- **Surface:** dashboard
+- **Surface:** dashboard: unavailable in this release; a server page has no Upgrade button
 - **Reach:** server page → **Ployz** section reading **`<v>` is out** → **Upgrade**; after a failure **Show details**, **Try again**
 - **Proof:** the section shows the new release after reload; **Show details** has the stage and error to copy; only one upgrade runs per Organization (a second waits); disabled for members and while building or offline
 - **Needs:** 1 Machine on an older release · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1; verify-upgrade-attempt
 - **Compat:** upgrade
-- **Docs:** servers/upgrade-servers.md#upgrade-your-servers
+- **Docs:** none (not in this release)
 
 ### SRV-49 Upgrade servers from the CLI through Cloud
 - **Surface:** CLI
@@ -358,7 +358,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines on an older release · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server; verify-upgrade-attempt
 - **Compat:** CLI→Cloud, upgrade
-- **Docs:** servers/upgrade-servers.md#upgrade-from-the-cli
+- **Docs:** servers/upgrade-servers.md#upgrade-your-servers
 
 ### SRV-50 Upgrade or downgrade to an exact version over SSH
 - **Surface:** CLI
@@ -367,7 +367,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server ("Roll one Server", `power off`); verify-upgrade-attempt
 - **Compat:** CLI→daemon, upgrade: the 0.3.19 → 0.4 path is by exact version only, enforces at once, and every Service needs one signed deploy after (PLOY-12; no docs page describes it)
-- **Docs:** servers/upgrade-servers.md#upgrade-from-the-cli
+- **Docs:** servers/upgrade-servers.md#upgrade-your-servers
 
 ### SRV-51 Refuse an unsigned release and use test download mirrors
 - **Surface:** daemon
@@ -376,7 +376,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone) · External: a mirror of release assets (draft-release copy)
 - **Drive:** verify-server
 - **Compat:** upgrade
-- **Docs:** servers/upgrade-servers.md#upgrade-from-the-cli
+- **Docs:** servers/upgrade-servers.md#upgrade-your-servers
 
 ### SRV-52 Features name the server that needs an upgrade
 - **Surface:** CLI
@@ -394,7 +394,7 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Needs:** 1–2 Machines on 0.2.4 or 0.3.0-beta.6 (cached release) · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** upgrade, CLI→daemon
-- **Docs:** servers/upgrade-servers.md#upgrade-a-server-ployz-cloud-cant-reach
+- **Docs:** servers/upgrade-servers.md#when-ployz-cloud-cant-reach-a-server
 
 ### SRV-54 Remove a server from the dashboard
 - **Surface:** dashboard

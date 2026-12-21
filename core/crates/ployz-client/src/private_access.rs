@@ -69,6 +69,16 @@ pub fn access_machines(observed: &[MachineObservation]) -> Vec<AccessMachine> {
         .collect()
 }
 
+/// The Machines no command reaches, as they don't take RPCs now.
+#[must_use]
+pub fn skipped(observed: &[MachineObservation]) -> Vec<MachineId> {
+    observed
+        .iter()
+        .filter(|machine| !machine.invites_rpc())
+        .map(|machine| machine.machine.id)
+        .collect()
+}
+
 /// The sealed auth key the newest observed router carries, so a joiner runs the same
 /// router as the rest.
 #[must_use]
@@ -96,9 +106,9 @@ fn running(services: &[ServiceObservation]) -> std::collections::BTreeSet<Machin
 /// The Cluster's Machines and what Private Access is on each, as observed.
 pub struct Access {
     pub machines: Vec<AccessMachine>,
-    /// The Machines that don't take RPCs now, so no command reaches them. A command
-    /// names each one rather than claiming every Server changed.
-    pub skipped: Vec<AccessMachine>,
+    /// Every Machine the entry lists, as observed. A command names each one it can't
+    /// reach (see [`skipped`]) rather than claiming every Server changed.
+    pub observed: Vec<MachineObservation>,
     pub running: std::collections::BTreeSet<MachineId>,
     /// The listing the rest derives from, with the Machines that didn't answer it.
     pub listed: PartialResult<Vec<ployz_core::ContainerObservation>, RpcError>,
@@ -116,11 +126,7 @@ pub async fn observe_access(client: &mut Client) -> Result<Access, Failure> {
     let sealing = cluster_sealing_key(machines.iter().map(|machine| &machine.machine));
     Ok(Access {
         machines: access_machines(&machines),
-        skipped: machines
-            .iter()
-            .filter(|machine| !machine.invites_rpc())
-            .map(|machine| AccessMachine::of(&machine.machine))
-            .collect(),
+        observed: machines.clone(),
         running: running(&services),
         listed: live.containers,
         sealing,

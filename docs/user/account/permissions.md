@@ -54,8 +54,8 @@ each command asks.
 
 Ployz recognizes a coding agent by the variables its harness sets, such as `CLAUDECODE`,
 `CODEX_THREAD_ID` or `CURSOR_AGENT`, or by `AI_AGENT=<name>`. This is best effort: a program
-running as you can hide them. To be sure an agent never signs for you, see
-[Keep an agent from signing for you](../cli/overview.md#keep-an-agent-from-signing-for-you). If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
+running as you can hide them. To be sure an agent never signs for you, connect it through
+[Remote MCP](connect-an-agent.md). If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
 
 ## See what you can do
 
