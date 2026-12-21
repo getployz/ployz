@@ -143,12 +143,7 @@ pub(crate) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
 
 /// A new Service's spec with nothing set but its name; the Servers fill in the defaults.
 pub(in crate::handlers) fn draft(name: &ServiceName) -> RequestedServiceSpec {
-    serde_json::from_value(json!({
-        "name": name,
-        "mode": {"mode": "replicated", "replicas": 1},
-        "container": {"image": "", "pull_policy": "missing", "restart": {"name": "unless-stopped"}},
-    }))
-    .expect("a minimal Service spec")
+    super::super::setting::draft(name, "")
 }
 
 /// Set each Setting in `edits` on the draft `spec`, as `ployz set` would.
@@ -157,9 +152,7 @@ pub(in crate::handlers) fn apply(
     edits: Vec<(Setting, String)>,
 ) -> Result<(), Error> {
     for (setting, value) in edits {
-        let edit = setting.edit(spec, To::Text(value))?;
-        edit.land(spec)
-            .expect("an edit made from the draft lands on it");
+        setting.write(spec, To::Text(value))?;
     }
     Ok(())
 }

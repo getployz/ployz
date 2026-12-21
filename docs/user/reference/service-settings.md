@@ -6,10 +6,11 @@ description: "Every field in a service's Settings: what it does and its default.
 Every setting a service's signed version holds, with its default. In this release, the
 dashboard sets a service's **Image**, **Start command**, **Replicas**, **Variables**,
 domains, config files, **Healthcheck**, CPU and memory limits, restart policy, stop signal
-and grace period, update order, pre-deploy command and region. `ployz set` takes `image`,
-`command`, `entrypoint`, `replicas` and `env.KEY`, such as `web.replicas` for a service
-named `web`. The settings marked **not settable in this release** keep their default, or the
-value an earlier release set. Your changes are staged until you [deploy](../deploy/deployments.md).
+and grace period, update order, pre-deploy command and region. `ployz set` changes a
+setting by the name under it, such as `ployz set web.cpuLimit=2` for a service named `web`,
+and `ployz unset web.cpuLimit` puts it back to its default. The settings marked **not
+settable in this release** keep their default, or the value an earlier release set. Your
+changes are staged until you [deploy](../deploy/deployments.md).
 
 `ployz get web` lists a service's settings as your servers run them, with staged changes on
 top. `ployz diff` shows what you staged, and `ployz discard` undoes it.
@@ -170,7 +171,7 @@ When a stopped replica restarts: unless-stopped, unless you stopped it; on-failu
 
 Services whose Volumes a Deploy snapshots before this one's new replicas start.
 
-`web.snapshotBeforeStart` · default **None** · **not settable in this release**. [More](../services/volumes.md#snapshots)
+`web.snapshotBeforeStart` · default **None** · deploys with a change that starts new replicas, such as a new image. [More](../services/volumes.md#snapshots)
 
 ### Start command
 
@@ -194,4 +195,4 @@ Auto: SIGTERM when a start command runs in place of the image's, else the image'
 
 How a Deploy replaces replicas; rolling stops one Server's at a time. Unset is stop-first with a Volume, start-first without.
 
-`web.updateOrder` · default **Automatic** · one of `start-first`, `stop-first`, `rolling`. [More](../deploy/zero-downtime.md#choose-how-a-deploy-replaces-replicas)
+`web.updateOrder` · default **Automatic** · one of `start-first`, `stop-first`, `rolling` · deploys with a change that starts new replicas, such as a new image. [More](../deploy/zero-downtime.md#choose-how-a-deploy-replaces-replicas)

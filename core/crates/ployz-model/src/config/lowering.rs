@@ -636,11 +636,9 @@ fn lower_healthcheck(
             port,
             timeout_seconds,
         } => {
-            let port = match (port, route_ports.split_first()) {
-                (Some(port), _) => port_variable.target_port(Some(*port), "healthcheck.port")?,
-                (None, Some((first, rest))) if rest.iter().all(|port| port == first) => *first,
-                (None, _) => port_variable.target_port(None, "healthcheck")?,
-            };
+            let (port, reads) =
+                http_healthcheck_port(*port, route_ports, port_variable.environment)?;
+            port_variable.read |= reads;
             Some(HealthcheckSpec::Http(HttpHealthcheck {
                 path: path.clone(),
                 port,
@@ -652,6 +650,29 @@ fn lower_healthcheck(
             timeout_seconds,
         } => Some(command_healthcheck(command, *timeout_seconds)),
     })
+}
+
+/// The port an HTTP healthcheck probes: its own, else the port the routes share, else
+/// the Service's PORT, else [`DEFAULT_SERVICE_PORT`]. The flag says it read PORT, so a
+/// spec without PORT gets the default set, for an app that reads it to listen there.
+///
+/// # Errors
+/// An explicit port of 0, or a PORT that is no port.
+pub fn http_healthcheck_port(
+    explicit: Option<u16>,
+    route_ports: &[std::num::NonZeroU16],
+    environment: &BTreeMap<String, EnvValue>,
+) -> Result<(std::num::NonZeroU16, bool), ConfigError> {
+    let mut variable = PortVariable {
+        environment,
+        read: false,
+    };
+    let port = match (explicit, route_ports.split_first()) {
+        (Some(port), _) => variable.target_port(Some(port), "healthcheck.port")?,
+        (None, Some((first, rest))) if rest.iter().all(|port| port == first) => *first,
+        (None, _) => variable.target_port(None, "healthcheck")?,
+    };
+    Ok((port, variable.read))
 }
 
 fn lower_limits(
@@ -836,7 +857,10 @@ fn lower_ports(
 }
 
 /// The pre-deploy hook: the Service's own command, then each setup command.
-fn lower_hook(
+///
+/// # Errors
+/// A setup command that is empty or too long.
+pub fn lower_hook(
     pre_deploy_command: Option<&ServiceCommand>,
     setup_commands: Vec<String>,
     timeout_seconds: Option<u16>,
@@ -934,7 +958,9 @@ const HEALTHCHECK_TIMEOUT_MILLIS: u64 = 5_000;
 const HEALTHCHECK_START_INTERVAL_MILLIS: u64 = 1_000;
 const HEALTHCHECK_RETRIES: u32 = 3;
 
-fn command_healthcheck(command: &ServiceCommand, timeout_seconds: u16) -> HealthcheckSpec {
+/// The check a command healthcheck runs, given `timeout_seconds` for its first pass.
+#[must_use]
+pub fn command_healthcheck(command: &ServiceCommand, timeout_seconds: u16) -> HealthcheckSpec {
     let timeout = u64::from(timeout_seconds) * 1_000;
     let test = match command {
         ServiceCommand::Line(line) => vec!["CMD-SHELL".to_owned(), line.clone()],

@@ -7,8 +7,8 @@ A region is a label you give your servers, such as `fsn` for Falkenstein or `syd
 server with no region is in `default`.
 
 A service runs on any of your servers that takes services. To keep it in one region, open it,
-pick the region under **Region**, and deploy. Keeping a whole environment in one region isn't
-available in this release.
+pick the region under **Region**, and deploy; for counts in several, use
+`ployz set 'web.replicas={"fsn":2}'`. A whole environment's region isn't in this release.
 
 ## Give a server a region
 

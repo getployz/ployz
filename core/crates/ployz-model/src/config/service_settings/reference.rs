@@ -186,6 +186,13 @@ fn entry(out: &mut String, one: ServiceSetting, link: &str) {
         Apply::Staged => {}
         Apply::Immediate => facts.push("**takes effect at once**".to_owned()),
     }
+    if matches!(
+        one,
+        ServiceSetting::UpdateOrder | ServiceSetting::SnapshotBeforeStart
+    ) {
+        facts
+            .push("deploys with a change that starts new replicas, such as a new image".to_owned());
+    }
     if !settable_now(one) {
         facts.push("**not settable in this release**".to_owned());
     }
@@ -211,6 +218,7 @@ fn settable_now(one: ServiceSetting) -> bool {
             | ServiceSetting::UpdateOrder
             | ServiceSetting::PreDeployCommand
             | ServiceSetting::PreDeployTimeout
+            | ServiceSetting::SnapshotBeforeStart
     )
 }
 
@@ -220,10 +228,11 @@ fn page() -> String {
          Every setting a service's signed version holds, with its default. In this release, the\n\
          dashboard sets a service's **Image**, **Start command**, **Replicas**, **Variables**,\n\
          domains, config files, **Healthcheck**, CPU and memory limits, restart policy, stop signal\n\
-         and grace period, update order, pre-deploy command and region. `ployz set` takes `image`,\n\
-         `command`, `entrypoint`, `replicas` and `env.KEY`, such as `web.replicas` for a service\n\
-         named `web`. The settings marked **not settable in this release** keep their default, or the\n\
-         value an earlier release set. Your changes are staged until you [deploy](../deploy/deployments.md).\n\
+         and grace period, update order, pre-deploy command and region. `ployz set` changes a\n\
+         setting by the name under it, such as `ployz set web.cpuLimit=2` for a service named `web`,\n\
+         and `ployz unset web.cpuLimit` puts it back to its default. The settings marked **not\n\
+         settable in this release** keep their default, or the value an earlier release set. Your\n\
+         changes are staged until you [deploy](../deploy/deployments.md).\n\
          \n\
          `ployz get web` lists a service's settings as your servers run them, with staged changes on\n\
          top. `ployz diff` shows what you staged, and `ployz discard` undoes it.\n",
