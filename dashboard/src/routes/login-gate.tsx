@@ -37,7 +37,7 @@ function InvalidLink() {
   return (
     <div className="flex flex-col gap-1">
       <h1 className="text-2xl font-semibold">This link isn't valid</h1>
-      <p className="text-sm text-muted-foreground">Go back to the app and choose Continue with Ployz again.</p>
+      <p className="text-sm text-muted-foreground">Go back to the app and try again.</p>
     </div>
   );
 }
@@ -64,7 +64,7 @@ function SignIn({ place }: { place: LoginPlace }) {
       </div>
       <Button className="w-full" disabled={signing} onClick={() => void sign()}>
         {signing ? <Spinner data-icon="inline-start" /> : null}
-        Continue with passkey
+        Authenticate
       </Button>
       {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
     </>

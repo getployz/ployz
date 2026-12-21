@@ -409,6 +409,23 @@ async fn the_check_refuses_ambiguous_paths_and_forged_users_even_on_open_paths()
         &gate,
         check("/admin?tab=users", &webhooks)
             .header(header::ACCEPT, "text/html")
+            .header(METHOD_HEADER, "GET")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.headers().get(header::LOCATION).unwrap(),
+        "https://ployz.cloud/login-gate#host=grafana.acme.com&cluster=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk%3D&to=%2Fadmin%3Ftab%3Dusers"
+    );
+
+    let response = send(
+        &gate,
+        check("/admin?tab=users", &webhooks)
+            .header(header::ACCEPT, "text/html")
+            .header(METHOD_HEADER, "POST")
+            .header("sec-fetch-site", "same-origin")
             .body(Body::empty())
             .unwrap(),
     )
@@ -417,9 +434,7 @@ async fn the_check_refuses_ambiguous_paths_and_forged_users_even_on_open_paths()
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let body = String::from_utf8(body.to_vec()).unwrap();
     assert!(
-        body.contains(
-            "href=\"https://ployz.cloud/login-gate#host=grafana.acme.com&amp;cluster=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk%3D&amp;to=%2Fadmin%3Ftab%3Dusers\""
-        ),
+        body.contains("href=\"https://ployz.cloud/login-gate#host=grafana.acme.com"),
         "{body}"
     );
 }
