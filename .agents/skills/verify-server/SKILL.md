@@ -5,23 +5,27 @@ covers:
   - core/crates/ployz-core/release-archives.txt
   - core/crates/ployz-core/src/release.rs
   - core/crates/ployz-core/src/release_mirror.rs
-  - core/crates/ployz-testkit/src/release_key.rs
-  - core/crates/ployz/src/handlers/debug.rs
+  - core/crates/ployz-testkit/src/release_key.rs: sign_release
+  - core/crates/ployz/src/handlers/debug.rs: volume_rpc, local_rpc, runtime_rows
   - core/crates/ployzd-api/src/daemon.rs
   - core/crates/ployzd-core/src/images.rs
   - core/crates/ployzd-core/src/installer/release.rs
+  - core/crates/ployzd-core/src/installer/mod.rs: install
   - core/crates/ployzd-core/src/installer/upgrade.rs
   - core/crates/ployzd-core/src/machine/local_machine/backup.rs
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs
   - core/crates/ployzd-core/src/observe/mod.rs
   - core/crates/ployzd-core/src/trace.rs
-  - core/crates/ployzd-volplugin/src/faults.rs
+  - core/crates/ployzd-volplugin/src/faults.rs: FaultPoint, check
   - core/scripts/artifacts.py
   - core/scripts/verify-cluster
   - core/scripts/verify/
   - dashboard/scripts/verify/up.sh
   - dashboard/scripts/verify/worker.sh
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+removed:
+  - core/crates/ployz-store/src/lib.rs
+  - core/crates/ployz/src/handlers/project.rs: new
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify a server feature

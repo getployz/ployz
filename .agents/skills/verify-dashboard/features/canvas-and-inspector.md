@@ -2,7 +2,7 @@
 
 Entry: `/cloud/ada/shop/production` (any `/cloud/<org>/<project>/<environment>`). Needs `SERVERS=N`: the canvas reads the Servers straight from the browser, so without real Servers nothing draws.
 
-Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_canvas/resources/$resourceId.tsx`, and `dashboard/src/modules/live-cluster/` (`ui/connect-gate.tsx`, `ui/live-environment.tsx`, `ui/environment-canvas.tsx`, `ui/service-inspector.tsx`, `ui/volume-inspector.tsx`, `ui/add-service.tsx`, `ui/add-template.tsx`, `ui/domains-section.tsx`, `ui/config-files-section.tsx`; the template catalog is `templates.ts`).
+Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_canvas/resources/$resourceId.tsx`, and `dashboard/src/modules/live-cluster/` (`ui/connect-gate.tsx`, `ui/live-environment.tsx`, `ui/environment-canvas.tsx`, `ui/service-inspector.tsx`, `ui/service-settings.tsx`, `ui/volume-inspector.tsx`, `ui/add-service.tsx`, `ui/add-template.tsx`, `ui/domains-section.tsx`, `ui/config-files-section.tsx`; the template catalog is `core/crates/ployz-sdk/templates.json`, which `templates.ts` and `ployz template` read).
 
 ## Connect
 
@@ -14,7 +14,7 @@ Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_can
 
 - Each Service is a `link "<name> … <state>"` node; a staged one carries a pink `Staged`, `New` or `Removing` badge. Volumes on the Environment's Servers are their own nodes.
 - **Add service** (`button "Add service"`) stages a new Service from a name and an image.
-- **Add from template** (`button "Add from template"`) lists `radio "Nginx …"`, `radio "Redis …"` and `radio "Postgres and Adminer …"`. A template with a volume asks for the Server that keeps its data (`radio "machine-1"`, one per reached Server; none with one Server), and its button reads **Stage and make its volume**: it stages every Service, then opens the Deploy approval for only the Services that mount the new volume, listing it under **New volumes** with its Server. A template without one stages and toasts. Generated passwords are sealed in the browser and show as `(secret)`. Check a first copy with `verify-cluster exec <cluster.json> machine-N -- docker volume ls`.
+- **Add from template** (`button "Add from template"`) lists one `radio` per catalog entry: Nginx, Postgres and Adminer, MySQL, MariaDB, MongoDB, Redis, Valkey, Grafana and Uptime Kuma. Every one but Nginx keeps its data on a volume. A template with a volume asks for the Server that keeps its data (`radio "machine-1"`, one per reached Server; none with one Server), and its button reads **Stage and make its volume**: it stages every Service, then opens the Deploy approval for only the Services that mount the new volume, listing it under **New volumes** with its Server. A template without one stages and toasts. Generated passwords are sealed in the browser and show as `(secret)`. Check a first copy with `verify-cluster exec <cluster.json> machine-N -- docker volume ls`.
 
 ## Service inspector
 
@@ -22,6 +22,7 @@ Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_can
 - Variables: `textbox "Variable name"`, `textbox "Variable value"`, `checkbox "Secret"`, `button "Set variable"`; each row has **Unset**.
 - Domains: `textbox "Domain"`, `textbox "Container port"` (80 by default; adminer listens on 8080), **Add domain** and **Generate domain**, which reserves the organization's cluster domain on first use (`<org>.ployz.test` from the fake Hosted DNS) and stages `<service>-<environment>-<project>.<domain>`. Each domain row has **Remove**. TLS can't complete here; check a deployed host with `verify-cluster exec <cluster.json> machine-N -- curl -s -H 'Host: <host>' http://127.0.0.1/`.
 - Config files: **Add config file** opens `textbox "Name"`, `textbox "Mounted at"` and `textbox "Content"`, then **Stage file**; each file row has **Edit** (content only) and **Remove**. Check a deployed file's digest with `docker exec <container> sha256sum <target>` against the approval's `sha256`.
+- Settings stage as Patch edits like the fields above: **Healthcheck** (`combobox "Healthcheck"`, then path and port or a command), **Limits** (`textbox "CPU"` in vCPUs, `textbox "Memory"` in GB), **Restarts and stops** (`combobox "Restart policy"`, `combobox "Stop signal"`, `textbox "Stop grace period"`), **Deploys** (`combobox "Update order"`, `textbox "Pre-deploy command"`) and **Region** (`combobox "Region"`, listing the regions the reached Servers report). Number boxes stage on Enter or blur, and the section heading then reads `<name> Staged`.
 - Copies list each Server's copy; Versions lists the signed versions a Server keeps.
 - **Discard changes to <name>** unstages the Service; **Remove <name>** stages its removal.
 - Each staged edit remounts the inspector, so take a fresh `snapshot -i` before the next fill.

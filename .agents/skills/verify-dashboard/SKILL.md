@@ -10,17 +10,21 @@ covers:
   - dashboard/src/components/shell/create-environment-dialog.tsx
   - dashboard/src/components/shell/dashboard-navigation-model.ts
   - dashboard/src/components/shell/environment-breadcrumbs.tsx
+  - core/crates/ployz-sdk/templates.json
   - dashboard/src/modules/live-cluster/
-  - dashboard/src/modules/machines/add-server/pending-joins.verify-fixture.ts
-  - dashboard/src/modules/metrics/metrics.verify-fixture.ts
-  - dashboard/src/modules/runtime/runtime-rows.verify-fixture.ts
+  - dashboard/src/modules/machines/add-server/pending-joins.verify-fixture.ts: verifyPendingJoins
+  - dashboard/src/modules/metrics/metrics.verify-fixture.ts: verifyServiceData, verifyServerData
+  - dashboard/src/modules/runtime/runtime-rows.verify-fixture.ts: verifyRuntimeRows, verifyKinRuntimeRows, verifyRuntimeMachineRows
   - dashboard/src/modules/volumes/volumes.verify-fixture.ts
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorOverlay.tsx
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/
-  - dashboard/src/server/config.server.ts
-sync: 82df973110b11891b210faa8f46e10506e2f9541
+  - dashboard/src/server/config.server.ts: verifyMetrics, verifyRuntime
+removed:
+  - dashboard/src/modules/volumes/volumes.server.ts
+  - dashboard/src/modules/config-store/config-store.server.ts
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify the dashboard
@@ -50,6 +54,7 @@ The seed (`scripts/verify/seed.ts`) writes people, sessions and a fake Server st
 | --- | --- |
 | organization `ada` | Ada Lovelace (ada@example.com) owns it, Grace Hopper (grace@example.com) is an admin and Linus Torvalds (linus@example.com) a member. Grace and Linus also own personal organizations `grace` and `linus`, as every sign-up does, but their sessions act in `ada`. `seed.json` holds each one's session cookie (`cookie`, `graceCookie`, `linusCookie`) |
 | organization `ada`, Servers | without `SERVERS`, one fake Server paired with a throwaway Sealing Key no Server holds; `FAKE_SERVERS=1` adds the fixture fleet below |
+| staging inbox (without `SERVERS`) | `shop--production` holds a staged image change on `web` (nginx:1.28-alpine → nginx:1.29-alpine) and an agent's proposal "Turn on debug logs" under **Drafts → Proposals**. No Server answers the fake one, so the canvas can't land them |
 | metrics (`src/modules/metrics/metrics.verify-fixture.ts`, without `SERVERS`) | ClickHouse-shaped rows that go through the same history code as a real read. Services: web normal on Servers `0123…` and `1111…`; api and worker normal on `0123…`; postgres normal on `0123…` with a gap in the middle third, an OOM then a non-zero exit, and disk reads and writes; any other Service no readings. Servers: `0123456789abcdef0123456789abcdef` normal with CPU, memory, eth0 (lo and docker0 hidden) and every disk part (total, free, volumes, mirror slots, logs and metrics, other), with a short gap mid-range; `4444…` reporting with no readings; any other id not reporting |
 
 With `SERVERS`, the seed skips the fake Server and leaves pairing to the real Servers that enroll. To seed different state, add writes to `seed.ts`. It is typechecked with the app, so a refactor that breaks it fails `pnpm typecheck`.
@@ -134,7 +139,7 @@ Restart an instance only through the scripts: `up.sh --fresh`, or `down.sh` then
 
 - Without `SERVERS`, no Server answers. Logs and runtime status stay empty. Without `SERVERS`, `FAKE_GITHUB` or `MAIL`, Inngest points at a dead port, so anything that sends an Inngest event fails at that call.
 - Without `SERVERS`, metrics are fixture rows (`PLOYZ_VERIFY_METRICS=1`), not readings; they prove the charts and states render, not that a Machine's worker sends them to ClickHouse.
-- `FAKE_SERVERS=1` (`PLOYZ_VERIFY_RUNTIME=1`) fakes the Runtime Watch with four Servers: fra-1 (`0123…`) answers metrics, fra-2 (`1111…`) is offline and doesn't answer, syd-1 (`2222…`) runs 0.2.4 and needs an upgrade, ams-1 (`4444…`) answers with no readings yet. fra-1 also reports a host posture (2 GB memory, no swap, reboot required, public listeners). The same switch feeds the Volume fixture (mirrors and snapshots; pick a scenario by writing healthy, copying, lagging, silent, not-ready, unprotected, full, home-down, handed-down or not-in-use to `.verify/run/volumes-scenario`) and three pending joins on Add server. Only what reads these fixtures sees them; deploys still go nowhere. `FAKE_SERVERS=kin` instead seeds a `kin` project with an applied Deploy "Ship kin" and a matching runtime fixture.
+- `FAKE_SERVERS=1` (`PLOYZ_VERIFY_RUNTIME=1`) fakes the Runtime Watch with four Servers: fra-1 (`0123…`) answers metrics, fra-2 (`1111…`) is offline and doesn't answer, syd-1 (`2222…`) runs 0.2.4 and needs an upgrade, ams-1 (`4444…`) answers with no readings yet. fra-1 also reports a host posture (2 GB memory, no swap, reboot required, public listeners). The same switch feeds the Volume fixture (mirrors and snapshots; pick a scenario by writing healthy, copying, lagging, silent, not-ready, unprotected, full, home-down, handed-down or not-in-use to `.verify/run/volumes-scenario`) and three pending joins: the Servers page lists s012 and s013 under **Waiting for approval**. Only what reads these fixtures sees them; deploys still go nowhere. `FAKE_SERVERS=kin` instead seeds a `kin` project with an applied Deploy "Ship kin" and a matching runtime fixture.
 - Hosted DNS is fake (`scripts/verify/hosted-dns.ts`, requests in `.verify/run/hosted-dns.log`). It grants `<org slug>.ployz.test` and signs certificates with a throwaway CA, so generated addresses deploy but resolve nowhere and fail TLS verification.
 - Without `MAIL`, Cloud has no mail server and sends nothing, so invite dialogs say to send the link yourself. `MAIL=1` starts a Mailpit container and `scripts/verify/fake-postshiba.ts`, sets the four `POSTSHIBA_*`/`MAIL_FROM` variables, and points the Mailer at the fake through `PLOYZ_VERIFY_POSTSHIBA_ORIGIN`, which Cloud refuses in production. The fake answers PostShiba's send route, relays each mail into Mailpit and, like PostShiba, sends a repeated idempotency key only once. It also starts Inngest and the worker, since mail goes through the `mail/send` function. `.verify/run/info` prints the inbox as `mail: inbox <url>`; read messages there or through Mailpit's API (`/api/v1/search?query=to:<address>`). Sends are logged in `.verify/run/fake-postshiba.log`. Nothing reaches a real address.
 - Polar is fake. Completing checkout cannot be verified here; `BILLING=1` only renders the billing UI.
