@@ -28,10 +28,10 @@ DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.m
 EXT = "rs|ts|tsx|js|mjs|cjs|md|json|ya?ml|toml|sh|py|sql|css|html|txt|lock"
 PATH = re.compile(rf"`((?:\.{{1,2}}/|[\w.-]+/)[\w./$~@#+-]*\.(?:{EXT})|[\w.-]+/[\w./$~@#+-]+/)`")
 SYMBOL = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+"
-                    r"|[A-Z]\w+::[a-z_]\w*)(?:\(\))?(?:\.\w+)?`")
+                    r"|[A-Z]\w+::[a-z_]\w*)(?:\(\)(?:\.\w+)?)?`")
 CODE_EXT = "rs|ts|tsx|js|mjs|cjs|py|sh|sql|css"
 BARE_FILE = re.compile(rf"`([\w-]+(?:\.[\w-]+)*\.(?:{CODE_EXT}))`")
-COMMENT = re.compile(r"^\s*(?://|/?\*|#(?:\s|$)|--\s)|\s//\s.*$")
+COMMENT = re.compile(r"^\s*(?://|/\*|\*(?:\s|/|$)|#(?:\s|$)|--\s)|\s//\s.*$")
 SKILL_SCRATCH_TEST_PREFIX = "scratch_"
 FOREIGN = {"consumeOne", "createSession", "redeemDeviceCode", "parent_not_active", "preview_evaluate", "t3_thread_send",
            "spa_write_cachefile", "ployz.sh"}
@@ -193,6 +193,7 @@ def check(root: Path, removed: dict[str, str] = REMOVED_MAY_RETURN) -> list[str]
         for rel in sorted(set(symbol_refs[sym])):
             problems.append(f"{rel}: `{sym}` names no symbol in code; fix the name, or if its code was removed and may "
                             f"return, add it to REMOVED_MAY_RETURN in scripts/agent-docs.py with the removing PR")
+    in_code |= {n for n in removed if any(f == n or f.endswith("/" + n) for f in files)}
     for name in sorted(set(removed) & (in_code | (set(removed) - named))):
         problems.append(f"scripts/agent-docs.py: `{name}` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN")
 

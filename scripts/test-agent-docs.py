@@ -32,12 +32,15 @@ class AgentDocsTest(unittest.TestCase):
         root = repo({
             "core/src/lib.rs": "pub fn plan_one_service() -> Plan { Plan }\n// drain_server moved to Cloud\n"
                                "    /// `AwaitableQuery` wraps it\n",
-            "dashboard/src/plan.ts": "const p = run(); // useStoreWriter\n",
+            "dashboard/src/plan.ts": "const p = run(); // useStoreWriter\n*seen_rows += 1;\n",
+            "dashboard/src/seed-sealed.ts": "",
             "core/CODING_STANDARDS.md": "See `core/src/lib.rs`, `core/src/gone.rs`, `plan_one_service`, `scratch_rows` and `drop_live`.\n",
             ".agents/feature-map/services.md": "`plan_one_service().steps`, `Plan`, `drain_server`, `AwaitableQuery`, "
-                                              "`lib.rs`, `proposals.server.ts`, `service_add` and `useStoreWriter`.\n",
+                                              "`lib.rs`, `proposals.server.ts`, `service_add`, `useStoreWriter`, "
+                                              "`seen_rows`, `seed-sealed.ts` and `run_all.yml`.\n",
         })
-        self.assertEqual(check(root, {"service_add": "#5483", "volume_add": "#5483", "plan_one_service": "#1"}), [
+        self.assertEqual(check(root, {"service_add": "#5483", "volume_add": "#5483", "plan_one_service": "#1",
+                                      "seed-sealed.ts": "#5479"}), [
             f".agents/feature-map/services.md: `proposals.server.ts` does not exist{fix}",
             "core/CODING_STANDARDS.md: `core/src/gone.rs` does not exist",
             f".agents/feature-map/services.md: `AwaitableQuery` names no symbol in code{fix}",
@@ -45,6 +48,7 @@ class AgentDocsTest(unittest.TestCase):
             f"core/CODING_STANDARDS.md: `drop_live` names no symbol in code{fix}",
             f".agents/feature-map/services.md: `useStoreWriter` names no symbol in code{fix}",
             "scripts/agent-docs.py: `plan_one_service` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN",
+            "scripts/agent-docs.py: `seed-sealed.ts` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN",
             "scripts/agent-docs.py: `volume_add` is back in code or no doc names it; drop it from REMOVED_MAY_RETURN",
         ])
 
