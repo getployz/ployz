@@ -34,7 +34,9 @@
 //!   (`Action::Revoke`): a Full caller's `set_device` removes the Device and its slot under
 //!   `finish_key_change`, which takes `finish_keys`: the switch, the create lock and the
 //!   gate exclusive (`ployzd-core/src/machine/local_machine/management_client.rs`,
-//!   `switch.rs`).
+//!   `switch.rs`). A browser's or visitor's key stops counting the same way, at any step:
+//!   its approval lapses on the Machine's clock (`live_client`), a key step removes it, or
+//!   a newer approval narrows it to read-only, which `checked_under` refuses.
 //!
 //! Each gate is restated by hand from the function it copies, with each shortcut that once
 //! skipped the digest comparison as a `Broken` flag that restores it:
@@ -340,7 +342,8 @@ enum Why {
     EngineGlobal,
     /// The Engine's `chosen_on` got no listing from the drained Server (`Unobservable`).
     Unobservable,
-    /// `ManagementRevoked`: no slot accepts the caller's key.
+    /// `ManagementRevoked`: no slot or live approval accepts the caller's key; or
+    /// `ReadOnly`: the keys now hold it read-only.
     Revoked,
 }
 
@@ -546,7 +549,8 @@ enum Action {
     Silent,
     /// The drained Server stops answering the Engine's listing.
     Unlisted,
-    /// The remover revokes the caller's management access.
+    /// The caller's key stops counting: the remover revokes it, or its approval lapses or
+    /// narrows to read-only.
     Revoke,
     /// The executor sends its request.
     Send,

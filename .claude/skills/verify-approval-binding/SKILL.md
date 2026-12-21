@@ -2,23 +2,41 @@
 name: verify-approval-binding
 description: Model-check that a person's yes (an approved Proposal's carried digest, a Drain's yes, a Device's access on a Machine) is weighed against the plan and the keys as they stand when its effect runs, with the Stateright model in core/crates/ployz-verify/src/approval_binding.rs. Use when a change touches a carried yes or a shortcut past one: decide or PERSON_ONLY; gateOperation in operations/gate.server.ts; the Engine drain's preflight, services_off or chosen_on in ployz-client's drain.rs; or ployzd-core's admission turns (turns.rs finish_*, the Installed turns, admit_installation, require_management_access), departure.rs's admit_removal and the turns container.rs takes.
 covers:
-  - core/crates/ployz-client/src/drain.rs
-  - core/crates/ployz-core/src/service.rs
-  - core/crates/ployzd-core/src/machine/local_machine.rs
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs
-  - core/crates/ployzd-core/src/machine/local_machine/call.rs
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs
-  - core/crates/ployzd-core/src/machine/local_machine/departure.rs
-  - core/crates/ployzd-core/src/machine/local_machine/ingress_doors.rs
-  - core/crates/ployzd-core/src/machine/local_machine/management_client.rs
-  - core/crates/ployzd-core/src/machine/local_machine/private_access.rs
-  - core/crates/ployzd-core/src/machine/local_machine/switch.rs
-  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
-  - dashboard/src/modules/agent/call-cloud.server.ts
-  - dashboard/src/modules/operations/gate.server.ts
-  - dashboard/src/modules/organization/permissions.ts
-  - dashboard/src/modules/policy/decide.ts
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+  - core/crates/ployz-client/src/drain.rs: preflight, services_off, chosen_on, DrainScope::includes
+  - core/crates/ployz-core/src/service.rs: observed_global_slot
+  - core/crates/ployzd-api/src/machine_api/mod.rs: refuse_remote, refuse_scope
+  - core/crates/ployzd-core/src/machine/local_machine.rs: require_management_access
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: admit_spec
+  - core/crates/ployzd-core/src/machine/local_machine/call.rs: checked_under, scope_as_it_stands, Scope::Full
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: ContainerStep::StopThenRemove, ContainerStep::Remove, stop_out_of_rotation
+  - core/crates/ployzd-core/src/machine/local_machine/departure.rs: forget, admit_removal
+  - core/crates/ployzd-core/src/machine/local_machine/ingress_doors.rs: set_ingress_doors, restore_doors
+  - core/crates/ployzd-core/src/machine/local_machine/management_client.rs: set_device
+  - core/crates/ployzd-core/src/machine/local_machine/private_access.rs: set_private_access, restore_private_access
+  - core/crates/ployzd-core/src/machine/local_machine/switch.rs: finish_key_change
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs: admit_installation, finish_mutation, finish_shared, finish_members, finish_keys, finish_volume_delete, finish_service, finish_create, finish_admitted, finish_installed, Installed::exclusive_turn, Installed::service_turn, Installed::free_turn, Installed::stop_turn
+  - dashboard/src/modules/operations/gate.server.ts: gateOperation, operationDigest, yoursToAnswer
+  - dashboard/src/modules/organization/permissions.ts: PERSON_ONLY
+  - dashboard/src/modules/policy/decide.ts: decide, destroys, NEVER_CONFIRMED
+removed:
+  - core/crates/ployz-store/src/branch/sync.rs
+  - core/crates/ployz-store/src/deployment/admit.rs
+  - core/crates/ployz-store/src/deployment/history.rs
+  - core/crates/ployz-store/src/deployment/lifecycle.rs
+  - core/crates/ployz-store/src/removal/due.rs
+  - core/crates/ployz-store/src/removal/mod.rs
+  - core/crates/ployz-store/src/review/approval.rs
+  - core/crates/ployz-store/src/review/publish.rs
+  - dashboard/src/modules/agent/call-cloud.server.ts: act, drainServer
+  - dashboard/src/modules/config-store/store-asks.ts
+  - dashboard/src/modules/machines/server-drain-volumes.server.ts
+  - dashboard/src/modules/machines/server-drain.server.ts
+  - dashboard/src/modules/machines/server-operations.server.ts
+  - dashboard/src/modules/operations/operations.server.ts
+  - dashboard/src/modules/proposals/proposals.queries.ts
+  - dashboard/src/modules/proposals/proposals.server.ts
+  - dashboard/src/routes/api/config/-config.handler.ts
+sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
 # Verify approval binding
@@ -35,7 +53,15 @@ A yes reaches a write three ways, the model's `Signer`:
 
 Every Proposal step asks on every Deploy and retry, so the Store's `carried` terms in `approve` (a Deploy), `approve_retry`, `approve_shut_down`, `approve_latest` and a removal retry's forget shortcut no longer decide anything for a person's yes. They still bind Cloud's own, which is why the breaking tests for those flags break through `Signer::Cloud`.
 
-The model is a hand copy of the gates. Nothing calls the real Cloud or daemon, so it drifts unless you keep it in step. Its Store-write arms (`store_gate`, `send_store` and the Save, Deploy, Retry, RemovalRetry, ShutDown, Remove, Cancel and Move commands) copy the Config Store, which this release removes: they record the fixes until the native writes that replace them land, and change with them. Its module doc names the actors, and the `Write`, `Route`, `Command` and `Action` doc comments name the function each step copies; read them before changing anything.
+The model is a hand copy of the gates. Nothing calls the real Cloud or daemon, so it drifts unless you keep it in step. Its module doc names the actors, and the `Write`, `Route`, `Command` and `Action` doc comments name the function each step copies; read them before changing anything.
+
+Main has removed part of what it copies, and bring-back PRs are coming, so those arms and this text stay as they are and the header's `removed:` lists the code:
+
+- The Store-write arms (`store_gate`, `send_store` and the Save, Deploy, Retry, RemovalRetry, ShutDown, Remove, Cancel, Move and Latest commands) copy the Config Store, which b045754529 deleted with `ployz-store`.
+- Cloud's half of the Drain and the Proposal path (`drainServer`, `executeDrainOnce`, `stillCovered`, `drainRefusal`, `drainPlan`, `runCall`, `writeCall`, `decideProposal`, `handleConfigRequest`, and `callCloud`'s `act`) went in 3902661091, and `writeDecided` in 7f6376ffac. 3902661091 also dropped `gateOperation`'s branch for a dashboard caller carrying `approved`, the exact compare `send_drain` and `gate_skips_yes` copy. `removed:` can't name a branch, so bring it back with `operations.server.ts`.
+- The Engine's half of the Drain (`drain.rs`) and the Machine routes are still on main, and so are `gateOperation`'s `you:destroys` compare, `decide` and `PERSON_ONLY`.
+
+When a `removed:` entry comes back, `scripts/verify-drift.py` fails until you move it under `covers:` and reread its arm against it.
 
 ## Run it
 
@@ -137,11 +163,11 @@ Reread these when a diff touches them:
 - `dashboard/src/modules/organization/permissions.ts`: `PERSON_ONLY` holding `approvals:answer`.
 - `dashboard/src/modules/policy/decide.ts`: `decide`, `destroys`, `agent:destroys`, `you:destroys`, `NEVER_CONFIRMED`.
 - `dashboard/src/modules/operations/gate.server.ts`: `gateOperation`, `operationDigest`.
-- `dashboard/src/modules/agent/call-cloud.server.ts`: `act`'s `approved` into `drainServer`.
+- `core/crates/ployzd-api/src/machine_api/mod.rs`: `refuse_remote`, the arrival check: a lapsed browser or visitor key (`refuse_lapsed_client`), a key no slot or live approval accepts, and a scope below the route's (`refuse_scope`, which keeps a read-only key off every write).
 - `core/crates/ployz-client/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not; `DrainScope::includes`.
 - `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd-core/src/machine/local_machine/admission.rs`: the `Scope::Full` arm (how a user's Global reaches a Drain).
 - `core/crates/ployzd-core/src/machine/local_machine/turns.rs`: `admit_installation`, `finish_mutation`, `finish_shared`, `finish_members`, `finish_keys`, `finish_volume_delete`, `finish_service`, `finish_create`, `finish_admitted`, `finish_installed`, and `Installed`'s `exclusive_turn`, `service_turn`, `free_turn` and `stop_turn`.
-- `core/crates/ployzd-core/src/machine/local_machine.rs`: `require_management_access`; `local_machine/call.rs`: `checked_under`.
+- `core/crates/ployzd-core/src/machine/local_machine.rs`: `require_management_access`; `local_machine/call.rs`: `checked_under` and `scope_as_it_stands`, which refuse under the turn a key no slot or live approval accepts, and a caller the keys now hold read-only. `Action::Revoke` stands for each way the caller's key stops counting: `set_device` removes its Device, its browser or visitor approval lapses or is removed, or a newer approval narrows it to read-only (726b2e23e3, 0ed5c8a472, 32994ba083).
 - `core/crates/ployzd-core/src/machine/local_machine/container.rs`: the turns `ContainerStep::StopThenRemove`, `ContainerStep::Remove` and `stop_out_of_rotation` take inside `finish_installed` work; `private_access.rs` and `ingress_doors.rs`: their `exclusive_turn` calls.
 - `core/crates/ployzd-core/src/machine/local_machine/departure.rs`: `forget`, `admit_removal`.
 - `core/crates/ployzd-core/src/machine/local_machine/management_client.rs`: `set_device`, and `switch.rs`: `finish_key_change`.
