@@ -102,8 +102,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base || '' }}
         run: |
           python3 scripts/test-docs-size.py
-          [ -z "$BASE_SHA" ] || git fetch --quiet --depth=1 origin "$BASE_SHA"
-          python3 scripts/docs-size.py ${BASE_SHA:+"$BASE_SHA"}
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --quiet --depth=1 origin "$BASE_SHA" && python3 scripts/docs-size.py FETCH_HEAD
+          else
+            python3 scripts/docs-size.py
+          fi
       - name: Decide on a Server's reach with invites_rpc, not Down
         run: python3 scripts/test-membership-lint.py && python3 scripts/membership-lint.py
       - name: Keep one home for short commits, image digests, plural and useNow
