@@ -218,7 +218,7 @@ and running `off` again finishes the removal.
   hold a volume.
 - **Names are scoped to an environment; addresses aren't.** Projects and environments on
   your servers share one private network. A container that knows another environment's
-  private address can connect to it. Give databases a password: the Postgres template makes one, Redis has none. Run anything that must be walled off in its own organization, on its own servers.
+  private address can connect to it. Give databases a password: templates make one, except Redis and Valkey. Run anything that must be walled off in its own organization, on its own servers.
 - **Servers must reach each other on UDP port 51820.** Without it, services on different
   servers can't reach each other.
 - **`ping` and raw sockets don't work inside a service,** even as root, and there's no setting

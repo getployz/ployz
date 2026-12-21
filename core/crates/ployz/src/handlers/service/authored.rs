@@ -87,12 +87,7 @@ pub(crate) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         .get_one::<String>("image")
         .cloned()
         .unwrap_or_default();
-    let mut spec: RequestedServiceSpec = serde_json::from_value(json!({
-        "name": name,
-        "mode": {"mode": "replicated", "replicas": 1},
-        "container": {"image": "", "pull_policy": "missing", "restart": {"name": "unless-stopped"}},
-    }))
-    .expect("a minimal Service spec");
+    let mut spec = draft(&name);
     let mut edits = vec![(Setting::Image, image)];
     if let Some(replicas) = matches.get_one::<String>("replicas") {
         edits.push((Setting::Replicas, replicas.clone()));
@@ -106,11 +101,8 @@ pub(crate) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         })?;
         edits.push((Setting::Var(key.to_owned()), value.to_owned()));
     }
-    for (setting, value) in edits {
-        let edit = setting.edit(&spec, To::Text(value))?;
-        edit.land(&mut spec)
-            .expect("an edit made from the draft lands on it");
-    }
+    apply(&mut spec, edits)?;
+    let size = ProvisionedVolumeMaximumBytes::parse_gb("5GB").expect("a valid size");
     let mounts = matches
         .get_many::<String>("volume")
         .into_iter()
@@ -120,7 +112,7 @@ pub(crate) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                 .split_once(':')
                 .filter(|(_, path)| path.starts_with('/'))
                 .ok_or_else(|| Error::usage(format!("--volume {given} needs VOLUME:/PATH.")))?;
-            Ok((DockerVolumeName::parse(volume)?, path.to_owned()))
+            Ok((DockerVolumeName::parse(volume)?, path.to_owned(), size))
         })
         .collect::<Result<Vec<_>, Error>>()?;
     runtime()?.block_on(async {
@@ -149,13 +141,36 @@ pub(crate) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     })
 }
 
-/// Mount a new Managed Volume at each of `mounts` in `spec`, 5GB unless `volume add` says
-/// otherwise, each with a new birth that `volume add` places on a Server. A Volume that
-/// already holds data in the Environment is refused: its birth is the one that made it.
-async fn mount(
+/// A new Service's spec with nothing set but its name; the Servers fill in the defaults.
+pub(in crate::handlers) fn draft(name: &ServiceName) -> RequestedServiceSpec {
+    serde_json::from_value(json!({
+        "name": name,
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "", "pull_policy": "missing", "restart": {"name": "unless-stopped"}},
+    }))
+    .expect("a minimal Service spec")
+}
+
+/// Set each Setting in `edits` on the draft `spec`, as `ployz set` would.
+pub(in crate::handlers) fn apply(
+    spec: &mut RequestedServiceSpec,
+    edits: Vec<(Setting, String)>,
+) -> Result<(), Error> {
+    for (setting, value) in edits {
+        let edit = setting.edit(spec, To::Text(value))?;
+        edit.land(spec)
+            .expect("an edit made from the draft lands on it");
+    }
+    Ok(())
+}
+
+/// Mount a new Managed Volume of the given size at each of `mounts` in `spec`, each with a
+/// new birth that `volume add` places on a Server. A Volume that already holds data in the
+/// Environment is refused: its birth is the one that made it.
+pub(in crate::handlers) async fn mount(
     authoring: &Authoring,
     spec: &mut RequestedServiceSpec,
-    mounts: &[(DockerVolumeName, String)],
+    mounts: &[(DockerVolumeName, String, ProvisionedVolumeMaximumBytes)],
 ) -> Result<(), Error> {
     if mounts.is_empty() {
         return Ok(());
@@ -165,7 +180,7 @@ async fn mount(
         .list_volumes(&authoring.live.machines)
         .await;
     let mut graph = json!({ "volumes": [], "mounts": [] });
-    for (name, path) in mounts {
+    for (name, path, size) in mounts {
         let physical = authoring.namespace.volume_name(name);
         let held = (listed.successes.iter())
             .flat_map(|listed| listed.value.volumes.iter())
@@ -185,8 +200,7 @@ async fn mount(
             first_on: None,
             restored: false,
         };
-        let size = ProvisionedVolumeMaximumBytes::parse_gb("5GB").expect("a valid size");
-        let one = ployz_client::patch::volume_mount(name, size, &birth, path);
+        let one = ployz_client::patch::volume_mount(name, *size, &birth, path);
         for key in ["volumes", "mounts"] {
             let more = one.get(key).and_then(Value::as_array);
             if let (Some(all), Some(more)) =

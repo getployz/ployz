@@ -84,7 +84,7 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
             <DialogTitle>Add from template</DialogTitle>
             <DialogDescription>Passwords are made and sealed in this browser. Ployz Cloud never sees them.</DialogDescription>
           </DialogHeader>
-          <form id="add-template" className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+          <form id="add-template" className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto" onSubmit={(event) => { event.preventDefault(); submit(); }}>
             <FieldSet>
               <FieldLegend variant="label">Template</FieldLegend>
               <RadioGroup value={picked} onValueChange={(next) => { setPicked(String(next)); setProblem(null); }}>

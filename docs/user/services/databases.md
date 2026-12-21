@@ -1,10 +1,10 @@
 ---
 title: Databases
-description: Run Postgres or Redis next to your app, connect to it, and back it up.
+description: Run Postgres, MySQL, MongoDB or Redis next to your app, connect to it, and back it up.
 ---
 
-Ployz adds Postgres or Redis to your environment from a [template](../cli/templates.md), with a
-volume for its data. After that, it's an ordinary service you can change like any other.
+Ployz adds Postgres, MySQL, MariaDB, MongoDB, Redis or Valkey to your environment from a
+[template](../cli/templates.md), with a volume for its data. After that, it's an ordinary service you can change like any other.
 
 > [!WARNING]
 > A database lives on one server, and moving it to another isn't available in this release. Keep
@@ -13,19 +13,23 @@ volume for its data. After that, it's an ordinary service you can change like an
 ## Add a database
 
 1. On your environment's canvas, click **Add from template**.
-2. Pick **Postgres and Adminer**, or **Redis**.
+2. Pick a database.
 3. Under **Keep its data on**, pick the server that holds its data.
 4. Click **Stage and make its volume**, and approve with your passkey.
 
 | Template | Service | Image | Port | Volume |
 | --- | --- | --- | --- | --- |
 | Postgres and Adminer | `postgres`, user `app`, database `app` | `postgres:17-alpine` | 5432 | 10 GB |
-| Redis | `redis`, saving every write to disk | `redis:8-alpine` | 6379 | 5 GB |
+| MySQL | `mysql`, user `app`, database `app` | `mysql:9` | 3306 | 10 GB |
+| MariaDB | `mariadb`, user `app`, database `app` | `mariadb:11` | 3306 | 10 GB |
+| MongoDB | `mongodb`, user `mongo` | `mongo:8` | 27017 | 10 GB |
+| Redis, Valkey | `redis` or `valkey`, saving every write to disk | `redis:8-alpine`, `valkey/valkey:9-alpine` | 6379 | 5 GB |
 
-Postgres gets a generated password, made in your browser and
-[sealed](variables.md#seal-a-secret) there as `POSTGRES_PASSWORD`, so Ployz Cloud never sees it.
-**Adminer** is a web page to browse the database: give it a [domain](domains.md) to open it. Redis
-has no password, so keep it [private](private-networking.md).
+Passwords are generated and [sealed](variables.md#seal-a-secret) where you install, so Ployz Cloud
+never sees them: `POSTGRES_PASSWORD`, `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD` (`MARIADB_` for
+MariaDB), and `MONGO_INITDB_ROOT_PASSWORD`. **Adminer** is a web page to browse Postgres: give it a
+[domain](domains.md) to open it. Redis and Valkey have no password, so keep them
+[private](private-networking.md).
 
 ## Connect your app
 
@@ -34,7 +38,9 @@ Your app reaches the database at its [private address](private-networking.md), l
 
 1. Read the password from a terminal: `ployz exec postgres -- printenv POSTGRES_PASSWORD`.
 2. In your app's **Variables**, add `DATABASE_URL` as a secret, like
-   `postgres://app:PASSWORD@postgres.internal:5432/app`.
+   `postgres://app:PASSWORD@postgres.internal:5432/app`,
+   `mysql://app:PASSWORD@mysql.internal:3306/app` or
+   `mongodb://mongo:PASSWORD@mongodb.internal:27017`.
 3. Deploy.
 
 ## Connect from your laptop
@@ -66,6 +72,12 @@ it. Keep `-T`: it sends the dump to the file unchanged.
 # Postgres
 ployz exec -T postgres -- pg_dump -U app --format=custom app > postgres.dump
 
+# MySQL
+ployz exec -T mysql -- sh -c 'mysqldump --no-tablespaces -uapp -p"$MYSQL_PASSWORD" app' > mysql.sql
+
+# MongoDB
+ployz exec -T mongodb -- sh -c 'mongodump -u mongo -p "$MONGO_INITDB_ROOT_PASSWORD" --archive' > mongo.archive
+
 # Redis
 ployz exec -T redis -- redis-cli --rdb - > redis.rdb
 ```
@@ -84,9 +96,9 @@ deploy. If the provider only accepts known IP addresses, allow your servers' pub
 
 ## Good to know
 
-- **The password is set once.** Postgres reads its password only when it first sets up its
-  volume. If you change `POSTGRES_PASSWORD` later, change it in the database too, or your app
-  can't connect.
+- **The password is set once.** A database reads its password only when it first sets up its
+  volume. If you change the variable later, change it in the database too, or your app can't
+  connect.
 - **Redis can lose its last second of writes** if it crashes.
 - **Deleting a database's service keeps its volume and data.**
 

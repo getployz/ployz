@@ -43,7 +43,6 @@ pub(crate) enum Surface {
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Stdin {
     Only,
-    OnDash,
     IfAbsent,
 }
 
@@ -1211,24 +1210,23 @@ pub(crate) const TEMPLATE_INSTALL: Verb = Verb::cloud(
     "template install",
     Never,
     template::install_command,
-    Run::Result(unavailable::result),
+    Run::Result(template::install),
 )
-.docs("reference/cli/template.md")
-.stdin(&[("--file", Stdin::OnDash), ("--secret-file", Stdin::OnDash)]);
+.docs("cli/templates.md");
 pub(crate) const TEMPLATE_LS: Verb = Verb::local(
     "template ls",
     Never,
     template::list_command,
-    Run::Result(unavailable::result),
+    Run::Result(template::list),
 )
-.docs("reference/cli/template.md");
+.docs("cli/templates.md");
 pub(crate) const TEMPLATE_SHOW: Verb = Verb::local(
     "template show",
     Never,
     template::show_command,
-    Run::Result(unavailable::result),
+    Run::Result(template::show),
 )
-.docs("reference/cli/template.md");
+.docs("cli/templates.md");
 pub(crate) const TRASH_RM: Verb = Verb::cloud(
     "trash rm",
     Always,

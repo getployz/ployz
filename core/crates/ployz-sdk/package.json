@@ -37,7 +37,8 @@
       "types": "./generated/cloud-contract.d.ts",
       "import": "./generated/cloud-contract.mjs",
       "default": "./generated/cloud-contract.js"
-    }
+    },
+    "./templates.json": "./templates.json"
   },
   "imports": {
     "#wasm": {
@@ -60,7 +61,8 @@
     "warm.mjs",
     "warm.d.ts",
     "wasm.browser.mjs",
-    "wasm.node.mjs"
+    "wasm.node.mjs",
+    "templates.json"
   ],
   "devDependencies": {
     "typescript": "^5.9.2"

@@ -19,8 +19,8 @@ flowchart LR
 
 ## What you get
 
-Ployz runs Docker images: one your CI builds, or off-the-shelf software. Templates add Nginx,
-Redis, or Postgres with Adminer, in one step. Every server serves https itself, so there's no load
+Ployz runs Docker images: one your CI builds, or off-the-shelf software. Templates add
+databases, Grafana and more in one step. Every server serves https itself, so there's no load
 balancer to rent, and a service can run as several replicas across your servers. Each deploy is
 signed: the dashboard's with your passkey, `ployz deploy`'s with your computer's device key, and a
 push deploy under the rule you signed for it. Your servers check that signature before they run
