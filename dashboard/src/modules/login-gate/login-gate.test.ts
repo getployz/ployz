@@ -10,11 +10,16 @@ describe("loginPlace", () => {
     expect(loginPlace(SERVER_LINK)).toEqual({ host: "grafana.acme.com", cluster: CLUSTER, to: "/admin?tab=users" });
   });
 
+  it("reads a one-label host, which a Server's domain may be", () => {
+    expect(loginPlace(`#host=grafana&cluster=${encodeURIComponent(CLUSTER)}`)?.host).toBe("grafana");
+  });
+
   it.each([
     ["no host", `#cluster=${encodeURIComponent(CLUSTER)}`],
     ["a host with a path", `#host=evil.com%2Fx&cluster=${encodeURIComponent(CLUSTER)}`],
     ["a host with a port", `#host=evil.com%3A444&cluster=${encodeURIComponent(CLUSTER)}`],
     ["a host with credentials", `#host=a%40evil.com&cluster=${encodeURIComponent(CLUSTER)}`],
+    ["a host ending in a dot", `#host=grafana.&cluster=${encodeURIComponent(CLUSTER)}`],
     ["no cluster", "#host=grafana.acme.com"],
     ["a cluster that isn't a key", "#host=grafana.acme.com&cluster=abc"],
   ])("refuses %s", (_, fragment) => {

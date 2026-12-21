@@ -5,7 +5,7 @@ import { approve } from "#/modules/passkeys/passkey-approval";
 /** Where a Server's sign-in page sends a visitor: `#host=…&cluster=…&to=…` (ployzd `ingress/login.rs`). */
 export type LoginPlace = { readonly host: string; readonly cluster: string; readonly to: string };
 
-const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const CLUSTER_KEY = /^[A-Za-z0-9+/]{43}=$/u;
 // The same rule as the Server's `same_site_path`: one leading slash, printable ASCII, no backslash.
 const SAME_SITE_PATH = /^\/(?![/\\])[!-[\]-~]*$/u;
