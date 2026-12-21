@@ -120,6 +120,8 @@ jobs:
         run: python3 scripts/quorum-lint.py
       - name: Say sizes in GB, not raw byte counts
         run: python3 scripts/test-bytes-lint.py && python3 scripts/bytes-lint.py
+      - name: Keep comments from growing in any file
+        run: python3 scripts/test-comment-lint.py && python3 scripts/comment-lint.py
       - name: Keep generated SDK files out of git
         run: test -z "$(git ls-files -- core/crates/ployz-sdk/generated)"
       - run: bash core/scripts/check-layer3-runner.sh

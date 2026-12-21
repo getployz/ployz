@@ -25,6 +25,7 @@ CONTRACT_SCRIPTS = {
     "helper-copies-lint.py", "test-helper-copies-lint.py",
     "clippy-configs.py", "test-clippy-configs.py", "test-nextest-filters.py",
     "quorum-lint.py", "verify-drift.py", "test-verify-drift.py", "bytes-lint.py", "test-bytes-lint.py",
+    "comment-lint.py", "test-comment-lint.py", "comment-baseline.json",
 }
 
 
