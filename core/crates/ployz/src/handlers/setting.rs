@@ -267,26 +267,29 @@ impl Setting {
         let service = spec.name.clone();
         let container = &mut spec.container;
         match input {
-            ServiceSettingInput::Healthcheck(check) => {
-                spec.container.healthcheck = Some(match check {
-                    ServiceHealthcheck::None => HealthcheckSpec::Disabled,
-                    ServiceHealthcheck::Http {
-                        path,
-                        port,
-                        timeout_seconds,
-                    } => http_check(spec, path, port, timeout_seconds)?,
-                    ServiceHealthcheck::Command {
-                        command,
-                        timeout_seconds,
-                    } => command_healthcheck(&command, timeout_seconds),
-                });
-            }
+            ServiceSettingInput::Healthcheck(check) => match check {
+                ServiceHealthcheck::None => {
+                    spec.container.healthcheck = Some(HealthcheckSpec::Disabled);
+                }
+                ServiceHealthcheck::Http {
+                    path,
+                    port,
+                    timeout_seconds,
+                } => put_http_check(spec, path, port, timeout_seconds)?,
+                ServiceHealthcheck::Command {
+                    command,
+                    timeout_seconds,
+                } => {
+                    spec.container.healthcheck =
+                        Some(command_healthcheck(&command, timeout_seconds));
+                }
+            },
             ServiceSettingInput::HealthcheckPath(path) => {
                 let timeout = match &spec.container.healthcheck {
                     Some(HealthcheckSpec::Http(check)) => check.timeout_seconds,
                     _ => config::HEALTHCHECK_TIMEOUT_DEFAULT,
                 };
-                spec.container.healthcheck = Some(http_check(spec, path, None, timeout)?);
+                put_http_check(spec, path, None, timeout)?;
             }
             ServiceSettingInput::CpuLimit(cpus) => {
                 container.resources.cpu_nanos = cpus
@@ -533,12 +536,14 @@ pub(crate) fn every(spec: &RequestedServiceSpec) -> Vec<(Setting, Value)> {
 }
 
 /// An HTTP check on `port`, else the port the Service's domains share, else its PORT.
-fn http_check(
-    spec: &RequestedServiceSpec,
+/// With no PORT it sets PORT to the default port the check probes, as a Deploy of the
+/// setting does, so an app that reads PORT listens there.
+fn put_http_check(
+    spec: &mut RequestedServiceSpec,
     path: String,
     port: Option<u16>,
     timeout_seconds: u16,
-) -> Result<HealthcheckSpec, Error> {
+) -> Result<(), Error> {
     let routed: std::collections::BTreeSet<u16> = (spec.ports.iter())
         .filter_map(|port| match port {
             ployz_core::PortPublication::Ingress { container_port, .. } => {
@@ -547,25 +552,31 @@ fn http_check(
             ployz_core::PortPublication::Host { .. } => None,
         })
         .collect();
+    let environment = &mut spec.container.environment;
     let port = match (port, routed.len()) {
         (Some(port), _) => Some(port),
         (None, 1) => routed.first().copied(),
-        (None, _) => match spec.container.environment.get("PORT") {
-            None => Some(config::DEFAULT_SERVICE_PORT),
+        (None, _) => match environment.get("PORT") {
+            None => {
+                let port = config::DEFAULT_SERVICE_PORT;
+                environment.insert("PORT".into(), EnvValue::Text(port.to_string()));
+                Some(port)
+            }
             Some(value) => value.text().and_then(|text| text.parse().ok()),
         },
     };
     let port = port.and_then(std::num::NonZeroU16::new).ok_or_else(|| {
         Error::usage(format!(
-            "{}.healthcheck needs a port: give one, or set PORT to 1 to 65535.",
+            "{}.healthcheck needs a port: give one, as in {{\"path\":\"/health\",\"port\":3000}}, or set PORT to 1 to 65535.",
             spec.name
         ))
     })?;
-    Ok(HealthcheckSpec::Http(HttpHealthcheck {
+    spec.container.healthcheck = Some(HealthcheckSpec::Http(HttpHealthcheck {
         path,
         port,
         timeout_seconds,
-    }))
+    }));
+    Ok(())
 }
 
 /// A start command or entrypoint, split as a shell would. Unset is an empty one, the image's own.
@@ -734,8 +745,13 @@ mod tests {
                 "{size}"
             );
         }
+        let checked = set("healthcheck", "/health");
         assert_eq!(
-            set("healthcheck", "/health").container.healthcheck,
+            checked.container.environment.get("PORT"),
+            Some(&EnvValue::Text("8080".into()))
+        );
+        assert_eq!(
+            checked.container.healthcheck,
             Some(HealthcheckSpec::Http(HttpHealthcheck {
                 path: "/health".into(),
                 port: std::num::NonZeroU16::new(8080).unwrap(),
