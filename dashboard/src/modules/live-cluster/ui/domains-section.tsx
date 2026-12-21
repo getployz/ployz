@@ -1,4 +1,4 @@
-import type { PatchEdit } from "@ployz/sdk";
+import type { PortPublication } from "@ployz/sdk";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
@@ -12,7 +12,7 @@ import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import { reserveClusterDomainServerFn } from "#/modules/cluster-domain/cluster-domain.functions";
-import { type Ingress, inheritedLogin, isIngress, newDomain } from "../domain-login";
+import { type Ingress, inheritedLogin, isIngress, newDomain, withDomain } from "../domain-login";
 import { type CanvasService, stagedValue } from "../environment-model";
 import { DomainLogin } from "./domain-login";
 
@@ -27,23 +27,25 @@ export function generatedLabel(service: string, environment: string, project: st
 
 /**
  * A Service's domains: the hostnames its ingress answers, each to a container port, some behind a Ployz login. Each
- * change stages the Service's ports, which a Deploy signs. A generated domain lives under the Organization's cluster
- * domain, which the first one reserves.
+ * change stages the Service's ports, which a Deploy signs, touching only its own hostname. A generated domain lives
+ * under the Organization's cluster domain, which the first one reserves.
  */
-export function DomainsSection({ service, place, taken, disabled, onStage }: {
+export function DomainsSection({ service, place, taken, disabled, onPorts }: {
   service: CanvasService;
   place: { readonly organizationSlug: string; readonly projectSlug: string; readonly environmentSlug: string };
   /** Hostnames another Service here already answers. */
   taken: ReadonlySet<string>;
   disabled: boolean;
-  onStage: (edit: PatchEdit) => void;
+  /** Stage `change` to the ports staged when it's sent. */
+  onPorts: (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[]) => void;
 }) {
   const scope = useCollectionScope();
   const { data: domains } = useLiveQuery(getClusterDomainCollection(place.organizationSlug, scope));
   const clusterDomain = domains?.[0]?.name ?? null;
   const staged = stagedValue(service.edits, "ports");
   const ports = staged?.to ?? service.spec.ports;
-  const from = staged?.from ?? service.spec.ports;
+  /** What its copies run now. A new Service runs nothing yet. */
+  const running = service.isNew ? [] : service.spec.ports;
   const [hostname, setHostname] = useState("");
   const [port, setPort] = useState("80");
   const [problem, setProblem] = useState<string | null>(null);
@@ -59,16 +61,15 @@ export function DomainsSection({ service, place, taken, disabled, onStage }: {
     setProblem(null);
     setHostname("");
     setGated(null);
-    onStage({ ports: { from, to: [...ports, newDomain(ports, host, containerPort, gated)] } });
+    const login = gated ?? inheritedLogin(ports, running) !== null;
+    onPorts((latest) => withDomain(latest, host, newDomain(latest, running, host, containerPort, login)));
   };
   const reserve = useMutation({
     mutationFn: () => clusterDomain !== null ? Promise.resolve({ name: clusterDomain }) : reserveClusterDomainServerFn({ data: { organizationSlug: place.organizationSlug } }),
     onSuccess: ({ name }) => add(`${generatedLabel(service.name, place.environmentSlug, place.projectSlug)}.${name}`),
   });
-  const remove = (host: string) =>
-    onStage({ ports: { from, to: ports.filter((existing) => !(isIngress(existing) && existing.hostname === host)) } });
-  const replace = (next: Ingress) =>
-    onStage({ ports: { from, to: ports.map((existing) => isIngress(existing) && existing.hostname === next.hostname ? next : existing) } });
+  const remove = (host: string) => onPorts((latest) => withDomain(latest, host, null));
+  const replace = (next: Ingress) => onPorts((latest) => withDomain(latest, next.hostname, next));
 
   const ingress = ports.filter(isIngress);
   return (
@@ -98,7 +99,7 @@ export function DomainsSection({ service, place, taken, disabled, onStage }: {
             onChange={(event) => setPort(event.target.value)} />
         </div>
         <div className="flex items-center gap-2">
-          <Switch id="domain-login" checked={gated ?? inheritedLogin(ports) !== null} disabled={disabled} onCheckedChange={setGated} />
+          <Switch id="domain-login" checked={gated ?? inheritedLogin(ports, running) !== null} disabled={disabled} onCheckedChange={setGated} />
           <Label htmlFor="domain-login">Require Ployz login</Label>
         </div>
         <div className="flex justify-end gap-2">
