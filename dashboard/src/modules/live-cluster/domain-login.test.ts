@@ -18,7 +18,7 @@ describe("a new domain", () => {
     ["ignores a running login staged off", [withLogin({ ...open, hostname: gated.hostname }, null)], [gated], true, { mode: "ingress_login", login: {} }],
   ] as const)("%s", (_, staged, running, choice, expected) => {
     const added = newDomain(staged, running, "new.example.com", 8080, choice);
-    expect(added).toEqual({ hostname: "new.example.com", load_balancer_port: 443, container_port: 8080, http_protocol: "http", ...expected });
+    expect(added).toEqual({ hostname: "new.example.com", load_balancer_port: 443, container_port: 8080, http_protocol: "https", ...expected });
   });
 });
 

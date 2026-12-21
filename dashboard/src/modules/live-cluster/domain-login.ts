@@ -44,7 +44,7 @@ export function newDomain(
   staged: ReadonlyArray<PortPublication>, running: ReadonlyArray<PortPublication>, hostname: string, containerPort: number, gated: boolean,
 ): Ingress {
   const login = gated ? inheritedLogin(staged, running) ?? {} : null;
-  return withLogin({ mode: "ingress", hostname, load_balancer_port: 443, container_port: containerPort, http_protocol: "http" }, login);
+  return withLogin({ mode: "ingress", hostname, load_balancer_port: 443, container_port: containerPort, http_protocol: "https" }, login);
 }
 
 /** `ports` with the domain `hostname` set to `entry`, added when it's new, or taken out when `entry` is null. */

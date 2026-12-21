@@ -1297,7 +1297,7 @@ fn context_config_cloud_commands_refuse_root_context_in_the_process() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("config.yaml");
     let run = ployz_with(&path, &[]);
-    for args in [&["org", "ls"][..], &["config", "ls"]] {
+    for args in [&["org", "ls"][..], &["history", "undo", "1"]] {
         let output = run(&[&["-c", "x"], args, &["--json"]].concat());
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(output.status.code(), Some(2), "{json}");

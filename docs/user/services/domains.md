@@ -5,7 +5,7 @@ description: Give a service an https address, use your own domain, and choose th
 
 A service is [private](private-networking.md) until it has a domain. Ployz gives each service a
 free https address under your organization's domain, and you can add domains you own, also free.
-A domain is staged like any change and goes live when you deploy.
+A domain goes live when you deploy.
 
 ## Generate a domain
 
@@ -18,9 +18,9 @@ The address is the service, environment and project under your organization's do
 
 ## Choose the port
 
-A domain sends traffic to the **Container port** your app listens on: `80`, unless you enter
-another, like `3000`, before you add it. To change it, remove the domain, add it with the new
-port, then deploy.
+A domain sends traffic to its **Container port** inside your service, `80` unless you change it.
+If your app listens on another port, enter it before you add the domain. To change it later,
+re-add the domain or run `ployz domain set app.example.com --port 3000`, then deploy.
 
 ## Add a custom domain
 
@@ -41,6 +41,7 @@ A domain is a bare hostname: no scheme, port, path or underscore. Names under
 | The root, like `example.com` | A (AAAA for IPv6) | `@` | the public IP of each server that takes web traffic, one record each |
 
 Delete any other A or AAAA records for that name.
+`ployz domain check app.example.com` checks it reaches your servers.
 
 A CNAME follows your servers as you add and remove them. A records don't, so update them when
 your servers change. If your DNS provider supports ALIAS records or CNAME flattening, point the
@@ -71,17 +72,16 @@ ports can use a [Cloudflare Tunnel](cloudflare-tunnel.md) instead.
 
 ## Require a Ployz login
 
-Turn on a domain's **Require Ployz login**, then deploy. Visitors tap their passkey on Ployz
-Cloud and stay signed in for 24 hours. Only members your servers trust get in.
+Turn on a domain's **Require Ployz login** and deploy. Visitors tap a passkey your servers trust
+and stay signed in a day.
 
-In **Login options**, **Every path except…** leaves the paths you list open, like `/webhook/*`,
-and **Only…** asks for the login on those alone. **Send who signed in as**
-gives your app their email in a header you name, like `X-WEBAUTH-USER`. Your other services can
-send that header too, so trust it no more than them.
+In **Login options**, **Every path except…** leaves listed paths open, like `/webhook/*`,
+and **Only…** asks for it on those alone. **Send who signed in as** puts the visitor's
+email in a header you name, like `X-WEBAUTH-USER`. Your other services can send it too,
+so trust it no more than them.
 
-A new domain takes the login of the service's other domains, even ones removed but not deployed,
-or covers every path if theirs differ. `ployz open <domain>` signs you in on a domain that sends
-no header.
+A new domain gets the login of the service's other domains, or one on every path if theirs
+differ. `ployz open <domain>` works on a domain that sends no header.
 
 ## Remove a domain
 

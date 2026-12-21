@@ -211,35 +211,36 @@ pub(crate) const CONFIG_ADD: Verb = Verb::cloud(
     "config add",
     Never,
     config_item::create_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::create),
 )
+.stdin(&[("--from", Stdin::IfAbsent)])
 .docs("reference/cli/config.md");
 pub(crate) const CONFIG_INSPECT: Verb = Verb::cloud(
     "config inspect",
     Never,
     config_item::inspect_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::inspect),
 )
 .docs("reference/cli/config.md");
 pub(crate) const CONFIG_LS: Verb = Verb::cloud(
     "config ls",
     Never,
     config_item::list_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::list),
 )
 .docs("reference/cli/config.md");
 pub(crate) const CONFIG_MOUNT: Verb = Verb::cloud(
     "config mount",
     Never,
     config_item::mount_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::mount_file),
 )
 .docs("reference/cli/config.md");
 pub(crate) const CONFIG_PUT: Verb = Verb::cloud(
     "config put",
     Never,
     config_item::put_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::put),
 )
 .stdin(&[("--from", Stdin::IfAbsent)])
 .docs("reference/cli/config.md");
@@ -247,28 +248,27 @@ pub(crate) const CONFIG_RENAME: Verb = Verb::cloud(
     "config rename",
     Never,
     config_item::rename_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::rename),
 )
 .docs("reference/cli/config.md");
 pub(crate) const CONFIG_RM: Verb = Verb::cloud(
     "config rm",
     Never,
     config_item::delete_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::delete),
 )
 .docs("reference/cli/config.md");
 pub(crate) const CONFIG_RM_FILE: Verb = Verb::cloud(
     "config rm-file",
     Never,
     config_item::remove_file_command,
-    Run::Result(unavailable::result),
-)
-.docs("reference/cli/config.md");
+    Run::Result(config_item::remove_file),
+);
 pub(crate) const CONFIG_UNMOUNT: Verb = Verb::cloud(
     "config unmount",
     Never,
     config_item::unmount_command,
-    Run::Result(unavailable::result),
+    Run::Result(config_item::unmount),
 )
 .docs("reference/cli/config.md");
 pub(crate) const CTX: Verb =
@@ -439,34 +439,35 @@ pub(crate) const DOMAIN_ADD: Verb = Verb::cloud(
     "domain add",
     Never,
     domain::add_command,
-    Run::Result(unavailable::result),
+    Run::Result(domain::add),
 )
 .docs("reference/cli/domain.md");
 pub(crate) const DOMAIN_CHECK: Verb = Verb::cloud(
     "domain check",
     Never,
     domain::check_command,
-    Run::Result(unavailable::result),
+    Run::Result(domain::check),
 )
 .docs("reference/cli/domain.md");
 pub(crate) const DOMAIN_LS: Verb = Verb::cloud(
     "domain ls",
     Never,
     domain::list_command,
-    Run::Result(unavailable::result),
+    Run::Result(domain::list),
 )
 .docs("reference/cli/domain.md");
 pub(crate) const DOMAIN_RM: Verb = Verb::cloud(
     "domain rm",
     Never,
     domain::remove_command,
-    Run::Result(unavailable::result),
-);
+    Run::Result(domain::remove),
+)
+.docs("reference/cli/domain.md");
 pub(crate) const DOMAIN_SET: Verb = Verb::cloud(
     "domain set",
     Never,
     domain::set_command,
-    Run::Result(unavailable::result),
+    Run::Result(domain::set),
 )
 .docs("reference/cli/domain.md");
 pub(crate) const ENV_ASKS: Verb = Verb::cloud(
@@ -1724,7 +1725,6 @@ mod tests {
         "ctx rm",
         "deployment cancel",
         "deployment start",
-        "domain rm",
         "github connect",
         "org ls",
         "project rename",
