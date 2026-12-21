@@ -5,8 +5,7 @@ description: Give a service an https address, use your own domain, and choose th
 
 A service is [private](private-networking.md) until it has a domain. Ployz gives each service a
 free https address under your organization's domain, and you can add domains you own, also free.
-A domain is part of the service's settings, so it's staged like any change and goes live when you
-deploy.
+A domain goes live when you deploy.
 
 ## Generate a domain
 
@@ -31,8 +30,8 @@ re-add the domain or run `ployz domain set app.example.com --port 3000`, then de
 3. Create the DNS records below at your DNS provider.
 4. Click **Deploy** in the bottom bar.
 
-A hostname can't hold a URL scheme, a port, a path, underscores or wildcards. Use your
-organization's generated domains for names under `ployz.app`.
+A domain is a bare hostname: no scheme, port, path or underscore. Names under
+`ployz.app` are generated only.
 
 ## Point DNS at your servers
 
@@ -68,16 +67,22 @@ domain gets its certificate once it's deployed and its DNS points at your server
 
 Keep ports 80 and 443 open on the servers that take web traffic: they use port 80 to get
 certificates. Once a domain has its certificate, `http://` links redirect to `https://` with the
-same path. Until then, plain http shows **Nothing is deployed here**.
+same path. Until then, plain http shows **Nothing is deployed here**. Servers that can't open
+ports can use a [Cloudflare Tunnel](cloudflare-tunnel.md) instead.
 
-Servers that can't open ports can serve every domain through a
-[Cloudflare Tunnel](cloudflare-tunnel.md) instead. Cloudflare then holds the certificate, and the
-DNS records point at the tunnel rather than at your servers.
+## Require a Ployz login
+
+Under **Who can open** a service, pick **Your organization** and deploy. Every domain of the
+service follows it. Visitors tap a passkey your servers trust and stay signed in a day.
+
+**Edit** leaves paths you list open to anyone, like `/webhook/*`. **Tell your app who signed
+in** puts the visitor's email in a header you name, like `X-WEBAUTH-USER`. Your other services
+can send it too, so trust it no more than them. `ployz open <domain>` works on a domain that
+sends no header.
 
 ## Remove a domain
 
-Click **Remove** on the domain, then deploy. It keeps serving until you deploy. To keep it,
-discard the service's changes before you deploy.
+Click **Remove** on the domain, then deploy.
 
 ## Move a domain to another service
 
@@ -85,19 +90,16 @@ Remove the domain from the service that has it, add it to the other service, and
 services at once. Ployz starts the new service first and moves the domain over once it's
 healthy. Visitors get an error for a few seconds while the old service stops.
 
-Ployz refuses the move in one deployment when the two services swap domains, or when the new
-service depends on the old one. Move it in two deployments instead: remove the domain and
-deploy, then add it to the other service and deploy again. The domain is down between the two.
+If the two services swap domains, or the new one depends on the old one, move it in two
+deployments: remove it and deploy, then add it and deploy. It's down in between.
 
 ## Good to know
 
 - **A signed service keeps its domains.** While a service from a signed deploy serves a domain,
   no container started any other way gets its traffic, even one that claims the domain first.
-- **No wildcards.** Ployz doesn't support domains like `*.example.com`. Add each hostname.
+- **No wildcards** like `*.example.com`. Add each hostname.
 - **No variable holds your public address.** Add one if your app needs it, like
   `APP_URL=https://app.example.com`.
-- **A Ployz login lets no one in from a browser yet.** If it sends no user header, run
-  `ployz open app.example.com` on an approved device.
 - **Behind Cloudflare?** Set **SSL/TLS** to **Full (strict)**. See
   [My domain is behind Cloudflare](../troubleshooting/app-not-reachable.md#my-domain-is-behind-cloudflare). Your apps
   see the visitor's address, not Cloudflare's.
