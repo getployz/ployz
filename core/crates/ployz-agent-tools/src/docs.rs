@@ -165,6 +165,9 @@ fn excerpt(text: &str, at: Option<usize>) -> String {
     cut
 }
 
+/// Every docs page, grouped by folder, as the docs tool's description lists them.
+pub const PAGES_LISTED: &str = include_str!(concat!(env!("OUT_DIR"), "/docs_contents.txt"));
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Docs {

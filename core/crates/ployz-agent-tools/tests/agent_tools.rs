@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use ployz_agent_tools::docs::PAGES_LISTED;
 use ployz_agent_tools::{DESCRIPTION, INSTRUCTIONS, Step, TITLE, ToolResult, catalog, start};
 use serde_json::{Value, json};
 
@@ -11,25 +12,19 @@ fn snapshot_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/agent_tools.json")
 }
 
-/// The docs tool's page list is left out: `build.rs` writes it from `docs/user`,
-/// so it changes with every docs page added, removed or renamed.
-fn compact() -> Value {
+fn catalog_without_docs_pages() -> Value {
     let mut tools = catalog(&[]);
-    let docs = tools
-        .iter_mut()
-        .find(|tool| tool.name == "docs")
-        .expect("the catalog has the docs tool");
-    let (head, _) = docs
-        .description
-        .split_once("Pages: ")
-        .expect("the docs tool lists its pages");
-    docs.description = format!("{head}Pages: <every docs/user page>.");
+    for tool in &mut tools {
+        tool.description = tool
+            .description
+            .replace(PAGES_LISTED, "<every docs/user page>");
+    }
     json!({ "title": TITLE, "description": DESCRIPTION, "instructions": INSTRUCTIONS, "tools": tools })
 }
 
 #[test]
 fn the_catalog_matches_its_snapshot() {
-    let mut text = serde_json::to_string_pretty(&compact()).unwrap();
+    let mut text = serde_json::to_string_pretty(&catalog_without_docs_pages()).unwrap();
     text.push('\n');
     let path = snapshot_path();
     if std::env::var_os("PLOYZ_BLESS").is_some() {
