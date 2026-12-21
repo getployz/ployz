@@ -29,10 +29,12 @@ class CommentLintTest(unittest.TestCase):
             "    // A copy a rename left routing under another name still answers for the old one, so the\n"
             "    // publish waits for it too.\n"
             "    let n = 1; // trailing narration\n"
+            "    /* a block\n"
+            "       grows too */\n"
             "}\n"
         )}, {})
         self.assertEqual(lint["problems"](root), [
-            f"{PUBLISH}: 3 comment lines, 3 over its 0",
+            f"{PUBLISH}: 5 comment lines, 5 over its 0",
         ])
 
     def test_kept_comments_docs_strings_and_tests_do_not_count(self):

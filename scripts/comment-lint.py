@@ -11,7 +11,7 @@ BASELINE = "scripts/comment-baseline.json"
 CODE = ("core/crates/*.rs", "dashboard/src/*.ts", "dashboard/src/*.tsx", "minter/src/*.ts")
 bytes_lint = runpy.run_path(str(Path(__file__).with_name("bytes-lint.py")))
 without_test_items = bytes_lint["without_test_items"]
-TEST = re.compile(bytes_lint["TEST"].pattern + r"|_tests/")
+TEST = re.compile(bytes_lint["TEST"].pattern + r"|_tests/|\.test-fixture\.ts$|^core/crates/ployz-testkit/")
 COMMENT = re.compile(r"(?:^|[\s{])(?://(?![/!])|/\*(?!\*))")
 KEPT = re.compile(r"real-wait:|SAFETY:|prettier-ignore|eslint-|@ts-|biome-ignore|https?://")
 FIX = ("Each comment over a count: delete it, or make the code say it with a name, an extracted function or a "
@@ -20,11 +20,16 @@ FIX = ("Each comment over a count: delete it, or make the code say it with a nam
 
 
 def comments(text: str) -> int:
-    count = 0
+    count, in_block = 0, False
     for line in text.splitlines():
         code = re.sub(r'"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`', '""', line)
-        if COMMENT.search(code) and not KEPT.search(line):
+        opened = COMMENT.search(code)
+        if (in_block or opened) and not KEPT.search(line):
             count += 1
+        if in_block:
+            in_block = "*/" not in code
+        elif opened and opened.group().lstrip(" \t{").startswith("/*"):
+            in_block = "*/" not in code[opened.end():]
     return count
 
 
