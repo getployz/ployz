@@ -1,9 +1,6 @@
 name: Main
 
 on:
-  # Each commit that lands on main. What can't catch two PRs breaking each other runs here, after the merge, so it
-  # never holds one up: the Cloud and uptime images Railway pins, the verify binaries, and release builds after a
-  # Cargo change. This includes commits merged around the queue.
   push:
     branches: [main]
   schedule:

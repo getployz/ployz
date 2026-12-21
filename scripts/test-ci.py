@@ -55,28 +55,29 @@ class CiTest(unittest.TestCase):
         ]
         for paths, expected in cases:
             with self.subTest(paths=paths):
-                self.assertEqual(ci["select"](paths), expected)
+                self.assertEqual(ci["select"](paths, "pull_request"), expected)
         for path in [".github/workflows/ci.yml", "core/crates/new-config", "core/crates/not-a-member/src/lib.rs", "unknown.config",
                      "core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
             with self.subTest(path=path):
-                self.assertEqual(ci["select"]([path]), ci["NORMAL"])
+                self.assertEqual(ci["select"]([path], "pull_request"), ci["NORMAL"])
         for path in [".github/workflows/release.yml", ".github/workflows/release-contracts.yml"]:
             with self.subTest(path=path):
-                self.assertEqual(ci["select"]([path]), ci["JOBS"] - {"macos-cli"})
-                self.assertEqual(ci["select"]([path], queue=True), ci["JOBS"])
+                self.assertEqual(ci["select"]([path], "pull_request"), ci["JOBS"] - {"macos-cli"})
+                self.assertEqual(ci["select"]([path], "merge_group"), ci["JOBS"])
         for path in [".github/workflows/release-contracts.yml", "core/.goreleaser.yaml", "core/crates/ployz-core/release-archives.txt", "core/scripts/release-archives.sh", "core/crates/sqlite-probe/src/main.rs", "core/crates/sqlite-probe/Cargo.toml"]:
             with self.subTest(path=path):
-                self.assertIn("release-contracts", ci["select"]([path]))
-        self.assertIn("release-contracts", ci["select"]([".github/workflows/ci.yml", "core/.goreleaser.yaml"]))
-        self.assertIn("cloud", ci["select"](["core/crates/ployz-sdk/tests/config-contract.mjs"]))
-        # The macOS check follows the CLI's sources, which the daemon's aren't, and gates only the queue.
+                self.assertIn("release-contracts", ci["select"]([path], "pull_request"))
+        self.assertIn("release-contracts", ci["select"]([".github/workflows/ci.yml", "core/.goreleaser.yaml"], "pull_request"))
+        self.assertIn("cloud", ci["select"](["core/crates/ployz-sdk/tests/config-contract.mjs"], "pull_request"))
+
+    def test_the_macos_check_follows_the_cli_sources_and_gates_only_the_queue(self):
         for path in ["core/crates/ployz/src/main.rs", "core/crates/ployz-host/src/facts.rs", "core/Cargo.toml", ".github/workflows/ci.yml"]:
             with self.subTest(path=path):
-                self.assertNotIn("macos-cli", ci["select"]([path]))
-                self.assertIn("macos-cli", ci["select"]([path], queue=True))
+                self.assertNotIn("macos-cli", ci["select"]([path], "pull_request"))
+                self.assertIn("macos-cli", ci["select"]([path], "merge_group"))
         for path in ["core/crates/ployzd/src/main.rs", "dashboard/src/app.tsx", "core/DESIGN.md"]:
             with self.subTest(path=path):
-                self.assertNotIn("macos-cli", ci["select"]([path], queue=True))
+                self.assertNotIn("macos-cli", ci["select"]([path], "merge_group"))
 
     def test_main_runs_what_cant_catch_two_prs_breaking_each_other(self):
         # A Cargo-only change leaves the release builds to main; a PR changing release inputs ran them already.
@@ -102,10 +103,10 @@ class CiTest(unittest.TestCase):
         # Cloud's `pnpm test` drives the sidebar's tools; rust-tests drives the tools' own tests.
         for path in ["core/crates/ployz-agent-tools/src/lib.rs", "core/crates/ployz/src/handlers/mcp.rs", "core/crates/ployz/src/agent_call/mcp.rs", "dashboard/src/modules/agent/agent-tools.ts"]:
             with self.subTest(path=path):
-                self.assertIn("cloud", ci["select"]([path]))
+                self.assertIn("cloud", ci["select"]([path], "pull_request"))
         for path in ["core/crates/ployz-agent-tools/src/lib.rs", "core/crates/ployz/src/handlers/mcp.rs"]:
             with self.subTest(path=path):
-                self.assertIn("rust-tests", ci["select"]([path]))
+                self.assertIn("rust-tests", ci["select"]([path], "pull_request"))
 
     def test_renames_and_deletions_include_the_old_production_path(self):
         with tempfile.TemporaryDirectory() as directory:

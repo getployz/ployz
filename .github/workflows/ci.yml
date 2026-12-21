@@ -6,10 +6,6 @@ on:
   # Marking a PR ready starts CI, later pushes run it again, and converting back to draft skips CI ready again.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-  # The merge queue runs the PR checks and the macOS check on the PR merged with main and the PRs queued ahead of
-  # it, and writes kache. The queue then fast-forwards main to that exact commit. What can't catch two PRs breaking
-  # each other (the images, the verify binaries and release builds after a Cargo change) waits for the push to
-  # main, in main.yml, so it never holds up a merge.
   merge_group:
   workflow_dispatch:
     inputs:
@@ -323,13 +319,12 @@ jobs:
       packages: write
     secrets: inherit
 
-  # Selected only in the merge queue: it costs ten times a Linux check and finishes well inside rust-tests.
   macos-cli:
     defaults:
       run:
         working-directory: core
     needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'macos-cli')
+    if: github.event_name == 'merge_group' && contains(fromJSON(needs.changes.outputs.jobs), 'macos-cli')
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
