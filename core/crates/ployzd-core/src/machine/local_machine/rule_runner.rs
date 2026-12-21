@@ -408,24 +408,14 @@ impl LocalMachine {
                 holder_run,
                 resend_key,
                 ttl_seconds,
-            } => RuleRunnerReply::LeaseAcquired(
-                // The holder's name is a person's or another run's, not this runner's to read.
-                match self.acquire_deploy_lease(AcquireDeployLeaseRequest {
+            } => RuleRunnerReply::LeaseAcquired(withhold_holder(self.acquire_deploy_lease(
+                AcquireDeployLeaseRequest {
                     environment: rule.namespace,
                     holder_run,
                     resend_key,
                     ttl_seconds,
-                })? {
-                    DeployLeaseAcquired::Held {
-                        expires_in_seconds, ..
-                    } => DeployLeaseAcquired::Held {
-                        holder_run: None,
-                        expires_in_seconds,
-                    },
-                    granted @ DeployLeaseAcquired::Granted { .. } => granted,
                 },
-            ),
-            // A lease of another Environment is not this rule's to keep or end.
+            )?)),
             RuleLeaseStep::Renew { lease_id } => RuleRunnerReply::LeaseRenewed(
                 if self.deploy_leases.granted(&rule.namespace, lease_id) {
                     self.renew_deploy_lease(RenewDeployLeaseRequest { lease_id })?
@@ -829,6 +819,18 @@ fn rule_machines(
             }
         })
         .collect()
+}
+
+fn withhold_holder(acquired: DeployLeaseAcquired) -> DeployLeaseAcquired {
+    match acquired {
+        DeployLeaseAcquired::Held {
+            expires_in_seconds, ..
+        } => DeployLeaseAcquired::Held {
+            holder_run: None,
+            expires_in_seconds,
+        },
+        granted @ DeployLeaseAcquired::Granted { .. } => granted,
+    }
 }
 
 #[cfg(test)]

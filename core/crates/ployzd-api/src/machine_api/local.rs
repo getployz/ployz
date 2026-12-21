@@ -308,9 +308,8 @@ macro_rules! fenced {
     }};
 }
 
-/// Handlers that decode the request, pass it to the [`LocalMachine`] method of the same
-/// name, and answer its result. Written as `async_trait` expands
-/// an `async fn`, because the attribute leaves a macro in the impl unexpanded.
+/// Written as `async_trait` expands an `async fn`, because the attribute leaves a macro in
+/// the impl unexpanded.
 macro_rules! pass_through {
     (async: [$($method:ident,)+], sync: [$($sync:ident,)+],) => {
         $(pass_through!(@handler $method .await);)+
