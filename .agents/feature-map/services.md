@@ -402,16 +402,16 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-46 Manage configs from the CLI
 - **Surface:** CLI
-- **Reach:** `ployz config add app-settings --mount web:/etc/app`, `ployz config ls`, `ployz config inspect app-settings`, `ployz config mount worker app-settings /etc/app`, `ployz config unmount worker app-settings`, `ployz config rename app-settings app`, `ployz config rm-file app app.conf`, `ployz config rm app`; also MCP `config_rename`, `config_remove`
-- **Proof:** `config ls` shows each Config and what the next Deploy does to it; `config inspect` prints file text and mounts; after deploy, `ployz exec web -- ls /etc/app` reflects each step and `ployz exec web -- cat /etc/app/app.conf` prints the file put with `config put` (default mode `444 0:0`); `config rm` unmounts it everywhere on the next Deploy
+- **Reach:** `ployz config add web app.conf --at /etc/app/app.conf < app.conf`, `ployz config ls`, `ployz config inspect web app.conf`, `ployz config mount web app.conf /etc/other/app.conf`, `ployz config unmount web app.conf /etc/other/app.conf`, `ployz config rename web app.conf site.conf`, `ployz config rm web site.conf`
+- **Proof:** `config ls` shows each Service's files and where each is mounted, staged edits on top; `config inspect` prints file text and mounts; after deploy, `ployz exec web -- cat /etc/app/app.conf` prints the file added or replaced with `config put` (default mode `444 0:0`); `config rm` removes the file and its mounts on the next Deploy
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
-- **Compat:** CLI→Cloud through Cloud (Config Store write); Standalone keeps the Config Store locally. The Deploy that ships it signs the change, so it asks a person's yes at a terminal (see README, Driving from an agent)
-- **Docs:** **undocumented** (only --help; configs.md describes only `config put` and the dashboard)
+- **Compat:** stages the Service's `config` and `config_mounts` Patch edits, the dashboard's, into Cloud's draft inbox when signed in, else the local Patch file. The Deploy that ships it signs the change
+- **Docs:** reference/cli/config.md
 
 ### SVC-47 Write a config file with its permissions from the CLI
 - **Surface:** CLI
-- **Reach:** `ployz config put app-settings app.conf --from ./app.conf --mode 0440 --uid 1000 --gid 1000`; `ployz config put app-settings run.sh --executable < run.sh`; also dashboard file options → **Permissions…** / **Executable**
+- **Reach:** `ployz config add web app.conf --at /etc/app/app.conf --from ./app.conf --mode 0440 --uid 1000 --gid 1000`; `ployz config add web run.sh --at /etc/app/run.sh --executable < run.sh`
 - **Proof:** after deploy, `ployz exec web -- stat -c '%a %u %g' /etc/app/app.conf` prints `440 1000 1000`, `run.sh` is `555 0 0`; `ployz exec web -- touch /etc/app/x` fails read-only; `--from /dev/zero` fails at once
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
@@ -447,7 +447,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-51 Ployz refuses configs too large to mount
 - **Surface:** CLI
-- **Reach:** `head -c 300000 /dev/urandom | base64 | ployz config put big a.txt`; three 250 KB files mounted on one service; a file whose references resolve past the limit
+- **Reach:** `head -c 300000 /dev/urandom | base64 | ployz config add web a.txt`; three 250 KB files mounted on one service; a file whose references resolve past the limit
 - **Proof:** the 300 KB file is refused (256 KB a file); the mount set past 768 KB is refused; the deploy refuses a config whose resolved variables push it past the limit
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
@@ -456,7 +456,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-52 Tell apart a deleted config and its same-named replacement
 - **Surface:** CLI
-- **Reach:** `ployz config rm sentry`, `ployz config add sentry`, then `ployz diff --json`, `ployz discard configs.sentry`, `ployz discard configs.@<UUID>`, `ployz discard web.configs.@<UUID>`
+- **Reach:** `ployz config rm web sentry.yml`, `ployz config add web sentry.yml < sentry.yml`, then `ployz diff --json`, `ployz discard configs.sentry`, `ployz discard configs.@<UUID>`, `ployz discard web.configs.@<UUID>`
 - **Proof:** `diff --json` carries `web.configs.@UUID` beside `configName`; `discard configs.sentry` is refused as ambiguous; `configs.@UUID` discards exactly one, and discarding a mount keeps another config's mounts
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server

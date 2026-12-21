@@ -28,26 +28,27 @@ ployz apply
 ployz deploy
 ```
 
-`ployz plan` reads the nearest `ployz.ts`, or the one `--file` names, and lists each change
-against what your servers run, with what's staged on top. `ployz apply` stages them;
-[`ployz deploy`](../deploy/deployments.md#deploy-from-the-cli) ships them. Both take `--env`,
-`--project` and `--json`.
+`ployz plan` reads the nearest `ployz.ts` and lists each change against what your servers run,
+with what's staged on top. `ployz apply` stages them;
+[`ployz deploy`](../deploy/deployments.md#deploy-from-the-cli) ships them.
 
-A plan or apply that meets a repository build, a template, a domain, `after`,
-`replaceEntrypoint`, a generated or elsewhere value, a Volume or a Config stops, names it, and
-stages nothing: the CLI doesn't apply those yet.
+A plan or apply that meets a repository build, a template, `after`, `replaceEntrypoint`, a Ployz
+login on a domain, a generated or elsewhere value, or a Volume stops, names it, and stages
+nothing: the CLI doesn't apply those yet. `domain.generated()` keeps a Service's generated
+domain; generate it in the dashboard first.
 
 ## What the file owns
 
 The Environment's Services. An apply removes a Service the file leaves out, unless it holds a
-Volume or a sealed variable, which the file can't declare; remove that with `ployz service rm`.
-
+Volume or a sealed variable, which the file can't declare; `ployz service rm` removes that.
 A variable, limit, pre-deploy command, restart policy or stop setting the file leaves out goes
-back to its default, and so does a health check you set. Sealed variables stay. An edit made
-elsewhere shows in the next plan as a change the apply undoes.
+back to its default, and so does a health check you set. Sealed variables stay, and so does a
+domain or config file the file doesn't name: the apply names it, and `ployz domain rm` or
+`ployz config rm` removes it. An edit made elsewhere shows in the next plan as one the apply
+undoes.
 
 ## What the file can do
 
-`ployz.ts` runs inside the `ployz` CLI, the same on every computer. It can import `"ployz"` and
+`ployz.ts` runs inside the `ployz` CLI. It can import `"ployz"` and
 other files in your repository, and nothing else. It has no network, clock or random numbers,
 and stops after 2 seconds. `env.name` is the Environment being planned.

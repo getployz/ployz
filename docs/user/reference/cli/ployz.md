@@ -27,7 +27,7 @@ Every command takes these flags:
 | [`ployz cloud`](cloud.md) | Manage Cloud |
 | [`ployz cluster`](cluster.md) | Show the Cluster, and change its name, web traffic or Private Access |
 | [`ployz completion`](completion.md) | Generate shell completion |
-| [`ployz config`](config.md) | Manage Configs: folders of text files Services mount |
+| [`ployz config`](config.md) | Manage a Service's config files: text files mounted read-only in its containers |
 | [`ployz ctx`](ctx.md) | Show where commands act, or manage local contexts |
 | [`ployz deploy`](deploy.md) | Deploy what is staged, with newer images for tags |
 | [`ployz deployment`](deployment.md) | Read, follow, redeploy, start and cancel Deployments |

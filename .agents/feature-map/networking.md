@@ -13,7 +13,7 @@ How visitors and services reach each other: generated and custom domains, their 
 
 ### NET-02 Add another generated domain, or change one's prefix, from the CLI
 - **Surface:** CLI
-- **Reach:** `ployz domain add web --prefix shop`; `ployz domain set web store --domain shop`; `ployz get web.domains`. Also: dashboard pencil → **Subdomain** → **Save domain**; MCP `domain_set` naming the domain.
+- **Reach:** not in this release: the CLI can't generate a domain (it needs Cloud to reserve the organization's domain), and the dashboard's **Generate domain** makes one per Service.
 - **Proof:** `ployz diff` shows `web.domains: added shop.<org-domain>`; `ployz get web.domains` lists both; a prefix that makes the hostname over 253 characters, or a copy's name that makes a copied label over 63, is refused when added
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`)
@@ -22,7 +22,7 @@ How visitors and services reach each other: generated and custom domains, their 
 
 ### NET-03 Choose the port a domain reaches
 - **Surface:** dashboard
-- **Reach:** service Settings → Networking, pencil on the domain, **Target port** `3000`, **Save domain**, Deploy. Also: `ployz domain add web --port 3000`, `ployz domain set web <prefix> --port 3000`, or a `PORT` variable.
+- **Reach:** service Settings → Networking, pencil on the domain, **Target port** `3000`, **Save domain**, Deploy. Also: `ployz domain add web app.example.com --port 3000`, `ployz domain set app.example.com --port 3000`, or a `PORT` variable.
 - **Proof:** the row reads **→ Port 3000** (or **→ Uses PORT**); the healthcheck follows the port; deploying `nginx` with the default `PORT` warns `web's image nginx exposes 80; its domains send to 8080. Set the domain port or PORT.` and still deploys
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
@@ -63,7 +63,7 @@ How visitors and services reach each other: generated and custom domains, their 
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** none
-- **Docs:** services/domains.md#remove-a-domain (`ployz domain rm` is **undocumented**, only --help)
+- **Docs:** services/domains.md#remove-a-domain
 
 ### NET-08 Move a domain to another Service in one deploy
 - **Surface:** dashboard

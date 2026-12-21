@@ -20,9 +20,8 @@ The address is the service, environment and project under your organization's do
 ## Choose the port
 
 A domain sends traffic to its **Container port** inside your service, `80` unless you change it.
-A blank or invalid port is refused. If your app listens on another port, like 3000, enter `3000`
-before you add the domain. To change the port of a domain you added, remove it and add it again
-with the new port, then deploy.
+If your app listens on another port, enter it before you add the domain. To change it later,
+re-add the domain or run `ployz domain set app.example.com --port 3000`, then deploy.
 
 ## Add a custom domain
 
@@ -42,7 +41,8 @@ organization's generated domains for names under `ployz.app`.
 | A subdomain, like `app.example.com` | CNAME | `app` | your organization's domain, like `acme-x7q2.ployz.app` |
 | The root, like `example.com` | A (AAAA for IPv6) | `@` | the public IP of each server that takes web traffic, one record each |
 
-Delete any other A or AAAA records for that name, like your previous host's.
+Delete any other A or AAAA records for that name.
+`ployz domain check app.example.com` checks it reaches your servers.
 
 A CNAME follows your servers as you add and remove them. A records don't, so update them when
 your servers change. If your DNS provider supports ALIAS records or CNAME flattening, point the

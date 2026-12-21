@@ -286,7 +286,7 @@ mod tests {
             ("ps", true),
             ("deploy", true),
             ("status", true),
-            ("config ls", false),
+            ("config ls", true),
             ("org ls", false),
         ] {
             let entry = entries

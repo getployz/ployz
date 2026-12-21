@@ -2,18 +2,25 @@
 //! `ployz.ts` declares, shown against what its Servers run, or staged for `ployz deploy`.
 //!
 //! The CLI applies a Service's image, start command, replicas (by region too), variables,
-//! healthcheck, limits, pre-deploy command, restart policy and stop settings, and removes a
-//! Service `ployz.ts` no longer declares. It refuses what it can't apply yet, naming it:
-//! builds from a repository, templates, domains, an order after other Services, generated
-//! or elsewhere values, Volumes and Configs. A Sealed variable set with `ployz set --secret`
-//! stays, since `ployz.ts` holds no secret.
+//! healthcheck, limits, pre-deploy command, restart policy, stop settings, domains and
+//! config files, and removes a Service `ployz.ts` no longer declares. It refuses what it
+//! can't apply yet, naming it: builds from a repository, templates, an order after other
+//! Services, a Ployz login on a domain, generated or elsewhere values, and Volumes. A
+//! generated domain only Ployz Cloud makes, so `domain.generated()` keeps the one the
+//! Service has. A Sealed variable set with `ployz set --secret` stays, since `ployz.ts`
+//! holds no secret.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use clap::{ArgMatches, Command};
-use ployz_core::patch::{Patch, ServiceChange, overlay};
-use ployz_core::{EnvValue, EnvironmentName, Hint, ProjectName, RpcErrorCode, ServiceName};
+use ployz_core::patch::{Edit, Patch, ServiceChange, overlay};
+use ployz_core::{
+    ConfigMount, ConfigSpec, ContainerPath, EnvValue, EnvironmentName, Hint, IngressHost,
+    PortPublication, ProjectName, RequestedServiceSpec, RpcErrorCode, ServiceConfigGraph,
+    ServiceName,
+};
 use ployz_project::{EvalError, Evaluation, Modules};
 use serde_json::{Value, json};
 
@@ -61,6 +68,10 @@ struct Declared {
     env: BTreeMap<String, String>,
     /// Each Setting the file owns besides those, as it sets it, `None` where it sets none.
     settings: Vec<(Setting, Option<String>)>,
+    /// Its own domains, each with the port it reaches when `ployz.ts` gives one.
+    domains: Vec<(IngressHost, Option<NonZeroU16>)>,
+    /// `Some` when it declares a generated domain, with that domain's port when given.
+    generated: Option<Option<NonZeroU16>>,
 }
 
 /// The Settings `ployz.ts` owns by its field, in the order they stage: a pre-deploy
@@ -81,6 +92,16 @@ const OWNED: [(&str, Setting); 8] = [
 struct Project {
     name: ProjectName,
     services: Vec<Declared>,
+    configs: Vec<Config>,
+}
+
+/// A `config()`: a folder of files, mounted into Services at a directory each. Each
+/// Service holds its own copy, a file `KEY/NAME` at `DIR/NAME`, as Ployz always lowered one.
+#[derive(Debug, PartialEq)]
+struct Config {
+    key: String,
+    files: Vec<(String, Vec<u8>)>,
+    mounts: Vec<(ServiceName, String)>,
 }
 
 pub(super) fn plan(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
@@ -88,7 +109,7 @@ pub(super) fn plan(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let (project, environment) = read(root)?;
     runtime()?.block_on(async {
         let authoring = Authoring::open_at(root, &project.name, &environment).await?;
-        let patch = changes(&authoring, &project)?;
+        let patch = changes(&authoring, &project, &environment)?;
         let base = authoring.base();
         let landed = overlay(&patch, &base);
         let rows = review::rows(&patch, &landed, &base);
@@ -117,7 +138,7 @@ pub(super) fn apply(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let (project, environment) = read(root)?;
     runtime()?.block_on(async {
         let authoring = Authoring::open_at(root, &project.name, &environment).await?;
-        let planned = changes(&authoring, &project)?;
+        let planned = changes(&authoring, &project, &environment)?;
         let namespace = &authoring.namespace;
         authoring
             .staging
@@ -126,6 +147,7 @@ pub(super) fn apply(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                     match change {
                         ServiceChange::Edit { name, edits } => {
                             for edit in edits {
+                                keeps_staged(patch, id, name, edit)?;
                                 patch.stage(*id, name.clone(), edit.clone());
                             }
                         }
@@ -159,7 +181,11 @@ pub(super) fn apply(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
 }
 
 /// The Patch that takes the Servers from what they run in the Environment to `project`.
-fn changes(authoring: &Authoring, project: &Project) -> Result<Patch, Error> {
+fn changes(
+    authoring: &Authoring,
+    project: &Project,
+    environment: &EnvironmentName,
+) -> Result<Patch, Error> {
     let base = authoring.base();
     let mut patch = Patch::empty(authoring.namespace.clone());
     let declared: BTreeSet<&ServiceName> = project
@@ -198,6 +224,34 @@ fn changes(authoring: &Authoring, project: &Project) -> Result<Patch, Error> {
             .map(|key| (Setting::Var(key), Typed::Unset))
             .collect();
         stage_all(authoring, &mut patch, &named, dropped)?;
+        let named = match running {
+            true => authoring.named(&base, &patch, service.name.as_str())?,
+            false => (patch.new_services().iter())
+                .find(|draft| draft.name == service.name)
+                .map(|draft| Named::Draft(Box::new(draft.clone())))
+                .expect("staged above"),
+        };
+        let label = generated_label(&service.name, environment, &project.name);
+        let (configs, mounts) = files_of(project, &service.name)?;
+        let mut kept = (BTreeSet::new(), BTreeSet::new());
+        Authoring::reshape(&mut patch, named, "domains and config files", |spec| {
+            let (ports, domains) = ports(spec, service, &label)?;
+            spec.ports = ports;
+            kept.0.extend(domains);
+            kept.1.extend(declare_files(spec, &configs, &mounts)?);
+            Ok(())
+        })?;
+        let name = &service.name;
+        for domain in kept.0 {
+            ui::warn(format!(
+                "{name}'s {domain} isn't in {FILE}, so it stays; ployz domain rm {domain} removes it."
+            ));
+        }
+        for file in kept.1 {
+            ui::warn(format!(
+                "{name}'s config file {file} isn't in {FILE}, so it stays; ployz config rm {name} {file} removes it."
+            ));
+        }
     }
     for (id, name, specs) in base.services() {
         if declared.contains(name) {
@@ -316,6 +370,223 @@ fn dropped_vars(
         .collect()
 }
 
+/// Refuse `planned` when it would change or drop a domain or config mount that `staged`
+/// holds for Service `id`: the plan was made from what runs, so staging it on top would
+/// quietly undo what a person staged, such as a `ployz domain add` not yet deployed.
+fn keeps_staged(
+    staged: &Patch,
+    id: &ployz_core::ServiceId,
+    name: &ServiceName,
+    planned: &Edit,
+) -> Result<(), Error> {
+    let Some(ServiceChange::Edit { edits, .. }) = staged.services().get(id) else {
+        return Ok(());
+    };
+    let field = planned.field();
+    let Some(held) = edits.iter().find(|edit| edit.field() == field) else {
+        return Ok(());
+    };
+    let dropped = if let (Edit::Ports(held), Edit::Ports(planned)) = (held, planned) {
+        (held.to.iter())
+            .find(|port| !held.from.contains(port) && !planned.to.contains(port))
+            .map(|port| match port {
+                PortPublication::Ingress { hostname, .. } => format!("domain {hostname}"),
+                PortPublication::Host { published_port, .. } => format!("port {published_port}"),
+            })
+    } else if let (Edit::ConfigMounts(held), Edit::ConfigMounts(planned)) = (held, planned) {
+        (held.to.iter())
+            .find(|mount| !held.from.contains(mount) && !planned.to.contains(mount))
+            .map(|mount| format!("mount of {}", mount.config_name))
+    } else {
+        None
+    };
+    match dropped {
+        None => Ok(()),
+        Some(what) => Err(Error::conflict(format!(
+            "{FILE} would undo {name}'s staged {what}; deploy or discard it first. Nothing was staged."
+        ))
+        .hint(Hint::Inspect("ployz diff".into()))),
+    }
+}
+
+/// `spec`'s ports with the domains `service` declares: a declared domain is added, or takes
+/// the port `ployz.ts` gives, and a generated domain must already be there. A domain the
+/// file doesn't name stays, returned so the caller can say so. A port change to a domain
+/// behind a Ployz login is refused.
+fn ports(
+    spec: &RequestedServiceSpec,
+    service: &Declared,
+    label: &str,
+) -> Result<(Vec<PortPublication>, Vec<IngressHost>), Error> {
+    let name = &service.name;
+    let mut ports = spec.ports.clone();
+    let ingress = |port: &PortPublication| match port {
+        PortPublication::Ingress { hostname, .. } => Some(hostname.clone()),
+        PortPublication::Host { .. } => None,
+    };
+    let mut wanted: Vec<(IngressHost, Option<NonZeroU16>)> = service.domains.clone();
+    if let Some(port) = service.generated {
+        let generated: Vec<IngressHost> = (spec.ports.iter())
+            .filter_map(ingress)
+            .filter(|hostname| is_generated(hostname, label))
+            .collect();
+        if generated.is_empty() {
+            return Err(Error::coded(
+                RpcErrorCode::Unsupported,
+                format!(
+                    "{FILE} gives {name} a generated domain, which only Ployz Cloud makes: generate it on {name} in the dashboard, then apply again. Nothing was staged."
+                ),
+            ));
+        }
+        wanted.extend(generated.into_iter().map(|host| (host, port)));
+    }
+    let fallback = default_port(spec);
+    for (host, port) in &wanted {
+        let held = ports.iter_mut().find_map(|held| match held {
+            PortPublication::Ingress {
+                hostname,
+                container_port,
+                login,
+                ..
+            } if hostname == host => Some((container_port, login.is_some())),
+            PortPublication::Ingress { .. } | PortPublication::Host { .. } => None,
+        });
+        match (held, port) {
+            (Some((held, gated)), Some(port)) if *held != *port => {
+                if gated {
+                    return Err(unsupported(&format!(
+                        "a new port for {name}'s {host}, which asks visitors for a Ployz login"
+                    )));
+                }
+                *held = *port;
+            }
+            (Some(_), _) => {}
+            (None, port) => ports.push(super::domain::new_domain(
+                host.clone(),
+                port.unwrap_or(fallback),
+            )),
+        }
+    }
+    let kept = (spec.ports.iter())
+        .filter_map(ingress)
+        .filter(|held| !wanted.iter().any(|(host, _)| host == held))
+        .collect();
+    Ok((ports, kept))
+}
+
+/// `spec`'s config files with `configs` and their `mounts` declared on top: a declared file
+/// takes its content in place or joins the end, as a staged edit lands, and its mounts are
+/// the declared ones. A file the file doesn't name stays, returned so the caller can say so.
+fn declare_files(
+    spec: &mut RequestedServiceSpec,
+    configs: &[ConfigSpec],
+    mounts: &[ConfigMount],
+) -> Result<Vec<String>, Error> {
+    let name = spec.name.clone();
+    let declared = |file: &str| configs.iter().any(|config| config.name == file);
+    let mut files = spec.configs().to_vec();
+    let kept = (files.iter())
+        .filter(|held| !declared(&held.name))
+        .map(|held| held.name.clone())
+        .collect();
+    for config in configs {
+        match files.iter_mut().find(|held| held.name == config.name) {
+            Some(held) => held.content.clone_from(&config.content),
+            None => files.push(config.clone()),
+        }
+    }
+    let mut held_mounts = spec.config_mounts().to_vec();
+    held_mounts.retain(|mount| !declared(&mount.config_name));
+    held_mounts.extend(mounts.iter().cloned());
+    let graph = ServiceConfigGraph::parse(files, held_mounts).map_err(|error| {
+        Error::caused(
+            RpcErrorCode::InvalidArgument,
+            format!("{FILE} gives {name} config files that clash."),
+            error,
+        )
+    })?;
+    spec.set_config_graph(graph).map_err(|error| {
+        Error::caused(
+            RpcErrorCode::InvalidArgument,
+            format!("{FILE} mounts two things at one path in {name}."),
+            error,
+        )
+    })?;
+    Ok(kept)
+}
+
+/// The port a new domain reaches when `ployz.ts` gives none: the Service's `PORT`, else 80.
+fn default_port(spec: &RequestedServiceSpec) -> NonZeroU16 {
+    spec.container
+        .environment
+        .get("PORT")
+        .and_then(EnvValue::text)
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(NonZeroU16::new(80).expect("80 is nonzero"))
+}
+
+/// Whether `host` is a domain Ployz Cloud generated: one under `ployz.app`, which no custom
+/// domain can be, or one whose first label is the Service's `label`.
+fn is_generated(host: &IngressHost, label: &str) -> bool {
+    host.as_str().ends_with(".ployz.app") || host.as_str().split('.').next() == Some(label)
+}
+
+/// The label a generated domain starts with, as the dashboard makes it: the Service, its
+/// Environment and its Project, as one DNS label.
+fn generated_label(
+    service: &ServiceName,
+    environment: &EnvironmentName,
+    project: &ProjectName,
+) -> String {
+    let joined = format!("{service}-{environment}-{project}").to_ascii_lowercase();
+    let mut label = String::new();
+    for c in joined.chars() {
+        let c = if c.is_ascii_alphanumeric() { c } else { '-' };
+        if !(c == '-' && label.ends_with('-')) {
+            label.push(c);
+        }
+    }
+    let label: String = label.trim_matches('-').chars().take(63).collect();
+    label.trim_end_matches('-').to_owned()
+}
+
+/// The config files and mounts `project` gives `service`.
+fn files_of(
+    project: &Project,
+    service: &ServiceName,
+) -> Result<(Vec<ConfigSpec>, Vec<ConfigMount>), Error> {
+    let mut configs = Vec::new();
+    let mut mounts = Vec::new();
+    for config in &project.configs {
+        for (_, dir) in config.mounts.iter().filter(|(to, _)| to == service) {
+            for (file, content) in &config.files {
+                let name = format!("{}/{file}", config.key);
+                if !configs.iter().any(|held: &ConfigSpec| held.name == name) {
+                    configs.push(ConfigSpec {
+                        name: name.clone(),
+                        content: content.clone(),
+                    });
+                }
+                let target = format!("{}/{file}", dir.trim_end_matches('/'));
+                mounts.push(ConfigMount {
+                    config_name: name,
+                    target: Some(ContainerPath::parse(&target).map_err(|_| {
+                        Error::usage(format!(
+                            "{FILE} mounts config {} into {service} at {dir}, which isn't an absolute path.",
+                            config.key
+                        ))
+                    })?),
+                    uid: Some(0),
+                    gid: Some(0),
+                    mode: Some(0o444),
+                });
+            }
+        }
+    }
+    configs.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok((configs, mounts))
+}
+
 /// Read and run `ployz.ts`, and the Environment `--env` names, `production` by default.
 fn read(root: &ArgMatches) -> Result<(Project, EnvironmentName), Error> {
     let matches = leaf_matches(root);
@@ -360,11 +631,7 @@ fn project(declared: &Value) -> Result<Project, Error> {
             "{FILE} names Project `{name}`; a Project name is 3 to 63 lowercase letters, digits and single hyphens."
         ))
     })?;
-    for (key, what) in [
-        ("volumes", "Volumes"),
-        ("configs", "Configs"),
-        ("inputs", "values set elsewhere"),
-    ] {
+    for (key, what) in [("volumes", "Volumes"), ("inputs", "values set elsewhere")] {
         if declared[key]
             .as_array()
             .is_some_and(|items| !items.is_empty())
@@ -372,10 +639,50 @@ fn project(declared: &Value) -> Result<Project, Error> {
             return Err(unsupported(what));
         }
     }
-    let services = (declared["services"].as_array().into_iter().flatten())
+    let services: Vec<Declared> = (declared["services"].as_array().into_iter().flatten())
         .map(service)
         .collect::<Result<_, _>>()?;
-    Ok(Project { name, services })
+    let configs = (declared["configs"].as_array().into_iter().flatten())
+        .map(|declared| config(declared, &services))
+        .collect::<Result<_, _>>()?;
+    Ok(Project {
+        name,
+        services,
+        configs,
+    })
+}
+
+fn config(declared: &Value, services: &[Declared]) -> Result<Config, Error> {
+    let key = declared["key"].as_str().unwrap_or_default().to_owned();
+    let mut files = Vec::new();
+    for file in declared["files"].as_array().into_iter().flatten() {
+        let name = file["name"].as_str().unwrap_or_default();
+        let content = file["content"].as_str().unwrap_or_default();
+        if content.len() > super::config_item::MAX_FILE {
+            return Err(Error::usage(format!(
+                "{FILE}'s config {key} holds {name}, which is over 24 KiB, the most a config file holds."
+            )));
+        }
+        super::config_item::refuse_references(
+            &format!("config {key}'s {name}"),
+            content.as_bytes(),
+        )?;
+        files.push((name.to_owned(), content.as_bytes().to_vec()));
+    }
+    let mut mounts = Vec::new();
+    for mount in declared["mounts"].as_array().into_iter().flatten() {
+        let to = mount["service"].as_str().unwrap_or_default();
+        let service = (services.iter())
+            .find(|service| service.name.as_str() == to)
+            .ok_or_else(|| {
+                Error::usage(format!(
+                    "{FILE} mounts config {key} into {to}, which it doesn't declare."
+                ))
+            })?;
+        let dir = mount["path"].as_str().unwrap_or_default().to_owned();
+        mounts.push((service.name.clone(), dir));
+    }
+    Ok(Config { key, files, mounts })
 }
 
 fn service(declared: &Value) -> Result<Declared, Error> {
@@ -390,8 +697,6 @@ fn service(declared: &Value) -> Result<Declared, Error> {
     for (field, what) in [
         ("build", "a build"),
         ("template", "a template"),
-        ("domains", "domains"),
-        ("public", "a generated domain"),
         ("after", "an order after other Services"),
         ("replaceEntrypoint", "a replaced entrypoint"),
     ] {
@@ -438,6 +743,34 @@ fn service(declared: &Value) -> Result<Declared, Error> {
         }
         env.insert(key.clone(), text.to_owned());
     }
+    let mut domains = Vec::new();
+    for domain in declared["domains"].as_array().into_iter().flatten() {
+        let typed = domain["hostname"].as_str().unwrap_or_default();
+        let host = IngressHost::parse(typed).map_err(|_| {
+            Error::usage(format!(
+                "{FILE} gives {name} the domain `{typed}`, which isn't a lowercase hostname."
+            ))
+        })?;
+        if gates(&domain["login"]) {
+            return Err(unsupported(&format!("a Ployz login on {name}'s {host}")));
+        }
+        domains.push((host, port_of(&domain["port"], &name)?));
+    }
+    let generated = match &declared["public"] {
+        Value::Null => None,
+        public @ (Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)
+        | Value::Object(_)) => {
+            if gates(&public["login"]) {
+                return Err(unsupported(&format!(
+                    "a Ployz login on {name}'s generated domain"
+                )));
+            }
+            Some(port_of(&public["port"], &name)?)
+        }
+    };
     Ok(Declared {
         name,
         image,
@@ -445,7 +778,34 @@ fn service(declared: &Value) -> Result<Declared, Error> {
         replicas,
         env,
         settings,
+        domains,
+        generated,
     })
+}
+
+/// Whether a domain's `login` asks for a Ployz login: anything but none or `false`.
+fn gates(login: &Value) -> bool {
+    !matches!(login, Value::Null | Value::Bool(false))
+}
+
+fn port_of(port: &Value, name: &ServiceName) -> Result<Option<NonZeroU16>, Error> {
+    match port {
+        Value::Null => Ok(None),
+        port @ (Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)
+        | Value::Object(_)) => port
+            .as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .and_then(NonZeroU16::new)
+            .map(Some)
+            .ok_or_else(|| {
+                Error::usage(format!(
+                    "{FILE} gives a domain of {name} the port {port}; a port is 1 to 65535."
+                ))
+            }),
+    }
 }
 
 fn unsupported(what: &str) -> Error {
@@ -558,16 +918,20 @@ export default project("shop", { services: [
         for (refused, named) in [
             (r#"service("web", { repo: "acme/web" })"#, "repository"),
             (
-                r#"service("web", { image: "x", domains: [domain("shop.example.com")] })"#,
-                "domains",
-            ),
-            (
                 r#"service("web", { image: "x", env: { KEY: secret.generate(32) } })"#,
                 "web.env.KEY",
             ),
             (
                 r#"service("web", { image: "x", env: { KEY: secret.elsewhere() } })"#,
                 "elsewhere",
+            ),
+            (
+                r#"service("web", { image: "x", domains: [domain("app.example.com", { login: true })] })"#,
+                "login on web's app.example.com",
+            ),
+            (
+                r#"service("web", { image: "x", domains: [domain.generated({ login: true })] })"#,
+                "login on web's generated domain",
             ),
         ] {
             let source = format!(
@@ -590,6 +954,8 @@ export default project("shop", { services: [
             settings: (settings.iter())
                 .map(|(setting, text)| (setting.clone(), text.map(str::to_owned)))
                 .collect(),
+            domains: Vec::new(),
+            generated: None,
         }
     }
 
@@ -692,5 +1058,238 @@ export default project("shop", { services: [
         );
         let neither = applied(&declared(&[(Setting::Healthcheck, None)], &[]), &dropped);
         assert_eq!(neither.container.environment.get("PORT"), None);
+    }
+
+    fn running_with_ports(ports: serde_json::Value) -> RequestedServiceSpec {
+        serde_json::from_value(json!({
+            "name": "web",
+            "mode": {"mode": "replicated", "replicas": 1},
+            "container": {"image": "nginx", "pull_policy": "missing", "restart": {"name": "unless-stopped"}, "environment": {"PORT": "3000"}},
+            "ports": ports,
+        }))
+        .unwrap()
+    }
+
+    fn declared_project(source: &str) -> Project {
+        project(&evaluated(&format!(
+            "import {{ project, service, domain, config }} from \"ployz\";\nexport default project(\"shop\", {source});"
+        )))
+        .unwrap()
+    }
+
+    fn hosts(ports: &[PortPublication]) -> Vec<(String, u16)> {
+        ports
+            .iter()
+            .filter_map(|port| match port {
+                PortPublication::Ingress {
+                    hostname,
+                    container_port,
+                    ..
+                } => Some((hostname.to_string(), container_port.get())),
+                PortPublication::Host { .. } => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn declared_domains_are_added_over_https_and_undeclared_ones_stay_named() {
+        let generated = json!({"mode": "ingress", "hostname": "web-production-shop.acme-x7q2.ployz.app", "load_balancer_port": 443, "container_port": 8080, "http_protocol": "https"});
+        let old = json!({"mode": "ingress", "hostname": "old.example.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https"});
+        let spec = running_with_ports(json!([generated, old]));
+        let label = generated_label(
+            &ServiceName::parse("web").unwrap(),
+            &EnvironmentName::parse("production").unwrap(),
+            &ProjectName::parse("shop").unwrap(),
+        );
+        assert_eq!(label, "web-production-shop");
+        let shop = declared_project(
+            r#"{ services: [service("web", { image: "nginx", domains: [domain.generated({ port: 9000 }), domain("app.example.com")] })] }"#,
+        );
+        let bare = declared_project(r#"{ services: [service("web", { image: "nginx" })] }"#);
+        let [shop, bare] = [&shop, &bare].map(|project| project.services.first().unwrap());
+
+        let (made, kept) = ports(&spec, shop, &label).unwrap();
+        assert_eq!(
+            hosts(&made),
+            [
+                ("web-production-shop.acme-x7q2.ployz.app".into(), 9000),
+                ("old.example.com".into(), 3000),
+                ("app.example.com".into(), 3000),
+            ]
+        );
+        // The Servers get a certificate only for an https domain.
+        let added = made.iter().find(|port| {
+            matches!(port, PortPublication::Ingress { hostname, .. } if hostname.as_str() == "app.example.com")
+        });
+        assert!(matches!(
+            added,
+            Some(PortPublication::Ingress {
+                http_protocol: ployz_core::HttpProtocol::Https,
+                ..
+            })
+        ));
+        assert_eq!(kept, [IngressHost::parse("old.example.com").unwrap()]);
+
+        let (made, kept) = ports(&spec, bare, &label).unwrap();
+        assert_eq!(made, spec.ports);
+        assert_eq!(kept.len(), 2);
+
+        let none_yet = running_with_ports(json!([old]));
+        let error = ports(&none_yet, shop, &label).unwrap_err().to_string();
+        assert!(error.contains("generated domain"), "{error}");
+    }
+
+    #[test]
+    fn a_domain_behind_a_login_keeps_its_port_or_is_refused_by_name() {
+        let gated = json!({"mode": "ingress_login", "hostname": "admin.example.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https", "login": {}});
+        let spec = running_with_ports(json!([gated]));
+        let label = "web-production-shop";
+        for (source, refused) in [
+            (r#"domains: [domain("admin.example.com")]"#, false),
+            (
+                r#"domains: [domain("admin.example.com", { port: 3000 })]"#,
+                false,
+            ),
+            (r#"domains: []"#, false),
+            (
+                r#"domains: [domain("admin.example.com", { port: 4000 })]"#,
+                true,
+            ),
+        ] {
+            let project = declared_project(&format!(
+                r#"{{ services: [service("web", {{ image: "nginx", {source} }})] }}"#
+            ));
+            let service = project.services.first().unwrap();
+            match (ports(&spec, service, label), refused) {
+                (Ok((made, _)), false) => assert_eq!(made, spec.ports, "{source}"),
+                (Err(error), true) => assert!(error.to_string().contains("admin.example.com")),
+                (result, _) => panic!("{source}: {:?}", result.map(|(made, _)| made)),
+            }
+        }
+    }
+
+    #[test]
+    fn apply_refuses_to_undo_a_domain_or_mount_only_staged() {
+        use ployz_core::patch::Change;
+        let id = ployz_core::ServiceId::parse("0123456789abcdef0123456789abcdef").unwrap();
+        let name = ServiceName::parse("web").unwrap();
+        let domain = |host: &str| {
+            super::super::domain::new_domain(
+                IngressHost::parse(host).unwrap(),
+                NonZeroU16::new(80).unwrap(),
+            )
+        };
+        let mount = |target: &str| ConfigMount {
+            config_name: "app.conf".into(),
+            target: Some(ContainerPath::parse(target).unwrap()),
+            uid: None,
+            gid: None,
+            mode: None,
+        };
+        let mut staged = Patch::empty(ployz_core::Namespace::parse("shop--production").unwrap());
+        // `ployz domain add web shop.example.com` and `ployz config mount web app.conf /b`.
+        staged.stage(
+            id,
+            name.clone(),
+            Edit::Ports(Change {
+                from: Vec::new(),
+                to: vec![domain("shop.example.com")],
+            }),
+        );
+        staged.stage(
+            id,
+            name.clone(),
+            Edit::ConfigMounts(Change {
+                from: vec![mount("/a")],
+                to: vec![mount("/a"), mount("/b")],
+            }),
+        );
+        let ports = |to| {
+            Edit::Ports(Change {
+                from: Vec::new(),
+                to,
+            })
+        };
+        let mounts = |to| {
+            Edit::ConfigMounts(Change {
+                from: vec![mount("/a")],
+                to,
+            })
+        };
+        for (planned, undoes) in [
+            (
+                ports(vec![domain("api.example.com")]),
+                Some("shop.example.com"),
+            ),
+            (
+                ports(vec![domain("shop.example.com"), domain("api.example.com")]),
+                None,
+            ),
+            (
+                mounts(vec![mount("/a"), mount("/c")]),
+                Some("mount of app.conf"),
+            ),
+            (mounts(vec![mount("/a"), mount("/b"), mount("/c")]), None),
+        ] {
+            match (keeps_staged(&staged, &id, &name, &planned), undoes) {
+                (Ok(()), None) => {}
+                (Err(error), Some(named)) => assert!(error.to_string().contains(named), "{error}"),
+                (result, _) => panic!("{planned:?}: {result:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn declared_files_land_as_a_staged_edit_does_whatever_order_ployz_ts_gives() {
+        let mut spec = running_with_ports(json!([]));
+        let held = ConfigSpec {
+            name: "site/b.conf".into(),
+            content: b"b".to_vec(),
+        };
+        let mine = ConfigSpec {
+            name: "mine.conf".into(),
+            content: b"m".to_vec(),
+        };
+        spec.set_config_graph(ServiceConfigGraph::parse(vec![held, mine], Vec::new()).unwrap())
+            .unwrap();
+        let shop = declared_project(
+            r#"{ services: [service("web", { image: "nginx" })], configs: [config("site", { files: { "b.conf": "b2", "a.conf": "a" }, mounts: [{ service: "web", path: "/etc/site" }] })] }"#,
+        );
+        let (configs, mounts) = files_of(&shop, &ServiceName::parse("web").unwrap()).unwrap();
+        let mut to = spec.clone();
+        let kept = declare_files(&mut to, &configs, &mounts).unwrap();
+        assert_eq!(kept, ["mine.conf"]);
+        assert!(ployz_core::patch::edits_between(&spec, &to).is_ok());
+
+        let empty = running_with_ports(json!([]));
+        let mut to = empty.clone();
+        declare_files(&mut to, &configs, &mounts).unwrap();
+        assert!(ployz_core::patch::edits_between(&empty, &to).is_ok());
+    }
+
+    #[test]
+    #[expect(clippy::indexing_slicing, reason = "fixture assertions")]
+    fn a_config_lands_on_each_service_it_mounts_as_ployz_always_named_it() {
+        let shop = declared_project(
+            r#"{ services: [service("web", { image: "nginx" })], configs: [config("nginx", { files: { "site.conf": "listen 80;" }, mounts: [{ service: "web", path: "/etc/nginx/conf.d/" }] })] }"#,
+        );
+        let (configs, mounts) = files_of(&shop, &ServiceName::parse("web").unwrap()).unwrap();
+        assert_eq!(configs[0].name, "nginx/site.conf");
+        assert_eq!(configs[0].content, b"listen 80;");
+        assert_eq!(
+            mounts[0].target.as_ref().unwrap().to_string(),
+            "/etc/nginx/conf.d/site.conf"
+        );
+        assert_eq!(
+            (mounts[0].uid, mounts[0].gid, mounts[0].mode),
+            (Some(0), Some(0), Some(0o444))
+        );
+
+        let reads_a_variable = evaluated(
+            r#"import { project, service, config } from "ployz";
+export default project("shop", { services: [service("web", { image: "nginx" })], configs: [config("app", { files: { "app.env": "KEY=${{ web.KEY }}" }, mounts: [{ service: "web", path: "/etc" }] })] });"#,
+        );
+        let error = project(&reads_a_variable).unwrap_err().to_string();
+        assert!(error.contains("app.env"), "{error}");
     }
 }
