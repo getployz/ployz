@@ -12,7 +12,6 @@ use serde_json::json;
 
 use super::authoring::Authoring;
 use super::{Error, leaf_matches, place, runtime};
-use crate::cli::Rerun;
 use crate::cli::{base, positional, value};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
@@ -20,15 +19,15 @@ use crate::ui::{Answer, Done};
 use crate::ui::{Cell, Fields, Table, Tone};
 use crate::volume::mirror::places as mirror_places;
 use located::{Environment, Located, Reach};
-use ployz_client::deploy::VolumeSnapshot;
 use ployz_core::{
-    MachineTarget, ObservedVolume, RpcError, RpcErrorCode, SetVolumeSizeRefused,
-    SetVolumeSizeRequest, SizeRefusal, VolumeCopy, VolumeName, op,
+    MachineTarget, RpcError, SetVolumeSizeRefused, SetVolumeSizeRequest, SizeRefusal, VolumeName,
+    op,
 };
 
 pub(super) mod backup;
 mod located;
 pub(crate) mod mirror;
+pub(super) mod removal;
 pub(super) mod snapshot;
 pub(crate) mod trash;
 
@@ -517,7 +516,10 @@ pub(super) fn inspect(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     for mount in &volume.mounts {
         record.push(
             "mounted by",
-            format_args!("{} (set to {})", mount.service, mount.maximum_bytes),
+            match mount.maximum_bytes {
+                Some(size) => format!("{} (set to {size})", mount.service),
+                None => format!("{} (a Docker volume)", mount.service),
+            },
         );
     }
     record.push("server", places.server.as_deref().unwrap_or("unknown"));
@@ -563,118 +565,6 @@ pub(super) fn inspect(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         },
     )
     .map_err(Into::into)
-}
-
-/// Delete a Volume no running Service mounts, every copy a Server holds by the copy it
-/// read, after the person's yes. Its data goes to each Server's Trash for 7 days.
-pub(super) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
-    let matches = leaf_matches(root);
-    let name = located::named(matches, "volume")?;
-    let removed = runtime()?.block_on(async {
-        let environment = Environment::open(root, Reach::Change).await?;
-        let volume = environment.volume(&name);
-        let (servers, _) =
-            crate::volume::mirror::seen_on(environment.client.clone(), &volume.docker).await?;
-        let mirrors: Vec<String> = (servers.seen.iter())
-            .filter(|seen| matches!(seen.copy, Ok(Some(VolumeCopy::Slot { .. }))))
-            .map(|seen| seen.name.clone())
-            .collect();
-        removal_refusal(&volume, &mirrors)?;
-        let observed = VolumeSnapshot::from_partial(environment.held.clone())?;
-        let copies: Vec<(ObservedVolume, String)> = (observed.observations().iter())
-            .filter(|copy| copy.id.name == volume.docker)
-            .map(|copy| {
-                let server = (environment.live.machines.iter())
-                    .find(|machine| machine.machine.id == copy.id.machine_id)
-                    .map_or_else(
-                        || copy.id.machine_id.to_string(),
-                        |machine| machine.machine.name.to_string(),
-                    );
-                (observed.observed(copy.id.clone()), server)
-            })
-            .collect();
-        if copies.is_empty() {
-            return Err(Error::not_found(format!(
-                "No Server holds {name} in {}.",
-                environment.namespace
-            ))
-            .hint(Hint::Inspect("ployz volume ls".into())));
-        }
-        let on: Vec<&str> = copies.iter().map(|(_, server)| server.as_str()).collect();
-        let on = on.join(", ");
-        if !matches.get_flag("yes") {
-            crate::ui::confirm(
-                &format!("Delete {name} on {on}? Its data waits in the Trash for 7 days."),
-                |why| {
-                    Error::coded(
-                        RpcErrorCode::ConfirmationRequired,
-                        format!("Deleting a Volume needs your yes, and {why}. Nothing changed."),
-                    )
-                    .hint(Rerun::again(root).switch("yes"))
-                },
-                "Nothing changed.",
-            )?;
-        }
-        for (copy, _) in &copies {
-            environment
-                .client
-                .remove_volume_on(copy, false, None)
-                .await?;
-        }
-        // A Server that didn't answer may hold a copy, which stays.
-        let silent: Vec<String> = (observed.machine_failures().iter())
-            .map(|failure| failure.machine_id)
-            .chain(observed.omissions().iter().copied())
-            .map(|id| {
-                (environment.live.machines.iter())
-                    .find(|machine| machine.machine.id == id)
-                    .map_or_else(
-                        || id.to_string(),
-                        |machine| machine.machine.name.to_string(),
-                    )
-            })
-            .collect();
-        Ok::<_, Error>((on, silent))
-    })?;
-    let (removed, silent) = removed;
-    out.reply(
-        &json!({ "volume": name, "servers": removed, "unanswered": silent }),
-        || {
-            crate::ui::stream(format_args!(
-                "Deleted {name} on {removed}. Its data waits in the Trash for 7 days."
-            ));
-            if !silent.is_empty() {
-                crate::ui::note(format_args!(
-                    "{} didn't answer, so any copy there stays. Run this again once it's back.",
-                    silent.join(", ")
-                ));
-            }
-        },
-    )
-    .map_err(Into::into)
-}
-
-/// Why `volume rm` keeps the Volume before it asks: a running Service still mounts it, or
-/// a Mirror still copies it.
-fn removal_refusal(volume: &Located, mirrors: &[String]) -> Result<(), Error> {
-    let name = &volume.name;
-    if let Some(first) = volume.mounts.first() {
-        return Err(Error::conflict(format!(
-            "{} still mounts {name}. Remove it and deploy first. Nothing changed.",
-            volume.services()
-        ))
-        .hint(Hint::Next(format!("ployz service rm {}", first.service))));
-    }
-    if let [server, ..] = mirrors {
-        return Err(Error::conflict(format!(
-            "{name} has a Mirror on {}. Remove it first. Nothing changed.",
-            mirrors.join(", ")
-        ))
-        .hint(Hint::Next(format!(
-            "ployz volume mirror rm {name}-{server}"
-        ))));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

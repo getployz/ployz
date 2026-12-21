@@ -1182,7 +1182,7 @@ pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Always,
     volume::remove_command,
-    Run::Result(volume::remove),
+    Run::Result(volume::removal::remove),
 )
 .docs("reference/cli/volume.md");
 pub(crate) const INIT: Verb = Verb::cloud(

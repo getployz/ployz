@@ -5,8 +5,9 @@
 use clap::ArgMatches;
 use ployz_client::patch::Observed;
 use ployz_core::{
-    DockerVolumeName, Hint, MachineId, Namespace, PartialResult, ProvisionedVolumeMaximumBytes,
-    RawVolumeSource, RpcError, ServiceName, VolumeInventory, VolumeName, VolumeOrigin,
+    DockerVolumeName, DockerVolumeStorageObservation, Hint, MachineId, Namespace, PartialResult,
+    ProvisionedVolumeMaximumBytes, RawVolumeSource, RpcError, ServiceName, VolumeInventory,
+    VolumeName, VolumeOrigin,
 };
 use serde::Serialize;
 
@@ -35,15 +36,15 @@ pub(in crate::handlers) struct Located {
     pub(in crate::handlers) name: VolumeName,
     /// Its name on the Server that holds it.
     pub(in crate::handlers) docker: DockerVolumeName,
-    /// Each running Service that mounts it.
+    /// Each running Service that mounts it, as a Managed Volume or a Docker one.
     pub(in crate::handlers) mounts: Vec<Mount>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub(in crate::handlers) struct Mount {
     pub(in crate::handlers) service: ServiceName,
-    /// The size limit the Service's deployed spec declares.
-    pub(in crate::handlers) maximum_bytes: ProvisionedVolumeMaximumBytes,
+    /// The size limit the Service's deployed spec declares; none for a Docker Volume.
+    pub(in crate::handlers) maximum_bytes: Option<ProvisionedVolumeMaximumBytes>,
     #[serde(skip)]
     pub(in crate::handlers) origin: Option<VolumeOrigin>,
 }
@@ -60,8 +61,7 @@ impl Environment {
             Reach::Read => route::connect(leaf, context).await?,
             Reach::Change => route::connect_full(leaf, context).await?,
         };
-        let live = ployz_client::patch::read_live(&mut client).await?;
-        let held = client.list_volumes(&live.machines).await;
+        let (live, held) = read(&mut client).await?;
         // An Environment whose last Service was removed lives on in the Volumes it left.
         let holding: Vec<Namespace> = (held.successes.iter())
             .flat_map(|success| &success.value.volumes)
@@ -77,6 +77,12 @@ impl Environment {
         })
     }
 
+    /// Read what the Servers run and hold again, as a step under a Deploy lease does.
+    pub(in crate::handlers) async fn reread(&mut self) -> Result<(), Error> {
+        (self.live, self.held) = read(&mut self.client).await?;
+        Ok(())
+    }
+
     /// The Volume `name`, with what runs here that mounts it.
     pub(in crate::handlers) fn volume(&self, name: &VolumeName) -> Located {
         let logical =
@@ -86,11 +92,14 @@ impl Environment {
         for (_, service, specs) in self.live.base(&self.namespace).services() {
             for volume in specs
                 .iter()
-                .flat_map(|spec| spec.volume_graph().mounted_provisioned_volumes())
+                .flat_map(|spec| spec.volume_graph().mounted_volumes())
             {
-                let RawVolumeSource::Provisioned { maximum_bytes, .. } = volume.source.kind()
-                else {
-                    continue;
+                let maximum_bytes = match volume.source.kind() {
+                    RawVolumeSource::Provisioned { maximum_bytes, .. } => Some(*maximum_bytes),
+                    RawVolumeSource::Bind { .. }
+                    | RawVolumeSource::External { .. }
+                    | RawVolumeSource::Ordinary { .. }
+                    | RawVolumeSource::Tmpfs { .. } => None,
                 };
                 if volume.source.docker_volume_name() != Some(&docker)
                     || mounts.iter().any(|mount| mount.service == *service)
@@ -99,7 +108,7 @@ impl Environment {
                 }
                 mounts.push(Mount {
                     service: service.clone(),
-                    maximum_bytes: *maximum_bytes,
+                    maximum_bytes,
                     origin: VolumeOrigin::expected(volume.source.birth(), &docker).ok(),
                 });
             }
@@ -111,8 +120,9 @@ impl Environment {
         }
     }
 
-    /// Every Volume a running Service here mounts, and every one a Server that answered
-    /// holds under this Environment, by name.
+    /// Every Managed Volume a running Service here mounts, and every one a Server that
+    /// answered holds under this Environment, by name. Docker Volumes aren't Ployz's to
+    /// list.
     pub(in crate::handlers) fn volumes(&self) -> Vec<Located> {
         let prefix = format!("{}_", self.namespace);
         let mut names: std::collections::BTreeSet<VolumeName> = std::collections::BTreeSet::new();
@@ -132,6 +142,12 @@ impl Environment {
         }
         for success in &self.held.successes {
             for volume in &success.value.volumes {
+                if !matches!(
+                    volume.storage,
+                    DockerVolumeStorageObservation::Provisioned { .. }
+                ) {
+                    continue;
+                }
                 if let Some(name) = logical(&prefix, &volume.id.name) {
                     names.insert(name);
                 }
@@ -156,6 +172,15 @@ impl Environment {
     }
 }
 
+/// What the Servers run, and the Docker Volumes each that answered holds.
+async fn read(
+    client: &mut Client,
+) -> Result<(Observed, PartialResult<VolumeInventory, RpcError>), Error> {
+    let live = ployz_client::patch::read_live(client).await?;
+    let held = client.list_volumes(&live.machines).await;
+    Ok((live, held))
+}
+
 /// The Volume name `docker` carries under `prefix`, its Namespace's.
 fn logical(prefix: &str, docker: &DockerVolumeName) -> Option<VolumeName> {
     VolumeName::parse(docker.as_str().strip_prefix(prefix)?).ok()
@@ -165,7 +190,10 @@ impl Located {
     /// The largest size a running Service's spec declares: a Deploy of that spec refuses
     /// a copy smaller than it.
     pub(in crate::handlers) fn declared(&self) -> Option<ProvisionedVolumeMaximumBytes> {
-        self.mounts.iter().map(|mount| mount.maximum_bytes).max()
+        self.mounts
+            .iter()
+            .filter_map(|mount| mount.maximum_bytes)
+            .max()
     }
 
     pub(in crate::handlers) fn services(&self) -> String {
