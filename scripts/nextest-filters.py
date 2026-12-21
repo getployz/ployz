@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Fail when a nextest override names a test, binary or package that no longer exists.
-
-Run from core/ with the JSON of `cargo nextest list` for some packages. In those packages, each
-package() and binary_id() must name a listed binary, and each test() must pick a test the whole
-filter selects.
-"""
 import fnmatch
 import json
 import re
@@ -13,7 +7,8 @@ import sys
 import tomllib
 from pathlib import Path
 
-CONFIG = Path(".config/nextest.toml")
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG = "core/.config/nextest.toml"
 SCOPES = {"package", "binary_id"}
 TOKEN = re.compile(r"\s*(?:(?P<op>[()|&!])|(?P<word>and|or|not)\b|(?P<atom>[a-z_]+)\()")
 
@@ -31,7 +26,9 @@ class Atom:
         if self.kind == "none":
             return False
         value = {"test": test["name"], "package": test["package"], "binary_id": test["binary_id"],
-                 "binary": test["binary"], "kind": test["kind"]}[self.kind]
+                 "binary": test["binary"], "kind": test["kind"]}.get(self.kind)
+        if value is None:
+            raise SyntaxError(f"`{self}` is not a predicate this check reads")
         arg = self.arg
         if arg.startswith("="):
             return value == arg[1:]
@@ -126,8 +123,7 @@ def holds(node, test: dict) -> bool:
     return (all if kind == "and" else any)(holds(child, test) for child in value)
 
 
-def leaves(node, scope: str | None = None):
-    """Each atom outside a `not`, with the package an exact sibling package() or binary_id() pins it to."""
+def pinned_atoms(node, scope: str | None = None):
     kind, value = node
     if kind == "atom":
         yield value, value.package() or scope
@@ -136,7 +132,7 @@ def leaves(node, scope: str | None = None):
             pinned = [child[1].package() for child in value if child[0] == "atom" and child[1].package()]
             scope = pinned[0] if pinned else scope
         for child in value:
-            yield from leaves(child, scope)
+            yield from pinned_atoms(child, scope)
 
 
 def tests(listing: dict) -> list[dict]:
@@ -160,9 +156,15 @@ def problems(config: str, listing: dict, members: set[str]) -> list[str]:
             except SyntaxError as error:
                 found.append(f"{where}: {error}")
                 continue
-            selected = [test for test in all_tests if holds(tree, test)]
-            for atom, package in leaves(tree):
+            try:
+                selected = [test for test in all_tests if holds(tree, test)]
+            except SyntaxError as error:
+                found.append(f"{where}: {error}")
+                continue
+            for atom, package in pinned_atoms(tree):
                 if atom.kind in {"all", "none"}:
+                    continue
+                if package is None and atom.kind != "test":
                     continue
                 if package is None:
                     found.append(f"{where}: `{atom}` names no package; pin it with package(...) or binary_id(...) "
@@ -178,12 +180,12 @@ def problems(config: str, listing: dict, members: set[str]) -> list[str]:
 
 
 def workspace_members() -> set[str]:
-    metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+    metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT / "core"))
     return {package["name"] for package in metadata["packages"]}
 
 
 if __name__ == "__main__":
     listing = json.loads(Path(sys.argv[1]).read_text())
-    out = problems(CONFIG.read_text(), listing, workspace_members())
+    out = problems((ROOT / CONFIG).read_text(), listing, workspace_members())
     print("\n".join(out))
     sys.exit(1 if out else 0)

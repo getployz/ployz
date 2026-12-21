@@ -10,7 +10,7 @@ SOURCE = """root = ["tls"]
 
 [crates]
 ployz = ["tls", "masked-output"]
-ployz-ui = ["tls", "masked-output"]
+ployz-ui = ["tls", "masked-output?"]
 ployz-core = ["tls"]
 
 [bans]
@@ -19,7 +19,7 @@ tls = [
 ]
 masked-output = [
     { path = "std::io::stdout", reason = "write through ployz_ui" },
-    { path = "ployz_ui::out::Run::call", allow-invalid = true, reason = "only Verb::call" },
+    { path = "ployz_ui::out::Run::call", reason = "only Verb::call" },
 ]
 """
 
@@ -36,17 +36,17 @@ def repo(source: str = SOURCE) -> Path:
 
 
 class ClippyConfigsTest(unittest.TestCase):
-    def test_written_configs_check_clean_and_a_crate_on_the_root_list_gets_none(self):
+    def test_written_configs_check_clean_and_unresolved_groups_allow_invalid_paths(self):
         root = repo()
         self.assertEqual(lint["write"](root), [])
         self.assertEqual(lint["problems"](root), [])
         self.assertFalse((root / "core/crates/ployz-core/clippy.toml").exists())
         self.assertIn('{ path = "ployz_ui::out::Run::call", allow-invalid = true, reason = "only Verb::call" },',
+                      (root / "core/crates/ployz-ui/clippy.toml").read_text())
+        self.assertIn('{ path = "ployz_ui::out::Run::call", reason = "only Verb::call" },',
                       (root / "core/crates/ployz/clippy.toml").read_text())
 
     def test_a_ban_added_to_one_copy_by_hand_fails(self):
-        # 98e39700ab added the is_terminal bans to ployz, ployz-client and ployz-ui by hand, and ployz-connect
-        # never got them.
         root = repo()
         lint["write"](root)
         ui = root / "core/crates/ployz-ui/clippy.toml"
