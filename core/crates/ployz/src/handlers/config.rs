@@ -94,14 +94,14 @@ struct Shown {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Staged {
+pub(super) enum Staged {
     Edit,
     Remove,
     New,
 }
 
 impl Staged {
-    const fn word(self) -> &'static str {
+    pub(super) const fn word(self) -> &'static str {
         match self {
             Self::Edit => "changed",
             Self::Remove => "removing",
@@ -158,10 +158,20 @@ pub(super) fn get(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     })
 }
 
+/// One Service the Environment runs or stages, with the changes staged for it landed.
+pub(super) struct Current {
+    pub(super) name: ServiceName,
+    /// `None` for a draft no Server runs yet.
+    pub(super) service_id: Option<ServiceId>,
+    pub(super) staged: Option<Staged>,
+    /// Its first copy's spec.
+    pub(super) spec: RequestedServiceSpec,
+}
+
 /// Every Service in the Environment, each with the changes staged for it landed where
-/// they still land.
-fn shown(base: &Base, patch: &Patch) -> Vec<Shown> {
-    let mut shown: Vec<Shown> = base
+/// they still land, by name.
+pub(super) fn current(base: &Base, patch: &Patch) -> Vec<Current> {
+    let mut current: Vec<Current> = base
         .services()
         .filter_map(|(id, name, specs)| {
             let mut spec = specs.first()?.to_requested();
@@ -169,29 +179,39 @@ fn shown(base: &Base, patch: &Patch) -> Vec<Shown> {
                 None => None,
                 Some(ServiceChange::Remove { .. }) => Some(Staged::Remove),
                 Some(ServiceChange::Edit { edits, .. }) => {
-                    for edit in edits {
-                        // A moved base shows as what runs; diff names the conflict.
-                        let _ = edit.land(&mut spec);
-                    }
+                    // A moved base shows as what runs; diff names the conflict.
+                    let _ = ployz_core::patch::land_edits(edits, &mut spec);
                     Some(Staged::Edit)
                 }
             };
-            Some(Shown {
+            Some(Current {
                 name: name.clone(),
                 service_id: Some(id),
                 staged,
-                settings: settings(&spec),
+                spec,
             })
         })
         .collect();
-    shown.extend(patch.new_services().iter().map(|draft| Shown {
+    current.extend(patch.new_services().iter().map(|draft| Current {
         name: draft.name.clone(),
         service_id: None,
         staged: Some(Staged::New),
-        settings: settings(draft),
+        spec: draft.clone(),
     }));
-    shown.sort_by(|left, right| left.name.cmp(&right.name));
-    shown
+    current.sort_by(|left, right| left.name.cmp(&right.name));
+    current
+}
+
+fn shown(base: &Base, patch: &Patch) -> Vec<Shown> {
+    current(base, patch)
+        .into_iter()
+        .map(|service| Shown {
+            settings: settings(&service.spec),
+            name: service.name,
+            service_id: service.service_id,
+            staged: service.staged,
+        })
+        .collect()
 }
 
 fn find<'a>(shown: &'a [Shown], typed: &str) -> Option<&'a Shown> {

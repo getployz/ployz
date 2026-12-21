@@ -56,7 +56,7 @@ export function DomainsSection({ service, place, taken, disabled, onStage }: {
     if (taken.has(host) || ports.some((existing) => isIngress(existing) && existing.hostname === host)) return setProblem(`${host} is already in use here.`);
     setProblem(null);
     setHostname("");
-    onStage({ ports: { from, to: [...ports, { mode: "ingress", hostname: host, load_balancer_port: 443, container_port: containerPort, http_protocol: "http" }] } });
+    onStage({ ports: { from, to: [...ports, { mode: "ingress", hostname: host, load_balancer_port: 443, container_port: containerPort, http_protocol: "https" }] } });
   };
   const reserve = useMutation({
     mutationFn: () => clusterDomain !== null ? Promise.resolve({ name: clusterDomain }) : reserveClusterDomainServerFn({ data: { organizationSlug: place.organizationSlug } }),

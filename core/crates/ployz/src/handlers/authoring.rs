@@ -5,7 +5,7 @@
 use clap::ArgMatches;
 use ployz_client::patch::Observed;
 use ployz_client::staging::{Inbox, PatchFiles, Staging};
-use ployz_core::patch::{Base, Edit, Patch, ServiceChange};
+use ployz_core::patch::{Base, Edit, Field, Patch, ServiceChange};
 use ployz_core::{
     EnvValue, Hint, Namespace, RequestedServiceSpec, SealedIdentity, SealingPublicKey, ServiceId,
     ServiceName,
@@ -355,6 +355,70 @@ impl Authoring {
         Ok(())
     }
 
+    /// Stage what `change` does to `named`, as it runs with what `patch` already stages for
+    /// it, as edits from that: a domain or config file added on top of the last one staged.
+    /// `what` names the part `change` touches, for the refusal when its copies differ.
+    pub(super) fn reshape(
+        patch: &mut Patch,
+        named: Named,
+        what: &str,
+        mut change: impl FnMut(&mut RequestedServiceSpec) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        match named {
+            Named::Running { id, name, specs } => {
+                let staged = match patch.services().get(&id) {
+                    Some(ServiceChange::Remove { .. }) => {
+                        return Err(Error::conflict(format!(
+                            "{name} is staged for removal, so it takes no edits."
+                        ))
+                        .hint(Hint::Undo(format!("ployz discard {name}"))));
+                    }
+                    Some(ServiceChange::Edit { edits, .. }) => edits.clone(),
+                    None => Vec::new(),
+                };
+                let mut made = Vec::new();
+                for spec in specs {
+                    let mut was = spec;
+                    let landed = ployz_core::patch::land_edits(&staged, &mut was);
+                    let mut to = was.clone();
+                    change(&mut to)?;
+                    let edits = ployz_core::patch::edits_between(&was, &to).map_err(|_| {
+                        Error::coded(
+                            ployz_core::RpcErrorCode::Internal,
+                            format!("{name}'s {what} changed in a way no staged edit carries."),
+                        )
+                    })?;
+                    // A staged edit whose base the Servers moved off would be lost under this one.
+                    if let Some(field) = edits.iter().map(Edit::field).find(|field| {
+                        landed.moved.contains(field)
+                            || (landed.invalid_configs.is_some()
+                                && matches!(field, Field::Config { .. } | Field::ConfigMounts))
+                    }) {
+                        return Err(Error::conflict(format!(
+                            "{name}'s {field} changed on the Servers since it was staged, so nothing was staged on top."
+                        ))
+                        .hint(Hint::Inspect("ployz diff".into())));
+                    }
+                    made.push(edits);
+                }
+                made.dedup();
+                let [edits] = &made[..] else {
+                    return Err(Error::conflict(format!(
+                        "{name}'s copies run different {what}; finish the deploy that left them so first."
+                    )));
+                };
+                for edit in edits {
+                    patch.stage(id, name.clone(), edit.clone());
+                }
+            }
+            Named::Draft(mut spec) => {
+                change(&mut spec)?;
+                patch.put_new(*spec);
+            }
+        }
+        Ok(())
+    }
+
     /// The value `typed` stages on `spec`: a secret sealed under the identity `spec`'s
     /// Sealed values have, or a new one put in `identity` for the caller to stage too.
     fn to(
@@ -441,5 +505,54 @@ mod tests {
         let mode = std::fs::metadata(record).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert!(sealed_here(&config).contains(&ployz_core::patch::confirm::sealed_digest(&value)));
+    }
+
+    #[test]
+    fn a_reshape_builds_on_what_is_staged_and_stages_one_edit_from_what_runs() {
+        let web: ployz_core::ResolvedServiceSpec = serde_json::from_value(serde_json::json!({
+            "service_id": "0123456789abcdef0123456789abcdef",
+            "name": "web",
+            "mode": {"mode": "replicated", "replicas": 1},
+            "container": {"image": "nginx", "pull_policy": "missing", "restart": {"name": "unless-stopped"}},
+        }))
+        .unwrap();
+        let named = || running(web.service_id, &web.name, std::slice::from_ref(&web));
+        let add = |host: &str| {
+            let host = ployz_core::IngressHost::parse(host).unwrap();
+            move |spec: &mut RequestedServiceSpec| {
+                spec.ports.push(ployz_core::PortPublication::Ingress {
+                    hostname: host.clone(),
+                    load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
+                    container_port: std::num::NonZeroU16::new(80).unwrap(),
+                    http_protocol: ployz_core::HttpProtocol::Http,
+                    login: None,
+                });
+                Ok(())
+            }
+        };
+        let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+
+        Authoring::reshape(&mut patch, named(), "ports", add("a.example.com")).unwrap();
+        Authoring::reshape(&mut patch, named(), "ports", add("b.example.com")).unwrap();
+
+        let Some(ServiceChange::Edit { edits, .. }) = patch.services().get(&web.service_id) else {
+            panic!("an edit staged on web");
+        };
+        let [Edit::Ports(change)] = &edits[..] else {
+            panic!("one ports edit, not {edits:?}");
+        };
+        assert!(change.from.is_empty());
+        assert_eq!(change.to.len(), 2);
+
+        // Someone's staged a.example.com while the Servers came to run c.example.com.
+        let mut moved = web.clone();
+        let mut runs = moved.to_requested();
+        add("c.example.com")(&mut runs).unwrap();
+        moved.ports = runs.ports;
+        let named = running(moved.service_id, &moved.name, std::slice::from_ref(&moved));
+        let error = Authoring::reshape(&mut patch, named, "ports", add("d.example.com"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("changed on the Servers"), "{error}");
     }
 }

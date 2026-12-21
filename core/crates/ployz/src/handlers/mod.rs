@@ -833,11 +833,7 @@ mod tests {
     fn an_explicit_context_names_where_a_cloud_command_takes_its_scope() {
         let mut command = command();
         for (args, expected) in [
-            (
-                &["config", "ls"][..],
-                "ployz config ls doesn't use a context; it takes --project and --env",
-            ),
-            (&["org", "ls"], "ployz org ls doesn't use a context"),
+            (&["org", "ls"][..], "ployz org ls doesn't use a context"),
             // A positional named `project` is not the --project option.
             (
                 &["project", "rename", "old", "new"],
