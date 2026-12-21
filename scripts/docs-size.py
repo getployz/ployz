@@ -29,7 +29,7 @@ CEILINGS = {
     "deploy/github.md": 3480,
     "deploy/history-and-rollback.md": 2295,
     "deploy/zero-downtime.md": 6778,
-    "environments/environments.md": 2492,
+    "environments/environments.md": 2486,
     "environments/preview-environments.md": 625,
     "getting-started/introduction.md": 3201,
     "getting-started/quick-start.md": 2555,
