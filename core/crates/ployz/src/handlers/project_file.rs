@@ -25,7 +25,7 @@ use ployz_project::{EvalError, Evaluation, Modules};
 use serde_json::{Value, json};
 
 use super::authoring::{Authoring, Named, Typed};
-use super::domain::LoginAsk;
+use super::domain::{Held, LoginAsk};
 use super::setting::Setting;
 use super::{Error, leaf_matches, place, review, runtime};
 use crate::cli::{base, value};
@@ -233,6 +233,7 @@ fn changes(
 ) -> Result<Patch, Error> {
     let base = authoring.base();
     let mut patch = Patch::empty(authoring.namespace.clone());
+    let held = super::domain::held(&base, &patch);
     let declared: BTreeSet<&ServiceName> = project
         .services
         .iter()
@@ -280,7 +281,7 @@ fn changes(
         let (configs, mounts) = files_of(project, &service.name)?;
         let mut kept = (BTreeSet::new(), BTreeSet::new());
         Authoring::reshape(&mut patch, named, "domains and config files", |spec| {
-            let (ports, domains) = ports(spec, service, &label)?;
+            let (ports, domains) = ports(spec, service, &label, &held)?;
             spec.ports = ports;
             kept.0.extend(domains);
             kept.1.extend(declare_files(spec, &configs, &mounts)?);
@@ -493,12 +494,16 @@ fn keeps_stated(
 }
 
 /// `spec`'s ports with the domains `service` declares: a declared domain is added, or takes
-/// the port and login `ployz.ts` gives, and a generated domain must already be there. A
-/// domain the file doesn't name stays, returned so the caller can say so.
+/// the port and login `ployz.ts` gives, and a generated domain must already be there. A new
+/// domain the file gives no login takes the one `ployz domain add` would: its hostname's own
+/// on any Service in `held`, else its Service's once every other login has landed, so the
+/// order of the file's domains changes nothing. A domain the file doesn't name stays,
+/// returned so the caller can say so.
 fn ports(
     spec: &RequestedServiceSpec,
     service: &Declared,
     label: &str,
+    held: &[Held],
 ) -> Result<(Vec<PortPublication>, Vec<IngressHost>), Error> {
     let name = &service.name;
     let mut ports = spec.ports.clone();
@@ -523,17 +528,33 @@ fn ports(
         wanted.extend(generated.into_iter().map(|host| (host, ask.clone())));
     }
     let fallback = default_port(spec);
+    let mut unsaid = Vec::new();
     for (host, ask) in &wanted {
-        let held = ports.iter_mut().find(
-            |held| matches!(held, PortPublication::Ingress { hostname, .. } if hostname == host),
+        let publication = ports.iter_mut().find(
+            |port| matches!(port, PortPublication::Ingress { hostname, .. } if hostname == host),
         );
-        match held {
-            Some(held) => ask.land(held),
-            None => ports.push(super::domain::new_domain(
-                host.clone(),
-                ask.port.unwrap_or(fallback),
-                ask.login.kept(None),
-            )),
+        if let Some(publication) = publication {
+            ask.land(publication);
+            continue;
+        }
+        let own = super::domain::own(held, host).map(|own| own.login());
+        if ask.login == LoginAsk::Unsaid && own.is_none() {
+            unsaid.push(host);
+        }
+        ports.push(super::domain::new_domain(
+            host.clone(),
+            ask.port.unwrap_or(fallback),
+            ask.login.added(own),
+        ));
+    }
+    let shared = super::domain::inherited(&ports).map(|shared| shared.login());
+    for port in &mut ports {
+        if let PortPublication::Ingress {
+            hostname, login, ..
+        } = port
+            && unsaid.contains(&&*hostname)
+        {
+            login.clone_from(&shared);
         }
     }
     let kept = (spec.ports.iter())
@@ -1203,7 +1224,7 @@ export default project("shop", { services: [
         let bare = declared_project(r#"{ services: [service("web", { image: "nginx" })] }"#);
         let [shop, bare] = [&shop, &bare].map(|project| project.services.first().unwrap());
 
-        let (made, kept) = ports(&spec, shop, &label).unwrap();
+        let (made, kept) = ports(&spec, shop, &label, &[]).unwrap();
         assert_eq!(
             hosts(&made),
             [
@@ -1225,12 +1246,12 @@ export default project("shop", { services: [
         ));
         assert_eq!(kept, [IngressHost::parse("old.example.com").unwrap()]);
 
-        let (made, kept) = ports(&spec, bare, &label).unwrap();
+        let (made, kept) = ports(&spec, bare, &label, &[]).unwrap();
         assert_eq!(made, spec.ports);
         assert_eq!(kept.len(), 2);
 
         let none_yet = running_with_ports(json!([old]));
-        let error = ports(&none_yet, shop, &label).unwrap_err().to_string();
+        let error = ports(&none_yet, shop, &label, &[]).unwrap_err().to_string();
         assert!(error.contains("generated domain"), "{error}");
     }
 
@@ -1270,6 +1291,13 @@ export default project("shop", { services: [
             )
         };
         let new = |login| ("new.example.com".to_owned(), 3000, login);
+        let mut other = running_with_ports(
+            json!([{"mode": "ingress_login", "hostname": "moved.example.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https", "login": {"open": ["/healthz"]}}]),
+        );
+        other.name = ServiceName::parse("other").unwrap();
+        let mut patch = Patch::empty(ployz_core::Namespace::parse("shop--production").unwrap());
+        patch.put_new(other);
+        let held = super::super::domain::held(&ployz_core::patch::Base::default(), &patch);
         for (source, wanted) in [
             (
                 r#"domain("admin.example.com")"#,
@@ -1291,9 +1319,28 @@ export default project("shop", { services: [
                 r#"domain("new.example.com", { login: true })"#,
                 vec![admin(3000, login(&[])), app(None), new(login(&[]))],
             ),
+            // A new domain that says nothing of a login takes its Service's, as `ployz domain
+            // add` gives it, wherever the file states that one.
             (
                 r#"domain("new.example.com")"#,
+                vec![admin(3000, login(&[])), app(None), new(login(&[]))],
+            ),
+            (
+                r#"domain("new.example.com", { login: false })"#,
                 vec![admin(3000, login(&[])), app(None), new(None)],
+            ),
+            (
+                r#"domain("new.example.com"), domain("admin.example.com", { login: false })"#,
+                vec![admin(3000, None), app(None), new(None)],
+            ),
+            // A hostname another Service has behind a login keeps that login.
+            (
+                r#"domain("moved.example.com")"#,
+                vec![
+                    admin(3000, login(&[])),
+                    app(None),
+                    ("moved.example.com".to_owned(), 3000, login(&["/healthz"])),
+                ],
             ),
             (
                 r#"domain.generated({ login: { open: ["/healthz"] } })"#,
@@ -1309,7 +1356,7 @@ export default project("shop", { services: [
                 r#"{{ services: [service("web", {{ image: "nginx", domains: [{source}] }})] }}"#
             ));
             let service = project.services.first().unwrap();
-            let (made, _) = ports(&spec, service, "web-production-shop").unwrap();
+            let (made, _) = ports(&spec, service, "web-production-shop", &held).unwrap();
             assert_eq!(logins(&made), wanted, "{source}");
         }
     }
