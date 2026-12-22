@@ -98,13 +98,13 @@ impl Ask {
 }
 
 impl Declared {
-    /// Whether `port` is already what the file asks of its domain; `label` finds a
-    /// generated one.
-    fn agrees(&self, port: &PortPublication, label: &str) -> bool {
+    /// Whether `port` is already what the file, which declares `services`, asks of its
+    /// domain on any of them; `label` finds this one's generated domain.
+    fn agrees(&self, port: &PortPublication, services: &[Self], label: &str) -> bool {
         let PortPublication::Ingress { hostname, .. } = port else {
             return true;
         };
-        let ask = (self.domains.iter())
+        let ask = (services.iter().flat_map(|service| &service.domains))
             .find_map(|(host, ask)| (host == hostname).then_some(ask))
             .or_else(|| (self.generated.as_ref()).filter(|_| is_generated(hostname, label)));
         let mut landed = port.clone();
@@ -150,7 +150,12 @@ pub(super) fn plan(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let (project, environment) = read(root)?;
     runtime()?.block_on(async {
         let authoring = Authoring::open_at(root, &project.name, &environment).await?;
-        let patch = changes(&authoring, &project, &environment)?;
+        let patch = changes(
+            &authoring,
+            &project,
+            &environment,
+            &authoring.staged().await?,
+        )?;
         let base = authoring.base();
         let landed = overlay(&patch, &base);
         let rows = review::rows(&patch, &landed, &base);
@@ -179,14 +184,19 @@ pub(super) fn apply(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let (project, environment) = read(root)?;
     runtime()?.block_on(async {
         let authoring = Authoring::open_at(root, &project.name, &environment).await?;
-        let planned = changes(&authoring, &project, &environment)?;
+        let planned = changes(
+            &authoring,
+            &project,
+            &environment,
+            &authoring.staged().await?,
+        )?;
         let namespace = &authoring.namespace;
         authoring
             .staging
             .update(namespace, |patch| {
                 for service in &project.services {
                     let label = generated_label(&service.name, &environment, &project.name);
-                    keeps_stated(patch, &planned, service, &label)?;
+                    keeps_stated(patch, &planned, &project.services, service, &label)?;
                 }
                 for (id, change) in planned.services() {
                     match change {
@@ -225,15 +235,17 @@ pub(super) fn apply(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     })
 }
 
-/// The Patch that takes the Servers from what they run in the Environment to `project`.
+/// The Patch that takes the Servers from what they run in the Environment to `project`. A
+/// login only `staged` is one a new domain can take.
 fn changes(
     authoring: &Authoring,
     project: &Project,
     environment: &EnvironmentName,
+    staged: &Patch,
 ) -> Result<Patch, Error> {
     let base = authoring.base();
+    let held = super::domain::held(&base, staged);
     let mut patch = Patch::empty(authoring.namespace.clone());
-    let held = super::domain::held(&base, &patch);
     let declared: BTreeSet<&ServiceName> = project
         .services
         .iter()
@@ -460,6 +472,7 @@ fn keeps_staged(
 fn keeps_stated(
     staged: &Patch,
     planned: &Patch,
+    services: &[Declared],
     service: &Declared,
     label: &str,
 ) -> Result<(), Error> {
@@ -481,7 +494,11 @@ fn keeps_stated(
             continue;
         };
         let to = (held.from.iter())
-            .chain(held.to.iter().filter(|port| service.agrees(port, label)))
+            .chain(
+                held.to
+                    .iter()
+                    .filter(|port| service.agrees(port, services, label)),
+            )
             .cloned()
             .collect();
         let file = Edit::Ports(ployz_core::patch::Change {
@@ -525,7 +542,11 @@ fn ports(
                 ),
             ));
         }
-        wanted.extend(generated.into_iter().map(|host| (host, ask.clone())));
+        wanted.extend(
+            (generated.into_iter())
+                .filter(|host| service.domains.iter().all(|(named, _)| named != host))
+                .map(|host| (host, ask.clone())),
+        );
     }
     let fallback = default_port(spec);
     let mut unsaid = Vec::new();
@@ -1346,6 +1367,20 @@ export default project("shop", { services: [
                 r#"domain.generated({ login: { open: ["/healthz"] } })"#,
                 vec![admin(3000, login(&[])), app(login(&["/healthz"]))],
             ),
+            // One the file names keeps the login it states, though its first label reads as a
+            // generated one.
+            (
+                r#"domain.generated({ login: { open: ["/healthz"] } }), domain("web-production-shop.example.com", { login: true })"#,
+                vec![
+                    admin(3000, login(&[])),
+                    app(login(&["/healthz"])),
+                    (
+                        "web-production-shop.example.com".to_owned(),
+                        3000,
+                        login(&[]),
+                    ),
+                ],
+            ),
             // A domain that says nothing of a login takes the generated domain's.
             (
                 r#"domain.generated({ login: true }), domain("new.example.com")"#,
@@ -1358,6 +1393,9 @@ export default project("shop", { services: [
             let service = project.services.first().unwrap();
             let (made, _) = ports(&spec, service, "web-production-shop", &held).unwrap();
             assert_eq!(logins(&made), wanted, "{source}");
+            let again = running_with_ports(serde_json::to_value(&made).unwrap());
+            let (again, _) = ports(&again, service, "web-production-shop", &held).unwrap();
+            assert_eq!(again, made, "{source} applied twice");
         }
     }
 
@@ -1457,18 +1495,24 @@ export default project("shop", { services: [
             }),
         );
         let planned = Patch::empty(ployz_core::Namespace::parse("shop--production").unwrap());
-        for (domains, refused) in [
-            (r#"domain("shop.example.com", { login: true })"#, true),
-            (r#"domain("shop.example.com", { port: 80 })"#, false),
-            (r#"domain("shop.example.com")"#, false),
-            (r#"domain("api.example.com", { login: true })"#, false),
+        for (web, api, refused) in [
+            (r#"domain("shop.example.com", { login: true })"#, "", true),
+            ("", r#"domain("shop.example.com", { login: true })"#, true),
+            (r#"domain("shop.example.com", { port: 80 })"#, "", false),
+            (r#"domain("shop.example.com")"#, "", false),
+            (r#"domain("api.example.com", { login: true })"#, "", false),
         ] {
             let file = declared_project(&format!(
-                r#"{{ services: [service("web", {{ image: "nginx", domains: [{domains}] }})] }}"#
+                r#"{{ services: [service("web", {{ image: "nginx", domains: [{web}] }}), service("api", {{ image: "nginx", domains: [{api}] }})] }}"#
             ));
             let service = file.services.first().unwrap();
-            let result = keeps_stated(&staged, &planned, service, "web-production-shop");
-            assert_eq!(result.is_err(), refused, "{domains}: {result:?}");
+            let label = "web-production-shop";
+            let result = keeps_stated(&staged, &planned, &file.services, service, label);
+            assert_eq!(
+                result.is_err(),
+                refused,
+                "web [{web}], api [{api}]: {result:?}"
+            );
         }
     }
 
