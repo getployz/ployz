@@ -70,7 +70,7 @@ export interface Domain {
 
 export interface DomainOptions {
   port?: number;
-  /** Its Ployz login, `false` for none; omitted, the generated domain's. */
+  /** Its Ployz login, `false` for none; omitted, the generated domain's, else the one it has, else its Service's. */
   login?: boolean | ServiceRouteLogin;
   /** The Environments it is added in; every one when omitted. */
   only?: string | readonly string[];

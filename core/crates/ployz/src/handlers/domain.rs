@@ -96,7 +96,7 @@ pub(super) fn check_command(command: Command) -> Command {
 
 /// What a command asks of a domain's Ployz login.
 #[derive(Clone, Debug, PartialEq)]
-enum LoginAsk {
+pub(super) enum LoginAsk {
     /// Nothing said: a domain keeps the login it has, and a new one takes its hostname's
     /// or its Service's.
     Unsaid,
@@ -107,12 +107,12 @@ enum LoginAsk {
 
 impl LoginAsk {
     /// The login asked for in `ServiceRouteLogin`'s terms, lowered as the Servers read it.
-    fn on(asked: &ServiceRouteLogin) -> Result<Self, ployz_core::ValueError> {
+    pub(super) fn on(asked: &ServiceRouteLogin) -> Result<Self, ployz_core::ValueError> {
         asked.lowered().map(Self::On)
     }
 
     /// A new domain's login: this one, or `inherited` when nothing was said.
-    fn added(&self, inherited: Option<IngressLogin>) -> Option<IngressLogin> {
+    pub(super) fn added(&self, inherited: Option<IngressLogin>) -> Option<IngressLogin> {
         match self {
             Self::Unsaid => inherited,
             Self::Off | Self::On(_) => self.kept(None),
@@ -120,7 +120,7 @@ impl LoginAsk {
     }
 
     /// A held domain's login with this asked of it.
-    fn kept(&self, held: Option<&IngressLogin>) -> Option<IngressLogin> {
+    pub(super) fn kept(&self, held: Option<&IngressLogin>) -> Option<IngressLogin> {
         match self {
             Self::Unsaid => held.cloned(),
             Self::Off => None,
@@ -160,7 +160,7 @@ fn login_ask(matches: &ArgMatches) -> Result<LoginAsk, Error> {
 /// The login a new domain takes when none is asked: its hostname's own, else from the
 /// Service's other domains.
 #[derive(Clone, Debug, PartialEq)]
-enum Inherited {
+pub(super) enum Inherited {
     /// The hostname is gated on `on`, deployed or staged, so it keeps that login when it
     /// moves there or comes back.
     Own {
@@ -177,7 +177,7 @@ enum Inherited {
 }
 
 impl Inherited {
-    fn login(&self) -> IngressLogin {
+    pub(super) fn login(&self) -> IngressLogin {
         match self {
             Self::Own { login, .. } | Self::Shared { login, .. } => login.clone(),
             Self::Differing => every_path(),
@@ -191,7 +191,7 @@ fn every_path() -> IngressLogin {
 
 /// The login `ports`' gated domains share, staged ones first, or [`Inherited::Differing`].
 /// `None` when no domain is gated, so a new domain is public.
-fn inherited(ports: &[PortPublication]) -> Option<Inherited> {
+pub(super) fn inherited(ports: &[PortPublication]) -> Option<Inherited> {
     let mut gated = ports.iter().filter_map(|port| match port {
         PortPublication::Ingress {
             hostname,
@@ -212,7 +212,7 @@ fn inherited(ports: &[PortPublication]) -> Option<Inherited> {
 
 /// The login `host` asks for on any Service, staged or deployed: moving a gated hostname
 /// to another Service before deploying doesn't leave it public.
-fn own(held: &[Held], host: &IngressHost) -> Option<Inherited> {
+pub(super) fn own(held: &[Held], host: &IngressHost) -> Option<Inherited> {
     held.iter().find_map(|service| {
         (service.staged.iter().chain(&service.running)).find_map(|(had, _, login)| match login {
             Some(login) if had == host => Some(Inherited::Own {
@@ -298,7 +298,7 @@ fn domains<'a>(ports: impl IntoIterator<Item = &'a PortPublication>) -> Vec<Doma
 
 /// A Service's domains across every copy it runs: mid-deploy, a domain only one copy has
 /// is still found.
-struct Held {
+pub(super) struct Held {
     name: ServiceName,
     removing: bool,
     /// What the copies publish once what's staged lands.
@@ -307,7 +307,7 @@ struct Held {
     running: Vec<Domain>,
 }
 
-fn held(base: &Base, patch: &Patch) -> Vec<Held> {
+pub(super) fn held(base: &Base, patch: &Patch) -> Vec<Held> {
     let mut held: Vec<Held> = base
         .services()
         .map(|(id, name, specs)| {
