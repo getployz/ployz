@@ -6,8 +6,8 @@
 //! config files, and removes a Service `ployz.ts` no longer declares. It refuses what it
 //! can't apply yet, naming it: builds from a repository, templates, an order after other
 //! Services, generated or elsewhere values, and Volumes. A generated domain only Ployz
-//! Cloud makes, so `domain.generated()` keeps the one the Service has. A Sealed variable set with `ployz set --secret` stays, since `ployz.ts`
-//! holds no secret.
+//! Cloud makes, so `domain.generated()` keeps the one the Service has. A Sealed variable
+//! set with `ployz set --secret` stays, since `ployz.ts` holds no secret.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
@@ -454,9 +454,8 @@ fn keeps_staged(
     }
 }
 
-/// Refuse when `service` asks a port or login of a domain that a change only `staged`
-/// holds doesn't have, and `planned` doesn't touch its ports: the file matched what runs,
-/// so the staged change would ship in place of what the file says.
+/// Refuse a staged change to one of `service`'s domains that differs from what the file asks
+/// of it when `planned` leaves its ports alone: the staged change would ship instead.
 fn keeps_stated(
     staged: &Patch,
     planned: &Patch,
@@ -869,7 +868,7 @@ fn login_of(login: &Value, domain: &str) -> Result<LoginAsk, Error> {
     fn refused(domain: &str, error: impl std::error::Error + Send + Sync + 'static) -> Error {
         Error::caused(
             RpcErrorCode::InvalidArgument,
-            format!("{FILE} gives {domain} a Ployz login that isn't one Ployz can ask for."),
+            format!("{FILE} gives {domain} a login Ployz can't ask for."),
             error,
         )
     }
@@ -1023,7 +1022,7 @@ export default project("shop", { services: [
             ),
             (
                 r#"service("web", { image: "x", domains: [domain("app.example.com", { login: { open: ["healthz"] } })] })"#,
-                "web's app.example.com a Ployz login",
+                "web's app.example.com a login",
             ),
             (
                 r#"service("web", { image: "x", domains: [domain("app.example.com"), domain("app.example.com", { login: true })] })"#,
