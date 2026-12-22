@@ -1,6 +1,6 @@
 ---
 name: verify-volume-fence
-description: Model-check a Volume's Move from A to B, which fences A's root for its one destination (stamp `ployz:fenced-for`, rename into `<pool>/ployz-fenced/`) before the final pull, against a second Move to C, retries, another deploy starting A, the hourly Mirror loop, client writes and power cuts, with the Stateright model in core/crates/ployz-verify/src/volume_fence.rs. Use when a change touches catch_up, replace, carry or Carry in core/crates/ployz-client/src/deploy/exec/hand_over.rs, LocalMachine::fence_volume in core/crates/ployzd-core/src/machine/local_machine/mirror.rs, volume_fence or mirror_root in core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs, send_point (which reads the fenced copy), create_volume's refusal of a fenced name, or the fenced layout in DatasetLayout.
+description: Model-check that a Volume's Move fences its source, so two Servers never run it and no acknowledged write is lost. Use when a change touches ployz-client's deploy/exec/hand_over.rs, fence_volume in local_machine/mirror.rs, volume_fence or mirror_root in volume_plugin/mirror.rs, send_point, or the fenced dataset layout.
 covers:
   - core/crates/ployz-client/src/deploy/exec/hand_over.rs: catch_up, replace, carry, Carry
   - core/crates/ployzd-core/src/machine/local_machine/mirror.rs: fence_volume

@@ -1,6 +1,6 @@
 ---
 name: verify-settings
-description: Model-check one signed Cluster setting kept as changes on up to four Servers (admission that waits for what a change replaces, conflicting heads that block until a write names them, a withdrawal's witness, a departed author's change taken only as history, reads that fail closed, approvals whose Device loses trust, the installed bucket record) through lossy, reordered, repeated delivery, with the Stateright model in core/crates/ployz-verify/src/settings.rs, which calls ployz_decide::settings. Use when a change touches core/crates/ployz-decide/src/settings.rs (heads, settled, counted, vouched, admit, next, next_counted), admit_setting, tentative, vouched, setting_next, witnesses, bucket_approval or Counts::counts in core/crates/ployzd-core/src/machine/waypost/setting.rs, accept_settings or withdraw in machine/local_machine/directory.rs, write_setting in machine/store.rs, or raise_held_bucket in machine/local_machine/backup.rs.
+description: Model-check a signed Cluster setting's changes across Servers, through conflicts, withdrawals and lost trust. Use when a change touches ployz-decide's settings.rs, ployzd-core's waypost/setting.rs, accept_settings, write_setting or raise_held_bucket.
 covers:
   - core/crates/ployz-decide/src/settings.rs: Change, Admission, Conflict, heads, settled, counted, vouched, admit, next, next_counted
   - core/crates/ployzd-core/src/machine/waypost/setting.rs: admit_setting, departed, speaks, tentative, vouched, setting_next, witnesses, bucket_approval, Counts, Counts::counts

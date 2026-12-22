@@ -1,6 +1,6 @@
 ---
 name: verify-region-placement
-description: Model-check what a runner's Deploy does to a Service's replicas as Servers change region, join, leave and stop taking new starts, and as the Environment's region, a Service's counts and its version change, with the Stateright model in core/crates/ployz-verify/src/region_placement.rs, which calls the real planner. Use when changing region placement in the Deploy planner (`plan_one_service`, `spread_machines`, `eligible_machines`, or `placement_error` in core/crates/ployz-client/src/deploy/planning.rs; `Spread`, `Quota`, `select_replicated`, `plan_replicated` or `withdraw` in planning/placement.rs; `refuse_volume_conflicts`, `reserve_shared`, `place` or `constrain_candidates` in planning/volumes.rs; `PlanError::blocked_kind` in deploy.rs), or the lowering of `replicas` and the Environment's region (ployz-model config/lowering.rs).
+description: Model-check what a Deploy does to a Service's replicas as Servers change region, join, leave or stop taking starts, by calling the real planner. Use when a change touches ployz-client's deploy/planning.rs or planning/, PlanError::blocked_kind, or ployz-model's config/lowering.rs.
 covers:
   - core/crates/ployz-client/src/deploy.rs: PlanError::blocked_kind
   - core/crates/ployz-client/src/deploy/exec/mod.rs: Switches::finished

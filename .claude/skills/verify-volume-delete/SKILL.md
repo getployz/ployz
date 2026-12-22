@@ -1,6 +1,6 @@
 ---
 name: verify-volume-delete
-description: Model-check a delete of one Docker Volume by the copy an operator observed (the operator's live or lagging read, the delete resent and landing late, the exact route and the by-name fallback, the Machine's read and removal under the Switch) while the name is made again under it by a fresh create or Mirror landing, a Trash restore or a Move away and back, and the daemon is rolled back and upgraded, with the Stateright model in core/crates/ployz-verify/src/volume_delete.rs, which calls ployz_decide::volume_delete. Use when a change touches core/crates/ployz-decide/src/volume_delete.rs, Work::VolumeDelete in ployz-decide's order.rs, LocalMachine::remove_volume_exact or finish_volume_delete in ployzd-core, Volumes::designated or the incarnation read in ployzd-core's docker/volume.rs, RootRead::incarnation or VolumeStorage::incarnation in ployzd-volplugin, the fence and landing renames in volume_plugin/mirror.rs, Client::remove_volume_on in ployz-connect's cluster.rs, VolumeSnapshot::observed, or ObservedDataLoss::require.
+description: Model-check that deleting a Docker Volume removes only the copy the operator observed while the name is made again. Use when a change touches ployz-decide's volume_delete.rs, remove_volume_exact, the incarnation reads, Mirror or Trash landings, remove_volume_on, or ObservedDataLoss::require.
 covers:
   - core/crates/ployz-client/src/deploy.rs: VolumeSnapshot::observed
   - core/crates/ployz-client/src/deploy/machine_calls.rs: remove_volume

@@ -1,6 +1,6 @@
 ---
 name: verify-service-path
-description: Model-check when a Server's proxy routes and dials a Service's copy on another Machine - only from a complete scan and a round trip on the service path, never on the control link's word, carrying a route while a scan is partial or a daemon stops, dropping it when the path fails or the Machine's binding changes, an unmeasured copy yielding to Local, and the ack a pass gives - with the Stateright model in core/crates/ployz-verify/src/service_path.rs. Use when a change touches route or Route in core/crates/ployz-decide/src/owner.rs, Reach (bind, keep, update_down, update_unmeasured, pass) in core/crates/ployz-core/src/service/reach.rs, service_containers, serving_containers or carried_in_view in ployz-core's service.rs and service/serving.rs, or Serving::run and apply in core/crates/ployzd-core/src/serving.rs.
+description: Model-check when a Server's proxy routes and dials a copy on another Machine, and when its ack stands. Use when a change touches route in ployz-decide's owner.rs, ployz-core's service.rs, service/reach.rs or service/serving.rs, or ployzd-core's serving.rs.
 covers:
   - core/crates/ployz-decide/src/owner.rs: Route, route
   - core/crates/ployz-core/src/service/reach.rs: Reach, bind, keep, update_down, update_unmeasured, pass

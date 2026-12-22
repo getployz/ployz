@@ -1,6 +1,6 @@
 ---
 name: verify-stop-first-restore
-description: Model-check a stop-first Deploy run's hand-off of an old copy on its owner (the mark written with the Held write, the run's tagged stop, create, In and rollback, which keeps a copy its start adopted) and the owner's Restore of that run (the run refusal under the Service's claim, the wait for the create lock, the handoff::next loop, the boot pass's resume) against late steps of a dead run, a resent create, a person's stop and start, and a daemon crash, with the Stateright model in core/crates/ployz-verify/src/stop_first_restore.rs. Use when a change touches core/crates/ployz-decide/src/handoff.rs, ployzd-core's restore.rs, the handoffs or refused_runs tables in spec_store.rs, restored_start, Leaving, Departure, stop_copy or hold_stopped in container.rs, start_kept or operator_start_refusal in admission.rs, the Held or Restore writes in rotation.rs, or what ployz-client sends from deploy/exec/stop_first.rs (compensate, restore_group, restore_old), start.rs, publish.rs and deploy/cleanup.rs.
+description: Model-check a stop-first Deploy's hand-off of an old copy and its owner's Restore after the run dies. Use when a change touches ployz-decide's handoff.rs, ployzd-core's restore.rs, hand-off tables in spec_store.rs, Held or Restore rotation writes, or ployz-client's deploy/exec/stop_first.rs and deploy/cleanup.rs.
 covers:
   - core/crates/ployz-client/src/cluster.rs: hand_back
   - core/crates/ployz-client/src/deploy/cleanup.rs: start_or_take_back_handoff, hold, bring_in, retire

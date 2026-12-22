@@ -1,6 +1,6 @@
 ---
 name: verify-sealing-recovery
-description: Model-check what a Machine's Sealing Key recovery commits to sealing.key, its record and its floors (Recover from a backup or a hand-off, Install from a Member with its floors, removals and second sender check), against two callers racing and replaying, the sender removed between steps, the key file lost, torn or planted with another key, and ployzd restarting, with the Stateright model in core/crates/ployz-verify/src/sealing_recovery.rs. Use when a change touches keep in core/crates/ployz-decide/src/sealing_recovery.rs, recover_admitted, recover_with_copy_admitted, awaited_key, keep_recovered or restore in core/crates/ployzd-core/src/machine/local_machine/sealing_recovery.rs, install_admitted, assigned or take_removals in local_machine/sealing.rs, ConsumptionLog::install_floors, or LocalMachineStore::set_sealing_key.
+description: Model-check what Sealing Key recovery writes to sealing.key, its record and its floors, through races, replays and restarts. Use when a change touches ployz-decide's sealing_recovery.rs, ployzd-core's local_machine/sealing_recovery.rs or sealing.rs, install_floors or set_sealing_key.
 covers:
   - core/crates/ployz-decide/src/sealing_recovery.rs: keep, Keep, KeyFile, Conflict
   - core/crates/ployzd-core/src/machine/local_machine/sealing_recovery.rs: recover_admitted, recover_with_copy_admitted, awaited_key, keep_recovered, restore

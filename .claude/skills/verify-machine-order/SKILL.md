@@ -1,6 +1,6 @@
 ---
 name: verify-machine-order
-description: Model-check the claims work takes on one Machine (switch, create lock, membership lock, each Service's claim, access gate, stop slots) and what they order (Service create, rotation writes, stops/removals, key change, exclusive work, Register/Forget) via core/crates/ployz-verify/src/machine_order.rs (ployz_decide::order). Use when a change touches core/crates/ployz-decide/src/order.rs (Work, Claim, admit, commit), core/crates/ployzd-core/src/machine/local_machine/turns.rs (claim, claim_all, finish_create, finish_service, finish_members, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn) or order.rs (Claims), rotation.rs write or start_routed, create_and_start, converge_now, stop_checked, Leaving or Fence in container.rs, switch.rs finish_key_change, retire, replaced, rotation_turn, checked_replaces or create_and_record in docker/lifecycle.rs, or put_created or set_rotation_from in docker/spec_store.rs.
+description: Model-check the claims work takes on one Machine and what they order, among creates, rotation writes, stops, key changes, Register and Forget. Use when a change touches ployz-decide's order.rs, or the turns, claims, rotation, container, switch or spec-store code in ployzd-core.
 covers:
   - core/crates/ployz-decide/src/order.rs: Work, Work::admit, Work::commit, Claim, Side
   - core/crates/ployz-model/src/domain/rotation.rs: CopyRotation, CopyRotation::edge
@@ -54,7 +54,7 @@ Each interesting interleaving is a `sometimes`: B's In-write landing during Dock
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features --locked -E 'test(/^machine_order::/)'
 ```
 
-About 5 s warm (`each_piece_of_work_waits_only_on_the_work_it_touches`; every other test under 0.3 s). The model runs twice: with Retire A0, In-write B and B's stops, about 1,192,000 states with any free side taken and 866,000 with the fair locks; and with Register and Forget in their place, about 7,700. All nine actors at once are too many to explore in CI. CI runs it in the workspace nextest.
+About 5 s warm (`each_piece_of_work_waits_only_on_the_work_it_touches`; every other test under 0.3 s). The model runs twice: with Retire A0, In-write B and B's stops, about 1,192,000 states with any free side taken and 866,000 with the fair locks; and with Register and Forget in their place, about 7,700. All nine actors at once are too many to explore in CI. PR CI leaves `ployz-verify` out. The nightly `models` job runs it.
 
 Green means all eight tests pass:
 

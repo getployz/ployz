@@ -1,6 +1,6 @@
 ---
 name: verify-rule-end
-description: Model-check one Machine's mark of an automatic deploy rule (the newest generation seen and whether it ends the rule) as a refresh and a Revoke signed at one generation and an Approve again after them arrive in any order and twice, and the kept admission's recheck of a Container the refresh started, with the Stateright model in core/crates/ployz-verify/src/rule_end.rs. Use when a change touches Mark (supersedes, rises_to, admits) in core/crates/ployz-decide/src/rule_mark.rs, mark_rule, consume_rule_proof, check_mark, raise_mark or newest_rule_mark in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, or the AdmittedBy::Rule arm of Standing::admits or still_holds in core/crates/ployzd-core/src/machine/local_machine/admission.rs.
+description: Model-check one Machine's mark of an automatic deploy rule as refreshes, revokes and new approvals arrive in any order. Use when a change touches ployz-decide's rule_mark.rs, rule marks in local_machine/consumption.rs, or AdmittedBy::Rule in local_machine/admission.rs.
 covers:
   - core/crates/ployz-decide/src/rule_mark.rs: Mark, supersedes, rises_to, admits
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: mark_rule, consume_rule_proof, check_mark, raise_mark, newest_rule_mark

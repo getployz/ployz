@@ -1,6 +1,6 @@
 ---
 name: verify-deploy-lease
-description: Model-check per-Machine Deploy leases, one per Environment on each Machine (AcquireDeployLease, RenewDeployLease, ReleaseDeployLease with held_throughout, an operator's BreakDeployLease, the TTL on the Machine's clock, and the fence every step carrying `deploy_lease` passes), and the driver that acquires in MachineId order, skips an unreachable Machine and needs every candidate leased for a Managed Volume's first copy, via core/crates/ployz-verify/src/deploy_lease.rs. Use when a change touches DeployLeases (acquire, renew, release, break_lease, admit) or LocalMachine::deploy_fence, admit_unleased or Touches in core/crates/ployzd-core/src/machine/local_machine/deploy_lease.rs, the deploy_lease field or the `fenced!` check on any handler in core/crates/ployzd-api/src/machine_api/local.rs, the wire types in core/crates/ployz-core/src/rpc/deploy_lease.rs, or Leases (acquire, first_copy, renew, release) in core/crates/ployz-client/src/deploy/lease.rs.
+description: Model-check the per-Machine Deploy lease, its TTL, the fence every leased step passes and the driver that acquires leases in order. Use when a change touches local_machine/deploy_lease.rs, a handler's deploy_lease field or fence in machine_api/local.rs, rpc/deploy_lease.rs, or ployz-client's deploy/lease.rs.
 covers:
   - core/crates/ployz-client/src/deploy/approvals.rs: Approvals::leased, Approvals::lease
   - core/crates/ployz-client/src/deploy/lease.rs: Leases, Leases::acquire, Leases::first_copy, Leases::renew, Leases::release
@@ -37,7 +37,7 @@ The harm when one breaks: a stalled run overwrites a newer Deploy, a run reports
 cd core && cargo test -p ployz-verify deploy_lease -- --nocapture
 ```
 
-The nine tests take about ten seconds together. The largest world, a drain beside a deploy, has about 3.5 million states. CI runs them in the workspace nextest.
+The nine tests take about ten seconds together. The largest world, a drain beside a deploy, has about 3.5 million states. PR CI leaves `ployz-verify` out. The nightly `models` job runs them.
 
 Green means all nine pass:
 

@@ -1,6 +1,6 @@
 ---
 name: verify-bound-work
-description: Model-check ployzd's registry of work a management key started on a Machine (an exec, a tunnel, a Build, a Build Grant's push) against the key changes that end it - Tie::hold, Bound::stopped with what its holder last saw, Bound::unconfirmed with or without a recheck that may own the Tie, a Bound dropped, BoundWork::end_unheld waiting and rechecking, and the registry dropping what a change took out only after its lock - with the Stateright model in core/crates/ployz-verify/src/bound_work.rs. Use when a change touches Entry or Seen (ended, hold, release, untie, end, confirm, settled, unconfirmed) in core/crates/ployz-decide/src/bound_work.rs, BoundWork, Tie, Bound, Binding, Locked or end_unheld in core/crates/ployzd-core/src/machine/local_machine/bound.rs, commit_manifest in core/crates/ployzd-core/src/management/build_grant.rs, or adds a sighting a look can report.
+description: Model-check that a key change ends the exec, tunnel, Build or push the key started on a Machine. Use when a change touches ployz-decide's bound_work.rs, ployzd-core's local_machine/bound.rs or commit_manifest in management/build_grant.rs, or adds a way to see that work ended.
 covers:
   - core/crates/ployz-decide/src/bound_work.rs: Entry, Seen, ended, bound, is_ended, holders, doubts, hold, release, untie, end, confirm, settled, unconfirmed
   - core/crates/ployzd-core/src/machine/local_machine/bound.rs: BoundWork, Tie, Bound, Binding, Locked, hold, stopped, unconfirmed, end_unheld
@@ -28,17 +28,17 @@ cd core && cargo nextest run -p ployz-verify --all-features -E 'test(/^bound_wor
 
 Green is all ten tests passing, each in under a second. `a_clean_key_change_leaves_no_work_acting` checks the shipped registry (2648 states) and every row. The other nine each turn on one flaw of an earlier registry (`Broken`) and expect the shortest path to a clean key change while the work acts or may start, or, for the last, to the deadlock:
 
-| Test | Flaw | Round |
-| --- | --- | --- |
-| `the_last_tie_going_must_not_take_a_doubt_with_it` | `untie_forgets` | 1 |
-| `a_key_change_must_leave_unconfirmed_work_for_the_next` | `end_extracts` | 1 |
-| `a_dropped_bound_is_no_evidence_its_work_ended` | `drop_is_evidence` | 1 |
-| `an_exec_not_running_without_an_exit_code_may_not_have_started` | `pending_ends` | 2 |
-| `an_exec_docker_forgot_may_still_run` | `forgotten_ends` | 2 |
-| `a_look_that_failed_is_no_evidence` | `unchecked_ends` | 2 |
-| `a_busy_build_slot_is_no_evidence_its_build_ended` | `busy_ends` | 2 |
-| `an_exit_code_docker_reported_is_no_evidence_the_command_ended` | `exit_code_ends` | 3 |
-| `a_cleared_doubt_drops_the_tie_it_owns_only_after_the_lock` | `drops_under_lock` (breaks no re-entry) | 3 |
+| Test | Flaw |
+| --- | --- |
+| `the_last_tie_going_must_not_take_a_doubt_with_it` | `untie_forgets` |
+| `a_key_change_must_leave_unconfirmed_work_for_the_next` | `end_extracts` |
+| `a_dropped_bound_is_no_evidence_its_work_ended` | `drop_is_evidence` |
+| `an_exec_not_running_without_an_exit_code_may_not_have_started` | `pending_ends` |
+| `an_exec_docker_forgot_may_still_run` | `forgotten_ends` |
+| `a_look_that_failed_is_no_evidence` | `unchecked_ends` |
+| `a_busy_build_slot_is_no_evidence_its_build_ended` | `busy_ends` |
+| `an_exit_code_docker_reported_is_no_evidence_the_command_ended` | `exit_code_ends` |
+| `a_cleared_doubt_drops_the_tie_it_owns_only_after_the_lock` | `drops_under_lock` (breaks no re-entry) |
 
 Each test's doc comment tells the real run it replays.
 

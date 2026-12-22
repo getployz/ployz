@@ -1,6 +1,6 @@
 ---
 name: verify-upgrade-attempt
-description: Model-check one Machine upgrade attempt (request_locked's Accepted receipt, .upgrade-active marker, worker launch and work, settling readers settle/reconcile_locked/reconcile_for_install) and MutationGate::try_mutation for daemon RPCs and volume plugin, against daemon/worker/ployzd install kills, lock holds while daemon start settles, and clear_active Io before/after removing the marker, via core/crates/ployz-verify. Use when a change touches core/crates/ployzd-core/src/installer/upgrade.rs (request, request_locked, replay, latest, settle, work, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state), core/crates/ployzd-volplugin/src/mutation.rs (MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active), local_machine.rs (inspect, update_machine), turns.rs (admit_installation, finish_mutation, finish_installed, try_exclusive_installation), departure.rs (depart), local_machine/upgrade.rs (request_machine_upgrade, settle_upgrade), record_services_down, docker/refused.rs (start_refused), core/crates/ployzd-api/src/daemon.rs (start-up reconcile), core/crates/ployzd-core/src/installer/mod.rs (install_at), core/crates/ployzd-core/src/installer/host.rs (daemon and volume plugin units), core/crates/ployzd-volplugin/src/volume_plugin/storage.rs (creation_gate), or MachineUpgradeOutcome::is_terminal (MachineUpgradeAttempt::is_terminal) in core/crates/ployz-core/src/rpc/upgrade.rs.
+description: Model-check one Machine upgrade attempt and the mutation gate through daemon, worker and installer kills. Use when a change touches ployzd-core's installer/, ployzd-volplugin's mutation.rs or creation_gate, local_machine/upgrade.rs, the installation turns, or rpc/upgrade.rs.
 covers:
   - core/crates/ployz-core/src/rpc/upgrade.rs: MachineUpgradeOutcome::is_terminal, MachineUpgradeAttempt::is_terminal
   - core/crates/ployz/src/handlers/server/upgrade.rs: POLL_INTERVAL, poll_upgrade, run_one, run_all
@@ -122,7 +122,7 @@ The model runs it in its own slot (`State::readiness`), beside the daemon's next
 
 **The second finding (NIC-980), fixed.** `NEXT_RECEIPT_KEPT`, "a resend's readiness record never writes over the next attempt's receipt", broke before `record_services_down` took the installation lock, and breaks again under `records_without_lock`. `record_services_down` read this attempt's Succeeded; a new request then took the lock, reconciled the finished receipt, found no marker and wrote the next attempt's Accepted receipt and marker (`NewRequestGoesOn` sets `next_attempt_marked`); the resend wrote Failed{Readiness} over it. The next attempt's worker then found another attempt's receipt and returned NotActive, and no `clear_active` named its marker again (`mutation.rs:117`), so every `try_mutation` and every new request answered Busy until the marker was removed by hand. `a_readiness_record_overwrites_the_next_attempt` prints the path. With the lock, the new request's `try_installation` answers Busy between the read and the write, and a resend whose `try_installation` loses answers Running{Readiness} (`RecordBusy`). The model follows only this attempt's processes after `next_attempt_marked`, so it reads the readiness record's own `try_mutation` as Busy once the next attempt's marker exists and records no answer for it.
 
-**Which callers see which route.** Lane 3 is the live run in PR #3845's Live lanes section: one Boat Machine at the sync commit, with a real upgrade.
+**Which callers see which route.** Lane 3 is a live run on one Boat Machine at the sync commit, with a real upgrade.
 
 | Route | Who sees Busy | Until |
 |---|---|---|
@@ -150,7 +150,7 @@ A daemon start that loses the lock needs a second rare event after the daemon's 
 - **Enroll, register, forget and Leave.** Leave runs its own `settle` first, which clears the marker unless its `try_installation` loses to another lock holder.
 - **Builds and Deploys.** A Build on the Machine fails at its Admission stage (`build.rs:288-290`). A Deploy to this Machine fails its container step (`ensure_container` and `converge_now` in `machine/local_machine/container.rs`). Image ingest (`ensure_image_ingest`) fails too.
 - **The volume plugin.** Every plugin path listed under Admission fails, such as `docker volume create`.
-- **A Cloud policy change** gets Conflict, and the function retries 3 times (`dashboard/src/modules/machines/server-policy.inngest.ts:50`). Any settling reader between two attempts ends the window, and the next attempt applies. If every attempt gets Conflict, the Servers page reads the policy back unchanged from Runtime observation (`:21-31`), and shows no error.
+- **A Cloud policy change** gets Conflict, and the function retries 3 times (`dashboard/src/modules/machines/server-policy.inngest.ts:50`, under `removed:`). Any settling reader between two attempts ends the window, and the next attempt applies. If every attempt gets Conflict, the Servers page reads the policy back unchanged from Runtime observation (`:21-31`), and shows no error.
 - **Not refused, and no error shown:**
   - An Inspect-backed command such as `ployz server ls` answers normally, and clears the marker unless another process holds the lock.
   - Cloud's enrollment, forget and pairing-removal flows send Inspect to their session's Machine first, which clears the marker when that Machine is this one.
@@ -180,7 +180,7 @@ A daemon start that loses the lock needs a second rare event after the daemon's 
 
 `launch-failed` (a case of `run_contract_case` in `installer/upgrade/tests.rs`) pins the clear after Failed{Launching}, and `upgrade_worker_contract` (the closing `active()` assertion of `run_worker_case`) pins the clear after work. Neither stops a process between the write and the clear, so neither sees the finding.
 
-Codex's reviews of PR #3845 reproduced these on the real code at the sync commit, in scratch `ployzd` tests that are not in the tree:
+The real code at the sync commit does each of these too:
 - **The end state.** A terminal receipt, the naming marker and a free lock answer Busy. Inspect, `reconcile_locked`, `reconcile_for_install` and daemon start each clear the marker, after which mutation is admitted.
 - **The poll.** The poller's `replay` returns the terminal reply under the worker's lock.
 - **The Io split.** An Io before removal keeps the marker, and one after removal admits.
@@ -318,7 +318,7 @@ What the fix keeps, and what the later PR must decide:
 A failure prints the test name, the property, the model's flags, and a numbered story cut at the first state in BFS order that breaks the property, so the last row is the broken state. For a `sometimes`, the story is cut at the first state that reaches it. `breaks` keeps that first path with a single-thread visitor and stops at the first discovery. `breaks_where` keeps the first path that also passes a filter on the path, and explores the whole model.
 
 ```
- 5. Daemon: the daemon process is killed while request_locked holds the lock, after the Failed{Launching} write and before clear_active (:297-298); its locks are released, and systemd starts it again (Restart=always, RestartSec=2, `machine_daemon_service_unit` in installer/host.rs)
+ 5. Daemon: the daemon process is killed while request_locked holds the lock, after the Failed{Launching} write and before clear_active; its locks are released, and systemd starts it again (Restart=always, RestartSec=2, `machine_daemon_service_unit` in installer/host.rs)
     receipt: Failed | marker: names it | lock: free | daemon: Down | request: Done | worker: Absent | reader: none | install: none
 ```
 
@@ -393,7 +393,7 @@ The bounds:
   - Every reader takes the lock only through `try_installation`, so one holds it. The other's `settle` returns without clearing (`:325`, `:335`), which the model reaches against install and the worker.
   - The holder can clear or return Io, which the model reaches for every caller.
   - A daemon reader cannot die alone, since the daemon's kill ends all of them.
-  - Codex's round 1c review of PR #3845 lifted this bound in a scratch copy, with two daemon reader slots beside `ployzd install`. The code as it is broke only `BUSY_ONLY_WHILE_LIVE`, at 155553 states, and the fix broke nothing and reached all 30 rows, at 184020 states. That copy kept `State::last`, which later rounds removed.
+  - In a scratch copy with two daemon reader slots beside `ployzd install`, the code as it is broke only `BUSY_ONLY_WHILE_LIVE`, and the fix broke nothing.
 - **Any number of `try_mutation` calls.**
 - **No second attempt's processes.** A new request that passes `:247` and `:252` writes its Accepted receipt and marker (`next_attempt_marked`) and the model follows it no further (`NewRequestGoesOn`).
 - **A unit starts only at a step that holds the lock.**
@@ -429,7 +429,7 @@ Out of scope:
 A green model says nothing about them. Cover the code ones with:
 
 ```
-cd core && cargo nextest run -p ployzd mutation::tests installer::upgrade::tests
+cd core && cargo nextest run -p ployzd-core -p ployzd-volplugin mutation::tests installer::upgrade::tests
 ```
 
 ## Coverage

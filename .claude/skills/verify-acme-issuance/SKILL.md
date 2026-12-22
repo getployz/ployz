@@ -1,6 +1,6 @@
 ---
 name: verify-acme-issuance
-description: Model-check when holders of a hostname's role order a certificate over their local ACME accounts, the rank stagger, renewal turns, the attempt budget and backoff kept on disk across kills, the recheck before the authority validates and before adoption, exact challenge withdrawal, late or missing peer offers, partitions and the hostname leaving and coming back, with the Stateright model in core/crates/ployz-verify/src/acme_issuance.rs. Use when a change touches core/crates/ployz-decide/src/issuance.rs (ranked, begin, decide, still_owed, Attempts, settle, renewal_window, issuance_step, ATTEMPT_BUDGET) or the issuer in core/crates/ployzd-core/src/certificates/issuer.rs and issuer/ (Issuer::attempt, order, validate, attempts load and save).
+description: Model-check which holder of a hostname's role orders its certificate, the retry budget kept across kills, and challenge withdrawal. Use when a change touches ployz-decide's issuance.rs or the issuer in ployzd-core's certificates/issuer.rs and issuer/.
 covers:
   - core/crates/ployz-decide/src/issuance.rs
   - core/crates/ployzd-core/src/certificates/issuer.rs
@@ -13,7 +13,7 @@ sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
 
 # Verify ACME issuance
 
-The model drives two holders of one hostname through the issuer's own decisions in `ployz_decide::issuance`. It does not restate them. Each pass calls `begin` on the attempt record and writes it before the order contacts the authority, as `Issuer::attempt` does. Before the authority validates and before adoption, the order calls `still_owed`, as `order` and `validate` in `issuer/order.rs` do. It withdraws exactly its own challenge: `Run`'s `Hooks` in `certificates/service/tasks.rs` send the withdrawal, and `Event::Challenge` in `service.rs` removes a challenge only for its own target. `Attempts::settle` records the outcome.
+The model in `core/crates/ployz-verify/src/acme_issuance.rs` drives two holders of one hostname through the issuer's own decisions in `ployz_decide::issuance`. It does not restate them. Each pass calls `begin` on the attempt record and writes it before the order contacts the authority, as `Issuer::attempt` does. Before the authority validates and before adoption, the order calls `still_owed`, as `order` and `validate` in `issuer/order.rs` do. It withdraws exactly its own challenge: `Run`'s `Hooks` in `certificates/service/tasks.rs` send the withdrawal, and `Event::Challenge` in `service.rs` removes a challenge only for its own target. `Attempts::settle` records the outcome.
 
 Properties are stated from facts the model keeps itself, never from the record. These facts are when a holder started wanting the hostname, every start and failure it made, and which challenges it published.
 
