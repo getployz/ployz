@@ -1,6 +1,6 @@
 ---
 name: verify-backup-chain
-description: Model-check one Volume's backups in the Cluster's bucket (the tier due, a diff against its base or a skip, the reservation, the upload's objects, the publish, the prune that removes and abandons, the sweep of objects the catalog no longer names, and the next pass retiring a reservation a crash left), all through the catalog's conditional writes, against a stalled or crashed uploader, two Servers pruning at once and clocks that differ, with the Stateright model in core/crates/ployz-verify/src/backup_chain.rs. Use when a change touches due, plan, publishes, prune, kept_until or swept in core/crates/ployz-decide/src/backup.rs, VolumeBackups (reserve, publish, retire, prune, sweep, write) in core/crates/ployzd-core/src/backup_catalog.rs, Upload (settle_and_reserve, finish, upload) in core/crates/ployzd-core/src/backup_upload.rs, or back_up_hourly, after_upload and tidy in core/crates/ployzd-core/src/machine/local_machine/backup.rs.
+description: Model-check one Volume's backups in the Cluster's bucket, from reservation and publish to prune and sweep. Use when a change touches ployz-decide's backup.rs, or ployzd-core's backup_catalog.rs, backup_upload.rs or local_machine/backup.rs.
 covers:
   - core/crates/ployz-decide/src/backup.rs: due, plan, publishes, prune, kept_until, swept, Schedule
   - core/crates/ployzd-core/src/backup_catalog.rs: reserve, publish, retire, prune, sweep, write

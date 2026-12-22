@@ -1,6 +1,6 @@
 ---
 name: verify-runtime-rows
-description: Model-check `ployz.runtime.changes.v1` end to end (the owner publishing complete snapshots through writes, unreadable keys and a roster change; the entry's feed calling RuntimeRows::publish per subscriber, paging, refusing a snapshot over RuntimeLimits, failing on a roster change and being cut; a reader that keeps one fold across reconnects, with the same limits, and the mirror of the ops it returns) with the Stateright model in core/crates/ployz-verify/src/runtime_rows.rs, which calls the real fold. Use when a change touches core/crates/ployz-core/src/runtime_rows.rs (RuntimeRows::apply, publish, with_limits, ready, view; RuntimeLimits, RUNTIME_LIMITS; rows_pages; RuntimeView::snapshot_ops, diff, keys, incomplete), ployzd's feed in core/crates/ployzd-core/src/runtime_changes.rs (the delivery deadline, the roster check, the refusal status), or a reader's fold of the changes stream.
+description: Model-check ployz.runtime.changes.v1 from the owner's snapshots to a reader's fold, across cuts and roster changes. Use when a change touches ployz-core's runtime_rows.rs, ployzd-core's runtime_changes.rs, or a reader's fold of the changes stream in the SDK or Cloud.
 covers:
   - core/crates/ployz-core/src/runtime_rows.rs: RuntimeRows, RuntimeRows::apply, RuntimeRows::publish, RuntimeRows::with_limits, RuntimeRows::ready, RuntimeRows::view, RuntimeLimits, RUNTIME_LIMITS, rows_pages, RuntimeView::snapshot_ops, RuntimeView::diff, RuntimeView::keys, RuntimeView::incomplete
   - core/crates/ployz-sdk/src/lib.rs: RuntimeChangesStream, Client::runtime_changes
@@ -34,7 +34,7 @@ Properties, judged on every state:
 cd core && cargo test -p ployz-verify runtime_rows -- --nocapture --test-threads=1
 ```
 
-CI runs it in the workspace nextest, so a red model blocks the PR.
+PR CI leaves `ployz-verify` out (`--exclude ployz-verify` in the `rust-tests` job of `.github/workflows/ci.yml`). The nightly `models` job in `.github/workflows/main.yml` runs it, so a red model shows there, not on the PR.
 
 - **Where the design holds.** `the_reader_shows_whole_owner_snapshots_through_cuts_and_owner_changes`, `the_reader_recovers_through_two_cuts` and `a_snapshot_over_the_limits_ends_the_stream_and_keeps_the_last_view` (a one-row budget) check the properties and their `sometimes`. A `sometimes` never reached fails, so a property passing beside it proves nothing.
 - **The guards.** Each sets one `Broken` flag and expects a property to fail, printing the path: `delta_pages` and `commit_partial` and `fresh_fold` break `WHOLE`, `resume_sent` breaks `CONVERGED`, and `unlimited_entry` breaks `BOUNDED`: a reader bounds only what it stages, so the entry must refuse an oversized view itself, live changes included. One going green means the guard no longer earns its keep. The roster check has no flag: with it removed every `always` property still holds and only the `sometimes` "the owner changes under a message and the stream ends" goes unreached, since the model never sends a stale roster's rows as the new roster's.

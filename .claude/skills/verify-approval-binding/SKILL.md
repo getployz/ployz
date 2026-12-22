@@ -1,6 +1,6 @@
 ---
 name: verify-approval-binding
-description: Model-check that a person's yes (an approved Proposal's carried digest, a Drain's yes, a Device's access on a Machine) is weighed against the plan and the keys as they stand when its effect runs, with the Stateright model in core/crates/ployz-verify/src/approval_binding.rs. Use when a change touches a carried yes or a shortcut past one: decide or PERSON_ONLY; gateOperation in operations/gate.server.ts; the Engine drain's preflight, services_off or chosen_on in ployz-client's drain.rs; or ployzd-core's admission turns (turns.rs finish_*, the Installed turns, admit_installation, require_management_access), departure.rs's admit_removal and the turns container.rs takes.
+description: Model-check that a person's yes is weighed against the plan and the keys as they stand when its effect runs. Use when a change touches a carried approval or a shortcut past one, in Cloud's operation gate, the Engine drain, or ployzd-core's admission turns, departure.rs or container.rs.
 covers:
   - core/crates/ployz-client/src/drain.rs: preflight, services_off, chosen_on, DrainScope::includes
   - core/crates/ployz-core/src/service.rs: observed_global_slot

@@ -1,6 +1,6 @@
 ---
 name: verify-route-watch
-description: Model-check how one Deploy run's waiters share live route reads (RouteWatch's rounds per observer, the leader that sleeps until the round's start and sends one ReadLiveRoutes, ACK_POLL spacing between an observer's reads, a waiter dropped while waiting, while leading or with its read out, and the hand-off of a dropped leader's round) across two observers and two Services, with the Stateright model in core/crates/ployz-verify/src/route_watch.rs, which calls ployz_decide::route_rounds. Use when a change touches core/crates/ployz-decide/src/route_rounds.rs, RouteWatch or Place in core/crates/ployz-client/src/deploy/machine_calls/route_watch.rs, watched_routes_once in deploy/machine_calls/transport.rs, or the ACK_POLL sleep in wait_routes in deploy/cleanup.rs.
+description: Model-check how one Deploy run's waiters share live route reads and hand off a dropped leader's round. Use when a change touches ployz-decide's route_rounds.rs, or ployz-client's machine_calls/route_watch.rs, watched_routes_once or wait_routes.
 covers:
   - core/crates/ployz-client/src/deploy/cleanup.rs: wait_routes, ACK_POLL, UNANSWERED_READS_FOR
   - core/crates/ployz-client/src/deploy/machine_calls.rs

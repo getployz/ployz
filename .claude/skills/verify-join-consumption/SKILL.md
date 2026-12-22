@@ -1,6 +1,6 @@
 ---
 name: verify-join-consumption
-description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, redraft_refused_join, admit_join and draft_join, consume_join, held_cluster_key before the consume, the confirmation through settle_join, publish_member and the MAC'd restrictions, resume_membership, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and X's row arriving from another entry, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment, replay_join or confirm_registration in register.rs, publish_member or resume_membership in directory.rs, or the join-approval refusal in share_sealing_key in sealing.rs.
+description: Model-check that a join approval gives one answer on the entry Machine, through crashes and a clock turned back. Use when a change touches join, draft or clock code in ployzd-core's local_machine/consumption.rs, join_approval.rs, register.rs, member publishing in directory.rs, or share_sealing_key.
 covers:
   - core/crates/ployz-authority/src/authority/validity.rs: verify
   - core/crates/ployz-decide/src/join_consumption.rs: confirm, Confirmation

@@ -1,6 +1,6 @@
 ---
 name: verify-trash-restore
-description: Model-check restores of a deleted Volume's root from a Server's Trash (`ployz volume trash restore`, with or without --replace), each pinning its entry, asking every member of the frame it fetched after the pin for its copy and pins, then sending a promote that may land late, against restores on other Servers, a Server joining mid-restore and `trash empty`, with the Stateright model in core/crates/ployz-verify/src/trash_restore.rs. Use when a change touches restore_trash, pin, promote, replace, admit_promote or pinned_entries in core/crates/ployzd-volplugin/src/volume_plugin/trash.rs, prove_copy in volume_plugin/inspect.rs, proven in core/crates/ployz-client/src/volume/trash.rs, restore_here in core/crates/ployz/src/handlers/volume/trash.rs, or restore_one in core/crates/ployz-client/src/sdk/trash.rs.
+description: Model-check that restores from the Trash never leave a Volume two roots, across Servers and a late join. Use when a change touches volume_plugin/trash.rs, prove_copy in volume_plugin/inspect.rs, or the trash restore paths in ployz-client, its SDK or the CLI.
 covers:
   - core/crates/ployzd-volplugin/src/volume_plugin/trash.rs: restore_trash, pin, promote, replace, admit_promote, pinned_entries
   - core/crates/ployzd-volplugin/src/volume_plugin/inspect.rs: prove_copy

@@ -1,6 +1,6 @@
 ---
 name: verify-sign-in-store
-description: Model-check this device's Cloud sign-in file, cloud.json, against two `ployz login` processes, another Cloud command's `signed_in`, `ployz logout` and the browser approving, denying or letting a code lapse, each stepping between any two of the others' reads and writes, with the model in core/crates/ployz-verify/src/sign_in_store.rs. Use when a change touches core/crates/ployz-client/src/cloud/login.rs (CredentialStore's load, replaceable, save, clear and set_organization; signed_in, start, wait, logout, request_code, poll_once, poll, finish, session, forget) or core/crates/ployz-client/src/cloud/login/wire.rs (DeviceTokenError), core/crates/ployz/src/handlers/login.rs (login and logout), core/crates/ployz-client/src/atomic_file.rs (replace), signed_in's callers in core/crates/ployz-client/src/cloud/account/credential.rs (credential), core/crates/ployz/src/handlers/login/agent.rs and core/crates/ployz/src/handlers/key.rs (person), or device authorization in dashboard/src/modules/identity/auth.server.ts.
+description: Model-check cloud.json against concurrent `ployz login`, logout and other Cloud commands. Use when a change touches ployz-client's cloud/login.rs, login/wire.rs, atomic_file.rs or account/credential.rs, the CLI's login, logout or key handlers, or device authorization in the dashboard's auth.server.ts.
 covers:
   - core/crates/ployz-client/src/atomic_file.rs: replace
   - core/crates/ployz-client/src/cloud/account/credential.rs: credential
@@ -104,7 +104,7 @@ The same broken state has four more routes, each with its own test:
 cd core && cargo nextest run -p ployz-verify sign_in_store --no-capture
 ```
 
-Expected: `19 tests run: 19 passed`. `current_code_breaks_only_the_finding` prints `as is: 114773 states`, and `the_fix_keeps_an_approved_sign_in` prints `fixed: 92647 states`. Each story prints under its test's name. A warm run takes about 2 s of nextest time. PR CI leaves `ployz-verify` out (`.github/workflows/ci.yml:237`). The `models` job in `.github/workflows/main.yml` runs it nightly and on a manual run, within a 30-minute limit, so a red model shows there, not on the PR.
+Expected: `19 tests run: 19 passed`. `current_code_breaks_only_the_finding` prints `as is: 114773 states`, and `the_fix_keeps_an_approved_sign_in` prints `fixed: 92647 states`. Each story prints under its test's name. A warm run takes about 2 s of nextest time. PR CI leaves `ployz-verify` out (`--exclude ployz-verify` in the `rust-tests` job of `.github/workflows/ci.yml`). The `models` job in `.github/workflows/main.yml` runs it nightly and on a manual run, within a 30-minute limit, so a red model shows there, not on the PR.
 
 Read the tests in four groups.
 - **The finding, on the code as it is.**
@@ -236,7 +236,7 @@ The scratch test that printed it follows. Put it at the end of `mod tests`, befo
     }
 ```
 
-An edit to the model's code changes every model at once. For this PR, each edit below was switched on alone in a scratch copy of `core/crates/ployz-verify/src/sign_in_store.rs`, run with `--no-fail-fast`, and reverted. "Login" means a `who` that is not `COMMAND`.
+An edit to the model's code changes every model at once. Each edit below was switched on alone in a scratch copy of `core/crates/ployz-verify/src/sign_in_store.rs`, run with `--no-fail-fast`, and reverted. "Login" means a `who` that is not `COMMAND`.
 
 | Edit, by function | Tests that went red |
 |---|---|
@@ -316,10 +316,10 @@ Left out:
 A green model says nothing about them. Cover the code ones with:
 
 ```
-cd core && cargo nextest run -p ployz cloud::login
+cd core && cargo nextest run -p ployz-client cloud::login
 ```
 
-Expected: `11 tests run: 11 passed`.
+Expected: every test passes.
 
 ## Keep the model in step
 
