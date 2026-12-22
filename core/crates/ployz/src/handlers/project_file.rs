@@ -82,6 +82,39 @@ struct Ask {
     login: LoginAsk,
 }
 
+impl Ask {
+    /// `port` with this asked of it, when it publishes a domain.
+    fn land(&self, port: &mut PortPublication) {
+        if let PortPublication::Ingress {
+            container_port,
+            login,
+            ..
+        } = port
+        {
+            *container_port = self.port.unwrap_or(*container_port);
+            *login = self.login.kept(login.as_ref());
+        }
+    }
+}
+
+impl Declared {
+    /// Whether `port` is already what the file asks of its domain; `label` finds a
+    /// generated one.
+    fn agrees(&self, port: &PortPublication, label: &str) -> bool {
+        let PortPublication::Ingress { hostname, .. } = port else {
+            return true;
+        };
+        let ask = (self.domains.iter())
+            .find_map(|(host, ask)| (host == hostname).then_some(ask))
+            .or_else(|| (self.generated.as_ref()).filter(|_| is_generated(hostname, label)));
+        let mut landed = port.clone();
+        if let Some(ask) = ask {
+            ask.land(&mut landed);
+        }
+        landed == *port
+    }
+}
+
 /// The Settings `ployz.ts` owns by its field, in the order they stage: a pre-deploy
 /// command before its timeout.
 const OWNED: [(&str, Setting); 8] = [
@@ -151,6 +184,10 @@ pub(super) fn apply(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         authoring
             .staging
             .update(namespace, |patch| {
+                for service in &project.services {
+                    let label = generated_label(&service.name, &environment, &project.name);
+                    keeps_stated(patch, &planned, service, &label)?;
+                }
                 for (id, change) in planned.services() {
                     match change {
                         ServiceChange::Edit { name, edits } => {
@@ -417,6 +454,45 @@ fn keeps_staged(
     }
 }
 
+/// Refuse when `service` asks a port or login of a domain that a change only `staged`
+/// holds doesn't have, and `planned` doesn't touch its ports: the file matched what runs,
+/// so the staged change would ship in place of what the file says.
+fn keeps_stated(
+    staged: &Patch,
+    planned: &Patch,
+    service: &Declared,
+    label: &str,
+) -> Result<(), Error> {
+    let ports = |edits: &[Edit]| {
+        edits.iter().find_map(|edit| {
+            if let Edit::Ports(change) = edit {
+                Some(change.clone())
+            } else {
+                None
+            }
+        })
+    };
+    for (id, change) in staged.services() {
+        let ServiceChange::Edit { name, edits } = change else {
+            continue;
+        };
+        let replanned = matches!(planned.services().get(id), Some(ServiceChange::Edit { edits, .. }) if ports(edits).is_some());
+        let Some(held) = ports(edits).filter(|_| *name == service.name && !replanned) else {
+            continue;
+        };
+        let to = (held.from.iter())
+            .chain(held.to.iter().filter(|port| service.agrees(port, label)))
+            .cloned()
+            .collect();
+        let file = Edit::Ports(ployz_core::patch::Change {
+            from: held.from.clone(),
+            to,
+        });
+        keeps_staged(staged, id, name, &file)?;
+    }
+    Ok(())
+}
+
 /// `spec`'s ports with the domains `service` declares: a declared domain is added, or takes
 /// the port and login `ployz.ts` gives, and a generated domain must already be there. A
 /// domain the file doesn't name stays, returned so the caller can say so.
@@ -449,20 +525,11 @@ fn ports(
     }
     let fallback = default_port(spec);
     for (host, ask) in &wanted {
-        let held = ports.iter_mut().find_map(|held| match held {
-            PortPublication::Ingress {
-                hostname,
-                container_port,
-                login,
-                ..
-            } if hostname == host => Some((container_port, login)),
-            PortPublication::Ingress { .. } | PortPublication::Host { .. } => None,
-        });
+        let held = ports.iter_mut().find(
+            |held| matches!(held, PortPublication::Ingress { hostname, .. } if hostname == host),
+        );
         match held {
-            Some((port, login)) => {
-                *port = ask.port.unwrap_or(*port);
-                *login = ask.login.kept(login.as_ref());
-            }
+            Some(held) => ask.land(held),
             None => ports.push(super::domain::new_domain(
                 host.clone(),
                 ask.port.unwrap_or(fallback),
@@ -755,6 +822,11 @@ fn service(declared: &Value) -> Result<Declared, Error> {
                 "{FILE} gives {name} the domain `{typed}`, which isn't a lowercase hostname."
             ))
         })?;
+        if domains.iter().any(|(held, _)| *held == host) {
+            return Err(Error::usage(format!(
+                "{FILE} gives {name} the domain {host} twice; keep one."
+            )));
+        }
         let login = match &domain["login"] {
             Value::Null => generated_login,
             login @ (Value::Bool(_)
@@ -952,6 +1024,10 @@ export default project("shop", { services: [
             (
                 r#"service("web", { image: "x", domains: [domain("app.example.com", { login: { open: ["healthz"] } })] })"#,
                 "web's app.example.com a Ployz login",
+            ),
+            (
+                r#"service("web", { image: "x", domains: [domain("app.example.com"), domain("app.example.com", { login: true })] })"#,
+                "app.example.com twice",
             ),
         ] {
             let source = format!(
@@ -1317,6 +1393,36 @@ export default project("shop", { services: [
                 (Err(error), Some(named)) => assert!(error.to_string().contains(named), "{error}"),
                 (result, _) => panic!("{planned:?}: {result:?}"),
             }
+        }
+        // `ployz domain set shop.example.com --login off` on a gated domain that runs; a file
+        // that matches what runs plans no port change, so only the staged change would ship.
+        let gated = super::super::domain::new_domain(
+            IngressHost::parse("shop.example.com").unwrap(),
+            NonZeroU16::new(80).unwrap(),
+            ServiceRouteLogin::default().lowered().ok(),
+        );
+        let mut staged = Patch::empty(ployz_core::Namespace::parse("shop--production").unwrap());
+        staged.stage(
+            id,
+            name,
+            Edit::Ports(Change {
+                from: vec![gated],
+                to: vec![domain("shop.example.com")],
+            }),
+        );
+        let planned = Patch::empty(ployz_core::Namespace::parse("shop--production").unwrap());
+        for (domains, refused) in [
+            (r#"domain("shop.example.com", { login: true })"#, true),
+            (r#"domain("shop.example.com", { port: 80 })"#, false),
+            (r#"domain("shop.example.com")"#, false),
+            (r#"domain("api.example.com", { login: true })"#, false),
+        ] {
+            let file = declared_project(&format!(
+                r#"{{ services: [service("web", {{ image: "nginx", domains: [{domains}] }})] }}"#
+            ));
+            let service = file.services.first().unwrap();
+            let result = keeps_stated(&staged, &planned, service, "web-production-shop");
+            assert_eq!(result.is_err(), refused, "{domains}: {result:?}");
         }
     }
 
