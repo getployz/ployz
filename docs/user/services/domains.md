@@ -5,7 +5,6 @@ description: Give a service an https address, use your own domain, and choose th
 
 A service is [private](private-networking.md) until it has a domain. Ployz gives each service a
 free https address under your organization's domain, and you can add domains you own, also free.
-A domain goes live when you deploy.
 
 ## Generate a domain
 
@@ -20,7 +19,7 @@ The address is the service, environment and project under your organization's do
 
 A domain sends traffic to its **Container port** inside your service, `80` unless you change it.
 If your app listens on another port, enter it before you add the domain. To change it later,
-re-add the domain or run `ployz domain set app.example.com --port 3000`, then deploy.
+run `ployz domain set app.example.com --port 3000`, then deploy.
 
 ## Add a custom domain
 
@@ -50,7 +49,7 @@ root at your organization's domain instead.
 ### Behind a Cloudflare Tunnel
 
 With a [Cloudflare Tunnel](cloudflare-tunnel.md), no visitor reaches your servers' addresses, so
-point the name at your tunnel instead, with a CNAME like `CNAME shop 0a1b2c.cfargotunnel.com`.
+point the name at your tunnel with a CNAME like `CNAME shop 0a1b2c.cfargotunnel.com`.
 
 | Your domain | What to do |
 | --- | --- |
@@ -72,8 +71,9 @@ ports can use a [Cloudflare Tunnel](cloudflare-tunnel.md) instead.
 
 ## Require a Ployz login
 
-Under **Who can open** a service, pick **Your organization** and deploy. Every domain of the
-service follows it. Visitors tap a passkey your servers trust and stay signed in a day.
+Under **Who can open** a service, pick **Your organization** and deploy; every domain follows
+it. In `ployz.ts`, a domain takes `login: true`, or `login: { open: ["/healthz"] }`. Visitors
+tap a passkey your servers trust and stay signed in a day.
 
 **Edit** leaves paths you list open to anyone, like `/webhook/*`. **Tell your app who signed
 in** puts the visitor's email in a header you name, like `X-WEBAUTH-USER`. Your other services

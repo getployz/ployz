@@ -32,10 +32,10 @@ ployz deploy
 with what's staged on top. `ployz apply` stages them;
 [`ployz deploy`](../deploy/deployments.md#deploy-from-the-cli) ships them.
 
-A plan or apply that meets a repository build, a template, `after`, `replaceEntrypoint`, a Ployz
-login on a domain, a generated or elsewhere value, or a Volume stops, names it, and stages
-nothing: the CLI doesn't apply those yet. `domain.generated()` keeps a Service's generated
-domain; generate it in the dashboard first.
+A plan or apply that meets a repository build, a template, `after`, `replaceEntrypoint`, a
+generated or elsewhere value, or a Volume stops, names it, and stages nothing: the CLI doesn't
+apply those yet. `domain.generated()` keeps a Service's generated domain; generate it in the
+dashboard first.
 
 ## What the file owns
 

@@ -96,7 +96,7 @@ pub(super) fn check_command(command: Command) -> Command {
 
 /// What a command asks of a domain's Ployz login.
 #[derive(Clone, Debug, PartialEq)]
-enum LoginAsk {
+pub(super) enum LoginAsk {
     /// Nothing said: a domain keeps the login it has, and a new one takes its hostname's
     /// or its Service's.
     Unsaid,
@@ -107,7 +107,7 @@ enum LoginAsk {
 
 impl LoginAsk {
     /// The login asked for in `ServiceRouteLogin`'s terms, lowered as the Servers read it.
-    fn on(asked: &ServiceRouteLogin) -> Result<Self, ployz_core::ValueError> {
+    pub(super) fn on(asked: &ServiceRouteLogin) -> Result<Self, ployz_core::ValueError> {
         asked.lowered().map(Self::On)
     }
 
@@ -120,7 +120,7 @@ impl LoginAsk {
     }
 
     /// A held domain's login with this asked of it.
-    fn kept(&self, held: Option<&IngressLogin>) -> Option<IngressLogin> {
+    pub(super) fn kept(&self, held: Option<&IngressLogin>) -> Option<IngressLogin> {
         match self {
             Self::Unsaid => held.cloned(),
             Self::Off => None,

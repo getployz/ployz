@@ -5,9 +5,8 @@
 //! healthcheck, limits, pre-deploy command, restart policy, stop settings, domains and
 //! config files, and removes a Service `ployz.ts` no longer declares. It refuses what it
 //! can't apply yet, naming it: builds from a repository, templates, an order after other
-//! Services, a Ployz login on a domain, generated or elsewhere values, and Volumes. A
-//! generated domain only Ployz Cloud makes, so `domain.generated()` keeps the one the
-//! Service has. A Sealed variable set with `ployz set --secret` stays, since `ployz.ts`
+//! Services, generated or elsewhere values, and Volumes. A generated domain only Ployz
+//! Cloud makes, so `domain.generated()` keeps the one the Service has. A Sealed variable set with `ployz set --secret` stays, since `ployz.ts`
 //! holds no secret.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +14,7 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use clap::{ArgMatches, Command};
+use ployz_core::config::ServiceRouteLogin;
 use ployz_core::patch::{Edit, Patch, ServiceChange, overlay};
 use ployz_core::{
     ConfigMount, ConfigSpec, ContainerPath, EnvValue, EnvironmentName, Hint, IngressHost,
@@ -25,6 +25,7 @@ use ployz_project::{EvalError, Evaluation, Modules};
 use serde_json::{Value, json};
 
 use super::authoring::{Authoring, Named, Typed};
+use super::domain::LoginAsk;
 use super::setting::Setting;
 use super::{Error, leaf_matches, place, review, runtime};
 use crate::cli::{base, value};
@@ -68,10 +69,17 @@ struct Declared {
     env: BTreeMap<String, String>,
     /// Each Setting the file owns besides those, as it sets it, `None` where it sets none.
     settings: Vec<(Setting, Option<String>)>,
-    /// Its own domains, each with the port it reaches when `ployz.ts` gives one.
-    domains: Vec<(IngressHost, Option<NonZeroU16>)>,
-    /// `Some` when it declares a generated domain, with that domain's port when given.
-    generated: Option<Option<NonZeroU16>>,
+    domains: Vec<(IngressHost, Ask)>,
+    /// `Some` when it declares a generated domain.
+    generated: Option<Ask>,
+}
+
+/// What `ployz.ts` asks of one domain.
+#[derive(Clone, Debug, PartialEq)]
+struct Ask {
+    /// `None` when the file gives no port.
+    port: Option<NonZeroU16>,
+    login: LoginAsk,
 }
 
 /// The Settings `ployz.ts` owns by its field, in the order they stage: a pre-deploy
@@ -410,9 +418,8 @@ fn keeps_staged(
 }
 
 /// `spec`'s ports with the domains `service` declares: a declared domain is added, or takes
-/// the port `ployz.ts` gives, and a generated domain must already be there. A domain the
-/// file doesn't name stays, returned so the caller can say so. A port change to a domain
-/// behind a Ployz login is refused.
+/// the port and login `ployz.ts` gives, and a generated domain must already be there. A
+/// domain the file doesn't name stays, returned so the caller can say so.
 fn ports(
     spec: &RequestedServiceSpec,
     service: &Declared,
@@ -424,8 +431,8 @@ fn ports(
         PortPublication::Ingress { hostname, .. } => Some(hostname.clone()),
         PortPublication::Host { .. } => None,
     };
-    let mut wanted: Vec<(IngressHost, Option<NonZeroU16>)> = service.domains.clone();
-    if let Some(port) = service.generated {
+    let mut wanted: Vec<(IngressHost, Ask)> = service.domains.clone();
+    if let Some(ask) = &service.generated {
         let generated: Vec<IngressHost> = (spec.ports.iter())
             .filter_map(ingress)
             .filter(|hostname| is_generated(hostname, label))
@@ -438,33 +445,28 @@ fn ports(
                 ),
             ));
         }
-        wanted.extend(generated.into_iter().map(|host| (host, port)));
+        wanted.extend(generated.into_iter().map(|host| (host, ask.clone())));
     }
     let fallback = default_port(spec);
-    for (host, port) in &wanted {
+    for (host, ask) in &wanted {
         let held = ports.iter_mut().find_map(|held| match held {
             PortPublication::Ingress {
                 hostname,
                 container_port,
                 login,
                 ..
-            } if hostname == host => Some((container_port, login.is_some())),
+            } if hostname == host => Some((container_port, login)),
             PortPublication::Ingress { .. } | PortPublication::Host { .. } => None,
         });
-        match (held, port) {
-            (Some((held, gated)), Some(port)) if *held != *port => {
-                if gated {
-                    return Err(unsupported(&format!(
-                        "a new port for {name}'s {host}, which asks visitors for a Ployz login"
-                    )));
-                }
-                *held = *port;
+        match held {
+            Some((port, login)) => {
+                *port = ask.port.unwrap_or(*port);
+                *login = ask.login.kept(login.as_ref());
             }
-            (Some(_), _) => {}
-            (None, port) => ports.push(super::domain::new_domain(
+            None => ports.push(super::domain::new_domain(
                 host.clone(),
-                port.unwrap_or(fallback),
-                None,
+                ask.port.unwrap_or(fallback),
+                ask.login.kept(None),
             )),
         }
     }
@@ -744,6 +746,7 @@ fn service(declared: &Value) -> Result<Declared, Error> {
         }
         env.insert(key.clone(), text.to_owned());
     }
+    let generated_login = declared["public"].get("login").unwrap_or(&Value::Null);
     let mut domains = Vec::new();
     for domain in declared["domains"].as_array().into_iter().flatten() {
         let typed = domain["hostname"].as_str().unwrap_or_default();
@@ -752,10 +755,19 @@ fn service(declared: &Value) -> Result<Declared, Error> {
                 "{FILE} gives {name} the domain `{typed}`, which isn't a lowercase hostname."
             ))
         })?;
-        if gates(&domain["login"]) {
-            return Err(unsupported(&format!("a Ployz login on {name}'s {host}")));
-        }
-        domains.push((host, port_of(&domain["port"], &name)?));
+        let login = match &domain["login"] {
+            Value::Null => generated_login,
+            login @ (Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Array(_)
+            | Value::Object(_)) => login,
+        };
+        let ask = Ask {
+            port: port_of(&domain["port"], &name)?,
+            login: login_of(login, &format!("{name}'s {host}"))?,
+        };
+        domains.push((host, ask));
     }
     let generated = match &declared["public"] {
         Value::Null => None,
@@ -763,14 +775,10 @@ fn service(declared: &Value) -> Result<Declared, Error> {
         | Value::Number(_)
         | Value::String(_)
         | Value::Array(_)
-        | Value::Object(_)) => {
-            if gates(&public["login"]) {
-                return Err(unsupported(&format!(
-                    "a Ployz login on {name}'s generated domain"
-                )));
-            }
-            Some(port_of(&public["port"], &name)?)
-        }
+        | Value::Object(_)) => Some(Ask {
+            port: port_of(&public["port"], &name)?,
+            login: login_of(generated_login, &format!("{name}'s generated domain"))?,
+        }),
     };
     Ok(Declared {
         name,
@@ -784,9 +792,24 @@ fn service(declared: &Value) -> Result<Declared, Error> {
     })
 }
 
-/// Whether a domain's `login` asks for a Ployz login: anything but none or `false`.
-fn gates(login: &Value) -> bool {
-    !matches!(login, Value::Null | Value::Bool(false))
+/// What a domain's `login` asks: `true` gates every path, an object the paths it names.
+fn login_of(login: &Value, domain: &str) -> Result<LoginAsk, Error> {
+    fn refused(domain: &str, error: impl std::error::Error + Send + Sync + 'static) -> Error {
+        Error::caused(
+            RpcErrorCode::InvalidArgument,
+            format!("{FILE} gives {domain} a Ployz login that isn't one Ployz can ask for."),
+            error,
+        )
+    }
+    let asked = match login {
+        Value::Null => return Ok(LoginAsk::Unsaid),
+        Value::Bool(false) => return Ok(LoginAsk::Off),
+        Value::Bool(true) => ServiceRouteLogin::default(),
+        asked @ (Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_)) => {
+            serde_json::from_value(asked.clone()).map_err(|error| refused(domain, error))?
+        }
+    };
+    LoginAsk::on(&asked).map_err(|error| refused(domain, error))
 }
 
 fn port_of(port: &Value, name: &ServiceName) -> Result<Option<NonZeroU16>, Error> {
@@ -927,12 +950,8 @@ export default project("shop", { services: [
                 "elsewhere",
             ),
             (
-                r#"service("web", { image: "x", domains: [domain("app.example.com", { login: true })] })"#,
-                "login on web's app.example.com",
-            ),
-            (
-                r#"service("web", { image: "x", domains: [domain.generated({ login: true })] })"#,
-                "login on web's generated domain",
+                r#"service("web", { image: "x", domains: [domain("app.example.com", { login: { open: ["healthz"] } })] })"#,
+                "web's app.example.com a Ployz login",
             ),
         ] {
             let source = format!(
@@ -1141,31 +1160,82 @@ export default project("shop", { services: [
     }
 
     #[test]
-    fn a_domain_behind_a_login_keeps_its_port_or_is_refused_by_name() {
+    fn a_domains_login_is_the_files_or_the_one_it_had() {
         let gated = json!({"mode": "ingress_login", "hostname": "admin.example.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https", "login": {}});
-        let spec = running_with_ports(json!([gated]));
-        let label = "web-production-shop";
-        for (source, refused) in [
-            (r#"domains: [domain("admin.example.com")]"#, false),
+        let generated = json!({"mode": "ingress", "hostname": "web-production-shop.acme-x7q2.ployz.app", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https"});
+        let spec = running_with_ports(json!([gated, generated]));
+        let login = |open: &[&str]| {
+            ServiceRouteLogin {
+                open: open.iter().map(|path| (*path).to_owned()).collect(),
+                ..ServiceRouteLogin::default()
+            }
+            .lowered()
+            .ok()
+        };
+        let logins =
+            |ports: &[PortPublication]| -> Vec<(String, u16, Option<ployz_core::IngressLogin>)> {
+                (ports.iter())
+                    .filter_map(|port| match port {
+                        PortPublication::Ingress {
+                            hostname,
+                            container_port,
+                            login,
+                            ..
+                        } => Some((hostname.to_string(), container_port.get(), login.clone())),
+                        PortPublication::Host { .. } => None,
+                    })
+                    .collect()
+            };
+        let admin = |port, login| ("admin.example.com".to_owned(), port, login);
+        let app = |login| {
             (
-                r#"domains: [domain("admin.example.com", { port: 3000 })]"#,
-                false,
+                "web-production-shop.acme-x7q2.ployz.app".to_owned(),
+                3000,
+                login,
+            )
+        };
+        let new = |login| ("new.example.com".to_owned(), 3000, login);
+        for (source, wanted) in [
+            (
+                r#"domain("admin.example.com")"#,
+                vec![admin(3000, login(&[])), app(None)],
             ),
-            (r#"domains: []"#, false),
             (
-                r#"domains: [domain("admin.example.com", { port: 4000 })]"#,
-                true,
+                r#"domain("admin.example.com", { port: 4000 })"#,
+                vec![admin(4000, login(&[])), app(None)],
+            ),
+            (
+                r#"domain("admin.example.com", { login: false })"#,
+                vec![admin(3000, None), app(None)],
+            ),
+            (
+                r#"domain("admin.example.com", { login: { open: ["/healthz"] } })"#,
+                vec![admin(3000, login(&["/healthz"])), app(None)],
+            ),
+            (
+                r#"domain("new.example.com", { login: true })"#,
+                vec![admin(3000, login(&[])), app(None), new(login(&[]))],
+            ),
+            (
+                r#"domain("new.example.com")"#,
+                vec![admin(3000, login(&[])), app(None), new(None)],
+            ),
+            (
+                r#"domain.generated({ login: { open: ["/healthz"] } })"#,
+                vec![admin(3000, login(&[])), app(login(&["/healthz"]))],
+            ),
+            // A domain that says nothing of a login takes the generated domain's.
+            (
+                r#"domain.generated({ login: true }), domain("new.example.com")"#,
+                vec![admin(3000, login(&[])), app(login(&[])), new(login(&[]))],
             ),
         ] {
             let project = declared_project(&format!(
-                r#"{{ services: [service("web", {{ image: "nginx", {source} }})] }}"#
+                r#"{{ services: [service("web", {{ image: "nginx", domains: [{source}] }})] }}"#
             ));
             let service = project.services.first().unwrap();
-            match (ports(&spec, service, label), refused) {
-                (Ok((made, _)), false) => assert_eq!(made, spec.ports, "{source}"),
-                (Err(error), true) => assert!(error.to_string().contains("admin.example.com")),
-                (result, _) => panic!("{source}: {:?}", result.map(|(made, _)| made)),
-            }
+            let (made, _) = ports(&spec, service, "web-production-shop").unwrap();
+            assert_eq!(logins(&made), wanted, "{source}");
         }
     }
 
@@ -1226,6 +1296,15 @@ export default project("shop", { services: [
             (
                 ports(vec![domain("shop.example.com"), domain("api.example.com")]),
                 None,
+            ),
+            // The file asks a login of a domain staged without one.
+            (
+                ports(vec![super::super::domain::new_domain(
+                    IngressHost::parse("shop.example.com").unwrap(),
+                    NonZeroU16::new(80).unwrap(),
+                    ServiceRouteLogin::default().lowered().ok(),
+                )]),
+                Some("shop.example.com"),
             ),
             (
                 mounts(vec![mount("/a"), mount("/c")]),
