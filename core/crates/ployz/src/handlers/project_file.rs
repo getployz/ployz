@@ -24,9 +24,9 @@ use ployz_core::{
 use ployz_project::{EvalError, Evaluation, Modules};
 use serde_json::{Value, json};
 
-use super::authoring::{Authoring, Named, Typed};
+use super::authoring::{Authoring, Named};
 use super::domain::{Held, LoginAsk};
-use super::setting::Setting;
+use super::setting::{Setting, To};
 use super::{Error, leaf_matches, place, review, runtime};
 use crate::cli::{base, value};
 use crate::ui::{self, Answer, Done};
@@ -269,33 +269,12 @@ fn changes(
                 ));
             }
         }
-        stage_all(authoring, &mut patch, &named, settings)?;
-        // A variable the file dropped goes, once its other settings are landed.
-        let staged = match &named {
-            Named::Running { id, specs, .. } => (specs.iter())
-                .map(|spec| super::setting::with_staged(spec, &patch, *id))
-                .collect(),
-            Named::Draft(_) => Vec::new(),
-        };
-        let dropped = dropped_vars(service, &staged)
-            .into_iter()
-            .map(|key| (Setting::Var(key), Typed::Unset))
-            .collect();
-        stage_all(authoring, &mut patch, &named, dropped)?;
-        let named = match running {
-            true => authoring.named(&base, &patch, service.name.as_str())?,
-            false => (patch.new_services().iter())
-                .find(|draft| draft.name == service.name)
-                .map(|draft| Named::Draft(Box::new(draft.clone())))
-                .expect("staged above"),
-        };
         let label = generated_label(&service.name, environment, &project.name);
         let (configs, mounts) = files_of(project, &service.name)?;
         let mut kept = (BTreeSet::new(), BTreeSet::new());
-        Authoring::reshape(&mut patch, named, "domains and config files", |spec| {
-            let (ports, domains) = ports(spec, service, &label, &held)?;
-            spec.ports = ports;
-            kept.0.extend(domains);
+        Authoring::reshape(&mut patch, named, "settings", |spec| {
+            kept.0
+                .extend(land(spec, service, &settings, &label, &held)?);
             kept.1.extend(declare_files(spec, &configs, &mounts)?);
             Ok(())
         })?;
@@ -333,46 +312,53 @@ fn changes(
     Ok(patch)
 }
 
-fn stage_all(
-    authoring: &Authoring,
-    patch: &mut Patch,
-    named: &Named,
-    settings: Vec<(Setting, Typed)>,
-) -> Result<(), Error> {
-    for (setting, typed) in settings {
-        // A draft takes each edit on top of the last.
-        let named = match named {
-            Named::Draft(draft) => (patch.new_services().iter())
-                .find(|staged| staged.name == draft.name)
-                .cloned()
-                .map_or_else(|| named.clone(), |draft| Named::Draft(Box::new(draft))),
-            running @ Named::Running { .. } => running.clone(),
-        };
-        authoring.stage(patch, named, &setting, typed)?;
+/// Land what `service` declares on `spec`: its `settings`, no variable it leaves out, and its
+/// domains, returning those the file doesn't name. The health check goes first and comes back
+/// last: a PORT it read can go with it, and one given no port probes what the domains reach.
+fn land(
+    spec: &mut RequestedServiceSpec,
+    service: &Declared,
+    settings: &[(Setting, Option<String>)],
+    label: &str,
+    held: &[Held],
+) -> Result<Vec<IngressHost>, Error> {
+    let (checks, settings): (Vec<_>, Vec<_>) =
+        (settings.iter()).partition(|(setting, _)| *setting == Setting::Healthcheck);
+    let write = |spec: &mut RequestedServiceSpec, (setting, text): &(Setting, Option<String>)| {
+        setting.write(spec, text.clone().map_or(To::Unset, To::Text))
+    };
+    for (check, _) in &checks {
+        check.write(spec, To::Unset)?;
     }
-    Ok(())
+    for setting in settings {
+        write(spec, setting)?;
+    }
+    (spec.container.environment)
+        .retain(|key, value| value.is_sealed() || service.env.contains_key(key));
+    let (ports, kept) = ports(spec, service, label, held)?;
+    spec.ports = ports;
+    for check in checks {
+        write(spec, check)?;
+    }
+    Ok(kept)
 }
 
-/// What `service` sets, in staging order: variables before the settings that read them,
-/// such as an HTTP check that probes PORT. A setting the file can declare but doesn't goes
+/// What `service` sets, `None` for a default. A setting the file can declare but doesn't goes
 /// back to its default on a running Service, except a healthcheck it never had set.
-fn declared_settings(service: &Declared, named: &Named) -> Vec<(Setting, Typed)> {
+fn declared_settings(service: &Declared, named: &Named) -> Vec<(Setting, Option<String>)> {
     let mut settings = vec![
-        (Setting::Image, Typed::Text(service.image.clone())),
-        (
-            Setting::Command,
-            service.start.clone().map_or(Typed::Unset, Typed::Text),
-        ),
+        (Setting::Image, Some(service.image.clone())),
+        (Setting::Command, service.start.clone()),
     ];
     if let Some(replicas) = &service.replicas {
-        settings.push((Setting::Replicas, Typed::Text(replicas.clone())));
+        settings.push((Setting::Replicas, Some(replicas.clone())));
     }
     for (key, value) in &service.env {
-        settings.push((Setting::Var(key.clone()), Typed::Text(value.clone())));
+        settings.push((Setting::Var(key.clone()), Some(value.clone())));
     }
     for (setting, declared) in &service.settings {
-        let typed = match (declared, named) {
-            (Some(text), _) => Typed::Text(text.clone()),
+        let text = match (declared, named) {
+            (Some(text), _) => Some(text.clone()),
             // A new Service starts with every default.
             (None, Named::Draft(_)) => continue,
             // No healthcheck declared leaves the image's own, unless one was set.
@@ -387,9 +373,9 @@ fn declared_settings(service: &Declared, named: &Named) -> Vec<(Setting, Typed)>
             {
                 continue;
             }
-            (None, Named::Running { .. }) => Typed::Unset,
+            (None, Named::Running { .. }) => None,
         };
-        settings.push((setting.clone(), typed));
+        settings.push((setting.clone(), text));
     }
     settings
 }
@@ -398,33 +384,18 @@ fn declared_settings(service: &Declared, named: &Named) -> Vec<(Setting, Typed)>
 /// back to their default.
 fn resets(
     service: &Declared,
-    settings: &[(Setting, Typed)],
+    settings: &[(Setting, Option<String>)],
     specs: &[ployz_core::RequestedServiceSpec],
 ) -> Vec<Setting> {
     (settings.iter())
-        .filter(|(setting, typed)| {
-            *typed == Typed::Unset
+        .filter(|(setting, text)| {
+            text.is_none()
                 && service.settings.iter().any(|(owned, _)| owned == setting)
                 && specs.iter().any(|spec| {
-                    (setting.edits(spec, super::setting::To::Unset))
-                        .is_ok_and(|edits| !edits.is_empty())
+                    (setting.edits(spec, To::Unset)).is_ok_and(|edits| !edits.is_empty())
                 })
         })
         .map(|(setting, _)| setting.clone())
-        .collect()
-}
-
-/// The plain variables `staged`, the running specs with the file's settings landed, hold
-/// and the file doesn't declare. Unsetting a PORT an HTTP check reads gives it the default
-/// port again, as a Deploy of that check does, so a second apply changes nothing.
-fn dropped_vars(
-    service: &Declared,
-    staged: &[ployz_core::RequestedServiceSpec],
-) -> BTreeSet<String> {
-    (staged.iter())
-        .flat_map(|spec| spec.container.environment.iter())
-        .filter(|(key, value)| !value.is_sealed() && !service.env.contains_key(*key))
-        .map(|(key, _)| key.clone())
         .collect()
 }
 
@@ -1110,24 +1081,8 @@ export default project("shop", { services: [
         spec: &ployz_core::RequestedServiceSpec,
     ) -> ployz_core::RequestedServiceSpec {
         let mut spec = spec.clone();
-        let write = |spec: &mut ployz_core::RequestedServiceSpec,
-                     settings: Vec<(Setting, Typed)>| {
-            for (setting, typed) in settings {
-                let to = match typed {
-                    Typed::Text(text) => super::super::setting::To::Text(text),
-                    Typed::Unset => super::super::setting::To::Unset,
-                    Typed::Secret(_) => unreachable!("ployz.ts holds no secret"),
-                };
-                setting.write(spec, to).unwrap();
-            }
-        };
         let settings = declared_settings(service, &running(&spec));
-        write(&mut spec, settings);
-        let dropped = dropped_vars(service, std::slice::from_ref(&spec))
-            .into_iter()
-            .map(|key| (Setting::Var(key), Typed::Unset))
-            .collect();
-        write(&mut spec, dropped);
+        land(&mut spec, service, &settings, "web-production-shop", &[]).unwrap();
         spec
     }
 
@@ -1146,7 +1101,7 @@ export default project("shop", { services: [
             &[],
         );
         let settings = declared_settings(&silent, &running(&spec));
-        assert!(settings.contains(&(Setting::CpuLimit, Typed::Unset)));
+        assert!(settings.contains(&(Setting::CpuLimit, None)));
         assert_eq!(
             resets(&silent, &settings, &[spec.clone()]),
             [Setting::Healthcheck, Setting::CpuLimit]
@@ -1164,29 +1119,57 @@ export default project("shop", { services: [
     }
 
     #[test]
-    fn a_check_that_reads_port_probes_the_files_port_and_a_second_apply_changes_nothing() {
-        let spec =
+    fn a_check_given_no_port_probes_the_files_and_a_second_apply_changes_nothing() {
+        let new =
             super::super::setting::draft(&ServiceName::parse("web").unwrap(), "nginx:1.29-alpine");
         let check = Some(r#"{"path":"/health"}"#);
-        for env in [&[("PORT", "3000")][..], &[]] {
-            let service = declared(&[(Setting::Healthcheck, check)], env);
-            let once = applied(&service, &spec);
-            let Some(ployz_core::HealthcheckSpec::Http(probe)) = &once.container.healthcheck else {
-                panic!("an HTTP check");
-            };
-            let port = env.first().map_or("8080", |(_, port)| *port);
-            assert_eq!(probe.port.to_string(), port);
-            assert_eq!(
-                once.container.environment.get("PORT"),
-                Some(&ployz_core::EnvValue::Text(port.into()))
-            );
-            assert_eq!(applied(&service, &once), once, "{env:?}");
+        let port = |port: u16| NonZeroU16::new(port).unwrap();
+        // Each on what the one before left: PORT, the domain's port, then the port probed
+        // and the PORT the app gets.
+        let mut spec = new.clone();
+        for (env, domain, probed, given) in [
+            (&[("PORT", "3000")][..], None, 3000, Some("3000")),
+            (&[], None, 8080, Some("8080")),
+            (&[], Some(Some(3000)), 3000, None),
+            (&[], Some(Some(4000)), 4000, None),
+            (&[], Some(None), 4000, None),
+        ] {
+            let mut service = declared(&[(Setting::Healthcheck, check)], env);
+            service.domains = Vec::from_iter(domain.map(|to: Option<u16>| {
+                let ask = Ask {
+                    port: to.map(port),
+                    login: LoginAsk::Unsaid,
+                };
+                (IngressHost::parse("app.example.com").unwrap(), ask)
+            }));
+            for spec in [&spec, &new] {
+                // A new domain given no port reaches 80.
+                let probed = match (domain, spec.ports.is_empty()) {
+                    (Some(None), true) => 80,
+                    _ => probed,
+                };
+                let once = applied(&service, spec);
+                let Some(ployz_core::HealthcheckSpec::Http(probe)) = &once.container.healthcheck
+                else {
+                    panic!("an HTTP check");
+                };
+                assert_eq!(probe.port, port(probed), "{env:?} {domain:?}");
+                assert_eq!(
+                    once.container.environment.get("PORT"),
+                    given
+                        .map(|port| ployz_core::EnvValue::Text(port.into()))
+                        .as_ref(),
+                    "{env:?} {domain:?}"
+                );
+                assert_eq!(applied(&service, &once), once, "{env:?} {domain:?}");
+            }
+            spec = applied(&service, &spec);
         }
         // Dropping PORT from the file probes the default port again; dropping the check too
         // drops the PORT it set.
         let with_port = applied(
             &declared(&[(Setting::Healthcheck, check)], &[("PORT", "3000")]),
-            &spec,
+            &new,
         );
         let dropped = applied(&declared(&[(Setting::Healthcheck, check)], &[]), &with_port);
         assert_eq!(
