@@ -83,6 +83,36 @@ if PATH="$TMP/bin:$PATH" DIST="$TMP/dist" bash "$ROOT/scripts/publish-github-rel
 fi
 grep -Fq 'release asset set differs' "$TMP/error"
 [ ! -e "$GH_CALLS" ]
+# An artifact unpacks inside its own directory, whatever its entries are named.
+python3 - "$TMP/artifact.zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as artifact:
+    artifact.writestr("dist/checksums.txt", "built")
+    artifact.writestr("x/../../checkout/script.sh", "built")
+    link = zipfile.ZipInfo("link")
+    link.create_system, link.external_attr = 3, 0o120777 << 16
+    artifact.writestr(link, "../checkout")
+PY
+mkdir -p "$TMP/checkout" "$TMP/fetch"
+echo source > "$TMP/checkout/script.sh"
+printf '#!/bin/sh\ncat "%s"\n' "$TMP/artifact.zip" > "$TMP/fetch/gh"
+# Zig comes only from an archive with the pinned checksum.
+cat > "$TMP/fetch/curl" <<'SH'
+#!/bin/sh
+while [ "$1" != -o ]; do shift; done
+echo 'another archive' > "$2"
+SH
+chmod 0755 "$TMP/fetch/gh" "$TMP/fetch/curl"
+PATH="$TMP/fetch:$PATH" GITHUB_REPOSITORY=o/r bash "$ROOT/scripts/unpack-artifact.sh" 1 "$TMP/unpacked"
+[ "$(cat "$TMP/unpacked/dist/checksums.txt")" = built ]
+[ "$(cat "$TMP/checkout/script.sh")" = source ]
+[ ! -L "$TMP/unpacked/link" ]
+if PATH="$TMP/fetch:$PATH" bash "$ROOT/scripts/install-zig.sh" "$TMP/zig" > "$TMP/error" 2>&1; then
+    echo 'installed a Zig archive with another checksum' >&2
+    exit 1
+fi
+grep -Fq 'did not serve the pinned' "$TMP/error"
+[ ! -e "$TMP/zig" ]
 # Channel pointers only move forward: beta follows a newer stable, an older-line fix moves only
 # its own line, and the ployz.sh site serves both the line and unscoped pointers.
 (

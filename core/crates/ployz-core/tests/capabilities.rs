@@ -82,6 +82,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: an older daemon refuses the unknown call, naming the capability, and holds no rule",
     ),
     (
+        "ployz.rule.hold.end.v1",
+        "refused legibly: an older daemon refuses to hold an ended rule and keeps the live one, so whoever turns a rule off names that Server to upgrade",
+    ),
+    (
         "ployz.build.source.held-rule.v1",
         "gated: a driver builds a push only on a rule Server that advertises it, and reports the push unbuilt when none does",
     ),
@@ -200,6 +204,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.ingress.login.v1",
         "gated: a Deploy of a Service with a Ployz login domain is refused while any ingress Server lacks it, naming those Servers to upgrade, since an older Ingress Proxy can't read the publication and keeps serving its last config",
+    ),
+    (
+        "ployz.ingress.login.sites.v1",
+        "claims nothing: an older daemon sends every visitor to the site of the first passkey it trusts, so a visitor whose passkey is of another site can't sign in there and uses `ployz open`",
     ),
     (
         "ployz.service.command-modes.v1",

@@ -8,7 +8,8 @@ import { Input } from "#/components/ui/input";
 import { toErrorMessage } from "#/lib/error-message";
 import { useStaging } from "../live-cluster-provider";
 
-const NAME = /^[a-z][a-z0-9-]{0,62}$/u;
+export const NAME = /^[a-z][a-z0-9-]{0,62}$/u;
+export const NAME_RULE = "A name is lowercase letters, digits and hyphens, starting with a letter.";
 
 /** A new Service from an image, staged in the inbox until a Deploy starts it, as `ployz service add` stages one. */
 export function AddService({ namespace, taken }: { namespace: string; taken: ReadonlySet<string> }) {
@@ -19,7 +20,7 @@ export function AddService({ namespace, taken }: { namespace: string; taken: Rea
   const [problem, setProblem] = useState<string | null>(null);
   const submit = () => {
     const typed = name.trim();
-    if (!NAME.test(typed)) return setProblem("A name is lowercase letters, digits and hyphens, starting with a letter.");
+    if (!NAME.test(typed)) return setProblem(NAME_RULE);
     if (taken.has(typed)) return setProblem(`${typed} is already a service here.`);
     let checked: string;
     try {

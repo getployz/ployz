@@ -1,8 +1,9 @@
-//! How a browser tells a Server of its Cluster from one that only reports the Cluster's
+//! How a browser or the CLI tells a Server of its Cluster from one that only reports the Cluster's
 //! public key: a nonce sealed to the key for one management connection.
 
 use std::fmt;
 
+use rand_core::TryRngCore as _;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -66,6 +67,19 @@ base64_newtype!(
 pub struct ProofNonce([u8; 32]);
 
 impl ProofNonce {
+    /// A fresh nonce from the operating system's randomness.
+    ///
+    /// # Panics
+    /// When the operating system has no randomness to give.
+    #[must_use]
+    pub fn random() -> Self {
+        let mut bytes = [0; 32];
+        rand_core::OsRng
+            .try_fill_bytes(&mut bytes)
+            .expect("the operating system gives randomness");
+        Self(bytes)
+    }
+
     #[must_use]
     pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)

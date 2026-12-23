@@ -12,7 +12,7 @@ function open(environment: Record<string, EnvValue> = {}, cluster: string | null
   const staged: PatchEdit[] = [];
   const spec = { name: "web", mode: { mode: "replicated", replicas: 1 }, container: { image: "nginx", pull_policy: "missing", environment } } as RequestedServiceSpec;
   render(<Variables namespace="shop--production" cluster={cluster} sealed={new Set()} disabled={false} onStage={(edit, also = []) => staged.push(...also, edit)}
-    service={{ key: "web", id: "web", name: "web", spec, copies: [], edits: [], removing: false, isNew: false, mixed: false }} />);
+    service={{ key: "web", id: "web", name: "web", spec, copies: [], source: null, edits: [], removing: false, isNew: false, mixed: false }} />);
   return staged;
 }
 

@@ -90,6 +90,7 @@ const rawFields = {
   verifyPostshibaOrigin: optional(Config.url("PLOYZ_VERIFY_POSTSHIBA_ORIGIN")),
   verifyMetrics: optional(Config.string("PLOYZ_VERIFY_METRICS")),
   verifyRuntime: optional(Config.string("PLOYZ_VERIFY_RUNTIME")),
+  verifyAddFromGithub: optional(Config.string("PLOYZ_VERIFY_ADD_FROM_GITHUB")),
   verifyProbeAllow: optional(Config.string("PLOYZ_VERIFY_PROBE_ALLOW")),
   dialSampleN: optional(Config.string("PLOYZ_DIAL_SAMPLE_N")),
   polarAccessToken: optional(
@@ -308,8 +309,8 @@ const resolveGithubAuthority = Effect.fn("Config.resolveGithubAuthority")(functi
  */
 const resolveVerify = (input: Effect.Success<typeof loadRawConfig>) =>
   import.meta.env.DEV
-    ? { metrics: input.verifyMetrics === "1", runtime: input.verifyRuntime === "1" || input.verifyRuntime === "kin", runtimeFixture: input.verifyRuntime === "kin" ? "kin" as const : "shop" as const, probeAllow: input.verifyProbeAllow ?? "" }
-    : { metrics: false, runtime: false, runtimeFixture: "shop" as const, probeAllow: "" };
+    ? { metrics: input.verifyMetrics === "1", runtime: input.verifyRuntime === "1" || input.verifyRuntime === "kin", runtimeFixture: input.verifyRuntime === "kin" ? "kin" as const : "shop" as const, probeAllow: input.verifyProbeAllow ?? "", addFromGithub: input.verifyAddFromGithub === "1" }
+    : { metrics: false, runtime: false, runtimeFixture: "shop" as const, probeAllow: "", addFromGithub: false };
 
 /** One dial in this many gets sampled timing; anything but a whole number from 1 to 10,000 is 100. */
 const resolveDialSampleRate = (value: string | undefined) => {

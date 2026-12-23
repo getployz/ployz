@@ -6,10 +6,13 @@ use axum::{
 };
 use ployz_core::IngressHost;
 use serde_json::json;
+use url::{Position, Url};
 
 pub(super) enum Page<'a> {
+    /// `links` holds one sign-in for each site whose passkeys this Server trusts, since a
+    /// browser offers a passkey only to the site it was made on.
     SignIn {
-        link: Option<String>,
+        links: Vec<Url>,
         device_refused: bool,
     },
     NoAccess {
@@ -24,7 +27,7 @@ struct Shown {
     code: &'static str,
     title: &'static str,
     lede: String,
-    action: Option<(String, &'static str)>,
+    actions: Vec<(String, String)>,
     own: &'static str,
 }
 
@@ -33,22 +36,33 @@ impl Page<'_> {
         let private = format!("{host} is private to your organization.");
         match self {
             Self::SignIn {
-                link,
+                links,
                 device_refused,
             } => Shown {
                 status: StatusCode::UNAUTHORIZED,
                 code: "LOGIN_REQUIRED",
                 title: "Sign in to continue",
-                lede: match (link, device_refused) {
+                lede: match (links.as_slice(), device_refused) {
                     (_, true) => format!("<code>ployz open</code> can't sign in to {host}."),
-                    (None, false) => {
+                    ([], false) => {
                         format!("{private} Open it with <code>ployz open {host}</code>.")
                     }
-                    (Some(_), false) => private,
+                    ([_], false) => private,
+                    (_, false) => format!("{private} Choose where you made your passkey."),
                 },
-                action: link
-                    .as_ref()
-                    .map(|link| (escape(link), "Continue with Ployz")),
+                actions: links
+                    .iter()
+                    .map(|link| {
+                        let site = match links.as_slice() {
+                            [_] => "Ployz",
+                            _ => &link[Position::BeforeHost..Position::AfterPort],
+                        };
+                        (
+                            escape(link.as_str()),
+                            format!("Continue with {}", escape(site)),
+                        )
+                    })
+                    .collect(),
                 own: "<p>Is this your app?</p><p><b>Its domain requires a Ployz login.</b></p><p>Turn it off in the service's domain settings.</p>",
             },
             Self::NoAccess { to } => {
@@ -59,7 +73,7 @@ impl Page<'_> {
                     code: "NO_ACCESS",
                     title: "You don't have access",
                     lede: private,
-                    action: Some((escape(&retry), "Try again")),
+                    actions: vec![(escape(&retry), "Try again".to_owned())],
                     own: "<p>Ask an owner or admin to trust your passkey in <b>Settings → Security</b>.</p>",
                 }
             }
@@ -68,7 +82,7 @@ impl Page<'_> {
                 code: "BAD_REQUEST",
                 title: "This link isn't valid",
                 lede: "Check the address and try again.".to_owned(),
-                action: None,
+                actions: Vec::new(),
                 own: "",
             },
             Self::CrossSite => Shown {
@@ -76,7 +90,7 @@ impl Page<'_> {
                 code: "CROSS_SITE",
                 title: "This request came from another site",
                 lede: format!("{host} only accepts changes sent from its own pages."),
-                action: None,
+                actions: Vec::new(),
                 own: "",
             },
         }
@@ -108,7 +122,7 @@ impl Page<'_> {
             title = shown.title,
             lede = shown.lede,
         );
-        if let Some((href, label)) = &shown.action {
+        for (href, label) in &shown.actions {
             let _ = writeln!(body, "  <a class=\"btn\" href=\"{href}\">{label}</a>");
         }
         if !shown.own.is_empty() {

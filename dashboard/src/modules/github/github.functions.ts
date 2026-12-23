@@ -9,6 +9,7 @@ import {
   getGithubRepoAccessState,
   listGithubBranches,
   listGithubCommits,
+  listGithubFolders,
   resolveGithubCommitRef,
   listGithubRepositories,
   requestGithubRepoSync,
@@ -84,6 +85,14 @@ export const githubRepositoryOwnerServerFn = createServerFn({ method: "GET" })
     repository: Schema.NonEmptyString.check(Schema.isMaxLength(500)),
   })))
   .handler(({ context, data }) => runActor(context, githubRepositoryOwner(context.actor, data)));
+
+export const listGithubFoldersServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({
+    ...RepositoryIdentity.fields,
+    branch: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  })))
+  .handler(({ context, data }) => runActor(context, listGithubFolders(context.actor, data)));
 
 export const listGithubCommitsServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
