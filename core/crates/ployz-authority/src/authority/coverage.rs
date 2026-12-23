@@ -43,8 +43,8 @@ use crate::{
     SHARE_SEALING_KEY_CAPABILITY, SIGNED_VERSION_CAPABILITY, SIGNED_VERSION_PROPOSAL_CAPABILITY,
     SNAPSHOT_VOLUME_CAPABILITY, TAIL_LOGS_CAPABILITY, TRASH_APPROVAL_CAPABILITY,
     UPDATE_CONTAINER_LIMITS_CAPABILITY, UPDATE_CONTAINER_PLACEMENT_CAPABILITY,
-    UPDATE_MACHINE_CAPABILITY, UPGRADE_EXACT_CAPABILITY, WRAP_RECOVERY_COPY_CAPABILITY,
-    WRAP_SEALING_KEY_CAPABILITY,
+    UPDATE_MACHINE_CAPABILITY, UPGRADE_EXACT_CAPABILITY, VOLUME_DELETE_APPROVAL_CAPABILITY,
+    WRAP_RECOVERY_COPY_CAPABILITY, WRAP_SEALING_KEY_CAPABILITY,
 };
 
 /// A statement a trusted key signs that admits an Operator's call.
@@ -63,6 +63,7 @@ pub enum Statement {
     Recovery,
     Removal,
     Backups,
+    VolumeDelete,
 }
 
 impl Statement {
@@ -79,6 +80,7 @@ impl Statement {
             Self::PrivateAccess => &[PRIVATE_ACCESS_APPROVAL_CAPABILITY],
             Self::Copy => &[SEED_COPY_CAPABILITY],
             Self::Trash => &[TRASH_APPROVAL_CAPABILITY],
+            Self::VolumeDelete => &[VOLUME_DELETE_APPROVAL_CAPABILITY],
             Self::TrashInto | Self::Recovery => &[],
             Self::Removal | Self::Backups => &[],
         }
@@ -192,11 +194,15 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (LIST_VOLUMES_CAPABILITY, Read),
     (
         REMOVE_VOLUME_CAPABILITY,
-        Bound("residual: a drop; the data waits 7 days in the Server's Trash"),
+        Bound(
+            "residual: a drop; a Managed Volume's data waits 7 days in the Server's Trash, and a Volume with no Trash takes a person's approval",
+        ),
     ),
     (
         REMOVE_VOLUME_EXACT_CAPABILITY,
-        Bound("residual: a drop; the data waits 7 days in the Server's Trash"),
+        Bound(
+            "residual: a drop; a Managed Volume's data waits 7 days in the Server's Trash, and a Volume with no Trash takes a person's approval",
+        ),
     ),
     (
         CLOSE_PREVIEW_CAPABILITY,
@@ -208,7 +214,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (LIST_KEPT_VOLUMES_CAPABILITY, Read),
     (
         REMOVE_KEPT_VOLUMES_CAPABILITY,
-        Bound("residual: a drop of data no Container mounts; the data leaves no Machine"),
+        Signed(&[Statement::VolumeDelete]),
     ),
     (INSPECT_VOLUME_COPY_CAPABILITY, Read),
     (SEED_VOLUME_CAPABILITY, Full),
@@ -640,16 +646,28 @@ pub const CASES: &[Case] = &[
         Expected::Served,
     ),
     case(
+        REMOVE_VOLUME_CAPABILITY,
+        "no Trash, no approval",
+        "a RemoveVolume of a plain Docker Volume with no person's approval, from Cloud",
+        Expected::Refused(&[VOLUME_DELETE_APPROVAL_CAPABILITY]),
+    ),
+    case(
         REMOVE_VOLUME_EXACT_CAPABILITY,
         "any Volume",
         "a RemoveVolumeExact of a Docker Volume",
         Expected::Served,
     ),
     case(
+        REMOVE_VOLUME_EXACT_CAPABILITY,
+        "no Trash, no approval",
+        "a RemoveVolumeExact of a plain Docker Volume with no person's approval, from Cloud",
+        Expected::Refused(&[VOLUME_DELETE_APPROVAL_CAPABILITY]),
+    ),
+    case(
         REMOVE_KEPT_VOLUMES_CAPABILITY,
-        "any Kept Volume",
-        "a RemoveKeptVolumes of an anonymous Volume this Machine kept",
-        Expected::Served,
+        "no approval",
+        "a RemoveKeptVolumes of an anonymous Volume this Machine kept, with no person's approval, from Cloud",
+        Expected::Refused(&[VOLUME_DELETE_APPROVAL_CAPABILITY]),
     ),
     case(
         SEED_VOLUME_CAPABILITY,

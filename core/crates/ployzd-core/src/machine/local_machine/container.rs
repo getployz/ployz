@@ -14,6 +14,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use tracing::Instrument as _;
 
+use ployz_core::authority::{Signed, VolumeDeleteApproval};
 use ployz_core::{
     AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
     ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
@@ -914,9 +915,15 @@ impl LocalMachine {
         &self,
         name: DockerVolumeName,
         force: bool,
+        approval: Option<Signed<VolumeDeleteApproval>>,
     ) -> Result<VolumeRemoved, Error> {
         self.finish_mutation(move |local| async move {
             let volumes = local.docker()?.volumes();
+            if let Some(found) = volumes.untrashed(&name).await? {
+                local
+                    .admit_volume_delete(approval.as_ref(), vec![(name.clone(), found)])
+                    .await?;
+            }
             if let Err(error) = volumes.remove_volume(&name, force).await {
                 // A root restored from the Trash that no Create took up is hidden from
                 // Docker, so only the plugin can move it back to the Trash. The plugin's
@@ -955,6 +962,7 @@ impl LocalMachine {
         name: DockerVolumeName,
         expected: ployz_core::VolumeIncarnation,
         force: bool,
+        approval: Option<Signed<VolumeDeleteApproval>>,
     ) -> Result<VolumeRemoved, Error> {
         self.finish_volume_delete(move |local| async move {
             let volumes = local.docker()?.volumes();
@@ -981,6 +989,11 @@ impl LocalMachine {
                 .with_details(serde_json::json!({ "reason": "volume_unreadable" }))
                 .into()),
                 VolumeDelete::Delete => {
+                    if let Some(found) = volumes.untrashed(&name).await? {
+                        local
+                            .admit_volume_delete(approval.as_ref(), vec![(name.clone(), found)])
+                            .await?;
+                    }
                     volumes.remove_volume(&name, force).await?;
                     Ok(VolumeRemoved {})
                 }
@@ -1170,6 +1183,14 @@ impl LocalMachine {
         covers: Option<std::collections::BTreeSet<ployz_core::Namespace>>,
     ) -> Result<KeptVolumesRemoved, Error> {
         self.finish_mutation(move |local| async move {
+            let volumes = local.docker()?.volumes();
+            let mut asked = Vec::with_capacity(request.volumes.len());
+            for name in &request.volumes {
+                asked.push((name.clone(), volumes.designated(name).await?));
+            }
+            local
+                .admit_volume_delete(request.approval.as_ref(), asked)
+                .await?;
             Ok(KeptVolumesRemoved {
                 results: local
                     .docker()?

@@ -4,7 +4,7 @@
 //! keys it trusts, checks every bound field against the request in hand, and keeps
 //! its own record of what it already acted on. Joins, key changes, signed versions,
 //! automatic deploy rules, copies of a Volume and a Trash's restores, restores into a new
-//! Volume and empties each have a
+//! Volume and empties, and deletes of Volumes that have no Trash each have a
 //! statement type here, and
 //! [`TrustedKeys::covers`] says which trusted key may sign each. A proposal signs an ordered plan
 //! of steps once, and each step travels unsigned with the bundle in its envelope.
@@ -39,6 +39,7 @@ pub mod trusted_key;
 pub mod validity;
 pub mod version;
 pub mod version_draft;
+pub mod volume_delete;
 
 pub use crate::backup::RecordDigest;
 use crate::canonical;
@@ -109,6 +110,9 @@ pub use trusted_key::{
     TrustedKeys, TrustedPasskey,
 };
 pub use version::{Budget, Charged, ServiceVersion, Start, VersionAdmitted, VersionFacts};
+pub use volume_delete::{
+    VolumeCopyRef, VolumeDeleteApproval, VolumeDeleteFacts, VolumeDeleteTerms,
+};
 
 #[cfg(test)]
 #[path = "newtype_wire_tests.rs"]

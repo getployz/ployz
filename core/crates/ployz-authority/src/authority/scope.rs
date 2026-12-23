@@ -249,6 +249,8 @@ pub enum Ask<'a> {
     Recovery,
     Removal,
     MirrorStop,
+    /// Named Volumes that have no Trash, deleted for good on one Machine.
+    VolumeDelete,
     Login,
 }
 
@@ -276,6 +278,7 @@ impl Ask<'_> {
             Self::Recovery => "the Sealing Key's recovery",
             Self::Removal => "a Server's removal",
             Self::MirrorStop => "a mirror's removal",
+            Self::VolumeDelete => "a delete of a Volume for good",
             Self::Login => "a login to a domain",
         }
     }
@@ -291,7 +294,8 @@ impl Ask<'_> {
             | Self::Selected
             | Self::Copy
             | Self::Trash
-            | Self::MirrorStop => CapSet::bit(Cap::Spec),
+            | Self::MirrorStop
+            | Self::VolumeDelete => CapSet::bit(Cap::Spec),
             Self::Key | Self::Recovery => CapSet::bit(Cap::Key),
             Self::Join | Self::PrivateAccess | Self::Backups | Self::Restore | Self::TrashInto => {
                 CapSet::bit(Cap::Join)

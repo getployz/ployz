@@ -551,6 +551,27 @@ impl Volumes {
         }
     }
 
+    /// The copy `name` designates when deleting it destroys its data at once, or `None` when
+    /// it is absent or the plugin serves it, so its data goes to the Trash.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Docker's inspection fails for any reason but an absent Volume.
+    pub(crate) async fn untrashed(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Option<Designated<VolumeIncarnation>>, Error> {
+        match decode_volume(self.docker.client.inspect_volume(name.as_str()).await) {
+            Ok(volume) if volume.driver == "ployz" => Ok(None),
+            Ok(volume) => Ok(Some(match incarnation(&volume).await {
+                Copy::Known(incarnation) => Designated::Copy(incarnation),
+                Copy::Untold | Copy::Unread(_) => Designated::Unreadable,
+            })),
+            Err(error) if volume_not_found(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Drop Docker's record of a Volume the plugin no longer serves. A name Docker
     /// never had is already forgotten.
     ///

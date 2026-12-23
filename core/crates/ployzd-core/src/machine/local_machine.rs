@@ -280,6 +280,10 @@ pub enum Error {
     /// approval of that entry, Volume and birth on this Server.
     #[error("This Server restores its Trash into a new Volume only with your approval: {0}")]
     TrashIntoRefused(ployz_core::authority::AuthorityRefusal),
+    /// Device enforcement refused an Operator's delete of a Volume that has no Trash without a
+    /// person's approval of that copy on this Server.
+    #[error("This Server deletes a volume that skips the Trash only with your approval: {0}")]
+    VolumeDeleteRefused(ployz_core::authority::AuthorityRefusal),
     #[error("{}", removal_refusal(.0))]
     RemovalRefused(ployz_core::authority::AuthorityRefusal),
     /// Device enforcement refused an Operator's stop or forget of a Mirror without a

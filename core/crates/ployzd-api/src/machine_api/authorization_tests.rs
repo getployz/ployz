@@ -322,6 +322,27 @@ fn proven_elsewhere(case: &Case) -> bool {
 }
 
 /// The request a case sends, after any state the case needs is set up on `machine`.
+/// A plain Docker Volume `app_plain` on `machine`, and which copy it is.
+fn plain_volume(machine: &Enforcing) -> ployz_core::VolumeIncarnation {
+    let home = machine.data_dir.join("app_plain");
+    std::fs::create_dir_all(home.join("_data")).unwrap();
+    machine.fake.volumes.lock().unwrap().insert(
+        "app_plain".to_owned(),
+        json!({"Name": "app_plain", "Driver": "local", "Mountpoint": home.join("_data")}),
+    );
+    let home = std::fs::symlink_metadata(home).unwrap();
+    let born = home
+        .created()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    ployz_core::VolumeIncarnation::docker(
+        i64::try_from(born.as_secs()).unwrap(),
+        born.subsec_nanos(),
+        std::os::unix::fs::MetadataExt::ino(&home),
+    )
+}
+
 #[expect(clippy::too_many_lines, reason = "one arm per coverage case")]
 async fn sample(case: &Case, machine: &Enforcing) -> Sample {
     if proven_elsewhere(case) {
@@ -537,6 +558,16 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         })),
         (ployz_core::PREPARE_VOLUMES_CAPABILITY, _) => {
             unary::<op::PrepareVolumes>(json!({"specs": []}))
+        }
+        (ployz_core::REMOVE_VOLUME_CAPABILITY, "no Trash, no approval") => {
+            plain_volume(machine);
+            unary::<op::RemoveVolume>(json!({"name": "app_plain", "force": false}))
+        }
+        (ployz_core::REMOVE_VOLUME_EXACT_CAPABILITY, "no Trash, no approval") => {
+            let incarnation = plain_volume(machine);
+            unary::<op::RemoveVolumeExact>(
+                json!({"name": "app_plain", "incarnation": incarnation, "force": false}),
+            )
         }
         (ployz_core::REMOVE_VOLUME_CAPABILITY, _) => {
             unary::<op::RemoveVolume>(json!({"name": "app_data", "force": false}))

@@ -189,6 +189,9 @@ Each server checks these itself, whoever asks:
   can approve a device on all of them.
 - **An exact release.** Ployz Cloud can only follow `stable` or `beta`, and never downgrades. See
   [Upgrade your servers](upgrade-servers.md#upgrade-your-servers).
+- **Deleting a volume that skips the Trash.** A
+  [volume a server kept](../services/services.md#delete-the-volumes-a-server-kept) is gone for good
+  once deleted, so it takes an approved device or SSH.
 - **Removing or forgetting a server.** It takes an approved device, SSH, or your passkey for that
   one removal. A CI or agent key approves none.
 

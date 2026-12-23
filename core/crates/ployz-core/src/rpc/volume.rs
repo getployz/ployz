@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::authority::{Signed, VolumeDeleteApproval};
 use crate::rpc_error::RpcError;
 use crate::{DockerVolume, DockerVolumeId, DockerVolumeName, VolumeIncarnation};
 
@@ -24,6 +25,10 @@ pub struct RemoveVolumeRequest {
     /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy_lease: Option<crate::DeployLease>,
+    /// A person's approval of deleting it here, which an Operator's delete of a Volume that
+    /// has no Trash needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Signed<VolumeDeleteApproval>>,
 }
 
 /// Remove the Docker Volume `name` only while it is still the copy `incarnation` names.
@@ -39,6 +44,10 @@ pub struct RemoveVolumeExactRequest {
     /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy_lease: Option<crate::DeployLease>,
+    /// A person's approval of deleting it here, which an Operator's delete of a Volume that
+    /// has no Trash needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Signed<VolumeDeleteApproval>>,
 }
 
 /// One Docker Volume whose name is present but whose current detail is unavailable.
@@ -119,6 +128,10 @@ pub struct KeptVolume {
     /// Bytes its files take on disk. `None` when this Machine couldn't measure it in time.
     #[serde(default)]
     pub size_bytes: Option<u64>,
+    /// Which copy it is, for an approval to delete it. `None` when this Machine can't tell,
+    /// or is too old to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incarnation: Option<VolumeIncarnation>,
 }
 
 /// Remove these Kept Volumes. The Machine removes each only while its own record says
@@ -129,6 +142,10 @@ pub struct RemoveKeptVolumesRequest {
     /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy_lease: Option<crate::DeployLease>,
+    /// A person's approval of deleting each of `volumes` here, which an Operator's removal
+    /// needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Signed<VolumeDeleteApproval>>,
 }
 
 /// One result per requested Volume, in the order asked.

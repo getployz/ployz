@@ -141,6 +141,7 @@ impl KeptRow {
                 path: ployz_core::ContainerPath::parse(self.path).ok()?,
                 kept_at: self.kept_at,
                 size_bytes: None,
+                incarnation: None,
             },
             created: DateTime::parse_from_rfc3339(&self.created)
                 .ok()?

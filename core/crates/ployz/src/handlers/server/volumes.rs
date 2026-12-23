@@ -2,20 +2,26 @@
 //! copy replaced, and `prune`, which deletes the ones no container uses. The Server
 //! decides what it may delete; this command only picks which to ask for.
 
+use std::path::Path;
+
 use chrono::{DateTime, Utc};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use ployz_core::authority::{
+    Signed, SignerKey, Timestamp, VolumeCopyRef, VolumeDeleteApproval, VolumeDeleteTerms,
+};
 use ployz_core::{
-    DockerVolumeName, Hint, KeptVolume, KeptVolumeRemoval, KeptVolumeRemovalOutcome,
-    LIST_KEPT_VOLUMES_CAPABILITY, ListKeptVolumesRequest, MachineTarget,
-    REMOVE_KEPT_VOLUMES_CAPABILITY, RemoveKeptVolumesRequest, RpcErrorCode, op,
+    Hint, KeptVolume, KeptVolumeRemoval, KeptVolumeRemovalOutcome, LIST_KEPT_VOLUMES_CAPABILITY,
+    ListKeptVolumesRequest, MachineId, MachineTarget, REMOVE_KEPT_VOLUMES_CAPABILITY,
+    RemoveKeptVolumesRequest, RpcErrorCode, op,
 };
 use serde_json::json;
 
 use crate::cli::{Rerun, base, positional, rerun, value};
 use crate::cluster::Call;
 use crate::connect::{Client, ConnectError};
+use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
-use crate::handlers::{Error, leaf_matches, route, runtime};
+use crate::handlers::{Error, config_path, leaf_matches, route, runtime};
 use crate::ui::{self, Table, printable, short_id};
 
 pub(crate) fn command(command: Command) -> Command {
@@ -59,18 +65,19 @@ pub(crate) fn volumes(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
     let server = matches
         .get_one::<String>("server")
         .ok_or_else(|| Error::usage("server is required"))?;
-    let target = MachineTarget::parse(server)?;
+    let named_server = MachineTarget::parse(server)?;
     let kept_by = matches
         .get_one::<String>("older-than")
         .map(|age| kept_by(age, Utc::now()))
         .transpose()?;
     let context = matches.get_one::<String>("context").map(String::as_str);
     let runtime = runtime()?;
-    let (client, target, kept) = runtime.block_on(async {
+    let (client, machine, target, kept) = runtime.block_on(async {
         let client = route::connect(matches, context).await?;
-        let target = MachineTarget::from(&crate::cluster::exact_machine(&client, &target).await?);
+        let machine = crate::cluster::exact_machine(&client, &named_server).await?;
+        let target = MachineTarget::from(&machine);
         let kept = list(&client, &target, server).await?;
-        Ok::<_, Error>((client, target, kept))
+        Ok::<_, Error>((client, machine, target, kept))
     })?;
     if matches.get_one::<String>("action").is_none() {
         return show(matches, server, &kept, out);
@@ -113,8 +120,10 @@ pub(crate) fn volumes(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             "Nothing deleted.",
         )?;
     }
-    let names = chosen.iter().map(|volume| volume.name.clone()).collect();
-    let removals = runtime.block_on(remove(&client, &target, server, names))?;
+    let removals = runtime.block_on(async {
+        let approval = approve(&client, &config_path(matches)?, machine, &chosen).await?;
+        remove(&client, &target, server, &chosen, approval).await
+    })?;
     report(server, &removals, out)
 }
 
@@ -139,17 +148,59 @@ async fn list(
         })
 }
 
+/// This computer's approval of deleting `chosen` on `machine`, which a Server reached through
+/// Ployz Cloud needs. `None` without a device key, or for a Server too old to say which copy
+/// each volume is; the Server then decides whether it serves the delete unsigned.
+async fn approve(
+    client: &Client,
+    config: &Path,
+    machine: MachineId,
+    chosen: &[KeptVolume],
+) -> Result<Option<Signed<VolumeDeleteApproval>>, Error> {
+    let Some(signing) = DeviceSigning::load(&crate::device::key::path(config))? else {
+        return Ok(None);
+    };
+    let copies: Option<Vec<VolumeCopyRef>> = chosen
+        .iter()
+        .map(|volume| {
+            Some(VolumeCopyRef {
+                name: volume.name.clone(),
+                incarnation: volume.incarnation.clone()?,
+            })
+        })
+        .collect();
+    let Some(volumes) = copies else {
+        return Ok(None);
+    };
+    let rows = client.runtime_rows().await?;
+    let Some(cluster) = ployz_core::cluster_sealing_key(rows.machines().map(|row| &row.machine))
+    else {
+        return Ok(None);
+    };
+    signing
+        .sign(&VolumeDeleteApproval::drafted(VolumeDeleteTerms {
+            cluster,
+            machine,
+            volumes,
+            issued_at: Timestamp::now(),
+            signer: SignerKey::Device(signing.device_key()),
+        }))
+        .map(Some)
+}
+
 async fn remove(
     client: &Client,
     target: &MachineTarget,
     server: &str,
-    volumes: Vec<DockerVolumeName>,
+    chosen: &[KeptVolume],
+    approval: Option<Signed<VolumeDeleteApproval>>,
 ) -> Result<Vec<KeptVolumeRemoval>, Error> {
     client
         .call_shared::<op::RemoveKeptVolumes>(
             RemoveKeptVolumesRequest {
-                volumes,
+                volumes: chosen.iter().map(|volume| volume.name.clone()).collect(),
                 deploy_lease: None,
+                approval,
             },
             Call::once().to(target),
         )
@@ -351,6 +402,8 @@ fn result(outcome: &KeptVolumeRemovalOutcome) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ployz_core::DockerVolumeName;
+
     use super::*;
 
     fn kept(name: &str, kept_at: i64) -> KeptVolume {
@@ -362,6 +415,7 @@ mod tests {
             path: ployz_core::ContainerPath::parse("/var/lib/postgresql/data").unwrap(),
             kept_at,
             size_bytes: None,
+            incarnation: None,
         }
     }
 

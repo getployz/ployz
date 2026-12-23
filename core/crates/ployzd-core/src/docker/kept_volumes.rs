@@ -22,6 +22,8 @@ use ployz_core::{
     KeptVolumeRemovalOutcome, labels::ServiceLabels,
 };
 
+use ployz_decide::volume_delete::Designated;
+
 use super::{
     Error, Lifecycle,
     error::{Status, classify},
@@ -94,6 +96,7 @@ impl Lifecycle {
                     path,
                     kept_at,
                     size_bytes: None,
+                    incarnation: None,
                 },
                 created,
             });
@@ -112,7 +115,7 @@ impl Lifecycle {
         let mut listed = Vec::new();
         let mut roots = Vec::new();
         for record in self.specs.kept_volumes().await? {
-            match self
+            let incarnation = match self
                 .docker
                 .client
                 .inspect_volume(record.volume.name.as_str())
@@ -120,6 +123,10 @@ impl Lifecycle {
             {
                 Ok(found) if is_kept(&record, &found) => {
                     roots.push(Some(PathBuf::from(found.mountpoint)));
+                    match self.volumes.designated(&record.volume.name).await {
+                        Ok(Designated::Copy(incarnation)) => Some(incarnation),
+                        Ok(Designated::Absent | Designated::Unreadable) | Err(_) => None,
+                    }
                 }
                 Ok(_) => {
                     self.specs.forget_kept(&record).await?;
@@ -130,9 +137,15 @@ impl Lifecycle {
                     continue;
                 }
                 // Still recorded, so still listed; its size is unknown.
-                Err(_) => roots.push(None),
-            }
-            listed.push(record.volume);
+                Err(_) => {
+                    roots.push(None);
+                    None
+                }
+            };
+            listed.push(KeptVolume {
+                incarnation,
+                ..record.volume
+            });
         }
         let sizes = tokio::task::spawn_blocking(move || {
             let until = Instant::now() + MEASURE_BUDGET;
@@ -463,6 +476,7 @@ mod tests {
                 path: ContainerPath::parse(DATA).unwrap(),
                 kept_at: listed.kept_at,
                 size_bytes: None,
+                incarnation: None,
             },
             "listed with where it came from; a size it couldn't measure is unknown, not zero"
         );
