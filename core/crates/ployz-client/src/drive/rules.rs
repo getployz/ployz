@@ -722,7 +722,7 @@ mod tests {
                     }
                     #[expect(
                         clippy::wildcard_enum_match_arm,
-                        reason = "a plan that changes nothing only reads"
+                        reason = "a plan that changes nothing needs only the copies"
                     )]
                     let response = match rpc.into_inner().decode_request().unwrap().body {
                         RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
@@ -734,7 +734,7 @@ mod tests {
                                 containers: vec![copy],
                             })
                         }
-                        other => panic!("unexpected on {target}: {other:?}"),
+                        _ => return Err(tonic::Status::unimplemented("an older daemon")),
                     };
                     Ok(tonic::Response::new(response.encode().unwrap()))
                 }
