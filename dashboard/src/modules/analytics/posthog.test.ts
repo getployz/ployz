@@ -4,9 +4,9 @@ import type { CaptureResult, Properties } from "posthog-js";
 import posthog from "posthog-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { followPostHogNavigation, startPostHog } from "#/modules/analytics/posthog";
-import { getRouter } from "#/router";
+import { createAppRouter } from "#/router";
 
-const router = getRouter();
+const router = createAppRouter();
 
 const config = { key: "phc_test", host: "https://ph.example.test" };
 const SECRET_URLS = [

@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { fetchMarketing } from "#/modules/marketing/marketing-proxy.server";
+import { MARKETING_CONTENT_SECURITY_POLICY } from "#/server/security-headers";
 
 const marketing = new URL("http://ployz-site.internal");
 
@@ -71,6 +72,7 @@ describe("fetchMarketing", () => {
         vary: "accept-encoding",
         link: '</index.md>; rel="alternate"; type="text/markdown"',
         "x-robots-tag": "noindex",
+        "content-security-policy": MARKETING_CONTENT_SECURITY_POLICY,
       });
       assert.strictEqual(yield* Effect.promise(() => response?.text() ?? Promise.resolve("")), "<h1>Ployz</h1>");
     }),

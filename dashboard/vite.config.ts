@@ -62,6 +62,7 @@ const config = defineConfig({
       plugins: ['./src/server/config-check.nitro.ts', './src/server/unhandled-errors.nitro.ts'],
       rollupConfig: { external: [PLOYZ_SDK_AND_SUBPATHS] },
       compressPublicAssets: { gzip: true, brotli: true },
+      // Static files. Start answers everything else and sets these itself: a route rule skips error answers.
       routeRules: { '/**': { headers: { ...SECURITY_HEADERS } } },
     }),
     viteReact(),

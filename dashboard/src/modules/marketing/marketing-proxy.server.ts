@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 import { Effect } from "effect";
 import { AppConfig } from "#/server/config.server";
 import { runAppEffect } from "#/server/run.server";
+import { MARKETING_CONTENT_SECURITY_POLICY } from "#/server/security-headers";
 
 /**
  * The marketing site (MARKETING_ORIGIN) owns every page the app doesn't: /, /home, /blog, robots.txt.
@@ -36,7 +37,7 @@ function marketingRequestHeaders(request: Request): Headers {
 /** The marketing site's answer to send the visitor, or undefined for the app's 404 (a 404 there too). */
 function marketingResponse(upstream: Response, marketingOrigin: URL): Response | undefined {
   if (upstream.status === 404) return undefined;
-  const headers = new Headers();
+  const headers = new Headers({ "content-security-policy": MARKETING_CONTENT_SECURITY_POLICY });
   for (const name of PASSED_RESPONSE_HEADERS) {
     const value = upstream.headers.get(name);
     if (value !== null) headers.set(name, value);

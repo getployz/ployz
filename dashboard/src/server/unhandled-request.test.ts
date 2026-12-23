@@ -2,7 +2,7 @@ import { DrizzleQueryError } from "drizzle-orm";
 import { formatWithOptions } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { secretPagesOf } from "#/lib/secret-pages";
-import { getRouter } from "#/router";
+import { createAppRouter } from "#/router";
 import { startInstance } from "#/start";
 import { unhandledRequestResponse } from "#/server/unhandled-request";
 
@@ -34,7 +34,7 @@ function logged() {
   return lines;
 }
 
-const opensSecretPage = secretPagesOf(getRouter());
+const opensSecretPage = secretPagesOf(createAppRouter());
 
 const firstMiddleware = async () => {
   const [first] = (await startInstance.getOptions()).requestMiddleware ?? [];
