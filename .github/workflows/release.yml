@@ -60,7 +60,8 @@ jobs:
       commit: ${{ needs.tag.outputs.sha }}
 
   cloud:
-    needs: [tag]
+    # Runs third-party build code, so it starts only once the archives are packed and known by ID.
+    needs: [tag, artifacts]
     uses: ./.github/workflows/cloud.yml
     permissions:
       contents: read
