@@ -288,6 +288,19 @@ fn the_patch_to_the_signed_specs_names_every_change_on_every_copy_or_refuses() {
     signed.container.privileged = true;
     assert_eq!(
         patch_to(namespace(), &[signed], &installed),
-        Err(Unshown(name("web")))
+        Err(Unshown::Uncarried(name("web")))
+    );
+}
+
+#[test]
+fn a_field_two_copies_hold_apart_has_no_one_value_to_change_from() {
+    let mut other = web();
+    other.container.image = NEW_PIN.into();
+    let installed = base(&[running(id('a'), &web()), running(id('a'), &other)]);
+    let mut signed = web();
+    signed.container.image = NEW_PIN.replace("sha256:", "sha256:0").chars().take(NEW_PIN.len()).collect();
+    assert_eq!(
+        patch_to(namespace(), &[signed], &installed),
+        Err(Unshown::Apart { service: name("web"), field: Field::Image })
     );
 }
