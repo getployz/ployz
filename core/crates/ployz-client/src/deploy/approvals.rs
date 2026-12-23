@@ -416,8 +416,8 @@ impl Approvals {
         }
     }
 
-    /// The signed versions of each Service not in `copied`, by Service, without the parents
-    /// they edit.
+    /// The signed versions of each Service not in `copied`, by Service, without the
+    /// parentless ones they edit.
     pub(super) fn uncopied(
         &self,
         copied: &BTreeSet<&ServiceName>,
@@ -432,7 +432,8 @@ impl Approvals {
                 let versions = kept
                     .iter()
                     .filter(|version| {
-                        !(kept.iter()).any(|edit| edit.parent == Some(version.digest))
+                        version.parent.is_some()
+                            || !(kept.iter()).any(|edit| edit.parent == Some(version.digest))
                     })
                     .take(MAX_PRESENTED)
                     .map(|kept| kept.version.clone())

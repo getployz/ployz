@@ -78,8 +78,7 @@ impl LocalMachine {
         &self,
         request: ApplyVersionsRequest,
     ) -> Result<VersionsApplied, Error> {
-        // Read before the Servers answer, so a version that takes over meanwhile is later.
-        let at = Timestamp::now();
+        let before_asking = Timestamp::now();
         let record = self.record();
         let applied = version::verify_applied(
             &request.versions,
@@ -104,7 +103,7 @@ impl LocalMachine {
                 continue;
             }
             specs
-                .apply_version((service, service_id), version, at)
+                .apply_version((service, service_id), version, before_asking)
                 .await
                 .map_err(crate::docker::Error::from)?;
         }
