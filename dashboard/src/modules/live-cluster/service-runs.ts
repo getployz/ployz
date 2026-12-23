@@ -19,6 +19,8 @@ export type ServiceRun = {
   readonly serving: number;
   /** Servers with a copy that read Offline, so what it does now is unknown. */
   readonly offline: ReadonlyArray<string>;
+  /** Every Server that reads Offline, with a copy or not: a copy may not come back while one is. */
+  readonly serversOff: ReadonlyArray<string>;
   /** Servers with a copy whose Ployz is too old to be asked. */
   readonly outdated: ReadonlyArray<string>;
 };
@@ -32,6 +34,7 @@ export function serviceRuns(containers: ReadonlyArray<RuntimeContainerRow>, serv
     byName.set(name, [...byName.get(name) ?? [], container]);
   }
   const serverName = (id: string) => servers.find((server) => server.id === id)?.name ?? id.slice(0, 12);
+  const serversOff = servers.filter((server) => off.has(server.id)).map((server) => server.name).sort();
   return [...byName].sort(([left], [right]) => left.localeCompare(right)).map(([name, all]) => {
     const seen = all.filter((container) => !off.has(container.machineId));
     const hosting = servers.filter((server) => seen.some((container) => container.machineId === server.id));
@@ -39,10 +42,11 @@ export function serviceRuns(containers: ReadonlyArray<RuntimeContainerRow>, serv
       name,
       hosts: [...new Set(all.flatMap((container) => container.published))].sort(),
       copies: seen.map(({ machineId, runtime }) => ({
-        machine: serverName(machineId), state: runtime?.state ?? "unknown", health: runtime?.health ?? null, stopped: runtime?.stopped === true,
+        machine: serverName(machineId), state: runtime?.state ?? "unknown", health: runtime?.health ?? null, stopped: runtime?.stopped === true, unrouted: runtime?.unrouted === true,
       })),
       serving: seen.filter(containerServing).length,
       offline: [...new Set(all.filter((container) => off.has(container.machineId)).map((container) => serverName(container.machineId)))].sort(),
+      serversOff,
       outdated: serversLacking(hosting, requirements.ensureContainer),
     };
   });

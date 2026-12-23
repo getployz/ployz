@@ -20,21 +20,22 @@ const OUTSIDER = "00000000-0000-4000-8000-00000000d4ff";
 
 const refused = (message: string) => new PloyzProviderError({ operation: "start container", cause: new RpcError({ code: "conflict", message, details: null }) });
 
-/** web on three Servers, with a pre-deploy hook beside it and web-4 off. `stops` and `starts` name the Servers that fail. */
-const servers = ({ stops = [], starts = [] }: { stops?: string[]; starts?: string[] } = {}) => {
+/** web on three Servers, with a pre-deploy hook beside it and web-4 off. `stops` and `restarts` name the Servers that fail, `unrouted` those whose copy ends up without requests. */
+const servers = ({ stops = [], restarts = [], unrouted = [] }: { stops?: string[]; restarts?: string[]; unrouted?: string[] } = {}) => {
   const asked: string[] = [];
   const act = (verb: string, failing: string[]) => (machine: string) => Effect.suspend(() => {
     asked.push(`${verb} ${machine}`);
     return failing.includes(machine) ? Effect.fail(refused(`${machine} won't ${verb} it.`)) : Effect.void;
   });
-  const copy = (server: string, hook = false) => ({ server, machine: server, container: `${server}-web`, state: "running" as const, hook });
+  const copy = (server: string, hook = false) => ({ server, machine: server, container: `${server}-web`, state: "running" as const, routed: !hook && !unrouted.includes(server), hook });
   const session = asTestDouble<PloyzSession>()({
     observeService: () => Effect.succeed({
       copies: [copy("web-1"), copy("web-1", true), copy("web-2"), copy("web-3")],
       unanswered: [{ machine: "4".repeat(32) as MachineId, name: "web-4" }],
     }),
     stopContainer: act("stop", stops),
-    startContainer: (machine: string) => Effect.as(act("start", starts)(machine), "serving" as const),
+    startContainer: (machine: string) => Effect.as(act("start", [])(machine), "serving" as const),
+    restartContainer: (machine: string) => Effect.as(act("restart", restarts)(machine), "serving" as const),
   });
   return { asked, session };
 };
@@ -47,18 +48,17 @@ const control = (action: ServiceAction, failing?: Parameters<typeof servers>[0])
 describe("controlCopies", () => {
   it.effect("restarts one copy at a time, and ends at the first that doesn't come back", () => Effect.gen(function* () {
     const all = yield* control("restart");
-    expect(all.asked).toEqual(["stop web-1", "start web-1", "stop web-2", "start web-2", "stop web-3", "start web-3"]);
+    expect(all.asked).toEqual(["restart web-1", "restart web-2", "restart web-3"]);
     expect(all.result).toEqual({ done: ["web-1", "web-2", "web-3"], failed: [], untouched: [], unanswered: ["web-4"] });
 
-    const cut = yield* control("restart", { starts: ["web-2"] });
-    expect(cut.asked).toEqual(["stop web-1", "start web-1", "stop web-2", "start web-2"]);
-    expect(cut.result).toMatchObject({ done: ["web-1"], failed: [{ server: "web-2", reason: "didn't start: web-2 won't start it." }], untouched: ["web-3"] });
+    const cut = yield* control("restart", { restarts: ["web-2"] });
+    expect(cut.asked).toEqual(["restart web-1", "restart web-2"]);
+    expect(cut.result).toMatchObject({ done: ["web-1"], failed: [{ server: "web-2", reason: "didn't restart: web-2 won't restart it." }], untouched: ["web-3"] });
   }));
 
-  it.effect("starts a copy again even when its stop failed", () => Effect.gen(function* () {
-    const { asked, result } = yield* control("restart", { stops: ["web-1"] });
-    expect(asked).toEqual(["stop web-1", "start web-1"]);
-    expect(result).toMatchObject({ done: [], failed: [{ server: "web-1", reason: "didn't stop: web-1 won't stop it." }], untouched: ["web-2", "web-3"] });
+  it.effect("says a copy is down, and what brings it back, when a restart left it without requests", () => Effect.gen(function* () {
+    const { result } = yield* control("restart", { restarts: ["web-1"], unrouted: ["web-1"] });
+    expect(result).toMatchObject({ done: [], failed: [{ server: "web-1", reason: "didn't restart: web-1 won't restart it. It's down there until you start or deploy web." }], untouched: ["web-2", "web-3"] });
   }));
 
   it.effect("stops every copy it can when one refuses", () => Effect.gen(function* () {

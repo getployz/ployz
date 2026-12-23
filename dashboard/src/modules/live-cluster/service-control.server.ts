@@ -27,15 +27,17 @@ export type ServiceControl = { readonly finished: false } | ({ readonly finished
 
 type Asked = { readonly namespace: string; readonly service: string; readonly action: ServiceAction };
 type Copy = ServiceCopies["copies"][number];
-type CopySession = Pick<PloyzSession, "observeService" | "stopContainer" | "startContainer">;
+type CopySession = Pick<PloyzSession, "observeService" | "stopContainer" | "startContainer" | "restartContainer">;
 
 const reasonOf = (error: PloyzSdkError, server: string) =>
   error instanceof ServerLacks ? `${server} needs a newer Ployz` : rpcErrorMessage(error) ?? sdkFailureMessage(error);
 
+const ended = (how: "serving" | "unconfirmed" | "unhealthy") => how === "serving" ? null
+  : how === "unhealthy" ? "started, but failed its healthcheck."
+    : "started, but isn't confirmed to get requests.";
+
 const start = (session: CopySession, copy: Copy) => session.startContainer(copy.machine, copy.container).pipe(
-  Effect.map((ended) => ended === "serving" ? null
-    : ended === "unhealthy" ? "started, but failed its healthcheck"
-      : "started, but isn't confirmed to get requests"),
+  Effect.map(ended),
   Effect.catch((error) => Effect.succeed(`didn't start: ${reasonOf(error, copy.server)}`)),
 );
 
@@ -44,11 +46,17 @@ const stop = (session: CopySession, copy: Copy) => session.stopContainer(copy.ma
   Effect.catch((error) => Effect.succeed(`didn't stop: ${reasonOf(error, copy.server)}`)),
 );
 
-/** Started again even when the stop failed, so a restart never leaves a copy down that it could bring back. */
-const restart = (session: CopySession, copy: Copy) => Effect.gen(function* () {
-  const stopped = yield* stop(session, copy);
-  const started = yield* start(session, copy);
-  return started ?? stopped;
+const restart = (session: CopySession, copy: Copy) => session.restartContainer(copy.machine, copy.container).pipe(
+  Effect.map(ended),
+  Effect.catch((error) => Effect.succeed(`didn't restart: ${reasonOf(error, copy.server)}`)),
+);
+
+/** What a restart that failed left of `copy`, read from its Server: nothing to say when it still gets requests or a deploy replaced it. */
+const leftDown = Effect.fn("ServiceControl.leftDown")(function* (session: CopySession, { namespace, service }: Asked, copy: Copy) {
+  const now = yield* Effect.option(session.observeService(namespace, service));
+  if (Option.isNone(now) || now.value.unanswered.some((server) => server.machine === copy.machine)) return ` It may be down there. Check ${service}.`;
+  const left = now.value.copies.find((one) => one.container === copy.container);
+  return left === undefined || (left.state === "running" && left.routed) ? "" : ` It's down there until you start or deploy ${service}.`;
 });
 
 /** Act on every copy the Servers list, one at a time for a restart, which ends at the first copy that doesn't come back. */
@@ -69,7 +77,13 @@ export const controlCopies = Effect.fn("ServiceControl.copies")(function* (sessi
     else failed.push({ server: copy.server, reason });
   });
   if (action !== "restart") yield* Effect.forEach(copies, settle, { concurrency: "unbounded", discard: true });
-  else for (const copy of copies) if (failed.length === 0) yield* settle(copy);
+  else for (const copy of copies) {
+    yield* settle(copy);
+    const last = failed.at(-1);
+    if (last === undefined) continue;
+    last.reason += yield* leftDown(session, { namespace, service, action }, copy);
+    break;
+  }
   return { done, failed, untouched: copies.slice(done.length + failed.length).map((copy) => copy.server), unanswered } satisfies ServiceControlled;
 });
 

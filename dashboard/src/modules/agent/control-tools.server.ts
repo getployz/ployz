@@ -20,13 +20,13 @@ const runControl = (action: ServiceAction) => Effect.fn("ControlTools.run")(func
   const result = yield* controlServiceForAgent(caller, { namespace, service, action });
   const said = asRecord(projectJsonValue({ namespace, service, action, ...result })) ?? {};
   if (!result.finished) {
-    return { ok: true, value: { ...said, message: `Your servers are still working on it, and finish without this call. Don't send it again; read ${service}'s logs to see how it went.` } } satisfies Outcome;
+    return { ok: true, value: { ...said, message: `Your servers are still working on it, and finish without this call. Don't send it again; service_ls shows how ${service} runs.` } } satisfies Outcome;
   }
   if (result.failed.length === 0) return { ok: true, value: said } satisfies Outcome;
   return refuse("conflict", result.failed.map(({ server, reason }) => `${server}: ${reason}`).join("; "), said);
 });
 
-const ANSWER = "Answers with the servers where it's done, and any that didn't answer, where nothing changed.";
+const ANSWER = "Answers with the servers where it's done, and any that didn't answer, where nothing changed. If the call is cut off, the work may be unfinished: check with service_ls.";
 
 /**
  * The tools Remote MCP changes what runs with. Each takes only a Service's name, so an agent can't pick an image, a

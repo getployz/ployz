@@ -24,9 +24,18 @@ it("reads a Service stopped on purpose as stopped, and one that crashed as not r
   expect(state(STOPPED, RUNNING)).toBe("1 of 2 running");
 });
 
+it("never reads a copy that gets no requests as serving", () => {
+  const runs = (...runtimes: NonNullable<RuntimeContainerRow["runtime"]>[]) =>
+    runOf(runtimes.map((runtime, index) => copy("web", `web-${index + 1}`, runtime)), [server("web-1"), server("web-2")], "shop--production");
+  const unrouted = { ...RUNNING, unrouted: true as const };
+  expect(runs(unrouted)).toMatchObject({ serving: 0 });
+  expect(words(runs(unrouted).copies)).toBe("Running, gets no requests");
+  expect(words(runs(unrouted, RUNNING).copies)).toBe("1 of 2 get requests");
+});
+
 it("names an offline Server and never counts what it last reported", () => {
   const run = runOf([copy("web", "web-1", STOPPED, ["www.example.test"]), copy("web", "web-2", RUNNING)], [server("web-1"), server("web-2", { unanswered: true })], "shop--production");
-  expect(run).toMatchObject({ hosts: ["www.example.test"], serving: 0, offline: ["web-2"] });
+  expect(run).toMatchObject({ hosts: ["www.example.test"], serving: 0, offline: ["web-2"], serversOff: ["web-2"] });
   expect(words(run.copies)).toBe("Stopped");
   expect(leftToSay(run, "stop", { finished: true, done: ["web-1"], failed: [], untouched: [], unanswered: ["web-2", "web-9"] }))
     .toEqual(["web-2 didn't answer, so its copy wasn't stopped."]);

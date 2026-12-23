@@ -87,7 +87,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
               {service.copies.map((copy, index) => (
                 <li key={index} className="flex justify-between gap-2">
                   <span>{copy.machine}</span>
-                  <span className="text-muted-foreground">{copy.stopped ? "stopped" : copy.state}{copy.health !== null && copy.health !== "not_configured" ? `, ${copy.health}` : ""}</span>
+                  <span className="text-muted-foreground">{copy.stopped ? "stopped" : copy.unrouted ? "running, gets no requests" : copy.state}{copy.health !== null && copy.health !== "not_configured" ? `, ${copy.health}` : ""}</span>
                 </li>
               ))}
             </ul>

@@ -7,7 +7,7 @@ import { SettingsList, SettingsListItem } from "#/components/settings/settings-l
 import { SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
-import { toErrorMessage } from "#/lib/error-message";
+import { isPublicError, toErrorMessage } from "#/lib/error-message";
 import { cn } from "#/lib/utils";
 import { useRuntimeContainers, useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { copiesState } from "../environment-model";
@@ -30,7 +30,7 @@ function useServiceRuns({ organizationSlug, namespace }: Place) {
 /** What the person is about to take down, by name. */
 function consequence(run: ServiceRun, action: "restart" | "stop") {
   const what = run.hosts.length === 0 ? run.name : run.hosts.join(", ");
-  if (action === "restart") return `${what} will be down until the restart finishes.`;
+  if (action === "restart") return run.serving > 1 ? `${run.name} restarts one copy at a time.` : `${what} will be down until the restart finishes.`;
   return `${what} will be down until you start or deploy ${run.name}.`;
 }
 
@@ -47,11 +47,11 @@ function ServiceControls({ organizationSlug, namespace, run, className }: Place 
     },
   });
   const running = run.copies.some((copy) => copy.state === "running" || copy.state === "restarting");
-  const down = run.copies.some((copy) => copy.state !== "running" && copy.state !== "restarting");
+  const down = run.copies.some((copy) => copy.unrouted || (copy.state !== "running" && copy.state !== "restarting"));
   const actions: ServiceAction[] = [...(running ? ["restart", "stop"] as const : []), ...(down ? ["start"] as const : [])];
   const left = control.data === undefined ? [] : leftToSay(run, control.variables, control.data);
   const press = (action: ServiceAction) => {
-    const takesDown = action === "stop" ? run.serving > 0 : action === "restart" && run.serving === 1;
+    const takesDown = action === "stop" ? run.serving > 0 : action === "restart" && (run.serving === 1 || (run.serving > 0 && run.serversOff.length > 0));
     if (takesDown && action !== "start") setAsking(action);
     else control.mutate(action);
   };
@@ -70,7 +70,9 @@ function ServiceControls({ organizationSlug, namespace, run, className }: Place 
       {run.outdated.length > 0 ? <p className="text-xs text-muted-foreground">Restart, stop and start need a newer Ployz on {run.outdated.join(", ")}.</p> : null}
       {control.isPending && control.variables === "restart" && run.serving > 1
         ? <p role="status" className="text-xs text-muted-foreground">One copy at a time, so {run.name} stays up.</p> : null}
-      {control.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(control.error, `${run.name} didn't change.`)}</p> : null}
+      {control.isError ? <p role="alert" className="text-sm text-destructive">{isPublicError(control.error)
+        ? toErrorMessage(control.error, `${run.name} didn't change.`)
+        : `Couldn't reach Ployz Cloud, so the ${control.variables} may be unfinished. Reload, then check ${run.name}.`}</p> : null}
       {left.map((line) => <p key={line} role="alert" className="text-sm text-warning">{line}</p>)}
       {asking === null ? null : (
         <ConfirmDialog
@@ -80,6 +82,8 @@ function ServiceControls({ organizationSlug, namespace, run, className }: Place 
           description={(
             <div className="flex flex-col gap-2">
               <p>{consequence(run, asking)}</p>
+              {asking === "restart" && run.serversOff.length > 0
+                ? <p>{run.serversOff.join(", ")} {run.serversOff.length === 1 ? "is" : "are"} offline. {run.name} may not come back until {run.serversOff.length === 1 ? "it is" : "they are"} online.</p> : null}
               {asking === "stop" && run.offline.length > 0
                 ? <p>{run.offline.join(", ")} is offline. Its copy won't be stopped, and may run when the server is back.</p> : null}
             </div>
