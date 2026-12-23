@@ -1,11 +1,16 @@
 import type { ContainerObservation, EnvValue, Patch, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec, SealedValue, SignedLine } from "@ployz/sdk";
-import { environmentId, signedLines, volumeBirth } from "@ployz/sdk/config";
-import { describe, expect, test } from "vitest";
+import { environmentId, overlayPatch, signedLines, volumeBirth } from "@ployz/sdk/config";
+import { describe, expect, test, vi } from "vitest";
 import { placeName, readDeploy } from "./deploy.ts";
 import type { DeployRequest } from "./request.ts";
 import type { Live } from "./servers.ts";
 import { refuseUnknown } from "./secrets.ts";
 import { unsaid } from "./unsaid.ts";
+
+vi.mock("@ployz/sdk/config", async (original) => {
+  const config = await original<typeof import("@ployz/sdk/config")>();
+  return { ...config, overlayPatch: vi.fn(config.overlayPatch) };
+});
 
 const NAMESPACE = "shop--production";
 const WEB = "9d97f757686a4c46b0a1eee2452ba21b";
@@ -306,4 +311,11 @@ test.each<[string, object]>([
   ["a reason a host is hidden", { kind: "field", field: "container.image", to: "nginx", hidden_host: "elsewhere" }],
 ])("%s this page doesn't know is refused, never left out", (_, line) => {
   expect(() => refuseUnknown([{ service: { name: "web" }, ...line } as unknown as SignedLine])).toThrow("This page can't show all of this change");
+});
+
+test("a reason a change can't land that this page doesn't know is refused by name", () => {
+  const change = edit(variable("LOG_LEVEL", "debug", "info"));
+  const landed = overlayPatch({ namespace: NAMESPACE, ...change } as Patch, [running], true);
+  vi.mocked(overlayPatch).mockReturnValueOnce({ ...landed, conflicts: [{ service: "web", service_id: WEB, kind: { conflict: "two_moons" } }] as never });
+  expect(() => read(change)).toThrow("This doesn't fit what your Servers run now: web: your Servers say “two_moons”, which this page doesn't know.");
 });

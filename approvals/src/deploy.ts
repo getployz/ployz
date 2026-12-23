@@ -53,6 +53,7 @@ function conflict({ service, kind }: PatchConflict): string {
     case "mixed": return `${name}: its copies run ${kind.versions} different versions.`;
     case "update_only": return `${name}: only rollout settings change, and those need a change to go with.`;
     case "invalid_configs": return `${name}: ${plain(kind.why)}`;
+    default: return `${name}: your Servers say “${plain((kind as { readonly conflict: string }).conflict)}”, which this page doesn't know.`;
   }
 }
 
