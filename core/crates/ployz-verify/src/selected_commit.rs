@@ -12,8 +12,8 @@
 //! - Cloud's `KeptStart`: `admit_kept` restates `Standing::admits` on `AdmittedBy::Rule`
 //!   and its `selected: KeptSelected` (admission.rs). The copy ran, so its rule's mark
 //!   isn't read; `verify-rule-end` holds a copy that never ran to it.
-//! - Cloud's `Repeat`: `admit_repeat` restates `LocalMachine::serving_rule_copy` and
-//!   `peer_serving_rule_copy` (held_copy.rs), then `Standing::admits`.
+//! - Cloud's `Repeat`: `admit_repeat` restates `LocalMachine::repeated` and `find_rule_copy`
+//!   (rule_copy.rs), then `Standing::admits`.
 //! - `verify_selected` restates `AutoDeployRule::verify_selected` (rule.rs), its signer
 //!   trusted for `Ask::Selected` (trusted_key.rs, scope.rs).
 //! - `mark_rule` restates `ConsumptionLog::mark_rule` and `check_mark` (consumption.rs).

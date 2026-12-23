@@ -1,6 +1,6 @@
 ---
 name: verify-selected-commit
-description: Model-check a person's pick of an older commit against each Machine's rule gates and a breached Cloud that replays anything stored. Use when a change touches SelectedCommit or rule builds in ployz-authority, rule_grant.rs, rule_deploy.rs, rule marks, or the selected arm of AdmittedBy::Rule.
+description: Model-check a person's pick of an older commit against each Machine's rule gates and a breached Cloud that replays anything stored. Use when a change touches SelectedCommit or rule builds in ployz-authority, rule_grant.rs, rule_deploy.rs, rule marks, rule_copy.rs, or the selected arm of AdmittedBy::Rule.
 covers:
   - core/crates/ployz-authority/src/authority/rule.rs: AutoDeployRule::build_policy, AutoDeployRule::verify_selected, AutoDeployRule::verify_authority, AutoDeployRule::verify_creation, VerifiedBuild::input, SelectedCommit, RuleBodyDigest::of, CommitAuthority
   - core/crates/ployz-authority/src/authority/scope.rs: Ask
@@ -12,6 +12,8 @@ covers:
   - core/crates/ployzd-core/src/build.rs: still_approved
   - core/crates/ployzd-core/src/build/source.rs: captured
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy
+  - core/crates/ployzd-core/src/machine/local_machine/rule_copy.rs: repeated, find_rule_copy
+  - core/crates/ployzd-core/src/mesh_peer.rs: peer_rule_copy
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::mark_rule, check_mark, ConsumptionLog::consume_rule_proof
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: admit_rule_deploy, rule_deploy_admitted, check_rule_build, rule_floor, issued_floor, holds, issue
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs: admit_rule_grant
@@ -36,7 +38,7 @@ The model is a hand copy of the gates. Nothing calls the daemon, so it drifts un
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^selected_commit::/)' --no-capture
 ```
 
-`the_gates_keep_a_pick_to_what_was_signed` explores the whole healthy model, grants, creates and kept starts, with the approver signing generation 2's live body or its end: 774560 states in about 45 s on a shared machine. `an_end_beats_a_live_body_at_its_generation` lets the approver sign both and asks only one Machine (37032 states), and `a_server_build_opens_only_the_head` explores Server builds in place of grants and creates (5350 states); each takes about a second. Adding either beside the main run takes it past five minutes. Every `sometimes` a run offers must be reached. Each `Broken` test stops at its first counterexample and takes seconds. Green is 13 passing tests.
+`the_gates_keep_a_pick_to_what_was_signed` explores the whole healthy model, grants, creates and kept starts, with the approver signing generation 2's live body or its end: 823488 states in about 50 s on a shared machine. `an_end_beats_a_live_body_at_its_generation` lets the approver sign both and asks only one Machine (39752 states), `a_server_build_opens_only_the_head` explores Server builds in place of grants and creates (5350 states), and `a_version_in_rotation_gets_more_copies_with_nothing_signed` leaves grants out and asks both Machines for more copies as copies go In and Out (506072 states); each takes seconds. Adding any of them beside the main run takes it past five minutes. Every `sometimes` a run offers must be reached. Each `Broken` test stops at its first counterexample and takes seconds. Green is 17 passing tests.
 
 ## The properties
 
@@ -46,13 +48,15 @@ Always:
 |---|---|
 | `SECRETS_ONLY_SIGNED` | A grant opens a producer's secrets only for the head, or for a commit a trusted, unretired S names for that producer under the Machine's current generation and body. |
 | `RUN_ONLY_NAMED` | A Container runs a commit that isn't a head build only for a Service an S lists. |
-| `NO_CROSS_GENERATION` | No build of one generation opens or runs under another, nor below a Machine's mark. |
+| `NO_CROSS_GENERATION` | No build of one generation opens or first runs under another, nor below a Machine's mark. A copy that ran starts again under any. |
 | `NO_SHARED_CACHE` | A build of a commit other than the head never gets the head builds' cache scope. |
 | `TRUST_AND_FLOOR_LIVE` | S opens or starts nothing on a Machine that learned its signer's removal or a floor above it, kept starts included. |
 | `CHECKED_OUT_IS_SIGNED` | A granted build checks out the head or a commit a person signed. |
-| `ENDED_STAYS_ENDED` | A Machine that saw the rule end grants and starts nothing. |
+| `ENDED_STAYS_ENDED` | A Machine that saw the rule end grants nothing, and runs nothing but copies of what ran before. |
+| `KEPT_KEEPS_STARTING` | A copy that ran starts again unless S's signer is removed or its Service's floor passed it. |
+| `ONLY_SERVED_REPEATS` | With nothing signed, a Machine makes another copy only of a version some Machine has in rotation. |
 
-Sometimes: a Machine that marked generation 2's end refuses its live body signed beside it; a Server build of the head gets its secrets; a selected build gets `web`'s secrets; a Container runs it, checked online; a VerifiedBuild of S's claim replays within g; a re-pick after g+1 runs; a kept Container under S restarts after a crash; a kept start is refused after the signer's removal.
+Sometimes: a Machine that marked generation 2's end refuses its live body signed beside it; a Server build of the head gets its secrets; a selected build gets `web`'s secrets; a Container runs it, checked online; a VerifiedBuild of S's claim replays within g; a re-pick after g+1 runs; a kept Container under S restarts after a crash, and after its rule was signed again or ended; a version in rotation gets another copy after its rule ended; a kept start is refused after the signer's removal.
 
 ## The guards
 
@@ -68,6 +72,10 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `sha_as_commit` | `commit == grant.commit` (the checked-out commit), using GitHub's `sha` instead | `the_checked_out_commit_is_the_one_s_names`, `CHECKED_OUT_IS_SIGNED` |
 | `cache_on` | `build_policy` forces `cache: Off` for Selected, so `cache_scope` is `None` | `a_picked_build_never_shares_the_head_cache`, `NO_SHARED_CACHE` |
 | `kept_start_skips_selected` | `AdmittedBy::Rule`'s `selected` signer and floor at a kept start | `a_kept_start_rechecks_s`, `TRUST_AND_FLOOR_LIVE` |
+| `kept_start_reads_mark` | Not a guard: puts the rule's mark back into a kept start, as the code had it | `a_kept_start_that_reads_the_mark_loses_a_copy_that_ran`, `KEPT_KEEPS_STARTING` |
+| `kept_start_skips_selected`, on a repeat | `Standing::admits` on the admission a repeat takes over | `a_repeat_rechecks_s`, `TRUST_AND_FLOOR_LIVE` |
+| `repeats_any_rotation` | `find_rule_copy` answers only for a copy In or Held | `a_copy_only_repeats_what_serves`, `ONLY_SERVED_REPEATS` (a version its replacement took Out comes back) |
+| `repeats_any_version` | `find_rule_copy` compares the whole `PayloadDigest` | `a_copy_only_repeats_what_serves`, `ONLY_SERVED_REPEATS` (other settings or another commit) |
 | `ended_unchecked` | The grant's `rule.ended` refusal | `an_ended_rule_grants_nothing`, `ENDED_STAYS_ENDED` |
 | `server_build_takes_pick` | `verify_authority`'s refusal of `ChargedAuthority::Selected` in `check_rule_build` | `a_server_build_refuses_a_pick`, `SECRETS_ONLY_SIGNED` |
 
@@ -83,8 +91,8 @@ One rule ID and one repository, so the Cluster, Namespace, repository, ref, work
 
 On main nothing calls a path that signs or builds a pick: the CLI's signing, Cloud's pick and the builder's Selected check-in went with ployz-store (under `removed:` pending their return), a rule build (`build_service`) asks every grant for the head, and `VersionsAsked::draft` still drafts a `SelectedCommit` step with no caller. `admit_rule_grant`, `admit_rule_deploy` and `Standing::admits` still take a Selected authority from Cloud's relay or a runner (rule_runner.rs), so the model still holds them to S.
 
-Not covered: the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
+Not covered: a copy that was made and never ran, which `verify-rule-end` holds to its rule; a copy Held by the run replacing it, which counts as In; the spec bound to one Server by a Volume or the host, which repeats only where it runs; the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
 
 ## Keep the model in step
 
-When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` for `Standing::admits`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
+When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` and `stands` for `Standing::admits`, `admit_repeat` for `repeated` and `find_rule_copy`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.

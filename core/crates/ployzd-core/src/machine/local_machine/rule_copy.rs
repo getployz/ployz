@@ -34,8 +34,8 @@ impl LocalMachine {
         let Ok(digest) = PayloadDigest::of(&requested, &service.namespace) else {
             return Ok(None);
         };
-        // A tag may name another image by now.
-        if !content_addressed(&spec.container.image) || self.docker().is_err() {
+        let image_can_change = !content_addressed(&spec.container.image);
+        if image_can_change || self.docker().is_err() {
             return Ok(None);
         }
         let request = FindRuleCopyRequest {

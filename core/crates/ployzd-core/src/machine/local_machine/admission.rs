@@ -526,9 +526,9 @@ impl LocalMachine {
     /// A version that admits the spec records its signers, so removing them stops a later
     /// start. A rule can also admit the creation, and so does a copy it ran of the same
     /// version that is still in rotation, as [`Self::repeated`] finds. Otherwise only a Full
-    /// Device or a local system creation qualifies. The scope is the caller's as the keys stand now, and
-    /// what this keeps is checked again under the turn right before Docker creates, so a
-    /// key removed in between makes nothing.
+    /// Device or a local system creation qualifies. The scope is the caller's as the keys
+    /// stand now, and what this keeps is checked again under the turn right before Docker
+    /// creates, so a key removed in between makes nothing.
     ///
     /// # Errors
     /// Returns [`Error::DeployRefused`] or [`Error::RuleDeployRefused`] naming what the
