@@ -2628,6 +2628,62 @@ async fn an_undialed_servers_proxy_keeps_a_copy_an_earlier_gapped_deploy_left() 
     client.assert_done();
 }
 
+/// A Server that has been off for a while is one the plan already counts away, so its proxy
+/// is waited for once, and both copies left for it stay without failing the Deploy.
+#[tokio::test(start_paused = true)]
+async fn a_silent_proxy_the_plan_did_not_name_keeps_every_leftover_out() {
+    let (machine, away) = (machine('1'), machine('2'));
+    let (first, second, newer) = (container('a'), container('c'), container('b'));
+    let plan: Vec<_> = [first, second]
+        .map(|container_id| DeployOperation::RemoveContainer {
+            machine_id: machine,
+            container_id,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        })
+        .into();
+    let client = Scripted {
+        acks: BTreeMap::from([(away, Ack::Never)]),
+        undialed: BTreeMap::from([(away, "machine-2")]),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(machine, first), running()),
+            observed(Call::Inspect(machine, second), running()),
+        ])
+    }
+    .with_copy(&machine, &first, CopyRotation::Out)
+    .with_copy(&machine, &second, CopyRotation::Out)
+    .with_copy_at(&api(), &machine, &newer, CopyRotation::In, Gen::new(2));
+    for left in [first, second] {
+        client.record(left, |copy| copy.in_before = true);
+    }
+    client.record(newer, |copy| copy.in_before = false);
+    let groups = crate::deploy::planning::test_groups(&plan);
+    let began = tokio::time::Instant::now();
+
+    let (outcome, warnings) = reported(
+        &gapped(&plan, groups, &[machine, away], &[]),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(began.elapsed() < cleanup::STRAGGLER_WAIT * 2);
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    let why = "proxy on machine-2 did not confirm";
+    assert_eq!(
+        warnings,
+        [
+            left_unrouted(&first, "machine-1", why),
+            mixed_after_return("machine-2"),
+            left_unrouted(&second, "machine-1", why),
+        ]
+    );
+    client.assert_done();
+}
+
 /// A second gapped deploy replaces the copies the first one started, which the
 /// undialed Server's proxy never routed, and drains them as usual. Only the copy
 /// that proxy still routes is left, so old copies don't pile up (#3683), and the

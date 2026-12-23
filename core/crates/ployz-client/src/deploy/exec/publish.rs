@@ -36,7 +36,7 @@ pub(super) struct GappedPublishes(
 );
 
 impl GappedPublishes {
-    fn record(&self, service: &QualifiedService, gapped: &cleanup::Unconfirmed) {
+    pub(super) fn record(&self, service: &QualifiedService, gapped: &cleanup::Unconfirmed) {
         self.0
             .lock()
             .expect("gapped lock")

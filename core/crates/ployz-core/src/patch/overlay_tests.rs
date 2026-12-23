@@ -216,7 +216,7 @@ fn a_patch_deploys_only_what_it_names_and_what_it_tidies() {
     let intent = overlay(&patch, &base)
         .intent(
             &base,
-            &BTreeSet::from([id('c')]),
+            &BTreeSet::from([id('a'), id('c')]),
             namespace(),
             PlanOptions::default(),
         )
@@ -226,6 +226,7 @@ fn a_patch_deploys_only_what_it_names_and_what_it_tidies() {
         .map(|attempt| attempt.name.clone())
         .collect();
     assert_eq!(selected, [name("cron"), name("db"), name("web")]);
+    assert_eq!(intent.options.tidied, BTreeSet::from([name("db")]));
     assert!(intent.options.removals.contains(&name("cron")));
     assert_eq!(intent.options.prune, PruneScope::Removals);
     let target: Vec<_> = intent.target.iter().map(|spec| spec.name.clone()).collect();

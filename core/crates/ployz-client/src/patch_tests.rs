@@ -22,8 +22,6 @@ use crate::image::PinError;
 #[derive(Default)]
 struct Fake {
     plans: Mutex<VecDeque<BTreeSet<MachineId>>>,
-    /// The Services each plan starts a copy of.
-    starts: Mutex<VecDeque<BTreeSet<ServiceName>>>,
     births: bool,
     down: BTreeSet<MachineId>,
     /// Servers whose lease a renewal finds gone.
@@ -184,7 +182,6 @@ impl Fleet for Fake {
         Ok(Planned {
             plan: (),
             touched,
-            starts: self.starts.lock().unwrap().pop_front().unwrap_or_default(),
             births: if self.births {
                 vec![DockerVolumeName::parse("shop--production_data").unwrap()]
             } else {
@@ -622,32 +619,6 @@ async fn a_first_copy_is_refused_when_a_server_that_could_hold_it_lists_nothing(
     );
     assert_eq!(fake.count("confirm"), 0);
     assert_eq!(fake.count("release"), fake.count("acquire"));
-}
-
-/// Nobody signs a Service that is only tidied, so a plan that would also start a copy of it
-/// does neither.
-#[tokio::test]
-async fn a_tidied_service_loses_copies_and_never_gains_one() {
-    let nothing = Patch::empty(Namespace::parse("shop--production").unwrap());
-    let tidied = BTreeSet::from([service_id('a')]);
-    for (starts, runs) in [(None, true), (Some("api"), false)] {
-        let mut fake = Fake::with_plans(&[&[machine('1')], &[machine('1')]]);
-        let starts = starts.map(|name| ServiceName::parse(name).unwrap());
-        fake.starts = Mutex::new([starts.into_iter().collect()].into());
-        let deployed = run(
-            &mut fake,
-            &nothing,
-            &Signer::from_seed(&[7; 32]),
-            &CancellationToken::new(),
-            None,
-            &super::FirstCopies::new(),
-            &tidied,
-        )
-        .await
-        .unwrap();
-        assert_eq!(deployed.is_some(), runs);
-        assert_eq!(fake.count("confirm"), usize::from(runs));
-    }
 }
 
 /// Which images say what a Service is now, and whether it runs a replaced copy beside them,

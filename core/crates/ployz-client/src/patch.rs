@@ -14,9 +14,9 @@ use ployz_core::authority::{
 use ployz_core::patch::{Base, Conflict, Overlay, Patch, Target, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
-    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOperation,
-    DeployOutcome, DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen,
-    MachineId, MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
+    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
+    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen, MachineId,
+    MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
     SealingPublicKey, ServiceContainer, ServiceId, ServiceMode, ServiceName,
 };
 use serde::Serialize;
@@ -375,8 +375,6 @@ pub(crate) struct Planned<P> {
     pub plan: P,
     pub touched: BTreeSet<MachineId>,
     pub births: Vec<DockerVolumeName>,
-    /// The Services it makes a copy of.
-    pub starts: BTreeSet<ServiceName>,
 }
 
 /// The Cluster as this client reaches it.
@@ -492,21 +490,9 @@ fn planned(plan: DeployPlan, census: CensusTail) -> Planned<(DeployPlan, CensusT
         .filter(|volume| volume.first_copy.is_some())
         .map(|volume| volume.name.clone())
         .collect();
-    let starts = (plan.preview().operations.iter())
-        .filter_map(|row| {
-            if let DeployOperation::RunContainer { spec, .. } = &row.operation {
-                Some(spec.name.clone())
-            } else if let DeployOperation::ReplaceContainer(replacement) = &row.operation {
-                Some(replacement.spec.name.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
     Planned {
         touched: plan.servers(),
         births,
-        starts,
         plan: (plan, census),
     }
 }
@@ -664,9 +650,7 @@ pub(crate) async fn run<F: Fleet>(
 }
 
 /// Land `patch` on what the Servers run now, pin its tags, and plan its Deploy. `None`
-/// when the Patch names nothing to deploy and nothing is to be tidied. Nobody signs a
-/// version of a Service that is only tidied, so a plan that would start a copy of one
-/// tidies none.
+/// when the Patch names nothing to deploy and nothing is to be tidied.
 async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
@@ -709,22 +693,12 @@ async fn plan<F: Fleet>(
         placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
         ..PlanOptions::default()
     };
-    let nothing = BTreeSet::new();
-    let mut tidied = tidied;
-    let mut planned = loop {
-        let intent = match overlay.intent(&base, tidied, namespace.clone(), options.clone()) {
-            Ok(Some(intent)) => intent.with_first_copies(first_copies.clone()),
-            Ok(None) => return Ok(None),
-            Err(conflicts) => return Err(PatchDeployError::Conflicts(conflicts.to_vec())),
-        };
-        let planned = fleet.plan(&intent).await?;
-        let signed =
-            |name: &ServiceName| (overlay.targets.iter()).any(|target| target.spec.name == *name);
-        if tidied.is_empty() || planned.starts.iter().all(signed) {
-            break planned;
-        }
-        tidied = &nothing;
+    let intent = match overlay.intent(&base, tidied, namespace.clone(), options) {
+        Ok(Some(intent)) => intent.with_first_copies(first_copies.clone()),
+        Ok(None) => return Ok(None),
+        Err(conflicts) => return Err(PatchDeployError::Conflicts(conflicts.to_vec())),
     };
+    let mut planned = fleet.plan(&intent).await?;
     planned
         .births
         .retain(|volume| !first_copies.contains_key(volume));

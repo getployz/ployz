@@ -1180,6 +1180,29 @@ pub(super) fn withdraw(
     (operations, short)
 }
 
+/// The removals of every Container but those that serve `requested` as it is, or none while
+/// too few do.
+pub(super) fn tidy(
+    current: &[ServiceContainer],
+    requested: &RequestedServiceSpec,
+    options: &PlanOptions,
+    placement: &mut PlacementState,
+) -> Vec<DeployOperation> {
+    let kept: BTreeSet<ContainerId> = (current.iter())
+        .filter(|container| is_up_to_date(container, requested, options))
+        .map(|container| container.as_observation().container_id)
+        .collect();
+    let wanted = match requested.mode {
+        ServiceMode::Replicated { replicas } => replicas.get() as usize,
+        ServiceMode::Global => 1,
+    };
+    let mut operations = Vec::new();
+    if kept.len() >= wanted {
+        remove_unused(&mut operations, requested, current, &kept, placement);
+    }
+    operations
+}
+
 /// What one Machine's copy of a Service becomes, as [`ReplicaEmitter::emit`] writes it.
 enum Replica<'a> {
     /// The Container stays and takes the requested change in place.

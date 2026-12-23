@@ -302,8 +302,7 @@ impl Overlay {
     /// it changes nothing, since an empty target with nothing selected would retire the
     /// whole Namespace.
     ///
-    /// Each of those in `tidied` is selected as it runs, so the Deploy also removes the copies
-    /// an earlier one left beside it.
+    /// Of each of those in `tidied`, the Deploy also removes the copies an earlier one left.
     ///
     /// # Errors
     /// The conflicts, when there are any: no part of a Patch deploys while one stands.
@@ -324,10 +323,12 @@ impl Overlay {
         let tidied: BTreeSet<&ServiceName> = (base.services.iter())
             .filter(|(id, installed)| tidied.contains(id) && installed.specs.len() == 1)
             .map(|(_, installed)| &installed.name)
+            .filter(|name| !named.contains(name))
             .collect();
         if named.is_empty() && tidied.is_empty() {
             return Ok(None);
         }
+        options.tidied = tidied.iter().map(|name| (*name).clone()).collect();
         options.selected = (named.union(&tidied))
             .map(|name| ServiceAttempt {
                 name: (*name).clone(),
