@@ -113,7 +113,8 @@ it("joins the ask that waits, and lets one more wait behind a build that already
     return deployed("success", { web: "new", worker: "new" });
   }));
   expect(asked()).toHaveLength(2);
-  expect(await call("service_ship_status")).toMatchObject({ state: "waiting", last: { state: "live", commit: HEAD } });
+  const time = expect.stringMatching(/^\d{4}-\d\d-\d\dT/);
+  expect(await call("service_ship_status")).toMatchObject({ state: "waiting", at: time, last: { state: "live", commit: HEAD, at: time } });
   await drive(lastAsk(), () => Effect.succeed({ status: "unchanged" }));
   expect(await call("service_ship_status")).toMatchObject({ state: "unchanged", commit: HEAD });
 });

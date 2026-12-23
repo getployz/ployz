@@ -42,11 +42,11 @@ const shipAnswer = Effect.fn("ShipTools.answer")(function* (organizationId: stri
     return { ok: true, value: { ...asked, state: "unknown", message: "Ployz Cloud has no record of shipping this Service from a branch. service_ship ships its newest commit, once a person has approved that." } } satisfies Outcome;
   }
   const repository = yield* findGithubRepositoryByIdForOrganization(organizationId, ship.repositoryId);
-  const last = "last" in ship && ship.last !== null ? { state: ship.last.state, commit: ship.last.commit, at: ship.last.at, message: said(ship.last) } : undefined;
+  const last = "last" in ship && ship.last !== null ? { state: ship.last.state, commit: ship.last.commit, at: ship.last.at?.toISOString() ?? null, message: said(ship.last) } : undefined;
   return {
     ok: true,
     value: asRecord(projectJsonValue({
-      ...asked, state: ship.state, commit: ship.commit, at: ship.at, message: said(ship), repository: repository?.fullName ?? null, branch: ship.branch,
+      ...asked, state: ship.state, commit: ship.commit, at: ship.at?.toISOString() ?? null, message: said(ship), repository: repository?.fullName ?? null, branch: ship.branch,
       ...(last !== undefined && { last }),
     })) ?? {},
   } satisfies Outcome;
