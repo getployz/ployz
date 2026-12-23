@@ -731,6 +731,13 @@ fn a_version_that_serves_whole_is_what_its_service_is_beside_the_old_copies_kept
             false,
         ),
         (
+            "a Server of a Global Service came back and took its old copy out",
+            &ServiceMode::Global,
+            &[('1', "b", 2), ('1', "a!", 1), ('2', "a!", 1)],
+            &["b"],
+            true,
+        ),
+        (
             "a Server of a Global Service runs only the old one",
             &ServiceMode::Global,
             &[('1', "b", 2), ('2', "a", 1)],

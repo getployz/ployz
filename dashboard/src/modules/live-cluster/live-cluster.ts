@@ -224,7 +224,7 @@ function whole(running: ReadonlyArray<ContainerObservation>): string | undefined
   const { mode } = first.resolved_spec;
   const enough = mode.mode === "replicated"
     ? routed.length >= mode.replicas
-    : running.every((copy) => routed.some((other) => other.machine_id === copy.machine_id));
+    : running.every((copy) => copy.rotation === "out" || routed.some((other) => other.machine_id === copy.machine_id));
   return enough ? spec : undefined;
 }
 

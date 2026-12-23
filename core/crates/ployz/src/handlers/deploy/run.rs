@@ -125,6 +125,11 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     "Nothing to deploy in {namespace}: nothing is staged and every tag is current."
                 ),
             };
+            for name in mixed(&authoring, &asked) {
+                ui::warn(format!(
+                    "{name} runs more than one version. Deploy the one you want: ployz deploy --image {name}=<image>"
+                ));
+            }
             let unread = authoring.live.unread();
             return match left_behind(&authoring, unread, |id, name| asked.names(id, name)).await {
                 Some(left) => nothing_deployed(&namespace, &left, out),
@@ -247,6 +252,15 @@ fn tidied(authoring: &Authoring, asked: &Asked) -> BTreeMap<ServiceId, ServiceNa
     (authoring.base().services())
         .filter(|(id, name, _)| replaced.contains(id) && asked.names(id, name))
         .map(|(id, name, _)| (id, name.clone()))
+        .collect()
+}
+
+/// The Services this run may touch that serve more than one version, as after a Deploy that
+/// stopped partway, or once a Server that was cut off comes back with its old copy.
+fn mixed(authoring: &Authoring, asked: &Asked) -> Vec<ServiceName> {
+    (authoring.base().services())
+        .filter(|(id, name, specs)| specs.len() > 1 && asked.names(id, name))
+        .map(|(_, name, _)| name.clone())
         .collect()
 }
 

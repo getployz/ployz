@@ -300,7 +300,8 @@ fn runs_a_replaced_copy(copies: &[&ContainerObservation]) -> bool {
     })
 }
 
-/// The spec of the newest copies of a Service, when as many as it asks for are routed.
+/// The spec of the newest copies of a Service, when as many as it asks for are routed. A Global
+/// one asks for one on each Server with a copy that isn't Out.
 fn whole<'a>(running: &[&'a ContainerObservation]) -> Option<&'a ResolvedServiceSpec> {
     let made = |copy: &ContainerObservation| copy.r#gen.unwrap_or(Gen::FIRST);
     let latest = running.iter().map(|copy| made(copy)).max()?;
@@ -317,7 +318,9 @@ fn whole<'a>(running: &[&'a ContainerObservation]) -> Option<&'a ResolvedService
         .collect();
     let whole = match spec.mode {
         ServiceMode::Replicated { replicas } => routed.len() >= replicas.get() as usize,
-        ServiceMode::Global => (running.iter()).all(|copy| routed.contains(&copy.machine_id)),
+        ServiceMode::Global => (running.iter())
+            .filter(|copy| copy.rotation != Some(CopyRotation::Out))
+            .all(|copy| routed.contains(&copy.machine_id)),
     };
     whole.then_some(spec)
 }
