@@ -71,9 +71,9 @@ lists only the volumes it keeps from then on. To find the older ones, run
 Restart, stop and start a service in its environment, from the CLI, or through a
 [connected agent](../account/connect-an-agent.md#what-it-can-do), with no passkey:
 
-- **Restart** goes one container at a time, across every server, so the others keep serving.
-  If a container doesn't come back, the restart stops there and leaves the rest untouched, and
-  says why.
+- **Restart** goes one container at a time, across every server, and each gets requests
+  again before the next one stops. If a deploy starts meanwhile, the restart finishes after it.
+  If a container doesn't come back, the restart stops there and says why.
 - **Stop** asks first: every server stops sending the service requests, then every container
   stops with the service's [stop signal and grace period](../reference/service-settings.md#stop-signal), until you
   start or deploy the service. `--signal` and `-t` override them once. The containers stay on
@@ -100,6 +100,5 @@ own stderr, which keeps both out of piped output.
 A restart doesn't pick up staged changes. Deploy for that. Restarting and stopping the same
 service at once can leave it either running or stopped.
 
-Restart and start wait for each container's healthcheck to pass, the same way a deploy does,
-before they return. A container that fails its healthcheck, or doesn't pass it before its
-deadline, is reported, and the command exits 3.
+Restart and start wait for each container's healthcheck, as a deploy does. A container that
+fails it, or doesn't pass it before its deadline, is reported, and the command exits 3.

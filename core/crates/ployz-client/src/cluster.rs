@@ -358,6 +358,10 @@ fn handed_back(started: ServiceStarted) -> Result<Option<HandedBack>, RpcError> 
 fn admitted(started: UserStarted) -> Result<(), RpcError> {
     match started {
         UserStarted::In | UserStarted::Running => Ok(()),
+        UserStarted::Unlisted(unconfirmed) => Err(RpcError::unavailable(format!(
+            "The Container is back in service, but not every Server sends it requests yet: {}.",
+            unconfirmed.left_reason(ToString::to_string)
+        ))),
         UserStarted::NotIn(health) => Err(RpcError::unavailable("The Container started but did not pass its healthcheck, so proxies do not route to it.").with_details(health
                 .and_then(ployz_core::HealthVerdict::into_failure)
                 .map_or(Value::Null, |failure| json!(failure)))),
