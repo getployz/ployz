@@ -2,7 +2,7 @@
 //! each mount before signing.
 
 use crate::Unheard;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -549,21 +549,26 @@ impl Held {
         }
     }
 
-    /// A Container that mounts `mounted`'s data, a running one when any runs.
-    fn holder(&self, mounted: &Mounted<'_>) -> Option<&HeldContainer> {
-        let mut holders = self
-            .containers
-            .iter()
-            .filter(|container| (container.mounts.values()).any(|held| mounted.is(held.as_ref())));
-        (holders.clone().find(|container| container.running)).or_else(|| holders.next())
+    /// Who mounts `mounted`'s data.
+    fn holders(&self, mounted: &Mounted<'_>) -> Option<Holders<'_>> {
+        self.mounting(|held| mounted.is(held))
     }
 
-    /// A Container that mounts the data `mounted`'s birth continues, which a move copies there.
-    fn source(&self, mounted: &Mounted<'_>) -> Option<&HeldContainer> {
+    /// Who mounts the data `mounted`'s birth continues, which a move copies there.
+    fn sources(&self, mounted: &Mounted<'_>) -> Option<Holders<'_>> {
         let birth = mounted.volume.birth?;
-        (self.containers.iter()).find(|container| {
-            (container.mounts.values().flatten()).any(|(_, origin)| birth.continues(origin))
-        })
+        self.mounting(|held| held.is_some_and(|(_, origin)| birth.continues(origin)))
+    }
+
+    fn mounting(
+        &self,
+        is: impl Fn(Option<&(DockerVolumeName, VolumeOrigin)>) -> bool,
+    ) -> Option<Holders<'_>> {
+        Holders::of(
+            (self.containers.iter())
+                .filter(|container| container.mounts.values().any(|held| is(held.as_ref())))
+                .map(|container| (container.service.as_str(), container.running)),
+        )
     }
 }
 
@@ -941,15 +946,15 @@ impl Mounts<'_> {
                 (false, false) => Said::Asked(Shown::words("a new volume").and(unseen(held))),
             });
         }
-        let holder = held.and_then(|held| held.holder(mounted));
-        let source = held.and_then(|held| held.source(mounted));
-        let seen = match (holder.or(source), held) {
-            (Some(seen), _) if holder.is_none() => Shown::words(", a move of the data ")
-                .and_text(seen.service.as_str())
-                .and_words(" mounts"),
-            (Some(holder), _) => witness(holder.service.as_str(), holder.running),
-            (None, Some(_)) => Shown::words(", that no server lists a container using"),
-            (None, None) => Shown::default(),
+        let holders = held.and_then(|held| held.holders(mounted));
+        let sources = held.and_then(|held| held.sources(mounted));
+        let seen = match (&holders, &sources, held) {
+            (Some(holders), _, _) => holders.witness(),
+            (None, Some(sources), _) => Shown::words(", a move of the data ")
+                .and(sources.names())
+                .and_words(sources.verb(" mounts", " mount")),
+            (None, None, Some(_)) => Shown::words(", that no server lists a container using"),
+            (None, None, None) => Shown::default(),
         }
         .and(unseen(held));
         if mounted.volume.birth.is_none() {
@@ -963,7 +968,7 @@ impl Mounts<'_> {
                 return Err(refused(Unvouched::Unbirthed));
             }
             if named().next().is_none() {
-                return match (holder, held) {
+                return match (holders, held) {
                     (Some(_), _) => Ok(Said::Asked(self.data(mounted, seen))),
                     (None, None) => Err(refused(Unvouched::Unasked)),
                     (None, Some(held)) => {
@@ -1110,15 +1115,55 @@ fn when(at: Timestamp, now: Timestamp) -> Shown {
     shown
 }
 
-/// `, that db uses now`, or `, that a container of db mounts` for one that doesn't run.
-pub(super) fn witness(service: &str, running: bool) -> Shown {
-    match running {
-        true => Shown::words(", that ")
-            .and_text(service)
-            .and_words(" uses now"),
-        false => Shown::words(", that a container of ")
-            .and_text(service)
-            .and_words(" mounts"),
+/// The Services that mount one Volume's data: every running one when any runs, else every
+/// stopped one.
+pub(super) struct Holders<'a> {
+    services: BTreeSet<&'a str>,
+    running: bool,
+}
+
+impl<'a> Holders<'a> {
+    /// `None` when `seen`, each a Container's Service and whether it runs, is empty.
+    pub(super) fn of(seen: impl Iterator<Item = (&'a str, bool)>) -> Option<Self> {
+        let (running, stopped): (Vec<_>, Vec<_>) = seen.partition(|(_, running)| *running);
+        let picked = if running.is_empty() {
+            &stopped
+        } else {
+            &running
+        };
+        let services: BTreeSet<&str> = picked.iter().map(|(service, _)| *service).collect();
+        (!services.is_empty()).then_some(Self {
+            services,
+            running: !running.is_empty(),
+        })
+    }
+
+    fn verb(&self, one: &'static str, many: &'static str) -> &'static str {
+        if self.services.len() == 1 { one } else { many }
+    }
+
+    fn names(&self) -> Shown {
+        let mut names = Shown::default();
+        for (index, service) in self.services.iter().enumerate() {
+            let gap = if index == 0 { "" } else { " and " };
+            names = names.and_words(gap).and_text(service);
+        }
+        names
+    }
+
+    /// `, that db uses now`, or `, that a container of db mounts` when none runs.
+    pub(super) fn witness(&self) -> Shown {
+        let (before, after) = match self.running {
+            true => ("", self.verb(" uses now", " use now")),
+            false => (
+                self.verb("a container of ", "containers of "),
+                self.verb(" mounts", " mount"),
+            ),
+        };
+        Shown::words(", that ")
+            .and_words(before)
+            .and(self.names())
+            .and_words(after)
     }
 }
 

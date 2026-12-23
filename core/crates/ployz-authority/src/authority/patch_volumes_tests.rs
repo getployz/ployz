@@ -66,6 +66,11 @@ fn only_a_volume_this_approval_made_reads_as_new() {
             running,
         )]
     };
+    let mut both = db(true);
+    both.push(seen(
+        service("stats", source("provisioned", Some(&birth(9)))),
+        true,
+    ));
     let mut moved = birth(1);
     let origin = VolumeOrigin::expected(
         Some(&birth(9)),
@@ -75,7 +80,7 @@ fn only_a_volume_this_approval_made_reads_as_new() {
     let hidden = json!({"kind": "ordinary", "name": "data",
         "driver": {"name": "local", "options": {"type": "none", "o": "bind", "device": "/etc"}}});
     let external = |name: &str| json!({"kind": "external", "name": name});
-    let cases: [(&str, Value, Vec<ContainerObservation>, Option<&str>, bool); 11] = [
+    let cases: [(&str, Value, Vec<ContainerObservation>, Option<&str>, bool); 12] = [
         (
             "no birth",
             source("provisioned", None),
@@ -96,6 +101,13 @@ fn only_a_volume_this_approval_made_reads_as_new() {
             source("provisioned", Some(&birth(9))),
             db(true),
             Some("that db uses now"),
+            false,
+        ),
+        (
+            "db's birth, which stats already shares",
+            source("provisioned", Some(&birth(9))),
+            both,
+            Some("that db and stats use now"),
             false,
         ),
         (
