@@ -155,7 +155,7 @@ through Ployz Cloud. If your cluster's key changes, as after you
 [start fresh](recovery-code.md#start-fresh), run `pin` again.
 
 If the CLI says a server `didn't prove it holds your Cluster's Sealing Key`, nothing was signed.
-[Upgrade it](upgrade-servers.md) if the message says so, or skip Ployz Cloud with `--connect`.
+[Upgrade it](upgrade-servers.md) if the message says so, or use `--connect`.
 
 ## Manage agent keys
 
