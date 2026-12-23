@@ -1,4 +1,4 @@
-import type { ContainerObservation, EnvValue, Patch, PatchConflict, PatchVolumes, RequestedServiceSpec, SignedLine, StagedFile } from "@ployz/sdk";
+import type { ContainerObservation, EnvValue, Patch, PatchConflict, PatchVolumes, RequestedServiceSpec, ResolvedServiceSpec, SignedLine, StagedFile } from "@ployz/sdk";
 import { patchVolumes } from "@ployz/sdk/authority";
 import { overlayPatch, patchTo, placeOf, signedLines, stagedFiles } from "@ployz/sdk/config";
 import { Refusal } from "./refusal.ts";
@@ -156,6 +156,16 @@ function withVolumes(request: DeployRequest, specs: readonly RequestedServiceSpe
   }
 }
 
+/** The specs a Patch lands on, as `ployz_client::patch::read_live` picks them: a stopped copy counts only when none of its Service runs. */
+function installedOf(copies: readonly ContainerObservation[]): ResolvedServiceSpec[] {
+  const running = new Set(copies.filter(isActive).map(({ resolved_spec }) => resolved_spec.service_id));
+  return copies.filter((copy) => isActive(copy) || !running.has(copy.resolved_spec.service_id)).map((copy) => copy.resolved_spec);
+}
+
+/** The specs whose secrets count as someone's beside `spec`: every copy's, a stopped one's too, but not its own when it's shown `whole`. */
+const secretHolders = (copies: readonly ContainerObservation[], spec: RequestedServiceSpec, whole: boolean) =>
+  copies.map((copy) => copy.resolved_spec).filter(({ name }) => !whole || name !== spec.name);
+
 /**
  * What `request` would make a passkey sign, read against what the Servers run now. Cloud's Patch only says what to
  * build: the rows come from comparing the finished specs with the Servers' own, so nothing signed goes unsaid.
@@ -167,9 +177,7 @@ export function readDeploy(request: DeployRequest, live: Live): Deploy {
   const complete = live.silent.length === 0;
   const copies = live.containers.filter((copy) => copy.namespace === namespace && copy.kind === "service_container");
   const running = copies.filter(isActive).map((copy) => copy.resolved_spec);
-  const alive = new Set(running.map(({ service_id }) => service_id));
-  // As `ployz_client::patch::read_live` picks them: a stopped copy counts only when none of its Service runs.
-  const installed = [...running, ...copies.map((copy) => copy.resolved_spec).filter(({ service_id }) => !alive.has(service_id))];
+  const installed = installedOf(copies);
   const runningOf = (spec: RequestedServiceSpec) => running.filter(({ name }) => name === spec.name);
 
   let landed: ReturnType<typeof overlayPatch>;
@@ -205,12 +213,8 @@ export function readDeploy(request: DeployRequest, live: Live): Deploy {
   } catch (error) {
     throw new Refusal("This page can't show all of this change", [unreadable(error)], "Deploy it with ployz deploy instead.");
   }
-  // Every copy counts as a Service that holds secrets, a stopped or removed one too. A Service shown whole isn't its own neighbour.
-  const linesOf = (spec: RequestedServiceSpec) => {
-    const whole = runningOf(spec).length === 0;
-    const beside = copies.map((copy) => copy.resolved_spec).filter(({ name }) => !whole || name !== spec.name);
-    return signedLines(patch, beside, complete, []).filter(({ service }) => service.name === spec.name);
-  };
+  const linesOf = (spec: RequestedServiceSpec) =>
+    signedLines(patch, secretHolders(copies, spec, runningOf(spec).length === 0), complete, []).filter(({ service }) => service.name === spec.name);
   const all = reviewed.map((review) => ({ ...review, lines: linesOf(review.spec) }));
   const missing = all.flatMap((review) => unsaid(review, runningOf(review.spec), namespace, review.lines).map((field) => `${plain(review.spec.name)}: ${plain(field)}`));
   if (missing.length > 0) throw new Refusal("This page can't show all of this change", missing, "Deploy it with ployz deploy instead.");
