@@ -63,7 +63,7 @@ function unlockScreen(id: string, request: ApprovalRequest, cluster: Cluster) {
 async function deployScreen(id: string, request: DeployRequest, cluster: Cluster, servers: readonly Server[]) {
   const live = await readNamespace(servers, request.patch.namespace);
   const readAt = Date.now();
-  const read = readDeploy(request, { installed: live.installed, complete: live.silent.length === 0 });
+  const read = readDeploy(request, live);
   show(cluster.name, ...deploy(read, live),
     passkeyButton("Approve this deploy", async () => {
       if (Date.now() - readAt > FRESH_MS) return open(id, request, cluster);

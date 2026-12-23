@@ -14,6 +14,10 @@ export function plain(text: string): string {
     .replace(/\n{3,}/gu, (run) => `⟨${run.length} new lines⟩`);
 }
 
+/** `text` with the characters the Engine escapes in every line, written as it writes them. */
+export const asEngineEscapes = (text: string) =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`);
+
 /** How the Engine writes a character that would act rather than show, less tabs and line ends. */
 const ESCAPED = /\\u\{(?!9\}|a\}|d\})[0-9a-f]+\}/u;
 /** Cyrillic and Greek letters drawn like a Latin one. A word of only these reads as another word. */

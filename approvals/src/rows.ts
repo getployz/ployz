@@ -42,7 +42,7 @@ const HIDDEN_HOST = /\((its host is inside a secret|where this value goes depend
 const SETTINGS: Readonly<Record<string, string>> = {
   cap_drop: "Powers it gives up", healthcheck: "Health check", hostname: "Host name", init: "Runs an init process",
   labels: "Labels", mounts: "Mounted at", open_stdin: "Keeps input open", restart: "Restarts", stop_signal: "Stop signal",
-  stop_timeout: "Time to stop", stop_timeout_secs: "Time to stop", tty: "Uses a terminal", user: "Runs as user",
+  stop_timeout_secs: "Time to stop", tty: "Uses a terminal", user: "Runs as user",
   working_directory: "Working directory",
 };
 const CHECKS: Readonly<Record<string, string>> = {
@@ -55,6 +55,13 @@ const UNSIGNED: Readonly<Record<string, string>> = {
 };
 const LIMITS = new Set(["cpu_nanos", "memory_bytes", "memory_reservation_bytes", "shared_memory_bytes"]);
 
+/** Whether the Servers leave `field` out of what they check a signature against. */
+export function isUnsigned(field: string): boolean {
+  const { group } = placed(field, false);
+  const [head = "", limit = ""] = group.split(".");
+  return head === "resources" ? LIMITS.has(limit) : head in UNSIGNED;
+}
+
 const SECRET = "(secret)";
 
 /** `text` with each Sealed value as the one word a person needs. */
@@ -62,9 +69,9 @@ const readable = (text: string) => plain(text).replaceAll("(secret, not sealed o
   .replace("(where this value goes depends on a secret not sealed on this computer)", "(a secret decides where this goes)");
 
 /** The words the Engine names a running Service's field by, where they differ from the spec's own. */
-const EDITED: Readonly<Record<string, string>> = {
+export const EDITED: Readonly<Record<string, string>> = {
   "pre-deploy command": "pre_deploy", "restart policy": "restart", "sealed identity": "sealed_identity", "start command": "command",
-  "stop signal": "stop_signal", "stop timeout": "stop_timeout", "update order": "update",
+  "stop signal": "stop_signal", "stop timeout": "stop_timeout_secs", "update order": "update",
 };
 
 /** The group a field belongs to, and its place in the group. */
@@ -268,7 +275,8 @@ export function rowsOf(lines: readonly FieldLine[], isNew: boolean, lookedUp: Re
     leaves.set(leaf, { from, to });
     groups.set(group, leaves);
   }
-  return [...groups].flatMap(([group, leaves]): Row[] => {
+  const imageFirst = [...groups].sort(([left], [right]) => Number(right === "image") - Number(left === "image"));
+  return imageFirst.flatMap(([group, leaves]): Row[] => {
     if (isNew && OWN.has(group)) return [];
     const only = leaves.get("");
     const row = group.startsWith("env.") && only !== undefined ? variable(group.slice("env.".length), only)

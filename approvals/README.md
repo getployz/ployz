@@ -1,14 +1,16 @@
 # Approval page
 
-A static page where a person reads what a request would change and signs it with a passkey. It's served from a domain that isn't Ployz Cloud's, so a break-in at Cloud can't change the page or use its passkeys.
+A static page where a person reads what a request would change and signs it with a passkey. It's served from a domain of its own, so what a person reads and the passkey they use don't depend on Ployz Cloud.
 
-The page treats everything from Cloud as a wish:
+Cloud says what it would like to change. The page works out the rest itself:
 
 - It reads what runs now from the Servers. Each one first proves it holds the Cluster's key, which the person read from their own Server.
 - It builds the statement to sign and shows what changes. It never signs bytes Cloud sent.
 - It refuses a request with a field it doesn't know, a change that doesn't fit what runs, or a Cluster this browser hasn't added.
+- It compares the specs it would sign with what runs, value by value, and refuses when it has no line for a difference.
+- It names a Server that didn't answer, and never calls a Service new while one is silent.
 
-A passkey here protects you only once your Servers stop trusting the passkeys you made on Ployz Cloud's domain. Until then, a break-in at Cloud can still ask for one of those. Ployz Cloud doesn't send anyone to this page yet.
+Making a passkey here changes nothing about the passkeys you made on Ployz Cloud's domain. Your Servers keep accepting those until you remove them, so the page adds no protection before then. Ployz Cloud doesn't send anyone to this page yet.
 
 ## Build
 

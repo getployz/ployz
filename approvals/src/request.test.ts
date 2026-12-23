@@ -20,7 +20,7 @@ test.each([
   ["another version", { ...deploy, v: 2 }],
   ["a Cluster that isn't a key", { ...deploy, cluster: "home" }],
   ["a Server's key that isn't 32 bytes", { ...deploy, members: [{ id: "1", public_key: "tVdAOzDy" }] }],
-  ["a Server with no address", { ...deploy, servers: [{ id: "1", name: "web-1", identity: "evil.example" }] }],
+  ["a Server with no address", { ...deploy, servers: [{ id: "1", name: "web-1", identity: "elsewhere.example" }] }],
 ])("refuses %s", (_, request) => {
   expect(() => parseRequest(request)).toThrow("This page can't read the request");
 });

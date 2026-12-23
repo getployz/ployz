@@ -89,6 +89,7 @@ export function deploy(read: Deploy, servers: { readonly answered: readonly stri
         read.removals.length > 0 && el("li", {}, el("div", { class: "what" }, `Removes ${names.format(read.removals)}`)))),
     servers.silent.length > 0 && el("p", { class: "note" }, `${names.format(servers.silent)} didn't answer, so this may miss what runs there.`),
     ...read.services.filter((entry) => entry.rows.some((line) => line.weight !== "check")).map((entry) => service(entry, read.services.length === 1)),
+    read.unchanged.length > 0 && el("p", { class: "muted small" }, `${names.format(read.unchanged)} ${read.unchanged.length === 1 ? "stays" : "stay"} as ${read.unchanged.length === 1 ? "it is" : "they are"}.`),
     exactly(read),
     el("p", { class: "muted small" }, `Compared with what ${names.format(servers.answered)} ${servers.answered.length === 1 ? "runs" : "run"} now.`),
   ];
