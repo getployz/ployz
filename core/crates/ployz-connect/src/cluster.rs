@@ -1194,6 +1194,7 @@ impl Client {
                         name: id.name.clone(),
                         force,
                         deploy_lease,
+                        approval: None,
                     },
                     Call::once().to(&target),
                 )
@@ -1207,6 +1208,7 @@ impl Client {
                 incarnation: incarnation.clone(),
                 force,
                 deploy_lease,
+                approval: None,
             },
             Call::once().to(&target),
         )
@@ -1255,6 +1257,7 @@ async fn remove_volumes_on(
                         name: id.name.clone(),
                         force,
                         deploy_lease: None,
+                        approval: None,
                     },
                     Call::once().to(&MachineTarget::from(&id.machine_id)),
                 )

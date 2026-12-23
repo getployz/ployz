@@ -1,11 +1,13 @@
 use ployz_core::{
     DockerVolumeName, SeedCopyRequest, SeedVolumeRequest, SetVolumeSizeReply, SetVolumeSizeRequest,
-    VolumeCopyView,
+    VolumeCopyView, VolumeIncarnation,
     authority::{
-        AuthorityRefusal, CopyFacts, CopyVerified, CopyWindow, Purpose, Signed, Timestamp,
-        TrashApproval, TrashAsk, TrashFacts, TrashIntoApproval, TrashIntoAsk, copy, trash,
+        AuthorityRefusal, CopyFacts, CopyVerified, CopyWindow, MismatchField, Purpose, Signed,
+        Timestamp, TrashApproval, TrashAsk, TrashFacts, TrashIntoApproval, TrashIntoAsk,
+        VolumeCopyRef, VolumeDeleteApproval, VolumeDeleteFacts, copy, trash, volume_delete,
     },
 };
+use ployz_decide::volume_delete::Designated;
 
 use super::{Error, LocalMachine, Scope, SwitchGuard};
 use crate::{
@@ -314,6 +316,44 @@ impl LocalMachine {
         };
         let approver = trash::verify(approval, ask, &facts).map_err(Error::TrashRefused)?;
         tracing::info!(%approver, "Trash change approved");
+        Ok(())
+    }
+
+    /// Admit deleting `asked` for good, each with the copy its name designates now. An
+    /// absent one has no data to lose, so an approval sent again passes over it.
+    pub(super) async fn admit_volume_delete(
+        &self,
+        approval: Option<&Signed<VolumeDeleteApproval>>,
+        asked: Vec<(DockerVolumeName, Designated<VolumeIncarnation>)>,
+    ) -> Result<(), Error> {
+        if let Scope::Full(_) = self.scope_now()? {
+            return Ok(());
+        }
+        let approval = approval.ok_or(Error::VolumeDeleteRefused(AuthorityRefusal::Unsigned {
+            purpose: Purpose::Workflow,
+        }))?;
+        let mut volumes = Vec::with_capacity(asked.len());
+        for (name, found) in asked {
+            match found {
+                Designated::Copy(incarnation) => volumes.push(VolumeCopyRef { name, incarnation }),
+                Designated::Absent => {}
+                Designated::Unreadable => {
+                    return Err(Error::VolumeDeleteRefused(AuthorityRefusal::Mismatch {
+                        field: MismatchField::DeletedVolumes,
+                    }));
+                }
+            }
+        }
+        let clock = self.approval_clock().await?;
+        let facts = VolumeDeleteFacts {
+            trusted: &clock.trusted,
+            cluster: clock.cluster,
+            machine: self.record().id(),
+            now: clock.now,
+        };
+        let approver = volume_delete::verify(approval, &volumes, &facts)
+            .map_err(Error::VolumeDeleteRefused)?;
+        tracing::info!(%approver, "Volume delete approved");
         Ok(())
     }
 

@@ -1452,6 +1452,7 @@ fn volume_and_container_commands_keep_machine_local_inputs_exact() {
             deploy_lease: None,
             name: name.clone(),
             force: true,
+            approval: None,
         })
         .encode()
         .unwrap()
@@ -1462,6 +1463,7 @@ fn volume_and_container_commands_keep_machine_local_inputs_exact() {
             deploy_lease: None,
             name: name.clone(),
             force: true,
+            approval: None,
         })
     );
 

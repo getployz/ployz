@@ -704,7 +704,11 @@ impl MachineRpc for MachineService {
                     let local = local.clone();
                     async move {
                         ployzd_core::progress::phase(ployz_core::ServerPhase::Removing);
-                        finish(local.remove_volume(request.name, request.force).await)
+                        finish(
+                            local
+                                .remove_volume(request.name, request.force, request.approval)
+                                .await,
+                        )
                     }
                 }
             )
@@ -731,6 +735,7 @@ impl MachineRpc for MachineService {
                                     request.name,
                                     request.incarnation,
                                     request.force,
+                                    request.approval,
                                 )
                                 .await,
                         )
@@ -1697,6 +1702,11 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &Gate::new(ployz_core::RESTORE_TRASH_INTO_CAPABILITY).next(
                 "the Server's Trash in the dashboard with your passkey, or the full-access CLI",
             ),
+        )),
+        LocalMachineError::VolumeDeleteRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::VOLUME_DELETE_APPROVAL_CAPABILITY).next("ployz login"),
         )),
         LocalMachineError::RemovalRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,

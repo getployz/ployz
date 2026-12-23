@@ -667,6 +667,117 @@ async fn an_operators_trash_empty_takes_only_an_approval_of_those_entries_here()
     assert_eq!(emptied.emptied, vec![picked]);
 }
 
+/// A plain Docker Volume `name` whose data lives under `dir`, made again when it was there.
+async fn plain_volume(
+    fake: &crate::docker::test_support::FakeDocker,
+    machine: &LocalMachine,
+    dir: &std::path::Path,
+    name: &str,
+) -> ployz_core::authority::VolumeCopyRef {
+    let data = dir.join(name).join("_data");
+    let _absent = std::fs::remove_dir_all(dir.join(name));
+    std::fs::create_dir_all(&data).unwrap();
+    fake.volumes.lock().unwrap().insert(
+        name.to_owned(),
+        json!({"Name": name, "Driver": "local", "Mountpoint": data}),
+    );
+    let name = ployz_core::DockerVolumeName::parse(name).unwrap();
+    let found = machine
+        .docker()
+        .unwrap()
+        .volumes()
+        .designated(&name)
+        .await
+        .unwrap();
+    let ployz_decide::volume_delete::Designated::Copy(incarnation) = found else {
+        panic!("{found:?}");
+    };
+    ployz_core::authority::VolumeCopyRef { name, incarnation }
+}
+
+/// An Operator deletes a Volume that skips the Trash only with a person's approval of that
+/// copy: none, one of another Volume, and one sent again once the Volume was made anew all
+/// leave it. A Device deletes it unsigned, and a Volume the plugin serves needs no approval.
+#[tokio::test]
+async fn an_operators_delete_of_a_volume_with_no_trash_takes_only_an_approval_of_that_copy() {
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("volume-delete-approval");
+    let fake = crate::docker::test_support::FakeDocker::default();
+    let (runtime, _docker) = crate::docker::test_support::fake_runtime_with(fake.clone()).await;
+    let device = fixture.machine.clone().with_containers(Some(runtime));
+    let operator = device.clone().at_operator_scope();
+    let data = plain_volume(&fake, &device, &dir.0, "data").await;
+    let other = plain_volume(&fake, &device, &dir.0, "other").await;
+    let approve = |copy: &ployz_core::authority::VolumeCopyRef| {
+        let body = ployz_core::authority::VolumeDeleteApproval::drafted(
+            ployz_core::authority::VolumeDeleteTerms {
+                cluster: fixture.cluster,
+                machine: device.record().id(),
+                volumes: vec![copy.clone()],
+                issued_at: Timestamp::now(),
+                signer: SignerKey::Device(fixture.signer.public().into()),
+            },
+        );
+        Signed::sign(&body, &fixture.signer).unwrap()
+    };
+    let held = |name: &str| fake.volumes.lock().unwrap().contains_key(name);
+
+    for approval in [None, Some(approve(&other))] {
+        let refused = operator
+            .remove_volume(data.name.clone(), false, approval)
+            .await;
+        assert!(
+            matches!(refused, Err(Error::VolumeDeleteRefused(_))),
+            "{refused:?}"
+        );
+    }
+    assert!(held("data"));
+
+    let signed = approve(&data);
+    operator
+        .remove_volume(data.name.clone(), false, Some(signed.clone()))
+        .await
+        .unwrap();
+    assert!(!held("data"));
+
+    let again = plain_volume(&fake, &device, &dir.0, "data").await;
+    let replayed = operator
+        .remove_volume_exact(
+            again.name.clone(),
+            again.incarnation.clone(),
+            false,
+            Some(signed),
+        )
+        .await;
+    assert!(
+        matches!(
+            replayed,
+            Err(Error::VolumeDeleteRefused(AuthorityRefusal::Mismatch {
+                field: ployz_core::authority::MismatchField::DeletedVolumes
+            }))
+        ),
+        "{replayed:?}"
+    );
+    assert!(held("data"));
+
+    device.remove_volume(again.name, false, None).await.unwrap();
+    assert!(!held("data"));
+
+    fake.volumes.lock().unwrap().insert(
+        "managed".to_owned(),
+        json!({"Name": "managed", "Driver": "ployz", "Mountpoint": dir.0.join("managed")}),
+    );
+    operator
+        .remove_volume(
+            ployz_core::DockerVolumeName::parse("managed").unwrap(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(!held("managed"));
+}
+
 #[tokio::test]
 async fn an_operators_forget_takes_only_an_approval_of_that_servers_removal() {
     let fixture = fixture().await;
@@ -997,6 +1108,7 @@ async fn a_delete_of_a_restored_root_docker_never_registered_moves_it_back_to_th
         .remove_volume(
             ployz_core::DockerVolumeName::parse("app_restore").unwrap(),
             false,
+            None,
         )
         .await
         .unwrap();
@@ -1038,6 +1150,7 @@ async fn a_delete_of_a_volume_nobody_holds_removes_nothing_through_the_plugin() 
             .remove_volume(
                 ployz_core::DockerVolumeName::parse("app_restore").unwrap(),
                 false,
+                None,
             )
             .await
             .is_err()
