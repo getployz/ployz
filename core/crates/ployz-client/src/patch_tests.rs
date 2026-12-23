@@ -22,6 +22,8 @@ use crate::image::PinError;
 #[derive(Default)]
 struct Fake {
     plans: Mutex<VecDeque<BTreeSet<MachineId>>>,
+    /// Place by the plan's seed instead of `plans`: each seed draws its own Server.
+    drawn: bool,
     births: bool,
     down: BTreeSet<MachineId>,
     /// Servers whose lease a renewal finds gone.
@@ -174,10 +176,15 @@ impl Fleet for Fake {
 
     async fn plan(
         &mut self,
-        _intent: &DeployIntent,
+        intent: &DeployIntent,
     ) -> Result<Planned<()>, crate::deploy::DeployError> {
         self.note("plan".into());
-        let touched = self.plans.lock().unwrap().pop_front().unwrap_or_default();
+        let touched = if self.drawn {
+            let seed = intent.options.placement_seed;
+            BTreeSet::from([MachineId::parse(format!("{seed:032x}")).unwrap()])
+        } else {
+            self.plans.lock().unwrap().pop_front().unwrap_or_default()
+        };
         self.touched.lock().unwrap().clone_from(&touched);
         Ok(Planned {
             plan: (),
@@ -283,6 +290,19 @@ async fn a_run_plans_again_under_the_leases_it_took_before_any_step() {
             (machine('2'), Held::Throughout)
         ])
     );
+}
+
+/// A new Service goes to a Server drawn at random, so a second draw under the leases would
+/// ask for a Server they don't cover.
+#[tokio::test]
+async fn a_new_service_stays_on_the_server_its_run_leased() {
+    let mut fake = Fake {
+        drawn: true,
+        ..Fake::default()
+    };
+    deploy(&mut fake).await.unwrap().unwrap();
+    assert_eq!(fake.count("acquire"), 1);
+    assert!(matches!(fake.steps.lock().unwrap().as_slice(), [(_, true)]));
 }
 
 /// A built image's name binds the signature to nothing until it names its digest: a
