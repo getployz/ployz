@@ -128,7 +128,12 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
           <DialogDescription>Your passkey signs exactly this.</DialogDescription>
         </DialogHeader>
         <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto">
-          {prepared.kind === "nothing" ? <p className="text-sm text-muted-foreground">Your servers already run everything staged.</p> : null}
+          {prepared.kind === "nothing" ? (
+            <p className="text-sm text-muted-foreground">
+              {live.complete ? "Your servers already run everything staged."
+                : `Every server that answered already runs this. ${live.unanswered.map((server) => server.name).join(", ")} didn't answer, so it stays staged.`}
+            </p>
+          ) : null}
           {prepared.kind === "conflicts" ? (
             <div role="alert" className="flex flex-col gap-2">
               <p className="text-sm text-destructive">Nothing can deploy until each of these is resolved.</p>

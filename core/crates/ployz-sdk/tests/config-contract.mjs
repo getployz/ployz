@@ -91,7 +91,7 @@ assert.equal(api.environmentId('shop--production'), '314faa12-065b-5eb4-bfe7-e8c
 // ployz-config-wasm's own test pins to these bytes.
 const parity = JSON.parse(readFileSync(new URL('./patch-parity.json', import.meta.url), 'utf8'));
 const call = {
-  overlay_patch: input => api.overlayPatch(input.patch, input.installed, input.complete),
+  overlay_patch: input => api.overlayPatch(input.patch, input.installed, input.complete, []),
   stage_patch: input => api.stagePatch(input.patch, input.action),
   patch_fragment: input => api.patchFragment(input),
 };
@@ -104,7 +104,7 @@ assert.throws(() => api.patchFromFragment('not*base64'), /damaged/);
 // A setting a newer dashboard staged, even deep in a draft's spec, refuses the Patch rather than deploying without it.
 const newer = structuredClone(parity[0].input);
 newer.patch.new[0].container.read_only_root = true;
-assert.throws(() => api.overlayPatch(newer.patch, newer.installed, newer.complete), /doesn't know/);
+assert.throws(() => api.overlayPatch(newer.patch, newer.installed, newer.complete, []), /doesn't know/);
 assert.throws(() => api.stagePatch(newer.patch, { unstage: { service_id: 'a'.repeat(32) } }), /doesn't know/);
 // Each change a person stages is read in full too: a draft's container, an edit's new value.
 const base = parity[0].input.patch;

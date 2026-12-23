@@ -208,6 +208,15 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
                 | Edit::ConfigMounts(_) => {}
             }
         }
+        let recounts = edits.iter().any(|edit| matches!(edit, Edit::Replicas(_)));
+        if let Some(count) = base.disputed_count(id).filter(|_| !recounts) {
+            let shown = changed("replicas", &Value::Null, &json!(count), &secret);
+            lines.extend(
+                (shown.into_iter())
+                    .filter(|(path, ..)| path != "replicas.mode.mode")
+                    .map(|(path, _, to)| field(&service, path, None, to)),
+            );
+        }
     }
     for draft in patch.new_services() {
         let service = LineService::New {

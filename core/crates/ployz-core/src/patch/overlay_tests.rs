@@ -3,6 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::patch::Edit;
 use crate::patch::tests::{OLD, id, image, name, namespace, sealed, spec, text, var};
+use crate::{ContainerObservation, ContainerRuntimeObservation, CopyRotation, HealthObservation};
 use crate::{PruneScope, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceId};
 
 const NEW_PIN: &str =
@@ -27,8 +28,49 @@ fn edited(edits: Vec<Edit>) -> Patch {
     patch
 }
 
+/// A Cluster whose every copy serves.
 fn base(specs: &[ResolvedServiceSpec]) -> Base {
-    Base::of(specs, true)
+    let copies: Vec<_> = specs
+        .iter()
+        .map(|spec| copy(spec, serving(), None))
+        .collect();
+    Base::of(specs, true).observing(&copies)
+}
+
+fn serving() -> ContainerRuntimeObservation {
+    ContainerRuntimeObservation::Running {
+        health: HealthObservation::Healthy,
+    }
+}
+
+fn copy(
+    spec: &ResolvedServiceSpec,
+    runtime: ContainerRuntimeObservation,
+    rotation: Option<CopyRotation>,
+) -> ContainerObservation {
+    crate::ContainerObservationParts {
+        rotation,
+        r#gen: None,
+        container_id: crate::ContainerId::parse("c".repeat(64)).unwrap(),
+        display_name: "web".into(),
+        created_at_unix_nanos: 0,
+        machine_id: crate::MachineId::parse("1".repeat(32)).unwrap(),
+        namespace: namespace(),
+        kind: crate::ContainerKind::ServiceContainer,
+        runtime,
+        effective_healthcheck: None,
+        resolved_spec: spec.clone(),
+        address: None,
+        labels: Default::default(),
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+        handed_off: None,
+    }
+    .try_into()
+    .unwrap()
 }
 
 fn bump() -> Patch {
@@ -120,7 +162,7 @@ fn landing_on_its_own_result_settles_every_target() {
     let first = overlay(&bump(), &base(&[running(id('a'), &web())]));
     let mut deployed = only(&first).spec.clone();
     deployed.container.image = NEW_PIN.into();
-    let again = overlay(&bump(), &base(&[running(id('a'), &deployed)]));
+    let again = overlay(&bump(), &base(&vec![running(id('a'), &deployed); 2]));
     assert_eq!(kinds(&again), Vec::<&ConflictKind>::new());
     assert_eq!(only(&again).spec, deployed);
     assert!(only(&again).settled);
@@ -179,7 +221,7 @@ fn a_new_service_starts_once_and_then_settles_on_its_pin() {
     assert_eq!(only(&fresh).service_id, None);
 
     let started = spec("worker", NEW_PIN);
-    let again = overlay(&patch, &base(&[running(id('d'), &started)]));
+    let again = overlay(&patch, &base(&vec![running(id('d'), &started); 2]));
     assert_eq!(kinds(&again), Vec::<&ConflictKind>::new());
     assert_eq!(only(&again).service_id, Some(id('d')));
     assert_eq!(only(&again).spec, started);
@@ -331,6 +373,96 @@ fn a_change_of_count_alone_deploys_until_every_copy_says_it() {
     let patch = edited(vec![scale(1, 2)]);
     assert!(!only(&overlay(&patch, &base(&[one]))).settled);
     assert!(only(&overlay(&patch, &base(&[two.clone(), two]))).settled);
+}
+
+/// A scale records its count on the copy it keeps before the new ones start, so when they fail
+/// the copies say a count that doesn't run.
+#[test]
+fn a_change_whose_count_is_not_yet_serving_deploys_again() {
+    let patch = edited(vec![scale(1, 3)]);
+    let three = running(id('a'), &copies(web(), 3));
+    let mut spread = copies(web(), 3);
+    spread.regions = [("fsn", 2), ("hel", 1)]
+        .map(|(region, count)| {
+            (
+                crate::Region::parse(region).unwrap(),
+                std::num::NonZeroU32::new(count).unwrap(),
+            )
+        })
+        .into();
+    let to_regions = edited(vec![Edit::Replicas(crate::patch::Change {
+        from: crate::patch::Replicas::of(&copies(web(), 1)),
+        to: crate::patch::Replicas::of(&spread),
+    })]);
+    let spread = running(id('a'), &spread);
+    let mut everywhere = web();
+    everywhere.mode = crate::ServiceMode::Global;
+    let to_global = edited(vec![Edit::Replicas(crate::patch::Change {
+        from: crate::patch::Replicas::of(&copies(web(), 1)),
+        to: crate::patch::Replicas::of(&everywhere),
+    })]);
+    let everywhere = running(id('a'), &everywhere);
+    let up = |spec: &ResolvedServiceSpec| copy(spec, serving(), Some(CopyRotation::In));
+    let exited = |spec: &ResolvedServiceSpec| {
+        copy(spec, ContainerRuntimeObservation::Exited { code: 1 }, None)
+    };
+    let pending = copy(&three, serving(), Some(CopyRotation::Pending));
+    for (why, patch, copies, complete, settled) in [
+        ("all serve", &patch, vec![up(&three); 3], true, true),
+        ("one of three serves", &patch, vec![up(&three)], true, false),
+        (
+            "two crashed",
+            &patch,
+            vec![up(&three), exited(&three), exited(&three)],
+            true,
+            false,
+        ),
+        (
+            "one takes no traffic yet",
+            &patch,
+            vec![up(&three), up(&three), pending],
+            true,
+            false,
+        ),
+        ("a Server is away", &patch, vec![up(&three)], false, true),
+        (
+            "a person stopped it",
+            &patch,
+            vec![exited(&three)],
+            true,
+            true,
+        ),
+        (
+            "a region is short",
+            &to_regions,
+            vec![up(&spread); 2],
+            true,
+            false,
+        ),
+        (
+            "every region is full",
+            &to_regions,
+            vec![up(&spread); 3],
+            true,
+            true,
+        ),
+        (
+            "on every Server",
+            &to_global,
+            vec![up(&everywhere)],
+            true,
+            true,
+        ),
+    ] {
+        let specs: Vec<_> = copies
+            .iter()
+            .map(|copy| copy.resolved_spec.clone())
+            .collect();
+        let base = Base::of(&specs, complete).observing(&copies);
+        assert_eq!(only(&overlay(patch, &base)).settled, settled, "{why}");
+    }
+    let unobserved = Base::of([&three], true);
+    assert!(!only(&overlay(&patch, &unobserved)).settled);
 }
 
 #[test]

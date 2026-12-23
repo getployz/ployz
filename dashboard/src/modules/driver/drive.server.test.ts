@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
-import { actionsBuilds } from "./drive.server";
+import type { DriveReport } from "@ployz/sdk";
+import { actionsBuilds, ranEverywhere } from "./drive.server";
 
 const encoded = (file: string) => Buffer.from(file, "utf8").toString("base64");
 
@@ -12,5 +13,18 @@ describe("who builds a push", () => {
     expect(actionsBuilds(encoded("name: Ployz build\non:\n  workflow_dispatch:\n"))).toBe(false);
     expect(actionsBuilds(encoded(`${GITHUB_RULE_WORKFLOW}# edited\n`))).toBe(false);
     expect(actionsBuilds(undefined)).toBe(false);
+  });
+});
+
+describe("what a Deploy shipped leaves staging", () => {
+  const run = (ended: DriveReport["deploys"][number]["ended"]) => ranEverywhere({ namespace: "shop", ended });
+  const deployed = { status: "deployed", outcome: { type: "success" }, partial: [], unreached: [], left_behind: [] } as unknown as
+    Extract<DriveReport["deploys"][number]["ended"], { status: "deployed" }>;
+
+  it("only once no silent Server may still run an old copy, which would bring the old count back", () => {
+    expect(run(deployed)).toBe(true);
+    expect(run({ ...deployed, left_behind: ["m2"] })).toBe(false);
+    expect(run({ status: "unchanged", left_behind: [] })).toBe(true);
+    expect(run({ status: "unchanged", left_behind: ["m2"] })).toBe(false);
   });
 });

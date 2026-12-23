@@ -682,16 +682,25 @@ pub fn passkey_check_code(key: &str) -> Result<String, JsError> {
 }
 
 /// Land a Patch on the specs of every copy the Servers that answered run in its Namespace,
-/// as `ployz deploy` does. `complete` says every Server answered.
+/// as `ployz deploy` does. `complete` says every Server answered, and `copies` are the copies
+/// those specs came from, stopped ones too: a target is settled only once enough of them serve.
 ///
 /// # Errors
-/// Rejects a Patch this release can't read in full, and specs that aren't specs.
+/// Rejects a Patch this release can't read in full, specs that aren't specs, and copies that
+/// aren't copies.
 #[wasm_bindgen]
-pub fn overlay_patch(patch: &str, installed: &str, complete: bool) -> Result<String, JsError> {
+pub fn overlay_patch(
+    patch: &str,
+    installed: &str,
+    complete: bool,
+    copies: &str,
+) -> Result<String, JsError> {
     let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
     let installed: Vec<ResolvedServiceSpec> =
         serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
-    let landed = overlay(&patch, &Base::of(&installed, complete));
+    let copies: Vec<ployz_core::ContainerObservation> =
+        serde_json::from_str(copies).map_err(|error| JsError::new(&error.to_string()))?;
+    let landed = overlay(&patch, &Base::of(&installed, complete).observing(&copies));
     serde_json::to_string(&landed).map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -794,6 +803,7 @@ mod tests {
                     &text("/patch"),
                     &text("/installed"),
                     input.pointer("/complete").unwrap().as_bool().unwrap(),
+                    "[]",
                 ),
                 "stage_patch" => super::stage_patch(&text("/patch"), &text("/action")),
                 "patch_fragment" => super::patch_fragment(&input.to_string()),

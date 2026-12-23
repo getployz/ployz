@@ -32,8 +32,7 @@ of one deploy ended.
 From the CLI, `ployz history restore web 3f9a2c1d7b40` stages the same rollback, by the version
 `ployz history` shows, and `ployz deploy` ships it.
 
-It brings back that version's settings and the image digest it ran, and keeps the replicas you
-run now. It lasts until a deploy changes that service again, and every deploy moves a tag to its
+It brings back that version's settings and image digest, and keeps the replicas you run now. It lasts until a deploy changes that service again, and every deploy moves a tag to its
 newest image. To keep it, set the image back where it comes from too.
 
 ## When a version can't come back

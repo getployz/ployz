@@ -1,4 +1,4 @@
-import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
+import type { ContainerObservation, EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -33,8 +33,8 @@ export function placeOf(namespace: string): Place;
 /** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
 export function environmentId(namespace: string): string;
 
-/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
-export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): PatchOverlay;
+/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. `copies` are the copies `installed` came from, stopped ones too: a target is settled only once enough of them serve, and never without them. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
+export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>): PatchOverlay;
 
 /** `patch` with one change staged. A second edit of a field keeps the first one's `from`, and an edit back to it unstages the field. */
 export function stagePatch(

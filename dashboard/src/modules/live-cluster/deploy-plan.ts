@@ -35,7 +35,7 @@ export type Prepared =
 
 /** `staged` landed on what this browser read, or why it can't deploy yet. */
 export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>): Prepared {
-  const landed = overlayPatch(staged, live.installed, live.complete);
+  const landed = overlayPatch(staged, live.installed, live.complete, live.services.flatMap((service) => service.copies));
   if (landed.conflicts.length > 0) return { kind: "conflicts", conflicts: landed.conflicts };
   const specs = landed.targets.filter((target) => !target.settled).map((target) => target.spec);
   if (specs.length === 0 && landed.removals.length === 0) return { kind: "nothing" };

@@ -32,8 +32,8 @@ agent or a link offers: **Stage** takes one into the draft. An agent never stage
 3. Approve with your passkey. Each deploy asks once.
 
 Your servers then run it, and it finishes even if you close the tab: Ployz Cloud carries out the
-rollout, only with what you signed. A change staged after you opened the review waits for the next
-deploy. If something can't deploy, such as an image whose digest Ployz Cloud couldn't read, the
+rollout, only with what you signed. A change staged after you opened the review, or that a
+server that's down still needs, waits for the next deploy. If something can't deploy, such as an image whose digest Ployz Cloud couldn't read, the
 review says so and nothing is signed.
 
 ### What a deploy ships

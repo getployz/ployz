@@ -9,9 +9,9 @@ use ts_rs::TS;
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
-    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, SpecChange,
-    compare_specs,
+    ContainerObservation, DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec,
+    ResolvedServiceSpec, ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals,
+    SpecChange, compare_specs,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -32,12 +32,31 @@ struct Installed {
     /// Whether a copy still says another count, as one a scale kept on a Server that can't
     /// record the new one does.
     recounted: bool,
+    /// How its copies run, once [`Base::observing`] read them.
+    running: Option<Running>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Running {
+    /// The copies that take traffic, which are the ones the planner counts as replicas.
+    serving: usize,
+    /// Whether any copy is up. None is for a Service a person stopped.
+    up: bool,
 }
 
 impl Installed {
-    /// Whether every copy seen runs `spec`, as the planner judges it, and says its count.
-    fn runs(&self, spec: &RequestedServiceSpec) -> bool {
-        !self.recounted
+    /// Whether every copy seen runs `spec`, as the planner judges it, and says its count, and
+    /// as many as it asks for serve. A Server that didn't answer may run the ones missing.
+    fn runs(&self, spec: &RequestedServiceSpec, complete: bool) -> bool {
+        let enough = match (self.running, &spec.mode) {
+            (None, _) => false,
+            (Some(running), ServiceMode::Replicated { replicas }) if complete && running.up => {
+                running.serving >= replicas.get() as usize
+            }
+            (Some(_), _) => true,
+        };
+        enough
+            && !self.recounted
             && (self.specs.iter()).all(|running| {
                 running.mode == spec.mode && compare_specs(running, spec) == SpecChange::UpToDate
             })
@@ -62,6 +81,7 @@ impl Base {
                     specs: Vec::new(),
                     copies: 0,
                     recounted: false,
+                    running: None,
                 });
             installed.copies += 1;
             let mut spec = spec.clone();
@@ -82,6 +102,33 @@ impl Base {
             }
         }
         Self { services, complete }
+    }
+
+    /// The same Services with how many of `copies` serve each. Without it no target is settled.
+    #[must_use]
+    pub fn observing<'a>(
+        mut self,
+        copies: impl IntoIterator<Item = &'a ContainerObservation>,
+    ) -> Self {
+        for copy in copies {
+            if let Some(installed) = self.services.get_mut(&copy.resolved_spec.service_id) {
+                let running = installed.running.get_or_insert_default();
+                running.serving += usize::from(copy.serves());
+                running.up |= !copy.runtime.at_rest();
+            }
+        }
+        self
+    }
+
+    /// The Service's count when its copies disagree on it: the newest copy's, which a Deploy
+    /// that edits none runs.
+    #[must_use]
+    pub(super) fn disputed_count(&self, id: &ServiceId) -> Option<super::Replicas> {
+        let installed = self
+            .services
+            .get(id)
+            .filter(|installed| installed.recounted)?;
+        (installed.specs.first()).map(|newest| super::Replicas::of(&newest.to_requested()))
     }
 
     fn named(&self, name: &ServiceName) -> Vec<(ServiceId, &Installed)> {
@@ -122,7 +169,8 @@ pub struct Target {
     pub service_id: Option<ServiceId>,
     #[serde(serialize_with = "as_declared")]
     pub spec: RequestedServiceSpec,
-    /// Every copy seen already runs `spec`, as after an earlier Deploy of this Patch.
+    /// Every copy seen already runs `spec` and enough of them serve, as after an earlier
+    /// Deploy of this Patch.
     pub settled: bool,
 }
 
@@ -177,7 +225,8 @@ pub enum ConflictKind {
 }
 
 /// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
-/// same Overlay, and an Overlay's own result as the base gives every target settled.
+/// same Overlay, and an Overlay's own result as the base, once its copies serve, gives every
+/// target settled.
 #[must_use]
 pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
     let mut overlay = Overlay::default();
@@ -248,7 +297,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             }
             continue;
         }
-        overlay.settle(Some(*id), installed, landed);
+        overlay.settle(Some(*id), (installed, base.complete), landed);
     }
     for draft in patch.new_services() {
         // A Deploy can't retire a name and start it again in one plan.
@@ -277,7 +326,11 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
                 let pins: Vec<&String> = (installed.specs.iter())
                     .map(|spec| &spec.container.image)
                     .collect();
-                overlay.settle(Some(*id), installed, with_pins(landed, &pins));
+                overlay.settle(
+                    Some(*id),
+                    (installed, base.complete),
+                    with_pins(landed, &pins),
+                );
             }
             held => overlay.conflicts.push(Conflict {
                 service: draft.name.clone(),
@@ -300,7 +353,7 @@ impl Overlay {
     fn settle(
         &mut self,
         id: Option<ServiceId>,
-        installed: &Installed,
+        (installed, complete): (&Installed, bool),
         landed: Vec<RequestedServiceSpec>,
     ) {
         let mut distinct: Vec<RequestedServiceSpec> = Vec::new();
@@ -313,7 +366,7 @@ impl Overlay {
         match landed.as_slice() {
             [spec] => self.targets.push(Target {
                 service_id: id,
-                settled: installed.runs(spec),
+                settled: installed.runs(spec, complete),
                 spec: spec.clone(),
             }),
             versions => self.conflicts.push(Conflict {

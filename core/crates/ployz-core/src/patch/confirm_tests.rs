@@ -144,6 +144,36 @@ fn a_new_service_carrying_a_shared_secret_a_running_one_holds_says_so() {
     );
 }
 
+#[test]
+
+fn a_change_that_leaves_a_disputed_count_alone_says_the_count_that_will_run() {
+    let copy = |replicas: u32| {
+        let mut web = plain("web");
+        web.mode = crate::ServiceMode::Replicated {
+            replicas: replicas.try_into().unwrap(),
+        };
+        (WEB, web)
+    };
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    let image = |to: &str| {
+        Edit::Image(Change {
+            from: "nginx:1.28-alpine".into(),
+            to: to.into(),
+        })
+    };
+    patch.stage(
+        ServiceId::parse(WEB).unwrap(),
+        ServiceName::parse("web").unwrap(),
+        image("nginx:1.29-alpine"),
+    );
+    let said = |copies: &[_]| signed_lines(&patch, &base_of(copies), &BTreeSet::new());
+    assert_eq!(said(&[copy(2), copy(2)]).len(), 1);
+    assert_eq!(
+        said(&[copy(2), copy(1)])[1..],
+        ["web (0123456789ab) replicas.mode.replicas: 2"]
+    );
+}
+
 fn shared_url() -> EnvValue {
     serde_json::from_value(sealed_part(
         "z7QJ4VRAYMR0etAxYmsX3+2WND0SrLVGJpHiLBji4nlCfuMgG1UTXTd02w4AgUUlZEL2HPzjG6mw7ZSVPlQ=",

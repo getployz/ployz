@@ -700,6 +700,66 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_deploy_names_a_silent_server_that_may_still_run_an_old_copy() {
+        use crate::global_fixtures::{replicated_copy, running_on};
+        let [answers, silent] = [('a', "s1"), ('b', "s2")].map(|(hex, name)| machine(hex, name));
+        let (spec, resolved) = replicated_copy(1);
+        let mut copy = running_on(&answers, 'c');
+        copy.try_update(|parts| parts.resolved_spec = resolved)
+            .unwrap();
+        let machines = [&answers, &silent]
+            .map(|server| MachineObservation::new(server.clone(), MembershipObservation::Up));
+        let away = silent.id;
+        let mut client = crate::connect::test_support::fleet_client(
+            crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+            &[answers.id, silent.id],
+            move |target, rpc: tonic::Request<ployz_core::OpaquePayload>| {
+                let (machines, copy) = (machines.clone(), copy.clone());
+                async move {
+                    if target == away {
+                        std::future::pending::<()>().await;
+                    }
+                    #[expect(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "a plan that changes nothing only reads"
+                    )]
+                    let response = match rpc.into_inner().decode_request().unwrap().body {
+                        RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                            enrollment: None,
+                            machines: machines.into(),
+                        }),
+                        RpcRequestBody::ListContainers(_) => {
+                            RpcResponse::from(ployz_core::ContainerList {
+                                containers: vec![copy],
+                            })
+                        }
+                        other => panic!("unexpected on {target}: {other:?}"),
+                    };
+                    Ok(tonic::Response::new(response.encode().unwrap()))
+                }
+            },
+        )
+        .await;
+        let scaled_down = Drive::Signed {
+            namespace: Namespace::parse("app").unwrap(),
+            specs: vec![spec],
+            versions: Vec::new(),
+            removals: Vec::new(),
+            first_copies: BTreeMap::new(),
+        };
+        let report = drive(&mut client, scaled_down, &CancellationToken::new())
+            .await
+            .unwrap();
+        let [deploy] = &report.deploys[..] else {
+            panic!("one deploy: {report:?}");
+        };
+        let super::Ended::Unchanged { left_behind } = &deploy.ended else {
+            panic!("s1 already runs it: {deploy:?}");
+        };
+        assert_eq!(*left_behind, BTreeSet::from([silent.id]));
+    }
+
     #[test]
     fn a_tag_is_what_a_pinned_image_was_pinned_from() {
         assert_eq!(

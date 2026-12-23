@@ -185,22 +185,29 @@ fn container_on(
     .unwrap()
 }
 
+/// `api` asked for `replicas` copies, and the spec each of them runs.
+#[must_use]
+pub fn replicated_copy(replicas: u32) -> (RequestedServiceSpec, ResolvedServiceSpec) {
+    let spec = requested(ServiceMode::Replicated {
+        replicas: std::num::NonZeroU32::new(replicas).unwrap(),
+    });
+    let resolved = spec
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .expect("volume graph is scoped");
+    (spec, resolved)
+}
+
 /// `api` in `app` asked for `replicas` copies across Servers `1` to `servers`, where each
 /// Server in `running` already runs one up-to-date copy.
 #[must_use]
 pub fn replicated_plan(servers: u32, running: &[char], replicas: u32) -> crate::deploy::DeployPlan {
-    let spec = requested(ServiceMode::Replicated {
-        replicas: std::num::NonZeroU32::new(replicas).unwrap(),
-    });
+    let (spec, resolved) = replicated_copy(replicas);
     let machines: Vec<_> = (1..=servers)
         .map(|n| {
             let hex = char::from_digit(n, 16).unwrap();
             machine(hex, &format!("server-{hex}"))
         })
         .collect();
-    let resolved = spec
-        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
-        .expect("volume graph is scoped");
     let containers = running
         .iter()
         .map(|hex| {

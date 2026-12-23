@@ -198,6 +198,8 @@ pub struct Observed {
     /// The Servers that didn't answer.
     pub omitted: Vec<MachineId>,
     specs: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
+    /// Every copy, a stopped one too.
+    copies: BTreeMap<Namespace, Vec<ContainerObservation>>,
 }
 
 impl Observed {
@@ -208,6 +210,7 @@ impl Observed {
             self.specs.get(namespace).into_iter().flatten(),
             self.complete(),
         )
+        .observing(self.copies.get(namespace).into_iter().flatten())
     }
 
     /// Every Namespace a Server that answered runs a Service in.
@@ -241,7 +244,11 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         .await
         .map_err(crate::connect::rpc_error)?;
     let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
+    let mut seen = BTreeMap::<Namespace, Vec<_>>::new();
     for service in live.services() {
+        seen.entry(service.identity.namespace.clone())
+            .or_default()
+            .extend((service.containers.iter()).map(|copy| copy.as_observation().clone()));
         // A copy that stopped for good keeps the spec it ran; the running ones say
         // what the Service is now, unless none runs.
         let running: Vec<&ServiceContainer> = (service.containers.iter())
@@ -267,6 +274,7 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         failures: live.containers.failures,
         omitted: live.containers.omissions,
         specs,
+        copies: seen,
     })
 }
 
