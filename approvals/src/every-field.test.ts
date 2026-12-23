@@ -37,19 +37,28 @@ const places = (value: Json, at: Path = []): Path[] => [
   ...typeof value === "object" && value !== null ? Object.keys(value).flatMap((key) => places((value as Record<string, Json>)[key] ?? null, [...at, Array.isArray(value) ? Number(key) : key])) : [],
 ];
 
-const [ONE, OTHER] = ([0, 1] as Side[]).map((side) => json(full(side))) as [Json, Json];
+const SIDES: readonly Side[] = [0, 1];
+const [ONE, OTHER] = SIDES.map((side) => json(full(side))) as [Json, Json];
 const FORMS = otherForms(1).map(([path, form]) => [path.split("."), json(form)] as const);
 
+/** Two whole specs that differ in every value under `under`. */
+type Pair = { readonly under: Path; readonly one: Json; readonly other: Json };
+/** The full spec, then it again in each form it can't hold beside its own. */
+const PAIRS: readonly Pair[] = [{ under: [], one: ONE, other: OTHER }, ...FORMS.map(([under], at) => {
+  const [one, other] = SIDES.map((side) => put([ONE, OTHER][side] ?? null, under, json(otherForms(side)[at]?.[1]))) as [Json, Json];
+  return { under, one, other };
+})];
+
 /** What stands at `path` in each other item of the list it's inside, on both sides. */
-const siblings = (path: Path) => path.flatMap((key, at) => {
-  const list = get(ONE, path.slice(0, at));
-  return !Array.isArray(list) ? [] : list.flatMap((_, other) => other === key ? [] : [ONE, OTHER].flatMap((side) => get(side, path.with(at, other)) ?? []));
+const siblings = (path: Path, { one, other }: Pair) => path.flatMap((key, at) => {
+  const list = get(one, path.slice(0, at));
+  return !Array.isArray(list) ? [] : list.flatMap((_, next) => next === key ? [] : [one, other].flatMap((side) => get(side, path.with(at, next)) ?? []));
 });
 
 /** Every value to try at `path`: the other side's, a sibling's, none, a dash, one more in a list, a renamed key, and each other form. */
-function values(path: Path): (Json | undefined)[] {
-  const was = get(ONE, path);
-  const other = get(OTHER, path);
+function values(path: Path, pair: Pair): (Json | undefined)[] {
+  const was = get(pair.one, path);
+  const other = get(pair.other, path);
   return [
     ...other === undefined ? [] : [other], undefined, null,
     ...typeof was === "string" ? [`${was}x`, "-", ["-"]] : [],
@@ -58,7 +67,7 @@ function values(path: Path): (Json | undefined)[] {
     ...Array.isArray(was) && Array.isArray(other) ? [[], [...was, ...other]] : [],
     ...typeof was === "object" && was !== null && !Array.isArray(was) ? [{}, Object.fromEntries(Object.entries(was).map(([key, value]) => [`${key}x`, value]))] : [],
     ...path.at(-1) === "scope" ? ["shared", { service: uuid(7) }] : [],
-    ...siblings(path), ...FORMS.filter(([at]) => at.join() === path.join()).map(([, form]) => form),
+    ...siblings(path, pair), ...FORMS.filter(([at]) => at.join() === path.join()).map(([, form]) => form),
   ];
 }
 
@@ -70,17 +79,19 @@ const isCiphertext = (path: Path) => path.at(-1) === "sealed";
 type Tried = { readonly path: Path; readonly value: Json | undefined; readonly seen: Seen };
 
 /**
- * Every spec one change away from the full one, looked at through `ask`. Of the places no change was shown for, alone or
+ * Every spec one change away from the first of `pair`, looked at through `ask`. Of the places no change was shown for, alone or
  * with what holds it, `refused` are those the page turned down and `uncarried` those no request can change.
  */
-function tryAll(ask: (spec: RequestedServiceSpec) => Look | null) {
+function tryAll(ask: (spec: RequestedServiceSpec) => Look | null, pair: Pair) {
+  const { one, under } = pair;
   const tried: Tried[] = [];
   const swapped = new Set<string>();
   const turnedDown = new Set<string>();
-  for (const path of places(ONE)) {
-    for (const value of values(path)) {
-      const spec = put(ONE, path, value);
-      if (JSON.stringify(spec) === JSON.stringify(ONE)) continue;
+  const all = places(one).filter((path) => under.every((key, at) => path[at] === key));
+  for (const path of all) {
+    for (const value of values(path, pair)) {
+      const spec = put(one, path, value);
+      if (JSON.stringify(spec) === JSON.stringify(one)) continue;
       const seen = ask(spec as unknown as RequestedServiceSpec);
       if (seen === null) continue;
       if ("refused" in seen) {
@@ -88,13 +99,13 @@ function tryAll(ask: (spec: RequestedServiceSpec) => Look | null) {
         continue;
       }
       tried.push({ path, value, seen });
-      for (const inside of places(get(ONE, path) ?? null).map((under) => [...path, ...under])) {
-        if (JSON.stringify(get(spec, inside)) !== JSON.stringify(get(ONE, inside))) swapped.add(named(inside));
+      for (const inside of places(get(one, path) ?? null).map((rest) => [...path, ...rest])) {
+        if (JSON.stringify(get(spec, inside)) !== JSON.stringify(get(one, inside))) swapped.add(named(inside));
       }
     }
   }
   const shown = new Set(tried.map(({ path }) => named(path)));
-  const missed = [...new Set(places(ONE).map(named))].filter((path) => !shown.has(path) && !swapped.has(path));
+  const missed = [...new Set(all.map(named))].filter((path) => !shown.has(path) && !swapped.has(path));
   return { tried, refused: missed.filter((path) => turnedDown.has(path)), uncarried: missed.filter((path) => !turnedDown.has(path)) };
 }
 
@@ -134,6 +145,8 @@ const EDITS: Readonly<Record<Names<PatchEdit>, string>> = {
   pre_deploy: "pre_deploy", update: "update", config: "configs", config_mounts: "container.config_mounts",
 };
 
+const isEdited = (path: string) => Object.values(EDITS).some((place) => `${path}.`.startsWith(`${place}.`));
+
 function askEdit(spec: RequestedServiceSpec): Look | null {
   let edits: PatchEdit[];
   try {
@@ -145,24 +158,28 @@ function askEdit(spec: RequestedServiceSpec): Look | null {
   return look({ patch: { namespace: NAMESPACE, services: { [ID]: { edit: { name: "full", edits: [...edits, ALONG] } } } } as unknown as Patch }, live([running(RUNNING)]));
 }
 
-describe("one field changed alone reads as what it signs", () => {
-  test("on a new Service", () => {
-    const start = askNew(ONE as unknown as RequestedServiceSpec);
-    if ("refused" in start) throw new Error(start.refused);
-    const { tried, refused, uncarried } = tryAll(askNew);
-    expect(disagreements(tried, start)).toEqual([]);
-    expect({ refused, uncarried }).toEqual({ refused: [], uncarried: [] });
-  });
+describe.each(PAIRS.map((pair) => [pair.under.length === 0 ? "every field" : `${named(pair.under)} as ${JSON.stringify(get(pair.one, pair.under)).slice(0, 40)}`, pair] as const))(
+  "%s, changed alone, reads as what it signs", (_, pair) => {
+    /** What the page makes of the spec before any change, so one it turns down can't pass for a quiet one. */
+    const before = (ask: typeof askEdit): Seen => {
+      const start = ask(pair.one as unknown as RequestedServiceSpec);
+      if (start === null || "refused" in start) throw new Error(start?.refused ?? "No request can carry it.");
+      return start;
+    };
 
-  test("on a running Service", () => {
-    const start = askEdit(ONE as unknown as RequestedServiceSpec);
-    if (start === null || "refused" in start) throw new Error(start?.refused ?? "The full spec isn't one a Server lists.");
-    const { tried, refused, uncarried } = tryAll(askEdit);
-    expect(disagreements(tried, start)).toEqual([]);
-    expect(refused).toEqual([]);
-    expect(uncarried.filter((path) => Object.values(EDITS).some((place) => `${path}.`.startsWith(`${place}.`)))).toEqual([]);
-  });
-});
+    test("on a new Service", () => {
+      const { tried, refused, uncarried } = tryAll(askNew, pair);
+      expect(disagreements(tried, before(askNew))).toEqual([]);
+      expect({ refused, uncarried }).toEqual({ refused: [], uncarried: [] });
+    });
+
+    test.runIf(isEdited(named(pair.under)) || pair.under.length === 0)("on a running Service", () => {
+      const { tried, refused, uncarried } = tryAll(askEdit, pair);
+      expect(disagreements(tried, before(askEdit))).toEqual([]);
+      expect({ refused, uncarried: uncarried.filter(isEdited) }).toEqual({ refused: [], uncarried: [] });
+    });
+  },
+);
 
 const small = (name: string, more: object = {}) => ({
   name, mode: { mode: "replicated", replicas: 1 }, container: { image: `nginx:1${digest("1")}`, pull_policy: "missing", restart: { name: "always" } }, ...more,

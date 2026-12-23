@@ -57,7 +57,6 @@ function ports(side: Side): Whole<PortPublication>[] {
   });
   const forms = (bind: Whole<HostBind>, at: number): Forms<PortPublication, "mode"> => ({
     ingress: { mode: "ingress", ...web(at) },
-    // Open and only never go together, so the second form of a login follows below.
     ingress_login: { mode: "ingress_login", ...web(at + 1), login: { open: [`/open${side}`], user_header: pick(side, "X-User", "X-Who") } } as Whole<Extract<PortPublication, { mode: "ingress_login" }>>,
     host: { mode: "host", bind, published_port: 9000 + at + side * 100, container_port: 9000 + side, transport_protocol: pick(side, "tcp", "udp") },
   });
