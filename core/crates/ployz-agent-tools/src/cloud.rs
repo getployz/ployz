@@ -212,6 +212,11 @@ pub struct ContainerReport {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub stopped: bool,
+    /// On a `running` container: it gets no requests, as after a restart that didn't
+    /// finish. Starting the Service puts it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub unrouted: bool,
     pub health: Option<Health>,
     /// Absent when the Server does not report it.
     pub restarts: Option<u32>,
