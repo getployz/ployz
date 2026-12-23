@@ -133,6 +133,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         }
         let landed = overlay(&patch, &authoring.base());
         authoring.refuse_unread(&landed)?;
+        super::super::review::refuse_conflicts(&landed.conflicts)?;
         let removals = landed.removals;
         if asked.plan {
             let (landed, preview) =

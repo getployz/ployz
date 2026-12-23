@@ -5,7 +5,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::patch::{
     Base, Conflict, ConflictKind, Edit, Overlay, Patch, ServiceChange, confirm, overlay,
 };
-use ployz_core::{EnvValue, Hint, ServiceId, ServiceName};
+use ployz_core::{EnvValue, Hint, RpcErrorCode, ServiceId, ServiceName};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -302,6 +302,21 @@ fn var(value: Option<&EnvValue>) -> Value {
     value.map_or(Value::Null, setting::shown_var)
 }
 
+/// Refuse a deploy whose staged changes can't land, with each Service's reason.
+pub(super) fn refuse_conflicts(conflicts: &[Conflict]) -> Result<(), Error> {
+    if conflicts.is_empty() {
+        return Ok(());
+    }
+    let reasons: Vec<String> = (conflicts.iter())
+        .map(|conflict| format!("{}: {}.", conflict.service, why(conflict)))
+        .collect();
+    Err(Error::detailed(
+        RpcErrorCode::Conflict,
+        format!("{} Nothing was deployed.", reasons.join(" ")),
+        json!({ "conflicts": conflicts }),
+    ))
+}
+
 fn why(conflict: &Conflict) -> String {
     match &conflict.kind {
         ConflictKind::Moved { field } => format!("its {field} changed since this was staged"),
@@ -407,6 +422,22 @@ mod tests {
             .unwrap_or_default();
         assert!(line.contains("host: api.stripe.com.evil.example"), "{out}");
         assert!(!out.contains("{\""), "{out}");
+    }
+
+    #[test]
+    fn a_refused_deploy_says_why() {
+        let refused = refuse_conflicts(&[Conflict {
+            service: ServiceName::parse("db").unwrap(),
+            service_id: None,
+            kind: ConflictKind::OneWriter {
+                volume: "data".into(),
+            },
+        }]);
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "db: its volume data takes one writer, so it runs one replica; set its replicas to 1. Nothing was deployed."
+        );
+        assert!(refuse_conflicts(&[]).is_ok());
     }
 
     #[test]
