@@ -905,6 +905,9 @@ impl LocalMachineStore {
         let share = record.history.share(&item);
         let mut room = record.history.setting_room()?;
         if !room.take(share, &item)? || (share == Share::Unsigned && !room.keeps_signed()) {
+            if record.reads(&item.value) {
+                return Ok(false);
+            }
             return Err(if share == Share::End {
                 StoreError::RuleEndsFull
             } else {

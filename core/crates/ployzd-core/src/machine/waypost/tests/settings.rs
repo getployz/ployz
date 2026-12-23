@@ -951,9 +951,12 @@ async fn a_signed_end_lands_on_every_server_when_the_settings_history_is_full() 
         let record = site.local.record();
         assert_eq!(record.held_rule(end.rule), Ok(Some(end.clone())));
         assert_eq!(record.history.digest(), a.local.record().history.digest());
-        // Holding the same end again needs no new signature, so it gets none of the ends' room.
-        let again = hold(&site.local, &end).await;
-        assert!(matches!(again, Err(StoreError::SettingsFull)), "{again:?}");
+        // Asking again finds it off already, and takes no room.
+        assert!(!hold(&site.local, &end).await.unwrap());
+        assert_eq!(
+            site.local.record().history.digest(),
+            record.history.digest()
+        );
     }
     for site in [a, b, c] {
         site.router.shutdown().await.unwrap();

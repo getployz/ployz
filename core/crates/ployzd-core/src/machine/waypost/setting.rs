@@ -379,7 +379,8 @@ pub(in crate::machine) enum Share {
     Witness,
     End,
     Signed,
-    /// Anything an Operator can write with no new signature, a restated rule included.
+    /// Anything an Operator can write with no new signature, a signed value that only
+    /// restates one it replaces included.
     Unsigned,
 }
 
@@ -427,23 +428,17 @@ impl SettingRoom {
 impl Directory {
     /// Whose room `item` takes. Every change in its `after` must be held.
     pub(in crate::machine) fn share(&self, item: &Setting) -> Share {
+        let restated = || {
+            item.after
+                .iter()
+                .filter_map(|id| setting(self, id))
+                .any(|prior| prior.value == item.value)
+        };
         match &item.value {
             Value::Witness { .. } => Share::Witness,
-            Value::Bucket(_) => Share::Signed,
-            Value::Rule(held) => {
-                let restated = item
-                    .after
-                    .iter()
-                    .filter_map(|id| setting(self, id))
-                    .any(|prior| prior.value == item.value);
-                if restated {
-                    Share::Unsigned
-                } else if held.body().is_ok_and(|body| body.ended) {
-                    Share::End
-                } else {
-                    Share::Signed
-                }
-            }
+            Value::Bucket(_) | Value::Rule(_) if restated() => Share::Unsigned,
+            Value::Rule(held) if held.body().is_ok_and(|body| body.ended) => Share::End,
+            Value::Bucket(_) | Value::Rule(_) => Share::Signed,
             Value::Name(_)
             | Value::Doors(_)
             | Value::Certificate { .. }
@@ -597,6 +592,11 @@ impl LocalMachineRecord {
         settings::next_counted(&heads(&self.history, value.subject()), value, |id, s| {
             counts.counts(id, s)
         })
+    }
+
+    /// Whether every held head of `value`'s subject counts and already holds it.
+    pub(in crate::machine) fn reads(&self, value: &Value) -> bool {
+        self.one(&heads(&self.history, value.subject()), "setting") == Ok(Some(value))
     }
 
     fn counts(&self) -> Counts<'_> {
