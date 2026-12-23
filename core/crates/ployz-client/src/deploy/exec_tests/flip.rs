@@ -2679,6 +2679,7 @@ async fn a_silent_proxy_the_plan_did_not_name_keeps_every_leftover_out() {
             left_unrouted(&first, "machine-1", why),
             mixed_after_return("machine-2"),
             left_unrouted(&second, "machine-1", why),
+            mixed_after_return("machine-2"),
         ]
     );
     client.assert_done();

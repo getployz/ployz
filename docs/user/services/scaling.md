@@ -117,18 +117,12 @@ To bring services back:
    reads `switched 1/1, removed from 1 other server`. A service that
    references another, such as a cache running on a different server, no longer fails with
    `Dependency … failed its health gate`. Its proxy keeps sending requests to the replicas it
-   knew, so the deploy doesn't wait for it to confirm the switch. Instead the replicas the switch
-   replaced keep running and answering beside the new ones, the deploy names each one, and it
-   exits 3. Until 0.3.12 the deploy waited 5 minutes for that proxy, then failed with
-   `proxy on web-3 did not confirm`. Another deploy while Ployz is still stopped there leaves
-   those replicas running too, names them again and exits 3, even for a service it doesn't
-   change. In 0.3.12 it failed with `no other In copy … is acked by every live proxy`. From
-   0.3.14, when such a deploy replaces or scales down replicas an earlier one started while
-   Ployz was stopped, it removes them, since that server's proxy never sent them requests. Only
-   the replicas that proxy knew stay beside the new ones. Until 0.3.14 each deploy left one more set
-   running. From 0.3.14 each `left running` warning names its replica by the CONTAINER ID column
-   of `docker ps` on that server, not the name's suffix, like
-   `my-app--production/web copy 3f9c1e2a7b04 left running on web-1 (proxy on web-3 did not confirm)`.
+   knew, so the ones the switch replaced keep running for it. Your other servers stop sending them
+   requests, except to one with no new replica beside it on its server. The deploy names each one
+   by the CONTAINER ID column of `docker ps` on that server, and exits 3, like
+   `my-app--production/web copy 3f9c1e2a7b04 left running on web-1, no longer serving (proxy on web-3 did not confirm). The next deploy removes it.`
+   Another deploy while Ployz is still stopped there leaves them running and names them again.
+   Once web-3 answers, `ployz deploy` removes them, even with nothing new to ship.
 2. When the server comes back, its replicas start again. Within a few minutes it takes each
    replica the deploy in step 1 replaced out of traffic, but the replica keeps running until your
    next deploy removes it. It takes out only its own replicas, so an extra one on another server
