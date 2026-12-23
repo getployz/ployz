@@ -682,10 +682,10 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     copy: &cleanup::Copy,
     gaps: impl IntoIterator<Item = MachineId>,
 ) -> Option<cleanup::Unconfirmed> {
-    if !copy.publishes_hostname {
+    let gaps: BTreeSet<MachineId> = gaps.into_iter().collect();
+    if gaps.is_empty() || !copy.publishes_hostname {
         return None;
     }
-    let gaps: BTreeSet<MachineId> = gaps.into_iter().collect();
     let question = RouteQuestion {
         proxies: gaps.clone(),
         ..asking(&copy.service, &BTreeSet::from([copy.container_id]))

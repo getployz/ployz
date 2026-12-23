@@ -2694,6 +2694,7 @@ async fn an_undialed_servers_proxy_lets_the_copies_it_never_routed_go_at_the_swi
             Move::To(new_other, CopyRotation::In),
             Move::To(newer, CopyRotation::Out),
             Move::To(newer_other, CopyRotation::Out),
+            Move::To(left, CopyRotation::Out),
             Move::Gone(newer),
             Move::Gone(newer_other),
         ],
@@ -2761,6 +2762,7 @@ async fn a_gapped_publish_removes_the_surplus_though_its_owner_restarts_through_
         client.moves(),
         [
             Move::To(new, CopyRotation::In),
+            Move::To(replaced, CopyRotation::Out),
             Move::To(surplus, CopyRotation::Out),
             Move::Gone(surplus)
         ]
@@ -5652,7 +5654,7 @@ async fn a_copy_its_owner_lost_that_a_gap_proxy_still_routes_keeps_its_group_swi
         outcome.services(),
         ended(&[("api", ServiceResult::Unconfirmed)])
     );
-    assert_eq!(client.rotation(&old_first), Some(CopyRotation::Out));
+    assert_eq!(client.rotation(&old_first), Some(CopyRotation::In));
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
     let mut steps = recorded(&mut rx);
