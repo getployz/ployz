@@ -11,7 +11,7 @@ use ployz_core::{
     DeviceKey, IngressHost, IngressLogin, LoginPath, SealingPublicKey, UserHeader,
     authority::{
         LoginAccepted, LoginApproval, LoginFacts, LoginNonce, LoginTerms, Signed, Signer,
-        SignerKey, Timestamp, TrustedKeys, keys::OwnPrompt, login,
+        SignerKey, Timestamp, TrustedKeys, keys::OwnPrompt, login, trusted_key::RelyingParty,
     },
 };
 use tower::ServiceExt as _;
@@ -437,6 +437,58 @@ async fn the_check_refuses_ambiguous_paths_and_forged_users_even_on_open_paths()
         body.contains("href=\"https://ployz.cloud/login-gate#host=grafana.acme.com"),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn a_visitor_is_only_sent_to_a_site_that_can_ask_for_a_trusted_passkey() {
+    let all = login(&[], None);
+    let at_origin = |origin: &str| {
+        let mut held = passkeys::passkey();
+        held.passkey.relying_party = RelyingParty::of(&origin.parse().unwrap()).unwrap();
+        held
+    };
+    let cloud = "https://ployz.cloud";
+    let approvals = "https://approve.example:8443";
+    let place = "/login-gate#host=grafana.acme.com&cluster=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk%3D&to=%2F";
+    for (trusted, sites) in [
+        (vec![cloud, cloud], vec![cloud]),
+        (vec![approvals], vec![approvals]),
+        (vec![cloud, approvals, cloud], vec![cloud, approvals]),
+    ] {
+        let gate = router(server(TrustedKeys::new(
+            [],
+            trusted.iter().map(|origin| at_origin(origin)),
+            [],
+        )));
+        let request = check("/", &all)
+            .header(header::ACCEPT, "text/html")
+            .header(METHOD_HEADER, "GET")
+            .body(Body::empty())
+            .unwrap();
+        let response = send(&gate, request).await;
+        if let [only] = sites.as_slice() {
+            assert_eq!(response.status(), StatusCode::SEE_OTHER, "{trusted:?}");
+            assert_eq!(
+                header_of(&response, "location"),
+                Some(format!("{only}{place}").as_str())
+            );
+            continue;
+        }
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{trusted:?}");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        let links: Vec<&str> = body
+            .split("href=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .filter(|link| link.contains("/login-gate#"))
+            .collect();
+        let expected: Vec<String> = sites
+            .iter()
+            .map(|site| format!("{site}{place}").replace('&', "&amp;"))
+            .collect();
+        assert_eq!(links, expected, "{body}");
+    }
 }
 
 #[tokio::test]
