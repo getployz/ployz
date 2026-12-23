@@ -395,19 +395,31 @@ fn an_unread_server_counts_only_when_it_runs_a_changed_service() {
         }
         rows.view().clone()
     };
-    let view = read(vec![RowOp::Put(Row::Container(copy))]);
-    let holders = |namespace: &Namespace, service: &ServiceName| {
-        super::holders(&view, namespace, std::slice::from_ref(service))
+    let row = Row::Container(copy);
+    let stopped = RowOp::Incomplete {
+        kind: row.kind(),
+        key: row.key(),
     };
-    assert_eq!(holders(&app, &api), Some(BTreeSet::from([machine('2')])));
-    assert_eq!(
-        holders(&app, &ServiceName::parse("web").unwrap()),
-        Some(BTreeSet::new())
-    );
-    assert_eq!(
-        holders(&Namespace::parse("shop").unwrap(), &api),
-        Some(BTreeSet::new())
-    );
+    let holders = |view: &ployz_core::RuntimeView, namespace: &Namespace, service: &ServiceName| {
+        super::holders(view, namespace, std::slice::from_ref(service))
+    };
+    // A Server whose daemon stopped keeps its last rows, each marked incomplete.
+    for ops in [
+        vec![RowOp::Put(row.clone())],
+        vec![RowOp::Put(row), stopped.clone()],
+    ] {
+        let view = read(ops);
+        assert_eq!(
+            holders(&view, &app, &api),
+            Some(BTreeSet::from([machine('2')]))
+        );
+        for (namespace, service) in [("app", "web"), ("shop", "api")] {
+            let namespace = Namespace::parse(namespace).unwrap();
+            let service = ServiceName::parse(service).unwrap();
+            assert_eq!(holders(&view, &namespace, &service), Some(BTreeSet::new()));
+        }
+    }
+    assert_eq!(holders(&read(vec![stopped]), &app, &api), None);
 }
 
 #[tokio::test]

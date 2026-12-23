@@ -165,13 +165,13 @@ impl Unread {
 }
 
 /// The Servers `view` shows running a copy of one of `services`; `None` when it holds a
-/// container record that doesn't decode, which could be one.
+/// container record nothing is known of, which could be one.
 fn holders(
     view: &ployz_core::RuntimeView,
     namespace: &Namespace,
     services: &[ServiceName],
 ) -> Option<BTreeSet<MachineId>> {
-    if (view.incomplete(ployz_core::RowKind::Container).next()).is_some() {
+    if view.unknown(ployz_core::RowKind::Container) {
         return None;
     }
     Some(
