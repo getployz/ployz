@@ -59,6 +59,8 @@ export type {
   VersionsDraft,
   VersionStep,
   PasskeyVersions,
+  PatchVolume,
+  PatchVolumes,
   PasskeyVersionStep,
 } from "./generated/payloads";
 
@@ -66,6 +68,7 @@ import type {
   BucketRecord,
   ClientSealedValue,
   CommitApproval,
+  ContainerObservation,
   CopyDraft,
   CopyTerms,
   HeldContainer,
@@ -78,6 +81,7 @@ import type {
   PasskeyDeviceDraft,
   PasskeyRemovalDraft,
   PasskeyVersions,
+  PatchVolumes,
   KeyRef,
   PasskeyJoinDraft,
   PasskeyPublicKey,
@@ -351,6 +355,9 @@ export function sealLogin(cluster: string, host: string, login: RegistryAuth): S
 /** The code a person reads for Device key `key` (64 lowercase hex digits). Throws an Error for any other key. */
 export function deviceCode(key: string): string;
 
+/** The full code a person compares for Device key `key`, as its own terminal shows it. Throws an Error for a bad key. */
+export function deviceCheckCode(key: string): string;
+
 /** The code a person reads for a passkey's public key, by the same rule as a Device's. Throws an Error for a bad key. */
 export function passkeyCode(key: PasskeyPublicKey): string;
 
@@ -371,6 +378,22 @@ export function patchVersions(asked: {
   issued_at: number;
   expires_at: number;
 }): PasskeyVersions;
+
+/**
+ * Each of `asked.specs` with a birth minted for every Volume that is new, and what each other Volume holds. A birth that
+ * came with the Patch is data that may exist, never new. `containers` is every Container the Servers list, `first_on` the
+ * Server each new managed Volume begins on, by the name its spec declares, and `seed` 16 random bytes. Refuse new
+ * Services while a Server is silent, since that one may hold the data. Throws an Error for a Volume born in another
+ * Namespace, or a new managed Volume with no first Server.
+ */
+export function patchVolumes(asked: {
+  namespace: string;
+  specs: readonly RequestedServiceSpec[];
+  containers: readonly ContainerObservation[];
+  first_on: Readonly<Record<string, string>>;
+  made_at: number;
+  seed: readonly number[];
+}): PatchVolumes[];
 
 /** The key a browser connects with this visit, from its 32 random bytes, which never leave the page. */
 export function browserKey(secret: Uint8Array): number[];
@@ -396,3 +419,21 @@ export function passkeyBrowserStep(asked: {
   issued_at: number;
   expires_at: number;
 }): PasskeyDeviceDraft;
+
+/**
+ * Trusting this browser's `key` to read on each of `asked.members`, as `passkeyBrowserStep` trusts it for a visit. It
+ * never changes anything or opens a Sealed value, and lives up to 30 days, so a page can read the Servers without a
+ * passkey prompt each time. Throws an Error for malformed input.
+ */
+export function passkeyReaderStep(asked: {
+  cluster: string;
+  key: readonly number[];
+  key_expires_at: number;
+  members: readonly KeyMember[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyDeviceDraft;
+
+/** The WebAuthn challenge a passkey answers to approve `bundle`, one of the drafts above. Throws an Error for anything but a bundle. */
+export function bundleChallenge(bundle: string): Uint8Array<ArrayBuffer>;

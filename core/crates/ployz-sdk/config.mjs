@@ -1,4 +1,4 @@
-import { config_request, drop_shipped, edits_to, volume_birth, overlay_patch, patch_fragment, patch_from_fragment, sealed_digest, signed_lines, staged_files, stage_patch } from '#wasm';
+import { config_request, drop_shipped, edits_to, volume_birth, overlay_patch, patch_fragment, patch_from_fragment, patch_to, sealed_digest, signed_lines, staged_files, stage_patch } from '#wasm';
 
 const request = input => JSON.parse(config_request(JSON.stringify(input)));
 export const parseServiceSetting = (field, value) => request({ operation: 'parse_setting', value: { field, value } });
@@ -22,3 +22,4 @@ export const sealedDigest = value => sealed_digest(JSON.stringify(value));
 export const dropShipped = (patch, staged, shipped) => JSON.parse(drop_shipped(JSON.stringify(patch), JSON.stringify(staged), JSON.stringify(shipped)));
 export const volumeBirth = asked => JSON.parse(volume_birth(JSON.stringify({ ...asked, seed: Array.from(asked.seed) })));
 export const editsTo = (running, kept) => JSON.parse(edits_to(JSON.stringify(running), JSON.stringify(kept)));
+export const patchTo = (namespace, specs, installed) => JSON.parse(patch_to(namespace, JSON.stringify(specs), JSON.stringify(installed)));

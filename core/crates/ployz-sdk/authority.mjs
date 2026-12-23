@@ -1,4 +1,4 @@
-import { auto_deploy_rule_end_body, browser_key, seal_cluster_proof, management_capability, passkey_browser_step, patch_versions, bucket_record_body, commit_approval_body, copy_step, device_code, install_key, login_approval_body, mirror_stop_step, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_passkey_step, passkey_removal_steps, recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, trash_into_approval_body, version_steps } from '#wasm';
+import { auto_deploy_rule_end_body, browser_key, bundle_challenge, seal_cluster_proof, management_capability, passkey_client_step, patch_versions, bucket_record_body, commit_approval_body, copy_step, device_check_code, device_code, install_key, login_approval_body, mirror_stop_step, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_passkey_step, passkey_removal_steps, patch_volumes, recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, trash_into_approval_body, version_steps } from '#wasm';
 
 export function autoDeployRuleEndBody(view, terms) {
   return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, rule: terms.rule, issued_at: terms.issued_at, signer: terms.signer })));
@@ -111,6 +111,10 @@ export function deviceCode(key) {
   return device_code(key);
 }
 
+export function deviceCheckCode(key) {
+  return device_check_code(key);
+}
+
 export function passkeyCode(key) {
   return passkey_code(JSON.stringify(key));
 }
@@ -121,6 +125,10 @@ export function passkeyCheckCode(key) {
 
 export function patchVersions(asked) {
   return JSON.parse(patch_versions(JSON.stringify(asked)));
+}
+
+export function patchVolumes(asked) {
+  return JSON.parse(patch_volumes(JSON.stringify(asked)));
 }
 
 export function browserKey(secret) {
@@ -135,6 +143,16 @@ export function managementCapability(identity, secret) {
   return management_capability(identity, secret);
 }
 
-export function passkeyBrowserStep(asked) {
-  return JSON.parse(passkey_browser_step(JSON.stringify(asked)));
+const clientStep = asked => JSON.parse(passkey_client_step(JSON.stringify(asked)));
+
+export function passkeyBrowserStep({ scope, ...asked }) {
+  return clientStep({ ...asked, access: { kind: 'browser', scope } });
+}
+
+export function passkeyReaderStep(asked) {
+  return clientStep({ ...asked, access: { kind: 'visitor' } });
+}
+
+export function bundleChallenge(bundle) {
+  return bundle_challenge(bundle);
 }

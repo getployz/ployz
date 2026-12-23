@@ -514,7 +514,7 @@ fn reach(
     host
 }
 
-fn volume_reach(volume: &ServiceVolume) -> Option<Shown> {
+pub(super) fn volume_reach(volume: &ServiceVolume) -> Option<Shown> {
     match volume.source.kind() {
         RawVolumeSource::Bind { machine_path, .. } => {
             Some(Shown::words("binds ").and_text(machine_path.as_str()))

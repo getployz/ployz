@@ -22,6 +22,7 @@ pub mod login;
 pub mod mirror_stop;
 mod open;
 pub mod patch_versions;
+pub mod patch_volumes;
 pub mod preview_draft;
 pub mod private_access;
 pub mod proposal;

@@ -3,7 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::patch::Edit;
 use crate::patch::tests::{OLD, id, image, name, namespace, sealed, spec, text, var};
-use crate::{PruneScope, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceId};
+use crate::{EnvValue, PruneScope, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceId};
 
 const NEW_PIN: &str =
     "nginx:1.29-alpine@sha256:2222222222222222222222222222222222222222222222222222222222222222";
@@ -82,9 +82,12 @@ fn an_edit_sent_as_json_keeps_the_volume_the_service_runs_on() {
         db["mounts"] = json!([{"volume": "data", "target": "/data"}]);
         let mut db: RequestedServiceSpec = serde_json::from_value(db).unwrap();
         db.mount_graph = db.mount_graph.scope_to_namespace(&namespace()).unwrap();
-        let overlay = overlay(&bump(), &base(&[running(id('a'), &db)]));
+        let installed = base(&[running(id('a'), &db)]);
+        let overlay = overlay(&bump(), &installed);
         let sent = serde_json::to_value(only(&overlay)).unwrap();
         let sent: RequestedServiceSpec = serde_json::from_value(sent["spec"].clone()).unwrap();
+        let read = patch_to(namespace(), std::slice::from_ref(&sent), &installed);
+        assert_eq!(read, Ok(bump()), "an approver reads the edit alone");
         let mounts = sent.mount_graph.scope_to_namespace(&namespace()).unwrap();
         assert_eq!(
             mounts.volume_graph().volumes()[0]
@@ -288,4 +291,54 @@ fn a_change_naming_another_service_than_the_one_its_id_runs_is_a_conflict() {
     let landed = overlay(&removed, &running);
     assert!(landed.removals.is_empty(), "{landed:?}");
     assert_eq!(kinds(&landed).len(), 1);
+}
+
+/// An approver reads the Patch this makes, so it names each field the signed specs change on
+/// any copy, and refuses a change no line would name.
+#[test]
+fn the_patch_to_the_signed_specs_names_every_change_on_every_copy_or_refuses() {
+    let old = running(id('a'), &web());
+    let mut half = web();
+    half.container.image = NEW_PIN.into();
+    let half = running(id('a'), &half);
+    let mut signed = half.to_requested();
+    let installed = base(&[half, old]);
+    signed
+        .container
+        .environment
+        .insert("NODE_OPTIONS".into(), EnvValue::Text("--import=x".into()));
+    let worker = spec("worker", NEW_PIN);
+    let patch = patch_to(namespace(), &[signed.clone(), worker.clone()], &installed).unwrap();
+    let mut said = edited(vec![
+        image(OLD, NEW_PIN),
+        var("NODE_OPTIONS", None, text("--import=x")),
+    ]);
+    said.put_new(worker);
+    assert_eq!(patch, said);
+
+    signed.container.privileged = true;
+    assert_eq!(
+        patch_to(namespace(), &[signed], &installed),
+        Err(Unshown::Uncarried(name("web")))
+    );
+}
+
+#[test]
+fn a_field_two_copies_hold_apart_has_no_one_value_to_change_from() {
+    let mut other = web();
+    other.container.image = NEW_PIN.into();
+    let installed = base(&[running(id('a'), &web()), running(id('a'), &other)]);
+    let mut signed = web();
+    signed.container.image = NEW_PIN
+        .replace("sha256:", "sha256:0")
+        .chars()
+        .take(NEW_PIN.len())
+        .collect();
+    assert_eq!(
+        patch_to(namespace(), &[signed], &installed),
+        Err(Unshown::Apart {
+            service: name("web"),
+            field: Field::Image
+        })
+    );
 }

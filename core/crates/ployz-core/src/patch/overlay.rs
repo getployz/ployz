@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Serialize, Serializer};
 use ts_rs::TS;
 
-use super::{Edit, Field, Patch, ServiceChange};
+use super::{Edit, Field, Patch, ServiceChange, edits_between};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
+    DeployIntent, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
     ServiceAttempt, ServiceId, ServiceName, ServiceRemovals, SpecChange, compare_specs,
 };
 
@@ -106,9 +106,12 @@ fn as_declared<S: Serializer>(
     spec: &RequestedServiceSpec,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let mut spec = spec.clone();
+    unscoped(spec.clone()).serialize(serializer)
+}
+
+fn unscoped(mut spec: RequestedServiceSpec) -> RequestedServiceSpec {
     spec.mount_graph.unscope();
-    spec.serialize(serializer)
+    spec
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -145,6 +148,60 @@ pub enum ConflictKind {
     /// Once every edit landed, the Service's config files and mounts don't agree: a mount
     /// names a file it doesn't have, or two files share a name.
     InvalidConfigs { why: String },
+}
+
+/// Why no Patch says how a spec differs from what runs.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum Unshown {
+    #[error("{0} changes a setting no Patch carries, so it can't be shown. Nothing signed.")]
+    Uncarried(ServiceName),
+    #[error(
+        "{service}'s copies run a different {field} each, so what changes can't be shown. Nothing signed."
+    )]
+    Apart { service: ServiceName, field: Field },
+}
+
+/// The Patch that makes what `base` runs in `namespace` into exactly `specs`: an edit of each
+/// field that differs on any copy of the Service of that name, and each other spec new. An
+/// approver who reads it reads what they sign, never a Patch someone handed them.
+///
+/// # Errors
+/// [`Unshown`] when a spec differs in a way no edit carries, or from two copies that hold
+/// different values of one field.
+pub fn patch_to(
+    namespace: Namespace,
+    specs: &[RequestedServiceSpec],
+    base: &Base,
+) -> Result<Patch, Unshown> {
+    let mut patch = Patch::empty(namespace);
+    for spec in specs {
+        let named = base.named(&spec.name);
+        if named.is_empty() {
+            patch.put_new(spec.clone());
+        }
+        for (id, installed) in named {
+            let mut edits = BTreeMap::<Field, Edit>::new();
+            for running in &installed.specs {
+                let runs = unscoped(running.to_requested());
+                for edit in edits_between(&runs, &unscoped(spec.clone()))
+                    .map_err(|_| Unshown::Uncarried(spec.name.clone()))?
+                {
+                    let field = edit.field();
+                    if edits.get(&field).is_some_and(|other| *other != edit) {
+                        return Err(Unshown::Apart {
+                            service: spec.name.clone(),
+                            field,
+                        });
+                    }
+                    edits.insert(field, edit);
+                }
+            }
+            for edit in edits.into_values() {
+                patch.stage(id, spec.name.clone(), edit);
+            }
+        }
+    }
+    Ok(patch)
 }
 
 /// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
