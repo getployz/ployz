@@ -10,7 +10,8 @@ use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
     DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
-    ServiceAttempt, ServiceId, ServiceName, ServiceRemovals, SpecChange, compare_specs,
+    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, SpecChange,
+    compare_specs,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -25,19 +26,28 @@ pub struct Base {
 #[derive(Clone, Debug)]
 struct Installed {
     name: ServiceName,
+    /// The distinct specs its copies run, each with the Service's one replica count.
     specs: Vec<ResolvedServiceSpec>,
+    copies: usize,
+    /// Whether a copy still says another count, as one a scale kept on a Server that can't
+    /// record the new one does.
+    recounted: bool,
 }
 
 impl Installed {
-    /// Whether every copy seen runs `spec`, as the planner judges it.
+    /// Whether every copy seen runs `spec`, as the planner judges it, and says its count.
     fn runs(&self, spec: &RequestedServiceSpec) -> bool {
-        (self.specs.iter()).all(|running| compare_specs(running, spec) == SpecChange::UpToDate)
+        !self.recounted
+            && (self.specs.iter()).all(|running| {
+                running.mode == spec.mode && compare_specs(running, spec) == SpecChange::UpToDate
+            })
     }
 }
 
 impl Base {
-    /// The Namespace's Services from the specs of its copies, grouped by Service ID. A
-    /// group takes the name of its first spec.
+    /// The Namespace's Services from the spec of each copy, newest first, grouped by Service
+    /// ID. A group takes the name and the replica count of its first spec: a scale leaves the
+    /// copies it keeps on the old count where their Server can't record the new one.
     #[must_use]
     pub fn of<'a>(
         specs: impl IntoIterator<Item = &'a ResolvedServiceSpec>,
@@ -50,9 +60,25 @@ impl Base {
                 .or_insert_with(|| Installed {
                     name: spec.name.clone(),
                     specs: Vec::new(),
+                    copies: 0,
+                    recounted: false,
                 });
-            if !installed.specs.contains(spec) {
-                installed.specs.push(spec.clone());
+            installed.copies += 1;
+            let mut spec = spec.clone();
+            if let Some(newest) = installed.specs.first()
+                && matches!(newest.mode, ServiceMode::Replicated { .. })
+                && matches!(spec.mode, ServiceMode::Replicated { .. })
+            {
+                let counted = (&newest.mode, &newest.regions, &newest.rows);
+                if counted != (&spec.mode, &spec.regions, &spec.rows) {
+                    installed.recounted = true;
+                    spec.mode = newest.mode.clone();
+                    spec.regions.clone_from(&newest.regions);
+                    spec.rows.clone_from(&newest.rows);
+                }
+            }
+            if !installed.specs.contains(&spec) {
+                installed.specs.push(spec);
             }
         }
         Self { services, complete }
@@ -142,6 +168,9 @@ pub enum ConflictKind {
     /// The change names the Service `staged`, but the Servers run another Service under
     /// its ID: it would land on a Service its reader never saw named.
     Renamed { staged: ServiceName },
+    /// The Service would run more than one copy on `volume`, which takes one writer, so no
+    /// Server would start the second.
+    OneWriter { volume: String },
     /// Once every edit landed, the Service's config files and mounts don't agree: a mount
     /// names a file it doesn't have, or two files share a name.
     InvalidConfigs { why: String },
@@ -257,6 +286,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             }),
         }
     }
+    overlay.refuse_second_writers(base);
     overlay
         .targets
         .sort_by(|left, right| left.spec.name.cmp(&right.spec.name));
@@ -294,6 +324,41 @@ impl Overlay {
                 },
             }),
         }
+    }
+
+    /// Refuse each target that adds a copy beside the one writer its size-limited Volume takes.
+    /// One that already has that many, as copies on Servers that each hold the Volume, still
+    /// deploys.
+    fn refuse_second_writers(&mut self, base: &Base) {
+        self.targets.retain(|target| {
+            let ServiceMode::Replicated { replicas } = target.spec.mode else {
+                return true;
+            };
+            let running = target.service_id.and_then(|id| base.services.get(&id));
+            let runs = running.map_or(1, |installed| match installed.specs.first() {
+                Some(ResolvedServiceSpec {
+                    mode: ServiceMode::Replicated { replicas },
+                    ..
+                }) => installed.copies.max(replicas.get() as usize),
+                _ => installed.copies,
+            });
+            let mut spec = target.spec.clone();
+            spec.mount_graph.unscope();
+            let volume = (spec.volume_graph().mounted_provisioned_volumes())
+                .find(|volume| !spec.container.shared_writes.contains(&volume.reference))
+                .and_then(|volume| volume.source.docker_volume_name());
+            let Some(volume) = volume.filter(|_| replicas.get() as usize > runs.max(1)) else {
+                return true;
+            };
+            self.conflicts.push(Conflict {
+                service: target.spec.name.clone(),
+                service_id: target.service_id,
+                kind: ConflictKind::OneWriter {
+                    volume: volume.to_string(),
+                },
+            });
+            false
+        });
     }
 
     #[must_use]
@@ -353,7 +418,7 @@ fn same_draft(draft: &RequestedServiceSpec, running: &ResolvedServiceSpec) -> bo
     if pins_tag(&draft.container.image, &running.container.image) {
         pinned.container.image.clone_from(&running.container.image);
     }
-    compare_specs(running, &pinned) == SpecChange::UpToDate
+    running.mode == pinned.mode && compare_specs(running, &pinned) == SpecChange::UpToDate
 }
 
 /// `landed` with each tag image set to the pin a running spec holds of that tag, when the

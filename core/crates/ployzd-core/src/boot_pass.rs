@@ -253,9 +253,8 @@ fn unresolved(
 /// until it restarts or the next Deploy. A copy whose spec went unconfirmed leaves
 /// M, which only ever keeps C In. A Global Service uses only the first rule.
 ///
-/// R is the replica count in W's spec. A replicas-only Deploy that starts no copy
-/// leaves every spec with the old count, so after scaling down without starting a
-/// copy, a returning Machine still counts the old R.
+/// R is the replica count in W's spec, which a scale also records on the copies it keeps.
+/// A copy last scaled by an older release may still say the old R.
 pub(crate) fn superseded(
     candidates: &[Candidate<'_>],
     specs: &BTreeMap<ContainerId, ResolvedServiceSpec>,

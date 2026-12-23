@@ -7,7 +7,8 @@ use ployz_core::{
     MachineId, Namespace, PortPublication, Region, RegionWait, ReplicaRowSpec,
     RequestedServiceSpec, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceContainer, ServiceId,
     ServiceMode, ServiceName, ServiceObservation, SpecChange, UPDATE_CONTAINER_LIMITS_CAPABILITY,
-    UPDATE_CONTAINER_PLACEMENT_CAPABILITY, UpdateOrder, compare_observed,
+    UPDATE_CONTAINER_PLACEMENT_CAPABILITY, UPDATE_CONTAINER_REPLICAS_CAPABILITY, UpdateOrder,
+    compare_observed,
 };
 
 use super::capacity::{CapacityBudget, EndpointDemand, EndpointOperation};
@@ -428,6 +429,7 @@ pub(super) fn plan_global(
         service_id,
         requested,
         options,
+        updaters: &placement.updaters,
     };
     let mut used = BTreeSet::new();
     let mut operations = Vec::new();
@@ -1063,6 +1065,7 @@ pub(super) fn plan_replicated(
         service_id,
         requested,
         options,
+        updaters: &placement.updaters,
     };
     let observed = |container_id| {
         *by_id
@@ -1082,7 +1085,11 @@ pub(super) fn plan_replicated(
         let replica = match action {
             ReplicaAction::Unchanged(container_id) => {
                 used.insert(container_id);
-                continue;
+                let copy = observed(container_id);
+                if !placement.updaters.recounts(copy, requested) {
+                    continue;
+                }
+                Replica::Update(copy, InPlaceChange::Placement)
             }
             ReplicaAction::Update(container_id, change) => {
                 used.insert(container_id);
@@ -1200,6 +1207,7 @@ struct ReplicaEmitter<'a> {
     service_id: &'a ServiceId,
     requested: &'a RequestedServiceSpec,
     options: &'a PlanOptions,
+    updaters: &'a InPlaceUpdaters,
 }
 
 impl ReplicaEmitter<'_> {
@@ -1214,6 +1222,7 @@ impl ReplicaEmitter<'_> {
             service_id,
             requested,
             options,
+            updaters,
         } = self;
         match replica {
             Replica::Update(container, change) => {
@@ -1224,7 +1233,9 @@ impl ReplicaEmitter<'_> {
                         **service_id,
                         determine_update_order(Some(container), requested),
                     ),
-                    InPlaceChange::Placement => placed_spec(container, **service_id, requested),
+                    InPlaceChange::Placement => {
+                        updaters.placed_spec(container, **service_id, requested)
+                    }
                 };
                 operations.push(DeployOperation::UpdateContainer(ContainerUpdateOperation {
                     machine_id,
@@ -1605,6 +1616,7 @@ fn is_up_to_date(
 struct InPlaceUpdaters {
     limits: BTreeSet<MachineId>,
     placement: BTreeSet<MachineId>,
+    replicas: BTreeSet<MachineId>,
 }
 
 impl InPlaceUpdaters {
@@ -1620,6 +1632,37 @@ impl InPlaceUpdaters {
         Self {
             limits: advertising(UPDATE_CONTAINER_LIMITS_CAPABILITY),
             placement: advertising(UPDATE_CONTAINER_PLACEMENT_CAPABILITY),
+            replicas: advertising(UPDATE_CONTAINER_REPLICAS_CAPABILITY),
+        }
+    }
+
+    /// Whether a copy this Deploy keeps says another replica count than `requested` and its
+    /// Machine records the new one. An older Machine keeps the old count.
+    fn recounts(&self, container: &ServiceContainer, requested: &RequestedServiceSpec) -> bool {
+        let observation = container.as_observation();
+        observation.resolved_spec.mode != requested.mode
+            && self.replicas.contains(&observation.machine_id)
+    }
+
+    fn placed_spec(
+        &self,
+        container: &ServiceContainer,
+        service_id: ServiceId,
+        requested: &RequestedServiceSpec,
+    ) -> ResolvedServiceSpec {
+        let stored = &container.as_observation().resolved_spec;
+        ResolvedServiceSpec {
+            service_id,
+            mode: if self.recounts(container, requested) {
+                requested.mode.clone()
+            } else {
+                stored.mode.clone()
+            },
+            placement: requested.placement.clone(),
+            regions: requested.regions.clone(),
+            rows: requested.rows.clone(),
+            preferences: requested.preferences.clone(),
+            ..stored.clone()
         }
     }
 
@@ -1648,7 +1691,7 @@ impl InPlaceUpdaters {
                     self.placement.contains(&observation.machine_id)
                         && admit_placement(
                             &observation.resolved_spec,
-                            &placed_spec(container, service_id, requested),
+                            &self.placed_spec(container, service_id, requested),
                         ) == Ok(PlacementAdmission::Record)
                 }
             };
@@ -1658,21 +1701,6 @@ impl InPlaceUpdaters {
             any = true;
         }
         any
-    }
-}
-
-fn placed_spec(
-    container: &ServiceContainer,
-    service_id: ServiceId,
-    requested: &RequestedServiceSpec,
-) -> ResolvedServiceSpec {
-    ResolvedServiceSpec {
-        service_id,
-        placement: requested.placement.clone(),
-        regions: requested.regions.clone(),
-        rows: requested.rows.clone(),
-        preferences: requested.preferences.clone(),
-        ..container.as_observation().resolved_spec.clone()
     }
 }
 

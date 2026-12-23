@@ -32,21 +32,23 @@ export type CanvasService = {
 
 const healthOf = (copy: ContainerObservation) => copy.runtime.state === "running" ? copy.runtime.health : null;
 
-/** The newest copy's spec: what the Service runs now when its copies agree. */
-const newest = (copies: ReadonlyArray<ContainerObservation>) =>
-  [...copies].sort((left, right) => right.created_at_unix_nanos - left.created_at_unix_nanos)[0];
+/** `spec` with the replica count `newest` says, which the copies a scale kept may not. */
+const recounted = (spec: ResolvedServiceSpec, newest: ResolvedServiceSpec) =>
+  spec.mode.mode === "replicated" && newest.mode.mode === "replicated"
+    ? { ...spec, mode: newest.mode, regions: newest.regions, rows: newest.rows } : spec;
 
 export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (id: string) => string, sources: StagedSources = {}): CanvasService[] {
   const running = live.services.flatMap((service): CanvasService[] => {
     const change = Object.entries(patch.services ?? {}).find(([id]) => id === service.id)?.[1];
-    const specs = new Set(live.installed.filter((spec) => spec.service_id === service.id).map((spec) => JSON.stringify(spec)));
-    const current = newest(service.copies.filter((copy) => live.installed.some((spec) => spec === copy.resolved_spec))) ?? newest(service.copies);
+    const installed = live.installed.filter((spec) => spec.service_id === service.id);
+    const [current] = installed;
     if (current === undefined) return [];
+    const specs = new Set(installed.map((spec) => JSON.stringify(recounted(spec, current))));
     return [{
       key: service.id,
       id: service.id,
       name: service.name,
-      spec: current.resolved_spec,
+      spec: current,
       copies: service.copies.map((copy) => ({ machine: serverName(copy.machine_id), state: copy.runtime.state, health: healthOf(copy) })),
       source: null,
       edits: change !== undefined && "edit" in change ? change.edit.edits : [],

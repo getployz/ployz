@@ -131,6 +131,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_changed_replica_count_is_recorded_without_touching_the_container() {
+        let (runtime, fake, id) = runtime_with_running_container().await;
+        let mut wanted = runtime.specs.get(&id).await.unwrap().unwrap();
+        wanted.mode =
+            serde_json::from_value(serde_json::json!({"mode": "replicated", "replicas": 9}))
+                .unwrap();
+        let created = fake.requests.lock().unwrap().len();
+
+        for _resend in 0..2 {
+            runtime
+                .update_placement(&machine(), &id, &wanted, std::future::ready(None))
+                .await
+                .unwrap();
+            assert_eq!(runtime.specs.get(&id).await.unwrap().unwrap(), wanted);
+        }
+
+        assert_eq!(docker_writes(&fake, created), Vec::<String>::new());
+    }
+
+    #[tokio::test]
     async fn a_placement_this_machine_does_not_satisfy_is_refused_and_the_spec_stays() {
         let (runtime, _fake, id) = runtime_with_running_container().await;
         let stored = runtime.specs.get(&id).await.unwrap().unwrap();
@@ -234,11 +254,8 @@ mod tests {
     async fn a_spec_that_changes_anything_beside_the_placement_is_refused_and_the_spec_stays() {
         let (runtime, _fake, id) = runtime_with_running_container().await;
         let stored = runtime.specs.get(&id).await.unwrap().unwrap();
-        let mut more_replicas = placed(&stored, "fsn");
-        more_replicas.mode = serde_json::from_value(serde_json::json!({
-            "mode": "replicated", "replicas": 9
-        }))
-        .unwrap();
+        let mut global = placed(&stored, "fsn");
+        global.mode = ployz_core::ServiceMode::Global;
         let mut other_order = placed(&stored, "fsn");
         other_order.update.order = match stored.update.order {
             ployz_core::UpdateOrder::StopFirst => ployz_core::UpdateOrder::StartFirst,
@@ -250,7 +267,7 @@ mod tests {
         other_pull.container.pull_policy = ployz_core::PullPolicy::Never;
 
         for (changed, wanted) in [
-            ("replicas", more_replicas),
+            ("mode", global),
             ("update order", other_order),
             ("pull policy", other_pull),
         ] {

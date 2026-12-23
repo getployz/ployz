@@ -13,11 +13,11 @@ use ployz_core::authority::{
 };
 use ployz_core::patch::{Base, Conflict, Overlay, Patch, Target, overlay};
 use ployz_core::{
-    AcquireDeployLeaseRequest, DeployEvent, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
-    DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
-    EnvironmentValues, ExecutionError, MachineId, MachineObservation, Namespace, Operator,
-    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceId,
-    ServiceName,
+    AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
+    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
+    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, MachineId,
+    MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
+    SealingPublicKey, ServiceContainer, ServiceId, ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -247,11 +247,12 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         let running: Vec<&ServiceContainer> = (service.containers.iter())
             .filter(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime))
             .collect();
-        let copies = if running.is_empty() {
+        let mut copies: Vec<&ServiceContainer> = if running.is_empty() {
             service.containers.iter().collect()
         } else {
             running
         };
+        copies.sort_by_key(|copy| newest_first(copy.as_observation()));
         specs
             .entry(service.identity.namespace.clone())
             .or_default()
@@ -269,8 +270,14 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
     })
 }
 
-/// The specs a Namespace's copies run, Sealed values as their ciphertext: what a Patch
-/// lands on.
+/// Orders a Service's copies newest first, one out of routing after every routed one.
+fn newest_first(copy: &ContainerObservation) -> impl Ord + use<> {
+    let routed = copy.rotation == Some(CopyRotation::In);
+    std::cmp::Reverse((routed, copy.copy_gen(), copy.created_at_unix_nanos))
+}
+
+/// The specs a Namespace's copies run, newest copy first and Sealed values as their
+/// ciphertext: what a Patch lands on.
 #[derive(Clone, Debug, Serialize)]
 pub struct Installed {
     pub specs: Vec<ResolvedServiceSpec>,

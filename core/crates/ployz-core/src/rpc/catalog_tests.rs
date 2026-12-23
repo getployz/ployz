@@ -784,6 +784,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.authority.key-prior.v1", "Always"),
     ("ployz.container.replaces.v1", "Container"),
     ("ployz.placement.rows.v1", "Container"),
+    ("ployz.container.replicas.update.v1", "Container"),
     ("ployz.container.retired-fence.v1", "Always"),
     ("ployz.ingress.login.v1", "Always"),
     ("ployz.ingress.login.sites.v1", "Always"),

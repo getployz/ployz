@@ -655,8 +655,8 @@ pub enum PlacementAdmission {
 }
 
 /// Whether `spec` may take the place of `stored`, the spec of a running Service
-/// Container: only when the two are equal apart from a placement, counts by region
-/// included, that a Replicated Service can change in place.
+/// Container: only when the two are equal apart from a replica count and a placement,
+/// counts by region included, that a Replicated Service can change in place.
 ///
 /// A Deploy asks this before it plans the request and the Machine asks it again
 /// on receipt, so a Deploy sends only what a Machine records.
@@ -671,7 +671,15 @@ pub fn admit_placement(
     if stored.service_id != spec.service_id || stored.name != spec.name {
         return Err(PlacementRefusal::OtherService);
     }
+    let (mode, recounted) = match (&stored.mode, &spec.mode) {
+        (
+            crate::ServiceMode::Replicated { replicas: was },
+            crate::ServiceMode::Replicated { replicas },
+        ) => (&spec.mode, was != replicas),
+        (stored, _) => (stored, false),
+    };
     let placed = ResolvedServiceSpec {
+        mode: mode.clone(),
         placement: spec.placement.clone(),
         regions: spec.regions.clone(),
         rows: spec.rows.clone(),
@@ -679,6 +687,9 @@ pub fn admit_placement(
         ..stored.clone()
     };
     match crate::compare_specs(stored, &spec.to_requested()) {
+        crate::SpecChange::UpToDate if placed == *spec && recounted => {
+            Ok(PlacementAdmission::Record)
+        }
         crate::SpecChange::UpToDate if placed == *spec => Ok(PlacementAdmission::Recorded),
         crate::SpecChange::NeedsPlacementUpdate if placed == *spec => {
             Ok(PlacementAdmission::Record)

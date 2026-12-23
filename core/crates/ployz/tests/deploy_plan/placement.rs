@@ -5178,3 +5178,197 @@ fn avoiding_a_service_ignores_its_stopped_copies() {
         assert!(shares(&preview).is_empty(), "seed {seed}");
     }
 }
+
+fn records_counts(machine: MachineObservation) -> MachineObservation {
+    let mut machine = records_placements(machine);
+    machine
+        .machine
+        .runtime
+        .capabilities
+        .insert(ployz_core::UPDATE_CONTAINER_REPLICAS_CAPABILITY.to_owned());
+    machine
+}
+
+/// The Servers, changed as a Deploy changes them: each step lands on what its copies say, as
+/// `ployz deploy` and the dashboard both do.
+struct Fleet {
+    snapshot: DeploySnapshot,
+    ids: std::str::Chars<'static>,
+}
+
+impl Fleet {
+    fn new(machines: Vec<MachineObservation>, web: &RequestedServiceSpec) -> Self {
+        Self {
+            snapshot: DeploySnapshot {
+                machines,
+                containers: vec![container('a', '1', web, &service_id('a'))],
+                ..Default::default()
+            },
+            ids: "bcdef0123456789".chars(),
+        }
+    }
+
+    fn base(&self) -> ployz_core::patch::Base {
+        let mut copies: Vec<_> = self.snapshot.containers.iter().collect();
+        copies.sort_by_key(|copy| std::cmp::Reverse(copy.copy_gen()));
+        ployz_core::patch::Base::of(copies.iter().map(|copy| &copy.resolved_spec), true)
+    }
+
+    /// Deploy `change` to what runs, then again, which must change nothing.
+    fn deploy(&mut self, change: impl Fn(&mut RequestedServiceSpec)) -> Vec<DeployOperation> {
+        let base = self.base();
+        let (id, name, specs) = base.services().next().unwrap();
+        let [spec] = specs else {
+            panic!("the copies run {} specs", specs.len());
+        };
+        let was = spec.to_requested();
+        let mut wanted = was.clone();
+        change(&mut wanted);
+        let mut patch = ployz_core::patch::Patch::empty(Namespace::parse("app").unwrap());
+        for edit in ployz_core::patch::edits_between(&was, &wanted).unwrap() {
+            patch.stage(id, name.clone(), edit);
+        }
+        let first = self.land(&patch);
+        assert_eq!(self.land(&patch), [], "the same Deploy again");
+        first
+    }
+
+    fn land(&mut self, patch: &ployz_core::patch::Patch) -> Vec<DeployOperation> {
+        let landed = ployz_core::patch::overlay(patch, &self.base());
+        assert_eq!(landed.conflicts, []);
+        let [target] = &landed.targets[..] else {
+            panic!("one target: {landed:?}");
+        };
+        let plan = plan_deploy([&target.spec], &self.snapshot, PlanOptions::default()).unwrap();
+        let operations = operations(&plan);
+        for operation in &operations {
+            self.apply(operation);
+        }
+        operations
+    }
+
+    fn apply(&mut self, operation: &DeployOperation) {
+        let containers = &mut self.snapshot.containers;
+        let (machine, spec, gone) = match operation {
+            DeployOperation::RunContainer {
+                machine_id, spec, ..
+            } => (machine_id, spec, None),
+            DeployOperation::ReplaceContainer(replacement) => (
+                &replacement.machine_id,
+                &replacement.spec,
+                Some(replacement.old_container_id),
+            ),
+            DeployOperation::UpdateContainer(update) => {
+                for copy in containers {
+                    if copy.container_id == update.container_id {
+                        let mut parts = ployz_core::ContainerObservationParts::from(copy.clone());
+                        parts.resolved_spec = update.spec.clone();
+                        *copy = parts.try_into().unwrap();
+                    }
+                }
+                return;
+            }
+            DeployOperation::RemoveContainer { container_id, .. } => {
+                containers.retain(|copy| copy.container_id != *container_id);
+                return;
+            }
+            other => panic!("a scale takes no such step: {other:?}"),
+        };
+        let latest = containers.iter().map(|copy| copy.copy_gen()).max().unwrap();
+        containers.retain(|copy| Some(copy.container_id) != gone);
+        let made = container(
+            self.ids.next().unwrap(),
+            '1',
+            &replicated("web", 1),
+            &service_id('a'),
+        );
+        let mut parts = ployz_core::ContainerObservationParts::from(made);
+        parts.machine_id = *machine;
+        parts.resolved_spec = spec.clone();
+        parts.r#gen = Some(ployz_core::Gen::new(latest.get() + 1));
+        containers.push(parts.try_into().unwrap());
+    }
+
+    fn copies(&self) -> usize {
+        self.snapshot.containers.len()
+    }
+}
+
+fn count(replicas: u32) -> impl Fn(&mut RequestedServiceSpec) {
+    move |spec| spec.mode = replicated("web", replicas).mode
+}
+
+#[test]
+fn a_scale_holds_through_every_later_deploy() {
+    let mut fleet = Fleet::new(
+        ['1', '2', '3']
+            .map(|id| records_counts(machine(id, &format!("n{id}"))))
+            .into(),
+        &replicated("web", 1),
+    );
+    let image = |image: &'static str| {
+        move |spec: &mut RequestedServiceSpec| spec.container.image = image.into()
+    };
+    for (step, copies) in [(2, 2), (1, 1), (3, 3), (1, 1)] {
+        let operations = fleet.deploy(count(step));
+        assert!(!replaces_a_container(&operations), "{operations:?}");
+        assert_eq!(fleet.copies(), copies, "scaled to {step}");
+    }
+    fleet.deploy(image("web:2"));
+    assert_eq!(fleet.copies(), 1, "an image after a scale from 3 to 1");
+    fleet.deploy(|spec| {
+        count(2)(spec);
+        image("web:3")(spec);
+    });
+    assert_eq!(fleet.copies(), 2, "a scale with an image");
+    fleet.deploy(image("web:4"));
+    assert_eq!(fleet.copies(), 2, "an image after a scale from 1 to 2");
+}
+
+#[test]
+fn a_scale_by_region_holds_through_every_later_deploy() {
+    let web = by_region(replicated("web", 1), &[("fsn", 1)]);
+    let mut fleet = Fleet::new(
+        vec![
+            records_counts(in_region(machine('1', "first"), "fsn")),
+            records_counts(in_region(machine('2', "second"), "fsn")),
+            records_counts(in_region(machine('3', "third"), "syd")),
+        ],
+        &web,
+    );
+    for counts in [
+        &[("fsn", 2)][..],
+        &[("fsn", 2), ("syd", 1)],
+        &[("fsn", 1), ("syd", 1)],
+        &[("fsn", 1)],
+    ] {
+        let operations = fleet.deploy(|spec| *spec = by_region(spec.clone(), counts));
+        assert!(!replaces_a_container(&operations), "{operations:?}");
+        let total = counts
+            .iter()
+            .map(|(_, count)| *count as usize)
+            .sum::<usize>();
+        assert_eq!(fleet.copies(), total, "{counts:?}");
+    }
+    fleet.deploy(|spec| spec.container.image = "web:2".into());
+    assert_eq!(fleet.copies(), 1);
+}
+
+#[test]
+fn a_server_that_cannot_record_a_count_still_scales_without_new_containers() {
+    let mut fleet = Fleet::new(
+        ['1', '2'].map(|id| machine(id, &format!("n{id}"))).into(),
+        &replicated("web", 1),
+    );
+    for replicas in [2, 1] {
+        let operations = fleet.deploy(count(replicas));
+        assert!(
+            matches!(
+                operations[..],
+                [DeployOperation::RunContainer { .. } | DeployOperation::RemoveContainer { .. }]
+            ),
+            "{operations:?}"
+        );
+        assert_eq!(fleet.copies(), replicas as usize);
+    }
+}

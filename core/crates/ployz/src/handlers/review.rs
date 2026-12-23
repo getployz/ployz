@@ -315,6 +315,9 @@ fn why(conflict: &Conflict) -> String {
         ConflictKind::Renamed { staged } => {
             format!("it was staged as {staged}, but its Service ID runs this Service")
         }
+        ConflictKind::OneWriter { volume } => format!(
+            "its volume {volume} takes one writer, so it runs one replica; set its replicas to 1"
+        ),
         ConflictKind::InvalidConfigs { why } => {
             format!("its config files and mounts don't agree: {why}")
         }

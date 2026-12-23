@@ -213,7 +213,8 @@ const ACTIVE = new Set(["running", "paused", "restarting"]);
 
 /**
  * The spec each copy runs: a copy that stopped for good keeps the spec it ran, and the running ones say what the
- * Service is now, unless none runs. The same rule as `ployz_client::patch::read_live`.
+ * Service is now, unless none runs. The newest comes first: its count is the Service's when a scale left the others on
+ * an older one. The same rule as `ployz_client::patch::read_live`.
  */
 export function installedOf(copies: ReadonlyArray<ContainerObservation>): ResolvedServiceSpec[] {
   const byService = new Map<string, ContainerObservation[]>();
@@ -224,9 +225,15 @@ export function installedOf(copies: ReadonlyArray<ContainerObservation>): Resolv
   }
   return [...byService.values()].flatMap((group) => {
     const running = group.filter((copy) => ACTIVE.has(copy.runtime.state));
-    return (running.length > 0 ? running : group).map((copy) => copy.resolved_spec);
+    return (running.length > 0 ? running : group).sort(newestFirst).map((copy) => copy.resolved_spec);
   });
 }
+
+/** Newest copy first, one out of routing after every routed one. */
+const newestFirst = (left: ContainerObservation, right: ContainerObservation) =>
+  Number(right.rotation === "in") - Number(left.rotation === "in")
+  || (right.gen ?? 1) - (left.gen ?? 1)
+  || right.created_at_unix_nanos - left.created_at_unix_nanos;
 
 /** What every Server this browser reached runs in `namespace`, read from each one directly. */
 export async function readNamespace(fleet: Fleet, namespace: string): Promise<LiveNamespace> {

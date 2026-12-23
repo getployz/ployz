@@ -289,3 +289,104 @@ fn a_change_naming_another_service_than_the_one_its_id_runs_is_a_conflict() {
     assert!(landed.removals.is_empty(), "{landed:?}");
     assert_eq!(kinds(&landed).len(), 1);
 }
+
+fn copies(mut spec: RequestedServiceSpec, count: u32) -> RequestedServiceSpec {
+    spec.mode = crate::ServiceMode::Replicated {
+        replicas: count.try_into().unwrap(),
+    };
+    spec
+}
+
+fn scale(from: u32, to: u32) -> Edit {
+    let count = |count| crate::patch::Replicas::of(&copies(web(), count));
+    Edit::Replicas(crate::patch::Change {
+        from: count(from),
+        to: count(to),
+    })
+}
+
+/// A Server on an older release leaves the copies a scale kept on the old count.
+#[test]
+fn copies_that_differ_only_in_count_are_one_service_at_the_newest_count() {
+    let scaled = [
+        running(id('a'), &copies(web(), 2)),
+        running(id('a'), &copies(web(), 1)),
+    ];
+    for (edits, count, settled) in [
+        (vec![scale(2, 1)], 1, false),
+        (vec![scale(1, 2)], 2, false),
+        (vec![var("LOG_LEVEL", None, text("debug"))], 2, false),
+    ] {
+        let overlay = overlay(&edited(edits), &base(&scaled));
+        assert_eq!(kinds(&overlay), Vec::<&ConflictKind>::new());
+        assert_eq!(only(&overlay).spec.mode, copies(web(), count).mode);
+        assert_eq!(only(&overlay).settled, settled);
+    }
+}
+
+#[test]
+fn a_change_of_count_alone_deploys_until_every_copy_says_it() {
+    let one = running(id('a'), &copies(web(), 1));
+    let two = running(id('a'), &copies(web(), 2));
+    let patch = edited(vec![scale(1, 2)]);
+    assert!(!only(&overlay(&patch, &base(&[one]))).settled);
+    assert!(only(&overlay(&patch, &base(&[two.clone(), two]))).settled);
+}
+
+#[test]
+fn a_change_that_adds_a_copy_on_a_size_limited_volume_is_refused() {
+    let mounting = |kind: &str, shared: bool, count: u32| {
+        let mut db = serde_json::to_value(copies(web(), count)).unwrap();
+        db["volumes"] = json!([{"reference": "data", "source": {
+            "kind": kind, "name": "data", "maximum_bytes": 1024, "driver": {"name": "local", "options": {}}, "labels": {},
+        }}]);
+        db["mounts"] = json!([{"volume": "data", "target": "/data"}]);
+        let mut db: RequestedServiceSpec = serde_json::from_value(db).unwrap();
+        if shared {
+            db.container.shared_writes = db
+                .volume_graph()
+                .volumes()
+                .iter()
+                .map(|volume| volume.reference.clone())
+                .collect();
+        }
+        db.mount_graph = db.mount_graph.scope_to_namespace(&namespace()).unwrap();
+        db
+    };
+    let refused = [&ConflictKind::OneWriter {
+        volume: "data".into(),
+    }];
+    let debug = || var("LOG_LEVEL", None, text("debug"));
+    let limited = |count| mounting("provisioned", false, count);
+    for (why, runs, copies, edit, expected) in [
+        ("scaled up", limited(1), 1, scale(1, 2), true),
+        ("scaled up again", limited(2), 2, scale(2, 3), true),
+        ("scaled down", limited(2), 1, scale(2, 1), false),
+        ("already runs both", limited(2), 2, debug(), false),
+        ("one of both is down", limited(2), 1, debug(), false),
+        (
+            "shared",
+            mounting("provisioned", true, 1),
+            1,
+            scale(1, 2),
+            false,
+        ),
+        (
+            "no size limit",
+            mounting("ordinary", false, 1),
+            1,
+            scale(1, 2),
+            false,
+        ),
+    ] {
+        let overlay = overlay(
+            &edited(vec![edit]),
+            &base(&vec![running(id('a'), &runs); copies]),
+        );
+        assert_eq!(kinds(&overlay) == refused, expected, "{why}: {overlay:?}");
+        assert_eq!(overlay.targets.is_empty(), expected, "{why}");
+    }
+    let mut patch = Patch::empty(namespace());
+    patch.put_new(mounting("provisioned", false, 2));
+    assert_eq!(kinds(&overlay(&patch, &base(&[]))), refused);
+}
