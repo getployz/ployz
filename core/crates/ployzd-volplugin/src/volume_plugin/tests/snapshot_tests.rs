@@ -54,18 +54,19 @@ fn volumes(test: &TestDir, each: u64, trash: u64) {
     .unwrap();
 }
 
+async fn tick(socket: &Path) -> Vec<String> {
+    let hour = json!({"hour": "2026122304"});
+    let ticked = post(socket, "/Ployz.Snapshot.Tick", hour).await;
+    serde_json::from_value(ticked.pointer("/Ok/pruned").expect("a pass").clone()).unwrap()
+}
+
 async fn pruned(each: u64, trash: u64) -> Vec<String> {
     let test = test_dir();
     volumes(&test, each, trash);
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
-    let ticked = post(
-        &socket,
-        "/Ployz.Snapshot.Tick",
-        json!({"hour": "2026122304"}),
-    )
-    .await;
+    let pruned = tick(&socket).await;
     server.abort();
-    serde_json::from_value(ticked.pointer("/Ok/pruned").expect("a pass").clone()).unwrap()
+    pruned
 }
 
 #[tokio::test]
@@ -95,4 +96,26 @@ async fn a_full_pool_lets_its_newest_snapshots_go_only_until_live_volumes_have_t
         once.map(|name| format!("tank/ployz/{name}")),
         "each is over half its limit, and the room that frees counts once"
     );
+}
+
+#[tokio::test]
+async fn a_pass_with_room_deletes_a_hundred_expired_snapshots_and_leaves_the_rest_to_the_next() {
+    let test = test_dir();
+    volumes(&test, 0, 0);
+    for dataset in [DATA, SIBLING] {
+        let lines: String = (0..84)
+            .rev()
+            .map(|at| format!("{dataset}@hourly-{at}\t{at}\t{}\n", 1_700_000_000 + at))
+            .collect();
+        fs::write(test.0.join("props").join(dataset).join("snapshots"), lines).unwrap();
+        set_property(&test, dataset, "written@hourly-83", "0");
+    }
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
+    let passes = [
+        tick(&socket).await.len(),
+        tick(&socket).await.len(),
+        tick(&socket).await.len(),
+    ];
+    server.abort();
+    assert_eq!(passes, [100, 20, 0]);
 }
