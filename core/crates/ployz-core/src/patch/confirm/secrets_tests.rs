@@ -160,13 +160,6 @@ fn every_secret_a_change_newly_opens_is_named_with_whose_it_is() {
         web.pre_deploy = hook(Some(inside(vec![password()])), "migrate");
         web
     };
-    // A copy the same edit already landed on, but for the password.
-    let half = || {
-        let mut web = web();
-        (web.container.environment)
-            .insert("URL".into(), inside(vec![password(), of(WEB, "TOKEN")]));
-        web
-    };
     let changed_hook = |to| {
         Edit::PreDeploy(Change {
             from: reader().pre_deploy,
@@ -382,15 +375,18 @@ fn every_secret_a_change_newly_opens_is_named_with_whose_it_is() {
         ),
         (
             "a value only one of the copies it lands on read",
-            vec![(WEB, reader()), (WEB, half()), (DB, db())],
+            vec![(WEB, reader()), (WEB, web()), (DB, db())],
             edited(
                 WEB,
                 "web",
-                vec![Edit::Var {
-                    key: "URL".into(),
-                    from: Some(inside(vec![password()])),
-                    to: Some(inside(vec![password(), of(WEB, "TOKEN")])),
-                }],
+                vec![
+                    set("AGAIN", inside(vec![password()])),
+                    Edit::Var {
+                        key: "URL".into(),
+                        from: Some(inside(vec![password()])),
+                        to: None,
+                    },
+                ],
             ),
             vec!["web (000000000000) reads db's secrets: DB_PASSWORD"],
         ),
