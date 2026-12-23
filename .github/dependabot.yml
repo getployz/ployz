@@ -18,3 +18,18 @@ updates:
     allow:
       - dependency-name: rustls
       - dependency-name: webpki-roots
+  # A week's wait lets a hijacked release be found and pulled before a pull request offers it.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+    ignore:
+      # core/scripts/pin-builder.sh moves this pin together with the one Servers check.
+      - dependency-name: getployz/build
