@@ -4,13 +4,10 @@
 use ployz_core::{
     CreationOutcome, DeployRecord, KEPT_PER_SERVICE, KeptServiceVersion, Namespace,
     ResolvedServiceSpec, ServiceId,
-    authority::{
-        Approver, PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp,
-        version::MAX_CHECKED,
-    },
+    authority::{Approver, PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp},
     image_name::{ImageRef, image_repository},
 };
-use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 use super::spec_store::Error;
 
@@ -120,36 +117,18 @@ pub(super) fn keep(
     Ok(())
 }
 
-/// Keep `version` first beside the signatures kept of the same `digest`, so a copy moved to
-/// another Server runs under it too. Past what one creation checks, the one before it goes.
-pub(super) fn approved_again(
+/// Write `kept` over the row of its digest, in its place in the order.
+pub(super) fn rewrite(
     transaction: &Transaction<'_>,
     service_id: ServiceId,
-    digest: PayloadDigest,
-    version: Signed<ServiceVersion>,
+    kept: &KeptServiceVersion,
 ) -> Result<(), Error> {
-    let key = params![service_id.as_str(), digest.to_string()];
-    let kept: Option<String> = transaction
-        .query_row(
-            "SELECT kept FROM kept_versions WHERE service_id = ?1 AND digest = ?2",
-            key,
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(kept) = kept else {
-        return Ok(());
-    };
-    let mut kept: KeptServiceVersion = serde_json::from_str(&kept)?;
-    kept.signed.insert(0, version);
-    if kept.signed.len() > MAX_CHECKED {
-        kept.signed.remove(1);
-    }
     transaction.execute(
         "UPDATE kept_versions SET kept = ?3 WHERE service_id = ?1 AND digest = ?2",
         params![
             service_id.as_str(),
-            digest.to_string(),
-            serde_json::to_string(&kept)?
+            kept.digest.to_string(),
+            serde_json::to_string(kept)?
         ],
     )?;
     Ok(())

@@ -2,16 +2,17 @@
 //! recording the versions that change the copies here without making one.
 
 use ployz_core::{
-    ApplyVersionsRequest, Namespace, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec,
-    VersionMemory, VersionsApplied,
+    ApplyVersionsRequest, ContainerKind, KeptServiceVersion, Namespace, QualifiedService,
+    RecallVersionsRequest, ResolvedServiceSpec, ServiceId, VersionMemory, VersionsApplied,
     authority::{
-        AuthorityRefusal, Timestamp, VersionId,
-        version::{self, VersionAdmitted},
+        AuthorityRefusal, Budget, PayloadDigest, ServiceVersion, Signed, Timestamp, VersionId,
+        deploy::Creation,
+        version::{self, MAX_CHECKED, VersionAdmitted},
     },
 };
 use ployz_decide::replaced_version::replaced;
 
-use super::{Error, LocalMachine};
+use super::{Error, LocalMachine, admission::Admit};
 
 impl LocalMachine {
     /// `approved` without the versions of `spec`'s Service another one replaced, asking
@@ -103,11 +104,50 @@ impl LocalMachine {
             if (peers.iter().flatten()).any(|memory| memory.last_run.is_some()) {
                 continue;
             }
+            let kept = self
+                .kept_with(&service, (service_id, body.digest), &version)
+                .await?;
             specs
-                .apply_version((service, service_id), (body.digest, version), before_asking)
+                .apply_version((service, service_id), &version, kept, before_asking)
                 .await
                 .map_err(crate::docker::Error::from)?;
         }
         Ok(VersionsApplied {})
+    }
+
+    /// The version this Machine keeps of the digest `version` signs, with `version` first
+    /// among its signatures, so a copy a drain moves runs under both. `None` when none is
+    /// kept, or `version` would not admit that copy.
+    async fn kept_with(
+        &self,
+        service: &QualifiedService,
+        (service_id, digest): (ServiceId, PayloadDigest),
+        version: &Signed<ServiceVersion>,
+    ) -> Result<Option<KeptServiceVersion>, Error> {
+        let kept = self.docker()?.specs().kept_versions(service_id).await;
+        let mut kept = kept.map_err(crate::docker::Error::from)?.into_iter();
+        let Some(mut kept) = kept.find(|kept| kept.digest == digest) else {
+            return Ok(None);
+        };
+        kept.signed.insert(0, version.clone());
+        if kept.signed.len() > MAX_CHECKED {
+            kept.signed.remove(1);
+        }
+        let creation = Creation {
+            service: &kept.spec.name,
+            kind: ContainerKind::ServiceContainer,
+            spec: &kept.spec,
+        };
+        let admitted = self
+            .versions_admit(
+                (&kept.namespace, creation, kept.source_built.as_ref()),
+                service,
+                &kept.signed,
+                &mut Budget::default(),
+                Admit::Check,
+            )
+            .await?;
+        let admits = admitted.is_ok_and(|(_, _, verified)| verified.contains(version));
+        Ok(admits.then_some(kept))
     }
 }

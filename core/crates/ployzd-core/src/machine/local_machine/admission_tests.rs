@@ -1543,20 +1543,27 @@ async fn a_version_that_made_no_copy_ends_with_the_copies_it_changed() {
 }
 
 /// A drain makes the copy again on another Server from what this one kept, under both the
-/// version that made it and the one that changed it.
+/// version that made it and the one that changed it. One that would refuse that copy, as a
+/// forget that names a parent does, is never kept.
 #[tokio::test]
 async fn a_version_that_made_no_copy_moves_with_the_copies_it_changed() {
     let server = Running::start().await;
     let (spec, first) = server.approve(1, 60_000);
-    let (fixture, now) = (&server.fixture, Timestamp::now());
-    let change = version(fixture, &spec, &fixture.signer, now, false);
+    let signer = &server.fixture.signer;
+    let change = version(&server.fixture, &spec, signer, Timestamp::now(), false);
+    let mut refused = first.open().unwrap();
+    refused.forget_older = true;
+    refused.parent = Some(refused.digest);
+    let refused = Signed::sign(&refused, signer).unwrap();
+
     let admitted = server.admit(&spec, &[first]).await.unwrap();
     let old_copy = server.create(1, &spec, admitted.kept()).await;
     server.bring_in(&old_copy).await;
-    let request = ployz_core::ApplyVersionsRequest {
-        versions: vec![change.clone()],
-    };
-    server.operator.apply_versions(request).await.unwrap();
+    for version in [change.clone(), refused] {
+        let versions = vec![version];
+        let request = ployz_core::ApplyVersionsRequest { versions };
+        server.operator.apply_versions(request).await.unwrap();
+    }
 
     let service = resolved(&spec, &app()).service_id;
     let kept = server.specs().kept_versions(service).await.unwrap();

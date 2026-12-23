@@ -15,7 +15,7 @@ use ployz_core::{
     DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume, Namespace,
     QualifiedService, RecallVersionsRequest, ResolvedServiceSpec, ServiceId, SlotKey,
     VersionMemory,
-    authority::{PayloadDigest, ServiceVersion, Signed, Timestamp, VersionId},
+    authority::{ServiceVersion, Signed, Timestamp, VersionId},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -1002,20 +1002,23 @@ impl MachineSpecStore {
             .await
     }
 
-    /// Record that `version`, which signs `digest`, changes the copies of `service` In here
-    /// at `at` without making one, unless it ran here before.
+    /// Record that `version` changes the copies of `service` In here at `at` without making
+    /// one, and `kept` in place of the row of its digest, unless it ran here before.
     pub(crate) async fn apply_version(
         &self,
         (service, service_id): (QualifiedService, ServiceId),
-        (digest, version): (PayloadDigest, Signed<ServiceVersion>),
+        version: &Signed<ServiceVersion>,
+        kept: Option<KeptServiceVersion>,
         at: Timestamp,
     ) -> Result<(), Error> {
+        let version = VersionId::of(version);
         self.write(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let id = VersionId::of(&version);
-            if version_ledger::applied(&transaction, (&service, service_id), &id, at)? {
-                service_versions::approved_again(&transaction, service_id, digest, version)?;
+            if version_ledger::applied(&transaction, (&service, service_id), &version, at)?
+                && let Some(kept) = &kept
+            {
+                service_versions::rewrite(&transaction, service_id, kept)?;
             }
             transaction.commit()?;
             Ok(())

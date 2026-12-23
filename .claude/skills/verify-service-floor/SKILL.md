@@ -9,13 +9,13 @@ covers:
   - core/crates/ployz-decide/src/service_floor.rs: admit, admits, keys_stand, raise, Raise, Signature
   - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::admitted_by
   - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by, put_created, set_rotation_from
-  - core/crates/ployzd-core/src/docker/service_versions.rs: approved_again
+  - core/crates/ployzd-core/src/docker/service_versions.rs: rewrite
   - core/crates/ployzd-core/src/docker/version_ledger.rs: made, applied, went_in, recall, catch_up
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs: AdmittedBy, AdmittedSpec, AdmittedSpec::still_holds, KeptSelected, Standing, Standing::admits, approved_versions, versions_admit, operator_start_refusal, full_access, Checked::start_checked
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog, ConsumptionLog::raise_floors, ConsumptionLog::admit_versions, floor_key
   - core/crates/ployzd-core/src/machine/local_machine/container.rs
   - core/crates/ployzd-core/src/machine/local_machine/forget.rs: forget_versions
-  - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: without_replaced, apply_versions
+  - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: without_replaced, apply_versions, kept_with
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
   - core/crates/ployzd-core/src/mesh_peer.rs: peer_version_memories
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: rule_deploy_admitted, rule_floor, issued_floor
