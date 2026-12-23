@@ -382,6 +382,7 @@ impl MachineRpc for MachineService {
             list_bucket_backups,
             break_deploy_lease,
             list_service_versions,
+            recall_versions,
             list_deploy_history,
             hold_rule,
         ],

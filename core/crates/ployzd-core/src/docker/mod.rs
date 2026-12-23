@@ -37,6 +37,7 @@ mod processes;
 mod service_versions;
 mod spec_store;
 mod standing;
+mod version_ledger;
 use standing::Standing;
 pub use standing::{Leaving, Withdrawal};
 mod stream;

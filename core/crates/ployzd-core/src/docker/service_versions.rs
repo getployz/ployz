@@ -196,9 +196,10 @@ pub fn outcome_of(ensured: Result<&ployz_core::EnsuredContainer, String>) -> Cre
 mod tests {
     use ployz_core::{
         ContainerId, ContainerKind, KEPT_PER_SERVICE, Namespace, QualifiedService,
-        ResolvedServiceSpec, SealingPublicKey, ServiceName,
+        RecallVersionsRequest, ResolvedServiceSpec, SealingPublicKey, ServiceName,
         authority::{
             Approver, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
+            VersionId,
         },
     };
     use serde_json::json;
@@ -290,7 +291,14 @@ mod tests {
             at: Timestamp::now(),
         };
         store
-            .put_created(&id, &slot, spec, &by, None, Some((&app(), &kept(spec))))
+            .put_created(
+                &id,
+                &slot,
+                spec,
+                &by,
+                None,
+                (&app(), ContainerKind::ServiceContainer, Some(&kept(spec))),
+            )
             .await
             .unwrap();
         id
@@ -344,5 +352,56 @@ mod tests {
             .map(|signed| signed.open().unwrap().digest)
             .collect();
         assert_eq!(signed, [kept.digest]);
+    }
+
+    /// A Machine an earlier release ran starts its ledger from what it kept: the version its
+    /// copy runs is held, and the next one to go In replaces those with no copy left.
+    #[tokio::test]
+    async fn a_machine_an_earlier_release_ran_remembers_the_versions_it_kept() {
+        let dir = crate::test_dir::TestDir::new("version-ledger");
+        let path = dir.0.join("machine.db");
+        let store = MachineSpecStore::open(path.clone()).await.unwrap();
+        let (gone, running) = (kept(&spec(1)), kept(&spec(2)));
+        let app = app();
+        let old = store.test_made(1, (&app, &spec(1)), Some(&gone)).await;
+        store.test_made(2, (&app, &spec(2)), Some(&running)).await;
+        store.remove(&old).await.unwrap();
+        drop(store);
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TABLE copy_versions; DROP TABLE version_runs;")
+            .unwrap();
+
+        let store = MachineSpecStore::open(path).await.unwrap();
+        let recalled = async || {
+            store
+                .recall_versions(RecallVersionsRequest {
+                    namespace: app.clone(),
+                    service: spec(1).name,
+                    service_id: spec(1).service_id,
+                    versions: [&gone, &running]
+                        .iter()
+                        .map(|kept| VersionId::of(kept.signed.first().unwrap()))
+                        .collect(),
+                })
+                .await
+                .unwrap()
+        };
+        let before = recalled().await;
+        let held: Vec<_> = before.iter().map(|memory| memory.held).collect();
+        assert_eq!(held, [false, true]);
+        assert!(before.iter().all(|memory| memory.last_run.is_some()));
+        assert!(before.iter().all(|memory| memory.overtaken.is_none()));
+
+        let newest = store
+            .test_made(3, (&app, &spec(3)), Some(&kept(&spec(3))))
+            .await;
+        store.test_went_in(&newest).await;
+        let after = recalled().await;
+        let replaced: Vec<_> = after
+            .into_iter()
+            .map(|memory| ployz_decide::replaced_version::replaced([memory]))
+            .collect();
+        assert_eq!(replaced, [true, false]);
     }
 }

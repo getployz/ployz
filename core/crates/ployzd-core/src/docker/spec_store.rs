@@ -13,7 +13,8 @@ use hex::encode as hex_encode;
 use ployz_core::{
     Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun, CopyRotation,
     DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume, Namespace,
-    ResolvedServiceSpec, ServiceId, SlotKey,
+    RecallVersionsRequest, ResolvedServiceSpec, ServiceId, SlotKey, VersionMemory,
+    authority::Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -22,6 +23,7 @@ use thiserror::Error;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 use super::service_versions::{self, KeptVersion};
+use super::version_ledger;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS containers (
@@ -79,13 +81,14 @@ CREATE TABLE IF NOT EXISTS restored_copies (
 );
 ";
 /// The tables keyed by a Container's Docker ID, which move and are dropped with it.
-const ID_TABLES: [&str; 6] = [
+const ID_TABLES: [&str; 7] = [
     SPEC_TABLE,
     "rotations",
     "stops",
     "admitted",
     "replacements",
     "handoffs",
+    "copy_versions",
 ];
 const SPEC_TABLE: &str = "containers";
 static TEMPORARY_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -637,6 +640,7 @@ impl MachineSpecStore {
         handoff: Option<&Handoff>,
     ) -> Result<bool, Error> {
         let ends = ployz_decide::handoff::ends_handoff(rotation);
+        let goes_in = *rotation == CopyRotation::In;
         let container_id = container_id.to_string();
         let read = read.map(serde_json::to_string).transpose()?;
         let rotation = serde_json::to_string(rotation)?;
@@ -669,6 +673,9 @@ impl MachineSpecStore {
                 )?;
                 if ends {
                     transaction.execute("DELETE FROM handoffs WHERE id = ?1", [&container_id])?;
+                }
+                if goes_in {
+                    version_ledger::went_in(&transaction, &container_id, Timestamp::now())?;
                 }
                 if let Some((run, service, slot)) = handoff {
                     transaction.execute(
@@ -917,18 +924,30 @@ impl MachineSpecStore {
         spec: &ResolvedServiceSpec,
         admitted_by: &crate::machine::AdmittedBy,
         replaced: Option<&ContainerId>,
-        kept: Option<(&Namespace, &KeptVersion)>,
+        (namespace, kind, kept): (&Namespace, ContainerKind, Option<&KeptVersion>),
     ) -> Result<(), Error> {
         let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
         let replaced = replaced.map(ContainerId::to_string);
-        let kept = kept.map(|(namespace, kept)| (namespace.clone(), spec.clone(), kept.clone()));
+        let (namespace, spec, kept) = (namespace.clone(), spec.clone(), kept.cloned());
         self
             .write(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 row.put(&transaction)?;
-                if let Some((namespace, spec, kept)) = &kept {
-                    service_versions::keep(&transaction, namespace, spec, kept)?;
+                if let Some(kept) = &kept {
+                    service_versions::keep(&transaction, &namespace, &spec, kept)?;
+                }
+                if kind == ContainerKind::ServiceContainer {
+                    let versions = kept.map_or_else(Vec::new, |kept| {
+                        version_ledger::signing(kept.digest, &kept.signed)
+                    });
+                    version_ledger::made(
+                        &transaction,
+                        &row.id,
+                        (&namespace, &spec),
+                        &versions,
+                        Timestamp::now(),
+                    )?;
                 }
                 if let Some(replaced) = replaced {
                     let rotation: Option<String> = transaction
@@ -960,6 +979,15 @@ impl MachineSpecStore {
         service_id: ServiceId,
     ) -> Result<Vec<KeptServiceVersion>, Error> {
         self.run(move |connection| service_versions::versions(connection, service_id))
+            .await
+    }
+
+    /// What this Machine remembers of each version `request` names, in its order.
+    pub(crate) async fn recall_versions(
+        &self,
+        request: RecallVersionsRequest,
+    ) -> Result<Vec<VersionMemory>, Error> {
+        self.run(move |connection| version_ledger::recall(connection, &request))
             .await
     }
 
@@ -1531,12 +1559,14 @@ fn initialize(path: &Path) -> Result<Connection, Error> {
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
     drop(file);
 
-    let connection = connect(path)?;
+    let mut connection = connect(path)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     connection.execute_batch(SCHEMA)?;
     connection.execute_batch(KEY_NAMED_SERVICES)?;
     connection.execute_batch(service_versions::SCHEMA)?;
+    connection.execute_batch(version_ledger::SCHEMA)?;
+    version_ledger::adopt_kept(&mut connection)?;
     Ok(connection)
 }
 

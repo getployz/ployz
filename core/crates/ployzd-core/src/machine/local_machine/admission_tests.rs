@@ -1314,3 +1314,154 @@ async fn a_ci_edits_kept_versions_carry_its_parent_and_admit_the_spec_again_alon
         .await;
     assert!(matches!(again, Ok(Some(_))), "{again:?}");
 }
+
+/// The fixture's Server running copies of `app/api`, whose creations carry `versions`.
+struct Running {
+    fixture: Fixture,
+    operator: LocalMachine,
+    _docker: crate::docker::test_support::FakeDocker,
+}
+
+impl Running {
+    async fn start() -> Self {
+        let fixture = fixture().await;
+        let (runtime, docker) =
+            crate::docker::test_support::fake_runtime_with(Default::default()).await;
+        let operator = fixture
+            .machine
+            .clone()
+            .with_containers(Some(runtime))
+            .at_operator_scope();
+        Self {
+            fixture,
+            operator,
+            _docker: docker,
+        }
+    }
+
+    /// `minor` of `app/api`, approved on another run than any before it.
+    fn approve(&self, minor: u8, ago: u64) -> (Value, Signed<ServiceVersion>) {
+        let mut spec = opening_shared(&self.fixture);
+        *spec.pointer_mut("/container/image").unwrap() =
+            json!(format!("api@sha256:{}", format!("{minor:02}").repeat(32)));
+        let at = Timestamp::from_millis(Timestamp::now().as_millis() - ago).unwrap();
+        let signed = version(&self.fixture, &spec, &self.fixture.signer, at, false);
+        (spec, signed)
+    }
+
+    async fn admit(
+        &self,
+        spec: &Value,
+        versions: &[Signed<ServiceVersion>],
+    ) -> Result<AdmittedSpec, AuthorityRefusal> {
+        let admitted = self
+            .operator
+            .admit_spec(&want(spec), None, versions, Admit::Record)
+            .await;
+        match admitted {
+            Ok(admitted) => Ok(admitted.expect("a creation")),
+            Err(Error::DeployRefused(refusal)) => Err(refusal),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    async fn create(&self, id: u8, spec: &Value, kept: Option<&KeptVersion>) -> ContainerId {
+        self.specs()
+            .test_made(id, (&app(), &resolved(spec, &app())), kept)
+            .await
+    }
+
+    async fn bring_in(&self, id: &ContainerId) {
+        self.specs().test_went_in(id).await;
+    }
+
+    fn specs(&self) -> &crate::docker::MachineSpecStore {
+        self.operator.docker().unwrap().specs()
+    }
+}
+
+const REPLACED: AuthorityRefusal = AuthorityRefusal::Mismatch {
+    field: MismatchField::Replaced,
+};
+
+/// A version makes new copies until a later copy of another one goes In and none of its own
+/// is left: beside its replacement, sent again after its own copy failed, and when nobody
+/// ran it yet, however long ago it was approved.
+#[tokio::test]
+async fn a_version_stops_making_copies_once_another_replaced_it() {
+    let server = Running::start().await;
+    let (old_spec, old) = server.approve(1, 60_000);
+    let (new_spec, new) = server.approve(2, 0);
+    let (late_spec, late) = server.approve(3, 90_000);
+    let old_only = std::slice::from_ref(&old);
+
+    let admitted = server.admit(&old_spec, old_only).await.unwrap();
+    let old_copy = server.create(1, &old_spec, admitted.kept()).await;
+    server.bring_in(&old_copy).await;
+
+    let admitted = server.admit(&new_spec, std::slice::from_ref(&new)).await;
+    let failed = server.create(2, &new_spec, admitted.unwrap().kept()).await;
+    server.specs().remove(&failed).await.unwrap();
+    server.bring_in(&old_copy).await;
+
+    let admitted = server.admit(&new_spec, std::slice::from_ref(&new)).await;
+    let new_copy = server.create(3, &new_spec, admitted.unwrap().kept()).await;
+    server.bring_in(&new_copy).await;
+    server.admit(&old_spec, old_only).await.unwrap();
+
+    server.specs().remove(&old_copy).await.unwrap();
+    let refused = server.admit(&old_spec, old_only).await;
+    assert_eq!(refused.unwrap_err(), REPLACED);
+    server
+        .admit(&new_spec, std::slice::from_ref(&new))
+        .await
+        .unwrap();
+    server
+        .admit(&late_spec, std::slice::from_ref(&late))
+        .await
+        .unwrap();
+
+    let again = version(
+        &server.fixture,
+        &old_spec,
+        &server.fixture.signer,
+        Timestamp::now(),
+        false,
+    );
+    let rolled_back = server
+        .admit(&old_spec, &[old, again.clone()])
+        .await
+        .unwrap();
+    assert_eq!(rolled_back.kept().unwrap().signed, [again]);
+}
+
+/// A copy a rule or Full access made carries no version, and replaces the signed one all
+/// the same. A CI key still edits the version it replaced.
+#[tokio::test]
+async fn a_copy_no_version_made_replaces_a_version_but_not_the_edits_of_it() {
+    let server = Running::start().await;
+    trust(&server.fixture, grant(&server.fixture, None, Vec::new(), 1)).await;
+    let spec = opening_shared(&server.fixture);
+    let approved_spec = approved(&spec);
+    let root = root(&server.fixture, &spec, Timestamp::now(), false);
+    let only = std::slice::from_ref(&root);
+
+    let admitted = server.admit(&approved_spec, only).await.unwrap();
+    let copy = server.create(1, &approved_spec, admitted.kept()).await;
+    server.bring_in(&copy).await;
+    let by_rule = server.create(2, &spec, None).await;
+    server.bring_in(&by_rule).await;
+    server.specs().remove(&copy).await.unwrap();
+
+    let refused = server.admit(&approved_spec, only).await;
+    assert_eq!(refused.unwrap_err(), REPLACED);
+    let edited = ServiceVersion {
+        digest: PayloadDigest::of(&requested(&spec), &app()).unwrap(),
+        signer: SignerKey::Device(ci().public().into()),
+        parent: Some(root.open().unwrap().digest),
+        from: Some(ployz_core::authority::Start::of(&requested(&approved_spec))),
+        ..root.open().unwrap()
+    };
+    let edited = Signed::sign(&edited, &ci()).unwrap();
+    server.admit(&spec, &[edited, root]).await.unwrap();
+}

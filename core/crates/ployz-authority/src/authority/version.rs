@@ -2,12 +2,14 @@
 //! Machine runs before it creates a Container under one.
 //!
 //! It names no Machine, no Deployment and no expiry, so the same statement admits the
-//! spec on any Server of the Cluster for as long as a key that signed it is trusted there.
-//! Cloud can store and replay it, but cannot mint one or change what it covers.
+//! spec on any Server of the Cluster while a key that signed it is trusted there and until
+//! another version replaces it. Cloud can store it, but cannot mint one or change what it
+//! covers.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::{
@@ -24,7 +26,7 @@ use super::{
 };
 use crate::{
     ContainerKind, EnvValue, Namespace, QualifiedService, RequestedServiceSpec, SealingPublicKey,
-    ServiceName,
+    ServiceName, value::hex_newtype,
 };
 
 /// `service` in `namespace` of the Cluster whose Sealing public key is `cluster` may run
@@ -59,6 +61,19 @@ pub struct ServiceVersion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub from: Option<Start>,
+}
+
+hex_newtype!(
+    /// SHA-256 of a signed version's body: one approval, where a [`PayloadDigest`] is what it
+    /// approves. Approving the same spec again makes another.
+    VersionId, "version ID", 32, ""
+);
+
+impl VersionId {
+    #[must_use]
+    pub fn of(version: &Signed<ServiceVersion>) -> Self {
+        Self::from_bytes(Sha256::digest(version.body.as_bytes()).into())
+    }
 }
 
 /// What a CI or agent key may change of the version a person approved: what runs and its
@@ -240,6 +255,34 @@ pub struct VersionAdmitted {
     /// Each statement that verified: the versions that admitted, each with its signer
     /// beside it in `by`, then the roots their parents were found in.
     pub verified: Vec<Signed<ServiceVersion>>,
+}
+
+impl VersionAdmitted {
+    /// The versions that admitted, each with its signer beside it in `by`.
+    pub fn admitting(&self) -> impl Iterator<Item = VersionId> {
+        self.verified.iter().take(self.by.len()).map(VersionId::of)
+    }
+
+    /// The admission without the versions in `replaced`.
+    ///
+    /// # Errors
+    /// Returns [`MismatchField::Replaced`] when no other version admits.
+    pub fn without_replaced(self, replaced: &[VersionId]) -> Result<Self, AuthorityRefusal> {
+        let mut verified = self.verified.into_iter();
+        let (by, mut admitting): (Vec<_>, Vec<_>) = self
+            .by
+            .into_iter()
+            .zip(verified.by_ref())
+            .filter(|(_, version)| !replaced.contains(&VersionId::of(version)))
+            .unzip();
+        first_mismatch([(MismatchField::Replaced, !by.is_empty())])?;
+        admitting.extend(verified);
+        Ok(Self {
+            by,
+            verified: admitting,
+            ..self
+        })
+    }
 }
 
 /// One signed version that admitted a creation. A key that signed several appears once

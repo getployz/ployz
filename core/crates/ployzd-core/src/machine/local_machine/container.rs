@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use tracing::Instrument as _;
 
-use ployz_core::authority::{Signed, VolumeDeleteApproval};
+use ployz_core::authority::{Signed, VolumeDeleteApproval, version::MAX_PRESENTED};
 use ployz_core::{
     AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
     ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
@@ -24,8 +24,9 @@ use ployz_core::{
     ListDeployHistoryRequest, ListKeptVolumesRequest, ListServiceVersionsRequest,
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
     PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
-    RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
-    RunRotation, RunTarget, ServiceVersions, StopOptions, VolumeRemoved,
+    RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec,
+    RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions, StopOptions,
+    VersionsRecalled, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1149,6 +1150,22 @@ impl LocalMachine {
         Ok(ServiceVersions {
             versions: (specs.kept_versions(request.service_id).await)
                 .map_err(crate::docker::Error::from)?,
+        })
+    }
+
+    /// What this Machine remembers of the versions another Server is about to run.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
+    pub async fn recall_versions(
+        &self,
+        mut request: RecallVersionsRequest,
+    ) -> Result<VersionsRecalled, Error> {
+        request.versions.truncate(MAX_PRESENTED);
+        let specs = self.docker()?.specs();
+        Ok(VersionsRecalled {
+            versions: (specs.recall_versions(request).await).map_err(crate::docker::Error::from)?,
         })
     }
 

@@ -1,18 +1,22 @@
 ---
 name: verify-service-floor
-description: Model-check a Service's version floor on one Machine through forgets, picked commits, Operator starts and key removals. Use when a change touches ployz-decide's service_floor.rs, floors in local_machine/consumption.rs, forget.rs, admission.rs, rule_deploy.rs or rule_grant.rs, or verify_forget and covers_kept in ployz-authority.
+description: Model-check when a signed version stops counting: a Service's floor on one Machine through forgets, picked commits, Operator starts and key removals, and a version another one replaced across two Servers. Use when a change touches ployz-decide's service_floor.rs or replaced_version.rs, ployzd-core's docker/version_ledger.rs, floors in local_machine/consumption.rs, forget.rs, admission.rs, rule_deploy.rs or rule_grant.rs, or verify_forget and covers_kept in ployz-authority.
 covers:
   - core/crates/ployz-authority/src/authority/scope.rs: allows
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys, TrustedKeys::covers_kept
   - core/crates/ployz-authority/src/authority/version.rs: verify_forget
+  - core/crates/ployz-decide/src/replaced_version.rs: replaced
   - core/crates/ployz-decide/src/service_floor.rs: admit, admits, keys_stand, raise, Raise, Signature
   - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::admitted_by
-  - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by
+  - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by, put_created, set_rotation_from
+  - core/crates/ployzd-core/src/docker/version_ledger.rs: made, went_in, recall
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs: AdmittedBy, AdmittedSpec, AdmittedSpec::still_holds, KeptSelected, Standing, Standing::admits, approved_versions, versions_admit, operator_start_refusal, full_access, Checked::start_checked
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog, ConsumptionLog::raise_floors, ConsumptionLog::admit_versions, floor_key
   - core/crates/ployzd-core/src/machine/local_machine/container.rs
   - core/crates/ployzd-core/src/machine/local_machine/forget.rs: forget_versions
+  - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: without_replaced
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
+  - core/crates/ployzd-core/src/mesh_peer.rs: peer_version_memories
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: rule_deploy_admitted, rule_floor, issued_floor
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs: admit_rule_grant
 removed:
@@ -39,13 +43,25 @@ A rule admission running a picked commit (`KeptSelected`) holds to the floor at 
 
 A check holds to the floor it read. A forget acknowledged between a passing read and Docker's start is the accepted handoff race, not a break.
 
+## A replaced version
+
+The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores every order of up to four Deploys of three versions on two Servers, one at a time as the lease holds them, each finishing, dying partway or failing and putting the old copies back, with a person removing copies in between. Each check reads both Servers' ledgers and calls `ployz_decide::replaced_version::replaced`. Its properties:
+
+- No Server makes a copy under a version a finished Deploy of another replaced.
+- A version with a copy on any Server still makes copies on both.
+- A version that never ran is never refused, whenever it was approved.
+- A version whose Deploy failed can be deployed again.
+- The version that went In last still makes copies, even from none.
+
+`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, counting a creation or the time a copy went In as the takeover, or not counting a Restore as a run. Out of scope: clocks that differ between Servers, and a Server that is gone or runs an earlier release and so remembers nothing.
+
 ## Run it
 
 ```
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^service_floor::/)' --no-capture
 ```
 
-Green is 11 passing tests. `no_approval_below_the_floor_is_used_once_the_floor_is_read` and `a_picked_commit_is_held_to_the_floor_at_both_times` check every property and reach every `sometimes`; the first takes about 30 s, and `each_creation_after_the_forget_needs_the_decision_it_witnesses`, which explores the whole model three times, about 45 to 60 s on a shared machine. Each mutation test breaks its property:
+Green is 13 passing tests. `no_approval_below_the_floor_is_used_once_the_floor_is_read` and `a_picked_commit_is_held_to_the_floor_at_both_times` check every property and reach every `sometimes`; the first takes about 30 s, and `each_creation_after_the_forget_needs_the_decision_it_witnesses`, which explores the whole model three times, about 45 to 60 s on a shared machine. Each mutation test breaks its property:
 
 - `the_recheck_reads_the_floor`: `still_holds` and `Standing::admits` skip the floor.
 - `a_verified_build_reads_the_floor_too`: `rule_floor` runs only for a build checked online. The recheck still refuses the create, so this guard spares only the pull.

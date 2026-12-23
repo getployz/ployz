@@ -479,6 +479,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "RecallVersions",
+        "recall_versions",
+        "ployz.service.versions.recall.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ListDeployHistory",
         "list_deploy_history",
         "ployz.service.deploy-history.v1",
