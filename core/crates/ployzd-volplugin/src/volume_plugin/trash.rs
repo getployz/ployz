@@ -47,7 +47,7 @@ use chrono::DateTime;
 use ployz_core::{
     EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError,
     TRASH_SWEEP_HOURS, TrashEmptied, TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace,
-    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash, VolumeIncarnation,
+    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 

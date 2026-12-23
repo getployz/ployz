@@ -773,9 +773,9 @@ begin() {
 }
 case "$*" in
   'list -H -o name -t filesystem') printf 'old\nold/ployz\nold/ployz/data\ntank\ntank/ployz\ntank/ployz/data\ntank/ployz-mirror/other\ntank/ployz-mirror/slotted\ntank/ployz-mirror/slotted/fs\ntank/ployz/flaky\n' ;;
-  'list -H -o name,guid -t snapshot -d 1 tank/ployz/data') printf 'tank/ployz/data@w-1-1\t11\ntank/ployz/data@w-1-2\t12\n' ;;
-  'list -H -o name,guid -t snapshot -d 1 tank/ployz-mirror/slotted/fs') printf 'tank/ployz-mirror/slotted/fs@w-1-1\t21\ntank/ployz-mirror/slotted/fs@w-1-2\t22\n' ;;
-  'list -H -o name,guid -t snapshot -d 1 tank/ployz/flaky') printf 'tank/ployz/flaky@w-1-2\t12\n'; echo 'cannot iterate snapshots: I/O error' >&2 ;;
+  'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/data') printf 'tank/ployz/data@w-1-1\t11\ntank/ployz/data@w-1-2\t12\n' ;;
+  'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz-mirror/slotted/fs') printf 'tank/ployz-mirror/slotted/fs@w-1-1\t21\ntank/ployz-mirror/slotted/fs@w-1-2\t22\n' ;;
+  'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/flaky') printf 'tank/ployz/flaky@w-1-2\t12\n'; echo 'cannot iterate snapshots: I/O error' >&2 ;;
   'send -c tank/ployz/data@w-1-2') begin 12
     if [ -p "$0.child" ]; then exec 3>"$0.child"; exec yes; fi
     printf 'full stream' ;;
@@ -793,9 +793,9 @@ case "$*" in
   'send -nvP -t token-pruned') printf 'resume token contents:\nnvlist version: 0\n\tfromguid = 0x1f\n\ttoguid = 0xc\n\ttoname = tank/ployz/data@w-1-2\ncannot resume send: incremental source 0x1f no longer exists\n' >&2; exit 1 ;;
   'send -nvP -t token-io') printf 'resume token contents:\nnvlist version: 0\n\tfromguid = 0xb\n\ttoguid = 0xc\n\ttoname = tank/ployz/data@w-1-2\ncannot resume send: incremental source 0xb no longer exists\n' >&2; exit 1 ;;
   'send -t token-other') printf 'unrelated stream' ;;
-  'list -H -o name,guid -t snapshot -d 1 tank/ployz/born') printf 'tank/ployz/born@w-1-2\t12\n' ;;
+  'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/born') printf 'tank/ployz/born@w-1-2\t12\n' ;;
   'send -c tank/ployz/born@w-1-2') begin 12; printf 'born stream' ;;
-  'list -H -o name,guid -t snapshot -d 1 tank/ployz/wrong') printf 'tank/ployz/wrong@w-1-2\t12\n' ;;
+  'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/wrong') printf 'tank/ployz/wrong@w-1-2\t12\n' ;;
   'send -c tank/ployz/wrong@w-1-2') begin 99; printf 'wrong stream' ;;
   'send -t token-1') begin 12; printf 'resumed stream' ;;
   'get -Hp -o value refquota tank/ployz/data') printf '1073741824\n' ;;

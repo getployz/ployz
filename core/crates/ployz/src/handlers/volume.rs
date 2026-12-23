@@ -239,7 +239,7 @@ fn first_copy_refused(
     };
     let server = server(machine_id).unwrap_or_else(|| machine_id.to_string());
     let refused = Error::coded(
-        error.code,
+        error.code.clone(),
         format!(
             "{server} didn't make the Volume's first copy: {}",
             error.message

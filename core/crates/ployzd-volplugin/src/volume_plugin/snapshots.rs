@@ -528,7 +528,9 @@ impl VolumeStorage {
         let mut mirroring = writers.clone();
         let spares = spares(&listed, keep).into_iter().map(Some);
         for spare in spares.chain([None]) {
-            while spare.as_ref().is_none_or(|spare| spare.last)
+            while spare
+                .as_ref()
+                .is_none_or(|spare| !spare.goes(Pressure::Pool))
                 && room.pressure()? == Pressure::Full
                 && let Some(dataset) = mirroring.last()
             {
