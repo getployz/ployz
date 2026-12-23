@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import type { Patch } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { forgetVisitorKey, makeVisitorKey, readVisitorKey } from "#/modules/agent/visitor-key.server";
 import { importableDrafts, importArchivedDrafts } from "#/modules/drafts/archive-import.server";
@@ -16,6 +17,9 @@ type Org = { readonly organizationSlug: string };
 
 const readEdits = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
 
+/** Opening a link refuses a new Service, so a proposal that adds one has no link to copy. */
+const addsService = (patch: Patch) => (patch.new ?? []).length > 0;
+
 export const draftsInbox = Effect.fn("Drafts.inbox")(function* (actor: Actor, input: Org) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "project:read");
   const { staged, proposals } = yield* listDrafts(organization.id);
@@ -25,8 +29,7 @@ export const draftsInbox = Effect.fn("Drafts.inbox")(function* (actor: Actor, in
     importable: yield* importableDrafts(organization.id),
     proposals: proposals.map((proposal) => ({
       ...proposal,
-      // Opening a link refuses a new Service, so a proposal that adds one has none to copy.
-      link: (proposal.patch.new ?? []).length > 0 ? null : draftLinks(app.url, organization.slug, proposal.patch, proposal.id).link,
+      link: addsService(proposal.patch) ? null : draftLinks(app.url, organization.slug, proposal.patch, proposal.id).link,
     })),
   };
 });

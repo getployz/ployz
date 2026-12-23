@@ -268,9 +268,8 @@ export const proposedPatch = (namespace: string, specs: ReadonlyArray<ResolvedSe
       const spec = newService(name, change.to);
       if (!spec.ok) return spec.why;
       patch = stagePatch(patch, { put_new: { spec: spec.value } });
-      // The draft as staged has every default filled in, which later changes edit.
-      const draft = (patch.new ?? []).find((staged) => staged.name === name);
-      if (draft !== undefined) held.set(name, { id: null, spec: draft });
+      const withDefaults = (patch.new ?? []).find((staged) => staged.name === name);
+      if (withDefaults !== undefined) held.set(name, { id: null, spec: withDefaults });
       return null;
     }
     if (live.get(name) === "ambiguous") return `${name} runs under two Service IDs`;
