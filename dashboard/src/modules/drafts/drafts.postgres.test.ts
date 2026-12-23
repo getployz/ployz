@@ -1,13 +1,16 @@
 import { it } from "@effect/vitest";
-import type { Patch, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
-import { Effect } from "effect";
+import type { EnvValue, Patch, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
+import { sql } from "drizzle-orm";
+import { Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { configStoreArchive } from "#/modules/config-store-archive/tables";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
 import { stageGithubService } from "#/modules/drafts/drafts.dashboard.server";
 import { editStaging, listDrafts, listProposals, offered, offeredByAgent, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
+import type { DraftAuthor } from "#/modules/drafts/tables";
 import { githubRepositoryCache } from "#/modules/github/tables";
+import { newService } from "#/modules/live-cluster/settings-values";
 import { organization } from "#/modules/organization/tables";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
@@ -263,6 +266,65 @@ describe("a Patch made of an agent's changes", () => {
   ])("may not hold %s", ([, patch, why]) =>
     Effect.gen(function* () {
       expect((yield* offeredByAgent(patch).pipe(Effect.flip)).message).toMatch(why);
+    }));
+
+  // Catches plain text put over a secret in steps, each of which looks harmless beside the last one's result.
+  it.live("never puts plain text over a secret, whatever is staged before or after it", () =>
+    Effect.gen(function* () {
+      const services = yield* seeded;
+      yield* Effect.gen(function* () {
+        const token = (from: EnvValue | null, to: EnvValue | null, key = "TOKEN"): Patch => ({ namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ var: { key, from, to } }] } } } });
+        const agent = { kind: "agent", userId: "ada", client: "claude" } as const;
+        const offer = (patch: Patch, author: DraftAuthor = agent) => propose(SHOP, { patch, title: null, author });
+        const refusal = /secret never passes through an agent/u;
+        expect((yield* offer(token(sealed, "hunter2")).pipe(Effect.flip)).message).toMatch(refusal);
+        expect((yield* offer(token(sealed, "hunter2"), { kind: "link", userId: "ada" }).pipe(Effect.flip)).message).toMatch(refusal);
+
+        const early = yield* offer(token(null, "hunter2"));
+        const unset = yield* offer(token(sealed, null));
+        yield* takeProposal(SHOP, unset.proposal.id, person);
+        expect((yield* offer(token(null, "hunter2")).pipe(Effect.flip)).message).toMatch(refusal);
+        expect((yield* takeProposal(SHOP, early.proposal.id, person).pipe(Effect.flip)).message).toMatch(refusal);
+        expect((yield* readStaging(SHOP, NAMESPACE)).patch).toEqual(token(sealed, null));
+
+        yield* saveStaging(SHOP, NAMESPACE, token(null, sealed), 1, person);
+        expect((yield* offer(token(null, "hunter2")).pipe(Effect.flip)).message).toMatch(refusal);
+        const beside = yield* offer(token(null, "debug", "MODE"));
+        expect(yield* takeProposal(SHOP, beside.proposal.id, person)).toMatchObject({ revision: 3 });
+        // A person may still make a secret plain.
+        expect((yield* offer(token(sealed, "public"), person)).made).toBe(true);
+      }).pipe(Effect.provide(services));
+    }));
+
+  // Catches an agent's draft landing over one a person staged after the proposal was checked.
+  it.live("isn't staged over a new Service staged at the same moment", () =>
+    Effect.gen(function* () {
+      const services = yield* seeded;
+      yield* Effect.gen(function* () {
+        const draft = (image: string): Patch => {
+          const spec = newService("site", image);
+          if (!spec.ok) throw new Error(spec.why);
+          return { namespace: NAMESPACE, new: [spec.value] };
+        };
+        const mine = draft("mine:1");
+        const { proposal } = yield* propose(SHOP, { patch: draft("theirs:1"), title: null, author: person });
+        const database = yield* Database;
+        const locked = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const staging = yield* Effect.forkChild(database.transaction(Effect.gen(function* () {
+          yield* saveStaging(SHOP, NAMESPACE, mine, 0, person);
+          yield* Deferred.succeed(locked, undefined);
+          yield* Deferred.await(release);
+        })));
+        yield* Deferred.await(locked);
+        const taking = yield* Effect.forkChild(takeProposal(SHOP, proposal.id, person).pipe(Effect.flip));
+        const waiting = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+        yield* database.drizzle.execute(waiting, "objects").pipe(Effect.repeat({ until: (rows) => rows.length > 0 }));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(staging);
+        expect((yield* Fiber.join(taking))._tag).toBe("Conflict");
+        expect((yield* readStaging(SHOP, NAMESPACE)).patch).toEqual(mine);
+      }).pipe(Effect.provide(services));
     }));
 
   // Catches a proposal that silently replaces the draft of a new Service a person already set up.

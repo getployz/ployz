@@ -10,6 +10,7 @@ import { SettingsList, SettingsListItem } from "#/components/settings/settings-l
 import { SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
 import { saveLinkedPatchServerFn } from "#/modules/drafts/drafts.functions";
+import { PatchChange } from "#/modules/drafts/patch-change";
 import { summarizePatch } from "#/modules/drafts/patch-summary";
 
 /**
@@ -63,7 +64,7 @@ function RouteComponent() {
                 media={<FilePenIcon />}
                 commit="none"
                 label={<span className="font-mono">{service}{id === null ? "" : ` ${id.slice(0, 8)}`}</span>}
-                hint={changes.map(({ field, from, to }) => <span key={field} className="block">{field}: <span className="font-mono">{from}</span> to <span className="font-mono">{to}</span></span>)}
+                hint={changes.map((change) => <PatchChange key={change.field} change={change} />)}
               />
             ))}
           </SettingsList>

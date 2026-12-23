@@ -3,6 +3,7 @@ import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { dropShipped, environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
+import { plainOverSecret } from "#/modules/drafts/proposed-changes";
 import { pendingImage, type StagedSource, type StagedSources, sourcesIn } from "#/modules/drafts/staged-source";
 import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
 import { type Caller, throughAgent } from "#/modules/identity/actor";
@@ -171,13 +172,16 @@ const EDIT_ATTEMPTS = 5;
 /**
  * Apply `actions` to the Environment's staging and save it, as one edit: each one the way `ployz set` stages it. An
  * editor that saved in between is kept, and the edit lands on top of theirs. `picked` is where Services the edit adds
- * build from.
+ * build from. `clash` says why the edit can't land on what is staged, asked of the very staging it lands on.
  */
 export const editStaging = Effect.fn("Drafts.editStaging")(function* (
   organizationId: string, namespace: string, actions: ReadonlyArray<StageAction>, author: DraftAuthor, picked: StagedSources = {},
+  clash: (staged: Patch) => string | null = () => null,
 ) {
   for (let attempt = 1; ; attempt += 1) {
     const current = yield* readStaging(organizationId, namespace);
+    const why = clash(current.patch);
+    if (why !== null) return yield* new Conflict({ message: why, userFacing: true });
     const patch = yield* Effect.try({
       try: () => actions.reduce<Patch>((staged, action) => stagePatch(staged, action), current.patch),
       catch: (cause) => new Validation({ message: cause instanceof Error ? cause.message : String(cause), userFacing: true }),
@@ -249,11 +253,18 @@ export const listDrafts = Effect.fn("Drafts.list")(function* (organizationId: st
   return { staged, proposals: rows.filter((row) => row.kind === "proposal" && row.closedAt === null).map(proposalOf) };
 });
 
+/** Whether a person chose every value themselves, so one may make a secret plain. */
+const offeredByPerson = ({ kind }: DraftAuthor) => kind === "person" || kind === "import";
+
 /** Offer `patch` to the Environment's people. With a `sourceKey`, a second offer from the same source is the first one. */
 export const propose = Effect.fn("Drafts.propose")(function* (
   organizationId: string,
   proposal: { readonly patch: Patch; readonly title: string | null; readonly author: DraftAuthor; readonly sourceKey?: string; readonly skipped?: ReadonlyArray<ImportSkip> },
 ) {
+  if (!offeredByPerson(proposal.author)) {
+    const why = plainOverSecret(proposal.patch, (yield* readStaging(organizationId, proposal.patch.namespace)).patch);
+    if (why !== null) return yield* notProposed(`${why}.`);
+  }
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.insert(draftPatch).values({
     organizationId,
@@ -302,9 +313,11 @@ export const takeProposal = Effect.fn("Drafts.takeProposal")(function* (organiza
   return yield* database.transaction(Effect.gen(function* () {
     const [held] = yield* closeProposal(organizationId, id);
     if (held === undefined) return yield* new NotFound({ message: "No such proposal. Someone may have taken or dropped it." });
-    const clash = alreadyAdded(proposal.patch, (yield* readStaging(organizationId, proposal.namespace)).patch);
-    if (clash !== null) return yield* new Conflict({ message: `${clash} is already staged as a new Service. Discard one of them first.`, userFacing: true });
-    return yield* editStaging(organizationId, proposal.namespace, actionsOf(proposal.patch), author);
+    return yield* editStaging(organizationId, proposal.namespace, actionsOf(proposal.patch), author, {}, (staged) => {
+      const added = alreadyAdded(proposal.patch, staged);
+      if (added !== null) return `${added} is already staged as a new Service. Discard one of them first.`;
+      return offeredByPerson(proposal.author) ? null : plainOverSecret(proposal.patch, staged);
+    });
   }));
 });
 

@@ -19,6 +19,7 @@ import { Skeleton } from "#/components/ui/skeleton";
 import type { DraftAuthor } from "#/modules/drafts/tables";
 import { dropDraftProposalServerFn, importDraftsServerFn, takeDraftProposalServerFn } from "#/modules/drafts/drafts.functions";
 import { draftsInbox, draftsInboxKey } from "#/modules/drafts/drafts.queries";
+import { PatchChange } from "#/modules/drafts/patch-change";
 import { summarizePatch } from "#/modules/drafts/patch-summary";
 import type { StagedSources } from "#/modules/drafts/staged-source";
 import { useRoleGate } from "#/modules/organization/members.queries";
@@ -62,7 +63,7 @@ const Changes = ({ patch, sources }: { patch: Parameters<typeof summarizePatch>[
   return <>{services.map(({ key, service, id, changes }) => (
     <span key={key} className="block">
       <span className="font-mono">{service}</span>{id === null ? null : <span className="font-mono text-muted-foreground"> {id.slice(0, 8)}</span>}
-      {changes.map(({ field, from, to }) => <span key={field} className="block">{field}: <span className="font-mono whitespace-pre-wrap">{from}</span> to <span className="font-mono whitespace-pre-wrap">{to}</span></span>)}
+      {changes.map((change) => <PatchChange key={change.field} change={change} />)}
     </span>
   ))}</>;
 };

@@ -54,6 +54,7 @@ describe("a proposed change", () => {
     ["command", [{ set: "command", to: ["serve", "-v"] }], { container: { command: ["serve", "-v"] } }],
     ["var", [{ set: "var", key: "MODE", to: "new" }], { container: { environment: { MODE: "new", TOKEN: SEALED } } }],
     ["var unset", [{ set: "var", key: "MODE", to: null }], { container: { environment: { TOKEN: SEALED } } }],
+    ["a secret unset", [{ set: "var", key: "TOKEN", to: null }], { container: { environment: { MODE: "live" } } }],
     ["replicas", [{ set: "replicas", to: 4 }], { mode: { mode: "replicated", replicas: 4 } }],
     ["region", [{ set: "region", to: "fra" }], { placement: { constraints: ["node.labels.region==fra"] } }],
     ["healthcheck path", [{ set: "healthcheck", to: { path: "/up", timeout_seconds: 30 } }], { container: { healthcheck: { state: "http", path: "/up", port: 80, timeout_seconds: 30 } } }],
@@ -96,6 +97,7 @@ describe("a proposed change", () => {
   it.each<readonly [string, string, ReadonlyArray<Asked>, RegExp]>([
     // Catches a secret typed in a chat replacing a sealed one, readable in Cloud from then on.
     ["plain text over a secret", "web", [{ set: "var", key: "TOKEN", to: "hunter2" }], /never passes through an agent.*ployz set web\.env\.TOKEN --secret/u],
+    ["plain text over a secret it unsets first", "web", [{ set: "var", key: "TOKEN", to: null }, { set: "var", key: "TOKEN", to: "hunter2" }], /change 2: A secret never passes through an agent/u],
     ["another Service's value by name", "web", [{ set: "var", key: "URL", to: "x ${{ db.PASSWORD }}" }], /another Service's value/u],
     ["a volume", "api", [{ set: "add", to: "acme/api:1" }, { set: "volume", key: "postgres-data", to: "/data" }], /change 2: .*volume.*ployz service add --volume/u],
     ["a new Service under a running one's name", "db", [{ set: "add", to: "acme/api:1" }], /already a Service/u],

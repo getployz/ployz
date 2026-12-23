@@ -2,7 +2,7 @@
  * What an agent may propose, and the Patch it makes of what the Servers run. Each change stages the edit the
  * dashboard's own control would, through the same rules, so a proposal can be nothing a person couldn't stage by hand.
  */
-import type { Patch, PatchEdit, PortPublication, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
+import type { EnvValue, Patch, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
 import { stagePatch, templateTokens } from "@ployz/sdk/config";
 import { Schema } from "effect";
 import { editOf, liveServices } from "#/modules/drafts/live-edits";
@@ -90,7 +90,7 @@ export type Change = typeof Change.Type;
 /** The changes that are edits of one Service's settings. */
 type Setting = Exclude<Change, { set: "add" | "remove" | "secret" | "volume" }>;
 
-const secretRefused = (name: string, key: string) =>
+export const secretRefused = (name: string, key: string) =>
   `A secret never passes through an agent or Cloud. Propose the rest without ${key}, and ask a person to set it: in ${name}'s Variables in the dashboard, or with ployz set ${name}.env.${key} --secret`;
 
 /** Why no Service may take `change`, whatever the Servers run, or null. It's said before anything is read. */
@@ -116,6 +116,20 @@ export const refusedChanges = (changes: ReadonlyArray<Change>) => numbered(chang
 const numbered = (problems: ReadonlyArray<string | null>) => {
   const said = problems.flatMap((why, index) => why === null ? [] : [`change ${index + 1}: ${why}`]);
   return said.length === 0 ? null : `${said.join("; ")}.`;
+};
+
+const holdsSealed = (value: EnvValue | null | undefined) => value !== null && value !== undefined && !isText(value);
+
+/** Each variable `patch` changes on a running Service, with the Service it's on. */
+const variablesOf = (patch: Patch) => Object.entries(patch.services ?? {}).flatMap(([id, change]) => "remove" in change ? []
+  : change.edit.edits.flatMap((edit) => "var" in edit ? [{ ...edit.var, id, service: change.edit.name }] : []));
+
+/** Why `patch` can't be staged on `staged`: it puts plain text over a secret either one names. Null when it doesn't. */
+export const plainOverSecret = (patch: Patch, staged: Patch) => {
+  const edits = variablesOf(patch);
+  const secrets = [...edits, ...variablesOf(staged)].filter(({ from, to }) => holdsSealed(from) || holdsSealed(to));
+  const over = edits.find(({ id, key, to }) => isText(to) && secrets.some((secret) => secret.id === id && secret.key === key));
+  return over === undefined ? null : secretRefused(over.service, over.key);
 };
 
 type Edits = Checked<ReadonlyArray<PatchEdit>>;
@@ -151,8 +165,8 @@ const checkAsked = (to: Extract<Setting, { set: "healthcheck" }>["to"], blank: C
     : { ...blank, kind: "command", command: to.command, timeout };
 };
 
-/** The edits `change` makes of `spec`, or why it can't: `running` is the ports its copies serve now. */
-const editsOf = (change: Setting, spec: RequestedServiceSpec, running: ReadonlyArray<PortPublication>, taken: ReadonlySet<string>): Edits => {
+/** The edits `change` makes of `spec`, or why it can't: `running` is each copy the Servers run now, before any change. */
+const editsOf = (change: Setting, spec: RequestedServiceSpec, running: ReadonlyArray<ResolvedServiceSpec>, taken: ReadonlySet<string>): Edits => {
   const { container, ports } = spec;
   switch (change.set) {
     case "image": {
@@ -162,9 +176,9 @@ const editsOf = (change: Setting, spec: RequestedServiceSpec, running: ReadonlyA
     case "var": {
       const { key, to } = change;
       if (to !== null && !isText(to)) return no(secretRefused(change.service, key));
-      const now = container.environment[key];
-      if (to !== null && now !== undefined && !isText(now)) return no(secretRefused(change.service, key));
-      return one({ var: { key, from: now ?? null, to } });
+      const holdsSecret = running.some((copy) => holdsSealed(copy.container.environment[key]));
+      if (to !== null && holdsSecret) return no(secretRefused(change.service, key));
+      return one({ var: { key, from: container.environment[key] ?? null, to } });
     }
     case "replicas": {
       const from = { mode: spec.mode, regions: spec.regions, rows: spec.rows };
@@ -227,7 +241,7 @@ const editsOf = (change: Setting, spec: RequestedServiceSpec, running: ReadonlyA
       if (!HOSTNAME.test(host)) return no("a domain is lowercase letters, digits and hyphens, with a dot between labels");
       if (change.to < 1 || change.to > 65535) return no("a port is a number from 1 to 65535");
       if (taken.has(host)) return no(`${host} is already in use here`);
-      const entry = held !== undefined && isIngress(held) ? { ...held, container_port: change.to } : newDomain(ports, running, host, change.to);
+      const entry = held !== undefined && isIngress(held) ? { ...held, container_port: change.to } : newDomain(ports, running[0]?.ports ?? [], host, change.to);
       return one({ ports: { from: ports, to: withDomain(ports, host, entry) } });
     }
     case "access": {
@@ -283,7 +297,7 @@ export const proposedPatch = (namespace: string, specs: ReadonlyArray<ResolvedSe
       return null;
     }
     const taken = new Set([...held].flatMap(([other, { spec }]) => other === name ? [] : spec.ports.flatMap((port) => isIngress(port) ? [port.hostname] : [])));
-    const running = specs.find((spec) => spec.service_id === found.id)?.ports ?? [];
+    const running = specs.filter((spec) => spec.service_id === found.id);
     const edits = editsOf(change, found.spec, running, taken);
     if (!edits.ok) return edits.why;
     const spec = landEdits(found.spec, edits.value);
