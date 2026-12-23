@@ -40,12 +40,12 @@ dashboard first.
 ## What the file owns
 
 The Environment's Services. An apply removes a Service the file leaves out, unless it holds a
-Volume or a sealed variable, which the file can't declare; `ployz service rm` removes that.
-A variable, limit, pre-deploy command, restart policy or stop setting the file leaves out goes
-back to its default, and so does a health check you set. Sealed variables stay, and so does a
-domain or config file the file doesn't name: the apply names it, and `ployz domain rm` or
-`ployz config rm` removes it. An edit made elsewhere shows in the next plan as one the apply
-undoes.
+Volume or a sealed variable; `ployz service rm` removes that. A variable, limit, pre-deploy
+command, restart policy or stop setting the file leaves out goes back to its default, and so
+does a health check you set. A sealed variable stays unless the file names it: the file's value
+then replaces it and is readable. A domain or config file the file doesn't name stays too: the
+apply names it, and `ployz domain rm` or `ployz config rm` removes it. An apply undoes edits
+made elsewhere, and the plan shows them.
 
 ## What the file can do
 
