@@ -231,6 +231,8 @@ macro_rules! rpc_catalog {
                 RETIRED_FENCE_CAPABILITY: ("ployz.container.retired-fence.v1", Always),
                 /// The Ingress Proxy reads a Service's `ingress_login` publications and serves those domains behind Ployz login.
                 INGRESS_LOGIN_CAPABILITY: ("ployz.ingress.login.v1", Always),
+                /// A Ployz login offers every site whose passkeys the Machine trusts, so those may come from more than one.
+                INGRESS_LOGIN_SITES_CAPABILITY: ("ployz.ingress.login.sites.v1", Always),
                 /// A source Build reads a Service's `after`, `replaceEntrypoint`, and commands given as a list of arguments.
                 SERVICE_COMMAND_MODES_CAPABILITY: ("ployz.service.command-modes.v1", Always),
                 /// `BuildSource` under an automatic deploy rule takes no deployment, and the Server builds the spec it holds for the rule's Service.
