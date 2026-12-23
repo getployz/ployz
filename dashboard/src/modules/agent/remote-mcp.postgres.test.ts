@@ -362,10 +362,10 @@ it.live("a connected agent lists the tools, and a refused call leaves the next o
       icons: [{ src: `${origin}/assets/logo-mark.svg`, mimeType: "image/svg+xml", sizes: ["any"] }],
     });
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["docs", "uptime", "server_ls", "service_ls", "logs", "draft_show", "draft_propose"]));
-    expect(tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name).sort()).toEqual(["draft_propose", "send_feedback"]);
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["docs", "uptime", "server_ls", "service_ls", "logs", "draft_show", "draft_propose", "service_ship", "service_ship_status"]));
+    expect(tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name).sort()).toEqual(["draft_propose", "send_feedback", "service_ship"]);
     // Every tool from the shared catalog asks why it is called; Remote MCP's own tools don't.
-    for (const tool of tools.filter(({ name }) => !["send_feedback", "draft_show", "draft_propose", "server_ls", "service_ls", "logs"].includes(name))) expect(tool.inputSchema, tool.name).toMatchObject({ properties: { intent: { type: "string" } }, required: expect.arrayContaining(["intent"]) });
+    for (const tool of tools.filter(({ name }) => !["send_feedback", "draft_show", "draft_propose", "server_ls", "service_ls", "logs", "service_ship", "service_ship_status"].includes(name))) expect(tool.inputSchema, tool.name).toMatchObject({ properties: { intent: { type: "string" } }, required: expect.arrayContaining(["intent"]) });
     expect(tools.map((tool) => tool.name)).toContain("send_feedback");
     const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations;
     expect(hints("docs")).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });

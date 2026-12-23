@@ -3,9 +3,8 @@ title: Connect an agent to Ployz Cloud
 description: Give claude.ai, ChatGPT or another MCP app the Ployz tools through Remote MCP, with no CLI or token to install.
 ---
 
-A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools straight from Ployz Cloud through **Remote MCP**. You add one link,
-sign in once in your browser, and pick the organization the agent works in. Nothing to install on
-your computer, and no token to copy.
+A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools through **Remote MCP**. You add one link,
+sign in once in your browser, and pick the agent's organization.
 
 On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
@@ -27,14 +26,17 @@ directly, while **Remote MCP** reads through Ployz Cloud; see
 
 <!-- screenshot: the Connect an agent to Ployz page with the Organization picker -->
 
-The agent now acts as you in that organization. To use another organization, connect again and
-pick it.
+The agent now acts as you there. To use another, connect again and pick it.
 
 ## What it can do
 
 The agent reads your servers live: which servers you have, what each service runs, and a
 service's latest logs, with every variable value scrubbed. It also reads the log and metric
-history Ployz Cloud keeps. It can't change anything on your servers.
+history Ployz Cloud keeps.
+
+It can ship the newest commit of a service once you signed an
+[automatic deploy rule](../builds/overview.md) for its branch, and say how that went. It can't
+change anything else.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
 you run the command under **Organization → Agents** on an
