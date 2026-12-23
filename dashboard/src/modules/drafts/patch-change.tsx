@@ -7,11 +7,11 @@ function Shown({ piece }: { piece: Piece }) {
     case "said": return <span>{piece.text}</span>;
     case "secret": return <span className="whitespace-nowrap"><LockIcon aria-hidden className="inline size-3" /> a secret</span>;
     case "lines": return (
-      <span className="my-1 block border-l pl-3">
+      <span className="my-1 block border-l">
         {piece.lines.map((line, index) => (
           // eslint-disable-next-line react/no-array-index-key
           <span key={index} className="flex gap-3">
-            <span aria-hidden className="select-none">{index + 1}</span>
+            <span aria-hidden className="w-6 shrink-0 text-right tabular-nums select-none">{index + 1}</span>
             <span className="min-w-0 font-mono whitespace-pre-wrap wrap-anywhere">{line}</span>
           </span>
         ))}
