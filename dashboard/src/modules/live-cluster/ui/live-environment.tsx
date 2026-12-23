@@ -4,6 +4,7 @@ import { Skeleton } from "#/components/ui/skeleton";
 import { toErrorMessage } from "#/lib/error-message";
 import { canvasServices } from "../environment-model";
 import { useFleet, useLiveNamespace, useStaging } from "../live-cluster-provider";
+import { AddFromGithub } from "./add-from-github";
 import { AddService } from "./add-service";
 import { AddTemplate } from "./add-template";
 import { DeployBar } from "./deploy-bar";
@@ -18,9 +19,9 @@ export function useServerName() {
 /** Each Service the canvas draws: read from the Servers, with what is staged on it. `null` until the first read. */
 export function useEnvironmentServices(namespace: string) {
   const live = useLiveNamespace(namespace);
-  const { patch } = useStaging(namespace);
+  const { patch, sources } = useStaging(namespace);
   const serverName = useServerName();
-  return useMemo(() => live.data === undefined ? null : canvasServices(live.data, patch, serverName), [live.data, patch, serverName]);
+  return useMemo(() => live.data === undefined ? null : canvasServices(live.data, patch, serverName, sources), [live.data, patch, serverName, sources]);
 }
 
 /** The Environment as this browser reads it from the Servers, with the inbox's staged changes on top. */
@@ -42,8 +43,9 @@ export function LiveEnvironment({ namespace, children }: { namespace: string; ch
             {live.data.unanswered.map((server) => `${server.name} didn't answer: ${server.problem}`).join(" ")}
           </p>
         ) : null}
-        <div className="absolute top-3 left-3 z-10 flex gap-2">
+        <div className="absolute top-3 left-3 z-10 flex flex-wrap gap-2">
           <AddService namespace={namespace} taken={new Set(services.map((service) => service.name))} />
+          <AddFromGithub namespace={namespace} taken={new Set(services.map((service) => service.name))} />
           <AddTemplate namespace={namespace} live={live.data} taken={new Set(services.map((service) => service.name))} />
         </div>
         {services.length === 0 && live.data.volumes.length === 0

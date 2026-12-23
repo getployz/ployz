@@ -6,7 +6,7 @@ use ployz_core::Registered;
 use serde_json::{Value, json};
 
 use super::harness::{
-    self, EnrollListen, JoinDaemon, PAIRING, TOKEN, founder_machine, serve_machine,
+    self, EnrollListen, JoinDaemon, PAIRING, TOKEN, founder_machine, serve_access, serve_machine,
 };
 
 const ENROLLMENT: &str = "0b7c1a52-2d3e-4a4f-9d6b-3f1a2b3c4d5e";
@@ -446,5 +446,37 @@ async fn cloud_reset_with_a_ci_key_acts_in_the_keys_organization() {
             super::ci_key::token_of("beta").to_ascii_lowercase(),
             json!({ "organizationId": "o2", "confirmedFounderStoppedOrErased": true })
         ))
+    );
+}
+
+/// Cloud picks the routes, so it can name an endpoint of its own that no Device key dials.
+#[tokio::test]
+async fn a_device_signs_nothing_for_an_unproven_server_whatever_route_cloud_names() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let made_up = serve_access(JoinDaemon::new(harness::registration()).participating()).await;
+    let cloud = EnrollListen::script([]).await;
+    cloud.reply_cli(
+        "/api/cli/server-access",
+        [json!({ "connections": [made_up], "unreachable": [] })],
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let config = sign_in(directory.path(), &cloud.url);
+    let key = directory.path().join("device.key");
+    std::fs::write(&key, harness::DEVICE_SEED).unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let output = harness::cli()
+        .args(["--ployz-config", &config, "--json"])
+        .args(["device", "approve", "--join", "3dcgu-crdnx"])
+        .output()
+        .await
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert_eq!(
+        stdout_json(&output).pointer("/error/code"),
+        Some(&json!("unauthenticated")),
+        "the made-up Server was asked for joins to sign"
     );
 }

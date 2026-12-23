@@ -15,11 +15,12 @@ use crate::{
     host_command::{self, Deadline, Exit, Ran},
     machine_pool::MachinePool,
 };
+use ployz_decide::snapshots::Shrunk;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::{
     PluginError, Result, VolumeName,
-    marks::Mark,
+    marks::{Mark, Write},
     origin::Origin,
     pool::{PoolStorage, UnlabeledBacking},
     transfer::{RECEIVE_STALL, STOP_DEADLINE},
@@ -358,9 +359,22 @@ impl VolumeStorage {
 
     /// Lowers the bound `held` carries to `wanted`, which releases the difference from the
     /// Pool's commitment. A slot's copy comes down before its parent, so a write that
-    /// fails between them leaves the committed bound at or above the copy's.
+    /// fails between them leaves the committed bound at or above the copy's. The bound it
+    /// held is noted first, so no prune sees the lower one without it.
     pub(super) async fn shrink_bound(&self, held: &Held<'_>, wanted: u64) -> Result<()> {
         let wanted = wanted.to_string();
+        let copy = match held {
+            Held::Root(root) => Some(*root),
+            Held::Slot { fs, .. } => *fs,
+        };
+        if let Some(copy) = copy {
+            let marks = self.marks(&copy.name);
+            let before = marks.shrunk().await?;
+            let shrunk = Shrunk::of(copy.refquota, before, self.now_seconds());
+            marks
+                .apply(&[Write::Set(Mark::Shrunk, shrunk.to_string())])
+                .await?;
+        }
         if let Held::Slot { fs: Some(fs), .. } = held {
             self.set_verified(&fs.name, "refquota", &wanted).await?;
         }

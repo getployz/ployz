@@ -64,7 +64,7 @@ class CiTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(ci["select"]([path], "pull_request"), ci["JOBS"] - {"macos-cli"})
                 self.assertEqual(ci["select"]([path], "merge_group"), ci["JOBS"])
-        for path in [".github/workflows/release-contracts.yml", "core/.goreleaser.yaml", "core/crates/ployz-core/release-archives.txt", "core/scripts/release-archives.sh", "core/crates/sqlite-probe/src/main.rs", "core/crates/sqlite-probe/Cargo.toml"]:
+        for path in [".github/workflows/release-contracts.yml", "core/.goreleaser.yaml", "core/crates/ployz-core/release-archives.txt", "core/scripts/release-archives.sh", "core/scripts/install-zig.sh", "core/crates/sqlite-probe/src/main.rs", "core/crates/sqlite-probe/Cargo.toml"]:
             with self.subTest(path=path):
                 self.assertIn("release-contracts", ci["select"]([path], "pull_request"))
         self.assertIn("release-contracts", ci["select"]([".github/workflows/ci.yml", "core/.goreleaser.yaml"], "pull_request"))

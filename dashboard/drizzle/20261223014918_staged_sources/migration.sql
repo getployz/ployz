@@ -1,0 +1,1 @@
+ALTER TABLE "draft_patch" ADD COLUMN "sources" jsonb DEFAULT '{}' NOT NULL;

@@ -1,9 +1,11 @@
 ---
 name: verify-rule-end
-description: Model-check one Machine's mark of an automatic deploy rule as refreshes, revokes and new approvals arrive in any order. Use when a change touches ployz-decide's rule_mark.rs, rule marks in local_machine/consumption.rs, or AdmittedBy::Rule in local_machine/admission.rs.
+description: Model-check one Machine's mark of an automatic deploy rule, and the rule it holds, as refreshes, revokes and new approvals arrive in any order. Use when a change touches ployz-decide's rule_mark.rs, rule marks in local_machine/consumption.rs, or AdmittedBy::Rule in local_machine/admission.rs, or LocalMachine::mark_rule in local_machine/rule_deploy.rs.
 covers:
   - core/crates/ployz-decide/src/rule_mark.rs: Mark, supersedes, rises_to, admits
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: mark_rule, consume_rule_proof, check_mark, raise_mark, newest_rule_mark
+  - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: mark_rule
+  - core/crates/ployzd-core/src/machine/local_machine/rule_runner.rs: hold_rule, check_hold
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing, admits, still_holds
 sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
@@ -16,13 +18,15 @@ The model in `core/crates/ployz-verify/src/rule_end.rs` keeps one Machine's mark
 - a **Revoke** signed at generation 2, which ends the rule;
 - **Approve again** at generation 3.
 
+The Revoke and Approve again may each arrive as a rule the Machine only **holds** instead (`hold_rule`, or gossip from another Server). Holding raises no mark; `LocalMachine::mark_rule` refuses whatever the held rule supersedes before it reads the mark.
+
 A refresh that got through leaves a Container, and its kept admission is rechecked at any time later (`Standing::admits` through `still_holds`, before Docker creates it).
 
 Properties:
 
-- **No refresh after the Revoke.** A refresh arriving after the Revoke deploys nothing. Harm: a replayed refresh undoes a person's Revoke and deploys again.
-- **No Container stands after the Revoke.** A recheck after the Revoke refuses the refresh's Container. Harm: a Container from a revoked rule keeps running, or is created after the pull.
-- Two `sometimes`: the refresh deploys before the Revoke, and Approve again deploys after it.
+- **No refresh after the Revoke.** A refresh arriving after the Revoke, marked or only held, deploys nothing. Harm: a replayed refresh undoes a person's Revoke and deploys again.
+- **No Container stands after the Revoke reaches the mark.** A recheck after it refuses the refresh's Container. Harm: a Container from a revoked rule keeps running, or is created after the pull.
+- Three `sometimes`: the refresh deploys before the Revoke, a copy made before a Revoke that is only held still stands, and Approve again deploys after it.
 
 ## Run it
 
@@ -30,10 +34,11 @@ Properties:
 cd core && cargo nextest run -p ployz-verify --all-features -E 'test(/^rule_end::/)'
 ```
 
-Green is both tests passing in under a second:
+Green is all three tests passing in under a second:
 
-- `an_end_holds_against_a_refresh_at_its_generation` checks the shipped mark: both properties hold and both witnesses are reached.
+- `an_end_holds_against_a_refresh_at_its_generation` checks the shipped mark: both properties hold and every witness is reached.
 - `a_mark_of_generations_alone_lets_a_replayed_refresh_undo_the_revoke` keeps only generations in the mark (`generations_only`, the mark before `ca3578cb68`). It breaks both properties: the Revoke arrives at generation 2, then a refresh at generation 2 is not superseded and deploys, and the recheck admits its Container.
+- `a_held_revoke_nothing_checks_lets_a_replayed_refresh_deploy` skips the held check (`held_unchecked`): a held Revoke then stops nothing, and a refresh deploys after it.
 
 ## Read a counterexample
 

@@ -247,8 +247,7 @@ impl LocalMachine {
             return Err(refused(MismatchField::Machine));
         }
         // An ended generation still supersedes every one below it.
-        self.approvals
-            .mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
+        self.mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
             .await?;
         if rule.ended {
             return Err(refused(MismatchField::EndedRule));

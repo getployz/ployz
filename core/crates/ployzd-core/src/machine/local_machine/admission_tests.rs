@@ -778,6 +778,73 @@ async fn an_operators_delete_of_a_volume_with_no_trash_takes_only_an_approval_of
     assert!(!held("managed"));
 }
 
+/// A Kept Volume whose copy can't be read stays and says so, and the approval of the others
+/// still admits them. Alone it needs no approval to stay.
+#[tokio::test]
+async fn a_kept_volume_with_an_unreadable_copy_holds_back_only_itself() {
+    use ployz_core::{KeptVolumeRemovalOutcome, RemoveKeptVolumesRequest};
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("kept-volume-unreadable");
+    let fake = crate::docker::test_support::FakeDocker::default();
+    let (runtime, _docker) = crate::docker::test_support::fake_runtime_with(fake.clone()).await;
+    let device = fixture.machine.clone().with_containers(Some(runtime));
+    let operator = device.clone().at_operator_scope();
+    let read = plain_volume(&fake, &device, &dir.0, "read").await;
+    let unread = plain_volume(&fake, &device, &dir.0, "unread").await.name;
+    std::fs::remove_dir_all(dir.0.join("unread")).unwrap();
+    let approval = Signed::sign(
+        &ployz_core::authority::VolumeDeleteApproval::drafted(
+            ployz_core::authority::VolumeDeleteTerms {
+                cluster: fixture.cluster,
+                machine: device.record().id(),
+                volumes: vec![read.clone()],
+                issued_at: Timestamp::now(),
+                signer: SignerKey::Device(fixture.signer.public().into()),
+            },
+        ),
+        &fixture.signer,
+    )
+    .unwrap();
+    let remove = |volumes: Vec<ployz_core::DockerVolumeName>, approval| {
+        operator.remove_kept_volumes(
+            RemoveKeptVolumesRequest {
+                volumes,
+                deploy_lease: None,
+                approval,
+            },
+            None,
+        )
+    };
+
+    let both = vec![unread.clone(), read.name.clone()];
+    let removed = remove(both.clone(), Some(approval)).await.unwrap().results;
+    let outcomes: Vec<_> = removed.iter().map(|removal| &removal.outcome).collect();
+    assert!(
+        matches!(
+            outcomes.as_slice(),
+            [
+                KeptVolumeRemovalOutcome::Failed { .. },
+                KeptVolumeRemovalOutcome::NotKept
+            ]
+        ),
+        "{outcomes:?}"
+    );
+
+    let refused = remove(both, None).await;
+    assert!(
+        matches!(refused, Err(Error::VolumeDeleteRefused(_))),
+        "{refused:?}"
+    );
+    let alone = remove(vec![unread], None).await.unwrap().results;
+    assert!(
+        matches!(
+            alone.first().map(|removal| &removal.outcome),
+            Some(KeptVolumeRemovalOutcome::Failed { .. })
+        ),
+        "{alone:?}"
+    );
+}
+
 #[tokio::test]
 async fn an_operators_forget_takes_only_an_approval_of_that_servers_removal() {
     let fixture = fixture().await;

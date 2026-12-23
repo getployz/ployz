@@ -56,7 +56,7 @@ jobs:
           COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           sha=$(git rev-parse --verify "$COMMIT^{commit}")
-          git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$sha is not on main"; exit 1; }
+          git merge-base --is-ancestor "$sha" refs/remotes/origin/main || { echo "::error::$sha is not on main"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   changes:
@@ -112,7 +112,12 @@ jobs:
         run: |
           docker build --file dashboard/uptime/Dockerfile --tag "$IMAGE" .
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE"
+          # ghcr.io at times answers a push with "unknown blob"; a second push sends only what is missing.
+          for attempt in 1 2 3; do
+            docker push "$IMAGE" && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1
 
   # The binaries the verify harness runs, so local runs download them. A failed run may upload none, so a commit's
   # nearest build can be several commits back.

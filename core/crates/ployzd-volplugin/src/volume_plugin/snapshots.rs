@@ -2,8 +2,8 @@ use axum::{Json, extract::State};
 use ployz_core::{Namespace, PreviewNamespace, RpcError, SnapshotGuid};
 use ployz_decide::backup::Since;
 use ployz_decide::snapshots::{
-    self, BackupKeeper, Kind, Listed, Pressure, backup_released, pool_pressure, prune, takes,
-    volume_over,
+    self, BackupKeeper, Kind, Listed, Pressure, backup_released, pool_pressure, prune, share_limit,
+    takes, volume_over,
 };
 
 use super::{Dataset, PluginError, Result, VolumeName, VolumeStorage};
@@ -433,13 +433,16 @@ impl VolumeStorage {
 
     async fn prune_root(&self, root: &Root<'_>, keep: &[SnapshotGuid]) -> Result<Vec<String>> {
         let dataset = &root.dataset.name;
+        let now = self.now_seconds();
+        let limit = match root.dataset.bound() {
+            Some(bound) => {
+                let shrunk = self.marks(dataset).shrunk().await?;
+                Some(share_limit(bound.get(), shrunk, now))
+            }
+            None => None,
+        };
         let pressure = match root.pressure {
-            Pressure::Calm
-                if volume_over(
-                    self.used_by_snapshots(dataset).await?,
-                    root.dataset.bound().map(std::num::NonZeroU64::get),
-                ) =>
-            {
+            Pressure::Calm if volume_over(self.used_by_snapshots(dataset).await?, limit) => {
                 Pressure::Volume
             }
             pressure @ (Pressure::Calm | Pressure::Volume | Pressure::Pool | Pressure::Full) => {
@@ -447,7 +450,7 @@ impl VolumeStorage {
             }
         };
         let listed = self.listed(dataset).await?;
-        let plan = prune(&listed, keep, pressure, preview(&root.name));
+        let plan = prune(&listed, keep, pressure, preview(&root.name), now);
         let mut pruned = Vec::new();
         for snapshot in plan.now {
             self.zfs(&["destroy", &format!("{dataset}@{snapshot}")])
@@ -455,8 +458,7 @@ impl VolumeStorage {
             pruned.push(format!("{dataset}@{snapshot}"));
         }
         for snapshot in plan.for_room {
-            let bound = root.dataset.bound().map(std::num::NonZeroU64::get);
-            if !volume_over(self.used_by_snapshots(dataset).await?, bound) {
+            if !volume_over(self.used_by_snapshots(dataset).await?, limit) {
                 break;
             }
             self.zfs(&["destroy", &format!("{dataset}@{snapshot}")])
@@ -474,7 +476,7 @@ impl VolumeStorage {
                 "-t",
                 "snapshot",
                 "-o",
-                "name,guid,userrefs",
+                "name,guid,creation,userrefs",
                 "-S",
                 "createtxg",
                 "-d",
@@ -488,8 +490,8 @@ impl VolumeStorage {
             .map(|line| {
                 let invalid = || PluginError::from(format!("invalid ZFS snapshot output: {line}"));
                 let mut fields = line.split('\t');
-                let (Some(full), Some(guid), Some(refs)) =
-                    (fields.next(), fields.next(), fields.next())
+                let (Some(full), Some(guid), Some(created), Some(refs)) =
+                    (fields.next(), fields.next(), fields.next(), fields.next())
                 else {
                     return Err(invalid());
                 };
@@ -497,6 +499,7 @@ impl VolumeStorage {
                 Ok(Listed {
                     name: name.to_owned(),
                     point: SnapshotGuid::new(guid.parse().map_err(|_| invalid())?),
+                    created: created.parse().map_err(|_| invalid())?,
                     held: refs.parse::<u64>().map_err(|_| invalid())? > 0,
                 })
             })
