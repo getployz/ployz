@@ -823,7 +823,7 @@ fn a_config_file_shows_its_digest_and_text_escaped_with_each_url_host() {
         .unwrap();
     assert!(line.contains(" B, sha256 "), "{line}");
     assert!(line.contains("(host: evil.example)"), "{line}");
-    assert!(line.contains("\\r ⏎ mode"), "{line}");
+    assert!(line.contains("\\u{d} ⏎ mode"), "{line}");
     assert!(
         !line.contains('\u{202E}') && line.contains("\\u{202e}"),
         "{line}"
