@@ -462,6 +462,16 @@ impl VolumeSource {
         });
     }
 
+    /// Undoes [`Self::scope_to_namespace`].
+    pub(crate) fn unscope(&mut self) {
+        if let Some(scope) = self.scope.take()
+            && let RawVolumeSource::Ordinary { name, .. }
+            | RawVolumeSource::Provisioned { name, .. } = &mut self.source
+        {
+            *name = scope.logical_name;
+        }
+    }
+
     /// This source with a Provisioned Volume's maximum set to one fixed value.
     #[must_use]
     pub fn with_bound_cleared(&self) -> Self {
