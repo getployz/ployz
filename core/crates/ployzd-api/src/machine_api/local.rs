@@ -2111,7 +2111,9 @@ fn store_error(error: StoreError) -> RpcError {
         | StoreError::GrantHeld(_)
         | StoreError::GrantMoved(_)
         | StoreError::NotGrant(_) => RpcErrorCode::Conflict,
-        StoreError::AlreadyResetting
+        StoreError::SettingsFull
+        | StoreError::RuleEndsFull
+        | StoreError::AlreadyResetting
         | StoreError::AlreadyInitialized
         | StoreError::NotParticipating
         | StoreError::NotResetting
