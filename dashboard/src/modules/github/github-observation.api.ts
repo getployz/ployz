@@ -63,7 +63,8 @@ export type GithubObservationErrorCode =
   | "not_found"
   | "invalid_response"
   | "identity_mismatch"
-  | "refused";
+  | "refused"
+  | "read_limit";
 
 export class GithubObservationError extends Data.TaggedError(
   "GithubObservationError",
@@ -75,6 +76,26 @@ export class GithubObservationError extends Data.TaggedError(
   retriable: boolean;
   message: string;
 }> {}
+
+/**
+ * The minter gives out no more repositories' code until `retryAfterSeconds` from now. A person reads its message as it
+ * is, and a job waits that long.
+ */
+export class GithubReadLimited extends GithubObservationError {
+  readonly publicErrorCategory = "rate-limited" as const;
+  readonly userFacing = true;
+  override readonly retryAfterSeconds: number;
+  constructor(retryAfterSeconds: number) {
+    const minutes = Math.ceil(retryAfterSeconds / 60);
+    super({
+      code: "read_limit", operation: "installation_token", status: 429, retriable: true,
+      message: `Ployz Cloud has read too many repositories this hour. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+    });
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+export const isGithubReadLimited = (cause: unknown): cause is GithubReadLimited => cause instanceof GithubReadLimited;
 
 function githubObservationError(args: {
   code: GithubObservationErrorCode;

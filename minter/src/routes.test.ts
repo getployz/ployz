@@ -81,53 +81,96 @@ describe("/v1/token", () => {
     expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { metadata: "read" } });
   });
 
-  describe("past a read limit", () => {
+  describe("read limits", () => {
     const HOUR = 60 * 60_000;
+    const { perInstallation, overall } = READ_LIMITS;
+    type Minter = ReturnType<typeof harness>;
     const code = (installation: number, repository: number) => ({ installation_id: installation, repository_ids: [repository], permissions: { contents: "read" } });
-    const fill = async (minter: ReturnType<typeof harness>, installation: number, count: number) => {
+    const read = async (minter: Minter, installation: number, repository: number) => (await minter.call("/v1/token", code(installation, repository))).status;
+    const fill = async (minter: Minter, installation: number, count: number) => {
       const statuses = new Set<number>();
-      for (let repository = 1; repository <= count; repository++) statuses.add((await minter.call("/v1/token", code(installation, repository))).status);
+      for (let repository = 1; repository <= count; repository++) statuses.add(await read(minter, installation, repository));
       return [...statuses];
     };
+    const alarms = (minter: Minter) => minter.audit.filter((line) => line.alarm !== undefined);
 
-    it("refuses one more repository of the installation, alarms once, and still serves the rest", async () => {
-      let now = Date.parse("2026-01-01T00:00:00Z");
-      const minter = harness({}, {}, () => now);
-      expect(await fill(minter, 1, READ_LIMITS.perInstallation)).toEqual([200]);
-      expect(minter.audit.filter((line) => line.alarm !== undefined)).toEqual([]);
-      const mints = tokenRequests(minter.calls).length;
-
-      expect(await minter.call("/v1/token", code(1, 999))).toMatchObject({ status: 429, body: { error: "read_limit" } });
-      expect(tokenRequests(minter.calls)).toHaveLength(mints);
-      expect(minter.audit.filter((line) => line.alarm !== undefined)).toEqual([
-        expect.objectContaining({ route: "/v1/token", outcome: "refused", alarm: "read_limit", installation_id: 1, repository_ids: [999], repositories_read: READ_LIMITS.perInstallation }),
-      ]);
-
-      expect((await minter.call("/v1/token", code(1, 1))).status).toBe(200);
-      expect((await minter.call("/v1/token", code(2, 1))).status).toBe(200);
-      expect((await minter.call("/v1/token", { installation_id: 1, permissions: { metadata: "read" } })).status).toBe(200);
-      now += HOUR;
-      expect((await minter.call("/v1/token", code(1, 999))).status).toBe(200);
+    it("alarms on an installation's 30th repository, and still grants it", async () => {
+      const minter = harness();
+      expect(await fill(minter, 1, perInstallation.alarm - 1)).toEqual([200]);
+      expect(alarms(minter)).toEqual([]);
+      expect(await read(minter, 1, 999)).toBe(200);
+      expect(await read(minter, 1, 999)).toBe(200);
+      expect(alarms(minter)).toEqual([expect.objectContaining({
+        outcome: "granted", alarm: "reads_high", installation_id: 1, repository_ids: [999], installation_repositories_read: perInstallation.alarm,
+      })]);
     });
 
-    it("refuses one more repository overall, whichever installation it is in", async () => {
+    it("refuses an installation past its limit, says when to ask again, and serves everyone else", async () => {
+      let now = Date.parse("2026-01-01T00:00:00Z");
+      const minter = harness({}, {}, () => now);
+      expect(await fill(minter, 1, perInstallation.refuse)).toEqual([200]);
+      const mints = tokenRequests(minter.calls).length;
+      now += HOUR / 4;
+
+      expect(await minter.call("/v1/token", code(1, 999))).toMatchObject({ status: 429, body: { error: "read_limit", retry_after: 45 * 60 } });
+      expect(tokenRequests(minter.calls)).toHaveLength(mints);
+      expect(minter.audit.at(-1)).toMatchObject({
+        outcome: "refused", alarm: "read_limit", installation_id: 1, repository_ids: [999], installation_repositories_read: perInstallation.refuse,
+      });
+
+      expect(await read(minter, 1, 1)).toBe(200);
+      expect(await read(minter, 2, 1)).toBe(200);
+      expect((await minter.call("/v1/token", { installation_id: 1, permissions: { metadata: "read" } })).status).toBe(200);
+      now += 45 * 60_000;
+      expect(await read(minter, 1, 999)).toBe(200);
+    });
+
+    it("alarms early and refuses late on what every installation reads together", async () => {
       const minter = harness();
-      const installations = READ_LIMITS.overall / READ_LIMITS.perInstallation;
-      for (let installation = 1; installation <= installations; installation++) {
-        expect(await fill(minter, installation, READ_LIMITS.perInstallation)).toEqual([200]);
+      const each = perInstallation.alarm - 1;
+      let installation = 0;
+      for (let left: number = overall.alarm - 1; left > 0; left -= each) await fill(minter, ++installation, Math.min(left, each));
+      expect(alarms(minter)).toEqual([]);
+      expect(await read(minter, 500, 1)).toBe(200);
+      expect(alarms(minter)).toEqual([expect.objectContaining({ outcome: "granted", alarm: "reads_high", repositories_read: overall.alarm })]);
+
+      for (let left: number = overall.refuse - overall.alarm; left > 0; left -= perInstallation.refuse) {
+        expect(await fill(minter, 1000 + left, Math.min(left, perInstallation.refuse))).toEqual([200]);
       }
-      expect((await minter.call("/v1/token", code(99, 1))).status).toBe(429);
-      expect(minter.audit.at(-1)).toMatchObject({ alarm: "read_limit", installation_id: 99 });
+      expect(await read(minter, 501, 1)).toBe(429);
+      expect(minter.audit.at(-1)).toMatchObject({ alarm: "read_limit", installation_id: 501, repositories_read: overall.refuse });
     });
 
     it("counts a repository until its last token expires, not its first", async () => {
       let now = Date.parse("2026-01-01T00:00:00Z");
       const minter = harness({}, {}, () => now);
-      await fill(minter, 1, READ_LIMITS.perInstallation);
+      await fill(minter, 1, perInstallation.refuse);
       now += HOUR - 1;
-      await fill(minter, 1, READ_LIMITS.perInstallation);
+      await fill(minter, 1, perInstallation.refuse);
       now += 1;
-      expect((await minter.call("/v1/token", code(1, 999))).status).toBe(429);
+      expect(await read(minter, 1, 999)).toBe(429);
+    });
+
+    it("gives back the place of a request GitHub failed, but not of a token already given", async () => {
+      let down = false;
+      const minter = harness({
+        "POST /app/installations/1/access_tokens": () => down
+          ? json({ message: "down" }, 503)
+          : json({ token: "ghs_ok", expires_at: "2099-01-01T00:00:00Z", permissions: { metadata: "read", contents: "read" } }, 201),
+      });
+      await fill(minter, 1, perInstallation.refuse - 1);
+      down = true;
+      expect(await read(minter, 1, 998)).toBe(502);
+      expect(await read(minter, 1, 1)).toBe(502);
+      down = false;
+      expect(await read(minter, 1, 999)).toBe(200);
+      expect(await read(minter, 1, 998)).toBe(429);
+    });
+
+    it("never passes a limit with requests in parallel", async () => {
+      const minter = harness();
+      const statuses = await Promise.all(Array.from({ length: perInstallation.refuse + 20 }, (_, i) => read(minter, 1, i + 1)));
+      expect(statuses.filter((status) => status === 200)).toHaveLength(perInstallation.refuse);
     });
   });
 

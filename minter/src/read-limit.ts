@@ -1,6 +1,7 @@
 import { READ_LIMITS } from "./policy.js";
 
-export type ReadLimitHit = "installation" | "overall";
+/** A repository Cloud asked to read: when it last got a token, if it did, and how many requests for one are in flight. */
+interface Read { installationId: number; grantedAt: number | null; minting: number }
 
 /**
  * The repositories Cloud got a code-reading token for within the window. Asking again for one of them costs nothing,
@@ -8,22 +9,51 @@ export type ReadLimitHit = "installation" | "overall";
  * its own, so the function's concurrency multiplies the limits.
  */
 export function readLimit(now: () => number) {
-  const read = new Map<string, { installationId: number; at: number }>();
+  const reads = new Map<string, Read>();
+  const { windowMs, perInstallation, overall } = READ_LIMITS;
+  const ofInstallation = (installationId: number) => [...reads.values()].filter((read) => read.installationId === installationId);
+  const counts = (installationId: number) => ({ repositories_read: reads.size, installation_repositories_read: ofInstallation(installationId).length });
+  /** When the first of these leaves the window, or soon when all are still in flight. */
+  const secondsUntilOneFrees = (held: Iterable<Read>, at: number) => {
+    const first = Math.min(...[...held].map((read) => read.grantedAt === null ? at : read.grantedAt + windowMs));
+    return Math.max(1, Math.ceil((first - at) / 1000));
+  };
   return {
-    /** Counts the repository, or says which limit it would pass. A mint that then fails stays counted. */
-    admit(installationId: number, repositoryId: number): ReadLimitHit | null {
+    counts,
+    /**
+     * Holds a place for the repository while its token is minted, so parallel requests can't pass a limit together.
+     * The caller settles it once: `granted` keeps the place for the window and says whether that is worth an alarm,
+     * `failed` gives it back, since Cloud got no token.
+     */
+    take(installationId: number, repositoryId: number) {
       const at = now();
-      for (const [key, entry] of read) if (at - entry.at >= READ_LIMITS.windowMs) read.delete(key);
+      for (const [key, read] of reads) if (read.minting === 0 && (read.grantedAt === null || at - read.grantedAt >= windowMs)) reads.delete(key);
       const key = `${installationId}:${repositoryId}`;
-      if (!read.has(key)) {
-        const ofInstallation = [...read.values()].filter((entry) => entry.installationId === installationId).length;
-        if (ofInstallation >= READ_LIMITS.perInstallation) return "installation";
-        if (read.size >= READ_LIMITS.overall) return "overall";
+      let read = reads.get(key);
+      if (read === undefined) {
+        const siblings = ofInstallation(installationId);
+        if (siblings.length >= perInstallation.refuse) return { full: "installation", retryAfterSeconds: secondsUntilOneFrees(siblings, at) } as const;
+        if (reads.size >= overall.refuse) return { full: "overall", retryAfterSeconds: secondsUntilOneFrees(reads.values(), at) } as const;
+        read = { installationId, grantedAt: null, minting: 0 };
+        reads.set(key, read);
       }
-      read.set(key, { installationId, at });
-      return null;
+      const held = read;
+      held.minting++;
+      return {
+        full: null,
+        granted() {
+          const first = held.grantedAt === null;
+          held.minting--;
+          held.grantedAt = now();
+          const { repositories_read, installation_repositories_read } = counts(installationId);
+          return first && (installation_repositories_read >= perInstallation.alarm || repositories_read >= overall.alarm);
+        },
+        failed() {
+          held.minting--;
+          if (held.minting === 0 && held.grantedAt === null) reads.delete(key);
+        },
+      } as const;
     },
-    size: () => read.size,
   };
 }
 

@@ -7,6 +7,7 @@ import {
 } from "./github-authority.server";
 import { testConfigEnvironment, testConfigLayer } from "#/test/config-environment";
 import { AppConfig } from "#/server/config.server";
+import { encodePublicError } from "#/server/public-error";
 
 type Sent = { url: URL; method: string; headers: Headers; body: unknown };
 
@@ -201,9 +202,11 @@ describe("the App's authority held by the minter", () => {
     expect(sent.map((request) => request.body)).toEqual([{ installation_id: 7, permissions: { metadata: "read" } }]);
   });
 
-  it("waits out the minter's read limit rather than failing for good", async () => {
-    serve(() => Response.json({ error: "read_limit", reason: "over 30 repositories of one installation in an hour" }, { status: 429 }));
-    expect(await viaMinter((authority) => authority.readToken(7, CODE).pipe(Effect.flip))).toMatchObject({ code: "request_failed", retriable: true });
+  it("tells a job how long the minter's read limit lasts, and a person to try again later", async () => {
+    serve(() => Response.json({ error: "read_limit", reason: "over 100 repositories of one installation in an hour", retry_after: 1500 }, { status: 429 }));
+    const limited = await viaMinter((authority) => authority.readToken(7, CODE).pipe(Effect.flip));
+    expect(limited).toMatchObject({ code: "read_limit", retriable: true, retryAfterSeconds: 1500 });
+    expect(encodePublicError(limited)).toMatchObject({ code: "RATE_LIMITED", message: expect.stringContaining("Try again in 25 minutes") });
   });
 
   it("reads the minter's answers as the errors GitHub itself would have given", async () => {

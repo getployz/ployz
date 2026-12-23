@@ -68,21 +68,35 @@ export const ROUTES: Readonly<Record<string, AnyRoute>> = {
       if (body.permissions !== undefined) facts.permissions_asked = askedForAudit(body.permissions);
       const decided = decideReadToken(body.permissions, body.repository_ids);
       if (!decided.ok) throw new Refusal(decided.reason);
-      if (decided.reads === "code") {
-        const hit = reads.admit(body.installation_id, decided.repositoryIds[0]);
-        facts.repositories_read = reads.size();
-        if (hit === "installation") throw new ReadLimitReached(`over ${READ_LIMITS.perInstallation} repositories of one installation in an hour`);
-        if (hit === "overall") throw new ReadLimitReached(`over ${READ_LIMITS.overall} repositories in an hour`);
+      const mint = async () => {
+        const minted = await github.mint(body.installation_id, {
+          permissions: decided.permissions,
+          ...(decided.repositoryIds === undefined ? {} : { repositoryIds: decided.repositoryIds }),
+        });
+        facts.permissions_granted = minted.permissions;
+        facts.token_expires_at = minted.expiresAt;
+        const beyond = Object.entries(minted.permissions).find(([name, level]) => !Object.hasOwn(READ_SET, name) || level !== "read");
+        if (beyond) throw new GithubError("installation_token_granted_more", { kind: "overbroad" });
+        return { token: minted.token, expires_at: minted.expiresAt };
+      };
+      if (decided.reads === "metadata") return mint();
+      const place = reads.take(body.installation_id, decided.repositoryIds[0]);
+      try {
+        if (place.full !== null) {
+          facts.alarm = "read_limit";
+          throw new ReadLimitReached(place.full === "installation"
+            ? `over ${READ_LIMITS.perInstallation.refuse} repositories of one installation in an hour`
+            : `over ${READ_LIMITS.overall.refuse} repositories in an hour`, place.retryAfterSeconds);
+        }
+        const answer = await mint().catch((error: unknown) => {
+          place.failed();
+          throw error;
+        });
+        if (place.granted()) facts.alarm = "reads_high";
+        return answer;
+      } finally {
+        Object.assign(facts, reads.counts(body.installation_id));
       }
-      const minted = await github.mint(body.installation_id, {
-        permissions: decided.permissions,
-        ...(decided.repositoryIds === undefined ? {} : { repositoryIds: decided.repositoryIds }),
-      });
-      facts.permissions_granted = minted.permissions;
-      facts.token_expires_at = minted.expiresAt;
-      const beyond = Object.entries(minted.permissions).find(([name, level]) => !Object.hasOwn(READ_SET, name) || level !== "read");
-      if (beyond) throw new GithubError("installation_token_granted_more", { kind: "overbroad" });
-      return { token: minted.token, expires_at: minted.expiresAt };
     },
   }),
 
@@ -292,7 +306,6 @@ export function createMinter(deps: { github: Github; config: MinterConfig; audit
     let response: MinterResponse;
     let outcome: AuditLine["outcome"] = "granted";
     let reason: string | undefined;
-    let alarm: AuditLine["alarm"];
     try {
       if (request.caller === null) {
         outcome = "refused";
@@ -313,8 +326,7 @@ export function createMinter(deps: { github: Github; config: MinterConfig; audit
       if (error instanceof ReadLimitReached) {
         outcome = "refused";
         reason = error.reason;
-        alarm = "read_limit";
-        response = { status: 429, body: { error: "read_limit", reason: error.reason } };
+        response = { status: 429, body: { error: "read_limit", reason: error.reason, retry_after: error.retryAfterSeconds } };
       } else if (error instanceof Refusal) {
         outcome = "refused";
         reason = error.reason;
@@ -340,7 +352,6 @@ export function createMinter(deps: { github: Github; config: MinterConfig; audit
       route: row === undefined ? request.path.slice(0, 64) : request.path,
       outcome,
       ...(reason === undefined ? {} : { reason }),
-      ...(alarm === undefined ? {} : { alarm }),
       ...facts,
       duration_ms: now() - started,
     });

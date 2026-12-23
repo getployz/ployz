@@ -22,13 +22,25 @@ Each request writes one JSON audit line to stdout: who asked, what they asked fo
 
 ## Read limits
 
-Each minter process gives Cloud tokens for at most 30 repositories of one installation and 150 repositories overall in an hour. Past either, `/v1/token` answers 429 and its audit line carries `"alarm":"read_limit"`. Only distinct repositories count, so retries and a restarted Cloud don't. `metadata` alone doesn't count, since it reads no code. `READ_LIMITS` in `src/policy.ts` sets both numbers.
+Each minter process counts the repositories it gave Cloud code-reading tokens for in the last hour. `READ_LIMITS` in `src/policy.ts` sets the numbers.
 
-The minter keeps no storage, so the count lives in the Lambda instance. The function's concurrency multiplies it, and AWS replacing an instance resets it. With 5 instances the ceiling is 750 repositories an hour, a little more when AWS recycles instances.
+| Count | Alarms from | Refuses past |
+| --- | --- | --- |
+| Repositories of one installation | 30 | 100 |
+| Repositories overall | 150 | 1000 |
 
-The limits don't stop these:
+An alarm is something to look at, not proof of a break-in. A customer who pushes to 30 deployed repositories in an hour sets it off. From the alarm number on, each newly read repository is still granted, and its audit line carries `"alarm":"reads_high"`. Past the refusal number, `/v1/token` answers 429 with `retry_after` in seconds, and the line carries `"alarm":"read_limit"` and `"outcome":"refused"`. Both lines count the hour's repositories, overall in `repositories_read` and for the installation in `installation_repositories_read`.
 
-- Someone in Cloud who stays under them. They still read up to that many repositories an hour. The early alarm below shows the ones that hurry.
+A refusal delays a deploy and doesn't lose it: Cloud drives the push again once a place frees up. Someone reading a repository from the CLI is told when to try again.
+
+Only distinct repositories count, so retries and a restarted Cloud don't. `metadata` alone doesn't count, since it reads no code. A request GitHub fails doesn't count either, since Cloud got no token.
+
+The minter keeps no storage, so the count lives in the Lambda instance. The function's concurrency multiplies it, and AWS replacing an instance resets it. With 5 instances the ceiling is 500 repositories of one installation and 5000 overall in an hour, a little more when AWS recycles instances.
+
+So a hacked Cloud can't copy one big installation at once, or read many repositories without an alarm. The limits don't stop these:
+
+- Someone in Cloud who stays under the alarm numbers, or who spreads requests over instances. They read quietly.
+- Someone who ignores the alarm. They still read up to the ceiling every hour until you stop them, which can be every repository of a small installation.
 - A few chosen repositories. Someone who wants one customer's code gets it on the first request.
 - A token already given. It works until it expires, up to an hour later.
 
@@ -96,35 +108,34 @@ Run these in this directory, with the minter account's credentials. Set `FN` to 
 
    AWS refuses this in an account whose own limit is too low to reserve from. `aws lambda get-account-settings --query AccountLimit.ConcurrentExecutions` shows that limit. It then caps the instances instead, as nothing else runs in the account.
 
-5. Create the alarms. The first fires when a limit refuses a request. The second fires earlier, when one instance has given out 60 repositories in an hour. Raise 60 if ordinary use reaches it. AWS emails `EMAIL` a link that must be opened once.
+5. Create the alarms. The first fires when many repositories were read, the second when a limit refuses a request. AWS emails `EMAIL` a link that must be opened once.
 
    ```sh
    TOPIC=$(aws sns create-topic --name ployz-minter-alarms --query TopicArn --output text)
    aws sns subscribe --topic-arn "$TOPIC" --protocol email --notification-endpoint "$EMAIL"
 
-   aws logs put-metric-filter --log-group-name "/aws/lambda/$FN" --filter-name read-limit \
-     --filter-pattern '{ $.alarm = "read_limit" }' \
-     --metric-transformations metricName=ReadLimit,metricNamespace=PloyzMinter,metricValue=1
-   aws cloudwatch put-metric-alarm --alarm-name ployz-minter-read-limit --namespace PloyzMinter --metric-name ReadLimit \
-     --statistic Sum --period 60 --evaluation-periods 1 --threshold 1 --comparison-operator GreaterThanOrEqualToThreshold \
-     --treat-missing-data notBreaching --alarm-actions "$TOPIC"
+   for ALARM in reads_high read_limit; do
+     aws logs put-metric-filter --log-group-name "/aws/lambda/$FN" --filter-name "$ALARM" \
+       --filter-pattern "{ \$.alarm = \"$ALARM\" }" \
+       --metric-transformations "metricName=$ALARM,metricNamespace=PloyzMinter,metricValue=1"
+     aws cloudwatch put-metric-alarm --alarm-name "ployz-minter-$ALARM" --namespace PloyzMinter --metric-name "$ALARM" \
+       --statistic Sum --period 60 --evaluation-periods 1 --threshold 1 --comparison-operator GreaterThanOrEqualToThreshold \
+       --treat-missing-data notBreaching --alarm-actions "$TOPIC"
+   done
 
    aws logs put-metric-filter --log-group-name "/aws/lambda/$FN" --filter-name repositories-read \
      --filter-pattern '{ $.repositories_read > 0 }' \
      --metric-transformations 'metricName=RepositoriesRead,metricNamespace=PloyzMinter,metricValue=$.repositories_read'
-   aws cloudwatch put-metric-alarm --alarm-name ployz-minter-repositories-read --namespace PloyzMinter --metric-name RepositoriesRead \
-     --statistic Maximum --period 300 --evaluation-periods 1 --threshold 60 --comparison-operator GreaterThanOrEqualToThreshold \
-     --treat-missing-data notBreaching --alarm-actions "$TOPIC"
    ```
 
 6. Send the new code, then test the email.
 
    ```sh
    aws lambda update-function-code --function-name "$FN" --zip-file fileb://minter.zip
-   aws cloudwatch set-alarm-state --alarm-name ployz-minter-read-limit --state-value ALARM --state-reason "test"
+   aws cloudwatch set-alarm-state --alarm-name ployz-minter-read_limit --state-value ALARM --state-reason "test"
    ```
 
-7. In Cloud, open a Service's branch picker for a private repository. It lists branches, and the audit log gains a granted `/v1/token` line with one repository. A few minutes later the metric behind the alarms exists, which proves the filters read the log:
+7. Signed in to Cloud with the CLI, run `ployz github ls OWNER/REPO` for a private repository your organization connected. It lists branches, and the audit log gains a granted `/v1/token` line for that one repository with `"repositories_read"`. A few minutes later that count is a metric, which proves the filters read the log and shows what ordinary use looks like:
 
    ```sh
    aws cloudwatch list-metrics --namespace PloyzMinter --metric-name RepositoriesRead
@@ -132,7 +143,13 @@ Run these in this directory, with the minter account's credentials. Set `FN` to 
 
 To go back, run step 6's first command with `minter-previous.zip`. Cloud works with either.
 
-When the read limit alarm fires, treat Cloud as broken into until you know otherwise. `aws lambda put-function-concurrency --function-name "$FN" --reserved-concurrent-executions 0` stops every token at once, and Cloud's GitHub reads with it. The audit log names each installation and repository read.
+When an alarm fires, find who was read. In Logs Insights, on the hour around it:
+
+```
+filter route = "/v1/token" and ispresent(repositories_read) | stats count_distinct(repository_ids.0) as repositories by installation_id, outcome | sort repositories desc
+```
+
+One installation whose repositories were all just pushed to is a busy customer. Many installations at once, or repositories nobody pushed to or opened, may be a break-in. Then `aws lambda put-function-concurrency --function-name "$FN" --reserved-concurrent-executions 0` stops every new token. It also stops every customer's GitHub reads and deploys on push, so use it only for that.
 
 ## Test
 

@@ -5,7 +5,7 @@ import { organizationAccess } from "#/modules/github/github-access";
 import { createHash } from "node:crypto";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GITHUB_BUILD_WORKFLOW_PATH, GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
-import { GithubApi, readGithubRepositoryContents } from "#/modules/github/github-observation.api";
+import { GithubApi, isGithubReadLimited, readGithubRepositoryContents } from "#/modules/github/github-observation.api";
 import { findLinkedGithubLogin, listLinkedOrganizationIds } from "#/modules/github/github.repository";
 import type { Actor } from "#/modules/identity/actor";
 import { sendInngestEvent } from "#/modules/inngest/client";
@@ -19,7 +19,11 @@ import { dropShippedStaging } from "#/modules/drafts/drafts.server";
 import { type DriveAsk, driveRequested } from "./driver.events";
 
 /** The report stays in the Inngest run's history and its log line (see `runDrive`); Cloud stores no row. */
-export type DriveResult = { readonly skipped: "actions" | "unreachable" | "no_rule" | "unlinked" } | { readonly report: DriveReport };
+export type DriveResult =
+  | { readonly skipped: "actions" | "unreachable" | "no_rule" | "unlinked" }
+  /** The minter gives out no more repositories' code this hour: drive the push again after this long. */
+  | { readonly waitSeconds: number }
+  | { readonly report: DriveReport };
 
 type PushAsk = Extract<DriveAsk, { kind: "push" }>;
 
@@ -45,12 +49,12 @@ const actionsBuildsPush = Effect.fn("Driver.actionsBuildsPush")(function* (organ
 const collaboratorPermission = Schema.Struct({ permission: Schema.String });
 
 /**
- * A token that reads the push's one repository, or null when the GitHub account that linked the installation can no
- * longer read it, as when it left the GitHub organization: the link then grants the Organization's Servers nothing.
+ * Whether the GitHub account that linked the installation can still read the push's repository. When it can't, as when
+ * it left the GitHub organization, the link grants the Organization's Servers nothing.
  */
-const linkedReader = Effect.fn("Driver.linkedReader")(function* (organizationId: string, ask: PushAsk) {
+const linkStillReads = Effect.fn("Driver.linkStillReads")(function* (organizationId: string, ask: PushAsk) {
   const login = yield* findLinkedGithubLogin(organizationId, ask.installationId);
-  if (login === null) return null;
+  if (login === null) return false;
   const permission = yield* (yield* GithubApi).json({
     access: organizationAccess(organizationId, ask.installationId),
     repositoryId: ask.repositoryId,
@@ -61,22 +65,22 @@ const linkedReader = Effect.fn("Driver.linkedReader")(function* (organizationId:
     Effect.map((answer) => answer.permission),
     Effect.catchIf((error) => error._tag === "GithubObservationError" && error.code === "not_found", () => Effect.succeed("none")),
   );
-  if (permission === "none") return null;
-  return yield* (yield* GithubAuthority).readToken(ask.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
+  return permission !== "none";
 });
 
 /**
- * The Drive a push becomes, or why nothing builds it. A token to read the repository is minted only once a rule the
- * Servers hold, signed by a key they trust now, covers the push's branch, and only while the linking GitHub account
- * can still read the repository.
+ * The Drive a push becomes, or why nothing builds it. Cloud reads the repository's code, its workflow included, only
+ * once a rule the Servers hold, signed by a key they trust now, covers the push's branch, and only while the linking
+ * GitHub account can still read the repository.
  */
 const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: PushAsk, session: ConnectedRuntimeClient) {
   const rules = yield* session.pushedBy(ask.repositoryId, ask.branch);
   if (rules.length === 0) return { skipped: "no_rule" } as const;
-  const reader = yield* linkedReader(organizationId, ask);
-  if (reader === null) return { skipped: "unlinked" } as const;
+  if (!(yield* linkStillReads(organizationId, ask))) return { skipped: "unlinked" } as const;
+  if (yield* actionsBuildsPush(organizationId, ask)) return { skipped: "actions" } as const;
+  const reader = yield* (yield* GithubAuthority).readToken(ask.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
   return { drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit: ask.commit, reader } satisfies Drive };
-});
+}, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
 function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
   // SAFETY: `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
@@ -103,10 +107,6 @@ function endedOf(run: DriveReport["deploys"][number]) {
 }
 
 export const runDrive = Effect.fn("Driver.run")(function* (organizationId: string, ask: DriveAsk) {
-  if (ask.kind === "push" && (yield* actionsBuildsPush(organizationId, ask))) {
-    yield* Effect.logInfo("Drive left to GitHub Actions.", { organizationId, repository: ask.repository });
-    return { skipped: "actions" } satisfies DriveResult;
-  }
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") {
     // The next follow reads the tags again, so a follow doesn't retry; a push or a plan does.
@@ -116,8 +116,10 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
   const asked = ask.kind === "push"
     ? yield* pushDrive(organizationId, ask, opened.connected)
     : { drive: ask.kind === "follow" ? { kind: "follow" } satisfies Drive : signedDrive(ask) };
-  if ("skipped" in asked) {
-    yield* Effect.logInfo("Push not built.", { organizationId, repository: ask.kind === "push" ? ask.repository : null, why: asked.skipped });
+  if ("skipped" in asked || "waitSeconds" in asked) {
+    yield* Effect.logInfo("waitSeconds" in asked ? "Push waits for the read limit." : "Push not built.", {
+      organizationId, repository: ask.kind === "push" ? ask.repository : null, ...asked,
+    });
     return asked;
   }
   const { drive } = asked;

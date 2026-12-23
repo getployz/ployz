@@ -36,6 +36,10 @@ export type DriveAsk = typeof DriveAsk.Type;
  */
 export const driveRequested = defineEvent({
   name: "driver/deploy.requested",
-  schema: Schema.Struct({ organizationId: githubNonEmptyStringSchema, key: githubNonEmptyStringSchema, lane: githubNonEmptyStringSchema, ask: DriveAsk }),
-  id: ({ organizationId, key }) => `drive:${organizationId}:${key}`,
+  schema: Schema.Struct({
+    organizationId: githubNonEmptyStringSchema, key: githubNonEmptyStringSchema, lane: githubNonEmptyStringSchema, ask: DriveAsk,
+    /** How many times this drive has waited out the read limit. */
+    waits: Schema.optional(Schema.Int),
+  }),
+  id: ({ organizationId, key, waits }) => `drive:${organizationId}:${key}${waits === undefined ? "" : `:waited-${waits}`}`,
 });

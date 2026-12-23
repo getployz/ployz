@@ -5,8 +5,12 @@ export class Refusal extends Error {
   }
 }
 
-/** A request past a read limit: the one refusal that alarms. */
-export class ReadLimitReached extends Refusal {}
+/** A request past a read limit: the one refusal that alarms, and the one that waiting lifts. */
+export class ReadLimitReached extends Refusal {
+  constructor(reason: string, readonly retryAfterSeconds: number) {
+    super(reason);
+  }
+}
 
 export type Field<T> = { optional: boolean; read: (value: unknown, name: string) => T };
 export type Shape = Record<string, Field<unknown>>;

@@ -22,10 +22,16 @@ export const PREVIEW_COMMENT_LINE = /^[^\r\n\u2028\u2029]+$/;
 export const PREVIEW_COMMENT_MAX = 2000;
 
 /**
- * How many repositories one minter process gives Cloud tokens for in an hour, which is how long a token lives. Cloud
- * mints one per repository someone deploys or opens, so real use stays far below both.
+ * How many repositories one minter process gives Cloud code-reading tokens for in an hour, which is how long a token
+ * lives. Cloud asks for one when an automatic deploy rule covers a push, or when someone reads a repository from the
+ * CLI. A busy customer can reach `alarm`, so it only asks for a look. `refuse` is far past real use, and one
+ * installation's is a tenth of everyone's, so one customer can't use up the rest's.
  */
-export const READ_LIMITS = { windowMs: 60 * 60_000, perInstallation: 30, overall: 150 } as const;
+export const READ_LIMITS = {
+  windowMs: 60 * 60_000,
+  perInstallation: { alarm: 30, refuse: 100 },
+  overall: { alarm: 150, refuse: 1000 },
+} as const;
 
 /**
  * What to ask GitHub for a Cloud token request, or the reason it is refused. A token that reads past `metadata`
