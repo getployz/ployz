@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use super::{HiddenHost, SignedLine, sealed_digest};
 use crate::patch::{Base, Change, Edit, Patch};
 use crate::{
-    EnvValue, Namespace, RequestedServiceSpec, ResolvedUpdateConfig, SealedIdentity, ServiceId,
-    ServiceName,
+    EnvValue, Namespace, PortPublication, RequestedServiceSpec, ResolvedUpdateConfig,
+    SealedIdentity, ServiceId, ServiceName,
 };
 
 /// The lines as the CLI prints them.
@@ -526,19 +526,10 @@ fn a_url_a_secret_replaces_says_its_host_can_no_longer_be_read() {
             },
         );
         let lines = super::signed_lines(&patch, &base_of(&[(WEB, web)]), &BTreeSet::new());
-        let Some(SignedLine::Field {
-            from_hosts,
-            hidden_host,
-            ..
-        }) = lines.first()
-        else {
+        let Some(SignedLine::Field { hidden_host, .. }) = lines.first() else {
             panic!("{lines:?}");
         };
         assert_eq!(*hidden_host, expected, "{from:?} → {to:?}");
-        assert_eq!(
-            from_hosts.is_empty(),
-            !matches!(&from, EnvValue::Text(text) if text.contains("://"))
-        );
     }
 }
 
@@ -952,6 +943,36 @@ fn a_config_file_names_every_url_host_it_holds_even_where_it_shows_less() {
             "{line}"
         );
     }
+}
+
+#[test]
+fn a_changed_port_is_named_and_not_only_by_its_place() {
+    let port = |published: u16, bind: serde_json::Value| -> PortPublication {
+        serde_json::from_value(serde_json::json!({
+            "mode": "host", "bind": bind, "published_port": published,
+            "container_port": published, "transport_protocol": "tcp",
+        }))
+        .unwrap()
+    };
+    let local = || serde_json::json!({ "kind": "address", "address": "127.0.0.1" });
+    let opened = |site: serde_json::Value, database: serde_json::Value| {
+        edit_of(Edit::Ports(Change {
+            from: vec![port(18080, local()), port(15432, local())],
+            to: vec![port(18080, site), port(15432, database)],
+        }))
+        .join("\n")
+    };
+    let all = || serde_json::json!({ "kind": "address", "address": "0.0.0.0" });
+    let site = opened(all(), local());
+    assert!(
+        site.contains("ports.0 (18080).bind.address: 127.0.0.1 → 0.0.0.0"),
+        "{site}"
+    );
+    let database = opened(local(), all());
+    assert!(
+        database.contains("ports.1 (15432).bind.address: 127.0.0.1 → 0.0.0.0"),
+        "{database}"
+    );
 }
 
 #[test]

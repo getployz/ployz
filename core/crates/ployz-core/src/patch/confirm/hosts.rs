@@ -61,6 +61,14 @@ impl Said {
         }
     }
 
+    /// Its text, then ` (host: a, b)` when it holds URLs.
+    pub(super) fn with_hosts(&self) -> String {
+        match self.hosts.is_empty() {
+            true => self.text.clone(),
+            false => format!("{} (host: {})", self.text, self.hosts.join(", ")),
+        }
+    }
+
     /// A value that isn't set.
     #[must_use]
     pub fn unset() -> Self {
@@ -73,21 +81,9 @@ impl Said {
 
 impl fmt::Display for Said {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.text)?;
-        note(formatter, &self.hosts, self.hidden_host)
+        formatter.write_str(&self.with_hosts())?;
+        (self.hidden_host).map_or(Ok(()), |hidden| write!(formatter, " ({hidden})"))
     }
-}
-
-/// ` (host: a, b)` and why another can't be read, or nothing.
-pub(super) fn note(
-    formatter: &mut fmt::Formatter<'_>,
-    hosts: &[String],
-    hidden: Option<HiddenHost>,
-) -> fmt::Result {
-    if !hosts.is_empty() {
-        write!(formatter, " (host: {})", hosts.join(", "))?;
-    }
-    hidden.map_or(Ok(()), |hidden| write!(formatter, " ({hidden})"))
 }
 
 /// The host of every URL in `text`, as the WHATWG URL parser the `url` crate implements

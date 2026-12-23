@@ -13,12 +13,14 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use ts_rs::TS;
 
+use self::hosts::hosts;
 pub use self::hosts::{HiddenHost, Said};
-use self::hosts::{hosts, note};
-use self::secrets::Opened;
+use self::secrets::Services;
 use super::{Base, Edit, Patch, ServiceChange};
 use crate::printable::escaped;
-use crate::{EnvPart, EnvValue, RequestedServiceSpec, SealedValue, ServiceMode, ServiceName};
+use crate::{
+    EnvPart, EnvValue, PortPublication, RequestedServiceSpec, SealedValue, ServiceMode, ServiceName,
+};
 
 /// Renders a variable's value as a person reads it.
 pub type Secret<'a> = &'a dyn Fn(&EnvValue) -> String;
@@ -61,14 +63,6 @@ pub enum SignedLine {
         #[ts(optional)]
         from: Option<String>,
         to: String,
-        /// The real host of each URL in `from`.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        #[ts(optional, as = "Option<Vec<String>>")]
-        from_hosts: Vec<String>,
-        /// The real host of each URL in `to`.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        #[ts(optional, as = "Option<Vec<String>>")]
-        hosts: Vec<String>,
         /// Why a host `to` reaches can't be read.
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -77,7 +71,8 @@ pub enum SignedLine {
     Removed {
         service: LineService,
     },
-    /// The Service gets the Sealed values `owner` holds under the identity it now opens.
+    /// The Service and `owner` have one identity from now on, so each opens what is sealed
+    /// for the other: `keys`, none when `owner` holds no secret yet.
     Opens {
         service: LineService,
         owner: String,
@@ -124,18 +119,14 @@ impl fmt::Display for SignedLine {
                 field,
                 from,
                 to,
-                from_hosts,
-                hosts,
                 hidden_host,
             } => {
                 write!(formatter, "{service} {field}: ")?;
                 if let Some(from) = from {
-                    formatter.write_str(from)?;
-                    note(formatter, from_hosts, None)?;
-                    formatter.write_str(" → ")?;
+                    write!(formatter, "{from} → ")?;
                 }
                 formatter.write_str(to)?;
-                note(formatter, hosts, *hidden_host)
+                hidden_host.map_or(Ok(()), |hidden| write!(formatter, " ({hidden})"))
             }
             Self::Removed { service } => write!(formatter, "{service}: removed"),
             Self::Foreign { service, keys } => {
@@ -143,10 +134,7 @@ impl fmt::Display for SignedLine {
                     formatter,
                     "{service} opens secrets sealed for another Environment"
                 )?;
-                match keys.is_empty() {
-                    true => Ok(()),
-                    false => write!(formatter, ": {}", keys.join(", ")),
-                }
+                listed(formatter, keys)
             }
             Self::Reads {
                 service,
@@ -179,11 +167,10 @@ impl fmt::Display for SignedLine {
                 service,
                 owner,
                 keys,
-            } => write!(
-                formatter,
-                "{service} opens {owner}'s secrets: {}",
-                keys.join(", ")
-            ),
+            } => {
+                write!(formatter, "{service} opens {owner}'s secrets")?;
+                listed(formatter, keys)
+            }
             Self::Shares {
                 service,
                 holder,
@@ -194,6 +181,14 @@ impl fmt::Display for SignedLine {
                 keys.join(", ")
             ),
         }
+    }
+}
+
+/// `: A, B`, or nothing when a Service holds no secret yet.
+fn listed(formatter: &mut fmt::Formatter<'_>, keys: &[String]) -> fmt::Result {
+    match keys.is_empty() {
+        true => Ok(()),
+        false => write!(formatter, ": {}", keys.join(", ")),
     }
 }
 
@@ -212,19 +207,15 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
             false => "(secret, not sealed on this computer)".to_owned(),
         })
     };
-    let field = |service: &LineService, field: String, from: Option<Said>, to: Said| {
-        let (from, from_hosts) =
-            from.map_or((None, Vec::new()), |from| (Some(from.text), from.hosts));
-        SignedLine::Field {
+    let field =
+        |service: &LineService, field: String, from: Option<Said>, to: Said| SignedLine::Field {
             service: service.clone(),
             field,
-            from,
-            to: to.text,
-            from_hosts,
-            hosts: to.hosts,
+            from: from.map(|from| from.with_hosts()),
+            to: to.with_hosts(),
             hidden_host: to.hidden_host,
-        }
-    };
+        };
+    let services = Services::of(patch, base);
     let mut lines = Vec::new();
     for (id, change) in patch.services() {
         let short = id.as_str().get(..12).unwrap_or(id.as_str()).to_owned();
@@ -252,7 +243,7 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
                 lines.push(field(&service, path, Some(from), to));
             }
         }
-        lines.extend(Opened::by_edits(*id, edits, base).lines(&service, base, patch));
+        lines.extend(services.opened_by(id, &service));
     }
     for draft in patch.new_services() {
         let service = LineService::New {
@@ -273,7 +264,7 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
             let value = files.remove(&path).unwrap_or(value);
             lines.push(field(&service, path, None, value));
         }
-        lines.extend(Opened::by_new(draft).lines(&service, base, patch));
+        lines.extend(services.opened_by_new(&draft.name, &service));
     }
     let mut said: Vec<SignedLine> = Vec::new();
     for line in lines.into_iter().map(escape) {
@@ -310,15 +301,12 @@ fn escape(mut line: SignedLine) -> SignedLine {
             field,
             from,
             to,
-            from_hosts,
-            hosts,
             hidden_host: _,
         } => {
             service(on);
             text(field);
             from.iter_mut().for_each(text);
             text(to);
-            from_hosts.iter_mut().chain(hosts).for_each(text);
         }
         SignedLine::Removed { service: on } => service(on),
         SignedLine::Opens {
@@ -481,6 +469,20 @@ fn parts(value: &Value) -> BTreeMap<String, &Value> {
     }
 }
 
+/// ` (15432)` or ` (shop.example.com:443)` for one entry of `ports`, whose place in the list
+/// doesn't tell a person which port a change is to. Nothing for one that wasn't there.
+fn port_named(port: &Value) -> Option<String> {
+    let port: PortPublication = serde_json::from_value(port.clone()).ok()?;
+    Some(match port {
+        PortPublication::Ingress {
+            hostname,
+            load_balancer_port,
+            ..
+        } => format!(" ({hostname}:{load_balancer_port})"),
+        PortPublication::Host { published_port, .. } => format!(" ({published_port})"),
+    })
+}
+
 /// Adds to `into` each part of `from` and `to` that differs, as `(path, from, to)`: a
 /// variable of an `environment` map through `secret`, and no value as JSON text. It compares
 /// the values and only then says them, so two that differ give a line however alike they read.
@@ -502,10 +504,13 @@ fn differences(path: &str, from: &Value, to: &Value, secret: Secret<'_>, into: &
         if one_sided && empty(&was) && empty(&now) {
             continue;
         }
-        let at = match path.is_empty() {
+        let mut at = match path.is_empty() {
             true => key.clone(),
             false => format!("{path}.{key}"),
         };
+        if path == "ports" && !now.is_null() {
+            at.extend(port_named(&was));
+        }
         if environment && was != now {
             let variable = |value: &Value| serde_json::from_value::<EnvValue>(value.clone()).ok();
             let (from, to) = (variable(&was), variable(&now));

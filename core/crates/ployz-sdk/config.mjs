@@ -16,7 +16,7 @@ export const overlayPatch = (patch, installed, complete) => JSON.parse(overlay_p
 export const stagePatch = (patch, action) => JSON.parse(stage_patch(JSON.stringify(patch), JSON.stringify(action)));
 export const patchFragment = patch => patch_fragment(JSON.stringify(patch));
 export const patchFromFragment = fragment => JSON.parse(patch_from_fragment(fragment));
-export const signedLines = (patch, installed, complete, sealedHere) => JSON.parse(signed_lines(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify([...sealedHere])));
+export const signedLines = (patch, installed, complete, sealedHere, stopped = []) => JSON.parse(signed_lines(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify([...sealedHere]), JSON.stringify(stopped)));
 export const stagedFiles = (patch, installed, complete) => JSON.parse(staged_files(JSON.stringify(patch), JSON.stringify(installed), complete));
 export const sealedDigest = value => sealed_digest(JSON.stringify(value));
 export const dropShipped = (patch, staged, shipped) => JSON.parse(drop_shipped(JSON.stringify(patch), JSON.stringify(staged), JSON.stringify(shipped)));

@@ -1,283 +1,340 @@
-//! Whose secrets a change opens. A Sealed value in a template opens for any Service of its
-//! Environment, and an identity opens every value sealed for it, so each value a change
-//! newly opens is named with the Service it belongs to.
+//! Whose secrets a change opens.
+//!
+//! The promise: once a Patch lands, a Service it deploys opens no other Service's secret that
+//! any running copy of it couldn't, unless a line names that other Service. A Service's
+//! secrets are the values sealed for an identity it has: on a running copy, on a stopped one,
+//! or once this same Patch lands. A Shared value belongs to every Service that holds it.
+//!
+//! What a Service opened before comes only from its own running copies, never from what an
+//! edit says it replaces or from a copy that stopped. Everything else can only add a line.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::{LineService, SignedLine};
-use crate::patch::{Base, Edit, Patch, land_edits};
+use crate::patch::overlay::same_draft;
+use crate::patch::{Base, Patch, ServiceChange, land_edits};
 use crate::{
-    EnvValue, PreDeployHook, RequestedServiceSpec, SealedIdentity, SealedScope, SealedValue,
-    ServiceId,
+    EnvValue, RequestedServiceSpec, ResolvedServiceSpec, SealedIdentity, SealedScope, SealedValue,
+    ServiceId, ServiceName,
 };
 
-/// What one change makes a Service open that it didn't before.
-pub(super) struct Opened {
-    /// The Service, when the Servers run it.
+/// One Service as the Servers hold it and as a Patch leaves it.
+struct Service {
+    /// `None` for one the Patch adds.
     id: Option<ServiceId>,
-    /// The identities it had, and the one it has now.
-    was: Vec<SealedIdentity>,
-    now: Option<SealedIdentity>,
-    /// Whether the change sets the identity.
-    adopted: bool,
-    values: Vec<SealedValue>,
+    /// The Service an earlier Deploy of this Patch already started of a new one, if any.
+    started: Option<ServiceId>,
+    name: ServiceName,
+    running: Vec<RequestedServiceSpec>,
+    stopped: Vec<RequestedServiceSpec>,
+    /// What the Patch deploys of it.
+    landed: Option<RequestedServiceSpec>,
 }
 
-impl Opened {
-    pub(super) fn by_new(draft: &RequestedServiceSpec) -> Self {
-        Self {
+impl Service {
+    fn every(&self) -> impl Iterator<Item = &RequestedServiceSpec> {
+        (self.running.iter())
+            .chain(&self.stopped)
+            .chain(&self.landed)
+    }
+
+    fn has(&self, identity: &SealedIdentity) -> bool {
+        self.every().any(|spec| identity_of(spec) == Some(identity))
+    }
+
+    /// Whether every running copy has `identity`, and there is one.
+    fn had(&self, identity: &SealedIdentity) -> bool {
+        !self.running.is_empty()
+            && (self.running.iter()).all(|spec| identity_of(spec) == Some(identity))
+    }
+
+    /// Whether the Patch gives it `identity`.
+    fn gets(&self, identity: &SealedIdentity) -> bool {
+        self.landed.as_ref().and_then(identity_of) == Some(identity) && !self.had(identity)
+    }
+
+    /// Whether every running copy opened `value` as a spec with the identity `now` does.
+    fn opened(&self, value: &SealedValue, now: Option<&SealedIdentity>) -> bool {
+        !self.running.is_empty()
+            && (self.running.iter()).all(|copy| {
+                same_place(identity_of(copy), now) && opened_in(copy).any(|held| held == value)
+            })
+    }
+
+    /// The variables holding a secret `of` accepts, in the specs with `identity` when given.
+    fn keys(&self, identity: Option<&SealedIdentity>, of: impl Fn(&SealedValue) -> bool) -> Keys {
+        self.every()
+            .filter(|spec| identity.is_none() || identity_of(spec) == identity)
+            .flat_map(variables)
+            .filter(|(_, value)| value.sealed_parts().into_iter().any(&of))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+}
+
+type Keys = BTreeSet<String>;
+
+/// Every Service of a Patch's Namespace, those the Patch adds too.
+pub(super) struct Services<'a> {
+    patch: &'a Patch,
+    services: Vec<Service>,
+}
+
+impl<'a> Services<'a> {
+    pub(super) fn of(patch: &'a Patch, base: &Base) -> Self {
+        let held = base.services().map(|(id, name, specs)| {
+            let running: Vec<_> = (specs.iter())
+                .map(ResolvedServiceSpec::to_requested)
+                .collect();
+            let landed = match patch.services().get(&id) {
+                Some(ServiceChange::Edit { edits, .. }) => running.iter().find_map(|spec| {
+                    let mut spec = spec.clone();
+                    (land_edits(edits, &mut spec).moved.is_empty()).then_some(spec)
+                }),
+                Some(ServiceChange::Remove { .. }) | None => None,
+            };
+            Service {
+                id: Some(id),
+                started: None,
+                name: name.clone(),
+                running,
+                stopped: (base.stopped(&id).iter())
+                    .map(ResolvedServiceSpec::to_requested)
+                    .collect(),
+                landed,
+            }
+        });
+        let new = (patch.new_services().iter()).map(|draft| Service {
             id: None,
-            was: Vec::new(),
-            now: draft.container.sealed_identity.clone(),
-            adopted: draft.container.sealed_identity.is_some(),
-            values: sealed_in(draft).cloned().collect(),
+            started: (base.services())
+                .find(|(_, name, specs)| {
+                    **name == draft.name && specs.iter().all(|spec| same_draft(draft, spec))
+                })
+                .map(|(id, ..)| id),
+            name: draft.name.clone(),
+            running: Vec::new(),
+            stopped: Vec::new(),
+            landed: Some(draft.clone()),
+        });
+        Self {
+            patch,
+            services: held.chain(new).collect(),
         }
     }
 
-    /// What `edits` make a copy of Service `id` open that it didn't. Each copy they land on is
-    /// judged by itself, since copies can differ, and an edit also lands where its `from`
-    /// isn't what runs. A copy whose identity changes may open anything it holds anew. A copy
-    /// the edits don't land on, such as one that stopped before a later Deploy, says nothing
-    /// of what the Service opens now.
-    pub(super) fn by_edits(id: ServiceId, edits: &[Edit], base: &Base) -> Self {
-        let copies: Vec<(RequestedServiceSpec, RequestedServiceSpec)> = (base.services())
-            .filter(|(service, ..)| *service == id)
-            .flat_map(|(_, _, specs)| specs)
-            .filter_map(|spec| {
-                let was = spec.to_requested();
-                let mut now = was.clone();
-                land_edits(edits, &mut now)
-                    .moved
-                    .is_empty()
-                    .then_some((was, now))
+    /// The lines naming whose secrets the Service `id` opens anew, said of it as `line`.
+    pub(super) fn opened_by(&self, id: &ServiceId, line: &LineService) -> Vec<SignedLine> {
+        self.lines(|service| service.id.as_ref() == Some(id), line)
+    }
+
+    /// As [`Self::opened_by`], for the new Service `name`.
+    pub(super) fn opened_by_new(&self, name: &ServiceName, line: &LineService) -> Vec<SignedLine> {
+        self.lines(
+            |service| service.id.is_none() && service.name == *name,
+            line,
+        )
+    }
+
+    fn lines(&self, is: impl Fn(&Service) -> bool, line: &LineService) -> Vec<SignedLine> {
+        let Some((service, landed)) = (self.services.iter())
+            .find(|service| is(service))
+            .and_then(|service| Some((service, service.landed.as_ref()?)))
+        else {
+            return Vec::new();
+        };
+        let others: Vec<&Service> = (self.services.iter())
+            .filter(|other| !is(other) && (other.id.is_none() || other.id != service.started))
+            .collect();
+        let now = identity_of(landed);
+        let gets_identity = now.is_some_and(|now| service.gets(now));
+        let opens: Vec<Option<Keys>> = (others.iter())
+            .map(|other| {
+                let now = now.filter(|now| other.has(now) && (gets_identity || other.gets(now)))?;
+                Some(other.keys(Some(now), |_| true))
             })
             .collect();
-        let identity = edits.iter().find_map(|edit| {
-            let Edit::SealedIdentity(change) = edit else {
-                return None;
-            };
-            Some(change)
-        });
-        let mut was: Vec<SealedIdentity> = Vec::new();
-        for (copy, _) in &copies {
-            let held = copy.container.sealed_identity.as_ref();
-            was.extend(held.filter(|held| !was.contains(held)).cloned());
-        }
-        let now = match identity {
-            Some(change) => {
-                was.retain(|held| Some(held) != change.to.as_ref());
-                change.to.clone()
-            }
-            None => was.first().cloned(),
+        let mut found = Found {
+            opens,
+            reads: vec![Keys::new(); others.len()],
+            shares: vec![Keys::new(); others.len()],
+            ..Found::default()
         };
-        let mut values: Vec<SealedValue> = Vec::new();
-        for (was, now) in &copies {
-            let moved = was.container.sealed_identity != now.container.sealed_identity;
-            values.extend(
-                sealed_in(now)
-                    .filter(|value| moved || !sealed_in(was).any(|held| held == *value))
-                    .cloned(),
-            );
+        for value in sealed_in(landed).filter(|value| !service.opened(value, now)) {
+            found.add(value, now, service, &others);
         }
-        if copies.is_empty() {
-            values.extend(edits.iter().flat_map(set_by).cloned());
-        }
-        Self {
-            id: Some(id),
-            was,
-            now,
-            adopted: identity.is_some(),
-            values,
-        }
+        let elsewhere = (now.map(|now| now.environment))
+            .filter(|environment| *environment != self.patch.namespace().environment_id());
+        found.said(line, &others, elsewhere.is_some(), gets_identity)
     }
+}
 
-    /// The lines naming what this opens and whose it is. A value of the Service's own makes
-    /// none, unless the Service starts with it.
-    pub(super) fn lines(
-        &self,
-        service: &LineService,
-        base: &Base,
-        patch: &Patch,
-    ) -> Vec<SignedLine> {
-        let others: Vec<_> = (base.services())
-            .filter(|(id, ..)| Some(*id) != self.id)
-            .collect();
-        let mut opens = BTreeMap::<ServiceId, BTreeSet<String>>::new();
-        let mut reads = BTreeMap::<ServiceId, BTreeSet<String>>::new();
-        let mut shares = BTreeMap::<ServiceId, BTreeSet<String>>::new();
-        let (mut unlisted, mut unshared) = (BTreeSet::new(), BTreeSet::new());
-        let mut saved = BTreeSet::new();
-        if let (true, Some(now)) = (self.adopted, &self.now) {
-            for (id, _, specs) in &others {
-                let mut same = (specs.iter())
-                    .filter(|spec| spec.container.sealed_identity.as_ref() == Some(now))
-                    .peekable();
-                if same.peek().is_some() {
-                    let keys = same
-                        .flat_map(|spec| {
-                            variables(&spec.container.environment, spec.pre_deploy.as_ref())
-                        })
-                        .filter(|(_, value)| value.is_sealed())
-                        .map(|(key, _)| key.clone());
-                    opens.entry(*id).or_default().extend(keys);
-                }
-            }
-        }
-        for value in &self.values {
-            let key = value.key.clone();
-            let holders = || {
-                (others.iter()).filter_map(|(id, _, specs)| {
-                    let keys: BTreeSet<String> = (specs.iter())
-                        .flat_map(|spec| {
-                            variables(&spec.container.environment, spec.pre_deploy.as_ref())
-                        })
-                        .filter(|(_, held)| {
-                            (held.sealed_parts().iter()).any(|part| part.sealed == value.sealed)
-                        })
-                        .map(|(key, _)| key.clone())
-                        .collect();
-                    (!keys.is_empty()).then_some((*id, keys))
-                })
-            };
-            let owner = match value.scope {
-                SealedScope::Shared => {
-                    let mut held = false;
-                    for (id, keys) in holders() {
-                        held = true;
-                        shares.entry(id).or_default().extend(keys);
-                    }
-                    if !held {
-                        unshared.insert(key);
-                    }
-                    continue;
-                }
-                SealedScope::Service(owner) => owner,
-            };
-            let is_now = self.now.as_ref().is_some_and(|now| now.service == owner);
-            if self.adopted && is_now {
-                for keys in opens.values_mut() {
-                    keys.insert(key.clone());
-                }
-                if opens.is_empty() {
-                    match self.was.is_empty() {
-                        true => saved.insert(key),
-                        false => unlisted.insert(key),
-                    };
-                }
-            } else if is_now || self.was.iter().any(|was| was.service == owner) {
-                for (id, _) in holders() {
-                    reads.entry(id).or_default().insert(key.clone());
-                }
-            } else {
-                let mut listed = false;
-                for (id, _, specs) in &others {
-                    let owns = (specs.iter()).any(|spec| {
-                        (spec.container.sealed_identity.as_ref())
-                            .is_some_and(|identity| identity.service == owner)
-                    });
-                    if owns {
-                        listed = true;
-                        reads.entry(*id).or_default().insert(key.clone());
-                    }
+/// The keys of the secrets one Service opens anew, each list in the order of the others.
+#[derive(Default)]
+struct Found {
+    /// Of each Service with the identity it now has too, when that is new.
+    opens: Vec<Option<Keys>>,
+    reads: Vec<Keys>,
+    shares: Vec<Keys>,
+    /// Its own first ones.
+    saved: Keys,
+    unlisted: Keys,
+    unshared: Keys,
+}
+
+impl Found {
+    fn add(
+        &mut self,
+        value: &SealedValue,
+        now: Option<&SealedIdentity>,
+        service: &Service,
+        others: &[&Service],
+    ) {
+        let key = || value.key.clone();
+        let mut listed = false;
+        let owner = match (value.scope, now) {
+            (SealedScope::Shared, _) => {
+                for (other, shares) in others.iter().zip(&mut self.shares) {
+                    let keys = other.keys(None, |held| held.sealed == value.sealed);
+                    listed |= !keys.is_empty();
+                    shares.extend(keys);
                 }
                 if !listed {
-                    unlisted.insert(key);
+                    self.unshared.insert(key());
                 }
+                return;
             }
-        }
-
-        let mut lines = Vec::new();
-        let named = |id: &ServiceId| {
-            (others.iter())
-                .find(|(other, ..)| other == id)
-                .map_or_else(|| id.to_string(), |(_, name, _)| name.to_string())
+            (SealedScope::Service(_), None) => return,
+            (SealedScope::Service(service), Some(now)) => SealedIdentity {
+                service,
+                ..now.clone()
+            },
         };
-        let all = |keys: BTreeSet<String>| keys.into_iter().collect::<Vec<_>>();
-        lines.extend(opens.into_iter().map(|(owner, keys)| SignedLine::Opens {
-            service: service.clone(),
-            owner: named(&owner),
-            keys: all(keys),
+        for ((other, opens), reads) in others.iter().zip(&mut self.opens).zip(&mut self.reads) {
+            if !other.has(&owner) {
+                continue;
+            }
+            listed = true;
+            match opens {
+                Some(opens) if now == Some(&owner) => opens.insert(key()),
+                Some(_) | None => reads.insert(key()),
+            };
+        }
+        if listed || service.had(&owner) {
+            return;
+        }
+        let first =
+            (service.running.iter()).all(|copy| identity_of(copy).is_none_or(|had| *had == owner));
+        match now == Some(&owner) && first {
+            true => self.saved.insert(key()),
+            false => self.unlisted.insert(key()),
+        };
+    }
+
+    fn said(
+        self,
+        line: &LineService,
+        others: &[&Service],
+        elsewhere: bool,
+        gets_identity: bool,
+    ) -> Vec<SignedLine> {
+        let all = |keys: Keys| keys.into_iter().collect::<Vec<_>>();
+        let service = || line.clone();
+        let names = || others.iter().map(|other| other.name.to_string());
+        let some = |(owner, keys): (String, Keys)| (!keys.is_empty()).then(|| (owner, all(keys)));
+        let mut lines = Vec::new();
+        lines.extend((names().zip(self.opens)).filter_map(|(owner, keys)| {
+            Some(SignedLine::Opens {
+                service: service(),
+                owner,
+                keys: all(keys?),
+            })
         }));
-        lines.extend(reads.into_iter().map(|(owner, keys)| SignedLine::Reads {
-            service: service.clone(),
-            owner: named(&owner),
-            keys: all(keys),
-        }));
-        lines.extend(shares.into_iter().map(|(holder, keys)| SignedLine::Shares {
-            service: service.clone(),
-            holder: named(&holder),
-            keys: all(keys),
-        }));
-        let of_another_environment = (self.now.as_ref())
-            .is_some_and(|now| now.environment != patch.namespace().environment_id());
-        if of_another_environment {
-            let mut keys = saved;
-            keys.extend(unlisted);
-            keys.extend(unshared);
-            if self.adopted || !keys.is_empty() {
+        lines.extend(
+            (names().zip(self.reads).filter_map(some)).map(|(owner, keys)| SignedLine::Reads {
+                service: service(),
+                owner,
+                keys,
+            }),
+        );
+        lines.extend(
+            (names().zip(self.shares).filter_map(some)).map(|(holder, keys)| SignedLine::Shares {
+                service: service(),
+                holder,
+                keys,
+            }),
+        );
+        if elsewhere {
+            let mut keys = self.saved;
+            keys.extend(self.unlisted);
+            keys.extend(self.unshared);
+            if gets_identity || !keys.is_empty() {
                 lines.push(SignedLine::Foreign {
-                    service: service.clone(),
+                    service: service(),
                     keys: all(keys),
                 });
             }
             return lines;
         }
-        for (keys, shared) in [(unlisted, false), (unshared, true)] {
+        for (keys, shared) in [(self.unlisted, false), (self.unshared, true)] {
             if !keys.is_empty() {
                 lines.push(SignedLine::Unlisted {
-                    service: service.clone(),
+                    service: service(),
                     shared,
                     keys: all(keys),
                 });
             }
         }
-        if !saved.is_empty() {
+        if !self.saved.is_empty() {
             lines.push(SignedLine::Saved {
-                service: service.clone(),
-                keys: all(saved),
+                service: service(),
+                keys: all(self.saved),
             });
         }
         lines
     }
 }
 
+fn identity_of(spec: &RequestedServiceSpec) -> Option<&SealedIdentity> {
+    spec.container.sealed_identity.as_ref()
+}
+
+/// Whether a value sealed in `now`'s Organization and Environment opened under `was` too. A
+/// spec with no identity opens nothing, so any earlier one counts.
+fn same_place(was: Option<&SealedIdentity>, now: Option<&SealedIdentity>) -> bool {
+    now.is_none_or(|now| {
+        was.is_some_and(|was| {
+            was.organization == now.organization && was.environment == now.environment
+        })
+    })
+}
+
 /// Every variable a Service's spec holds: its container's, then its pre-deploy command's.
-fn variables<'a>(
-    container: &'a BTreeMap<String, EnvValue>,
-    hook: Option<&'a PreDeployHook>,
-) -> impl Iterator<Item = (&'a String, &'a EnvValue)> {
-    container
-        .iter()
-        .chain(hook.into_iter().flat_map(|hook| hook.environment.iter()))
+fn variables(spec: &RequestedServiceSpec) -> impl Iterator<Item = (&String, &EnvValue)> {
+    let hook = spec.pre_deploy.iter().flat_map(|hook| &hook.environment);
+    spec.container.environment.iter().chain(hook)
 }
 
 fn sealed_in(spec: &RequestedServiceSpec) -> impl Iterator<Item = &SealedValue> {
-    variables(&spec.container.environment, spec.pre_deploy.as_ref())
-        .flat_map(|(_, value)| value.sealed_parts())
+    variables(spec).flat_map(|(_, value)| value.sealed_parts())
 }
 
-/// The Sealed values `edit` gives a Service.
-fn set_by(edit: &Edit) -> Vec<&SealedValue> {
-    match edit {
-        Edit::Var { to, .. } => to.iter().flat_map(EnvValue::sealed_parts).collect(),
-        Edit::PreDeploy(change) => (change.to.iter())
-            .flat_map(|hook| hook.environment.values())
-            .flat_map(EnvValue::sealed_parts)
-            .collect(),
-        Edit::Image(_)
-        | Edit::Command(_)
-        | Edit::Entrypoint(_)
-        | Edit::SealedIdentity(_)
-        | Edit::Healthcheck(_)
-        | Edit::Resources(_)
-        | Edit::Restart(_)
-        | Edit::StopTimeout(_)
-        | Edit::StopSignal(_)
-        | Edit::Replicas(_)
-        | Edit::Placement(_)
-        | Edit::Ports(_)
-        | Edit::Update(_)
-        | Edit::Config { .. }
-        | Edit::ConfigMounts(_) => Vec::new(),
-    }
+/// The Sealed values a Server opens for `spec`: a template's, and a whole one under its own
+/// name that is Shared or sealed for the identity `spec` has.
+fn opened_in(spec: &RequestedServiceSpec) -> impl Iterator<Item = &SealedValue> {
+    let identity = identity_of(spec);
+    variables(spec)
+        .filter(move |(name, value)| match value {
+            EnvValue::Sealed(value) => {
+                value.key == **name
+                    && match value.scope {
+                        SealedScope::Shared => true,
+                        SealedScope::Service(owner) => {
+                            identity.is_some_and(|identity| identity.service == owner)
+                        }
+                    }
+            }
+            EnvValue::Text(_) | EnvValue::Template(_) => true,
+        })
+        .filter(move |_| identity.is_some())
+        .flat_map(|(_, value)| value.sealed_parts())
 }

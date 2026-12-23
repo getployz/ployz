@@ -232,20 +232,6 @@ impl Observed {
         }
     }
 
-    /// Every copy's spec in `namespace`, a stopped one's too: whose secrets a change opens,
-    /// as a stopped copy's still open. A Patch lands on [`Self::base`] alone.
-    #[must_use]
-    pub fn holders(&self, namespace: &Namespace) -> Base {
-        let of = |specs: &'_ BTreeMap<Namespace, Vec<ResolvedServiceSpec>>| {
-            specs.get(namespace).cloned().unwrap_or_default()
-        };
-        let every: Vec<_> = of(&self.specs)
-            .into_iter()
-            .chain(of(&self.stopped))
-            .collect();
-        Base::of(&every, self.complete())
-    }
-
     /// What runs in `namespace`: nothing when no Server that answered runs it.
     #[must_use]
     pub fn base(&self, namespace: &Namespace) -> Base {
@@ -253,6 +239,7 @@ impl Observed {
             self.specs.get(namespace).into_iter().flatten(),
             self.complete(),
         )
+        .beside(self.stopped.get(namespace).into_iter().flatten())
     }
 
     /// Every Namespace a Server that answered runs a Service in.

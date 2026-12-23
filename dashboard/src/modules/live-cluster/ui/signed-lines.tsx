@@ -40,8 +40,8 @@ function Line({ line }: { line: SignedLine }) {
           <span className="min-w-0 break-all">
             <span className="font-mono text-xs">{line.field}</span>{" "}
             {line.from === undefined
-              ? <Value text={line.to} hosts={line.hosts} />
-              : <><span className="text-muted-foreground"><Value text={line.from} hosts={line.from_hosts} /></span> → <Value text={line.to} hosts={line.hosts} /></>}
+              ? <span className="font-mono text-xs">{line.to}</span>
+              : <><span className="font-mono text-xs text-muted-foreground">{line.from}</span> → <span className="font-mono text-xs">{line.to}</span></>}
           </span>
           {line.hidden_host === undefined ? null : <Warning>{HIDDEN_HOST[line.hidden_host]}</Warning>}
         </>
@@ -55,7 +55,7 @@ function Line({ line }: { line: SignedLine }) {
     case "foreign":
       return <Warning>Opens secrets sealed for another environment{line.keys.length > 0 ? <>: <Keys keys={line.keys} /></> : "."}</Warning>;
     case "opens":
-      return <Warning>Opens {line.owner}'s secrets: <Keys keys={line.keys} /></Warning>;
+      return <Warning>Opens {line.owner}'s secrets{line.keys.length > 0 ? <>: <Keys keys={line.keys} /></> : "."}</Warning>;
     case "shares":
       return <Warning>Holds shared secrets also held by {line.holder}: <Keys keys={line.keys} /></Warning>;
     case "unlisted":
@@ -72,10 +72,6 @@ const HIDDEN_HOST = {
   secret: "Its host may be inside a secret.",
   replaced: "Its host can no longer be read.",
 } satisfies Record<HiddenHost, string>;
-
-function Value({ text, hosts = [] }: { text: string; hosts?: ReadonlyArray<string> | undefined }) {
-  return <span className="font-mono text-xs">{text}{hosts.length > 0 ? ` (host: ${hosts.join(", ")})` : null}</span>;
-}
 
 function Keys({ keys }: { keys: ReadonlyArray<string> }) {
   return <span className="font-mono text-xs">{keys.join(", ")}</span>;

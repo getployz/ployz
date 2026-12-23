@@ -701,14 +701,11 @@ fn a_secret_only_a_stopped_copy_holds_is_still_named_as_its_service_s() {
             })),
         },
     );
-    let said: Vec<String> = ployz_core::patch::confirm::signed_lines(
-        &patch,
-        &live.holders(&namespace),
-        &BTreeSet::new(),
-    )
-    .iter()
-    .map(ToString::to_string)
-    .collect();
+    let said: Vec<String> =
+        ployz_core::patch::confirm::signed_lines(&patch, &live.base(&namespace), &BTreeSet::new())
+            .iter()
+            .map(ToString::to_string)
+            .collect();
     assert!(
         (said.iter()).any(|line| line.ends_with("reads db's secrets: DB_PASSWORD")),
         "{said:?}"
