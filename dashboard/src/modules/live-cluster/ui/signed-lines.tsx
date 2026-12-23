@@ -49,6 +49,7 @@ function Line({ line }: { line: SignedLine }) {
     case "removed":
       return <span className="text-destructive">Removed, with its copies on every Server.</span>;
     case "saved":
+      if (line.unanswered) return <Warning>Starts with saved secrets that may belong to a service on a server that didn't answer: <Keys keys={line.keys} /></Warning>;
       return <span>Starts with saved secrets sealed under an identity none of your servers' services has: <Keys keys={line.keys} /></span>;
     case "reads":
       return <span>Reads {line.owner}'s secrets: <Keys keys={line.keys} /></span>;
@@ -61,7 +62,9 @@ function Line({ line }: { line: SignedLine }) {
     case "unlisted":
       return (
         <Warning>
-          {line.shared ? "Reads shared secrets that none of your servers' services hold: " : "Reads secrets that belong to a service your servers don't list: "}
+          {line.unanswered
+            ? line.shared ? "Reads shared secrets that a service on a server that didn't answer may hold: " : "Reads secrets that may belong to a service on a server that didn't answer: "
+            : line.shared ? "Reads shared secrets that none of your servers' services hold: " : "Reads secrets that belong to a service your servers don't list: "}
           <Keys keys={line.keys} />
         </Warning>
       );

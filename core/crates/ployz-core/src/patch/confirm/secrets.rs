@@ -5,8 +5,12 @@
 //! secrets are the values sealed for an identity it has: on a running copy, on a stopped one,
 //! or once this same Patch lands. A Shared value belongs to every Service that holds it.
 //!
-//! What a Service opened before comes only from its own running copies, never from what an
-//! edit says it replaces or from a copy that stopped. Everything else can only add a line.
+//! What a Service opened before comes only from its own running copies or, when none runs, its
+//! stopped ones, never from what an edit says it replaces. Everything else can only add a line.
+//!
+//! All of this is of the Servers that answered. Only when every Server did can a line say that
+//! no Service has an identity or holds a value. Otherwise the line is `unanswered`, and says
+//! that a Service on a Server that didn't answer may.
 
 use std::collections::BTreeSet;
 
@@ -25,6 +29,7 @@ struct Service {
     /// The Service an earlier Deploy of this Patch already started of a new one, if any.
     started: Option<ServiceId>,
     name: ServiceName,
+    /// Its running copies, or its stopped ones when none runs.
     running: Vec<RequestedServiceSpec>,
     stopped: Vec<RequestedServiceSpec>,
     /// What the Patch deploys of it.
@@ -78,6 +83,8 @@ type Keys = BTreeSet<String>;
 pub(super) struct Services<'a> {
     patch: &'a Patch,
     services: Vec<Service>,
+    /// Whether a Server didn't answer, so there may be more Services than these.
+    unanswered: bool,
 }
 
 impl<'a> Services<'a> {
@@ -119,6 +126,7 @@ impl<'a> Services<'a> {
         Self {
             patch,
             services: held.chain(new).collect(),
+            unanswered: !base.is_complete(),
         }
     }
 
@@ -164,7 +172,13 @@ impl<'a> Services<'a> {
         }
         let elsewhere = (now.map(|now| now.environment))
             .filter(|environment| *environment != self.patch.namespace().environment_id());
-        found.said(line, &others, elsewhere.is_some(), gets_identity)
+        found.said(
+            line,
+            &others,
+            elsewhere.is_some(),
+            gets_identity,
+            self.unanswered,
+        )
     }
 }
 
@@ -245,6 +259,7 @@ impl Found {
         others: &[&Service],
         elsewhere: bool,
         gets_identity: bool,
+        unanswered: bool,
     ) -> Vec<SignedLine> {
         let all = |keys: Keys| keys.into_iter().collect::<Vec<_>>();
         let service = || line.clone();
@@ -289,6 +304,7 @@ impl Found {
                 lines.push(SignedLine::Unlisted {
                     service: service(),
                     shared,
+                    unanswered,
                     keys: all(keys),
                 });
             }
@@ -296,6 +312,7 @@ impl Found {
         if !self.saved.is_empty() {
             lines.push(SignedLine::Saved {
                 service: service(),
+                unanswered,
                 keys: all(self.saved),
             });
         }

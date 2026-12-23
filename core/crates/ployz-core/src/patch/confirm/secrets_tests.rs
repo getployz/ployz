@@ -109,8 +109,9 @@ fn id(service: u128) -> ServiceId {
 
 type Copies = Vec<(u128, RequestedServiceSpec)>;
 
-/// What the Servers list, from the copies that run and those that stopped beside them.
-fn base(running: &Copies, stopped: &Copies) -> Base {
+/// What the Servers that answered list, from the copies that run and those that stopped beside
+/// them.
+fn base(running: &Copies, stopped: &Copies, complete: bool) -> Base {
     let resolved = |copies: &Copies| -> Vec<_> {
         (copies.iter())
             .map(|(service, spec)| {
@@ -119,7 +120,7 @@ fn base(running: &Copies, stopped: &Copies) -> Base {
             })
             .collect()
     };
-    Base::of(&resolved(running), true).beside(&resolved(stopped))
+    Base::of(&resolved(running), complete).beside(&resolved(stopped))
 }
 
 /// Every line but a field's that `patch` makes against `base`.
@@ -388,9 +389,50 @@ fn each_secret_a_change_opens_reads_as_whose_it_is() {
             ],
         ),
     ];
-    let wrong: Vec<String> = (cases.into_iter())
-        .map(|(case, running, patch, lines)| {
-            let said = beside_fields(&patch, &base(&running, &Vec::new()));
+    let unanswered: Vec<Case> = vec![
+        (
+            "a first secret, which may be one of an unread Service",
+            vec![(WEB, spec("web", None, vec![]))],
+            edited(
+                WEB,
+                "web",
+                vec![
+                    opens_for(None, identity(DB)),
+                    set("DB_PASSWORD", whole(password())),
+                ],
+            ),
+            vec![
+                "web (000000000000) starts with saved secrets that may belong to a Service on a Server that didn't answer: DB_PASSWORD",
+            ],
+        ),
+        (
+            "an owner no Server that answered lists",
+            vec![(WEB, web())],
+            edited(
+                WEB,
+                "web",
+                vec![
+                    set("URL", inside(vec![password()])),
+                    set("LICENSE", whole(shared())),
+                ],
+            ),
+            vec![
+                "web (000000000000) reads secrets that may belong to a Service on a Server that didn't answer: DB_PASSWORD",
+                "web (000000000000) reads shared secrets that a Service on a Server that didn't answer may hold: LICENSE",
+            ],
+        ),
+        (
+            "an owner a Server that answered lists",
+            web_and_db(),
+            edited(WEB, "web", vec![set("URL", inside(vec![password()]))]),
+            vec!["web (000000000000) reads db's secrets: DB_PASSWORD"],
+        ),
+    ];
+    let cases = (cases.into_iter().map(|case| (true, case)))
+        .chain(unanswered.into_iter().map(|case| (false, case)));
+    let wrong: Vec<String> = cases
+        .map(|(complete, (case, running, patch, lines))| {
+            let said = beside_fields(&patch, &base(&running, &Vec::new(), complete));
             let said: Vec<String> = said.iter().map(ToString::to_string).collect();
             (case, said, lines)
         })
@@ -514,6 +556,41 @@ fn named(lines: &[SignedLine], on: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The keys `line` says of every Service that none has or holds, when it says so.
+fn of_nobody(line: &SignedLine) -> Option<&[String]> {
+    match line {
+        SignedLine::Unlisted {
+            keys, unanswered, ..
+        }
+        | SignedLine::Saved {
+            keys, unanswered, ..
+        } => (!unanswered).then_some(keys),
+        SignedLine::Field { .. }
+        | SignedLine::Removed { .. }
+        | SignedLine::Opens { .. }
+        | SignedLine::Reads { .. }
+        | SignedLine::Foreign { .. }
+        | SignedLine::Shares { .. } => None,
+    }
+}
+
+/// Whether `lands` holds a secret named `key` that none of `others` has the identity of or,
+/// when it is Shared, holds.
+fn is_nobody_s(key: &str, lands: &RequestedServiceSpec, others: &[&RequestedServiceSpec]) -> bool {
+    let hook = lands.pre_deploy.iter().flat_map(|hook| &hook.environment);
+    (lands.container.environment.iter().chain(hook))
+        .flat_map(|(_, value)| value.sealed_parts())
+        .filter(|part| part.key == key)
+        .any(|part| {
+            let value = part.sealed.as_bytes();
+            !others.iter().any(|other| {
+                held(other).contains(value) && part.scope == SealedScope::Shared
+                    || (other.container.sealed_identity.as_ref())
+                        .is_some_and(|by| is_owned(value, by))
+            })
+        })
+}
+
 /// Each spec's name, identity and secrets, for a failure to read.
 fn brief<'a>(specs: impl Iterator<Item = &'a RequestedServiceSpec>) -> String {
     let secrets = |spec: &RequestedServiceSpec| {
@@ -534,8 +611,8 @@ fn brief<'a>(specs: impl Iterator<Item = &'a RequestedServiceSpec>) -> String {
 fn no_deploy_opens_another_service_s_secret_unsaid() {
     const SERVICES: [(u128, &str); 3] = [(WEB, "web"), (DB, "db"), (CACHE, "cache")];
     let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
-    let (mut deploys, mut opening, mut quiet) = (0, 0, 0);
-    for _ in 0..2_000 {
+    let (mut deploys, mut opening, mut quiet, mut unread) = (0, 0, 0, 0);
+    for _ in 0..3_000 {
         let (mut running, mut stopped) = (Copies::new(), Copies::new());
         let mut patch = Patch::empty(namespace());
         for (service, name) in SERVICES {
@@ -573,9 +650,23 @@ fn no_deploy_opens_another_service_s_secret_unsaid() {
         if dice.roll(3) == 0 {
             patch.put_new(dice.service("api"));
         }
-        let base = base(&running, &stopped);
+        // Copies on a Server that didn't answer: the review never sees them.
+        let silent = dice.roll(3) == 0;
+        let mut hidden = Copies::new();
+        for copies in [&mut running, &mut stopped] {
+            hidden.extend(copies.extract_if(.., |_| silent && dice.roll(3) == 0));
+        }
+        // As clients read them: the stopped copies of a Service none of whose copies runs say
+        // what it is.
+        let runs: BTreeSet<u128> = running.iter().map(|(service, _)| *service).collect();
+        running.extend(stopped.extract_if(.., |(service, _)| !runs.contains(service)));
+        let base = base(&running, &stopped, !silent);
         let landed = overlay(&patch, &base);
-        if !landed.conflicts.is_empty() || landed.targets.is_empty() {
+        // A Server refuses to start secrets under no identity.
+        let refused = (landed.targets.iter()).any(|target| {
+            target.spec.container.sealed_identity.is_none() && !held(&target.spec).is_empty()
+        });
+        if !landed.conflicts.is_empty() || landed.targets.is_empty() || refused {
             continue;
         }
         deploys += 1;
@@ -599,6 +690,25 @@ fn no_deploy_opens_another_service_s_secret_unsaid() {
         };
         for target in &landed.targets {
             let on = target.spec.name.as_str();
+            let seen = running.iter().chain(&stopped).chain(&hidden);
+            let others: Vec<&RequestedServiceSpec> = (seen.map(|(_, spec)| spec))
+                .chain(landed.targets.iter().map(|target| &target.spec))
+                .filter(|spec| spec.name.as_str() != on)
+                .collect();
+            for line in (lines.iter()).filter(|line| line.to_string().starts_with(on)) {
+                for key in of_nobody(line).into_iter().flatten() {
+                    assert!(
+                        is_nobody_s(key, &target.spec, &others),
+                        "{line}\nthough a Service has {key}\nseen {}\nhidden {}\nlands {}",
+                        brief(running.iter().chain(&stopped).map(|(_, spec)| spec)),
+                        brief(hidden.iter().map(|(_, spec)| spec)),
+                        brief(std::iter::once(&target.spec)),
+                    );
+                }
+                let says_unanswered = line.to_string().contains("didn't answer");
+                assert!(silent || !says_unanswered, "every Server answered: {line}");
+                unread += usize::from(says_unanswered);
+            }
             let before = (copies(on).into_iter().map(opened))
                 .reduce(|one, other| &one & &other)
                 .unwrap_or_default();
@@ -649,7 +759,7 @@ said {lines:#?}",
         }
     }
     assert!(
-        deploys > 500 && opening > 300 && quiet > 200,
-        "{deploys} {opening} {quiet}"
+        deploys > 500 && opening > 300 && quiet > 200 && unread > 100,
+        "{deploys} {opening} {quiet} {unread}"
     );
 }

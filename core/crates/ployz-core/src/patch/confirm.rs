@@ -97,16 +97,19 @@ pub enum SignedLine {
         keys: Vec<String>,
     },
     /// The Service gets Sealed values of a Service no Server lists or, when `shared`,
-    /// Shared ones no listed Service holds.
+    /// Shared ones no listed Service holds. When `unanswered`, a Service on a Server that
+    /// didn't answer may.
     Unlisted {
         service: LineService,
         shared: bool,
+        unanswered: bool,
         keys: Vec<String>,
     },
     /// The Service had no Sealed values and starts with these, sealed under an identity no
-    /// listed Service has.
+    /// listed Service has. When `unanswered`, a Service on a Server that didn't answer may.
     Saved {
         service: LineService,
+        unanswered: bool,
         keys: Vec<String>,
     },
 }
@@ -148,19 +151,32 @@ impl fmt::Display for SignedLine {
             Self::Unlisted {
                 service,
                 shared,
+                unanswered,
                 keys,
             } => write!(
                 formatter,
                 "{service} reads {}: {}",
-                match shared {
-                    true => "shared secrets that none of your Servers' Services hold",
-                    false => "secrets that belong to a Service your Servers don't list",
+                match (shared, unanswered) {
+                    (true, false) => "shared secrets that none of your Servers' Services hold",
+                    (false, false) => "secrets that belong to a Service your Servers don't list",
+                    (true, true) =>
+                        "shared secrets that a Service on a Server that didn't answer may hold",
+                    (false, true) =>
+                        "secrets that may belong to a Service on a Server that didn't answer",
                 },
                 keys.join(", ")
             ),
-            Self::Saved { service, keys } => write!(
+            Self::Saved {
+                service,
+                unanswered,
+                keys,
+            } => write!(
                 formatter,
-                "{service} starts with saved secrets sealed under an identity none of your Servers' Services has: {}",
+                "{service} starts with saved secrets {}: {}",
+                match unanswered {
+                    true => "that may belong to a Service on a Server that didn't answer",
+                    false => "sealed under an identity none of your Servers' Services has",
+                },
                 keys.join(", ")
             ),
             Self::Opens {
@@ -332,7 +348,9 @@ fn escape(mut line: SignedLine) -> SignedLine {
         | SignedLine::Unlisted {
             service: on, keys, ..
         }
-        | SignedLine::Saved { service: on, keys } => {
+        | SignedLine::Saved {
+            service: on, keys, ..
+        } => {
             service(on);
             keys.iter_mut().for_each(text);
         }

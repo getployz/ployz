@@ -62,7 +62,7 @@ it with your approved device's key. `ployz deploy web` ships only web's staged c
 deploy also moves tags to their newest image; `ployz update` does only that, and leaves what's
 staged for later.
 
-Before it signs staged changes, `ployz deploy` prints each one and asks:
+Before signing staged changes, `ployz deploy` prints each and asks:
 
 ```text
 web (3f9a2c1d7b40) image: nginx:1.27-alpine → nginx:1.29-alpine
@@ -72,8 +72,8 @@ Sign and deploy these staged changes to shop--production?
 ```
 
 A sealed value shows as `(secret)`, or `(secret, not sealed on this computer)` when someone else set
-it. When a change gives a service secrets, a line names them and the service they belong to. Answer
-no if you didn't expect a change, or the question names another environment.
+it. A line names each service whose secrets a change opens, or says a silent server may
+run it. Answer no if you didn't expect a change, or the question names another environment.
 
 - **Changes staged in Ployz Cloud need a person.** Anyone in your organization may have staged
   them, so a person at a terminal confirms them every time. `--yes` doesn't skip it,
