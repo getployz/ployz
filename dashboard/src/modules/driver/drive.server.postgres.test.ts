@@ -9,14 +9,13 @@ import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi, GithubReadLimited } from "#/modules/github/github-observation.api";
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
 import { InngestClient } from "#/modules/inngest/client";
-import type { EffectRunner } from "#/modules/inngest/run.server";
 import { type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { PloyzProviderError } from "#/modules/runtime/ployz.server";
 import { fakeGithubApiBy, fakeGithubAuthority } from "#/test/fake-github";
 import { machineId } from "#/test/ids";
 import { startPostgresTestHarness } from "#/test/postgres";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
-import { type DriveResult, handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
+import { handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
 import type { driveRequested } from "./driver.events";
 
 const REPOSITORY = 42;
@@ -125,26 +124,26 @@ it("hands rules out in a run that deploys nothing, then queues the plan as one a
     // Its run only hands out the rules. What deploys is queued as a drive the older worker takes and can finish.
     const drives: Drive[] = [];
     const queued: Array<ReturnType<typeof driveRequested.create>> = [];
-    const step = asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
-      run: async (_id: string, work: () => Promise<DriveResult>) => work(),
-      sendEvent: async (_id: string, events: (typeof queued)[number] | typeof queued) => { queued.push(...[events].flat()); },
-    });
     const connected = asTestDouble<ConnectedRuntimeClient>()({
       drive: (drive: Drive) => Effect.sync(() => {
         drives.push(drive);
         return { rules: [{ rule: "r1", generation: 1, branch: { repository_id: REPOSITORY, branch: "main" }, held: [machineId("a".repeat(32))], missed: [] }], deploys: [] };
       }),
     });
-    const runEffect: EffectRunner = (program) => harness.runEffect(program.pipe(
-      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({ open: () => Effect.succeed({ status: "connected" as const, connected }) })),
-      Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
-      Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
-    ));
+    const runtime = asTestDouble<OrganizationRuntimeService>()({ open: () => Effect.succeed({ status: "connected" as const, connected }) });
+    const job = (event: (typeof queued)[number]) => executeDriveDeploy({ event, step: asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
+      run: () => harness.runEffect(runDrive(shop, event.data.ask).pipe(
+        Effect.provideService(OrganizationRuntime, runtime),
+        Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
+        Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
+      )),
+      sendEvent: async (_id: string, events: (typeof queued)[number] | typeof queued) => { queued.push(...[events].flat()); },
+    }) }, () => Promise.reject(new Error("the step runs the drive")));
     for (const plan of [{}, { specs: [{ name: "db" }] }]) {
       await handOff({ rules: [{}], ...plan });
       const event = send.mock.lastCall?.[0] as (typeof queued)[number];
       expect(olderWorkerTakes(event)).toBe(false);
-      await executeDriveDeploy({ event, step }, runEffect);
+      await job(event);
       expect(drives.splice(0)).toEqual([{ kind: "rules", rules: [{}] }]);
     }
     const [head, plan] = queued;
