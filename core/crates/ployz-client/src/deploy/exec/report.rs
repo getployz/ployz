@@ -244,6 +244,22 @@ impl<'a> Report<'a> {
         self.left(progress, copy, left, false);
     }
 
+    /// A copy left running for the proxies in `routing`, `out` once it left rotation. Their
+    /// Servers may bring back replaced copies of their own either way.
+    pub(super) fn leave_for_gaps(
+        &self,
+        progress: &Progress,
+        copy: &cleanup::Copy,
+        routing: cleanup::Unconfirmed,
+        out: bool,
+    ) {
+        let away = routing.unanswered.clone();
+        self.left(progress, copy, Left::NotConfirmed(routing), out);
+        if out {
+            self.mixed_after_return(progress, away);
+        }
+    }
+
     fn left(&self, progress: &Progress, copy: &cleanup::Copy, left: Left, unrouted: bool) {
         let unanswered = removal_unanswered(&left);
         let (reason, away) = self.explain(copy, left);
@@ -255,9 +271,12 @@ impl<'a> Report<'a> {
             unrouted,
             unanswered,
         });
-        if unrouted {
-            return;
+        if !unrouted {
+            self.mixed_after_return(progress, away);
         }
+    }
+
+    fn mixed_after_return(&self, progress: &Progress, away: Vec<MachineId>) {
         for machine in away {
             progress.warn(DeployWarning::MixedAfterReturn {
                 machine: self.machine_name(&machine),

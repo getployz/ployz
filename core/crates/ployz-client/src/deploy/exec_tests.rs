@@ -946,21 +946,26 @@ impl Scripted {
             && copy.rotation == CopyRotation::In
             && !allow_empty
         {
-            let live: Vec<(ContainerId, QualifiedService)> = siblings()
+            let live: Vec<(ContainerId, QualifiedService, bool)> = siblings()
                 .filter(|(_, sibling)| !self.down.contains(&sibling.machine_id))
-                .map(|(id, sibling)| (*id, sibling.service.clone()))
+                .map(|(id, sibling)| {
+                    let beside = sibling.machine_id == *machine_id;
+                    (*id, sibling.service.clone(), beside)
+                })
                 .collect();
             drop(copies);
-            // Each sibling counts once proxies route it under the name it serves.
-            let acked = live.iter().any(|(sibling, routed_as)| {
+            // Each sibling counts once proxies route it under the name it serves. One beside
+            // the copy needs none on an undialed Server, which answers its owner nothing.
+            let acked = live.iter().any(|(sibling, routed_as, beside)| {
                 let routes = if self.lags(machine_id, false) {
                     self.before(routed_as)
                 } else {
                     self.routes(routed_as, false)
                 };
-                routes
-                    .values()
-                    .all(|route| route.as_ref().is_some_and(|route| route.contains(sibling)))
+                routes.iter().all(|(proxy, route)| {
+                    (*beside && self.undialed.contains_key(proxy))
+                        || route.as_ref().is_some_and(|route| route.contains(sibling))
+                })
             });
             let rowless = self
                 .rowless
@@ -979,10 +984,10 @@ impl Scripted {
                     ployz_core::LastInRefused::SiblingOwners
                 } else {
                     ployz_core::LastInRefused::Routes {
-                        siblings: live.iter().map(|(sibling, _)| *sibling).collect(),
+                        siblings: live.iter().map(|(sibling, ..)| *sibling).collect(),
                         service: live
                             .first()
-                            .map(|(_, routed_as)| Box::new(routed_as.clone())),
+                            .map(|(_, routed_as, _)| Box::new(routed_as.clone())),
                     }
                 });
                 return Decision::Refused(refused);

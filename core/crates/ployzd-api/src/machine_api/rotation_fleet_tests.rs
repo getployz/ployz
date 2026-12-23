@@ -1033,6 +1033,36 @@ async fn a_listed_proxy_that_never_answers_does_not_waive_the_last_in_guard() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
+/// A Server that answers nothing holds back no Out beside a new copy on this Machine, since
+/// its proxy hears of both together. It still does when it answers, or when the new copy is
+/// on another Machine.
+#[tokio::test]
+async fn a_server_that_is_off_holds_back_no_out_beside_a_new_copy() {
+    for (on, off, leaves) in [(0, true, true), (0, false, false), (1, true, false)] {
+        let fleet = Fleet::start().await;
+        let api = service("api");
+        let old = fleet.routed(0, "old", "api", 1).await;
+        let new = fleet.routed(on, "new", "api", 2).await;
+        fleet.ack(0, &api, &[old, new]);
+        fleet.ack(1, &api, &[old, new]);
+        fleet.ack(2, &api, &[old]);
+        if off {
+            fleet.power_off(2);
+        }
+
+        let node = fleet.node(0);
+        let reply = ensure(node, out(old, false, Some(CopyRotation::In))).await;
+        if leaves {
+            ensured(&reply);
+            assert_eq!(node.rotation(old).await, CopyRotation::Out);
+            assert!(node.running(old), "machine-3's proxy may still dial it");
+        } else {
+            refused(&reply, ContainerRefusalReason::LastIn);
+            assert_eq!(node.rotation(old).await, CopyRotation::In);
+        }
+    }
+}
+
 /// Every proxy this Machine can name acked, but its roster lists a Machine it has no
 /// profile for, so it can't know every proxy that must confirm.
 #[tokio::test]

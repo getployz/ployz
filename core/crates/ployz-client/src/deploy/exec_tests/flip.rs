@@ -2279,7 +2279,7 @@ async fn a_new_copy_no_proxy_confirms_names_the_machines_that_did_not_confirm() 
 /// An Up Server the entry couldn't dial, such as one whose daemon is stopped, keeps
 /// its proxy serving its last routes, and nothing there writes its ack (#3663).
 #[tokio::test(start_paused = true)]
-async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_the_old_copy() {
+async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_keeps_the_old_copy_running() {
     let (machine, undialed) = (machine('1'), machine('2'));
     let (old, new) = (container('a'), container('b'));
     let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
@@ -2320,13 +2320,16 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
     );
     assert_eq!(
         client.moves(),
-        [Move::To(new, CopyRotation::In)],
-        "the old copy machine-2's proxy may still route stays In"
+        [
+            Move::To(new, CopyRotation::In),
+            Move::To(old, CopyRotation::Out)
+        ],
+        "the old copy keeps running for machine-2's proxy, and the others drop it"
     );
     assert_eq!(
         warnings,
         [
-            left_running(&old, "machine-1", "proxy on machine-2 did not confirm"),
+            left_unrouted(&old, "machine-1", "proxy on machine-2 did not confirm"),
             mixed_after_return("machine-2"),
         ]
     );
@@ -2350,7 +2353,7 @@ async fn a_census_call_that_times_out_makes_its_server_a_gap() {
         ended(&[("api", ServiceResult::Unconfirmed)])
     );
     assert!(
-        warnings.contains(&left_running(
+        warnings.contains(&left_unrouted(
             &container('a'),
             "machine-1",
             "proxy on machine-2 did not confirm"
@@ -2479,7 +2482,14 @@ async fn an_undialed_servers_proxy_keeps_a_surplus_copy_the_rollout_would_remove
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    assert_eq!(client.moves(), [Move::To(new, CopyRotation::In)]);
+    assert_eq!(
+        client.moves(),
+        [
+            Move::To(new, CopyRotation::In),
+            Move::To(replaced, CopyRotation::Out),
+            Move::To(surplus, CopyRotation::Out),
+        ]
+    );
     assert_eq!(
         warnings
             .iter()
@@ -2534,7 +2544,13 @@ async fn an_undialed_servers_proxy_keeps_a_surplus_copy_already_out() {
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    assert_eq!(client.moves(), [Move::To(new, CopyRotation::In)]);
+    assert_eq!(
+        client.moves(),
+        [
+            Move::To(new, CopyRotation::In),
+            Move::To(replaced, CopyRotation::Out)
+        ]
+    );
     client.assert_done();
 }
 
@@ -2595,13 +2611,13 @@ async fn an_undialed_servers_proxy_keeps_a_copy_an_earlier_gapped_deploy_left() 
     );
     assert_eq!(
         client.moves(),
-        [],
-        "the copy machine-2's proxy routes stays In"
+        [Move::To(container('a'), CopyRotation::Out)],
+        "the copy machine-2's proxy routes keeps running"
     );
     assert_eq!(
         warnings,
         [
-            left_running(
+            left_unrouted(
                 &container('a'),
                 "machine-1",
                 "proxy on machine-2 did not confirm"
@@ -2681,16 +2697,16 @@ async fn an_undialed_servers_proxy_lets_the_copies_it_never_routed_go_at_the_swi
             Move::Gone(newer),
             Move::Gone(newer_other),
         ],
-        "only the copy machine-2's proxy routes stays In"
+        "only the copy machine-2's proxy routes keeps running"
     );
-    assert_eq!(client.rotation(&left), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&left), Some(CopyRotation::Out));
     assert_eq!(
         warnings
             .iter()
             .filter(|warning| warning.contains(" left running on "))
             .cloned()
             .collect::<Vec<_>>(),
-        [left_running(
+        [left_unrouted(
             &left,
             "machine-1",
             "proxy on machine-2 did not confirm"
@@ -2749,12 +2765,13 @@ async fn a_gapped_publish_removes_the_surplus_though_its_owner_restarts_through_
             Move::Gone(surplus)
         ]
     );
-    assert_eq!(client.rotation(&replaced), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&replaced), Some(CopyRotation::Out));
     client.assert_done();
 }
 
-/// When the undialed proxy routes no In copy, the owner refuses every Out (LastIn).
-/// The gapped run leaves those copies for the next deploy instead of failing.
+/// While the owner still hears the proxy the entry couldn't dial, and it routes no In copy,
+/// the owner refuses every Out (LastIn). The gapped run leaves those copies In for the next
+/// deploy instead of failing.
 #[tokio::test(start_paused = true)]
 async fn a_gapped_publish_leaves_a_surplus_the_owner_refuses_to_take_out() {
     let (machine, undialed) = (machine('1'), machine('2'));
@@ -2775,7 +2792,6 @@ async fn a_gapped_publish_leaves_a_surplus_the_owner_refuses_to_take_out() {
     ];
     let client = Scripted {
         acks: BTreeMap::from([(undialed, Ack::Never)]),
-        undialed: BTreeMap::from([(undialed, "machine-2")]),
         ..Scripted::new(vec![
             created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
             observed(Call::Inspect(machine, replaced), running()),
@@ -5564,7 +5580,7 @@ async fn a_copy_a_gap_proxy_still_routes_keeps_its_group_switching() {
         outcome.services(),
         ended(&[("api", ServiceResult::Unconfirmed)])
     );
-    assert_eq!(client.rotation(&old_first), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&old_first), Some(CopyRotation::Out));
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
     let mut steps = recorded(&mut rx);
@@ -5636,7 +5652,7 @@ async fn a_copy_its_owner_lost_that_a_gap_proxy_still_routes_keeps_its_group_swi
         outcome.services(),
         ended(&[("api", ServiceResult::Unconfirmed)])
     );
-    assert_eq!(client.rotation(&old_first), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&old_first), Some(CopyRotation::Out));
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
     let mut steps = recorded(&mut rx);

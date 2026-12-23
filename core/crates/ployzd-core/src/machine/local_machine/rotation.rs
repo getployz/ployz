@@ -753,8 +753,13 @@ impl LocalMachine {
                         .insert(candidate.container_id);
                 }
                 let proxies = membership.proxies();
+                let here: BTreeSet<_> = (named.iter())
+                    .filter(|candidate| candidate.machine_id == machine_id)
+                    .map(|candidate| candidate.container_id)
+                    .collect();
                 join_all(by_name.into_iter().map(|(service, candidates)| {
                     let (waits, proxies, ackers) = (&waits, &proxies, &membership.ackers);
+                    let (here, silent) = (&here, &silent);
                     async move {
                         let heard = waits
                             .read_out(
@@ -768,13 +773,13 @@ impl LocalMachine {
                                 },
                                 |heard| {
                                     candidates.iter().any(|candidate| {
-                                        ackers
-                                            .unacked(|proxy| {
-                                                heard.get(proxy).is_some_and(|heard| {
-                                                    heard.routes_in(&service, candidate)
-                                                })
+                                        let acked = |proxy: &MachineId| {
+                                            heard.get(proxy).is_some_and(|heard| {
+                                                heard.routes_in(&service, candidate)
                                             })
-                                            .is_empty()
+                                        };
+                                        let beside = here.contains(candidate);
+                                        ackers.holding_back(acked, beside, silent).is_empty()
                                     })
                                 },
                             )
@@ -827,7 +832,7 @@ impl LocalMachine {
                 {
                     return Err(format!("copy {id} can't serve here"));
                 }
-                return Ok((id, routed_as));
+                return Ok((id, routed_as, true));
             }
             let Some(answer) = self.inspect_peer(sibling.machine_id, id).await else {
                 return Err(format!("couldn't confirm copy {id} with its owner"));
@@ -848,7 +853,7 @@ impl LocalMachine {
             if answer.leaving {
                 return Err(format!("copy {id} is being taken out too"));
             }
-            Ok((id, routed_as))
+            Ok((id, routed_as, false))
         }))
         .await;
         let (siblings, doubts): (Vec<_>, Vec<_>) = asked.into_iter().partition(Result::is_ok);
@@ -877,16 +882,17 @@ impl LocalMachine {
         if unpublished {
             return Ok(None);
         }
-        // Each sibling counts once every proxy routes it under the name it serves.
+        // Each sibling counts once no proxy, routing it as it serves, holds this Out back.
         let (routed_as, unacked) = siblings
             .iter()
-            .map(|(sibling, routed_as)| {
+            .map(|(sibling, routed_as, beside)| {
                 let heard = heard.get(routed_as);
-                let unacked = membership.ackers.unacked(|proxy| {
+                let acked = |proxy: &MachineId| {
                     heard
                         .and_then(|heard| heard.get(proxy))
                         .is_some_and(|heard| heard.routes_in(routed_as, sibling))
-                });
+                };
+                let unacked = membership.ackers.holding_back(acked, *beside, &silent);
                 (routed_as.clone(), unacked)
             })
             .min_by_key(|(_, unacked)| unacked.len())
@@ -908,7 +914,7 @@ impl LocalMachine {
             ),
         );
         refusal.last_in = Some(LastInRefused::Routes {
-            siblings: siblings.into_iter().map(|(sibling, _)| sibling).collect(),
+            siblings: (siblings.into_iter().map(|(sibling, ..)| sibling)).collect(),
             service: Some(Box::new(routed_as)),
         });
         Ok(Some(refusal))
