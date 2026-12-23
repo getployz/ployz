@@ -12,12 +12,9 @@ import { useRoleGate } from "#/modules/organization/members.queries";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";
 import { passkeyFailure } from "#/modules/passkeys/passkey-problem";
 import { approvedTrash } from "#/modules/trash/trash-approval";
-import { type EnrichedTrashEntry, restoresWithScopeDeploy, trashEntryTitle } from "#/modules/trash/trash-owner";
+import { type EnrichedTrashEntry, restoresWithScopeDeploy, trashEntryTitle, trashStay } from "#/modules/trash/trash-owner";
 import { emptyServerTrashServerFn } from "#/modules/trash/trash.functions";
 import { organizationTrash, organizationTrashKey, serverTrashKey } from "#/modules/trash/trash.queries";
-
-const when = (unixSeconds: number) =>
-  new Date(unixSeconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export function TrashSettings({ organizationSlug }: { organizationSlug: string }) {
   return (
@@ -41,7 +38,7 @@ function DeletedVolumesSection({ organizationSlug }: { organizationSlug: string 
     <SettingsSection
       id="deleted-volumes"
       title="Deleted volumes"
-      description="Deleted volume data on your servers, kept for 7 days."
+      description="Deleted volume data on your servers."
     >
       {empty ? <SettingsEmpty title="No deleted volumes" /> : (
         <>
@@ -61,8 +58,7 @@ function DeletedVolumesSection({ organizationSlug }: { organizationSlug: string 
                 hintParts.push(
                   item.server.name,
                   bytesText(item.entry.used_bytes),
-                  `Deleted ${when(item.entry.trashed_at)}`,
-                  `Kept until ${when(item.entry.expires_at)}`,
+                  ...trashStay(item.entry),
                 );
                 const hint = hintParts.join(" · ");
                 return (

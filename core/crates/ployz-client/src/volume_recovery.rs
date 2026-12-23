@@ -46,11 +46,11 @@ pub fn no_writer_message(
             Operator::Cloud,
             Some(trashed),
         ) => format!(
-            "{observed}. Its newest data may wait in {trashed}'s Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server {trashed} shows it and when it expires. Keep every copy and restore that entry as a new Volume with ployz volume trash restore <id> --server {trashed} --into <new name>"
+            "{observed}. Its newest data may wait in {trashed}'s Trash; ployz volume trash ls --server {trashed} shows it and when it expires. Keep every copy and restore that entry as a new Volume with ployz volume trash restore <id> --server {trashed} --into <new name>"
         ),
         (NoWriterCase::OneCopy(_) | NoWriterCase::SeveralCopies, Operator::Cli, Some(trashed)) => {
             format!(
-                "{observed}. Its newest data may wait in {trashed}'s Trash, which keeps it for 7 days after the delete; sudo ployz volume trash ls on {trashed} shows it and when it expires. Restoring it as a new Volume needs Ployz Cloud, so keep every copy and {RESTORE_BACKUP}"
+                "{observed}. Its newest data may wait in {trashed}'s Trash; sudo ployz volume trash ls on {trashed} shows it and when it expires. Restoring it as a new Volume needs Ployz Cloud, so keep every copy and {RESTORE_BACKUP}"
             )
         }
         (NoWriterCase::WriterElsewhere(_), _, _) => observed,

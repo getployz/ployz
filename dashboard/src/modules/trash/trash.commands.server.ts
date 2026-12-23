@@ -25,7 +25,7 @@ export const serverTrashLs = defineCommand({
   name: "server_trash_ls",
   requires: "servers:read",
   path: ["volume", "trash", "ls"],
-  about: "List the deleted Volume data a Server keeps for 7 days, with what an approval of its entries names",
+  about: "List the deleted Volume data a Server keeps, with what an approval of its entries names",
   title: "List a Server's Trash",
   examples: ["ployz volume trash ls --server web-1"],
   kind: "read",

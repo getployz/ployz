@@ -38,9 +38,8 @@ below.
 A volume can't grow past its limit: once it's full, writes fail. The whole limit is set aside on
 the server's disk, so a deploy fails if the server has no room for it.
 
-- **A deleted volume keeps its space for 7 days** in its server's [trash](#get-deleted-data-back).
-  When a volume fits only once the trash is emptied, the deploy fails and says how much the
-  trash holds, until when, and how to empty it.
+- **A deleted volume keeps its space** while it's in its server's [trash](#get-deleted-data-back).
+  When a volume fits only once the trash is emptied, the deploy fails and says how to empty it.
 - **A server whose volumes live on its main disk keeps their space** until its last volume is
   deleted and its trash is empty. Then Ployz gives it back to the disk within the hour.
 
@@ -93,34 +92,36 @@ delete it:
 ployz volume rm data
 ```
 
-It asks first, or takes `--yes`. Its data waits in its server's trash for 7 days.
+It asks first, or takes `--yes`. Its data goes to its server's trash. Deleted on the server, or from
+a computer you approved with `ployz login`, it goes for good after 7 days. Otherwise it stays until
+you empty the trash.
 
 ### Get deleted data back
 
 In Ployz Cloud, **Organization → Trash** lists **Deleted volumes**, the deleted volume data on your
-servers, kept for 7 days, and each server's page has a **Trash** section. **Delete** frees the
-space after you type the server's name. To put an entry back, use the CLI below.
+servers, and each server's page has a **Trash** section, where **Select all** and **Delete** clear
+it. To put an entry back, use the CLI below.
 
 From a terminal, run `ployz volume trash` on the server with `sudo`, over SSH with
 `--connect ssh://USER@HOST`, or through Ployz Cloud with `--server`. A context that reaches
-several servers is refused, so pick one. Through Ployz Cloud, `restore` and `empty` sign for the
-entries they name with your computer's device key, so run them from a computer you approved with
-`ployz login`:
+several servers is refused, so pick one. Through Ployz Cloud, run `restore` and `empty` from a
+computer you approved with `ployz login`:
 
 ```sh
 ployz volume trash ls --server web-1
 ployz volume trash restore ID --server web-1
-ployz volume trash empty ID --server web-1
+ployz volume trash empty --server web-1
 ```
 
-Each entry names its volume by project, environment and volume ID, and says when the trash
-deletes it. `ployz volume trash restore ID` puts the entry back in place. Through Ployz Cloud
+Each entry names its volume by project, environment and volume ID, and says when it goes for good.
+`trash empty` takes IDs too, to delete only those. `ployz status` shows the servers whose trash
+waits for you. `ployz volume trash restore ID` puts the entry back in place. Through Ployz Cloud
 that's refused for a trashed or deleted project's volume, and for a deleted volume with no live
 volume.
 
 - **It waits until every server shows it holds no copy** of that volume. A server that runs an
   older Ployz, or whose pool is degraded or read-only, holds it up. `trash ls` shows the entry as
-  restoring, and each try keeps it 7 more days. If two servers restore the same volume, keep one
+  restoring. If two servers restore the same volume, keep one
   and `trash empty` the other.
 - **If it stops without an answer, it may have happened.** Run the same command again.
 - **It comes back unused.** Deploy the service that mounts it to use it again.

@@ -15,8 +15,8 @@ use crate::{
     authority::{Signed, TrashApproval, TrashIntoApproval},
 };
 
-/// How many hourly sweeps a Trash entry waits before the sweep destroys it: 7 days of
-/// hours the Server ran.
+/// How many hourly sweeps a Trash entry stays before the sweep destroys it, 7 days of hours
+/// the Server ran, unless it [`waits`](TrashEntry::waits).
 pub const TRASH_SWEEP_HOURS: u64 = 168;
 
 /// Which copy of a Volume an entry was before its delete.
@@ -81,7 +81,8 @@ pub struct TrashEntry {
     #[ts(type = "number")]
     pub trashed_at: i64,
     /// Unix seconds when the sweep is expected to destroy it: an estimate from the hours
-    /// it has left, which only advance while the Server runs.
+    /// it has left, which only advance while the Server runs. Always 7 days ahead for one that
+    /// `waits`.
     #[ts(type = "number")]
     pub expires_at: i64,
     #[ts(type = "number")]
@@ -95,6 +96,10 @@ pub struct TrashEntry {
     /// from the restore's last attempt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restoring: bool,
+    /// No person signed for its delete, so it stays until a person deletes or restores it.
+    /// False from a Server that destroys every entry after 7 days.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

@@ -248,3 +248,24 @@ fn the_retry_of_a_refused_empty_still_keeps_entries_being_restored() {
         );
     }
 }
+
+/// Through Cloud, emptying a whole Trash retries with the entries it listed on the same
+/// Server, so what a person approves is exactly what they saw.
+#[test]
+fn the_retry_of_a_refused_empty_through_cloud_names_its_server_and_entries() {
+    let ids = [ployz_core::TrashId::parse("aeaqcaibaeaqcaibaeaqcaibae").unwrap()];
+    let parse = |line: &str| {
+        crate::cli::command()
+            .try_get_matches_from(shell_words::split(line).unwrap())
+            .unwrap()
+    };
+    let refused = parse("ployz volume trash empty --server web-1");
+
+    let retry = parse(&empty_retry(&refused, &ids).line());
+
+    assert_eq!(named(&retry), ids);
+    assert_eq!(
+        crate::cli::leaf_matches(&retry).get_one::<String>("server"),
+        Some(&"web-1".to_owned())
+    );
+}

@@ -1,5 +1,7 @@
-//! The Trash: every copy of a Volume this Machine deletes moves to `<pool>/ployz-trash/<id>`
-//! and waits there for 168 hourly sweeps, the hours the Server ran in 7 days.
+//! The Trash: every copy of a Volume this Machine deletes moves to `<pool>/ployz-trash/<id>`.
+//! A root a person signed to delete (`ployz:trash-signed`), and any mirror, old or replaced
+//! copy, waits there for 168 hourly sweeps, the hours the Server ran in 7 days. Any other
+//! root waits until a person deletes or restores it.
 //!
 //! A delete ([`VolumeStorage::discard`]) is a rename, so it frees no space and never empties
 //! the Trash to make room. A rename still writes a few blocks, which ZFS refuses on a Pool
@@ -19,8 +21,8 @@
 //!
 //! The sweep advances the Trash's hour counter by at most one per run, and only once an
 //! hour of wall time passed since its last advance, so a Server that was off, or a clock
-//! that jumped, adds at most one hour. It destroys an entry only when every mark reads and
-//! its hour is 168 behind the counter.
+//! that jumped, adds at most one hour. It destroys an entry only when every mark reads, its
+//! hour is 168 behind the counter and it doesn't wait for a person.
 //!
 //! A deleted root comes back in two calls. The first pins the entry (`ployz:trash-pin`),
 //! which needs no other Server and restarts its 7 days. Once every Server showed it holds
@@ -45,7 +47,7 @@ use chrono::DateTime;
 use ployz_core::{
     EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError,
     TRASH_SWEEP_HOURS, TrashEmptied, TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace,
-    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash,
+    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash, VolumeIncarnation,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 
@@ -60,7 +62,7 @@ use super::{
 use crate::{
     dataset_layout::{DatasetLayout, Place, SlotAt},
     machine_pool::{MachinePool, ROOT_BACKED_POOL_NAME, Read},
-    volume_copy::{RestoreTrashIntoPluginRequest, TrashSwept},
+    volume_copy::{RestoreTrashIntoPluginRequest, SignTrashRequest, TrashSwept},
 };
 
 const HOUR_SECONDS: i64 = 3600;
@@ -142,6 +144,14 @@ impl fmt::Display for Was {
     }
 }
 
+/// Whether a person signed for a delete. A Docker remove carries no signature, so its
+/// entry starts unsigned and [`VolumeStorage::sign_trash`] adds one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Consent {
+    Signed,
+    Unsigned,
+}
+
 /// One entry whose every mark reads.
 struct Entry<'datasets> {
     id: TrashId,
@@ -152,6 +162,7 @@ struct Entry<'datasets> {
     hour: u64,
     at: i64,
     pin: Option<Pin>,
+    signed: bool,
 }
 
 impl Entry<'_> {
@@ -162,8 +173,18 @@ impl Entry<'_> {
             .map(|pin| pin.epoch)
     }
 
-    /// Sweep hours left before the sweep destroys it, at `hours`.
+    /// Whether only a person ends its stay: the Volume's own data, deleted with no person's
+    /// signature.
+    fn waits(&self) -> bool {
+        self.place == TrashPlace::Root && !self.signed
+    }
+
+    /// Sweep hours left before the sweep may destroy it, at `hours`: never fewer than all of
+    /// them for one that waits.
     fn left(&self, hours: u64) -> u64 {
+        if self.waits() {
+            return TRASH_SWEEP_HOURS;
+        }
         (self.hour + TRASH_SWEEP_HOURS).saturating_sub(hours)
     }
 
@@ -181,6 +202,8 @@ pub(super) struct TrashHeld {
     until: Option<i64>,
     /// Whether a restore pinned any of it.
     restoring: bool,
+    /// Whether any of it stays until a person deletes it.
+    waits: bool,
 }
 
 impl fmt::Display for TrashHeld {
@@ -189,10 +212,11 @@ impl fmt::Display for TrashHeld {
             DateTime::from_timestamp(until, 0)
                 .map_or_else(|| until.to_string(), |at| at.format("%Y-%m-%d").to_string())
         });
-        let when = match (self.restoring, until) {
-            (false, Some(until)) => format!(" until {until}"),
-            (true, Some(until)) => format!(", kept while restoring or until {until}"),
-            (_, None) => ", kept while restoring".to_owned(),
+        let when = match (self.waits, self.restoring, until) {
+            (true, _, _) => ", kept until you delete it".to_owned(),
+            (false, false, Some(until)) => format!(" until {until}"),
+            (false, true, Some(until)) => format!(", kept while restoring or until {until}"),
+            (false, _, None) => ", kept while restoring".to_owned(),
         };
         write!(
             formatter,
@@ -283,6 +307,7 @@ impl VolumeStorage {
         dataset: &str,
         place: TrashPlace,
         name: &VolumeName,
+        consent: Consent,
     ) -> Result<TrashId> {
         let pool = dataset.split('/').next().unwrap_or(dataset);
         let parent = DatasetLayout::new(pool).trash_parent();
@@ -302,6 +327,10 @@ impl VolumeStorage {
                 Write::Inherit(Mark::TrashPin),
                 Write::Inherit(Mark::TrashRestored),
                 Write::Inherit(Mark::TrashRestoring),
+                match consent {
+                    Consent::Signed => Write::Set(Mark::TrashSigned, "on".to_owned()),
+                    Consent::Unsigned => Write::Inherit(Mark::TrashSigned),
+                },
                 Write::Set(Mark::TrashName, name.to_string()),
                 Write::Set(Mark::TrashPlace, place.as_str().to_owned()),
                 Write::Set(Mark::TrashWas, was),
@@ -357,7 +386,9 @@ impl VolumeStorage {
         if self.newest_guid(&fs).await?.is_none() {
             return self.destroy(parent, Holds::Unreceived).await;
         }
-        self.discard(parent, TrashPlace::Slot, name).await.map(drop)
+        self.discard(parent, TrashPlace::Slot, name, Consent::Unsigned)
+            .await
+            .map(drop)
     }
 
     /// Takes the copy `fs` out of the slot `parent` so a full receive can start over in
@@ -411,7 +442,9 @@ impl VolumeStorage {
             self.set_verified(fs, Mark::Origin.name(), &origin.to_string())
                 .await?;
         }
-        self.discard(fs, TrashPlace::Copy, name).await.map(drop)
+        self.discard(fs, TrashPlace::Copy, name, Consent::Unsigned)
+            .await
+            .map(drop)
     }
 
     /// Every entry under the Trash parent of `pool`, with its marks read.
@@ -460,6 +493,7 @@ impl VolumeStorage {
             unreachable!("one value per entry mark");
         };
         let pin = marks.local(Mark::TrashPin).await?;
+        let signed = marks.local(Mark::TrashSigned).await?.as_deref() == Some("on");
         let unreadable = |mark: Mark, value: &str| format!("its {mark} {value:?} doesn't read");
         Ok((|| {
             Ok(Entry {
@@ -467,6 +501,7 @@ impl VolumeStorage {
                     .as_deref()
                     .map(|pin| Pin::parse(pin).ok_or_else(|| unreadable(Mark::TrashPin, pin)))
                     .transpose()?,
+                signed,
                 id,
                 dataset,
                 name: name
@@ -519,11 +554,13 @@ impl VolumeStorage {
             bytes: 0,
             until: None,
             restoring: false,
+            waits: false,
         };
         for entry in self.entries(pool, &datasets).await.ok()? {
             match entry {
                 Ok(entry) => {
                     held.bytes = held.bytes.saturating_add(entry.dataset.used_bytes);
+                    held.waits |= entry.waits();
                     if entry.pin.is_some() {
                         held.restoring = true;
                     } else {
@@ -577,6 +614,7 @@ impl VolumeStorage {
                         .map(|data| data.refquota)
                         .filter(|bound| *bound > 0),
                     restoring: entry.pin.is_some(),
+                    waits: entry.waits(),
                 }),
                 Err((id, dataset, reason)) => list.unreadable.push(UnreadableTrash {
                     id,
@@ -699,7 +737,9 @@ impl VolumeStorage {
             .cloned()
             .collect();
         self.admit_promote(pool, &without, entry).await?;
-        let replaced = self.discard(&current.name, TrashPlace::Root, name).await?;
+        let replaced = self
+            .discard(&current.name, TrashPlace::Root, name, Consent::Signed)
+            .await?;
         let kept = |mut error: RpcError| {
             error.message = format!(
                 "{} The copy it was to replace is in this Server's Trash as {replaced}.",
@@ -956,7 +996,7 @@ impl VolumeStorage {
             .find(|other| *other != entry.id)
         {
             return Err(RpcError::conflict(format!(
-                "Volume {name} is also being restored on this Server from Trash entry {other}. Pick the one to keep. Delete the other with `sudo ployz volume trash empty ID`, or stop restoring it and it expires in 7 days."
+                "Volume {name} is also being restored on this Server from Trash entry {other}. Pick the one to keep. Delete the other with `sudo ployz volume trash empty ID`."
             )));
         }
         let origin = self.entry_origin(entry).await?;
@@ -1206,7 +1246,10 @@ impl VolumeStorage {
             .apply(&ENTRY_MARKS.map(Write::Inherit))
             .await?;
         self.marks(dataset)
-            .apply(&[Write::Inherit(Mark::TrashPin)])
+            .apply(&[
+                Write::Inherit(Mark::TrashPin),
+                Write::Inherit(Mark::TrashSigned),
+            ])
             .await
     }
 
@@ -1493,6 +1536,32 @@ impl VolumeStorage {
         Ok(emptied)
     }
 
+    /// Records that a person signed for deleting the copy `deleted` was, so the root entry
+    /// holding it goes after its 7 days. `None` when no entry holds that copy.
+    async fn sign_trash(&self, deleted: &VolumeIncarnation) -> Result<Option<TrashId>> {
+        let _held = self.admit_mutation().await?;
+        let _pool_guard = self.pool.lock_mutation().await?;
+        let Some(pool) = self.trash_pool().await? else {
+            return Ok(None);
+        };
+        let layout = DatasetLayout::of(&pool);
+        for dataset in self.datasets(&pool).await? {
+            let Place::Trash(id) = layout.place(&dataset.name) else {
+                continue;
+            };
+            let Ok(id) = TrashId::parse(id) else {
+                continue;
+            };
+            if self.incarnation(&dataset.name).await? == *deleted {
+                self.marks(&dataset.name)
+                    .apply(&[Write::Set(Mark::TrashSigned, "on".to_owned())])
+                    .await?;
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
     /// One hourly sweep; see the module doc.
     async fn sweep_trash(&self) -> Result<TrashSwept> {
         let _held = self.admit_mutation().await?;
@@ -1728,6 +1797,18 @@ pub(super) async fn empty(
     Json(
         storage
             .empty_trash(&request.ids, request.bulk)
+            .await
+            .map_err(RpcError::from),
+    )
+}
+
+pub(super) async fn sign(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<SignTrashRequest>,
+) -> Json<std::result::Result<Option<TrashId>, RpcError>> {
+    Json(
+        storage
+            .sign_trash(&request.deleted)
             .await
             .map_err(RpcError::from),
     )
