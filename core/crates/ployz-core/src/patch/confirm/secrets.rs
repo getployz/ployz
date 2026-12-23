@@ -203,11 +203,20 @@ impl Found {
                 }
                 return;
             }
-            (SealedScope::Service(_), None) => return,
-            (SealedScope::Service(service), Some(now)) => SealedIdentity {
-                service,
+            (SealedScope::Service(owner), Some(now)) => SealedIdentity {
+                service: owner,
                 ..now.clone()
             },
+            (SealedScope::Service(owner), None) => {
+                let theirs = (others.iter().flat_map(|other| other.every()))
+                    .filter_map(identity_of)
+                    .find(|identity| identity.service == owner);
+                let Some(theirs) = theirs else {
+                    self.unlisted.insert(key());
+                    return;
+                };
+                theirs.clone()
+            }
         };
         for ((other, opens), reads) in others.iter().zip(&mut self.opens).zip(&mut self.reads) {
             if !other.has(&owner) {
