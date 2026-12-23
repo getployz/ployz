@@ -123,6 +123,7 @@ it("says how the drive left each Service, and never calls one live that may not 
   const cases: ReadonlyArray<readonly [Ended, string, string, string]> = [
     [deployed("success", { web: "new", worker: "updated" }), "live", "live", "went live"],
     [{ status: "refused", message: "web didn't build: exit code 1" }, "failed", "failed", "web didn't build: exit code 1"],
+    [{ status: "refused", message: `web didn't build: \0${"🚀".repeat(1024)}` }, "failed", "failed", "web didn't build: 🚀"],
     [deployed("failed", { web: "old", worker: "new" }, { stopped_by: "web: failed its healthcheck" }), "failed", "live", "web: failed its healthcheck"],
     [deployed("failed", {}, { stopped_by: "deploy cancelled" }), "failed", "failed", "deploy cancelled"],
     [deployed("success", { web: "unconfirmed", worker: "newer" }), "unknown", "unknown", "not every server confirmed"],
