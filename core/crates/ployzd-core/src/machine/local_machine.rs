@@ -73,7 +73,13 @@ pub struct LocalMachine {
 pub type PeerInventory = Arc<
     dyn Fn() -> futures_util::future::BoxFuture<
             'static,
-            Result<Vec<ployz_core::ContainerObservation>, Error>,
+            Result<
+                (
+                    Vec<ployz_core::ContainerObservation>,
+                    Vec<ployz_core::MachineName>,
+                ),
+                Error,
+            >,
         > + Send
         + Sync,
 >;
@@ -226,6 +232,11 @@ pub enum Error {
     DeployLeaseHeld,
     #[error("{0}")]
     Unavailable(&'static str),
+    #[error(
+        "Waiting for {}, which isn't answering. Turn it on, or remove it if it's gone, then try again.",
+        .0.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    ServersSilent(Vec<ployz_core::MachineName>),
     #[error("this Server has not received the Cluster network yet")]
     ClusterNetworkPending,
     #[error(transparent)]

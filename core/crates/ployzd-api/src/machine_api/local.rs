@@ -1809,7 +1809,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             Ok(RpcError::unavailable("Machine is not participating"))
         }
         LocalMachineError::Unavailable(reason) => Ok(RpcError::unavailable(reason)),
-        LocalMachineError::DirectoryUnavailable | LocalMachineError::ClusterNetworkPending => {
+        LocalMachineError::DirectoryUnavailable
+        | LocalMachineError::ClusterNetworkPending
+        | LocalMachineError::ServersSilent(_) => {
             Ok(RpcError::unavailable(error.to_string()))
         }
         // A lagging Server gets the declaration on its next members offer, so the caller

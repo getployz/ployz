@@ -411,7 +411,10 @@ mod tests {
         let replaced: Vec<_> = recalled(&store)
             .await
             .into_iter()
-            .map(|memory| ployz_decide::replaced_version::replaced([memory]))
+            .map(|memory| {
+                use ployz_decide::replaced_version::{Standing, standing};
+                standing(Timestamp::now(), [memory], true) == Standing::Replaced
+            })
             .collect();
         assert_eq!(replaced, [true, true]);
     }

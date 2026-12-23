@@ -4,12 +4,30 @@
 //! holds a copy of it. So a version that runs, or waits stopped for a Restore, always makes
 //! more copies, one whose Deploy failed can be sent again, and one that never ran is never
 //! replaced, whatever its signer's clock said.
+//!
+//! While a Server doesn't answer, a version signed after every takeover the others remember,
+//! and that none of them ran, is a new approval and makes its copies. An older one waits:
+//! the silent Server may be where it ran, or where another replaced it.
 
-use ployz_core::VersionMemory;
+use ployz_core::{VersionMemory, authority::Timestamp};
 
-/// Whether what each Server remembers of one version says it was replaced.
+/// What the Servers that answered remember of one version comes to.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Standing {
+    Stands,
+    Replaced,
+    /// Only the Servers that didn't answer can say.
+    Unknown,
+}
+
+/// Whether a version signed at `signed_at` still makes copies, from each answering Server's
+/// memory of it. `all_answered` is false when some Server's is missing.
 #[must_use]
-pub fn replaced(memories: impl IntoIterator<Item = VersionMemory>) -> bool {
+pub fn standing(
+    signed_at: Timestamp,
+    memories: impl IntoIterator<Item = VersionMemory>,
+    all_answered: bool,
+) -> Standing {
     let mut held = false;
     let mut last_run = None;
     let mut overtaken = None;
@@ -18,14 +36,24 @@ pub fn replaced(memories: impl IntoIterator<Item = VersionMemory>) -> bool {
         last_run = last_run.max(memory.last_run);
         overtaken = overtaken.max(memory.overtaken);
     }
-    !held && last_run.is_some() && overtaken > last_run
+    if held {
+        Standing::Stands
+    } else if last_run.is_some() && overtaken > last_run {
+        Standing::Replaced
+    } else if all_answered || (last_run.is_none() && overtaken < Some(signed_at)) {
+        Standing::Stands
+    } else {
+        Standing::Unknown
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use ployz_core::{VersionMemory, authority::Timestamp};
 
-    use super::replaced;
+    use super::{Standing, standing};
+
+    const SIGNED_AT: u64 = 3;
 
     fn memory(last_run: Option<u64>, held: bool, overtaken: Option<u64>) -> VersionMemory {
         let at = |millis: Option<u64>| millis.map(|at| Timestamp::from_millis(at).unwrap());
@@ -38,28 +66,46 @@ mod tests {
 
     #[test]
     fn a_version_is_replaced_by_a_later_copy_wherever_each_ran() {
+        use Standing::{Replaced, Stands, Unknown};
         let nothing = memory(None, false, None);
-        for (why, memories, expected) in [
-            ("never ran", vec![memory(None, false, Some(5))], false),
+        // What it comes to once every Server answered, and while one hasn't.
+        for (why, memories, answered, one_silent) in [
+            ("nobody remembers it", vec![nothing], Stands, Stands),
+            (
+                "signed after the last takeover",
+                vec![memory(None, false, Some(2))],
+                Stands,
+                Stands,
+            ),
+            (
+                "never ran, signed before a takeover",
+                vec![memory(None, false, Some(5))],
+                Stands,
+                Unknown,
+            ),
             (
                 "nothing later",
                 vec![memory(Some(5), false, Some(4))],
-                false,
+                Stands,
+                Unknown,
             ),
             (
                 "replaced here",
                 vec![nothing, memory(Some(4), false, Some(5))],
-                true,
+                Replaced,
+                Replaced,
             ),
             (
                 "replaced on another Server",
                 vec![memory(Some(4), false, None), memory(None, false, Some(5))],
-                true,
+                Replaced,
+                Replaced,
             ),
             (
                 "still held on another Server",
                 vec![memory(Some(4), false, Some(5)), memory(Some(4), true, None)],
-                false,
+                Stands,
+                Stands,
             ),
             (
                 "moved after the later copy",
@@ -67,10 +113,18 @@ mod tests {
                     memory(Some(4), false, Some(5)),
                     memory(Some(6), false, None),
                 ],
-                false,
+                Stands,
+                Unknown,
             ),
         ] {
-            assert_eq!(replaced(memories), expected, "{why}");
+            let signed_at = Timestamp::from_millis(SIGNED_AT).unwrap();
+            for (all_answered, expected) in [(true, answered), (false, one_silent)] {
+                assert_eq!(
+                    standing(signed_at, memories.clone(), all_answered),
+                    expected,
+                    "{why}, all answered: {all_answered}"
+                );
+            }
         }
     }
 }

@@ -171,29 +171,12 @@ impl LocalMachine {
         let assignments = record.assignments();
         if record.phase() != LocalMachinePhase::Participating
             || !assignments.iter().any(|machine| machine.id == record.id())
-            || record.conflicts().next().is_some()
+            || record.unroutable_members().next().is_some()
             || (assignments.len() == 1
                 && record.ever_had_peers()
                 && record.removed_members().is_empty())
         {
             return Err(Error::Unavailable("no undisputed active membership"));
-        }
-        if assignments.len() > 1 {
-            let view = self
-                .machines
-                .as_ref()
-                .and_then(crate::owners::MachineView::current)
-                .ok_or(Error::Unavailable("peer profiles unavailable"))?;
-            if !view.incomplete_ids.is_empty()
-                || !view.conflicts.is_empty()
-                || assignments.iter().any(|member| {
-                    view.get(&member.id).is_none_or(|profile| {
-                        profile.id != member.id || !record.accepts_machine(profile)
-                    })
-                })
-            {
-                return Err(Error::Unavailable("incomplete peer profiles"));
-            }
         }
         Ok(record)
     }
@@ -352,7 +335,9 @@ impl LocalMachine {
         creation: Option<(ployz_core::Admission, &[String])>,
     ) -> Result<(), Error> {
         use ployz_core::{CopyRole, KnownCopy, SwitchError, VolumeCopy};
-        use ployz_decide::volume_admit::{FirstWriter, InitialRoot, first_writer};
+        use ployz_decide::volume_admit::{
+            FirstWriter, InitialRoot, first_writer, needs_every_answer,
+        };
         if held.is_empty() {
             return unread.map_or(Ok(()), Err);
         }
@@ -395,8 +380,21 @@ impl LocalMachine {
             {
                 return Err(Error::Unavailable("local Volume holds a different origin"));
             }
+            let root = match &copy {
+                Some(VolumeCopy::Root { .. }) if adopting => InitialRoot::Unstamped,
+                Some(VolumeCopy::Root {
+                    readonly: false, ..
+                }) if !forgot => InitialRoot::Matching,
+                Some(_) | None => InitialRoot::Missing,
+            };
+            let answers = self.peer_copies(name).await?;
+            let copies = if needs_every_answer(root) {
+                answers.require_every_server()?
+            } else {
+                answers.rows
+            };
             let mut elsewhere = Vec::new();
-            for (owner, other) in self.peer_copies(name).await? {
+            for (owner, other) in copies {
                 let role = match other {
                     VolumeCopy::Root {
                         readonly: false, ..

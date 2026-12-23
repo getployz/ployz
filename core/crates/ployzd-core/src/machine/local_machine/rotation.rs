@@ -19,7 +19,8 @@ use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, LastInRefused, MachineId,
-    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, ServiceId, ServiceKey, SlotKey,
+    MachineName, QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, ServiceId,
+    ServiceKey, SlotKey,
 };
 use ployz_decide::handoff::{self, RunEffect};
 use ployz_decide::rotation::{Checked, RotationWant, decide};
@@ -27,7 +28,7 @@ use ployz_decide::rotation::{Checked, RotationWant, decide};
 use super::{AdmittedSpec, Error, LocalMachine, ServiceTurn, not_found_refusal, redacted, refuse};
 use crate::docker::{Handoff, published_spec};
 use crate::live_routes::Heard;
-use crate::mesh_peer::{confirmed_row, supersedes};
+use crate::mesh_peer::{PeerAnswers, confirmed_row, supersedes};
 use crate::route_acks::Membership;
 
 /// A copy not created yet has no id.
@@ -74,12 +75,16 @@ struct RouteReads {
     heard: BTreeMap<QualifiedService, BTreeMap<MachineId, Heard>>,
     membership: Membership,
     named: Vec<ContainerObservation>,
+    /// Servers that didn't say which copies they run.
+    silent: Vec<MachineName>,
 }
 
 /// Read before the turn. Only this copy's rotation and this Machine's copies are
 /// read again under it.
 enum GuardReads {
     None,
+    /// The newer copies In on the Servers that answered. A silent one holds nothing back: off,
+    /// it serves nothing, and each side of a split finishes its own Deploy.
     NewerIn(Vec<(ContainerId, Gen)>),
     LastIn(RouteReads),
     /// The LastIn guard as decided before the turn, with the copy marked.
@@ -559,7 +564,10 @@ impl LocalMachine {
         })
     }
 
-    async fn peer_copies_of(&self, copy: &CopyState) -> Result<Vec<ContainerObservation>, Error> {
+    async fn peer_copies_of(
+        &self,
+        copy: &CopyState,
+    ) -> Result<PeerAnswers<ContainerObservation>, Error> {
         self.peer_service_copies(&copy.service.namespace, copy.service_id)
             .await
     }
@@ -572,8 +580,8 @@ impl LocalMachine {
     ) -> Result<GuardReads, Error> {
         Ok(match want {
             RotationWant::In { run } => {
-                let observed = self.peer_copies_of(copy).await?;
-                GuardReads::NewerIn(self.confirm_newer(copy, run.as_ref(), &observed).await?)
+                let answered = self.peer_copies_of(copy).await?.rows;
+                GuardReads::NewerIn(self.confirm_newer(copy, run.as_ref(), &answered).await?)
             }
             RotationWant::Out { allow_empty: false } => {
                 GuardReads::LastIn(self.routed(copy).await?)
@@ -710,7 +718,8 @@ impl LocalMachine {
         let observed = local
             .into_iter()
             .filter(|row| same_service(copy, row))
-            .chain(remote);
+            .chain(remote.rows);
+        let silent = remote.silent;
         if !copy.spec.publishes_hostname() {
             let named = observed
                 .filter(|candidate| {
@@ -723,6 +732,7 @@ impl LocalMachine {
                 heard: BTreeMap::new(),
                 membership,
                 named,
+                silent,
             });
         }
         let machine_id = self.record().id();
@@ -782,6 +792,7 @@ impl LocalMachine {
             heard,
             membership,
             named,
+            silent,
         })
     }
 
@@ -792,6 +803,7 @@ impl LocalMachine {
             heard,
             membership,
             named,
+            silent,
         }: RouteReads,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
@@ -844,6 +856,7 @@ impl LocalMachine {
         let doubts = doubts
             .into_iter()
             .filter_map(Result::err)
+            .chain(silent.iter().map(|name| format!("{name} didn't answer")))
             .collect::<Vec<_>>();
         let why = if doubts.is_empty() {
             String::new()

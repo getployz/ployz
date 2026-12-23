@@ -89,6 +89,8 @@ struct Fleet {
     dir: PathBuf,
     /// Machines whose daemons do not answer a peer inspect.
     silent: Arc<Mutex<BTreeSet<MachineId>>>,
+    /// Servers that answer nothing.
+    off: Arc<Mutex<BTreeSet<MachineId>>>,
     /// The next peer inspect of a copy on this Machine waits on the gate.
     held: HeldInspect,
 }
@@ -104,6 +106,7 @@ impl Fleet {
         let inventory = InventoryGate::default();
         let runtimes = Arc::new(Mutex::new(BTreeMap::<MachineId, ContainerRuntime>::new()));
         let silent = Arc::new(Mutex::new(BTreeSet::new()));
+        let off = Arc::new(Mutex::new(BTreeSet::new()));
         let held = HeldInspect::default();
         let peers: ployzd_core::machine::PeerInspect = {
             let (runtimes, silent, held) = (
@@ -143,6 +146,10 @@ impl Fleet {
             })
             .collect();
         let members: Vec<_> = stores.iter().map(|(_, row)| row.clone()).collect();
+        let names: BTreeMap<_, _> = members
+            .iter()
+            .map(|row| (row.id, row.name.clone()))
+            .collect();
         let machines = MachineView::fixed(ViewedMachines::new(members.clone(), Vec::new()));
         let mut nodes = Vec::new();
         let device = ployz_core::DeviceKey::from(
@@ -167,6 +174,7 @@ impl Fleet {
             let readers = Arc::clone(&runtimes);
             let here = row.id;
             let gate = inventory.clone();
+            let (off, names) = (Arc::clone(&off), names.clone());
             service.local = service
                 .local
                 .with_zpool("true")
@@ -174,10 +182,12 @@ impl Fleet {
                 .with_peer_containers_for_test(Arc::new(move || {
                     let runtimes = readers.lock().unwrap().clone();
                     let gate = gate.clone();
+                    let off = off.lock().unwrap().clone();
+                    let silent = off.iter().map(|id| names[id].clone()).collect();
                     Box::pin(async move {
                         let mut rows = Vec::new();
                         for (id, runtime) in runtimes {
-                            if id != here {
+                            if id != here && !off.contains(&id) {
                                 let mut observed = runtime.lifecycle().list_managed(&id).await?;
                                 observed
                                     .iter_mut()
@@ -186,7 +196,7 @@ impl Fleet {
                             }
                         }
                         gate.answered().await;
-                        Ok(rows)
+                        Ok((rows, silent))
                     })
                 }));
             runtimes.lock().unwrap().insert(row.id, runtime.clone());
@@ -226,6 +236,7 @@ impl Fleet {
             inventory,
             dir,
             silent,
+            off,
             held,
         }
     }
@@ -242,6 +253,11 @@ impl Fleet {
     /// `index`'s daemon stops answering its peers' inspects.
     fn silence(&self, index: usize) {
         self.silent.lock().unwrap().insert(self.id(index));
+    }
+
+    fn power_off(&self, index: usize) {
+        self.silence(index);
+        self.off.lock().unwrap().insert(self.id(index));
     }
 
     fn node(&self, index: usize) -> &Node {
@@ -1141,6 +1157,28 @@ async fn older_copy_and_stale_expect() {
     let stale = ensure(fleet.node(1), out(newer, true, Some(CopyRotation::Pending))).await;
     refused(&stale, ContainerRefusalReason::RotationMismatch);
     assert_eq!(fleet.node(1).rotation(newer).await, CopyRotation::In);
+}
+
+/// A Server that is off runs nothing, so what it last ran neither holds back a copy here
+/// nor lets the last answering one go.
+#[tokio::test]
+async fn a_server_that_is_off_holds_back_no_copy_and_vouches_for_none() {
+    let fleet = Fleet::start().await;
+    fleet.routed_as(2, "off", redeployed("api"), 3).await;
+    fleet.power_off(2);
+    let node = fleet.node(0);
+    let copy = fleet.pending(0, "new", "api", 2).await;
+
+    let reply = ensure(node, into(copy, None, Some(CopyRotation::Pending))).await;
+    assert_eq!(rotation_of(&reply), CopyRotation::In, "{reply:?}");
+
+    let last = ensure(node, out(copy, false, Some(CopyRotation::In))).await;
+    let message = refused(&last, ContainerRefusalReason::LastIn);
+    let off = &fleet.node(2).row.name;
+    assert!(
+        message.contains(&format!("{off} didn't answer")),
+        "{message}"
+    );
 }
 
 // Lane 10.

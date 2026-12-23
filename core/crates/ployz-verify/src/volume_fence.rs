@@ -16,12 +16,16 @@
 //!   is the writer root, the hourly Mirror loop pulls into B and C from A's root or fenced
 //!   copy, clients write on whichever Server runs the Volume, and any Server may lose power
 //!   and boot again.
+//! - A Deploy may start A's Container, or mount the Volume on C as if it were new, while
+//!   another Server is off. `needs_every_answer` in ployz-decide, which `admit_plain_mounts`
+//!   calls, says which of the two waits for that Server.
 //!
 //! `TwoWriters` is two Servers running the Volume at once; `LostAckedWrite` is a running
 //! Server missing a write a client was told was kept. Neither ever happens without an
 //! operator's hand. Each switch in [`Unsafe`] is one way around the fence, and the checker
 //! finds the shortest run that breaks the Volume through it.
 
+use ployz_decide::volume_admit::{InitialRoot, needs_every_answer};
 use stateright::{Checker, Model, Property};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -63,7 +67,9 @@ const fn written_on(server: Server) -> u8 {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Dataset {
     /// `<pool>/ployz/<vol>`: writable, mounted for a Container.
-    Root { writes: u8 },
+    Root {
+        writes: u8,
+    },
     /// `<pool>/ployz-fenced/<vol>`: read-only and never mounted; `fenced_for` is its
     /// `ployz:fenced-for` mark, `None` for a copy fenced some other way.
     Fenced {
@@ -71,13 +77,17 @@ enum Dataset {
         fenced_for: Option<Server>,
     },
     /// `<pool>/ployz-mirror/<vol>/fs`: read-only, the last point pulled.
-    Mirror { writes: u8 },
+    Mirror {
+        writes: u8,
+    },
+    Nothing,
 }
 
 impl Dataset {
     const fn writes(self) -> u8 {
         match self {
             Self::Root { writes } | Self::Fenced { writes, .. } | Self::Mirror { writes } => writes,
+            Self::Nothing => 0,
         }
     }
 
@@ -85,7 +95,15 @@ impl Dataset {
     const fn sends(self) -> Option<u8> {
         match self {
             Self::Root { writes } | Self::Fenced { writes, .. } => Some(writes),
-            Self::Mirror { .. } => None,
+            Self::Mirror { .. } | Self::Nothing => None,
+        }
+    }
+
+    /// What `admit_plain_mounts` finds on the Server a Deploy mounts the Volume on.
+    const fn initial_root(self) -> InitialRoot {
+        match self {
+            Self::Root { .. } => InitialRoot::Matching,
+            Self::Fenced { .. } | Self::Mirror { .. } | Self::Nothing => InitialRoot::Missing,
         }
     }
 }
@@ -151,6 +169,8 @@ struct Unsafe {
     unfences_a: bool,
     /// A never boots again after losing power.
     a_lost_for_good: bool,
+    /// A first copy counts a Server that doesn't answer as holding none.
+    first_copy_past_silence: bool,
 }
 
 /// What the world may do besides the Move to B. The proof runs with all of it; each
@@ -173,6 +193,8 @@ struct World {
     writes: bool,
     /// Servers lose power and boot again.
     power_cuts: bool,
+    /// Only A holds the Volume at the start, and a Deploy mounts it on C as if it were new.
+    first_copy: bool,
 }
 
 impl World {
@@ -183,6 +205,7 @@ impl World {
         other_deploy: true,
         writes: true,
         power_cuts: true,
+        first_copy: false,
     };
 
     const NONE: Self = Self {
@@ -192,6 +215,7 @@ impl World {
         other_deploy: false,
         writes: false,
         power_cuts: false,
+        first_copy: false,
     };
 }
 
@@ -224,6 +248,10 @@ struct State {
     lost_acked_write: bool,
     /// A fence for one Server was refused because A is fenced for the other.
     other_refused: bool,
+    /// A Deploy started A's Container while another Server was off.
+    started_past_silence: bool,
+    /// A Deploy's first copy on C was refused while another Server was off.
+    first_copy_refused: bool,
 }
 
 impl State {
@@ -241,6 +269,12 @@ impl State {
             Server::B => &mut self.b,
             Server::C => &mut self.c,
         }
+    }
+
+    fn another_is_off(&self, server: Server) -> bool {
+        [Server::A, Server::B, Server::C]
+            .into_iter()
+            .any(|other| other != server && self.node(other).powered_off)
     }
 
     const fn run(&self, run: Move) -> Run {
@@ -307,6 +341,8 @@ enum Action {
     Retry(Move),
     /// Another deploy starts A's Container, as a restart does.
     OtherStartsA,
+    /// A Deploy mounts the Volume on C, which holds nothing.
+    FirstCopyOnC,
     OtherStopsA,
     PowerCut(Server),
     Boot(Server),
@@ -317,6 +353,13 @@ enum Action {
 }
 
 impl VolumeFence {
+    /// `admit_plain_mounts` on `server`: whether a Server that is off refuses the mount.
+    fn waits_for_silent(&self, state: &State, server: Server) -> bool {
+        needs_every_answer(state.node(server).dataset.initial_root())
+            && !self.unsafe_.first_copy_past_silence
+            && state.another_is_off(server)
+    }
+
     fn move_actions(&self, state: &State, run: Move, actions: &mut Vec<Action>) {
         let a = state.a;
         let to = state.node(run.to());
@@ -380,7 +423,7 @@ impl VolumeFence {
                 next.other_refused = true;
                 next.set_phase(run, Phase::Failed);
             }
-            Dataset::Mirror { .. } => next.set_phase(run, Phase::Failed),
+            Dataset::Mirror { .. } | Dataset::Nothing => next.set_phase(run, Phase::Failed),
         }
     }
 }
@@ -390,8 +433,12 @@ impl Model for VolumeFence {
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
-        let mirror = Node {
-            dataset: Dataset::Mirror { writes: FIRST },
+        let elsewhere = Node {
+            dataset: if self.world.first_copy {
+                Dataset::Nothing
+            } else {
+                Dataset::Mirror { writes: FIRST }
+            },
             container: Container::Absent,
             powered_off: false,
         };
@@ -405,8 +452,8 @@ impl Model for VolumeFence {
                 container: Container::Running,
                 powered_off: false,
             },
-            b: mirror,
-            c: mirror,
+            b: elsewhere,
+            c: elsewhere,
             to_b: start,
             to_c: start,
             fencing: None,
@@ -414,6 +461,8 @@ impl Model for VolumeFence {
             two_writers: false,
             lost_acked_write: false,
             other_refused: false,
+            started_past_silence: false,
+            first_copy_refused: false,
         }]
     }
 
@@ -461,10 +510,16 @@ impl Model for VolumeFence {
             && state.fencing.is_none()
         {
             match a.container {
-                Container::Stopped => actions.push(Action::OtherStartsA),
+                Container::Stopped if !self.waits_for_silent(state, Server::A) => {
+                    actions.push(Action::OtherStartsA);
+                }
+                Container::Stopped => {}
                 Container::Running => actions.push(Action::OtherStopsA),
                 Container::RestartOnBoot | Container::Absent => {}
             }
+        }
+        if self.world.first_copy && !state.c.powered_off && state.c.dataset == Dataset::Nothing {
+            actions.push(Action::FirstCopyOnC);
         }
         if self.unsafe_.promotes_mirror_while_a_off
             && a.powered_off
@@ -531,7 +586,7 @@ impl Model for VolumeFence {
                         next.node_mut(to).dataset = Dataset::Mirror { writes: point };
                         next.set_phase(run, Phase::Pulled { point });
                     }
-                    Dataset::Fenced { .. } => {
+                    Dataset::Fenced { .. } | Dataset::Nothing => {
                         next.set_phase(run, Phase::Failed);
                     }
                 }
@@ -547,7 +602,7 @@ impl Model for VolumeFence {
                         next.set_phase(run, Phase::Landed);
                     }
                     Dataset::Root { .. } => next.set_phase(run, Phase::Landed),
-                    Dataset::Mirror { .. } | Dataset::Fenced { .. } => {
+                    Dataset::Mirror { .. } | Dataset::Fenced { .. } | Dataset::Nothing => {
                         next.set_phase(run, Phase::Failed);
                     }
                 }
@@ -572,7 +627,20 @@ impl Model for VolumeFence {
             Action::OtherStartsA => {
                 if matches!(next.a.dataset, Dataset::Root { .. }) {
                     next.a.container = Container::Running;
+                    next.started_past_silence |= state.another_is_off(Server::A);
                 }
+            }
+            Action::FirstCopyOnC => {
+                let a_answers_that_it_holds_the_volume = !state.a.powered_off;
+                if a_answers_that_it_holds_the_volume {
+                    return None;
+                }
+                if self.waits_for_silent(state, Server::C) {
+                    next.first_copy_refused = true;
+                    return Some(next);
+                }
+                next.c.dataset = Dataset::Root { writes: 0 };
+                next.c.container = Container::Running;
             }
             Action::OtherStopsA => next.a.container = Container::Stopped,
             Action::PowerCut(server) => {
@@ -618,11 +686,24 @@ impl Model for VolumeFence {
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
-        vec![
+        let mut properties = vec![
             Property::always("no TwoWriters", |_, state: &State| !state.two_writers),
             Property::always("no LostAckedWrite", |_, state: &State| {
                 !state.lost_acked_write
             }),
+            Property::sometimes(
+                "a Deploy starts the writer while another Server is off",
+                |_, state: &State| state.started_past_silence,
+            ),
+        ];
+        if self.world.first_copy {
+            properties.push(Property::sometimes(
+                "a first copy is refused while another Server is off",
+                |_, state: &State| state.first_copy_refused,
+            ));
+            return properties;
+        }
+        properties.extend([
             Property::sometimes(
                 "a Move finishes and its destination takes a write",
                 |_, state: &State| {
@@ -644,7 +725,8 @@ impl Model for VolumeFence {
                     })
                 },
             ),
-        ]
+        ]);
+        properties
     }
 }
 
@@ -686,6 +768,43 @@ mod tests {
         println!(
             "volume_fence: {} unique states, no TwoWriters, no LostAckedWrite, every witness reached",
             checker.unique_state_count()
+        );
+    }
+
+    const FIRST_COPY: World = World {
+        other_deploy: true,
+        writes: true,
+        power_cuts: true,
+        first_copy: true,
+        ..World::NONE
+    };
+
+    #[test]
+    fn a_first_copy_waits_for_a_server_that_is_off_and_the_writer_does_not() {
+        VolumeFence {
+            world: FIRST_COPY,
+            unsafe_: Unsafe::default(),
+        }
+        .checker()
+        .threads(1)
+        .spawn_bfs()
+        .join()
+        .assert_properties();
+    }
+
+    #[test]
+    fn a_first_copy_made_past_a_silent_server_runs_without_the_writes() {
+        let steps = shortest(
+            FIRST_COPY,
+            Unsafe {
+                first_copy_past_silence: true,
+                ..Unsafe::default()
+            },
+            "no LostAckedWrite",
+        );
+        assert!(
+            steps.contains("PowerCut(A)") && steps.contains("FirstCopyOnC"),
+            "{steps}"
         );
     }
 
