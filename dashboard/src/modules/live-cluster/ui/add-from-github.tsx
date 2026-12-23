@@ -56,7 +56,6 @@ function Repositories(props: Props & { onClose: () => void }) {
           <EmptyDescription>An owner or admin can connect one.</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          {/* A new tab, so this visit stays connected to the Servers. Coming back here reads the accounts again. */}
           <Button nativeButton={false} render={<a href={`/cloud/${organizationSlug}/~/settings?section=github`} target="_blank" rel="noopener" />}>Open GitHub settings</Button>
         </EmptyContent>
       </Empty>
