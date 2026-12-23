@@ -7,7 +7,6 @@ import type {
   ContainerResources, HealthcheckSpec, PatchChange, PatchEdit, PatchReplicas, Placement, PreDeployHook, RestartPolicy,
   UpdateConfig, UpdateOrder,
 } from "@ployz/sdk";
-import { Schema } from "effect";
 import { useState } from "react";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -16,7 +15,10 @@ import { Label } from "#/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Textarea } from "#/components/ui/textarea";
 import { type CanvasService, stagedValue } from "../environment-model";
-import { type CheckDraft, type CheckKind, checkDraft, checkOf, hookDraft, hookOf, refusal } from "../settings-values";
+import {
+  BYTES_PER_GB, type CheckDraft, type CheckKind, checkDraft, checkOf, defaultPort, hookDraft, hookOf, keepIn, keptIn, MAX_RETRIES, NANOS_PER_CPU, refusal,
+  regionCount,
+} from "../settings-values";
 
 type FieldProps = { service: CanvasService; disabled: boolean; onStage: (edit: PatchEdit) => void };
 
@@ -111,16 +113,6 @@ function NumberBox({ id, label, value, suffix, staged, disabled, onCommit }: {
   );
 }
 
-const isText = Schema.is(Schema.String);
-
-/** The port an HTTP check probes when none is set: the domains' port, else PORT, else 8080, as lowering picks it. */
-function defaultPort(service: CanvasService): string {
-  const routed = service.spec.ports.flatMap((port) => port.mode === "ingress" || port.mode === "ingress_login" ? [port.container_port] : []);
-  if (routed.length > 0 && routed.every((port) => port === routed[0])) return String(routed[0]);
-  const declared = service.spec.container.environment["PORT"];
-  return isText(declared) && /^\d+$/u.test(declared) ? declared : "8080";
-}
-
 const CHECK_KINDS = [
   { value: "image", label: "The image's own" },
   { value: "http", label: "HTTP path" },
@@ -136,7 +128,7 @@ export function HealthcheckField(props: FieldProps) {
 }
 
 function HealthcheckForm({ service, disabled, onStage, field }: FieldProps & { field: ReturnType<typeof setting<"healthcheck">> }) {
-  const port = defaultPort(service);
+  const port = defaultPort(service.spec);
   const shown = checkDraft(field.now, port);
   const [draft, setDraft] = useState(shown);
   const [problem, setProblem] = useState<string | null>(null);
@@ -177,9 +169,6 @@ function HealthcheckForm({ service, disabled, onStage, field }: FieldProps & { f
   );
 }
 
-const NANOS_PER_CPU = 1e9;
-const BYTES_PER_GB = 1e9;
-
 /** The most CPU and memory each copy may use. */
 export function LimitsField({ service, disabled, onStage }: FieldProps) {
   const field = setting(service, "resources", service.spec.container.resources);
@@ -217,9 +206,6 @@ const RESTARTS = [
   { value: "always", label: "Always" },
   { value: "no", label: "Never" },
 ] as const satisfies ReadonlyArray<{ value: RestartName; label: string }>;
-
-/** The retries `ployz.ts` gives an on-failure policy with none set. */
-const MAX_RETRIES = 10;
 
 const SIGNALS = ["SIGTERM", "SIGINT", "SIGQUIT", "SIGHUP", "SIGUSR1", "SIGUSR2", "SIGWINCH"] as const;
 const AUTO = "auto";
@@ -327,12 +313,7 @@ function PreDeploy({ hook, disabled, onStage }: { hook: ReturnType<typeof settin
   );
 }
 
-const REGION_LABEL = "node.labels.region==";
 const ANY = "";
-
-/** The one region `constraints` keep a Service in, as `Region::required_by` reads it, or ANY. */
-const keptIn = (constraints: ReadonlyArray<string>) =>
-  constraints.find((constraint) => constraint.startsWith(REGION_LABEL))?.slice(REGION_LABEL.length) ?? ANY;
 
 /**
  * Where the Service's copies run: one region, kept by a placement constraint as `Region::keep` writes it, or the
@@ -351,11 +332,9 @@ export function RegionField({ service, regions, disabled, onStage }: FieldProps 
     );
   }
   if (counts.length > 0) return <RegionCounts key={JSON.stringify(counts)} replicas={replicas} counts={counts} disabled={disabled} onStage={onStage} />;
-  const kept = keptIn(placement.now.constraints);
+  const kept = keptIn(placement.now) ?? ANY;
   const items = [{ value: ANY, label: "Any region" }, ...[...new Set([...regions, ...(kept === ANY ? [] : [kept])])].sort().map((region) => ({ value: region, label: region }))];
-  const pick = (region: string) => onStage(placement.edit({
-    constraints: [...placement.now.constraints.filter((constraint) => !constraint.startsWith(REGION_LABEL)), ...(region === ANY ? [] : [`${REGION_LABEL}${region}`])],
-  }));
+  const pick = (region: string) => onStage(placement.edit(keepIn(placement.now, region === ANY ? null : region)));
   return (
     <section className="flex flex-col gap-2">
       <Heading staged={placement.staged}>Region</Heading>
@@ -373,13 +352,9 @@ function RegionCounts({ replicas, counts, disabled, onStage }: {
 }) {
   const [problem, setProblem] = useState<string | null>(null);
   const commit = (region: string, text: string) => {
-    const count = Number(text);
-    if (!Number.isInteger(count) || count < 1) return setProblem("A region runs at least one copy.");
-    const regions = { ...replicas.now.regions, [region]: count };
-    const total = Object.values(regions).reduce((sum, each) => sum + each, 0);
-    const why = refusal({ field: "replicas", value: total });
-    setProblem(why);
-    if (why === null) onStage(replicas.edit({ ...replicas.now, mode: { mode: "replicated", replicas: total }, regions }));
+    const next = regionCount(replicas.now, region, Number(text));
+    setProblem(next.ok ? null : next.why);
+    if (next.ok) onStage(replicas.edit(next.value));
   };
   return (
     <section className="flex flex-col gap-2">

@@ -2,12 +2,13 @@ import "@tanstack/react-start/server-only";
 import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { dropShipped, environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
+import { plainOverSecret } from "#/modules/drafts/proposed-changes";
 import { pendingImage, type StagedSource, type StagedSources, sourcesIn } from "#/modules/drafts/staged-source";
 import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
 import { type Caller, throughAgent } from "#/modules/identity/actor";
 import { Database } from "#/server/database.server";
-import { NotFound, Validation } from "#/server/public-error";
+import { Conflict, NotFound, Validation } from "#/server/public-error";
 
 /** A Patch bigger than this is refused: a person reviews every line of it before signing. */
 const MAX_PATCH_BYTES = 256 * 1024;
@@ -72,19 +73,52 @@ export const parsePatch = (json: string, namespace: string) =>
 
 export const emptyPatch = (namespace: string): Patch => ({ namespace });
 
+const notProposed = (message: string) => new Validation({ message: `${message} Nothing was proposed.`, field: "patch", userFacing: true });
+
 /**
- * A Patch someone other than the person staging it offers, from a link or an agent. It may neither add a Service nor
+ * A whole Patch someone other than the person staging it sends, from a link or the CLI. It may neither add a Service nor
  * change whose Sealed values a Service opens: either, beside another Service's ciphertext, would hand that Service's
  * secrets to an image the sender chose.
  */
 export const offered = (patch: Patch) => {
   if ((patch.new ?? []).length > 0) {
-    return Effect.fail(new Validation({ message: "A proposal can't add a Service. Add it with ployz service add. Nothing was proposed.", field: "patch", userFacing: true }));
+    return Effect.fail(notProposed("A proposal can't add a Service. Add it with ployz service add."));
   }
   return Object.values(patch.services ?? {}).some((change) => "edit" in change && change.edit.edits.some((edit) => "sealed_identity" in edit))
-    ? Effect.fail(new Validation({ message: "A proposal can't change whose secrets a Service opens. Set that with ployz. Nothing was proposed.", field: "patch", userFacing: true }))
+    ? Effect.fail(notProposed("A proposal can't change whose secrets a Service opens. Set that with ployz."))
     : Effect.succeed(patch);
 };
+
+const isPlain = Schema.is(Schema.String);
+
+/** Why `spec` could open something the Environment already keeps, or null when all it runs is its own image. */
+const reaches = (spec: RequestedServiceSpec) => {
+  const values = [...Object.values(spec.container.environment), ...Object.values(spec.pre_deploy?.environment ?? {})];
+  if (!values.every(isPlain)) return `${spec.name} can't start with a secret from a proposal. Leave it out, and ask a person to set it with ployz set --secret.`;
+  if (spec.container.sealed_identity !== undefined) return `${spec.name} can't open another Service's secrets. Ask a person to set the ones it needs with ployz set --secret.`;
+  if (spec.volumes.length > 0 || spec.mounts.length > 0) return `${spec.name} can't mount a volume from a proposal. Ask a person to add it with ployz service add --volume.`;
+  return null;
+};
+
+/**
+ * A Patch Cloud built from an agent's changes. Unlike one {@link offered} whole, it may add a Service, but only one that
+ * reaches nothing already here: beside another Service's secrets or data, an image the agent chose would hand them over.
+ * No running Service may take a Sealed value or change whose it opens either.
+ */
+export const offeredByAgent = (patch: Patch) => Effect.gen(function* () {
+  const { new: added = [], ...edits } = patch;
+  yield* offered(edits);
+  const problem = added.map(reaches).find((why) => why !== null);
+  if (problem !== undefined) return yield* notProposed(problem);
+  const seals = Object.values(patch.services ?? {}).some((change) => "edit" in change
+    && change.edit.edits.some((edit) => "var" in edit && edit.var.to !== null && !isPlain(edit.var.to)));
+  if (seals) return yield* notProposed("A proposal can't carry a secret. Ask a person to set it with ployz set --secret.");
+  return patch;
+});
+
+/** The first new Service in `patch` that `staged` also adds: staging one would replace the other's draft. */
+export const alreadyAdded = (patch: Patch, staged: Patch) =>
+  (patch.new ?? []).find((spec) => (staged.new ?? []).some((draft) => draft.name === spec.name))?.name ?? null;
 
 export const patchIsEmpty = (patch: Patch) =>
   Object.keys(patch.services ?? {}).length === 0 && (patch.new ?? []).length === 0;
@@ -138,13 +172,16 @@ const EDIT_ATTEMPTS = 5;
 /**
  * Apply `actions` to the Environment's staging and save it, as one edit: each one the way `ployz set` stages it. An
  * editor that saved in between is kept, and the edit lands on top of theirs. `picked` is where Services the edit adds
- * build from.
+ * build from. `clash` says why the edit can't land on what is staged, asked of the very staging it lands on.
  */
 export const editStaging = Effect.fn("Drafts.editStaging")(function* (
   organizationId: string, namespace: string, actions: ReadonlyArray<StageAction>, author: DraftAuthor, picked: StagedSources = {},
+  clash: (staged: Patch) => string | null = () => null,
 ) {
   for (let attempt = 1; ; attempt += 1) {
     const current = yield* readStaging(organizationId, namespace);
+    const why = clash(current.patch);
+    if (why !== null) return yield* new Conflict({ message: why, userFacing: true });
     const patch = yield* Effect.try({
       try: () => actions.reduce<Patch>((staged, action) => stagePatch(staged, action), current.patch),
       catch: (cause) => new Validation({ message: cause instanceof Error ? cause.message : String(cause), userFacing: true }),
@@ -216,11 +253,18 @@ export const listDrafts = Effect.fn("Drafts.list")(function* (organizationId: st
   return { staged, proposals: rows.filter((row) => row.kind === "proposal" && row.closedAt === null).map(proposalOf) };
 });
 
+/** Whether a person chose every value themselves, so one may make a secret plain. */
+const offeredByPerson = ({ kind }: DraftAuthor) => kind === "person" || kind === "import";
+
 /** Offer `patch` to the Environment's people. With a `sourceKey`, a second offer from the same source is the first one. */
 export const propose = Effect.fn("Drafts.propose")(function* (
   organizationId: string,
   proposal: { readonly patch: Patch; readonly title: string | null; readonly author: DraftAuthor; readonly sourceKey?: string; readonly skipped?: ReadonlyArray<ImportSkip> },
 ) {
+  if (!offeredByPerson(proposal.author)) {
+    const why = plainOverSecret(proposal.patch, (yield* readStaging(organizationId, proposal.patch.namespace)).patch);
+    if (why !== null) return yield* notProposed(`${why}.`);
+  }
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.insert(draftPatch).values({
     organizationId,
@@ -269,7 +313,11 @@ export const takeProposal = Effect.fn("Drafts.takeProposal")(function* (organiza
   return yield* database.transaction(Effect.gen(function* () {
     const [held] = yield* closeProposal(organizationId, id);
     if (held === undefined) return yield* new NotFound({ message: "No such proposal. Someone may have taken or dropped it." });
-    return yield* editStaging(organizationId, proposal.namespace, actionsOf(proposal.patch), author);
+    return yield* editStaging(organizationId, proposal.namespace, actionsOf(proposal.patch), author, {}, (staged) => {
+      const added = alreadyAdded(proposal.patch, staged);
+      if (added !== null) return `${added} is already staged as a new Service. Discard one of them first.`;
+      return offeredByPerson(proposal.author) ? null : plainOverSecret(proposal.patch, staged);
+    });
   }));
 });
 
