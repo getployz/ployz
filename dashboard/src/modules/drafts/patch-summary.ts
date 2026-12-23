@@ -1,6 +1,6 @@
 import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { Schema } from "effect";
-import { sourceLine, type StagedSource, type StagedSources } from "./staged-source";
+import { sourceLine, sourceOf, type StagedSource, type StagedSources } from "./staged-source";
 
 const FIELD_NAMES = {
   image: "image",
@@ -47,11 +47,11 @@ const isBlank = (value: SpecValue) =>
  * Every setting of a new Service a person would sign: what it opens and runs as, its secrets as only that. Nothing
  * is left out for being rare, since a rare setting (privileged, a capability, a mount) is what grants the most.
  */
-const newSpecLines = (spec: RequestedServiceSpec, source: StagedSource | undefined) => {
+const newSpecLines = (spec: RequestedServiceSpec, source: StagedSource | null) => {
   const { container, ...service } = spec;
   const { environment, sealed_identity: sealedIdentity, image, ...rest } = container;
   return [
-    source === undefined ? { field: "image", from: "new Service", to: image } : { field: "source", from: "new Service", to: sourceLine(source) },
+    source === null ? { field: "image", from: "new Service", to: image } : { field: "source", from: "new Service", to: sourceLine(source) },
     ...(sealedIdentity === undefined ? [] : [{ field: "sealed identity", from: "new Service", to: shown(sealedIdentity) }]),
     ...Object.entries(environment).map(([key, value]) => ({ field: `variable ${key}`, from: "new Service", to: shown(value) })),
     ...Object.entries(rest).flatMap(([field, value]) => isBlank(value) ? [] : [{ field, from: "new Service", to: shown(value) }]),
@@ -72,5 +72,5 @@ export const summarizePatch = (patch: Patch, sources: StagedSources = {}) => [
   ...Object.entries(patch.services ?? {}).map(([id, change]) => "remove" in change
     ? { key: id, service: change.remove.name, id, changes: [{ field: "the Service", from: "runs", to: "removed" }] }
     : { key: id, service: change.edit.name, id, changes: change.edit.edits.map(valuesOf) }),
-  ...(patch.new ?? []).map((spec) => ({ key: `new:${spec.name}`, service: spec.name, id: null, changes: newSpecLines(spec, sources[spec.name]) })),
+  ...(patch.new ?? []).map((spec) => ({ key: `new:${spec.name}`, service: spec.name, id: null, changes: newSpecLines(spec, sourceOf(sources, spec.name)) })),
 ];

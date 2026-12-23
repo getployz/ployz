@@ -3,7 +3,7 @@
  * on it in Cloud's inbox, and each Service staged to start.
  */
 import type { ContainerObservation, DockerVolume, Patch, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec } from "@ployz/sdk";
-import type { StagedSource, StagedSources } from "#/modules/drafts/staged-source";
+import { sourceOf, type StagedSource, type StagedSources } from "#/modules/drafts/staged-source";
 import type { LiveNamespace } from "./live-cluster";
 
 export type Copy = {
@@ -56,7 +56,7 @@ export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (i
     }];
   });
   const staged = (patch.new ?? []).map((spec): CanvasService => ({
-    key: `new:${spec.name}`, id: null, name: spec.name, spec, copies: [], source: sources[spec.name] ?? null, edits: [], removing: false, isNew: true, mixed: false,
+    key: `new:${spec.name}`, id: null, name: spec.name, spec, copies: [], source: sourceOf(sources, spec.name), edits: [], removing: false, isNew: true, mixed: false,
   }));
   return [...running, ...staged];
 }
