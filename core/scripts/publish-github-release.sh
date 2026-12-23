@@ -26,7 +26,7 @@ release_assets() {
 
 release_create_flags() {
     local tag=$1
-    printf '%s\n' --draft
+    printf '%s\n' --draft --verify-tag
     if beta_release_tag "$tag"; then
         printf '%s\n' --prerelease
     fi

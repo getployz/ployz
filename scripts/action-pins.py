@@ -10,16 +10,29 @@ LOCAL = re.compile(r"\s*(?:- )?uses: \./\S+")
 # core/scripts/pin-builder.sh moves getployz/build's commit, which no version tag names.
 OURS = re.compile(r"\s*(?:- )?uses: getployz/\S+@[0-9a-f]{40}")
 PINNED = re.compile(r"\s*(?:- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d\S*")
+# A bare name can be a branch or a tag. `commit` is what our reusable workflows check out.
+REF = re.compile(r"""(?:[^#]*[{,])?\s*['"]?(?:ref|commit)['"]?\s*:\s*[^\s#]""")
+COMMIT = r"(?:[\w-]+\.)+(?:sha|commit)"
+RESOLVED = re.compile(rf"\s*(?:ref|commit): (?:refs/(?:heads|tags)/\S.*|\$\{{\{{ {COMMIT}(?: \|\| {COMMIT})* \}}\}})")
+
+
+def problem(line: str) -> str | None:
+    if USES.match(line) and not any(form.fullmatch(line) for form in (LOCAL, OURS, PINNED)):
+        return ("A tag can move to hostile code. Pin the full commit and name its version: "
+                "uses: owner/action@<40-character commit> # v1.2.3")
+    if REF.match(line) and not RESOLVED.fullmatch(line):
+        return ("A bare name can be a branch or a tag. Check out a commit, such as ${{ inputs.commit || github.sha }}, "
+                "or a full refs/tags/<tag>")
+    return None
 
 
 def problems(root: Path) -> list[str]:
     files = subprocess.run(["git", "ls-files", ".github/workflows", "*action.yml", "*action.yaml"],
                            cwd=root, capture_output=True, text=True, check=True).stdout.splitlines()
-    return [f"{rel}:{number}: {line.strip()}\n  A tag can move to hostile code. Pin the full commit and name its "
-            "version: uses: owner/action@<40-character commit> # v1.2.3"
+    return [f"{rel}:{number}: {line.strip()}\n  {found}"
             for rel in files
             for number, line in enumerate((root / rel).read_text().splitlines(), 1)
-            if USES.match(line) and not any(form.fullmatch(line.rstrip()) for form in (LOCAL, OURS, PINNED))]
+            if (found := problem(line.rstrip()))]
 
 
 if __name__ == "__main__":

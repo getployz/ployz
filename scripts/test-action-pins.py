@@ -50,6 +50,29 @@ class ActionPinsTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertFalse(flagged(line))
 
+    def test_a_checkout_of_a_bare_name_fails(self):
+        for line in [
+            "          ref: ${{ env.RELEASE_TAG }}",
+            "          ref: ${{ inputs.release-tag || github.sha }}",
+            "          ref: ${{ github.ref_name }}",
+            "          ref: 'v1.2.3'",
+            "        with: {fetch-depth: 0, ref: v1.2.3}",
+            "          ref: >-\n            ${{ inputs.tag }}",
+            "      commit: ${{ inputs.tag || github.ref_name }}",
+        ]:
+            with self.subTest(line=line):
+                self.assertTrue(flagged(line))
+
+    def test_a_checkout_of_a_commit_or_full_ref_passes(self):
+        for line in [
+            "          ref: ${{ inputs.commit || github.sha }}",
+            "          ref: ${{ needs.tag.outputs.sha }}",
+            "          ref: refs/tags/${{ env.RELEASE_TAG }}",
+            "      commit:\n        type: string",
+        ]:
+            with self.subTest(line=line):
+                self.assertFalse(flagged(line))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,7 +45,7 @@ grep -Fq 'release asset set differs' "$TMP/error"
 touch "$TMP/dist/checksums.txt.minisig"
 PATH="$TMP/bin:$PATH" DIST="$TMP/dist" bash "$ROOT/scripts/publish-github-release.sh" v1.2.3
 grep -Fq 'checksums.txt.minisig' "$GH_CALLS"
-grep -Fq 'release create v1.2.3 --draft' "$GH_CALLS"
+grep -Fq 'release create v1.2.3 --draft --verify-tag' "$GH_CALLS"
 rm "$GH_CALLS"
 # Every script reads the manifest: a row whose archive the release lacks is refused by each of them.
 cp "$RELEASE_ARCHIVES_FILE" "$TMP/release-archives.txt"

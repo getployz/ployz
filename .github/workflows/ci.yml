@@ -95,7 +95,7 @@ jobs:
         run: |
           bash dashboard/scripts/install-actionlint.sh "$RUNNER_TEMP/ployz-tools"
           "$RUNNER_TEMP/ployz-tools/actionlint"
-      - name: Keep every action pinned to a commit
+      - name: Keep every action pinned to a commit, and every checkout on a commit or full ref
         run: python3 scripts/test-action-pins.py && python3 scripts/action-pins.py
       - name: Check routing and the required result
         run: python3 scripts/test-ci.py && python3 scripts/test-verify-drift.py
