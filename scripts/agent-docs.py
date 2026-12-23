@@ -176,7 +176,8 @@ def symbols_in_code(root: Path, names: set[str]) -> set[str]:
     found = set()
     words = {n.split("::")[-1] for n in names}
     pattern = "|".join(sorted(re.escape(w) for w in words))
-    out = subprocess.run(["git", "grep", "-hwE", pattern, "--", "core", "dashboard", "minter", "scripts", ".agents",
+    out = subprocess.run(["git", "grep", "-hwE", pattern, "--", "core", "dashboard", "minter", "approvals", "scripts",
+                          ".agents",
                           ":!*.md", ":!**/docs/**", ":!scripts/*agent-docs.py"], cwd=root, capture_output=True, text=True).stdout
     present = {w for line in out.splitlines() if not COMMENT.match(line)
                for w in re.findall(r"\w+", COMMENT.sub("", line)) if w in words}

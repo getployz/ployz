@@ -207,6 +207,38 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # The approval page takes its WASM from the SDK job, so a change to the SDK is tested against the page too.
+  approvals:
+    name: Approval page
+    needs: sdk
+    if: ${{ !inputs.image-only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: approvals
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: approvals/package.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: approvals/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.sdk.outputs.name }}
+          run-id: ${{ needs.sdk.outputs.run-id || github.run_id }}
+          github-token: ${{ needs.sdk.outputs.run-id && github.token || '' }}
+          path: core/crates/ployz-sdk
+      - run: pnpm typecheck
+      - run: pnpm test
+
   # Main's run publishes ployz-cloud:<sha> for the commit each push lands, so a deploy can pin any of them. The
   # queue lands up to five PRs in one push, and only its last commit gets an image.
   publish:

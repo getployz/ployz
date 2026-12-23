@@ -38,6 +38,7 @@ class CiTest(unittest.TestCase):
             (["core/crates/ployz-model/src/value.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
             (["minter/src/routes.ts"], {"contracts", "minter"}),
             (["minter/pnpm-lock.yaml"], {"contracts", "minter"}),
+            (["approvals/src/main.ts"], {"contracts", "cloud"}),
             (["dashboard/uptime/src/main.rs"], {"contracts", "uptime"}),
             (["dashboard/uptime/Cargo.lock"], {"contracts", "uptime"}),
             (["dashboard/uptime/Dockerfile"], {"contracts", "uptime"}),

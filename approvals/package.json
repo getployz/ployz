@@ -1,0 +1,24 @@
+{
+  "name": "ployz-approvals",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "5.2.9",
+    "@fontsource-variable/geist-mono": "5.2.8",
+    "@ployz/sdk": "link:../core/crates/ployz-sdk",
+    "@types/node": "26.0.1",
+    "typescript": "7.0.1-rc",
+    "vite": "8.2.6",
+    "vitest": "4.1.12"
+  }
+}

@@ -1,0 +1,108 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+/* The dashboard's tokens (dashboard/src/styles.css) and type scale. */
+:root {
+  color-scheme: light dark;
+  --background: #ffffff;
+  --foreground: #111111;
+  --primary: #111111;
+  --primary-foreground: #ffffff;
+  --muted: #f2f2f2;
+  --muted-foreground: #666666;
+  --border: #dedede;
+  --ring: #737373;
+  --destructive: hsl(1 62% 44%);
+  --destructive-foreground: #ffffff;
+  --destructive-soft: hsl(1 68% 95%);
+  --destructive-border: hsl(1 64% 85%);
+  --warning: hsl(44 90% 26%);
+  --warning-soft: hsl(44 78% 90%);
+  --warning-border: hsl(44 78% 80%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+    --primary: #ededed;
+    --primary-foreground: #0a0a0a;
+    --muted: #262626;
+    --muted-foreground: #a1a1a1;
+    --border: #333333;
+    --ring: #8f8f8f;
+    --destructive: hsl(1 62% 80%);
+    --destructive-foreground: #0a0a0a;
+    --destructive-soft: hsl(1 45% 12%);
+    --destructive-border: hsl(1 55% 20%);
+    --warning: hsl(44 78% 72%);
+    --warning-soft: hsl(44 40% 10%);
+    --warning-border: hsl(44 50% 16%);
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font: 400 16px/1.5 "Geist Variable", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+#app { max-width: 640px; margin: 0 auto; padding: 16px 16px 48px; }
+header { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0 24px; font-size: 14px; font-weight: 500; }
+h1 { margin: 0 0 8px; font-size: 24px; font-weight: 600; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
+h2 { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+h3 { margin: 16px 0 4px; font-size: 14px; font-weight: 500; }
+p { margin: 8px 0; overflow-wrap: anywhere; }
+ul { margin: 8px 0 0; padding: 0; list-style: none; }
+ul.plain { padding-left: 20px; list-style: disc; }
+section { margin-top: 24px; }
+code, .value, pre, #cluster, #code { font-family: "Geist Mono Variable", ui-monospace, monospace; font-size: 14px; font-variant-ligatures: none; }
+code { font-weight: 500; }
+a { color: inherit; }
+
+.muted { color: var(--muted-foreground); }
+.small { font-size: 14px; }
+.lead { margin: 0; }
+
+.note { color: var(--warning); font-size: 14px; }
+.note:empty { display: none; }
+
+li { padding: 12px 0; border-top: 1px solid var(--border); }
+ul.plain li { padding: 4px 0; border: 0; }
+.what { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.change { font-size: 14px; overflow-wrap: anywhere; }
+.value { white-space: pre-wrap; }
+del.value, del.said { color: var(--muted-foreground); }
+.said { font-style: italic; }
+.same { padding: 0 4px; font: 400 12px/1.5 "Geist Variable", system-ui, sans-serif; opacity: 0.75; }
+li p { margin: 4px 0 0; }
+.unsigned { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
+
+.check { padding: 16px; border: 1px solid var(--warning-border); border-radius: 12px; background: var(--warning-soft); }
+.check li { border-color: var(--warning-border); }
+li.unsigned { margin-top: 0; padding-top: 12px; }
+.check li:last-child { padding-bottom: 0; }
+.check .muted, .check del.value, del.said { color: inherit; opacity: 0.75; }
+.stop { border-color: var(--destructive-border); background: var(--destructive-soft); }
+.stop p { margin: 0; }
+.stop p + p { margin-top: 8px; }
+
+details { margin-top: 24px; border-top: 1px solid var(--border); padding-top: 16px; }
+summary { cursor: pointer; font-size: 14px; font-weight: 500; }
+pre { margin: 8px 0 0; padding: 12px; border-radius: 8px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+
+button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: inherit; font: 500 14px/1.5 "Geist Variable", system-ui, sans-serif; cursor: pointer; }
+button.quiet { min-height: 32px; margin-top: 8px; padding: 4px 12px; }
+button.approve { width: 100%; min-height: 48px; border: 0; background: var(--primary); color: var(--primary-foreground); font-size: 16px; }
+button:disabled { opacity: 0.5; cursor: default; }
+footer { margin-top: 24px; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+label { display: block; margin-top: 16px; font-size: 14px; font-weight: 500; }
+input { width: 100%; min-height: 44px; margin: 4px 0 8px; padding: 8px 12px; border: 1px solid var(--ring); border-radius: 8px; background: var(--background); color: inherit; font: 400 16px/1.5 "Geist Variable", system-ui, sans-serif; }
+
+.trust { background: var(--destructive-soft); }
+.trust .muted { color: inherit; }
+.trust button.approve { background: var(--destructive); color: var(--destructive-foreground); }
+.banner { display: inline-block; margin: 0 0 16px; padding: 4px 12px; border-radius: 8px; background: var(--destructive); color: var(--destructive-foreground); font-size: 14px; font-weight: 600; }

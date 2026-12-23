@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "scripts/comment-baseline.json"
-CODE = ("core/crates/*.rs", "dashboard/src/*.ts", "dashboard/src/*.tsx", "minter/src/*.ts")
+CODE = ("core/crates/*.rs", "dashboard/src/*.ts", "dashboard/src/*.tsx", "minter/src/*.ts", "approvals/src/*.ts")
 bytes_lint = runpy.run_path(str(Path(__file__).with_name("bytes-lint.py")))
 without_test_items = bytes_lint["without_test_items"]
 TEST = re.compile(bytes_lint["TEST"].pattern + r"|_tests/|\.test-fixture\.ts$|^core/crates/ployz-testkit/")
