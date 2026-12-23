@@ -7,20 +7,7 @@ import { Field, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Textarea } from "#/components/ui/textarea";
 import { type CanvasService, stagedValue } from "../environment-model";
-
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-/** A file's bytes as text, or null when they aren't UTF-8 and only ployz can change them. */
-export function configText(content: ReadonlyArray<number>): string | null {
-  try {
-    return decoder.decode(Uint8Array.from(content));
-  } catch {
-    return null;
-  }
-}
-
-const bytesOf = (text: string) => Array.from(new TextEncoder().encode(text));
+import { bytesOf, CONFIG_NAME, configText } from "../settings-values";
 
 /** Each file the Service has with its staged edits on it, and where it is mounted. */
 function filesOf(service: CanvasService) {
@@ -115,7 +102,7 @@ function ConfigFileDialog({ name: initialName, isNew, text: initialText, taken, 
   const [problem, setProblem] = useState<string | null>(null);
   const submit = () => {
     const typed = name.trim();
-    if (isNew && !NAME.test(typed)) return setProblem("A file name is letters, digits, dots, hyphens and underscores.");
+    if (isNew && !CONFIG_NAME.test(typed)) return setProblem("A file name is letters, digits, dots, hyphens and underscores.");
     if (isNew && taken.has(typed)) return setProblem(`${typed} already exists.`);
     const path = target.trim() === "" ? `/${typed}` : target.trim();
     if (isNew && !path.startsWith("/")) return setProblem("Mount it at an absolute path, such as /etc/app.toml.");
