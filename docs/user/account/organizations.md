@@ -90,8 +90,8 @@ When someone leaves or is removed, they lose the organization at once: its dashb
 CI keys, and their signed-in CLIs' access to its servers through Ployz Cloud. Their passkeys and
 devices stay trusted on the servers until an owner or admin removes them: removing someone asks
 for your passkey to do that, and **Removing from servers** lists anyone still waiting, with
-**Authenticate**. From the CLI, run `ployz device rm --left`. If they joined by invite and
-open it again, it says their membership ended.
+**Authenticate**. In the CLI, `ployz device rm --left` does it and
+asks. If they open their invite again, it says their membership ended.
 
 ## Let Ployz support in
 

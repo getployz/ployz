@@ -163,6 +163,31 @@ impl Mark for Unreached {
     }
 }
 
+/// The target didn't prove it holds the Cluster's Sealing Key, so the caller sent it nothing
+/// and counts nothing it said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClusterUnproven {
+    /// Its release can't prove it; an upgrade lets it.
+    pub outdated: bool,
+}
+
+impl Mark for ClusterUnproven {
+    const CREATES_OBJECT: bool = true;
+
+    fn insert(&self, fields: &mut Map<String, Value>) {
+        let why = if self.outdated { "outdated" } else { "refused" };
+        fields.insert("cluster_unproven".into(), Value::String(why.into()));
+    }
+
+    fn read(details: &Value) -> Option<Self> {
+        match details.get("cluster_unproven")?.as_str()? {
+            "outdated" => Some(Self { outdated: true }),
+            "refused" => Some(Self { outdated: false }),
+            _ => None,
+        }
+    }
+}
+
 /// A router could not dial the target of an unanswered call, so only small packets went
 /// its way. It marks an unanswered-target error and never makes details of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
