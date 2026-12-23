@@ -1,16 +1,12 @@
-import type { Patch, PatchConflict, RequestedServiceSpec, ResolvedServiceSpec, SignedLine, StagedFile } from "@ployz/sdk";
+import type { ContainerObservation, EnvValue, Patch, PatchConflict, PatchVolumes, RequestedServiceSpec, SignedLine, StagedFile } from "@ployz/sdk";
+import { patchVolumes } from "@ployz/sdk/authority";
 import { overlayPatch, patchTo, placeOf, signedLines, stagedFiles } from "@ployz/sdk/config";
 import { Refusal } from "./refusal.ts";
 import type { DeployRequest } from "./request.ts";
-import { rowsOf, type Row } from "./rows.ts";
+import { rowsOf, type Facts, type Row } from "./rows.ts";
+import type { Live } from "./servers.ts";
 import { lookalike, plain } from "./text.ts";
 import { unsaid } from "./unsaid.ts";
-
-export type Live = {
-  readonly installed: ReadonlyArray<ResolvedServiceSpec>;
-  /** The Servers that didn't say what they run. */
-  readonly silent: readonly string[];
-};
 
 export type ServiceChange = {
   readonly name: string;
@@ -37,6 +33,9 @@ export type Deploy = {
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 const names = new Intl.ListFormat("en");
 const ASK_AGAIN = "Review the change in Ployz Cloud, then ask again.";
+const EVERY_SERVER = "Check that every Server is online, then open this request again.";
+const ACTIVE = new Set(["running", "paused", "restarting"]);
+const isActive = ({ runtime }: ContainerObservation) => ACTIVE.has(runtime.state);
 
 function conflict({ service, kind }: PatchConflict): string {
   const name = plain(service);
@@ -57,7 +56,7 @@ function conflict({ service, kind }: PatchConflict): string {
 }
 
 /** `spec` with its tag set to the digest Cloud read for it, refusing a digest of anything else. */
-function pinned(spec: RequestedServiceSpec, pins: DeployRequest["pins"], lookedUp: Set<string>): RequestedServiceSpec {
+function pinned(spec: RequestedServiceSpec, pins: DeployRequest["pins"]): RequestedServiceSpec {
   const tag = spec.container.image;
   if (DIGEST.test(tag)) return spec;
   const pin = Object.hasOwn(pins, tag) ? pins[tag] : undefined;
@@ -65,7 +64,6 @@ function pinned(spec: RequestedServiceSpec, pins: DeployRequest["pins"], lookedU
   if (!pin.startsWith(`${tag}@`) || pin.length !== tag.length + 72 || !DIGEST.test(pin)) {
     throw new Refusal("Ployz Cloud named another image", [`${plain(spec.name)}: it asks for ${plain(tag)}, but the digest is for ${plain(pin)}.`], ASK_AGAIN);
   }
-  lookedUp.add(pin);
   return { ...spec, container: { ...spec.container, image: pin } };
 }
 
@@ -74,9 +72,10 @@ const twice = (all: readonly string[]) => all.find((name, at) => all.indexOf(nam
 
 const count = (many: number, one: string) => `${many} ${one}${many === 1 ? "" : "s"}`;
 
-function summarise(isNew: boolean, rows: readonly Row[]): string {
+function summarise(isNew: boolean, stopped: boolean, rows: readonly Row[]): string {
   const signed = rows.filter((row) => row.weight !== "unsigned");
   const variables = signed.filter((row) => row.name).length;
+  if (stopped) return "Not running now, so all of it is listed";
   if (isNew) return variables === 0 ? "New Service" : `New Service with ${count(variables, "variable")}`;
   const images = signed.some((row) => row.what === "New image" || row.what === "Runs a different program");
   const others = signed.length - variables - (images ? 1 : 0);
@@ -97,9 +96,19 @@ function reach(line: Extra): Row {
   }
 }
 
-const secretsOf = (spec: RequestedServiceSpec) => Object.entries({ ...spec.container.environment, ...spec.pre_deploy?.environment })
-  .filter(([, value]) => typeof value === "object" && ("sealed" in value || value.template.some((part) => typeof part === "object")))
-  .map(([key]) => plain(key)).sort();
+type Spec = Pick<RequestedServiceSpec, "container" | "pre_deploy">;
+
+const variablesOf = (spec: Spec) => [...Object.entries(spec.container.environment), ...Object.entries(spec.pre_deploy?.environment ?? {})];
+const sealedIn = (value: EnvValue) => typeof value === "string" ? [] : "sealed" in value ? [value] : value.template.filter((part) => typeof part === "object");
+const secretsOf = (spec: Spec) => [...new Set(variablesOf(spec).filter(([, value]) => sealedIn(value).length > 0).map(([key]) => plain(key)))].sort();
+
+/** Whether `spec` opens secrets that none of `own`, its running copies, does: another identity's, or ones more than one Service can open. */
+function opensMore(spec: Spec, own: readonly Spec[]): boolean {
+  const shared = (one: Spec) => variablesOf(one).flatMap(([, value]) => sealedIn(value)).filter(({ scope }) => scope === "shared").map(({ sealed }) => sealed);
+  const who = ({ container: { sealed_identity: identity } }: Spec) => identity == null ? null : `${identity.organization} ${identity.environment} ${identity.service}`;
+  const held = new Set(own.flatMap(shared));
+  return who(spec) !== null && !own.some((copy) => who(copy) === who(spec)) || shared(spec).some((sealed) => !held.has(sealed));
+}
 
 /** `rows` with what the Service holds beside each row that changes the code it runs. */
 function withHoldings(rows: readonly Row[], spec: RequestedServiceSpec): Row[] {
@@ -111,7 +120,9 @@ function withHoldings(rows: readonly Row[], spec: RequestedServiceSpec): Row[] {
 
 export function placeName(namespace: string): string {
   const place = placeOf(namespace);
-  return place.kind === "environment" ? `${place.project} / ${place.environment}` : plain(namespace);
+  if (place.kind !== "environment") return plain(namespace);
+  const named = `${place.project} / ${place.environment}`;
+  return namespace === `${place.project}--${place.environment}` ? named : `${named} (${plain(namespace)})`;
 }
 
 function shown(line: SignedLine): string {
@@ -125,6 +136,26 @@ function shown(line: SignedLine): string {
   }
 }
 
+const contentOf = (spec: Pick<RequestedServiceSpec, "configs"> | undefined, file: string) => spec?.configs.find(({ name }) => name === file)?.content;
+const unreadable = (error: unknown) => plain(error instanceof Error ? error.message : String(error));
+
+/** `specs` with the birth of each new Volume made here, never taken from the request, and what every other Volume holds. */
+function withVolumes(request: DeployRequest, specs: readonly RequestedServiceSpec[], live: Live): PatchVolumes[] {
+  const stranger = Object.entries(request.first_on).find(([, id]) => !live.servers.some((server) => server.id === id));
+  if (stranger !== undefined) throw new Refusal("This request names a Server you don't have", [`It starts the Volume ${plain(stranger[0])} there.`], ASK_AGAIN);
+  const [only, ...others] = live.servers;
+  const names = specs.flatMap(({ volumes }) => volumes).flatMap(({ source }) => source.kind === "provisioned" ? [source.name] : []);
+  const alone = only !== undefined && others.length === 0 ? Object.fromEntries(names.map((name) => [name, only.id])) : {};
+  try {
+    return patchVolumes({
+      namespace: request.patch.namespace, specs, containers: live.containers, first_on: { ...alone, ...request.first_on },
+      made_at: Date.now(), seed: [...crypto.getRandomValues(new Uint8Array(16))],
+    });
+  } catch (error) {
+    throw new Refusal("This page can't vouch for a Volume", [unreadable(error)], ASK_AGAIN);
+  }
+}
+
 /**
  * What `request` would make a passkey sign, read against what the Servers run now. Cloud's Patch only says what to
  * build: the rows come from comparing the finished specs with the Servers' own, so nothing signed goes unsaid.
@@ -132,52 +163,76 @@ function shown(line: SignedLine): string {
  * @throws {Refusal} when the change doesn't fit what runs, names no build, or leaves nothing to sign.
  */
 export function readDeploy(request: DeployRequest, live: Live): Deploy {
+  const { namespace } = request.patch;
+  const complete = live.silent.length === 0;
+  const copies = live.containers.filter((copy) => copy.namespace === namespace && copy.kind === "service_container");
+  const running = copies.filter(isActive).map((copy) => copy.resolved_spec);
+  const alive = new Set(running.map(({ service_id }) => service_id));
+  // As `ployz_client::patch::read_live` picks them: a stopped copy counts only when none of its Service runs.
+  const installed = [...running, ...copies.map((copy) => copy.resolved_spec).filter(({ service_id }) => !alive.has(service_id))];
+  const runningOf = (spec: RequestedServiceSpec) => running.filter(({ name }) => name === spec.name);
+
   let landed: ReturnType<typeof overlayPatch>;
   try {
-    landed = overlayPatch(request.patch, live.installed, live.silent.length === 0);
+    landed = overlayPatch(request.patch, installed, complete);
   } catch (error) {
-    throw new Refusal("This page can't read the change", [plain(error instanceof Error ? error.message : String(error))], ASK_AGAIN);
+    throw new Refusal("This page can't read the change", [unreadable(error)], ASK_AGAIN);
   }
   if (landed.conflicts.some(({ kind }) => kind.conflict === "unread")) {
-    throw new Refusal(`${names.format(live.silent)} didn't answer`, landed.conflicts.map(conflict), "Check that every Server is online, then open this request again.");
+    throw new Refusal(`${names.format(live.silent)} didn't answer`, landed.conflicts.map(conflict), EVERY_SERVER);
   }
   const repeated = twice([...landed.targets.map(({ spec }) => spec.name), ...landed.removals]);
   if (repeated !== undefined) throw new Refusal("This request names a Service twice", [`It holds two changes to ${plain(repeated)}.`], ASK_AGAIN);
   if (landed.conflicts.length > 0) throw new Refusal("This doesn't fit what your Servers run now", landed.conflicts.map(conflict), ASK_AGAIN);
 
-  const { namespace } = request.patch;
-  const lookedUp = new Set<string>();
-  const specs = landed.targets.filter((target) => !target.settled).map((target) => pinned(target.spec, request.pins, lookedUp));
-  if (specs.length === 0) {
+  const wanted = landed.targets.filter((target) => !target.settled).map((target) => pinned(target.spec, request.pins));
+  if (wanted.length === 0) {
     throw landed.removals.length === 0 ? new Refusal("Nothing to approve", ["Your Servers already run this."], "You can close this page.")
       : new Refusal("Nothing here needs your passkey", [`It only removes ${landed.removals.map(plain).join(", ")}.`], "Go back to Ployz Cloud.");
   }
+  const untold = complete ? [] : wanted.flatMap((spec) => {
+    const own = runningOf(spec);
+    if (own.length === 0) return [`${plain(spec.name)} doesn't run on any Server that answered.`];
+    return opensMore(spec, own) ? [`${plain(spec.name)} would open more secrets, and one that didn't answer may run the Service they belong to.`] : [];
+  });
+  if (untold.length > 0) throw new Refusal(`${names.format(live.silent)} didn't answer`, untold, EVERY_SERVER);
+  const reviewed = withVolumes(request, wanted, live);
+  const specs = reviewed.map(({ spec }) => spec);
 
   let patch: Patch;
   try {
-    patch = patchTo(namespace, specs, live.installed);
+    patch = patchTo(namespace, specs, running);
   } catch (error) {
-    throw new Refusal("This page can't show all of this change", [plain(error instanceof Error ? error.message : String(error))], "Deploy it with ployz deploy instead.");
+    throw new Refusal("This page can't show all of this change", [unreadable(error)], "Deploy it with ployz deploy instead.");
   }
-  const lines = signedLines(patch, live.installed, live.silent.length === 0, []);
-  const missing = specs.flatMap((spec) => unsaid(spec, live.installed.filter(({ name }) => name === spec.name), namespace, lines.filter(({ service }) => service.name === spec.name))
-    .map((field) => `${plain(spec.name)}: ${plain(field)}`));
+  // Every copy counts as a Service that holds secrets, a stopped or removed one too. A Service shown whole isn't its own neighbour.
+  const linesOf = (spec: RequestedServiceSpec) => {
+    const whole = runningOf(spec).length === 0;
+    const beside = copies.map((copy) => copy.resolved_spec).filter(({ name }) => !whole || name !== spec.name);
+    return signedLines(patch, beside, complete, []).filter(({ service }) => service.name === spec.name);
+  };
+  const all = reviewed.map((review) => ({ ...review, lines: linesOf(review.spec) }));
+  const missing = all.flatMap((review) => unsaid(review, runningOf(review.spec), namespace, review.lines).map((field) => `${plain(review.spec.name)}: ${plain(field)}`));
   if (missing.length > 0) throw new Refusal("This page can't show all of this change", missing, "Deploy it with ployz deploy instead.");
-  const services = specs.map((spec): ServiceChange => {
-    const own = lines.filter((line) => line.service.name === spec.name);
-    const isNew = own.some((line) => line.service.state === "new");
-    const fields = own.filter((line) => line.kind === "field");
-    const reaches = own.filter((line) => line.kind !== "field" && line.kind !== "removed").map(reach);
-    const rows = withHoldings([...reaches, ...rowsOf(fields, isNew, lookedUp)], spec);
+
+  const servers = new Map(live.servers.map(({ id, name }) => [id, name]));
+  const services = all.map(({ spec, volumes, placement_signed, lines }): ServiceChange => {
+    const own = runningOf(spec);
+    const isNew = own.length === 0;
+    const files = new Map([...new Set([...own.flatMap(({ configs }) => configs), ...spec.configs].map(({ name }) => name))].map((name) =>
+      [name, { from: contentOf(own[0], name), to: contentOf(spec, name) }] as const));
+    const facts: Facts = { isNew, placementSigned: placement_signed, volumes: spec.volumes.map(({ reference }) => volumes[reference]), servers, files };
+    const fields = lines.filter((line) => line.kind === "field");
+    const reaches = lines.filter((line) => line.kind !== "field" && line.kind !== "removed").map(reach);
+    const rows = withHoldings([...reaches, ...rowsOf(fields, facts)], spec);
     const odd = lookalike(spec.name, true);
     if (odd !== null) rows.unshift({ weight: "check", what: spec.name, name: true, details: [], note: odd, runsCode: false });
-    return { name: spec.name, summary: summarise(isNew, rows), rows };
+    return { name: spec.name, summary: summarise(isNew, copies.some(({ resolved_spec }) => isNew && resolved_spec.name === spec.name), rows), rows };
   });
   const touched = new Set<string>([...specs.map(({ name }) => name), ...landed.removals]);
-  const unchanged = [...new Set<string>(live.installed.map(({ name }) => name))].filter((name) => !touched.has(name)).map(plain).sort();
+  const unchanged = [...new Set<string>(installed.map(({ name }) => name))].filter((name) => !touched.has(name)).map(plain).sort();
   return {
     namespace, place: placeName(namespace), services, removals: landed.removals.map(plain), unchanged, specs,
-    exact: lines.map(shown), files: stagedFiles(patch, live.installed, live.silent.length === 0),
+    exact: all.flatMap(({ lines }) => lines).map(shown), files: stagedFiles(patch, running, complete),
   };
 }
-

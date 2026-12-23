@@ -15,6 +15,7 @@ test.each([
   ["a hidden character the Engine escaped", "good\\u{200b}.example", false],
   ["one Cyrillic letter in an address", "https://gоogle.com", false],
   ["a dot leader in an image", "nginx\u2024io", true],
+  ["a phonetic letter inside a longer value", "--host=ex\u0251mple.com --quiet", false],
   ["full-width letters", "ｎｇｉｎｘ", true],
   ["an accent in a name", "café", true],
 ])("%s is called out", (_, text, name) => {

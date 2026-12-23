@@ -8,7 +8,11 @@ Cloud says what it would like to change. The page works out the rest itself:
 - It builds the statement to sign and shows what changes. It never signs bytes Cloud sent.
 - It refuses a request with a field it doesn't know, a change that doesn't fit what runs, or a Cluster this browser hasn't added.
 - It compares the specs it would sign with what runs, value by value, and refuses when it has no line for a difference.
-- It names a Server that didn't answer, and never calls a Service new while one is silent.
+- It makes each new Volume itself and says which Server it starts on. Any Volume the request brings may hold data, so it's among the checks, with the Service that uses it.
+- It compares with running copies only. A Service with none is listed whole, though its secrets and Volumes still count as its own.
+- It names a Server that didn't answer. While one is silent it refuses a new Service, one no other Server runs, and one that would open more secrets.
+- It trusts a person's passkey only when it was made on the page's own domain.
+- It can't tell that a secret belonged to a Service no Server lists any more.
 
 Making a passkey here changes nothing about the passkeys you made on Ployz Cloud's domain. Your Servers keep accepting those until you remove them, so the page adds no protection before then. Ployz Cloud doesn't send anyone to this page yet.
 
@@ -49,4 +53,6 @@ Cloud keeps each request under an unguessable ID of 32 hex digits and opens `htt
 | `POST /approval/<id>/read-key` | Takes a signed step that lets this browser read the Servers for 29 days. Carries it to them and answers what each said |
 | `POST /approval/<id>/answer` | Takes a deploy's specs and signed versions, or a signed key step. Answers `{"refused": "why"}` when it's turned down |
 
-A deploy request holds `{v, kind: "deploy", cluster, servers, members, patch, pins}`, and a trust request `{v, kind: "trust", cluster, servers, members, key}`.
+A deploy request holds `{v, kind: "deploy", cluster, servers, members, patch, pins, first_on}`, and a trust request `{v, kind: "trust", cluster, servers, members, key}`. Leave `birth` out of a new Volume's source, and give the ID of the Server it starts on in `first_on`, by the Volume's name. A Cluster with one Server needs no `first_on`.
+
+The Servers must be able to prove the Cluster's key. The page names one that can't as not answering, so update a Server older than 0.5 first.

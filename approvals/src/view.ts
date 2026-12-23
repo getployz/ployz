@@ -28,25 +28,28 @@ export function refused(cluster: string | null, { title, reasons, next, setup }:
     setup && el("a", { href: "#/setup" }, "Add a Cluster"));
 }
 
-const LONG = 480;
+/** How much of what two values share stands beside the part that differs. */
+const BESIDE = 60;
 
-function value(text: string, kind: "from" | "to"): HTMLElement {
-  const node = el(kind === "from" ? "del" : "span", { class: "value" }, text);
-  if (text.length <= LONG) return node;
-  const head = text.slice(0, LONG / 2);
-  const tail = text.slice(-LONG / 4);
-  node.textContent = `${head} ⟨${text.length - head.length - tail.length} more characters⟩ ${tail}`;
-  const all = el("button", { type: "button", class: "link" }, "Show all of it");
-  all.addEventListener("click", () => {
-    node.textContent = text;
-    all.remove();
-  });
-  return el("span", {}, node, " ", all);
+/** `from` and `to`, each long stretch they share counted instead of written, so the part that changes is what shows. */
+function apart(from: string, to: string): Child[][] {
+  const [was, now] = [[...from], [...to]];
+  const most = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < most && was[head] === now[head]) head += 1;
+  let tail = 0;
+  while (tail < most - head && was.at(-1 - tail) === now.at(-1 - tail)) tail += 1;
+  const same = (count: number) => count > 0 && el("i", { class: "same" }, `${count} characters stay the same`);
+  const [before, after] = [head, tail].map((shared) => shared > BESIDE * 2 ? shared - BESIDE : 0) as [number, number];
+  return [was, now].map((text) => [same(before), text.slice(before, text.length - after).join(""), same(after)]);
 }
 
-const detailLine = ({ label, from, to }: Detail) => el("div", { class: "change" },
-  label !== undefined && el("span", { class: "muted" }, `${label} `),
-  from !== undefined && value(from, "from"), from !== undefined && " → ", value(to, "to"));
+function detailLine({ label, from, to }: Detail): HTMLElement {
+  const [was, now] = from === undefined ? [[], [to]] : apart(from, to);
+  return el("div", { class: "change" },
+    label !== undefined && el("span", { class: "muted" }, `${label} `),
+    from !== undefined && el("del", { class: "value" }, ...was ?? []), from !== undefined && " → ", el("span", { class: "value" }, ...now ?? []));
+}
 
 function row({ what, name, details, note, weight }: Row, service: string | null): HTMLElement {
   return el("li", {},

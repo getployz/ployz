@@ -3,8 +3,21 @@
  * lines into a few plain rows and says which ones to check. A field it has no words for is shown under its own name and
  * checked, so a new kind of change is never quiet.
  */
-import type { SignedLine } from "@ployz/sdk";
+import type { PatchVolumes, SignedLine } from "@ployz/sdk";
 import { lookalike, plain } from "./text.ts";
+
+/** What the page found out itself about the spec it would sign. A row rests on these, never on what a request calls them. */
+export type Facts = {
+  /** Whether the Service is shown whole, as nothing of it runs. */
+  readonly isNew: boolean;
+  readonly placementSigned: boolean;
+  /** In the order the spec lists its Volumes. */
+  readonly volumes: ReadonlyArray<PatchVolumes["volumes"][string] | undefined>;
+  /** Each Server's name by its ID. */
+  readonly servers: ReadonlyMap<string, string>;
+  /** Each config file by name, as it runs and as it would be signed. */
+  readonly files: ReadonlyMap<string, { readonly from: ReadonlyArray<number> | undefined; readonly to: ReadonlyArray<number> | undefined }>;
+};
 
 /**
  * - `check` adds trust, exposes data or runs other code, or has look-alike letters. It goes on top.
@@ -36,12 +49,13 @@ const LOADERS = /^(NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*|BASH_ENV|ENV|PATH|PYTHON
 /** What every new Service has of its own. The Engine says on a line apart when the secrets are another Service's. */
 const OWN = new Set(["name", "sealed_identity"]);
 
-/** The Engine's note that a secret decides which host a value reaches. */
-const HIDDEN_HOST = /\((its host is inside a secret|where this value goes depends on a secret not sealed on this computer)\)$/u;
+/** The Engine's note that a secret decides which host a value reaches, wherever in the line it stands. */
+const HIDDEN_HOST = /\((its host is inside a secret|where this value goes depends on a secret not sealed on this computer)\)/u;
 
 const SETTINGS: Readonly<Record<string, string>> = {
   cap_drop: "Powers it gives up", healthcheck: "Health check", hostname: "Host name", init: "Runs an init process",
-  labels: "Labels", mounts: "Mounted at", open_stdin: "Keeps input open", restart: "Restarts", stop_signal: "Stop signal",
+  labels: "Labels", mounts: "Mounted at", open_stdin: "Keeps input open", placement: "Which Servers may run it",
+  regions: "Which regions may run it", restart: "Restarts", rows: "Which regions may run it", stop_signal: "Stop signal",
   stop_timeout_secs: "Time to stop", tty: "Uses a terminal", user: "Runs as user",
   working_directory: "Working directory",
 };
@@ -50,16 +64,21 @@ const CHECKS: Readonly<Record<string, string>> = {
   pid_mode: "Sees the Server's processes", privileged: "Full control of the Server", sysctls: "Changes the Server's kernel settings",
 };
 const UNSIGNED: Readonly<Record<string, string>> = {
-  mode: "Copies", preferences: "Placement", pull_policy: "Image pulls", regions: "Copies by region", replicas: "Copies",
-  rows: "Copies", update: "Rollout",
+  mode: "Copies", placement: "Which Servers may run it", preferences: "Placement", pull_policy: "Image pulls",
+  regions: "Copies by region", rows: "Copies by region", update: "Rollout",
+  "resources.cpu_nanos": "CPU limit", "resources.memory_bytes": "Memory limit", "resources.memory_reservation_bytes": "Memory limit",
 };
-const LIMITS = new Set(["cpu_nanos", "memory_bytes", "memory_reservation_bytes", "shared_memory_bytes"]);
 
-/** Whether the Servers leave `field` out of what they check a signature against. */
-export function isUnsigned(field: string): boolean {
-  const { group } = placed(field, false);
-  const [head = "", limit = ""] = group.split(".");
-  return head === "resources" ? LIMITS.has(limit) : head in UNSIGNED;
+/**
+ * Whether the Servers leave a change to `field` out of what they check a signature against. Where a Service runs counts
+ * only when it reads data or files a Server holds, and then how many copies a region gets still doesn't.
+ */
+export function isUnsigned({ field, from = UNSET, to = UNSET }: { readonly field: string; readonly from?: string | undefined; readonly to?: string }, placementSigned: boolean): boolean {
+  const { group, leaf } = placed(field, false);
+  if (group === "placement") return !placementSigned;
+  if (group === "regions") return !placementSigned || (from !== UNSET && to !== UNSET);
+  if (group === "rows") return !placementSigned || /^\d+\.count$/u.test(leaf);
+  return group in UNSIGNED;
 }
 
 const SECRET = "(secret)";
@@ -76,7 +95,7 @@ export const EDITED: Readonly<Record<string, string>> = {
 
 /** The group a field belongs to, and its place in the group. */
 function placed(field: string, isNew: boolean): { group: string; leaf: string } {
-  const path = field.startsWith("container.") ? field.slice("container.".length) : field;
+  const path = field.replace(/^(container|replicas)\./u, "");
   const variable = /^(?:env|environment)\.(.*)$/su.exec(path);
   if (variable !== null) return { group: `env.${variable[1]}`, leaf: "" };
   if (path.startsWith("configs.") && !isNew) return { group: path, leaf: "" };
@@ -99,7 +118,12 @@ class Leaves {
   take(leaf: string): string | undefined {
     const found = this.#left.get(leaf);
     this.#left.delete(leaf);
-    return found?.to;
+    return found === undefined ? undefined : plain(found.to);
+  }
+
+  /** Leaves out `leaf` when it holds the value nearly every Service has. */
+  skip(leaf: string, usual: string) {
+    if (this.#left.get(leaf)?.to === usual) this.#left.delete(leaf);
   }
 
   drop(under: string) {
@@ -108,6 +132,14 @@ class Leaves {
 
   has(under: string) {
     return [...this.#left.keys()].some((leaf) => leaf.startsWith(under));
+  }
+
+  get names() {
+    return [...this.#left.keys()];
+  }
+
+  get added() {
+    return [...this.#left.values()].every(({ from }) => from === undefined || from === UNSET);
   }
 
   get removed() {
@@ -123,7 +155,8 @@ function detail({ from, to }: Leaf): Detail {
   const now = to === UNSET ? "removed" : readable(to);
   if (from === undefined || from === UNSET) return { to: now === SECRET ? "a secret" : now };
   const was = readable(from);
-  if (now === SECRET) return was === SECRET ? { to: "a different secret" } : { from: was, to: "a secret" };
+  if (now === `${SECRET} (secret changed)`) return { to: "a different secret" };
+  if (now === SECRET) return { from: was, to: "a secret" };
   return { from: was === SECRET ? "a secret" : was, to: now };
 }
 
@@ -163,25 +196,56 @@ function port(leaves: Leaves, isNew: boolean): Said {
     details: [{ to: `${address} → port ${target}` }, ...leaves.rest()] };
 }
 
-function volume(leaves: Leaves): Said {
+/** A Volume by what the Engine found it to be. Whatever isn't born in this approval may hold data, whoever says it's new. */
+function volume(leaves: Leaves, held: Facts["volumes"][number], servers: Facts["servers"]): Said {
   const kind = leaves.take("source.kind");
   leaves.take("reference");
+  leaves.skip("source.driver.name", "local");
+  leaves.skip("source.create_machine_path", "false");
   if (kind === "bind") {
     return { weight: "check", what: "Reads files on the Server itself", details: [{ to: leaves.take("source.machine_path") ?? "" }, ...leaves.rest()] };
   }
   if (kind === "tmpfs") return { weight: "setting", what: "Temporary storage", details: leaves.rest() };
   const name = { to: leaves.take("source.name") ?? "" };
-  const carriesData = leaves.has("source.birth.adopts") || leaves.take("source.birth.restored") === "true";
-  const fresh = (kind === "ordinary" || kind === "provisioned") && leaves.has("source.birth.nonce") && !carriesData;
-  if (!fresh) return { weight: "check", what: "Uses a Volume that may already hold data", details: [name, ...leaves.rest()] };
-  leaves.drop("source.birth.");
-  leaves.drop("source.labels.");
+  const on = leaves.take("source.birth.first_on");
+  for (const field of ["namespace", "name", "made_at", "nonce"]) leaves.take(`source.birth.${field}`);
+  const data = held?.data == null ? [] : [{ to: plain(held.data) }];
   const bytes = Number(leaves.take("source.maximum_bytes"));
   const size = Number.isFinite(bytes) ? [{ label: "size", to: `${(bytes / 1024 ** 3).toFixed(1).replace(/\.0$/u, "")} GiB` }] : [];
-  return { weight: "setting", what: "New empty Volume", details: [name, ...size, ...leaves.rest()] };
+  if (held?.reaches_host === true && kind === "ordinary") {
+    return { weight: "check", what: "Reads files on the Server itself", details: [{ to: leaves.take("source.driver.options.device") ?? name.to }, ...data, ...leaves.rest()] };
+  }
+  if (held?.fresh !== true) return { weight: "check", what: "Uses a Volume that may already hold data", details: [name, ...data, ...size, ...leaves.rest()] };
+  const starts = on === undefined ? [] : [{ label: "on", to: servers.get(on) ?? on }];
+  return { weight: "setting", what: "New empty Volume", details: [name, ...size, ...starts, ...leaves.rest()] };
 }
 
-function said(group: string, leaves: Leaves, isNew: boolean): Said {
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function textOf(content: ReadonlyArray<number>): string | null {
+  try {
+    return decoder.decode(new Uint8Array(content));
+  } catch {
+    return null;
+  }
+}
+
+/** A config file from its own bytes: the Engine's line names them but shows a long file's ends alone. */
+function config(name: string, line: string, files: Facts["files"]): Said {
+  const what = `Config file ${plain(name)}`;
+  const file = files.get(name);
+  const [from, to] = [file?.from, file?.to].map((content) => content === undefined ? undefined : textOf(content));
+  if (file === undefined || from === null || to === null) {
+    return { weight: "check", what, details: [{ to: readable(line) }], note: "This page can't show it: it isn't text." };
+  }
+  if (to === undefined) return { weight: "program", what, details: [{ to: "removed" }] };
+  const hosts = /\(host: [^()]*\)$/u.exec(line)?.[0];
+  return { weight: "program", what, details: [{ ...(from === undefined ? {} : { from: plain(from) }), to: plain(to) }, ...hosts === undefined ? [] : [{ to: plain(hosts) }]] };
+}
+
+const RUNS_OTHER_CODE = "This variable can make the app run other code.";
+
+function said(group: string, leaves: Leaves, { isNew, volumes, servers, files }: Facts): Said {
   const head = group.split(".")[0] ?? group;
   const program = isNew ? "program" : "check";
   switch (head) {
@@ -193,41 +257,43 @@ function said(group: string, leaves: Leaves, isNew: boolean): Said {
     }
     case "pre_deploy": {
       if (leaves.has("privileged")) return { weight: "check", what: "Runs a command with full control of the Server", details: leaves.rest(), runsCode: true };
-      return leaves.removed ? { weight: "setting", what: "No command before the deploy", details: leaves.rest() }
-        : { weight: program, what: "Runs a command before the deploy", details: leaves.rest(), runsCode: true };
+      if (leaves.removed) return { weight: "setting", what: "No command before the deploy", details: leaves.rest() };
+      const variables = leaves.names.flatMap((leaf) => leaf.startsWith("environment.") ? [leaf.slice("environment.".length)] : []);
+      if (variables.some((key) => LOADERS.test(key))) {
+        return { weight: "check", what: "Runs a command before the deploy", details: leaves.rest(), runsCode: true, note: RUNS_OTHER_CODE };
+      }
+      if (!isNew && variables.length === leaves.names.length) return { weight: "setting", what: "Variables of the command before the deploy", details: leaves.rest() };
+      return { weight: program, what: "Runs a command before the deploy", details: leaves.rest(), runsCode: true };
     }
     case "healthcheck": {
-      const runs = leaves.has("test");
-      return runs && !isNew && !leaves.removed ? { weight: "check", what: "Runs a new command as its health check", details: leaves.rest(), runsCode: true }
-        : { weight: "setting", what: "Health check", details: leaves.rest() };
+      if (!leaves.has("test") || leaves.removed) return { weight: "setting", what: "Health check", details: leaves.rest() };
+      return { weight: program, what: isNew ? "Runs a command as its health check" : "Runs a new command as its health check", details: leaves.rest(), runsCode: true };
     }
     case "ports":
       return port(leaves, isNew);
     case "volumes":
-      return volume(leaves);
+      return volume(leaves, volumes[Number(group.split(".")[1])], servers);
     case "mounts": {
       const from = leaves.take("volume");
       const to = leaves.take("target");
       leaves.drop("no_copy");
+      leaves.skip("read_only", "false");
       return { weight: "setting", what: "Mounts a Volume", details: [{ to: `${from} → ${to}` }, ...leaves.rest()] };
     }
     case "configs":
-      return { weight: "program", what: isNew ? "Config file" : `Config file ${group.slice("configs.".length)}`, details: leaves.rest() };
+      return config(isNew ? leaves.take("name") ?? "" : group.slice("configs.".length), leaves.take(isNew ? "content" : "") ?? "", files);
     case "config_mounts":
       return { weight: isNew ? "setting" : "check", what: isNew ? "Puts a config file at" : "Puts a config file somewhere new", details: leaves.rest() };
     case "sealed_identity":
-      return { weight: "check", what: "Opens another Service's secrets", details: leaves.rest() };
-    case "placement":
-      return { weight: "setting", what: "Which Servers may run it", details: leaves.rest() };
+      return leaves.added ? { weight: "setting", what: "Starts holding secrets", details: leaves.rest() }
+        : { weight: "check", what: "Opens another Service's secrets", details: leaves.rest() };
     case "resources": {
       const limit = group.split(".")[1] ?? "";
-      if (LIMITS.has(limit)) return { weight: "unsigned", what: limit === "cpu_nanos" ? "CPU limit" : "Memory limit", details: leaves.rest() };
+      if (limit === "shared_memory_bytes") return { weight: "setting", what: "Shared memory", details: leaves.rest() };
       if (limit === "ulimits") return { weight: "setting", what: "Process limits", details: leaves.rest() };
       return { weight: "check", what: "Uses the Server's hardware", details: leaves.rest() };
     }
   }
-  const unsigned = UNSIGNED[head];
-  if (unsigned !== undefined) return { weight: "unsigned", what: unsigned, details: leaves.rest() };
   const check = CHECKS[head];
   if (check !== undefined) return { weight: "check", what: check, details: leaves.rest() };
   const setting = SETTINGS[head];
@@ -238,52 +304,55 @@ function said(group: string, leaves: Leaves, isNew: boolean): Said {
 function variable(key: string, { from, to }: Leaf): Said {
   const details = [detail({ from, to })];
   if (to !== UNSET && LOADERS.test(key)) {
-    return { weight: "check", what: key, name: true, details, note: "This variable can make the app run other code.", runsCode: true };
-  }
-  if (to !== UNSET && HIDDEN_HOST.test(to)) {
-    return { weight: "check", what: key, name: true, details, note: "This page can't see where this sends data." };
+    return { weight: "check", what: key, name: true, details, note: RUNS_OTHER_CODE, runsCode: true };
   }
   return { weight: "setting", what: key, name: true, details };
 }
 
-function imageRow({ from, to }: Leaf, isNew: boolean, lookedUp: ReadonlySet<string>): Said {
+function imageRow({ from, to }: Leaf, isNew: boolean): Said {
   const other = !isNew && image(from ?? "").repository !== image(to).repository;
   return {
     weight: other ? "check" : "program", what: other ? "Runs a different program" : isNew ? "Image" : "New image", runsCode: other,
     details: [{ ...(from === undefined ? {} : { from: shownImage(from) }), to: shownImage(to) }],
-    note: lookedUp.has(to) ? "Ployz Cloud looked up this build." : null,
+    note: "Ployz Cloud named this build.",
   };
 }
 
 /** Fields that hold only machine names, where any letter outside plain English is out of place. */
 const NAMES = /^(image|ports|volumes|mounts|config_mounts|extra_hosts|env)(\.|$)/u;
 
-function oddIn(group: string, row: Said, leaves: ReadonlyMap<string, Leaf>): string | null {
+/** Settings that are only on or off. Their row says which, so `true` beside it says nothing more. */
+const FLAGS = new Set(["init", "open_stdin", "privileged", "tty"]);
+
+/** Why a row needs a person's eyes whatever it's about. */
+function warning(group: string, row: Said, leaves: ReadonlyMap<string, Leaf>): string | null {
   const names = NAMES.test(group) && !group.startsWith("env.");
-  const values = [...leaves.values()].map(({ to }) => lookalike(to, names));
-  return lookalike(row.what, row.name) ?? values.find((odd) => odd !== null) ?? null;
+  const texts = group.startsWith("configs.") ? row.details.map(({ to }) => to) : [...leaves.values()].map(({ to }) => to);
+  const odd = lookalike(row.what, row.name) ?? texts.map((text) => lookalike(text, names)).find((found) => found !== null);
+  if (odd != null) return odd;
+  return texts.some((text) => HIDDEN_HOST.test(text)) ? "This page can't see where this sends data." : null;
 }
 
-/**
- * The rows `lines`, all of one Service, make. `lookedUp` holds each image whose digest came from Cloud.
- */
-export function rowsOf(lines: readonly FieldLine[], isNew: boolean, lookedUp: ReadonlySet<string>): Row[] {
-  const groups = new Map<string, Map<string, Leaf>>();
-  for (const { field, from, to } of lines) {
-    const { group, leaf } = placed(field, isNew);
-    const leaves = groups.get(group) ?? new Map<string, Leaf>();
-    leaves.set(leaf, { from, to });
-    groups.set(group, leaves);
+/** The rows `lines`, all of one Service, make. */
+export function rowsOf(lines: readonly FieldLine[], facts: Facts): Row[] {
+  const groups = new Map<string, { group: string; unsigned: boolean; leaves: Map<string, Leaf> }>();
+  for (const line of lines) {
+    const { group, leaf } = placed(line.field, facts.isNew);
+    const unsigned = isUnsigned(line, facts.placementSigned);
+    const held = groups.get(`${unsigned} ${group}`) ?? { group, unsigned, leaves: new Map<string, Leaf>() };
+    held.leaves.set(leaf, { from: line.from, to: line.to });
+    groups.set(`${unsigned} ${group}`, held);
   }
-  const imageFirst = [...groups].sort(([left], [right]) => Number(right === "image") - Number(left === "image"));
-  return imageFirst.flatMap(([group, leaves]): Row[] => {
-    if (isNew && OWN.has(group)) return [];
+  const imageFirst = [...groups.values()].sort((left, right) => Number(right.group === "image") - Number(left.group === "image"));
+  return imageFirst.flatMap(({ group, unsigned, leaves }): Row[] => {
+    if (facts.isNew && OWN.has(group)) return [];
     const only = leaves.get("");
-    const row = group.startsWith("env.") && only !== undefined ? variable(group.slice("env.".length), only)
-      : group === "image" && only !== undefined ? imageRow(only, isNew, lookedUp)
-      : said(group, new Leaves(leaves), isNew);
-    const odd = oddIn(group, row, leaves);
-    const details = row.details.filter(({ label, from, to }) => label !== undefined || from !== undefined || to !== "true");
-    return [{ name: false, note: null, runsCode: false, ...row, details, ...(odd === null ? {} : { weight: "check", note: odd }) }];
+    const row: Said = unsigned ? { weight: "unsigned", what: UNSIGNED[group] ?? group, details: new Leaves(leaves).rest() }
+      : group.startsWith("env.") && only !== undefined ? variable(group.slice("env.".length), only)
+      : group === "image" && only !== undefined ? imageRow(only, facts.isNew)
+      : said(group, new Leaves(leaves), facts);
+    const check = unsigned ? null : warning(group, row, leaves);
+    const details = FLAGS.has(group) ? row.details.filter(({ label, from, to }) => label !== undefined || from !== undefined || to !== "true") : row.details;
+    return [{ name: false, note: null, runsCode: false, ...row, details, ...(check === null ? {} : { weight: "check", note: check }) }];
   });
 }

@@ -74,6 +74,7 @@ ul.plain li { padding: 4px 0; border: 0; }
 .change { font-size: 14px; overflow-wrap: anywhere; }
 .value { white-space: pre-wrap; }
 del.value { color: var(--muted-foreground); }
+.same { padding: 0 4px; font: 400 12px/1.5 "Geist Variable", system-ui, sans-serif; opacity: 0.75; }
 li p { margin: 4px 0 0; }
 .unsigned { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
 
@@ -91,7 +92,6 @@ pre { margin: 8px 0 0; padding: 12px; border-radius: 8px; background: var(--mute
 
 button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: inherit; font: 500 14px/1.5 "Geist Variable", system-ui, sans-serif; cursor: pointer; }
 button.quiet { min-height: 32px; margin-top: 8px; padding: 4px 12px; }
-button.link { min-height: 0; padding: 0; border: 0; text-decoration: underline; }
 button.approve { width: 100%; min-height: 48px; border: 0; background: var(--primary); color: var(--primary-foreground); font-size: 16px; }
 button:disabled { opacity: 0.5; cursor: default; }
 footer { margin-top: 24px; }

@@ -10,6 +10,7 @@ export type Reader = { readonly secret: string; readonly until: number };
 
 const CLUSTERS = "clusters";
 const READERS = "readers";
+const CODES = "codes";
 
 function read<Value>(name: string): Readonly<Record<string, Value>> {
   try {
@@ -24,6 +25,10 @@ const write = (name: string, value: Readonly<Record<string, unknown>>) => localS
 export const clusters = (): Cluster[] => Object.entries(read<string>(CLUSTERS)).map(([key, name]) => ({ key, name }));
 export const cluster = (key: string) => clusters().find((known) => known.key === key) ?? null;
 export const keepCluster = ({ key, name }: Cluster) => write(CLUSTERS, { ...read(CLUSTERS), [key]: name });
+
+/** The code of each passkey made in this browser, by the email it was made for, to read out when someone approves it. */
+export const codes = () => Object.entries(read<string>(CODES));
+export const keepCode = (account: string, code: string) => write(CODES, { ...read(CODES), [account]: code });
 
 /** This page's key to read `of`'s Servers, while it still has a minute to live. */
 export function reader(of: string): Uint8Array<ArrayBuffer> | null {

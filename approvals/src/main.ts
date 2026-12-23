@@ -17,7 +17,7 @@ import { cluster as knownCluster, dropReader, keepReader, reader, type Cluster }
 import { sign } from "./passkey.ts";
 import { Refusal } from "./refusal.ts";
 import { parseRequest, type ApprovalRequest, type DeployRequest, type TrustRequest } from "./request.ts";
-import { closeServers, openServers, ReaderRefused, readNamespace, type Server } from "./servers.ts";
+import { closeServers, openServers, ReaderRefused, readLive, type Server } from "./servers.ts";
 import { SETTINGS } from "./settings.ts";
 import { setup } from "./setup.ts";
 import { plain } from "./text.ts";
@@ -61,7 +61,7 @@ function unlockScreen(id: string, request: ApprovalRequest, cluster: Cluster) {
 }
 
 async function deployScreen(id: string, request: DeployRequest, cluster: Cluster, servers: readonly Server[]) {
-  const live = await readNamespace(servers, request.patch.namespace);
+  const live = await readLive(servers);
   const readAt = Date.now();
   const read = readDeploy(request, live);
   show(cluster.name, ...deploy(read, live),
@@ -97,8 +97,9 @@ function trustScreen(id: string, { key, label }: TrustRequest, cluster: Cluster,
     el("ul", { class: "plain" },
       el("li", {}, person ? `They can approve anything you can on ${names}.` : `It can open every secret, read every database and run any command on ${names}.`),
       el("li", {}, "It lasts until you remove it.")),
+    person && el("p", {}, "Their passkey says it's for ", el("b", {}, `“${plain(key.person.account)}”`), ". This page can't check that name."),
     label !== null && el("p", {}, "Ployz Cloud calls it ", el("b", {}, `“${plain(label)}”`), ". This page can't check that name."),
-    el("label", { for: "code" }, person ? "Ask them to read out the code on their screen, and type it here" : "Type the code that computer shows"),
+    el("label", { for: "code" }, person ? `Ask them to open ${SETTINGS.domain}/#/setup and read out their passkey's code. Type it here` : "Type the code that computer shows"),
     typed, wrong,
     closing("No code to type? Then someone else asked for this. Close this page."),
     passkeyButton(person ? "Give this person control" : "Give full control", async () => {
@@ -140,7 +141,7 @@ async function start() {
     throw new Refusal("Nothing to approve", ["This address names no request."], "Open this page from Ployz Cloud, or add a Cluster to this browser.", true);
   }
   waiting(null, "Ployz approvals", "Reading the request…");
-  const request = parseRequest(await fetchRequest(id));
+  const request = parseRequest(await fetchRequest(id), SETTINGS.domain);
   const cluster = knownCluster(request.cluster);
   if (cluster === null) {
     throw new Refusal("This browser doesn't know this Cluster",

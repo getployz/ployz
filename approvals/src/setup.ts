@@ -1,4 +1,4 @@
-import { clusters, keepCluster } from "./kept.ts";
+import { clusters, codes, keepCluster, keepCode } from "./kept.ts";
 import { make } from "./passkey.ts";
 import { isClusterKey } from "./request.ts";
 import { plain } from "./text.ts";
@@ -25,6 +25,9 @@ function passkeySection() {
   const account = field("account", "Your email", { type: "email", autocomplete: "username" });
   const trouble = el("p", { class: "note", role: "alert" });
   const after = el("div");
+  const known = el("div");
+  const list = () => known.replaceChildren(...codes().flatMap(([account, code]) => [
+    el("p", {}, "To let someone who runs these Servers approve ", el("b", {}, plain(account)), ", read them this code:"), el("pre", {}, code)]));
   const button = el("button", { type: "button" }, "Make a passkey");
   button.addEventListener("click", async () => {
     trouble.textContent = "";
@@ -34,14 +37,17 @@ function passkeySection() {
       return;
     }
     try {
-      const key = await make(name);
-      after.replaceChildren(el("p", {}, "Run this on each of your Servers, so they take this passkey:"), command(`sudo ployz key add ${key}`));
+      const { install, code } = await make(name);
+      keepCode(name, code);
+      list();
+      after.replaceChildren(el("p", {}, "Run this on each of your Servers, so they take this passkey:"), command(`sudo ployz key add ${install}`));
     } catch (error) {
       trouble.textContent = error instanceof DOMException && error.name === "NotAllowedError" ? "No passkey was made. Try again."
         : error instanceof Error ? error.message : "No passkey was made. Try again.";
     }
   });
-  return el("section", {}, el("h2", {}, "Make your passkey"), ...account.nodes, trouble, button, after);
+  list();
+  return el("section", {}, el("h2", {}, "Make your passkey"), ...account.nodes, trouble, button, after, known);
 }
 
 function clusterSection() {

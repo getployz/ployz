@@ -24,6 +24,8 @@ const ESCAPED = /\\u\{(?!9\}|a\}|d\})[0-9a-f]+\}/u;
 const TWINS = /^[аеорсухѕіјӏԁԛԝһгпАВЕКМНОРСТУХЅІЈΑΒΕΖΗΙΚΜΝΟΡΤΥΧαορνικυ]+$/u;
 const ALPHABETS = [/\p{Script=Latin}/u, /\p{Script=Cyrillic}/u, /\p{Script=Greek}/u, /\p{Script=Armenian}/u, /\p{Script=Cherokee}/u];
 const FOREIGN = /[^\x00-\x7f]/u;
+/** Phonetic letters, such as ɑ and ɡ. No language's ordinary words hold one, and many are drawn like a plain letter. */
+const PHONETIC = /[\u0250-\u02af\u1d00-\u1dbf\ua730-\ua731]/u;
 const ADDRESS = /:\/\/|^[\w.-]*[^\x00-\x7f]\S*\.\S+$/u;
 
 const styled = (text: string) => text.normalize("NFKC") !== text.normalize("NFC");
@@ -36,7 +38,7 @@ function named(character: string): string {
 
 function tell(piece: string, name: boolean): string {
   const foreign = [...piece].filter((character) => FOREIGN.test(character));
-  const twin = foreign.find((character) => name || styled(character) || !/\p{Script=Latin}/u.test(character)) ?? foreign[0] ?? "";
+  const twin = foreign.find((character) => name || styled(character) || PHONETIC.test(character) || !/\p{Script=Latin}/u.test(character)) ?? foreign[0] ?? "";
   return `Look-alike letters. “${plain(twin)}” is ${named(twin)} (${code(twin)}).`;
 }
 
@@ -50,6 +52,6 @@ export function lookalike(text: string, name = false): string | null {
   const hidden = HIDDEN.exec(text);
   if (hidden !== null) return tell(hidden[0], true);
   const word = text.split(/[^\p{L}\p{M}\p{N}]+/u).find((part) => FOREIGN.test(part)
-    && (styled(part) || TWINS.test(part) || ALPHABETS.filter((alphabet) => alphabet.test(part)).length > 1));
+    && (styled(part) || TWINS.test(part) || PHONETIC.test(part) || ALPHABETS.filter((alphabet) => alphabet.test(part)).length > 1));
   return word === undefined ? null : tell(word, false);
 }

@@ -1,5 +1,5 @@
 import type { Passkey, Signed } from "@ployz/sdk";
-import { bundleChallenge, installKey } from "@ployz/sdk/authority";
+import { bundleChallenge, installKey, passkeyCheckCode } from "@ployz/sdk/authority";
 import { toBase64Url } from "./bytes.ts";
 import { SETTINGS } from "./settings.ts";
 
@@ -24,8 +24,11 @@ export async function sign(bundle: string): Promise<Signed> {
 const ES256 = -7;
 const POINT_BYTES = 65;
 
-/** Make a passkey on this page's domain. Answers the key as `ployz key add` takes it, which the person runs on a Server. */
-export async function make(account: string): Promise<string> {
+/**
+ * Make a passkey on this page's domain. `install` is the key as `ployz key add` takes it on a Server, and `code` is what
+ * the person reads out to someone who approves it for them.
+ */
+export async function make(account: string): Promise<{ readonly install: string; readonly code: string }> {
   const credential = await navigator.credentials.create({ publicKey: {
     rp: { id: SETTINGS.domain, name: "Ployz approvals" },
     user: { id: crypto.getRandomValues(new Uint8Array(16)), name: account, displayName: account },
@@ -43,5 +46,5 @@ export async function make(account: string): Promise<string> {
     public_key: { algorithm: "es256", key: toBase64Url(new Uint8Array(spki).slice(-POINT_BYTES)) },
     account, relying_party: { id: SETTINGS.domain, origin: `${location.origin}/` },
   };
-  return installKey(passkey);
+  return { install: installKey(passkey), code: passkeyCheckCode(passkey.public_key) };
 }

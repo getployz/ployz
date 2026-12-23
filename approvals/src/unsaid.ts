@@ -3,7 +3,7 @@
  * value by value and without the Engine's wording, and names each difference no signed line speaks for. Two values that
  * read the same, such as two secrets, still differ here.
  */
-import type { Patch, RequestedServiceSpec, ResolvedServiceSpec, SignedLine } from "@ployz/sdk";
+import type { Patch, PatchVolumes, RequestedServiceSpec, ResolvedServiceSpec, SignedLine } from "@ployz/sdk";
 import { overlayPatch } from "@ployz/sdk/config";
 import { EDITED, isUnsigned } from "./rows.ts";
 import { asEngineEscapes } from "./text.ts";
@@ -35,6 +35,7 @@ function differences(was: Json | undefined, now: Json | undefined, path: string)
 /** `spec` with each config file under its name, as the Engine's lines about a running Service name them. */
 const filesByName = (spec: RequestedServiceSpec) => ({ ...spec, configs: Object.fromEntries(spec.configs.map(({ name, content }) => [name, content])) });
 
+const REPLICAS = new Set(["mode", "regions", "rows"]);
 const ENGINE_WORD = new Map(Object.entries(EDITED).map(([word, field]) => [field, word]));
 
 /** The name the Engine's line gives `path` of a running Service. */
@@ -42,7 +43,7 @@ function edited(path: string): string {
   const field = path.startsWith("container.") && !path.startsWith("container.config_mounts") ? path.slice("container.".length) : path;
   if (field.startsWith("environment.")) return `env.${field.slice("environment.".length)}`;
   const [head = field] = field.split(".", 1);
-  return `${ENGINE_WORD.get(head) ?? head}${field.slice(head.length)}`;
+  return `${REPLICAS.has(head) ? `replicas.${head}` : ENGINE_WORD.get(head) ?? head}${field.slice(head.length)}`;
 }
 
 const PROBE = "PLOYZ_APPROVALS_PROBE";
@@ -72,7 +73,8 @@ const empty = (name: RequestedServiceSpec["name"], namespace: Patch["namespace"]
  * nothing about.
  */
 export function unsaid(
-  spec: RequestedServiceSpec, copies: readonly ResolvedServiceSpec[], namespace: Patch["namespace"], lines: readonly SignedLine[],
+  { spec, placement_signed }: Pick<PatchVolumes, "spec" | "placement_signed">, copies: readonly ResolvedServiceSpec[],
+  namespace: Patch["namespace"], lines: readonly SignedLine[],
 ): string[] {
   const said = new Set(lines.flatMap((line) => line.kind === "field" ? [line.field] : []));
   const found = copies.length === 0
@@ -80,5 +82,5 @@ export function unsaid(
     : copies.flatMap((copy) => differences(
       filesByName(asSigned(copy, namespace)) as unknown as Json, filesByName(spec) as unknown as Json, "",
     ).map(edited));
-  return [...new Set(found)].filter((path) => !isUnsigned(path) && !said.has(asEngineEscapes(path)));
+  return [...new Set(found)].filter((path) => !isUnsigned({ field: path }, placement_signed) && !said.has(asEngineEscapes(path)));
 }

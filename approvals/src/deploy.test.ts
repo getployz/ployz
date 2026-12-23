@@ -1,8 +1,11 @@
-import type { EnvValue, Patch, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec, SealedValue } from "@ployz/sdk";
+import type { ContainerObservation, EnvValue, Patch, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec, SealedValue } from "@ployz/sdk";
+import { patchVersions } from "@ployz/sdk/authority";
 import { environmentId, signedLines, volumeBirth } from "@ployz/sdk/config";
 import { describe, expect, test } from "vitest";
-import { readDeploy, type Live } from "./deploy.ts";
+import { placeName, readDeploy } from "./deploy.ts";
 import type { DeployRequest } from "./request.ts";
+import { isUnsigned } from "./rows.ts";
+import type { Live } from "./servers.ts";
 import { unsaid } from "./unsaid.ts";
 
 const NAMESPACE = "shop--production";
@@ -32,8 +35,17 @@ function spec(name: string, { container, ...rest }: Changes = {}): RequestedServ
 
 const running = { ...spec("web", { container: { environment: { LOG_LEVEL: "info", DB: sealed(1) }, sealed_identity: identity(OWNER) }, update: { order: "start_first", monitor_millis: null } }), service_id: WEB } as ResolvedServiceSpec;
 
-const read = (patch: Omit<Patch, "namespace">, pins: DeployRequest["pins"] = {}, live: Partial<Live> = {}) =>
-  readDeploy({ kind: "deploy", cluster: "", servers: [], members: [], patch: { namespace: NAMESPACE, ...patch }, pins }, { installed: [running], silent: [], ...live });
+const MACHINES = ["a", "b"].map((letter, at) => ({ id: letter.repeat(32), name: `machine-${at + 1}` }));
+/** `spec` as the Server that holds its Container lists it. */
+const copy = (resolved_spec: ResolvedServiceSpec, state: object = { state: "running", health: "unconfigured" }, namespace = NAMESPACE) => ({
+  container_id: "c".repeat(64), display_name: resolved_spec.name, created_at_unix_nanos: 0, machine_id: MACHINES[0]?.id, namespace, kind: "service_container",
+  runtime: state, effective_healthcheck: null, resolved_spec, address: null, labels: {},
+}) as unknown as ContainerObservation;
+const STOPPED = { state: "exited", code: 0 };
+const live = (containers: readonly ContainerObservation[], silent: readonly string[] = []): Live =>
+  ({ containers, silent, servers: MACHINES, answered: MACHINES.map(({ name }) => name).filter((name) => !silent.includes(name)) });
+const read = (patch: Omit<Patch, "namespace">, pins: DeployRequest["pins"] = {}, now = live([copy(running)])) =>
+  readDeploy({ kind: "deploy", cluster: "", servers: [], members: [], patch: { namespace: NAMESPACE, ...patch }, pins, first_on: { data: "a".repeat(32) } }, now);
 const edit = (...edits: PatchEdit[]) => ({ services: { [WEB]: { edit: { name: "web", edits } } } }) as Omit<Patch, "namespace">;
 const variable = (key: string, to: EnvValue, from: EnvValue | null = null): PatchEdit => ({ var: { key, from, to } });
 const checks = (patch: Omit<Patch, "namespace">, pins?: DeployRequest["pins"]) =>
@@ -52,12 +64,12 @@ describe("an ordinary deploy has nothing to check", () => {
       { restart: { from: { name: "unless-stopped" }, to: { name: "always" } } }, { stop_timeout: { from: null, to: 30 } }, { stop_signal: { from: null, to: "SIGQUIT" } },
       { update: { from: { order: "start_first", monitor_millis: null }, to: { order: "stop_first", monitor_millis: null } } },
     )],
-    ["a secret inside an address that names its host", edit(variable("URL", { template: ["postgres://app:", sealed(2), "@db:5432"] }))],
     ["a new Service with a web address and a start command", { new: [spec("api", {
       container: { command: ["npm", "start"], environment: { PORT: "3000", TOKEN: sealed(3) }, sealed_identity: identity("22222222-2222-4222-8222-222222222222") },
       ports: [{ mode: "ingress", hostname: "shop.example.com", load_balancer_port: 443, container_port: 3000, http_protocol: "https" }] as never,
     })] }],
-    ["a new Service with an empty Volume", volumeOf({ kind: "provisioned", name: "data", maximum_bytes: 10 * 1024 ** 3, labels: {}, birth })],
+    ["a new Service with an empty Volume", volumeOf({ kind: "provisioned", name: "data", maximum_bytes: 10 * 1024 ** 3, labels: {} })],
+    ["a new Service with a plain Docker Volume", volumeOf({ kind: "ordinary", name: "data", driver: { name: "local", options: {} }, labels: {} })],
   ])("%s", (_, patch) => {
     expect(checks(patch)).toEqual([]);
   });
@@ -71,6 +83,9 @@ describe("what adds trust, exposes data or runs other code goes on top", () => {
     ["a command before the deploy", edit({ pre_deploy: { from: null, to: { command: ["sh"], environment: {}, privileged: null, timeout_millis: null, user: null } } }), "Runs a command before the deploy"],
     ["a variable that loads code, among many", edit(...Array.from({ length: 40 }, (_, at) => variable(`FLAG_${at}`, "on")), variable("NODE_OPTIONS", "--import=https://elsewhere.example/x.mjs")), "NODE_OPTIONS"],
     ["a secret deciding where data goes", edit(variable("URL", { template: [sealed(4), "/", sealed(1)] })), "URL"],
+    ["a secret in the part of an address that names its host", edit(variable("URL", { template: ["postgres://app:", sealed(2), "@db:5432"] })), "URL"],
+    ["a loader in a command before the deploy", { new: [spec("api", { pre_deploy: { command: ["sh"], environment: { NODE_OPTIONS: "--import=x" }, privileged: null, timeout_millis: null, user: null } as never })] }, "Runs a command before the deploy"],
+    ["a config file that isn't text", { new: [spec("api", { configs: [{ name: "blob", content: [0xff, 0xfe, 0x00] }] as never, container: { config_mounts: [{ config_name: "blob", target: "/blob", uid: null, gid: null, mode: null }] as never } })] }, "Config file blob"],
     ["a look-alike name", edit(variable("АPI_URL", "https://elsewhere.example")), "АPI_URL"],
     ["a port on a running Service", edit({ ports: { from: [], to: [{ mode: "ingress", hostname: "db.example.com", load_balancer_port: 443, container_port: 5432, http_protocol: "https" }] as never } }), "Changes who can reach it"],
     ["another Service's secrets", { new: [spec("stats", { container: { sealed_identity: running.container.sealed_identity! } })] }, "Can open web's secrets"],
@@ -79,7 +94,8 @@ describe("what adds trust, exposes data or runs other code goes on top", () => {
     ["added powers", { new: [spec("log-helper", { container: { cap_add: ["SYS_ADMIN"] } })] }, "Extra powers on the Server"],
     ["the Server's own files", volumeOf({ kind: "bind", machine_path: "/etc", create_machine_path: false, propagation: null, recursive: null }), "Reads files on the Server itself"],
     ["a Volume made elsewhere", volumeOf({ kind: "external", name: "shop--production_db" }), "Uses a Volume that may already hold data"],
-    ["a managed Volume that isn't new", volumeOf({ kind: "provisioned", name: "db", maximum_bytes: 1024 ** 3, labels: {} }), "Uses a Volume that may already hold data"],
+    ["the Server's own files, through a Volume's driver", volumeOf({ kind: "ordinary", name: "data", driver: { name: "local", options: { type: "none", o: "bind", device: "/etc" } }, labels: {} }), "Reads files on the Server itself"],
+    ["a Volume whose birth came with the request", volumeOf({ kind: "provisioned", name: "data", maximum_bytes: 1024 ** 3, labels: {}, birth }), "Uses a Volume that may already hold data"],
     ["a restored Volume", volumeOf({ kind: "provisioned", name: "db", maximum_bytes: 1024 ** 3, labels: {}, birth: { ...birth, restored: true } }), "Uses a Volume that may already hold data"],
   ])("%s", (_, patch, what) => {
     expect(checks(patch)).toEqual([what]);
@@ -89,6 +105,77 @@ describe("what adds trust, exposes data or runs other code goes on top", () => {
 test("a row that changes the code names the secrets that code can read", () => {
   const [web] = read(edit({ command: { from: [], to: ["sh"] } })).services;
   expect(web?.rows.find((row) => row.what === "Runs a new command")?.note).toBe("It can read DB.");
+});
+
+test("a Volume another Service uses is named by that Service", () => {
+  const { new: [db] } = volumeOf({ kind: "ordinary", name: "data", driver: { name: "local", options: {} }, labels: {} });
+  const holder = { ...db, update: running.update, volumes: [{ ...db?.volumes[0], source: { ...db?.volumes[0]?.source, name: `${NAMESPACE}_data`, scope: { namespace: NAMESPACE, logical_name: "data" } } }], service_id: "b".repeat(32) } as ResolvedServiceSpec;
+  const [stats] = read({ new: [{ ...db, name: "stats" } as RequestedServiceSpec] }, {}, live([copy(running), copy(holder)])).services;
+  expect(stats?.rows.find((row) => row.what === "Uses a Volume that may already hold data")?.details.map(({ to }) => to).join(" ")).toContain("that db uses now");
+});
+
+describe("a Service keeps its secrets' name while it isn't running", () => {
+  const thief = { new: [spec("stats", { container: { sealed_identity: running.container.sealed_identity! } })] };
+  test.each<[string, Omit<Patch, "namespace">]>([
+    ["stopped", thief],
+    ["removed by the same request", { ...thief, services: { [WEB]: { remove: { name: "web" } } } } as never],
+  ])("%s", (state, patch) => {
+    const now = live([copy(running, state === "stopped" ? STOPPED : undefined)]);
+    expect(read(patch, {}, now).services.flatMap((service) => service.rows.map((row) => row.what))).toContain("Can open web's secrets");
+  });
+});
+
+test("a stopped Service is listed whole, not compared with its old copy", () => {
+  const [web] = read(edit(variable("LOG_LEVEL", "debug", "info")), {}, live([copy(running, STOPPED)])).services;
+  expect(web?.summary).toBe("Not running now, so all of it is listed");
+  expect(web?.rows.map((row) => row.what)).toEqual(expect.arrayContaining(["Image", "DB", "LOG_LEVEL"]));
+});
+
+test.each<[string, PatchEdit, string]>([
+  ["a new variable set to true", variable("ADMIN", "true"), "true"],
+  ["the middle of a long value", variable("LONG", `${"a".repeat(5000)} --require /x.js ${"b".repeat(5000)}`), "--require /x.js"],
+])("%s can be read", (_, change, text) => {
+  expect(read(edit(change)).services[0]?.rows[0]?.details[0]?.to).toContain(text);
+});
+
+test("a changed config file shows both whole texts, not the Engine's shortened ones", () => {
+  const file = (middle: string) => [...Buffer.from(Array.from({ length: 60 }, (_, at) => at === 30 ? middle : `line ${at}`).join("\n"))];
+  const configs = [{ name: "app.conf", content: file("safe") }];
+  const config_mounts = [{ config_name: "app.conf", target: "/app.conf", uid: null, gid: null, mode: null }];
+  const mounted = { ...running, configs, container: { ...running.container, config_mounts } } as unknown as ResolvedServiceSpec;
+  const [web] = read(edit({ config: { name: "app.conf", from: file("safe"), to: file("load evil") } } as never), {}, live([copy(mounted)])).services;
+  expect(web?.rows[0]?.details[0]?.to).toContain("line 29\nload evil\nline 31");
+});
+
+describe("what a row calls unsigned is what a signature leaves out", () => {
+  const digestOf = (changed: Partial<Changes>, volume: boolean) => {
+    const [plainSpec] = volume ? volumeOf({ kind: "provisioned", name: "data", maximum_bytes: 1024, labels: {}, birth }).new : [spec("db")];
+    const signed = { ...plainSpec, ...changed, container: { ...plainSpec!.container, ...changed.container } } as RequestedServiceSpec;
+    return patchVersions({ cluster: `${"A".repeat(43)}=`, namespace: NAMESPACE, specs: [signed], operation: "0".repeat(32), issued_at: 1, expires_at: 2 }).bundle;
+  };
+  const resources = (changed: object) => ({ container: { resources: { ...spec("x").container.resources, ...changed } } }) as Partial<Changes>;
+  test.each<[string, Partial<Changes>]>([
+    ["mode.replicas", { mode: { mode: "replicated", replicas: 3 } }],
+    ["container.pull_policy", { container: { pull_policy: "always" } }],
+    ["update.order", { update: { order: "stop_first", monitor_millis: null } }],
+    ["placement.constraints.0", { placement: { constraints: [`node.id == ${"a".repeat(32)}`] } as never }],
+    ["regions.fsn", { regions: { fsn: 2 } as never }],
+    ["container.resources.cpu_nanos", resources({ cpu_nanos: 1 })],
+    ["container.resources.memory_bytes", resources({ memory_bytes: 8_000_000 })],
+    ["container.resources.memory_reservation_bytes", resources({ memory_reservation_bytes: 8_000_000 })],
+    ["container.resources.shared_memory_bytes", resources({ shared_memory_bytes: 8_000_000 })],
+    ["container.user", { container: { user: "root" } }],
+  ])("%s", (field, changed) => {
+    for (const volume of [false, true]) {
+      const leftOut = digestOf(changed, volume) === digestOf({}, volume);
+      expect([field, volume, isUnsigned({ field, to: "x" }, volume)]).toEqual([field, volume, leftOut]);
+    }
+  });
+});
+
+test("an Environment whose Namespace is spelled another way shows the Namespace", () => {
+  expect(placeName(NAMESPACE)).toBe("shop / production");
+  expect(placeName("shop")).not.toBe(placeName("shop--production"));
 });
 
 test("a value can't push what follows it off the screen", () => {
@@ -117,11 +204,24 @@ describe("refuses, and signs nothing", () => {
 
 test("a Service the request leaves out is named as staying", () => {
   const beside = { ...running, name: "db", service_id: "b".repeat(32) } as ResolvedServiceSpec;
-  expect(read(edit(variable("LOG_LEVEL", "debug", "info")), {}, { installed: [running, beside] }).unchanged).toEqual(["db"]);
+  expect(read(edit(variable("LOG_LEVEL", "debug", "info")), {}, live([copy(running), copy(beside)])).unchanged).toEqual(["db"]);
 });
 
-test("a Service a silent Server may run is never called new", () => {
-  expect(() => read({ new: [spec("api")] }, {}, { silent: ["machine-2"] })).toThrow("machine-2 didn't answer: api may already run on a Server that didn't answer.");
+describe("with a Server silent", () => {
+  const quiet = (state?: object) => live([copy(running, state)], ["machine-2"]);
+  const other = identity("22222222-2222-4222-8222-222222222222");
+  test.each<[string, Omit<Patch, "namespace">, Live, string]>([
+    ["a new Service", { new: [spec("api")] }, quiet(), "api may already run on a Server that didn't answer."],
+    ["a Service only stopped copies of which answered", edit(variable("LOG_LEVEL", "debug", "info")), quiet(STOPPED), "web doesn't run on any Server that answered."],
+    ["another identity's secrets", edit(variable("LOG_LEVEL", "debug", "info"), { sealed_identity: { from: identity(OWNER), to: other } }), quiet(), "web would open more secrets"],
+    ["a shared secret it didn't hold", edit(variable("SHARED", { ...sealed(9), scope: "shared" })), quiet(), "web would open more secrets"],
+  ])("%s is refused", (_, patch, now, why) => {
+    expect(() => read(patch, {}, now)).toThrow(why);
+  });
+
+  test("an ordinary change to a running Service still reads", () => {
+    expect(read(edit(variable("LOG_LEVEL", "debug", "info")), {}, quiet()).services[0]?.summary).toBe("Changes 1 variable");
+  });
 });
 
 test.each<[string, Omit<Patch, "namespace">]>([
@@ -131,22 +231,20 @@ test.each<[string, Omit<Patch, "namespace">]>([
   expect(() => read(patch)).toThrow(/This request names a Service twice|This doesn't fit|A Patch /u);
 });
 
-describe("a difference no line speaks for is refused by name", () => {
-  const hook = (value: EnvValue, command = ["pg_dump"]) => ({ command, environment: { BACKUP_URL: value }, privileged: null, timeout_millis: null, user: null }) as never;
+test.each<[string, string, string[]]>([
+  ["alone", "setting", ["pg_dump"]], ["beside another command", "check", ["pg_dump", "-Fc"]],
+])("a changed secret in the command before a deploy is shown, %s", (_, weight, command) => {
+  const hook = (value: EnvValue, run = ["pg_dump"]) => ({ command: run, environment: { BACKUP_URL: value }, privileged: null, timeout_millis: null, user: null }) as never;
   const withHook = { ...running, pre_deploy: hook(sealed(5)) } as ResolvedServiceSpec;
-  test.each<[string, PatchEdit[]]>([
-    ["alone", [{ pre_deploy: { from: hook(sealed(5)), to: hook(sealed(6)) } }]],
-    ["beside a change that has a line", [{ pre_deploy: { from: hook(sealed(5)), to: hook(sealed(6), ["pg_dump", "-Fc"]) } }]],
-  ])("%s", (_, edits) => {
-    const shown = signedLines({ namespace: NAMESPACE, ...edit(...edits) } as Patch, [withHook], true, []).some((line) => line.kind === "field" && line.field.includes("BACKUP_URL"));
-    if (shown) expect(read(edit(...edits), {}, { installed: [withHook] }).exact.join()).toContain("BACKUP_URL");
-    else expect(() => read(edit(...edits), {}, { installed: [withHook] })).toThrow("pre-deploy command.environment.BACKUP_URL");
-  });
+  const [web] = read(edit({ pre_deploy: { from: hook(sealed(5)), to: hook(sealed(6), command) } }), {}, live([copy(withHook)])).services;
+  expect(web?.rows[0]?.details).toContainEqual({ label: "environment.BACKUP_URL", to: "a different secret" });
+  expect(web?.rows[0]?.weight).toBe(weight);
+});
 
-  test("on a new Service", () => {
-    const target = spec("api", { container: { environment: { "A\u200bB": "1" }, command: ["serve"] } });
-    expect(unsaid(target, [], NAMESPACE, [])).toEqual(["container.image", "container.command", "container.environment.A\u200bB"]);
-    const lines = signedLines({ namespace: NAMESPACE, new: [target] } as Patch, [], true, []);
-    expect(unsaid(target, [], NAMESPACE, lines)).toEqual([]);
-  });
+test("a difference no line speaks for is refused by name", () => {
+  const target = spec("api", { container: { environment: { "A\u200bB": "1" }, command: ["serve"] } });
+  const review = { spec: target, placement_signed: false };
+  expect(unsaid(review, [], NAMESPACE, [])).toEqual(["container.image", "container.command", "container.environment.A\u200bB"]);
+  const lines = signedLines({ namespace: NAMESPACE, new: [target] } as Patch, [], true, []);
+  expect(unsaid(review, [], NAMESPACE, lines)).toEqual([]);
 });

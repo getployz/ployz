@@ -1,4 +1,4 @@
-import type { ContainerObservation, KeyMember, MachineObservation, ResolvedServiceSpec } from "@ployz/sdk";
+import type { ContainerObservation, KeyMember, MachineObservation } from "@ployz/sdk";
 import { managementCapability, sealClusterProof } from "@ployz/sdk/authority";
 import { connect, type Machine } from "@ployz/sdk/browser";
 import { toBase64 } from "./bytes.ts";
@@ -79,36 +79,29 @@ export async function openServers(home: Home, secret: Uint8Array): Promise<Serve
 
 export const closeServers = (servers: readonly Server[]) => Promise.allSettled(servers.map((server) => server.machine?.close()));
 
-const ACTIVE = new Set(["running", "paused", "restarting"]);
-
-/** The spec each copy runs, as `ployz_client::patch::read_live` picks them: a stopped copy counts only when none runs. */
-export function installedOf(copies: readonly ContainerObservation[]): ResolvedServiceSpec[] {
-  const services = Map.groupBy(copies.filter((copy) => copy.kind === "service_container"), (copy) => copy.resolved_spec.service_id);
-  return [...services.values()].flatMap((group) => {
-    const running = group.filter((copy) => ACTIVE.has(copy.runtime.state));
-    return (running.length > 0 ? running : group).map((copy) => copy.resolved_spec);
-  });
-}
-
-export type Namespace = {
-  readonly installed: ResolvedServiceSpec[];
+/** What a Cluster runs, as its own Servers say. */
+export type Live = {
+  /** Every Container of every Environment. */
+  readonly containers: readonly ContainerObservation[];
+  readonly servers: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly answered: readonly string[];
+  /** The Servers that didn't say what they run. */
   readonly silent: readonly string[];
 };
 
-/** What `servers` run in `namespace`, and which of them didn't say. */
-export async function readNamespace(servers: readonly Server[], namespace: string): Promise<Namespace> {
+export async function readLive(servers: readonly Server[]): Promise<Live> {
   const answers = await Promise.all(servers.map(async ({ name, machine }) => {
     if (machine === null) return { name, copies: null };
     try {
-      const { containers } = await ask<{ containers: ContainerObservation[] }>(machine, "list_containers", { environment: "included", namespace });
-      return { name, copies: containers.filter((copy) => copy.namespace === namespace) };
+      const { containers } = await ask<{ containers: ContainerObservation[] }>(machine, "list_containers", { environment: "included" });
+      return { name, copies: containers };
     } catch {
       return { name, copies: null };
     }
   }));
   return {
-    installed: installedOf(answers.flatMap(({ copies }) => copies ?? [])),
+    containers: answers.flatMap(({ copies }) => copies ?? []),
+    servers: servers.map(({ name, member }) => ({ id: member.id, name })),
     answered: answers.filter(({ copies }) => copies !== null).map(({ name }) => name),
     silent: answers.filter(({ copies }) => copies === null).map(({ name }) => name),
   };
