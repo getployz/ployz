@@ -116,6 +116,7 @@ mod login;
 mod preview_close;
 mod private_access;
 mod register;
+mod replaced;
 mod reserved;
 mod settings;
 pub(crate) use admission::KeptSelected;

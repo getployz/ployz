@@ -14,18 +14,19 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use tracing::Instrument as _;
 
-use ployz_core::authority::{Signed, VolumeDeleteApproval};
+use ployz_core::authority::{Signed, VolumeDeleteApproval, version::MAX_PRESENTED};
 use ployz_core::{
     AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
     ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     CopyRotation, DeployHistory, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened,
-    ImageIngestReason, ImagePulled, ImagesRemoved, KeptVolumes, KeptVolumesRemoved,
-    ListDeployHistoryRequest, ListKeptVolumesRequest, ListServiceVersionsRequest,
-    LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
-    PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
-    RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
-    RunRotation, RunTarget, ServiceVersions, StopOptions, VolumeRemoved,
+    ImageIngestReason, ImagePulled, ImagesRemoved, KeptVolumeRemoval, KeptVolumeRemovalOutcome,
+    KeptVolumes, KeptVolumesRemoved, ListDeployHistoryRequest, ListKeptVolumesRequest,
+    ListServiceVersionsRequest, LocalMachinePhase, MachineStorageObservation, Namespace,
+    NewContainer, PeerPullSent, PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest,
+    QualifiedService, RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind,
+    ResolvedServiceSpec, RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions,
+    StopOptions, VersionsRecalled, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1152,6 +1153,22 @@ impl LocalMachine {
         })
     }
 
+    /// What this Machine remembers of the versions another Server is about to run.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
+    pub async fn recall_versions(
+        &self,
+        mut request: RecallVersionsRequest,
+    ) -> Result<VersionsRecalled, Error> {
+        request.versions.truncate(MAX_PRESENTED);
+        let specs = self.docker()?.specs();
+        Ok(VersionsRecalled {
+            versions: (specs.recall_versions(request).await).map_err(crate::docker::Error::from)?,
+        })
+    }
+
     /// How this Machine's recent creations of a Service's copies ended, newest first.
     ///
     /// # Errors
@@ -1185,19 +1202,44 @@ impl LocalMachine {
         self.finish_mutation(move |local| async move {
             let volumes = local.docker()?.volumes();
             let mut asked = Vec::with_capacity(request.volumes.len());
-            for name in &request.volumes {
-                asked.push((name.clone(), volumes.designated(name).await?));
+            let mut unread = std::collections::BTreeMap::new();
+            if !matches!(local.scope_now()?, Scope::Full(_)) {
+                for name in &request.volumes {
+                    let why = match volumes.designated(name).await {
+                        Ok(Designated::Unreadable) => {
+                            "this Server can't read which copy it is".to_owned()
+                        }
+                        Err(error) => ployz_core::error_chain::inline(&error),
+                        Ok(found) => {
+                            asked.push((name.clone(), found));
+                            continue;
+                        }
+                    };
+                    let message = format!("{why}; delete it with docker volume rm on the Server");
+                    unread.insert(name.clone(), KeptVolumeRemovalOutcome::Failed { message });
+                }
             }
-            local
-                .admit_volume_delete(request.approval.as_ref(), asked)
-                .await?;
-            Ok(KeptVolumesRemoved {
-                results: local
-                    .docker()?
-                    .lifecycle()
-                    .remove_kept_volumes(request.volumes, covers.as_ref())
-                    .await?,
-            })
+            if unread.is_empty() || !asked.is_empty() {
+                local
+                    .admit_volume_delete(request.approval.as_ref(), asked)
+                    .await?;
+            }
+            let lifecycle = local.docker()?.lifecycle();
+            let mut results = Vec::with_capacity(request.volumes.len());
+            for volume in request.volumes {
+                match unread.get(&volume) {
+                    Some(outcome) => results.push(KeptVolumeRemoval {
+                        volume,
+                        outcome: outcome.clone(),
+                    }),
+                    None => results.extend(
+                        lifecycle
+                            .remove_kept_volumes(vec![volume], covers.as_ref())
+                            .await?,
+                    ),
+                }
+            }
+            Ok(KeptVolumesRemoved { results })
         })
         .await
     }

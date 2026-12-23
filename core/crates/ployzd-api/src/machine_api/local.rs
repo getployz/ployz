@@ -382,6 +382,7 @@ impl MachineRpc for MachineService {
             list_bucket_backups,
             break_deploy_lease,
             list_service_versions,
+            recall_versions,
             list_deploy_history,
             hold_rule,
         ],
@@ -1706,7 +1707,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::VolumeDeleteRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,
             &error,
-            &Gate::new(ployz_core::VOLUME_DELETE_APPROVAL_CAPABILITY).next("ployz login"),
+            &Gate::new(ployz_core::VOLUME_DELETE_APPROVAL_CAPABILITY).next(
+                "ployz login on this computer, or update ployz on it if it's already approved",
+            ),
         )),
         LocalMachineError::RemovalRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,
@@ -2108,7 +2111,9 @@ fn store_error(error: StoreError) -> RpcError {
         | StoreError::GrantHeld(_)
         | StoreError::GrantMoved(_)
         | StoreError::NotGrant(_) => RpcErrorCode::Conflict,
-        StoreError::AlreadyResetting
+        StoreError::SettingsFull
+        | StoreError::RuleEndsFull
+        | StoreError::AlreadyResetting
         | StoreError::AlreadyInitialized
         | StoreError::NotParticipating
         | StoreError::NotResetting

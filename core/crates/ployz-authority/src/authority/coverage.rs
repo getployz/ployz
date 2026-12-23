@@ -30,7 +30,7 @@ use crate::{
     PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, PULL_IMAGE_CAPABILITY,
     PULL_IMAGE_FROM_MACHINE_CAPABILITY, READ_BUCKET_KEY_COPY_CAPABILITY,
     READ_BUCKET_RECORD_CAPABILITY, READ_CLUSTER_NAME_CAPABILITY, READ_LIVE_ROUTES_CAPABILITY,
-    READ_ROUTED_ADDRESSES_CAPABILITY, READ_ROUTED_COPIES_CAPABILITY,
+    READ_ROUTED_ADDRESSES_CAPABILITY, READ_ROUTED_COPIES_CAPABILITY, RECALL_VERSIONS_CAPABILITY,
     RECOVER_SEALING_KEY_CAPABILITY, RECOVER_WITH_COPY_CAPABILITY, REGISTER_MACHINE_CAPABILITY,
     RELEASE_DEPLOY_LEASE_CAPABILITY, REMOVE_KEPT_VOLUMES_CAPABILITY, REMOVE_VOLUME_CAPABILITY,
     REMOVE_VOLUME_EXACT_CAPABILITY, RENEW_DEPLOY_LEASE_CAPABILITY,
@@ -221,7 +221,9 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (SEED_COPY_CAPABILITY, Signed(&[Statement::Copy])),
     (
         SET_VOLUME_SIZE_CAPABILITY,
-        Bound("residual: a bound can refuse writes, a drop"),
+        Bound(
+            "residual: a bound can refuse writes, a drop; the Volume's snapshots keep the larger bound's share for 7 days",
+        ),
     ),
     (LIST_TRASH_CAPABILITY, Read),
     (RESTORE_TRASH_CAPABILITY, Signed(&[Statement::Trash])),
@@ -240,7 +242,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         SNAPSHOT_VOLUME_CAPABILITY,
         Bound(
-            "adds a read-only point of a Volume the Server already holds, and takes none past 95% of its Pool",
+            "adds a read-only point of a Volume the Server already holds, and takes none past 95% of its Pool; those asked for in the last 7 days stay past their count",
         ),
     ),
     (LIST_IMAGES_CAPABILITY, Read),
@@ -262,6 +264,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     ),
     (BREAK_DEPLOY_LEASE_CAPABILITY, Full),
     (LIST_SERVICE_VERSIONS_CAPABILITY, Read),
+    (RECALL_VERSIONS_CAPABILITY, Read),
     (LIST_DEPLOY_HISTORY_CAPABILITY, Read),
     (LIST_RULES_CAPABILITY, Read),
     (HOLD_RULE_CAPABILITY, Signed(&[Rule])),
