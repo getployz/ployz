@@ -285,14 +285,14 @@ impl Spare {
 
 /// The order a pressed Pool lets its Volumes' snapshots go in, one at a time until it is no
 /// longer pressed. The newest go first, whichever Volume they are of, so writes that fill the
-/// Pool cost the snapshots taken since and not the older ones.
+/// Pool cost the snapshots taken since and not the older ones. A Mirror's own points are no
+/// one's restore point, so none counts as its Volume's newest.
 #[must_use]
 pub fn spares<P: PartialEq>(volumes: &[Vec<Listed<P>>], keep: &[P]) -> Vec<Spare> {
     let mut spares: Vec<Spare> = volumes
         .iter()
         .enumerate()
         .flat_map(|(volume, listed)| {
-            // A Mirror's own points are no one's restore point, so none counts as the newest.
             let newest = (listed.iter()).position(|snapshot| Kind::of(&snapshot.name).is_some());
             listed
                 .iter()

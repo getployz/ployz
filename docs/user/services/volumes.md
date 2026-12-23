@@ -69,8 +69,8 @@ When a volume's snapshots take more than half its storage limit, the oldest go, 
 Lower the limit from a computer you approved, and the old one counts here for 7 more days.
 Lowered any other way, it counts until you do.
 
-When a server is over 85% full and its volumes can't all reach their limits, snapshots go one at a
-time until they can, newest first. Each volume's newest and the ones you took go only over 95%,
+When a server is over 85% full and its volumes can't all reach their limits, snapshots go,
+newest first, until they can. Each volume's newest and the ones you took go only over 95%,
 when no new ones are taken. Snapshots live on the volume's own server and are lost with it.
 
 Take one before a risky change with `ployz volume snapshot data`, and list them with
@@ -102,7 +102,7 @@ as with `docker volume rm`, it stays until you empty the trash, even on a full s
 
 In Ployz Cloud, **Organization → Trash** lists **Deleted volumes**, and each server's page has a
 **Trash** section, where **Select all** and **Delete** clear
-it. To put an entry back, use the CLI below.
+it. Restore with the CLI below.
 
 From a terminal, run `ployz volume trash` on the server with `sudo`, over SSH with
 `--connect ssh://USER@HOST`, or through Ployz Cloud with `--server`. A context that reaches
@@ -115,8 +115,8 @@ ployz volume trash restore ID --server web-1
 ployz volume trash empty --server web-1
 ```
 
-Each entry says when it goes for good. `trash empty` takes IDs too, to delete only those. `ployz status` shows the servers whose trash
-waits for you. `ployz volume trash restore ID` puts the entry back in place. Through Ployz Cloud
+Each entry says when it goes for good. `trash empty ID` deletes only that one. `ployz status` shows the servers whose trash
+waits. `ployz volume trash restore ID` puts it back in place. Through Ployz Cloud
 that's refused for a trashed or deleted project's volume, and for a deleted volume with no live
 volume.
 
