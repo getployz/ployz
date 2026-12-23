@@ -16,7 +16,7 @@ import { getGithubReposCollection, type GithubRepositoryView } from "#/modules/g
 import { githubBranchesQueryOptions, githubFoldersQueryOptions, githubRepoAccessQueryOptions } from "#/modules/github/github.queries";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { useLiveCluster, useStaging } from "../live-cluster-provider";
-import { NAME, NAME_RULE } from "./add-service";
+import { NAME_RULE, SERVICE_NAME } from "../settings-values";
 
 type Props = { namespace: string; taken: ReadonlySet<string> };
 
@@ -91,7 +91,7 @@ function PickForm({ namespace, taken, onClose, repositories }: Props & { onClose
   };
   const submit = () => {
     if (repository === null || branch === null) return;
-    if (!NAME.test(name)) return setProblem(NAME_RULE);
+    if (!SERVICE_NAME.test(name)) return setProblem(NAME_RULE);
     if (taken.has(name)) return setProblem(`${name} is already a service here.`);
     stageFromGithub.mutate(
       { name, repositoryId: repository.id, installationId: repository.installation_id, branch, folder: rootDir },

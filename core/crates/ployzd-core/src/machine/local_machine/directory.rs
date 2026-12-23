@@ -425,7 +425,7 @@ impl LocalMachineRecord {
             &history,
             pending.iter().map(|(id, change)| (id, change.as_ref())),
         );
-        let (mut count, mut bytes) = history.setting_room()?;
+        let mut room = history.setting_room()?;
         let mut taken = Vec::new();
         loop {
             let mut progressed = false;
@@ -435,15 +435,10 @@ impl LocalMachineRecord {
                     Admission::Wait => waiting.push((id, change)),
                     Admission::Refuse => {}
                     Admission::Accept => {
-                        let item = Fact::Setting(change.clone());
-                        if let Some(size) = Directory::setting_size(&item)? {
-                            if count == 0 || size > bytes {
-                                continue;
-                            }
-                            count -= 1;
-                            bytes -= size;
+                        if !room.take(history.share(&change), &change)? {
+                            continue;
                         }
-                        history.push(item)?;
+                        history.push(Fact::Setting(change.clone()))?;
                         taken.push((id, change));
                         progressed = true;
                     }

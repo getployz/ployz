@@ -1,8 +1,7 @@
-import type { EnvValue, PatchEdit, ResolvedServiceSpec } from "@ployz/sdk";
-import { Schema } from "effect";
+import type { EnvValue, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec } from "@ployz/sdk";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 
-/** One change a person or an agent asks for, by Service name; the Servers' live specs supply everything else. */
+/** One change to a running Service, by its name; the Servers' live specs supply everything else. */
 export type Intent =
   | { readonly service: string; readonly set: "image"; readonly to: string }
   | { readonly service: string; readonly set: "command"; readonly to: ReadonlyArray<string> }
@@ -29,7 +28,7 @@ export const liveServices = (specs: ReadonlyArray<ResolvedServiceSpec>) => {
   return byName;
 };
 
-const editOf = (intent: Exclude<Intent, { set: "remove" }>, spec: ResolvedServiceSpec): { edit: PatchEdit } | { why: string } => {
+export const editOf = (intent: Exclude<Intent, { set: "remove" }>, spec: ResolvedServiceSpec | RequestedServiceSpec): { edit: PatchEdit } | { why: string } => {
   const { container } = spec;
   switch (intent.set) {
     case "image": return { edit: { image: { from: container.image, to: intent.to } } };
@@ -52,35 +51,4 @@ export const resolveIntent = (live: ReturnType<typeof liveServices>, intent: Int
   return "why" in edited
     ? { ok: false, why: edited.why }
     : { ok: true, action: { stage: { service_id: service.serviceId, name: intent.service, edit: edited.edit } } };
-};
-
-/** Why an agent's secret is refused: it would reach Cloud as plaintext on its way to being sealed. */
-export const SEALED_REFUSED = "A secret never passes through an agent or Cloud. Propose the rest, and ask a person to set the secret with ployz set --secret.";
-
-const Service = Schema.NonEmptyString;
-
-/**
- * One change an agent proposes. A variable takes plain text, or null to unset it. `secret` is listed so an agent that
- * means to set one learns why it can't, rather than sending the value as text.
- */
-const Change = Schema.Union([
-  Schema.Struct({ service: Service, set: Schema.Literal("image"), to: Schema.NonEmptyString }),
-  Schema.Struct({ service: Service, set: Schema.Literal("command"), to: Schema.Array(Schema.String) }),
-  Schema.Struct({ service: Service, set: Schema.Literal("var"), key: Schema.NonEmptyString, to: Schema.NullOr(Schema.String) }),
-  Schema.Struct({ service: Service, set: Schema.Literal("replicas"), to: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
-  Schema.Struct({ service: Service, set: Schema.Literal("remove") }),
-  Schema.Struct({ service: Service, set: Schema.Literal("secret"), key: Schema.optional(Schema.String) }),
-]);
-
-export const Changes = Schema.Array(Change).check(Schema.isMinLength(1));
-export type Change = typeof Change.Type;
-
-/** An agent's changes as Intents, or why one can't be proposed. */
-export const intentsOf = (changes: ReadonlyArray<Change>): { ok: true; intents: Intent[] } | { ok: false; why: string } => {
-  const intents: Intent[] = [];
-  for (const change of changes) {
-    if (change.set === "secret") return { ok: false, why: SEALED_REFUSED };
-    intents.push(change);
-  }
-  return { ok: true, intents };
 };

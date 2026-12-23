@@ -13,10 +13,8 @@ import { toErrorMessage } from "#/lib/error-message";
 import { reserveClusterDomainServerFn } from "#/modules/cluster-domain/cluster-domain.functions";
 import { isIngress, newDomain, withDomain } from "../domain-login";
 import { type CanvasService, stagedValue } from "../environment-model";
+import { HOSTNAME } from "../settings-values";
 import { ServiceAccess } from "./service-access";
-
-/** A hostname as a browser reaches it: lowercase, its labels letters, digits and hyphens, with a dot between them. */
-const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/u;
 
 /** The label a generated domain starts with: the Service, its Environment and its Project, as one DNS label. */
 export function generatedLabel(service: string, environment: string, project: string) {
