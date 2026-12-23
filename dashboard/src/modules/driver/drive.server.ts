@@ -27,7 +27,9 @@ export type DriveResult =
 
 type PushAsk = Extract<DriveAsk, { kind: "push" }>;
 type HeadAsk = Extract<DriveAsk, { kind: "head" }>;
-type SignedAsk = Extract<DriveAsk, { kind: "signed" | "signed_rules" }>;
+type SignedAsk = Extract<DriveAsk, { kind: "signed" }>;
+type RulesAsk = Extract<DriveAsk, { kind: "signed_rules" }>;
+export type BranchToShip = NonNullable<SignedAsk["ships"]>[number];
 
 /** A workflow file's digest with CRLF read as LF, as GitHub's editors may save either. */
 const workflowDigest = (text: string) => createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
@@ -106,11 +108,12 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
   return { drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader } satisfies Drive };
 }, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
-function signedDrive(ask: SignedAsk): Drive {
-  // SAFETY: `specs`, `versions` and `rules` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
+function signedDrive(ask: SignedAsk | RulesAsk): Drive {
+  // SAFETY: `rules`, `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
+  if (ask.kind === "signed_rules") return { kind: "rules", rules: ask.rules } as Drive;
   return {
     kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
-    first_copies: ask.firstCopies ?? {}, rules: ask.kind === "signed_rules" ? ask.rules : [],
+    first_copies: ask.firstCopies ?? {},
   } as Drive;
 }
 
@@ -121,13 +124,12 @@ const ranEverywhere = (run: DriveReport["deploys"][number]) => run.ended.status 
 const landed = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
   || (run.ended.status === "deployed" && run.ended.outcome.type === "success");
 
-/**
- * The branches whose newest commit ships after a signed plan: each one a rule it brought deploys, once a Server holds
- * that rule and the plan's own Deploy landed.
- */
-export const branchesToShip = (report: DriveReport): readonly HeadAsk[] =>
-  !report.deploys.every(landed) ? [] : report.rules.flatMap(({ branch, held }) =>
-    branch === undefined || held.length === 0 ? [] : [{ kind: "head", repositoryId: branch.repository_id, branch: branch.branch }]);
+/** Whether every Deploy of a drive landed, so what waits on it can go. */
+export const allLanded = (report: DriveReport) => report.deploys.every(landed);
+
+/** The branches the rules a Server holds now deploy. */
+export const heldBranches = (report: DriveReport): readonly BranchToShip[] => report.rules.flatMap(({ branch, held }) =>
+  branch === undefined || held.length === 0 ? [] : [{ repositoryId: branch.repository_id, branch: branch.branch }]);
 
 /** How many of the Servers that missed a rule its log entry names; it counts the rest. */
 const MISSED_LOGGED = 5;
@@ -174,7 +176,7 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
   }
   // The run's log is the only place Cloud says how a drive ended.
   yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
-  if ((ask.kind === "signed" || ask.kind === "signed_rules") && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
+  if (ask.kind === "signed" && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
     yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
   }
   return { report } satisfies DriveResult;
@@ -244,7 +246,8 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     return yield* new Validation({ message: "This plan is too large to hand to Ployz Cloud. Deploy it from this computer.", userFacing: true });
   }
   const rules = input.rules ?? [];
-  if (input.specs.length === 0 && (input.removals ?? []).length === 0 && rules.length === 0) {
+  const deploys = input.specs.length > 0 || (input.removals ?? []).length > 0;
+  if (!deploys && rules.length === 0) {
     return yield* new Validation({ message: "This plan has nothing to deploy or remove.", userFacing: true });
   }
   if (rules.length > MAX_HAND_OFF_RULES) {
@@ -260,7 +263,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     organizationId: input.organizationId,
     key: `signed:${input.key}`,
     lane: `${input.organizationId}:signed:${input.key}`,
-    ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", ...plan, rules },
+    ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", rules, ...(deploys ? { plan } : {}) },
   }));
   return { handedOff: true } as const;
 });

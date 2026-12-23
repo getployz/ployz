@@ -2,8 +2,8 @@
 //! deploys only what a person signed, each change under a Deploy lease on every Server it
 //! touches, and keeps nothing once it returns.
 //!
-//! A signed plan is specs with the versions a person signed for them, and the automatic
-//! deploy rules they signed beside them, each handed to every Server it names. A push names a
+//! A signed plan is specs with the versions a person signed for them. A rule hand-off gives
+//! every Server a signed automatic deploy rule names that rule, and deploys nothing. A push names a
 //! commit of a branch: for each rule the Servers hold for that branch, a rule Server builds
 //! the commit from the spec the rule carries. A tag follow deploys, for each Service a
 //! registry rule covers and a Server runs, the digest its tag names now. Every Server checks
@@ -11,7 +11,8 @@
 //! widen one.
 //!
 //! ```text
-//!   Signed ─▶ hand out its rules ────────────┐
+//!   Rules ──▶ each Server a rule names holds it
+//!   Signed ──────────────────────────────────┐
 //!   Push ───▶ list rules ─▶ a Server builds ─┼─▶ plan ─▶ leases ─▶ confirm ─▶ release
 //!   Follow ─▶ list rules ─▶ pin each tag ────┘
 //! ```
@@ -64,13 +65,10 @@ pub enum Drive {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         #[ts(optional, as = "Option<BTreeMap<DockerVolumeName, MachineId>>")]
         first_copies: BTreeMap<DockerVolumeName, MachineId>,
-        /// Automatic deploy rules a person signed, each handed to every Server it names
-        /// before anything deploys, so a push that lands meanwhile builds the new settings.
-        /// With no spec or removal, nothing else happens.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[ts(optional, as = "Option<Vec<RuleInstall>>")]
-        rules: Vec<RuleInstall>,
     },
+    /// Automatic deploy rules a person signed, each handed to every Server it names. It
+    /// deploys nothing, so a run that ends here leaves no Service halfway.
+    Rules { rules: Vec<RuleInstall> },
     Push {
         repository_id: u64,
         branch: String,
@@ -87,7 +85,7 @@ pub enum Drive {
 
 #[derive(Debug, Serialize, TS)]
 pub struct DriveReport {
-    /// Where each rule a signed plan brought is held, and every Server it missed.
+    /// Where each rule a hand-off brought is held, and every Server it missed.
     pub rules: Vec<RuleHandedOut>,
     pub deploys: Vec<DriveDeploy>,
 }
@@ -128,38 +126,32 @@ impl Ended {
 }
 
 /// # Errors
-/// Returns only when the Servers can't be listed or a signed plan asks nothing, brings a
-/// rule that doesn't parse, or asks too much, before anything changed; every later failure
-/// is a run's outcome.
+/// Returns only when the Servers can't be listed, a signed plan asks nothing, or a hand-off
+/// brings a rule that doesn't parse or too many, before anything changed; every later
+/// failure is a run's outcome.
 pub async fn drive(
     client: &mut Client,
     drive: Drive,
     cancellation: &CancellationToken,
 ) -> Result<DriveReport, RpcError> {
-    let mut handed_out = Vec::new();
     let deploys = match drive {
+        Drive::Rules { rules } => {
+            return Ok(DriveReport {
+                rules: rules::hand_out(client, rules).await?,
+                deploys: Vec::new(),
+            });
+        }
         Drive::Signed {
             namespace,
             specs,
             versions,
             removals,
             first_copies,
-            rules,
         } => {
-            let deploys = !specs.is_empty() || !removals.is_empty();
-            if !deploys && rules.is_empty() {
+            if specs.is_empty() && removals.is_empty() {
                 return Err(RpcError::invalid_argument(
                     "This plan has nothing to deploy or remove.",
                 ));
-            }
-            if !rules.is_empty() {
-                handed_out = rules::hand_out(client, rules).await?;
-            }
-            if !deploys {
-                return Ok(DriveReport {
-                    rules: handed_out,
-                    deploys: Vec::new(),
-                });
             }
             let approvals = Approvals::signed(versions, RuleProofs::default());
             let ended = deploy(
@@ -193,7 +185,7 @@ pub async fn drive(
         Drive::Follow => rules::follow(client, cancellation).await?,
     };
     Ok(DriveReport {
-        rules: handed_out,
+        rules: Vec::new(),
         deploys,
     })
 }

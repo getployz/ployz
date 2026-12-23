@@ -9,12 +9,15 @@ import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi, GithubReadLimited } from "#/modules/github/github-observation.api";
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
 import { InngestClient } from "#/modules/inngest/client";
+import type { EffectRunner } from "#/modules/inngest/run.server";
 import { type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { PloyzProviderError } from "#/modules/runtime/ployz.server";
 import { fakeGithubApiBy, fakeGithubAuthority } from "#/test/fake-github";
 import { machineId } from "#/test/ids";
 import { startPostgresTestHarness } from "#/test/postgres";
+import { executeDriveDeploy } from "./drive-deploy.inngest";
 import { handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
+import type { driveRequested } from "./driver.events";
 
 const REPOSITORY = 42;
 const HEAD = "b".repeat(40);
@@ -97,7 +100,7 @@ const OlderWorkerAsk = Schema.Union([
 ]);
 const olderWorkerTakes = Schema.is(Schema.Struct({ data: Schema.Struct({ ask: OlderWorkerAsk }) }));
 
-it("queues a hand-off that brings rules as one an older worker refuses, and never one that asks nothing", async () => {
+it("hands rules out in a run that deploys nothing, then queues the plan as one an older worker finishes, and refuses a hand-off that asks nothing", async () => {
   const harness = await startPostgresTestHarness();
   try {
     const [shop, ada] = [randomUUID(), randomUUID()];
@@ -119,11 +122,36 @@ it("queues a hand-off that brings rules as one an older worker refuses, and neve
       await handOff(plan);
       expect(olderWorkerTakes(send.mock.lastCall?.[0])).toBe(true);
     }
-    for (const plan of [{ rules: [{}] }, { rules: [{}], specs: [{}] }]) {
-      await handOff(plan);
-      expect(send.mock.lastCall?.[0]).toMatchObject({ data: { ask: plan } });
-      expect(olderWorkerTakes(send.mock.lastCall?.[0])).toBe(false);
+    // Its run only hands out the rules. What deploys is queued as a drive the older worker takes and can finish.
+    const drives: Drive[] = [];
+    const queued: Array<ReturnType<typeof driveRequested.create>> = [];
+    const step = asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
+      run: async (_id: string, work: () => Promise<unknown>) => work(),
+      sendEvent: async (_id: string, events: (typeof queued)[number] | typeof queued) => { queued.push(...[events].flat()); },
+    });
+    const connected = asTestDouble<ConnectedRuntimeClient>()({
+      drive: (drive: Drive) => Effect.sync(() => {
+        drives.push(drive);
+        return { rules: [{ rule: "r1", generation: 1, branch: { repository_id: REPOSITORY, branch: "main" }, held: [machineId("a".repeat(32))], missed: [] }], deploys: [] };
+      }),
+    });
+    const runEffect: EffectRunner = (program) => harness.runEffect(program.pipe(
+      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({ open: () => Effect.succeed({ status: "connected" as const, connected }) })),
+      Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
+      Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
+    ));
+    for (const plan of [{}, { specs: [{ name: "db" }] }]) {
+      await handOff({ rules: [{}], ...plan });
+      const event = send.mock.lastCall?.[0] as (typeof queued)[number];
+      expect(olderWorkerTakes(event)).toBe(false);
+      await executeDriveDeploy({ event, step }, runEffect);
+      expect(drives.splice(0)).toEqual([{ kind: "rules", rules: [{}] }]);
     }
+    const [head, plan] = queued;
+    expect(queued).toHaveLength(2);
+    expect(head?.data.ask).toMatchObject({ kind: "head", branch: "main" });
+    expect(olderWorkerTakes(plan)).toBe(true);
+    expect(plan?.data.ask).toMatchObject({ kind: "signed", namespace: "shop", specs: [{ name: "db" }], ships: [{ repositoryId: REPOSITORY, branch: "main" }] });
   } finally { await harness.stop(); }
 });
 
@@ -132,7 +160,7 @@ it("says why a signed plan can't run, and logs a rule many Servers missed in one
   const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
   try {
     const run = (drive: ConnectedRuntimeClient["drive"]) => harness.runEffect(
-      runDrive("org", { kind: "signed_rules", namespace: "shop", specs: [], versions: [], rules: [{}] }).pipe(
+      runDrive("org", { kind: "signed_rules", rules: [{}] }).pipe(
         Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
         Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
         Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({

@@ -63,7 +63,7 @@ pub struct RuleMissed {
     pub message: String,
 }
 
-/// The most rules one plan brings, and the most Servers one rule may name.
+/// The most rules one hand-off brings, and the most Servers one rule may name.
 const MOST_RULES: usize = 16;
 const MOST_SERVERS: usize = 1024;
 /// How many Servers are handed a rule at once. Only a request in flight holds its own copy
@@ -75,7 +75,7 @@ const HANDED_AT_ONCE: usize = 8;
 fn parsed(installs: Vec<RuleInstall>) -> Result<Vec<(RuleInstall, AutoDeployRule)>, RpcError> {
     if installs.len() > MOST_RULES {
         return Err(RpcError::invalid_argument(format!(
-            "This plan brings {} automatic deploy rules, and one plan may bring at most {MOST_RULES}.",
+            "This hand-off brings {} automatic deploy rules, and one may bring at most {MOST_RULES}.",
             installs.len()
         )));
     }
@@ -563,18 +563,6 @@ mod tests {
         .await
     }
 
-    /// A signed plan with no spec or removal, only `rules`.
-    fn only(rules: Vec<RuleInstall>) -> Drive {
-        Drive::Signed {
-            namespace: Namespace::parse("app").unwrap(),
-            specs: Vec::new(),
-            versions: Vec::new(),
-            removals: Vec::new(),
-            first_copies: BTreeMap::new(),
-            rules,
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_rule_goes_to_every_server_it_names_and_each_one_it_missed_is_named_with_why() {
         let [takes, refuses, silent, other] = [('a', "s1"), ('b', "s2"), ('c', "s3"), ('d', "s4")]
@@ -598,10 +586,14 @@ mod tests {
         )
         .await;
 
-        let signed = only(vec![install(vec![gone, takes.id, refuses.id, silent.id])]);
-        let report = drive(&mut client, signed, &CancellationToken::new())
-            .await
-            .unwrap();
+        let rules = vec![install(vec![gone, takes.id, refuses.id, silent.id])];
+        let report = drive(
+            &mut client,
+            Drive::Rules { rules },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert!(report.deploys.is_empty());
         let [handed_out] = &report.rules[..] else {
             panic!("one rule was brought: {:?}", report.rules);
@@ -659,7 +651,9 @@ mod tests {
             .collect();
         let report = drive(
             &mut client,
-            only(vec![install(named.into_iter().collect())]),
+            Drive::Rules {
+                rules: vec![install(named.into_iter().collect())],
+            },
             &CancellationToken::new(),
         )
         .await
@@ -674,22 +668,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_plan_that_asks_nothing_or_too_much_or_brings_a_broken_rule_is_refused_whole() {
+    async fn a_drive_that_asks_nothing_or_too_much_or_brings_a_broken_rule_is_refused_whole() {
         let server = machine('a', "s1");
         let mut client = cluster(std::slice::from_ref(&server), |target| async move {
-            panic!("{target} was handed a rule of a refused plan")
+            panic!("{target} was handed a rule of a refused drive")
         })
         .await;
         let mut broken = install(vec![server.id]);
         broken.rule.body = r#"{"namespace":"PRIVATE"}"#.into();
         let many = (1..=2_600_u32).map(|n| MachineId::parse(format!("{n:032x}")).unwrap());
-        for (rules, why) in [
-            (Vec::new(), "nothing to deploy or remove"),
-            (vec![install(vec![server.id]); 17], "at most 16"),
-            (vec![install(many.collect())], "names 2600 Servers"),
-            (vec![install(vec![server.id]), broken], "rules[1]"),
+        let nothing = Drive::Signed {
+            namespace: Namespace::parse("app").unwrap(),
+            specs: Vec::new(),
+            versions: Vec::new(),
+            removals: Vec::new(),
+            first_copies: BTreeMap::new(),
+        };
+        let rules = |rules| Drive::Rules { rules };
+        for (ask, why) in [
+            (nothing, "nothing to deploy or remove"),
+            (rules(vec![install(vec![server.id]); 17]), "at most 16"),
+            (rules(vec![install(many.collect())]), "names 2600 Servers"),
+            (rules(vec![install(vec![server.id]), broken]), "rules[1]"),
         ] {
-            let refused = drive(&mut client, only(rules), &CancellationToken::new())
+            let refused = drive(&mut client, ask, &CancellationToken::new())
                 .await
                 .unwrap_err();
             assert_eq!(refused.code, RpcErrorCode::InvalidArgument);

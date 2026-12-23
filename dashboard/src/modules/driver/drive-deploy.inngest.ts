@@ -1,30 +1,55 @@
+import { NonRetriableError } from "inngest";
 import type { PloyzInngest, PloyzStepTools } from "#/modules/inngest/client";
 import { requiredEventData } from "#/modules/inngest/define-event";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
-import { branchesToShip, listFollowedOrganizationIds, runDrive } from "./drive.server";
-import { branchLane, driveRequested } from "./driver.events";
+import { allLanded, type BranchToShip, heldBranches, listFollowedOrganizationIds, runDrive } from "./drive.server";
+import { branchLane, type DriveAsk, driveRequested } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
 const FOLLOW_EVERY_MINUTES = 5;
 
-export async function executeDriveDeploy(
-  { event, step }: { event: { data: unknown }; step: Pick<PloyzStepTools, "run" | "sleep" | "sendEvent"> },
-  runEffect: EffectRunner,
-) {
+type DriveStep = Pick<PloyzStepTools, "run" | "sleep" | "sendEvent">;
+type Asked = ReturnType<typeof driveRequested.create>["data"];
+
+/** Ship each branch's newest commit in the branch's own lane, so it reads the head once earlier pushes are done. */
+async function shipHeads(step: DriveStep, asked: Asked, branches: readonly BranchToShip[]) {
+  if (branches.length === 0) return;
+  await step.sendEvent("ship-heads-after-queued-pushes", branches.map(({ repositoryId, branch }) => driveRequested.create({
+    organizationId: asked.organizationId, key: `${asked.key}:head:${repositoryId}:${branch}`,
+    lane: branchLane(asked.organizationId, repositoryId, branch), ask: { kind: "head", repositoryId, branch },
+  })));
+}
+
+/**
+ * Hand out signed rules, then queue the plan signed beside them as an ordinary `signed` drive, which an older worker can
+ * take over. The plan carries its own signatures and needs no rule, so it is queued also when the hand-out failed or
+ * missed Servers.
+ */
+async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk, { kind: "signed_rules" }>, runEffect: EffectRunner) {
+  const handedOut = await step.run("hand-out-rules", () => runEffect(runDrive(asked.organizationId, ask)))
+    .then((result) => ({ result }), (error: unknown) => ({ error }));
+  const ships = "result" in handedOut && "report" in handedOut.result ? heldBranches(handedOut.result.report) : [];
+  if (ask.plan === undefined) await shipHeads(step, asked, ships);
+  else {
+    await step.sendEvent("queue-plan", driveRequested.create({
+      ...asked, key: `${asked.key}:plan`, ask: { kind: "signed", ...ask.plan, ...(ships.length > 0 ? { ships } : {}) },
+    }));
+  }
+  if ("result" in handedOut) return handedOut.result;
+  const { error } = handedOut;
+  throw new NonRetriableError(error instanceof Error ? error.message : "The rules weren't handed out.", { cause: error });
+}
+
+export async function executeDriveDeploy({ event, step }: { event: { data: unknown }; step: DriveStep }, runEffect: EffectRunner) {
   const asked = requiredEventData(driveRequested)(event);
+  if (asked.ask.kind === "signed_rules") return handOutRules(step, asked, asked.ask, runEffect);
   // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.
   const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, asked.ask)));
   if ("waitSeconds" in result) {
     await step.sleep("wait-for-read-limit", result.waitSeconds * 1000);
     await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
   }
-  const heads = "report" in result ? branchesToShip(result.report) : [];
-  if (heads.length > 0) {
-    await step.sendEvent("ship-heads-after-queued-pushes", heads.map((ask) => driveRequested.create({
-      organizationId: asked.organizationId, key: `${asked.key}:head:${ask.repositoryId}:${ask.branch}`,
-      lane: branchLane(asked.organizationId, ask.repositoryId, ask.branch), ask,
-    })));
-  }
+  if (asked.ask.kind === "signed" && "report" in result && allLanded(result.report)) await shipHeads(step, asked, asked.ask.ships ?? []);
   return result;
 }
 
