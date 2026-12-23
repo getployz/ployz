@@ -32,7 +32,16 @@ pub async fn seal_to(config: &Path, client: &Client) -> Result<SealTo, Error> {
 /// be read.
 pub async fn organization_pin(config: &Path) -> Result<Option<Pin>, Error> {
     let credential = cloud::account::from_env(&CredentialStore::beside(config)).await?;
-    let organization = cloud::account::acting_in(&credential).await?;
+    pin_for(config, &credential).await
+}
+
+/// The key this computer pinned for the Organization `credential` acts in.
+///
+/// # Errors
+///
+/// As [`organization_pin`].
+pub async fn pin_for(config: &Path, credential: &Credential) -> Result<Option<Pin>, Error> {
+    let organization = cloud::account::acting_in(credential).await?;
     Ok(Pins::beside(config).get(&organization.id)?)
 }
 

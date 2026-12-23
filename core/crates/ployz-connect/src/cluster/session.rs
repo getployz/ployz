@@ -44,8 +44,8 @@ pub struct Session {
     channel: Arc<RwLock<Channel>>,
     endpoint: Arc<Endpoint>,
     entry: Entry,
-    /// The Cluster the dial expected and what the first dial confirmed about it; None when
-    /// it expected none. Boxed so a client stays small beside the enums that carry it.
+    /// What the dial demanded of its Cluster and what the first dial confirmed; None when it
+    /// demanded nothing. Boxed so a client stays small beside the enums that carry it.
     pub(super) cluster: Option<Box<ExpectedCluster>>,
     /// Set once a redial finds the entry in another Cluster. Every clone shares it.
     refused: Refusal,
@@ -461,7 +461,7 @@ impl Session {
                 | ployz_core::Sealing::AwaitsRecovery { .. }),
             ),
         ) = (&self.cluster, entry, sealing)
-            && let Err(error) = cluster.expect.check(machine_id, Some(key), None)
+            && let Err(error) = cluster.demand.still_met(machine_id, key)
         {
             if self.refused.set(machine_id) {
                 tracing::warn!(
