@@ -466,17 +466,102 @@ async fn a_device_signs_nothing_for_an_unproven_server_whatever_route_cloud_name
     std::fs::write(&key, harness::DEVICE_SEED).unwrap();
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-    let output = harness::cli()
-        .args(["--ployz-config", &config, "--json"])
-        .args(["device", "approve", "--join", "3dcgu-crdnx"])
-        .output()
-        .await
-        .unwrap();
+    for asked in [
+        &["device", "approve", "--join", "3dcgu-crdnx"][..],
+        &["open", "grafana.example.com"],
+    ] {
+        let output = harness::cli()
+            .args(["--ployz-config", &config, "--json"])
+            .args(asked)
+            .output()
+            .await
+            .unwrap();
 
-    assert!(!output.status.success());
-    assert_eq!(
-        stdout_json(&output).pointer("/error/code"),
-        Some(&json!("unauthenticated")),
-        "the made-up Server was asked for joins to sign"
+        assert!(!output.status.success());
+        assert_eq!(
+            stdout_json(&output).pointer("/error/code"),
+            Some(&json!("unauthenticated")),
+            "`ployz {}` got past the made-up Server",
+            asked.join(" ")
+        );
+    }
+}
+
+/// Cloud names whose keys these are, so the person sees each one, this computer's own marked,
+/// and says yes before this computer signs. A script gets the same list and the flag to pass.
+#[tokio::test]
+async fn removing_the_keys_of_people_who_left_shows_them_and_signs_only_after_a_yes() {
+    use ployz_core::authority::{KeyRef, Signer};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let own: ployz_core::DeviceKey = Signer::from_seed(&harness::DEVICE_SEED).public().into();
+    let theirs: ployz_core::DeviceKey = Signer::from_seed(&[9; 32]).public().into();
+    let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
+    let left = json!({
+        "cluster": cluster,
+        "removals": [{
+            "userId": "u2", "name": "Sam", "email": "sam@example.com",
+            "signed": false, "needsSignature": true, "waiting": [], "refused": [],
+            "keys": [KeyRef::Signing { key: own }, KeyRef::Signing { key: theirs }],
+        }],
+    });
+    let cloud = EnrollListen::script([]).await;
+    cloud.reply_cli(
+        "/api/cli/key-removals",
+        [
+            left.clone(),
+            left,
+            json!({ "cluster": cluster, "removals": [] }),
+        ],
     );
+    let directory = tempfile::tempdir().unwrap();
+    let config = sign_in(directory.path(), &cloud.url);
+    let key = directory.path().join("device.key");
+    std::fs::write(&key, harness::DEVICE_SEED).unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let remove = async |asked: &[&str]| {
+        harness::cli()
+            .args(["--ployz-config", &config, "--json"])
+            .args(["device", "rm"])
+            .args(asked)
+            .output()
+            .await
+            .unwrap()
+    };
+    let signed = || {
+        (cloud.cli_calls().iter())
+            .filter(|(_, _, body)| body.get("sign").is_some())
+            .count()
+    };
+
+    let asked = remove(&["--left"]).await;
+    assert_eq!(asked.status.code(), Some(4));
+    let refused = stdout_json(&asked);
+    assert_eq!(
+        refused.pointer("/error/code"),
+        Some(&json!("confirmation_required"))
+    );
+    assert_eq!(
+        refused.pointer("/error/details/keys"),
+        Some(&json!([
+            format!(
+                "sam@example.com: device {} (this computer)",
+                own.check_code()
+            ),
+            format!("sam@example.com: device {}", theirs.code()),
+        ]))
+    );
+    assert!(refused.to_string().contains("--yes"), "{refused}");
+    assert_eq!(signed(), 0, "nothing is signed before a yes");
+
+    let one_key = remove(&["mmg42klgyq", "--yes"]).await;
+    assert_eq!(one_key.status.code(), Some(2), "--yes answers only --left");
+
+    let removed = remove(&["--left", "--yes"]).await;
+    assert!(
+        removed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&removed.stdout)
+    );
+    assert_eq!(signed(), 1);
 }

@@ -147,6 +147,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             }
             mounting.put_new(draft.clone());
         }
+        authoring.refuse_unread(&ployz_core::patch::overlay(&mounting, &authoring.base()))?;
         // The drafts come from staging, maybe Cloud's: a person confirms what this signs.
         let cleared = super::deploy::run::person_confirms(&mounting, &authoring, false)?;
         let signer = super::deploy::run::signer(&config, &cleared)?;

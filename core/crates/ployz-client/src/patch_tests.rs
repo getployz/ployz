@@ -134,6 +134,13 @@ impl Fleet for Fake {
         self.servers.clone()
     }
 
+    fn unread(&self) -> super::Unread {
+        super::Unread {
+            failures: Vec::new(),
+            omitted: self.down.iter().copied().collect(),
+        }
+    }
+
     async fn copies(
         &self,
         machine: MachineId,
@@ -350,6 +357,57 @@ async fn a_server_skipped_at_lease_time_gets_no_step() {
         [(machine('1'), true), (machine('2'), false)]
     );
     assert_eq!(deployed.unreached, BTreeSet::from([machine('2')]));
+}
+
+/// A Server the plan couldn't read gets no step, so the run says which it was.
+#[tokio::test]
+async fn a_server_the_plan_could_not_read_is_reported_beside_a_success() {
+    let mut fake = Fake {
+        down: BTreeSet::from([machine('2')]),
+        ..Fake::with_plans(&[&[machine('1')], &[machine('1')]])
+    };
+    let deployed = deploy(&mut fake).await.unwrap().unwrap();
+    assert!(deployed.unreached.is_empty());
+    assert_eq!(deployed.unread.omitted, [machine('2')]);
+}
+
+/// Only a Server that runs a copy of what changed can be on an old one.
+#[test]
+fn an_unread_server_counts_only_when_it_runs_a_changed_service() {
+    use ployz_core::{Row, RowOp, RuntimeChange, RuntimeRows};
+    let api = ServiceName::parse("api").unwrap();
+    let app = Namespace::parse("app").unwrap();
+    let copy =
+        crate::global_fixtures::running_on(&crate::global_fixtures::machine('2', "machine-2"), 'c');
+    let read = |ops| {
+        let mut rows = RuntimeRows::new();
+        for change in [
+            RuntimeChange::Snapshot {
+                entry: machine('1'),
+            },
+            RuntimeChange::Rows {
+                ops,
+                at: String::new(),
+            },
+            RuntimeChange::Ready,
+        ] {
+            rows.apply(change).unwrap();
+        }
+        rows.view().clone()
+    };
+    let view = read(vec![RowOp::Put(Row::Container(copy))]);
+    let holders = |namespace: &Namespace, service: &ServiceName| {
+        super::holders(&view, namespace, std::slice::from_ref(service))
+    };
+    assert_eq!(holders(&app, &api), Some(BTreeSet::from([machine('2')])));
+    assert_eq!(
+        holders(&app, &ServiceName::parse("web").unwrap()),
+        Some(BTreeSet::new())
+    );
+    assert_eq!(
+        holders(&Namespace::parse("shop").unwrap(), &api),
+        Some(BTreeSet::new())
+    );
 }
 
 #[tokio::test]
