@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { READ_SET } from "./policy.js";
+import { READ_LIMITS, READ_SET } from "./policy.js";
 import {
   APP_ID,
   CLIENT_SECRET,
@@ -16,6 +16,9 @@ import {
 } from "./test/harness.js";
 
 const repo = `/repositories/${REPOSITORY}`;
+
+/** A token for one repository, with every permission Cloud may read. */
+const ONE = { installation_id: INSTALLATION, repository_ids: [REPOSITORY] };
 
 const sent = (calls: readonly Call[], method: string, path: string) => calls.filter((call) => call.method === method && call.path === path);
 
@@ -34,6 +37,10 @@ describe("/v1/token", () => {
     ["a non-numeric installation ID", { installation_id: String(INSTALLATION) }],
     ["an extra body field", { installation_id: INSTALLATION, path: "/app/installations/11/access_tokens" }],
     ["more than 100 repositories", { installation_id: INSTALLATION, repository_ids: Array.from({ length: 101 }, (_, i) => i + 1) }],
+    ["code across the whole installation", { installation_id: INSTALLATION, permissions: { contents: "read" } }],
+    ["pull requests, whose diffs are code, across the whole installation", { installation_id: INSTALLATION, permissions: { metadata: "read", pull_requests: "read" } }],
+    ["the whole read set across the whole installation", { installation_id: INSTALLATION }],
+    ["code in two repositories at once", { installation_id: INSTALLATION, repository_ids: [1, 2], permissions: { contents: "read" } }],
     ["no repositories in a list", { installation_id: INSTALLATION, repository_ids: [] }],
   ];
 
@@ -48,12 +55,12 @@ describe("/v1/token", () => {
 
   it("sends the read set explicitly when no permissions are asked", async () => {
     const minter = harness();
-    const response = await minter.call("/v1/token", { installation_id: INSTALLATION });
+    const response = await minter.call("/v1/token", ONE);
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ token: expect.stringMatching(/^ghs_/), expires_at: "2099-01-01T00:00:00Z" });
     const [request] = tokenRequests(minter.calls);
     expect(request?.path).toBe(`/app/installations/${INSTALLATION}/access_tokens`);
-    expect(request?.body).toEqual({ permissions: READ_SET });
+    expect(request?.body).toEqual({ permissions: READ_SET, repository_ids: [REPOSITORY] });
     expect(minter.audit[0]).toMatchObject({ outcome: "granted", installation_id: INSTALLATION, token_expires_at: "2099-01-01T00:00:00Z" });
   });
 
@@ -68,19 +75,119 @@ describe("/v1/token", () => {
     });
   });
 
+  it("covers a whole installation with metadata alone, which lists its repositories", async () => {
+    const minter = harness();
+    expect((await minter.call("/v1/token", { installation_id: INSTALLATION, permissions: { metadata: "read" } })).status).toBe(200);
+    expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { metadata: "read" } });
+  });
+
+  describe("read limits", () => {
+    const HOUR = 60 * 60_000;
+    const { perInstallation, overall } = READ_LIMITS;
+    type Minter = ReturnType<typeof harness>;
+    const code = (installation: number, repository: number) => ({ installation_id: installation, repository_ids: [repository], permissions: { contents: "read" } });
+    const read = async (minter: Minter, installation: number, repository: number) => (await minter.call("/v1/token", code(installation, repository))).status;
+    const fill = async (minter: Minter, installation: number, count: number) => {
+      const statuses = new Set<number>();
+      for (let repository = 1; repository <= count; repository++) statuses.add(await read(minter, installation, repository));
+      return [...statuses];
+    };
+    const alarms = (minter: Minter) => minter.audit.filter((line) => line.alarm !== undefined);
+
+    it("alarms on an installation's 30th repository, and still grants it", async () => {
+      const minter = harness();
+      expect(await fill(minter, 1, perInstallation.alarm - 1)).toEqual([200]);
+      expect(alarms(minter)).toEqual([]);
+      expect(await read(minter, 1, 999)).toBe(200);
+      expect(await read(minter, 1, 999)).toBe(200);
+      expect(alarms(minter)).toEqual([expect.objectContaining({
+        outcome: "granted", alarm: "reads_high", installation_id: 1, repository_ids: [999], installation_repositories_read: perInstallation.alarm,
+      })]);
+    });
+
+    it("refuses an installation past its limit, says when to ask again, and serves everyone else", async () => {
+      let now = Date.parse("2026-01-01T00:00:00Z");
+      const minter = harness({}, {}, () => now);
+      expect(await fill(minter, 1, perInstallation.refuse)).toEqual([200]);
+      const mints = tokenRequests(minter.calls).length;
+      now += HOUR / 4;
+
+      expect(await minter.call("/v1/token", code(1, 999))).toMatchObject({ status: 429, body: { error: "read_limit", retry_after: 45 * 60 } });
+      expect(tokenRequests(minter.calls)).toHaveLength(mints);
+      expect(minter.audit.at(-1)).toMatchObject({
+        outcome: "refused", alarm: "read_limit", installation_id: 1, repository_ids: [999], installation_repositories_read: perInstallation.refuse,
+      });
+
+      expect(await read(minter, 1, 1)).toBe(200);
+      expect(await read(minter, 2, 1)).toBe(200);
+      expect((await minter.call("/v1/token", { installation_id: 1, permissions: { metadata: "read" } })).status).toBe(200);
+      now += 45 * 60_000;
+      expect(await read(minter, 1, 999)).toBe(200);
+    });
+
+    it("alarms early and refuses late on what every installation reads together", async () => {
+      const minter = harness();
+      const each = perInstallation.alarm - 1;
+      let installation = 0;
+      for (let left: number = overall.alarm - 1; left > 0; left -= each) await fill(minter, ++installation, Math.min(left, each));
+      expect(alarms(minter)).toEqual([]);
+      expect(await read(minter, 500, 1)).toBe(200);
+      expect(alarms(minter)).toEqual([expect.objectContaining({ outcome: "granted", alarm: "reads_high", repositories_read: overall.alarm })]);
+
+      for (let left: number = overall.refuse - overall.alarm; left > 0; left -= perInstallation.refuse) {
+        expect(await fill(minter, 1000 + left, Math.min(left, perInstallation.refuse))).toEqual([200]);
+      }
+      expect(await read(minter, 501, 1)).toBe(429);
+      expect(minter.audit.at(-1)).toMatchObject({ alarm: "read_limit", installation_id: 501, repositories_read: overall.refuse });
+    });
+
+    it("counts a repository until its last token expires, not its first", async () => {
+      let now = Date.parse("2026-01-01T00:00:00Z");
+      const minter = harness({}, {}, () => now);
+      await fill(minter, 1, perInstallation.refuse);
+      now += HOUR - 1;
+      await fill(minter, 1, perInstallation.refuse);
+      now += 1;
+      expect(await read(minter, 1, 999)).toBe(429);
+    });
+
+    it("gives back the place of a request GitHub failed, but not of a token already given", async () => {
+      let down = false;
+      const minter = harness({
+        "POST /app/installations/1/access_tokens": () => down
+          ? json({ message: "down" }, 503)
+          : json({ token: "ghs_ok", expires_at: "2099-01-01T00:00:00Z", permissions: { metadata: "read", contents: "read" } }, 201),
+      });
+      await fill(minter, 1, perInstallation.refuse - 1);
+      down = true;
+      expect(await read(minter, 1, 998)).toBe(502);
+      expect(await read(minter, 1, 1)).toBe(502);
+      down = false;
+      expect(await read(minter, 1, 999)).toBe(200);
+      expect(await read(minter, 1, 998)).toBe(429);
+    });
+
+    it("never passes a limit with requests in parallel", async () => {
+      const minter = harness();
+      const statuses = await Promise.all(Array.from({ length: perInstallation.refuse + 20 }, (_, i) => read(minter, 1, i + 1)));
+      expect(statuses.filter((status) => status === 200)).toHaveLength(perInstallation.refuse);
+      expect(minter.audit.filter((line) => line.alarm === "reads_high")).toHaveLength(perInstallation.refuse - perInstallation.alarm + 1);
+    });
+  });
+
   it("returns no token when GitHub grants more than the read set", async () => {
     const minter = harness({
       [`POST /app/installations/${INSTALLATION}/access_tokens`]: () =>
         json({ token: "ghs_wider", expires_at: "2099-01-01T00:00:00Z", permissions: { contents: "write" } }, 201),
     });
-    const response = await minter.call("/v1/token", { installation_id: INSTALLATION });
+    const response = await minter.call("/v1/token", ONE);
     expect(response).toEqual({ status: 502, body: { error: "github", operation: "installation_token_granted_more", failure: "overbroad" } });
     expect(JSON.stringify(response.body)).not.toContain("ghs_");
   });
 
   it("signs the token request with an App JWT", async () => {
     const minter = harness();
-    await minter.call("/v1/token", { installation_id: INSTALLATION });
+    await minter.call("/v1/token", ONE);
     const authorization = tokenRequests(minter.calls)[0]?.headers.get("authorization") ?? "";
     const payload = JSON.parse(Buffer.from(authorization.replace("Bearer ", "").split(".")[1] ?? "", "base64url").toString());
     expect(payload.iss).toBe(APP_ID);
@@ -285,7 +392,7 @@ describe("the request", () => {
     const minter = harness({
       [`POST /app/installations/${INSTALLATION}/access_tokens`]: () => new Response(JSON.stringify({ message: "rate limited" }), { status: 429, headers: { "retry-after": "30" } }),
     });
-    const response = await minter.call("/v1/token", { installation_id: INSTALLATION });
+    const response = await minter.call("/v1/token", ONE);
     expect(response).toEqual({ status: 502, body: { error: "github", operation: "installation_token", failure: "status", status: 429, retry_after: 30 } });
     expect(minter.audit[0]).toMatchObject({ outcome: "failed", github_status: 429 });
   });
@@ -293,10 +400,10 @@ describe("the request", () => {
   it("tells a GitHub that never answered apart from one that answered a shape it can't read", async () => {
     const mint = `POST /app/installations/${INSTALLATION}/access_tokens`;
     const down = harness({ [mint]: () => { throw new TypeError("fetch failed"); } });
-    expect(await down.call("/v1/token", { installation_id: INSTALLATION }))
+    expect(await down.call("/v1/token", ONE))
       .toEqual({ status: 502, body: { error: "github", operation: "installation_token", failure: "unreachable" } });
     const garbled = harness({ [mint]: () => json({ token: 7 }, 201) });
-    expect(await garbled.call("/v1/token", { installation_id: INSTALLATION }))
+    expect(await garbled.call("/v1/token", ONE))
       .toEqual({ status: 502, body: { error: "github", operation: "installation_token", failure: "unreadable" } });
   });
 
@@ -308,9 +415,9 @@ describe("the request", () => {
         controller.error(new TypeError("terminated"));
       },
     }), { status: 201 });
-    expect(await harness({ [mint]: cutOff }).call("/v1/token", { installation_id: INSTALLATION }))
+    expect(await harness({ [mint]: cutOff }).call("/v1/token", ONE))
       .toEqual({ status: 502, body: { error: "github", operation: "installation_token", failure: "unreachable" } });
-    expect(await harness({ [mint]: () => new Response("{\"tok", { status: 201 }) }).call("/v1/token", { installation_id: INSTALLATION }))
+    expect(await harness({ [mint]: () => new Response("{\"tok", { status: 201 }) }).call("/v1/token", ONE))
       .toEqual({ status: 502, body: { error: "github", operation: "installation_token", failure: "unreadable" } });
   });
 });

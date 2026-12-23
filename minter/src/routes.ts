@@ -1,14 +1,16 @@
 import type { AuditFacts, AuditLine, AuditSink } from "./audit.js";
 import { field, Github, GithubError, isRecord, nullable, readJson, type MintedToken, type TokenPermissions } from "./github.js";
-import { httpsUrl, id, ids, object, oneOf, optional, Refusal, sha, strict, text, type Parsed, type Shape } from "./parse.js";
+import { httpsUrl, id, ids, object, oneOf, optional, ReadLimitReached, Refusal, sha, strict, text, type Parsed, type Shape } from "./parse.js";
 import {
   PLOYZ_CHECK_NAMES,
   PREVIEW_COMMENT_LINE,
   PREVIEW_COMMENT_MARKER,
   PREVIEW_COMMENT_MAX,
+  READ_LIMITS,
   READ_SET,
-  readTokenPermissions,
+  decideReadToken,
 } from "./policy.js";
+import { readLimit, type ReadLimit } from "./read-limit.js";
 
 export interface MinterConfig {
   appId: string;
@@ -33,6 +35,7 @@ interface Context {
   github: Github;
   config: MinterConfig;
   facts: AuditFacts;
+  reads: ReadLimit;
   /** The minter's own token for the request's one repository, with the route's `own` permissions. Never returned. */
   own(): Promise<string>;
 }
@@ -60,20 +63,40 @@ const INSTALLATION_PAGES = 10;
 export const ROUTES: Readonly<Record<string, AnyRoute>> = {
   "/v1/token": route({
     body: { installation_id: id, repository_ids: optional(ids(100)), permissions: optional(object) },
-    async handle(body, { github, facts }) {
+    async handle(body, { github, facts, reads }) {
       if (body.repository_ids !== undefined) facts.repository_ids = body.repository_ids;
       if (body.permissions !== undefined) facts.permissions_asked = askedForAudit(body.permissions);
-      const decided = readTokenPermissions(body.permissions);
+      const decided = decideReadToken(body.permissions, body.repository_ids);
       if (!decided.ok) throw new Refusal(decided.reason);
-      const minted = await github.mint(body.installation_id, {
-        permissions: decided.permissions,
-        ...(body.repository_ids === undefined ? {} : { repositoryIds: body.repository_ids }),
-      });
-      facts.permissions_granted = minted.permissions;
-      facts.token_expires_at = minted.expiresAt;
-      const beyond = Object.entries(minted.permissions).find(([name, level]) => !Object.hasOwn(READ_SET, name) || level !== "read");
-      if (beyond) throw new GithubError("installation_token_granted_more", { kind: "overbroad" });
-      return { token: minted.token, expires_at: minted.expiresAt };
+      const mint = async () => {
+        const minted = await github.mint(body.installation_id, {
+          permissions: decided.permissions,
+          ...(decided.repositoryIds === undefined ? {} : { repositoryIds: decided.repositoryIds }),
+        });
+        facts.permissions_granted = minted.permissions;
+        facts.token_expires_at = minted.expiresAt;
+        const beyond = Object.entries(minted.permissions).find(([name, level]) => !Object.hasOwn(READ_SET, name) || level !== "read");
+        if (beyond) throw new GithubError("installation_token_granted_more", { kind: "overbroad" });
+        return { token: minted.token, expires_at: minted.expiresAt };
+      };
+      if (decided.reads === "metadata") return mint();
+      const place = reads.take(body.installation_id, decided.repositoryIds[0]);
+      try {
+        if (place.full !== null) {
+          facts.alarm = "read_limit";
+          throw new ReadLimitReached(place.full === "installation"
+            ? `over ${READ_LIMITS.perInstallation.refuse} repositories of one installation in an hour`
+            : `over ${READ_LIMITS.overall.refuse} repositories in an hour`, place.retryAfterSeconds);
+        }
+        const answer = await mint().catch((error: unknown) => {
+          place.failed();
+          throw error;
+        });
+        if (place.granted()) facts.alarm = "reads_high";
+        return answer;
+      } finally {
+        Object.assign(facts, reads.counts(body.installation_id));
+      }
     },
   }),
 
@@ -275,6 +298,7 @@ function ownTokens(github: Github, now: () => number) {
 export function createMinter(deps: { github: Github; config: MinterConfig; audit: AuditSink; now?: () => number }) {
   const now = deps.now ?? Date.now;
   const own = ownTokens(deps.github, now);
+  const reads = readLimit(now);
   return async function handle(request: MinterRequest): Promise<MinterResponse> {
     const started = now();
     const facts: AuditFacts = {};
@@ -296,10 +320,14 @@ export function createMinter(deps: { github: Github; config: MinterConfig; audit
         reason = "unknown route";
         response = { status: 404, body: { error: "not_found" } };
       } else {
-        response = { status: 200, body: await serve(row, request.body, { ...deps, own }, facts) };
+        response = { status: 200, body: await serve(row, request.body, { ...deps, own, reads }, facts) };
       }
     } catch (error) {
-      if (error instanceof Refusal) {
+      if (error instanceof ReadLimitReached) {
+        outcome = "refused";
+        reason = error.reason;
+        response = { status: 429, body: { error: "read_limit", reason: error.reason, retry_after: error.retryAfterSeconds } };
+      } else if (error instanceof Refusal) {
         outcome = "refused";
         reason = error.reason;
         response = { status: 400, body: { error: "refused", reason: error.reason } };
@@ -331,7 +359,7 @@ export function createMinter(deps: { github: Github; config: MinterConfig; audit
   };
 }
 
-async function serve(row: AnyRoute, raw: unknown, deps: { github: Github; config: MinterConfig; own: OwnTokens }, facts: AuditFacts) {
+async function serve(row: AnyRoute, raw: unknown, deps: { github: Github; config: MinterConfig; own: OwnTokens; reads: ReadLimit }, facts: AuditFacts) {
   const body = strict(raw, row.body);
   const installationId = body["installation_id"];
   const repositoryId = body["repository_id"];
@@ -344,7 +372,7 @@ async function serve(row: AnyRoute, raw: unknown, deps: { github: Github; config
     return deps.own.token(installationId, repositoryId, row.own);
   };
   try {
-    return await row.handle(body, { github: deps.github, config: deps.config, facts, own });
+    return await row.handle(body, { github: deps.github, config: deps.config, facts, reads: deps.reads, own });
   } catch (error) {
     // GitHub revoked the kept token, as when the installation was suspended: the next request mints again.
     if (error instanceof GithubError && error.failure.kind === "status" && error.failure.status === 401

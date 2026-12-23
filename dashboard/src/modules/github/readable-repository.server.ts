@@ -6,7 +6,7 @@ import { accessFor, type GithubAccess } from "./github-access";
 import {
   GithubApi, GithubObservationError, isGithubObservationNotFound, listGithubRepositoryFiles, resolveGithubBranchHead, resolveGithubRepository,
 } from "./github-observation.api";
-import { githubIdSchema, githubRepositoryFullNameSchema } from "./github-ingestion.contracts";
+import { githubIdSchema, githubRepositoryFullNameSchema, type GithubResolvedRepository } from "./github-ingestion.contracts";
 import { findGithubRepositoryByNameForOrganization, getCachedGithubRepositoryForOrganization } from "./github.repository";
 import { normalizePublicGithubRepository } from "./public-repository";
 
@@ -51,11 +51,16 @@ export const resolveReadableRepository = Effect.fn("Github.resolveReadableReposi
 
 const RepositoryOwner = Schema.Struct({ owner: Schema.Struct({ id: githubIdSchema }) });
 
+/** The repository as GitHub reads name it: the ID its token covers, and the name in its paths. */
+export const resolvedRepository = (repository: ReadableRepository): GithubResolvedRepository =>
+  ({ id: repository.repositoryId, fullName: repository.fullName });
+
 /** The GitHub ID of `repository`'s owner, which an automatic deploy rule names beside the repository's own ID. */
 export const repositoryOwnerId = Effect.fn("Github.repositoryOwnerId")(function* (repository: ReadableRepository) {
   const api = yield* GithubApi;
   const observed = yield* api.json({
     access: accessFor(repository.organizationId, repository.installationId),
+    repositoryId: repository.repositoryId,
     path: `/repositories/${repository.repositoryId}`,
     operation: "resolve_repository",
     schema: RepositoryOwner,
@@ -66,7 +71,7 @@ export const repositoryOwnerId = Effect.fn("Github.repositoryOwnerId")(function*
 /** Whether `branch` exists in the repository, read with the repository's own authority. */
 export const githubBranchExists = Effect.fn("Github.branchExists")(function* (repository: ReadableRepository, branch: string) {
   const head = yield* resolveGithubBranchHead(accessFor(repository.organizationId, repository.installationId),
-    { id: repository.repositoryId, fullName: repository.fullName }, `refs/heads/${branch}`).pipe(
+    resolvedRepository(repository), `refs/heads/${branch}`).pipe(
     // A name GitHub can't hold as a branch ref simply isn't one.
     Effect.catchIf((error) => error instanceof GithubObservationError && error.code === "invalid_argument", () => Effect.succeed({ state: "absent" as const })),
   );
@@ -87,7 +92,7 @@ export const resolveReadableRepositoryById = Effect.fn("Github.resolveReadableRe
     : yield* getCachedGithubRepositoryForOrganization({
       organizationId: input.organizationId, installationId: input.installationId, repositoryId: input.repositoryId,
     });
-  return repository === null ? null : { access, fullName: repository.fullName };
+  return repository === null ? null : { access, repository: { id: input.repositoryId, fullName: repository.fullName } };
 });
 
 export const resolvePublicGithubRepository = Effect.fn("Github.resolvePublicRepository")(function* (input: string) {
@@ -110,10 +115,10 @@ export const basicGlob = (pattern: string) =>
  * the glob `match`, at most `cap`. `sorted` orders them by name before the cap; otherwise GitHub's tree order stands.
  */
 export const repositoryPaths = Effect.fn("Github.repositoryPaths")(function* (
-  access: GithubAccess, fullName: string, ref: string,
+  access: GithubAccess, repository: GithubResolvedRepository, ref: string,
   query: { readonly cap: number; readonly directory?: string; readonly match?: string; readonly sorted?: boolean },
 ) {
-  const listed = yield* listGithubRepositoryFiles(access, fullName, ref);
+  const listed = yield* listGithubRepositoryFiles(access, repository, ref);
   const { directory = "" } = query;
   const under = directory === "" ? listed.paths : listed.paths.filter((file) => file === directory || file.startsWith(`${directory}/`));
   const matcher = query.match === undefined ? null : basicGlob(query.match);

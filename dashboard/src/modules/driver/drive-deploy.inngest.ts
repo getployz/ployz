@@ -8,12 +8,17 @@ import { driveRequested } from "./driver.events";
 const FOLLOW_EVERY_MINUTES = 5;
 
 export async function executeDriveDeploy(
-  { event, step }: { event: { data: unknown }; step: Pick<PloyzStepTools, "run"> },
+  { event, step }: { event: { data: unknown }; step: Pick<PloyzStepTools, "run" | "sleep" | "sendEvent"> },
   runEffect: EffectRunner,
 ) {
-  const { organizationId, ask } = requiredEventData(driveRequested)(event);
+  const asked = requiredEventData(driveRequested)(event);
   // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.
-  return step.run("drive", () => runEffect(runDrive(organizationId, ask)));
+  const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, asked.ask)));
+  if ("waitSeconds" in result) {
+    await step.sleep("wait-for-read-limit", result.waitSeconds * 1000);
+    await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
+  }
+  return result;
 }
 
 /**
