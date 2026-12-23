@@ -292,9 +292,9 @@ fn secret_in_both(at: &str, one: &Value, two: &Value) -> bool {
 /// The fields one form of an object type declares, as `(needed, all)`.
 type Form = (BTreeSet<String>, BTreeSet<String>);
 
-/// The fields each object type of the spec declares, one entry per form
-/// of an enum. A quoted tag naming the form is left out, since another form is another entry,
-/// and so is a branded string's `readonly` mark.
+/// The fields each object type of the spec declares, one entry per form of an enum. A quoted
+/// tag naming the form is left out, since another form is another entry, and so is a branded
+/// string's `readonly` mark.
 #[derive(Default)]
 struct Declared {
     seen: BTreeSet<TypeId>,
