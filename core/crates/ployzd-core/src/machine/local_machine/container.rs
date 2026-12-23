@@ -919,9 +919,7 @@ impl LocalMachine {
     ) -> Result<VolumeRemoved, Error> {
         self.finish_mutation(move |local| async move {
             let volumes = local.docker()?.volumes();
-            let removal = local
-                .admit_volume_removal(&name, approval.as_ref())
-                .await?;
+            let removal = local.admit_volume_removal(&name, approval.as_ref()).await?;
             if let Err(error) = volumes.remove_volume(&name, force).await {
                 // A root restored from the Trash that no Create took up is hidden from
                 // Docker, so only the plugin can move it back to the Trash. The plugin's

@@ -258,6 +258,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: Ployz Cloud shows a Server's Trash only where it advertises it, and says to upgrade the Server elsewhere; `ployz volume trash` reaches the Server's own socket as before",
     ),
     (
+        "ployz.volume.trash.waits.v1",
+        "falls back: an older daemon destroys every Trash entry after 7 days and says none waits; `ployz status` asks only a Server advertising it",
+    ),
+    (
         "ployz.volume.delete.approval.v1",
         "falls back: an older daemon ignores `approval` and deletes for an Operator as before; it lists no Kept Volume's copy, so `ployz server volumes prune` signs nothing for it",
     ),

@@ -15,7 +15,7 @@ import { useRoleGate } from "#/modules/organization/members.queries";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";
 import { passkeyFailure } from "#/modules/passkeys/passkey-problem";
 import { approvedTrash } from "#/modules/trash/trash-approval";
-import { type EnrichedTrashEntry, restoresWithScopeDeploy, trashEntryTitle } from "#/modules/trash/trash-owner";
+import { type EnrichedTrashEntry, restoresWithScopeDeploy, trashEntryTitle, trashStay } from "#/modules/trash/trash-owner";
 import { emptyServerTrashServerFn } from "#/modules/trash/trash.functions";
 import { organizationTrashKey, serverTrash, serverTrashKey } from "#/modules/trash/trash.queries";
 
@@ -29,9 +29,6 @@ const nameOf = (entries: readonly EnrichedTrashEntry[], ids: readonly string[]) 
   const found = entries.find((item) => item.entry.id === ids[0]);
   return found === undefined ? (ids[0] ?? "") : trashEntryTitle(found.entry, found.owner).title;
 };
-
-const when = (unixSeconds: number) =>
-  new Date(unixSeconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function ownerHint(item: EnrichedTrashEntry): string {
   switch (item.owner.kind) {
@@ -53,13 +50,12 @@ function entryHint(item: EnrichedTrashEntry) {
   if (entry.place !== "root") parts.push(COPY_KIND[entry.place]);
   if (entry.restoring) parts.push("Restoring");
   parts.push(bytesText(entry.used_bytes));
-  parts.push(`Deleted ${when(entry.trashed_at)}`);
-  parts.push(`Kept until ${when(entry.expires_at)}`);
+  parts.push(...trashStay(entry));
   return parts.join(" · ");
 }
 
 /**
- * The deleted Volume data this Server keeps for 7 days. Reclaiming disk space selects entries to delete for good;
+ * The deleted Volume data this Server keeps. Reclaiming disk space selects entries to delete for good;
  * restoring routes to Organization Settings → Trash for trashed projects/environments or opens Restore into an environment.
  */
 export function ServerTrashSection({ organizationSlug, server }: { organizationSlug: string; server: { id: string; name: string } }) {
@@ -88,7 +84,7 @@ export function ServerTrashSection({ organizationSlug, server }: { organizationS
   );
 }
 
-const DESCRIPTION = "Deleted volume data, kept for 7 days.";
+const DESCRIPTION = "Deleted volume data.";
 
 function TrashEntries({
   organizationSlug,
@@ -119,6 +115,8 @@ function TrashEntries({
     if (on) next.add(id); else next.delete(id);
     return next;
   });
+  const notRestoring = entries.filter((item) => item.entry.restoring !== true).map((item) => item.entry.id);
+  const allPicked = notRestoring.every((id) => picked.has(id));
   const idle = ids.length === 0 || !gate.allowed || emptying;
   const empty = entries.length === 0 && unreadable.length === 0;
 
@@ -128,10 +126,17 @@ function TrashEntries({
       title="Trash"
       description={DESCRIPTION}
       action={empty ? undefined : (
-        <Button variant="destructive" size="sm" disabled={idle} title={gate.reason} onClick={() => setEmptying(true)}>
-          <Trash2Icon data-icon="inline-start" />
-          Delete
-        </Button>
+        <>
+          {notRestoring.length > 1 ? (
+            <Button variant="outline" size="sm" disabled={emptying} onClick={() => setPicked(new Set(allPicked ? [] : notRestoring))}>
+              {allPicked ? "Select none" : "Select all"}
+            </Button>
+          ) : null}
+          <Button variant="destructive" size="sm" disabled={idle} title={gate.reason} onClick={() => setEmptying(true)}>
+            <Trash2Icon data-icon="inline-start" />
+            Delete
+          </Button>
+        </>
       )}
     >
       {empty ? <SettingsEmpty title="Trash is empty" /> : (

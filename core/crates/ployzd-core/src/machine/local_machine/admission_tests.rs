@@ -848,7 +848,10 @@ async fn a_managed_volumes_data_waits_unless_a_person_signed_for_that_copy() {
             "Status": {"bound_bytes": 1, "used_bytes": 0, "incarnation": copy(7)}}),
     );
     let unrecorded = device.remove_volume(name, false, None).await.unwrap();
-    assert!(unrecorded.waits, "a signature no entry took leaves it waiting");
+    assert!(
+        unrecorded.waits,
+        "a signature no entry took leaves it waiting"
+    );
 }
 
 /// A Kept Volume whose copy can't be read stays and says so, and the approval of the others

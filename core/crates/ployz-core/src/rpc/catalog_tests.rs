@@ -762,6 +762,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.ingress.tunnel.v1", "Cluster"),
     ("ployz.private-access.approval.v1", "Cluster"),
     ("ployz.volume.trash.approval.v1", "Container"),
+    ("ployz.volume.trash.waits.v1", "Container"),
     ("ployz.volume.delete.approval.v1", "Container"),
     ("ployz.container.signed-version.v1", "Always"),
     ("ployz.container.signed-version.proposal.v1", "Always"),

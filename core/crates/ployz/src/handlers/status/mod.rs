@@ -60,6 +60,39 @@ impl From<crate::recovery_copy::Holders> for KeyHolders {
     }
 }
 
+/// Deleted Volume data that stays in one Server's Trash until a person deletes it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct WaitingTrash {
+    server: String,
+    entries: usize,
+    used_bytes: u64,
+    /// The command that deletes it.
+    next: String,
+}
+
+impl WaitingTrash {
+    /// What of `trash` waits on `server`, or `None` when nothing does.
+    fn of(server: &str, trash: &ployz_core::TrashList, signed_in: bool) -> Option<Self> {
+        let waiting: Vec<u64> = (trash.entries.iter())
+            .filter(|entry| entry.waits)
+            .map(|entry| entry.used_bytes)
+            .collect();
+        (!waiting.is_empty()).then(|| Self {
+            server: server.to_owned(),
+            entries: waiting.len(),
+            used_bytes: waiting.into_iter().fold(0, u64::saturating_add),
+            next: if signed_in {
+                format!(
+                    "ployz volume trash empty --server {}",
+                    shell_words::quote(server)
+                )
+            } else {
+                format!("sudo ployz volume trash empty (on {server})")
+            },
+        })
+    }
+}
+
 const ONLY_SERVERS: &str = "Only your Servers hold the Sealing Key. If they're lost, every \
      secret and backup is lost. Keep a copy on a passkey in Ployz Cloud, or pin the key on this \
      computer once with ployz device pin --connect ssh://USER@SERVER.";
@@ -71,6 +104,8 @@ struct Status {
     identity: Option<Identity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sealing_key: Option<KeyHolders>,
+    /// Each Server whose Trash holds data only a person deletes.
+    trash: Vec<WaitingTrash>,
     scope: Scope,
     /// The Environment, what is staged in it, its Deployments and what needs attention
     /// there came from the Config Store: null and empty until the Servers keep them.
@@ -89,11 +124,13 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     let this_machine = this_machine(runtime.block_on(local_machine()).as_ref());
     let identity = runtime.block_on(identity(&config))?;
     let hint = identity.is_none().then(|| "ployz login".to_owned());
-    let sealing_key = runtime.block_on(key_holders(matches)).map(KeyHolders::from);
+    let (holders, trash) = runtime.block_on(cluster(matches, identity.is_some()));
+    let sealing_key = holders.map(KeyHolders::from);
     let status = Status {
         this_machine,
         identity,
         sealing_key,
+        trash,
         scope: scope(matches)?,
         environment: None,
         staged: None,
@@ -113,18 +150,53 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     Ok(done)
 }
 
-const HOLDERS_WITHIN: Duration = Duration::from_secs(10);
+const CLUSTER_WITHIN: Duration = Duration::from_secs(10);
 
-/// Who holds the Sealing Key, or `None` when no Cluster answers in time.
-async fn key_holders(matches: &ArgMatches) -> Option<crate::recovery_copy::Holders> {
-    let read = async {
-        let mut client = super::route::connect_or_none(matches, None).await.ok()??;
-        crate::recovery_copy::read_holders(&mut client).await.ok()
+/// Who holds the Sealing Key, or `None` when no Cluster answers in time, and what waits in
+/// the Trash of each Server that answers.
+async fn cluster(
+    matches: &ArgMatches,
+    signed_in: bool,
+) -> (Option<crate::recovery_copy::Holders>, Vec<WaitingTrash>) {
+    let connect = super::route::connect_or_none(matches, None);
+    let Ok(Ok(Some(mut client))) = tokio::time::timeout(CLUSTER_WITHIN, connect).await else {
+        return (None, Vec::new());
     };
-    tokio::time::timeout(HOLDERS_WITHIN, read)
+    let mut asked = client.clone();
+    let holders = tokio::time::timeout(
+        CLUSTER_WITHIN,
+        crate::recovery_copy::read_holders(&mut client),
+    );
+    let (holders, trash) = tokio::join!(holders, waiting_trash(&mut asked, signed_in));
+    (holders.ok().and_then(Result::ok), trash)
+}
+
+async fn waiting_trash(client: &mut crate::connect::Client, signed_in: bool) -> Vec<WaitingTrash> {
+    use ployz_core::{Claim, MachineTarget, TRASH_WAITS_CAPABILITY, op};
+
+    let Ok(Ok(machines)) = tokio::time::timeout(CLUSTER_WITHIN, client.machines()).await else {
+        return Vec::new();
+    };
+    let client = &*client;
+    let asked = (machines.iter())
+        .filter(|seen| seen.machine.runtime.claim(TRASH_WAITS_CAPABILITY) == Claim::Advertises)
+        .map(|seen| async move {
+            let target = MachineTarget::from(&seen.machine.id);
+            let read = client.call_shared::<op::ListTrash>(
+                ployz_core::ListTrashRequest {},
+                crate::cluster::Call::once().to(&target),
+            );
+            let trash = tokio::time::timeout(CLUSTER_WITHIN, read)
+                .await
+                .ok()?
+                .ok()?;
+            WaitingTrash::of(seen.machine.name.as_str(), &trash, signed_in)
+        });
+    futures_util::future::join_all(asked)
         .await
-        .ok()
+        .into_iter()
         .flatten()
+        .collect()
 }
 
 /// Who this device acts as in Ployz Cloud, or `None` signed out.
@@ -208,6 +280,19 @@ fn status_record(status: &Status) -> Fields {
     if let Some(holders) = &status.sealing_key {
         record.push("sealing key", held_by(holders));
     }
+    for waiting in &status.trash {
+        record.push(
+            format!("trash on {}", waiting.server),
+            format!(
+                "{} deleted volume{} ({}) until you delete {}: {}",
+                waiting.entries,
+                if waiting.entries == 1 { "" } else { "s" },
+                super::shared::disk::size(waiting.used_bytes),
+                if waiting.entries == 1 { "it" } else { "them" },
+                waiting.next
+            ),
+        );
+    }
     let Some(identity) = &status.identity else {
         record.push("signed in as", "no one");
         return record;
@@ -266,6 +351,7 @@ mod tests {
             }),
             identity: None,
             sealing_key: None,
+            trash: Vec::new(),
             scope: Scope::default(),
             environment: None,
             staged: None,
@@ -280,6 +366,36 @@ mod tests {
                 "wireguard key = {}\nsigned in as = no one\n",
                 key.fingerprint()
             )
+        );
+    }
+
+    /// Only what waits for a person is counted, with a command that clears it where the
+    /// caller is.
+    #[test]
+    fn status_names_the_command_that_clears_waiting_trash() {
+        let entry = |id: char, waits: bool| {
+            serde_json::json!({"id": id.to_string().repeat(26), "place": "root", "name": "app_data",
+                "trashed_at": 0, "expires_at": 0, "used_bytes": 5, "waits": waits})
+        };
+        let list = |entries: Vec<serde_json::Value>| {
+            serde_json::from_value::<ployz_core::TrashList>(
+                serde_json::json!({ "entries": entries }),
+            )
+            .unwrap()
+        };
+        let mixed = list(vec![entry('a', true), entry('b', false), entry('c', true)]);
+        assert_eq!(
+            WaitingTrash::of("web-1", &mixed, true),
+            Some(WaitingTrash {
+                server: "web-1".to_owned(),
+                entries: 2,
+                used_bytes: 10,
+                next: "ployz volume trash empty --server web-1".to_owned(),
+            })
+        );
+        assert_eq!(
+            WaitingTrash::of("web-1", &list(vec![entry('b', false)]), true),
+            None
         );
     }
 }

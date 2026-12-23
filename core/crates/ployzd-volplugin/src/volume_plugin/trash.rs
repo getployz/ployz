@@ -737,7 +737,6 @@ impl VolumeStorage {
             .cloned()
             .collect();
         self.admit_promote(pool, &without, entry).await?;
-        // Only a Full caller, or an approval naming the replace, gets here.
         let replaced = self
             .discard(&current.name, TrashPlace::Root, name, Consent::Signed)
             .await?;
@@ -997,7 +996,7 @@ impl VolumeStorage {
             .find(|other| *other != entry.id)
         {
             return Err(RpcError::conflict(format!(
-                "Volume {name} is also being restored on this Server from Trash entry {other}. Pick the one to keep. Delete the other with `sudo ployz volume trash empty ID`, or stop restoring it and it expires in 7 days."
+                "Volume {name} is also being restored on this Server from Trash entry {other}. Pick the one to keep. Delete the other with `sudo ployz volume trash empty ID`."
             )));
         }
         let origin = self.entry_origin(entry).await?;

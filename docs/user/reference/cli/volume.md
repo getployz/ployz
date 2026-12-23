@@ -140,7 +140,7 @@ ployz volume restore [OPTIONS] --backup <DIGEST> --into <NAME>
 
 ## ployz volume rm
 
-Delete a Volume no running Service mounts; its data waits in its Server's Trash for 7 days
+Delete a Volume no running Service mounts; its data goes to its Server's Trash
 
 ```sh
 ployz volume rm [OPTIONS] <volume>
@@ -243,7 +243,7 @@ See [services/volumes.md](../../services/volumes.md).
 
 ## ployz volume trash ls
 
-List the deleted Volume data a Server keeps for 7 days
+List the deleted Volume data in a Server's Trash
 
 ```sh
 ployz volume trash ls [OPTIONS]

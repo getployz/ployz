@@ -678,7 +678,7 @@ impl DeployOperations for Client {
     }
 
     async fn remove_volume(&self, id: &ObservedVolume) -> Result<(), RpcError> {
-        self.remove_volume_on(id, false, None).await
+        self.remove_volume_on(id, false, None).await.map(drop)
     }
 
     async fn update_container_limits(
@@ -1080,7 +1080,10 @@ impl DeployOperations for Approved {
 
     async fn remove_volume(&self, id: &ObservedVolume) -> Result<(), RpcError> {
         let lease = self.approvals.lease(&id.id.machine_id)?;
-        self.client.remove_volume_on(id, false, lease).await
+        self.client
+            .remove_volume_on(id, false, lease)
+            .await
+            .map(drop)
     }
 
     async fn update_container_limits(
