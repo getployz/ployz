@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
-import type { DriveReport } from "@ployz/sdk";
+import type { DriveReport, MachineId } from "@ployz/sdk";
 import { actionsBuilds, ranEverywhere } from "./drive.server";
 
 const encoded = (file: string) => Buffer.from(file, "utf8").toString("base64");
@@ -18,13 +18,17 @@ describe("who builds a push", () => {
 });
 
 describe("what a Deploy shipped leaves staging", () => {
-  const run = (ended: unknown) => ranEverywhere(asTestDouble<DriveReport["deploys"][number]>()({ namespace: "shop", ended }));
-  const deployed = { status: "deployed", outcome: { type: "success" }, partial: [], unreached: [], left_behind: [] };
+  type Ended = DriveReport["deploys"][number]["ended"];
+  const run = (ended: Ended) => ranEverywhere({ namespace: "shop", ended });
+  const deployed = asTestDouble<Extract<Ended, { status: "deployed" }>>()({
+    status: "deployed", outcome: { type: "success" }, partial: [], unreached: [], left_behind: [],
+  });
+  const silent = "m2" as MachineId;
 
   it("only once no silent Server may still run an old copy, which would bring the old count back", () => {
     expect(run(deployed)).toBe(true);
-    expect(run({ ...deployed, left_behind: ["m2"] })).toBe(false);
+    expect(run({ ...deployed, left_behind: [silent] })).toBe(false);
     expect(run({ status: "unchanged", left_behind: [] })).toBe(true);
-    expect(run({ status: "unchanged", left_behind: ["m2"] })).toBe(false);
+    expect(run({ status: "unchanged", left_behind: [silent] })).toBe(false);
   });
 });
