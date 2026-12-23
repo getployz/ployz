@@ -30,9 +30,9 @@ pub struct RuleHeld {
     pub generation: u64,
 }
 
-/// Ask whether an automatic deploy rule started a copy of one version that ran and still
-/// has a place in rotation on this Server. A Server asks every other one before it makes
-/// another copy of that version with nothing signed.
+/// Ask whether an automatic deploy rule started a copy of one version that runs in rotation
+/// on this Server. A Server asks every other one before it makes another copy of that
+/// version with nothing signed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct FindRuleCopyRequest {
     pub namespace: Namespace,

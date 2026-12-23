@@ -158,6 +158,7 @@ struct Version {
 enum Rotation {
     Pending,
     In,
+    Held,
     Out,
 }
 
@@ -278,9 +279,9 @@ impl State {
 
     fn serves(&self, version: Version) -> bool {
         M::ALL.into_iter().any(|m| {
-            self.machine(m)
-                .kept
-                .is_some_and(|kept| kept.version == version && kept.rotation == Rotation::In)
+            self.machine(m).kept.is_some_and(|kept| {
+                kept.version == version && kept.rotation == Rotation::In && kept.running
+            })
         })
     }
 
@@ -329,6 +330,7 @@ enum Action {
     /// Cloud asks a Machine for another copy of a version, with nothing signed.
     Repeat(M, Version),
     GoIn(M),
+    Hold(M),
     GoOut(M),
 }
 
@@ -378,6 +380,8 @@ struct Broken {
     kept_start_skips_selected: bool,
     kept_start_reads_mark: bool,
     repeats_any_rotation: bool,
+    repeats_held: bool,
+    repeats_stopped: bool,
     repeats_any_version: bool,
     ended_unchecked: bool,
     server_build_takes_pick: bool,
@@ -594,7 +598,10 @@ impl SelectedCommit {
             state.machine(m).kept.is_some_and(|kept| {
                 kept.version.service == version.service
                     && (self.broken.repeats_any_version || kept.version == version)
-                    && (self.broken.repeats_any_rotation || kept.rotation == Rotation::In)
+                    && (self.broken.repeats_any_rotation
+                        || kept.rotation == Rotation::In
+                        || (self.broken.repeats_held && kept.rotation == Rotation::Held))
+                    && (self.broken.repeats_stopped || kept.running)
             })
         });
         if !served {
@@ -800,10 +807,18 @@ impl SelectedCommit {
     /// Creates of the pick under either live body, and what Cloud asks of the copies.
     fn copy_steps(state: &State, m: M) -> Vec<Action> {
         let mut actions = Vec::new();
-        match state.machine(m).kept.map(|kept| kept.rotation) {
-            Some(Rotation::Pending) => actions.push(Action::GoIn(m)),
-            Some(Rotation::In) => actions.push(Action::GoOut(m)),
-            Some(Rotation::Out) | None => {}
+        if let Some(kept) = state.machine(m).kept {
+            let moves: &[Action] = match kept.rotation {
+                Rotation::Pending => &[Action::GoIn(m), Action::Hold(m)],
+                Rotation::In => &[Action::Hold(m), Action::GoOut(m)],
+                Rotation::Held => &[Action::GoIn(m), Action::GoOut(m)],
+                Rotation::Out => &[],
+            };
+            actions.extend(
+                moves
+                    .iter()
+                    .filter(|step| kept.running || !matches!(step, Action::GoIn(_))),
+            );
         }
         let signed = [
             (Body::A, Sel::S1, true),
@@ -983,6 +998,11 @@ impl Model for SelectedCommit {
                     kept.rotation = Rotation::In;
                 }
             }
+            Action::Hold(m) => {
+                if let Some(kept) = &mut state.machine_mut(m).kept {
+                    kept.rotation = Rotation::Held;
+                }
+            }
             Action::GoOut(m) => {
                 if let Some(kept) = &mut state.machine_mut(m).kept {
                     kept.rotation = Rotation::Out;
@@ -1082,7 +1102,7 @@ const ENDED_STAYS_ENDED: &str = "a Machine that saw the rule end grants nothing 
 const KEPT_KEEPS_STARTING: &str = "a copy that ran starts again unless S's signer is removed or \
      its Service's floor passed it";
 const ONLY_SERVED_REPEATS: &str =
-    "with nothing signed, a Machine copies only a version some Machine has in rotation";
+    "with nothing signed, a Machine copies only a version some Machine runs in rotation";
 const KEPT_OUTLIVES_RULE: &str = "a kept Container starts again after its rule was signed again \
      or ended";
 const VERSION_REPEATS: &str = "a version in rotation gets another copy after its rule ended";
@@ -1151,7 +1171,7 @@ fn reads_as(model: &SelectedCommit, last: &State, action: Action) -> String {
         Action::Remove => "remover: untrusts K, S's signer".to_owned(),
         Action::Forget(service) => format!("a forget raises {service:?}'s floor"),
         Action::Learn(m, fact) => format!("{m:?} learns the {fact:?}"),
-        Action::Crash(m) => format!("{m:?} crashes, stopping its kept Container"),
+        Action::Crash(m) => format!("{m:?} stops its kept Container"),
         Action::Grant(ask) => {
             let result = model.admit_rule_grant(&mut last.clone(), ask);
             format!(
@@ -1211,6 +1231,7 @@ fn reads_as(model: &SelectedCommit, last: &State, action: Action) -> String {
             )
         ),
         Action::GoIn(m) => format!("{m:?}'s copy goes In"),
+        Action::Hold(m) => format!("a run holds {m:?}'s copy"),
         Action::GoOut(m) => format!("{m:?}'s copy goes Out"),
     }
 }
@@ -1296,6 +1317,14 @@ mod tests {
         for broken in [
             Broken {
                 repeats_any_rotation: true,
+                ..Broken::default()
+            },
+            Broken {
+                repeats_held: true,
+                ..Broken::default()
+            },
+            Broken {
+                repeats_stopped: true,
                 ..Broken::default()
             },
             Broken {

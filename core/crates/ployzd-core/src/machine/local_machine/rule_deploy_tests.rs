@@ -626,9 +626,19 @@ impl Running {
         }
     }
 
-    async fn rotate(&self, id: &ployz_core::ContainerId, to: ployz_core::CopyRotation) {
+    async fn rotate(&self, id: &ployz_core::ContainerId, to: &ployz_core::CopyRotation) {
         let specs = self.operator.docker().unwrap().specs();
-        specs.test_rotated(id, &to).await;
+        specs.test_rotated(id, to).await;
+    }
+
+    fn set_status(&self, id: &ployz_core::ContainerId, status: &str) {
+        let containers = self.docker.named_containers.as_ref().unwrap();
+        let mut containers = containers.lock().unwrap();
+        let copy = containers
+            .values_mut()
+            .find(|copy| copy["Id"] == id.as_str())
+            .expect("a copy Docker holds");
+        copy["State"] = json!({"Status": status, "Running": status == "running"});
     }
 
     async fn start_refusal(&self, id: &ployz_core::ContainerId) -> Option<AuthorityRefusal> {
@@ -640,7 +650,7 @@ impl Running {
 }
 
 /// Signing a rule again stops what it hasn't run yet. The copy it ran keeps starting, and
-/// repeats with nothing signed while it serves.
+/// repeats with nothing signed only while it runs in rotation.
 #[tokio::test]
 async fn a_rule_signed_again_stops_only_what_it_never_ran() {
     let server = Running::start().await;
@@ -654,7 +664,7 @@ async fn a_rule_signed_again_stops_only_what_it_never_ran() {
     let proof = Fixture::offline(&online, verified);
 
     let ran = server.copy("k1", &proof).await;
-    server.rotate(&ran, ployz_core::CopyRotation::In).await;
+    server.rotate(&ran, &ployz_core::CopyRotation::In).await;
     server
         .docker
         .refuse_next_start
@@ -707,16 +717,36 @@ async fn a_rule_signed_again_stops_only_what_it_never_ran() {
         AuthorityRefusal::NeedsSignature
     );
 
-    server.rotate(&ran, ployz_core::CopyRotation::Out).await;
-    assert_eq!(server.start_refusal(&ran).await, None);
-    assert_eq!(server.start_refusal(&never_ran).await, Some(replaced));
-    assert_eq!(
-        server.admit("k7", &spec(), None).await.unwrap_err(),
-        AuthorityRefusal::NeedsSignature,
-        "a version out of rotation"
-    );
+    let held =
+        ployz_core::CopyRotation::Held(ployz_core::DeploymentLogId::parse("replacing").unwrap());
+    for (rotation, status) in [
+        (ployz_core::CopyRotation::In, "exited"),
+        (ployz_core::CopyRotation::In, "restarting"),
+        (held.clone(), "running"),
+        (held, "exited"),
+        (ployz_core::CopyRotation::Pending, "running"),
+        (ployz_core::CopyRotation::Out, "running"),
+        (ployz_core::CopyRotation::Out, "exited"),
+    ] {
+        server.rotate(&ran, &rotation).await;
+        server.set_status(&ran, status);
+        let left = format!("the only copy that ran is {rotation:?} and {status}");
+        assert_eq!(server.start_refusal(&ran).await, None, "{left}");
+        assert_eq!(
+            server.start_refusal(&never_ran).await,
+            Some(replaced.clone()),
+            "{left}"
+        );
+        assert_eq!(
+            server.admit("k7", &spec(), None).await.err(),
+            Some(AuthorityRefusal::NeedsSignature),
+            "{left}"
+        );
+    }
 
-    server.rotate(&ran, ployz_core::CopyRotation::In).await;
+    server.rotate(&ran, &ployz_core::CopyRotation::In).await;
+    server.set_status(&ran, "running");
+    server.admit("k7", &spec(), None).await.unwrap();
     let code = DeviceKey::from(fixture.signer.public()).code();
     fixture
         .machine

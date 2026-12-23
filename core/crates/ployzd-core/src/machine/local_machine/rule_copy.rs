@@ -17,8 +17,8 @@ use super::{
 
 impl LocalMachine {
     /// What a rule admitted the copies of `service` running exactly `spec` under, from a
-    /// copy that ran and is still in rotation here or on another Server. A version out of
-    /// rotation everywhere answers nothing, so a rule that moved on brings none back. A
+    /// copy that runs and is In here or on another Server. A version that serves nowhere
+    /// answers nothing, so a stopped or left-behind copy makes no more of itself. A
     /// spec bound to where it runs, by a Volume or the host, repeats only on a Server that
     /// runs it.
     ///
@@ -61,8 +61,9 @@ impl LocalMachine {
         }))
     }
 
-    /// The rule admission of a copy here that runs the version `request` names, ran, and is
-    /// In, or Held by the run replacing it.
+    /// The rule admission of a copy here that is In, running the version `request` names. A
+    /// Held copy answers nothing: a drain moves none, and a failed stop-first deploy starts
+    /// the old copy itself.
     ///
     /// # Errors
     /// Returns when Docker or the Machine database can't be read.
@@ -77,9 +78,8 @@ impl LocalMachine {
             .service_copies(&service.namespace, request.service_id)
             .await?;
         for copy in copies {
-            match copy.rotation {
-                CopyRotation::In | CopyRotation::Held(_) => {}
-                CopyRotation::Pending | CopyRotation::Out => continue,
+            if copy.rotation != CopyRotation::In {
+                continue;
             }
             let id = &copy.container_id;
             let Some(AdmittedBy::Rule {
@@ -99,9 +99,9 @@ impl LocalMachine {
             let digest = PayloadDigest::of(&spec.to_requested(), &service.namespace);
             if admitted != service
                 || digest.ok() != Some(request.digest)
-                || matches!(
+                || !matches!(
                     docker.observation().inspect_runtime(id).await?,
-                    ContainerRuntimeObservation::Created
+                    ContainerRuntimeObservation::Running { .. }
                 )
             {
                 continue;
