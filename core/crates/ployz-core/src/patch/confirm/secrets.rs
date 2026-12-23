@@ -69,8 +69,6 @@ impl Opened {
             Some(change) => change.to.clone(),
             None => was.first().cloned(),
         };
-        // A value opens only in the Organization and Environment it was sealed in, so an
-        // identity in another place opens every value anew.
         let moved = identity.is_some()
             && !was.iter().any(|was| {
                 now.as_ref().is_some_and(|now| {
@@ -224,10 +222,9 @@ impl Opened {
             holder: named(&holder),
             keys: all(keys),
         }));
-        // What the Servers list in this Environment says nothing of another one's Services.
-        let foreign = (self.now.as_ref())
+        let of_another_environment = (self.now.as_ref())
             .is_some_and(|now| now.environment != patch.namespace().environment_id());
-        if foreign {
+        if of_another_environment {
             let mut keys = saved;
             keys.extend(unlisted);
             keys.extend(unshared);

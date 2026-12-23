@@ -5,7 +5,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::patch::{
     Base, Conflict, ConflictKind, Edit, Overlay, Patch, ServiceChange, confirm, overlay,
 };
-use ployz_core::{EnvValue, Hint, ServiceId, ServiceName};
+use ployz_core::{EnvValue, Hint, PreDeployHook, ServiceId, ServiceName};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -116,7 +116,7 @@ pub(super) struct Side {
     /// Each leaf that changed, as `(path, from, to)` a person reads, each Sealed part
     /// masked and no value as JSON text.
     #[serde(skip)]
-    pub(super) shown: Vec<(String, String, String)>,
+    pub(super) shown: Vec<confirm::Leaf>,
 }
 
 pub(super) use ployz_core::patch::confirm::{Secret, said};
@@ -166,8 +166,8 @@ pub(super) fn table(rows: &[Row], conflicts: &[Conflict], empty: String) -> Tabl
             table.row([
                 ui::escaped(&format!("{}.{path}", row.service)),
                 row.change.into(),
-                ui::escaped(from),
-                ui::escaped(to),
+                ui::escaped(&from.to_string()),
+                ui::escaped(&to.to_string()),
             ]);
         }
     }
@@ -229,8 +229,8 @@ pub(super) fn rows(patch: &Patch, landed: &Overlay, base: &Base) -> Vec<Row> {
                     .map(|(setting, value)| {
                         let shown = if let setting::Setting::Var(key) = &setting {
                             let to = (draft.container.environment.get(key))
-                                .map_or_else(|| "-".to_owned(), |value| said(value, &masked));
-                            vec![(setting.to_string(), "-".to_owned(), to)]
+                                .map_or_else(confirm::Said::unset, |value| said(value, &masked));
+                            vec![(setting.to_string(), confirm::Said::unset(), to)]
                         } else {
                             confirm::changed(&setting.to_string(), &Value::Null, &value, &masked)
                         };
@@ -273,11 +273,11 @@ pub(super) fn side(edit: &Edit, secret: Secret<'_>) -> Side {
         Edit::Replicas(change) => pair(json!(change.from), json!(change.to)),
         Edit::Placement(change) => pair(json!(change.from), json!(change.to)),
         Edit::Ports(change) => pair(json!(change.from), json!(change.to)),
-        Edit::PreDeploy(change) => pair(json!(change.from), json!(change.to)),
+        Edit::PreDeploy(change) => pair(hook(change.from.as_ref()), hook(change.to.as_ref())),
         Edit::Update(change) => pair(json!(change.from), json!(change.to)),
         Edit::Config { from, to, .. } => pair(
-            json!(from.as_deref().map(confirm::config_shown)),
-            json!(to.as_deref().map(confirm::config_shown)),
+            json!(from.as_deref().map(config)),
+            json!(to.as_deref().map(config)),
         ),
         Edit::ConfigMounts(change) => pair(json!(change.from), json!(change.to)),
     };
@@ -294,6 +294,22 @@ pub(super) fn side(edit: &Edit, secret: Secret<'_>) -> Side {
 /// A variable's value as `diff` shows it: its text, each Sealed part masked.
 fn masked(value: &EnvValue) -> String {
     confirm::rendered(value, &|_| "(secret)".to_owned())
+}
+
+fn config(content: &[u8]) -> String {
+    confirm::config_shown(content).to_string()
+}
+
+/// A pre-deploy command as JSON, each variable as [`setting::shown_var`] shows it.
+fn hook(hook: Option<&PreDeployHook>) -> Value {
+    let mut value = json!(hook);
+    let environment = hook.into_iter().flat_map(|hook| &hook.environment);
+    if let Some(shown) = value.get_mut("environment").and_then(Value::as_object_mut) {
+        for (key, held) in environment {
+            shown.insert(key.clone(), setting::shown_var(held));
+        }
+    }
+    value
 }
 
 fn var(value: Option<&EnvValue>) -> Value {
