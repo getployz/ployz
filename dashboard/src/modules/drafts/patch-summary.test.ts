@@ -16,6 +16,7 @@ describe("a draft's review", () => {
         privileged: true,
         cap_add: ["SYS_ADMIN"],
       }),
+      configs: [{ name: "app.toml", content: [...new TextEncoder().encode("port = 1")] }],
       volumes: [asTestDouble<RequestedServiceSpec["volumes"][number]>()({ name: "data", path: "/data" })],
     });
     const [service] = summarizePatch({ namespace: "shop--production", new: [spec] } satisfies Patch);
@@ -26,6 +27,7 @@ describe("a draft's review", () => {
       "variable TOKEN: a secret",
       "variable MODE: debug",
       "privileged: true",
+      "config file app.toml: port = 1",
       expect.stringMatching(/^cap_add: .*SYS_ADMIN/u),
       expect.stringMatching(/^volumes: .*\/data/u),
     ]));

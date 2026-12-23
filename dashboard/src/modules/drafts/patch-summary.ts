@@ -1,5 +1,6 @@
-import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
+import type { JsonValue, Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { Schema } from "effect";
+import { configText } from "#/modules/live-cluster/settings-values";
 
 const FIELD_NAMES = {
   image: "image",
@@ -16,10 +17,11 @@ const FIELD_NAMES = {
   ports: "ports",
   pre_deploy: "pre-deploy command",
   update: "update order",
+  config_mounts: "config mounts",
 } as const;
 
 const fieldOf = (edit: PatchEdit) =>
-  "var" in edit ? `variable ${edit.var.key}` : Object.entries(FIELD_NAMES).find(([field]) => field in edit)?.[1] ?? "setting";
+  "var" in edit ? `variable ${edit.var.key}` : "config" in edit ? `config file ${edit.config.name}` : Object.entries(FIELD_NAMES).find(([field]) => field in edit)?.[1] ?? "setting";
 
 const SEALED = /"sealed":/u;
 const isText = Schema.is(Schema.String);
@@ -30,11 +32,24 @@ type UnionToFields = { [Edit in PatchEdit as keyof Edit & string]: Edit[keyof Ed
 
 type SpecValue = RequestedServiceSpec[keyof RequestedServiceSpec] | RequestedServiceSpec["container"][keyof RequestedServiceSpec["container"]];
 
-/** A value as a reviewer reads it: text as it is, a secret as only that, anything else as JSON, whole. */
+/** A config file whole, as a person reads it. */
+const shownFile = (content: ReadonlyArray<number> | null) => {
+  if (content === null) return "unset";
+  if (content.length === 0) return "empty";
+  return configText(content) ?? `${content.length} bytes that aren't text`;
+};
+
+const UNSET = new Set(["null", "[]", "{}"]);
+
+/** A part of a setting that says nothing, left out of its JSON. */
+const lessUnset = (_: string, value: JsonValue) => UNSET.has(JSON.stringify(value)) ? undefined : value;
+
+/** A value as a reviewer reads it: text and files as they are, a secret as only that, anything else as JSON less its unset parts. */
 const shown = (value: EditValue | SpecValue | undefined) => {
   if (value === null || value === undefined) return "unset";
   if (isText(value)) return value;
-  const json = JSON.stringify(value);
+  const json = JSON.stringify(value, lessUnset);
+  if (json === undefined) return "unset";
   return SEALED.test(json) ? "a secret" : json;
 };
 
@@ -47,18 +62,20 @@ const isBlank = (value: SpecValue) =>
  * is left out for being rare, since a rare setting (privileged, a capability, a mount) is what grants the most.
  */
 const newSpecLines = (spec: RequestedServiceSpec) => {
-  const { container, ...service } = spec;
+  const { container, configs, ...service } = spec;
   const { environment, sealed_identity: sealedIdentity, image, ...rest } = container;
   return [
     { field: "image", from: "new Service", to: image },
     ...(sealedIdentity === undefined ? [] : [{ field: "sealed identity", from: "new Service", to: shown(sealedIdentity) }]),
     ...Object.entries(environment).map(([key, value]) => ({ field: `variable ${key}`, from: "new Service", to: shown(value) })),
+    ...configs.map(({ name, content }) => ({ field: `config file ${name}`, from: "new Service", to: shownFile(content) })),
     ...Object.entries(rest).flatMap(([field, value]) => isBlank(value) ? [] : [{ field, from: "new Service", to: shown(value) }]),
     ...Object.entries(service).flatMap(([field, value]) => field === "name" || isBlank(value) ? [] : [{ field, from: "new Service", to: shown(value) }]),
   ];
 };
 
 const valuesOf = (edit: PatchEdit) => {
+  if ("config" in edit) return { field: fieldOf(edit), from: shownFile(edit.config.from), to: shownFile(edit.config.to) };
   const [change] = Object.values(edit);
   return { field: fieldOf(edit), from: shown(change?.from), to: shown(change?.to) };
 };

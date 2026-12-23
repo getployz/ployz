@@ -63,6 +63,40 @@ export function stagedCount(patch: Patch) {
     + (patch.new ?? []).length;
 }
 
+/** `draft` with `edits` landed on it, the way the Servers land a running Service's staged edits. */
+export function landEdits(draft: RequestedServiceSpec, edits: ReadonlyArray<PatchEdit>): RequestedServiceSpec {
+  let container = { ...draft.container };
+  let { mode, ports, configs, placement, regions, rows, pre_deploy, update } = draft;
+  for (const change of edits) {
+    if ("image" in change) container = { ...container, image: change.image.to };
+    if ("command" in change) container = { ...container, command: change.command.to };
+    if ("sealed_identity" in change) container = { ...container, sealed_identity: change.sealed_identity.to ?? undefined };
+    if ("replicas" in change) ({ mode, regions, rows } = change.replicas.to);
+    if ("healthcheck" in change) container = { ...container, healthcheck: change.healthcheck.to };
+    if ("resources" in change) container = { ...container, resources: change.resources.to };
+    if ("restart" in change) container = { ...container, restart: change.restart.to };
+    if ("stop_timeout" in change) container = { ...container, stop_timeout_secs: change.stop_timeout.to };
+    if ("stop_signal" in change) container = { ...container, stop_signal: change.stop_signal.to ?? undefined };
+    if ("placement" in change) placement = change.placement.to;
+    if ("pre_deploy" in change) pre_deploy = change.pre_deploy.to;
+    if ("update" in change) update = change.update.to;
+    if ("var" in change) {
+      const environment = { ...container.environment };
+      if (change.var.to === null) delete environment[change.var.key];
+      else environment[change.var.key] = change.var.to;
+      container = { ...container, environment };
+    }
+    if ("ports" in change) ports = change.ports.to;
+    if ("config_mounts" in change) container = { ...container, config_mounts: change.config_mounts.to };
+    if ("config" in change) {
+      const { name, to } = change.config;
+      const others = configs.filter((config) => config.name !== name);
+      configs = to === null ? others : [...others, { name, content: to }];
+    }
+  }
+  return { ...draft, mode, ports, configs, placement, regions, rows, pre_deploy, update, container };
+}
+
 /** The value `edits` stages for a field, when one of them changes it. */
 export function stagedValue<K extends keyof PatchEditMap>(edits: ReadonlyArray<PatchEdit>, field: K): PatchEditMap[K] | undefined {
   for (const edit of edits) {

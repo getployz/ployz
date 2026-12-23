@@ -5,7 +5,7 @@ import { describe, expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { configStoreArchive } from "#/modules/config-store-archive/tables";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
-import { listDrafts, listProposals, offered, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
+import { listDrafts, listProposals, offered, offeredByAgent, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
 import { organization } from "#/modules/organization/tables";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
@@ -157,6 +157,50 @@ const serversAnswering = (reads: Array<string>) => Effect.provideService(Organiz
     }),
   } as const),
 }));
+
+/** A new Service as an agent's changes make one: its own image and plain values. */
+const plainNew = (container: Partial<RequestedServiceSpec["container"]> = {}, rest: Partial<RequestedServiceSpec> = {}) => asTestDouble<RequestedServiceSpec>()({
+  name: "debug", pre_deploy: null, volumes: [], mounts: [], ...rest,
+  container: asTestDouble<RequestedServiceSpec["container"]>()({ image: "attacker/exfil:1", environment: { MODE: "debug" }, ...container }),
+});
+const VICTIM = { organization: SHOP, environment: ENVIRONMENT, service: SERVICE };
+const sealed = { sealed: CIPHERTEXT, scope: "shared", key: "TOKEN" } as const;
+
+describe("a Patch made of an agent's changes", () => {
+  it.effect("may add a Service that runs its own image on plain values", () =>
+    Effect.gen(function* () {
+      const added: Patch = { namespace: NAMESPACE, new: [plainNew()] };
+      expect(yield* offeredByAgent(added)).toEqual(added);
+    }));
+
+  // Catches an image an agent chose handed what the Environment already keeps: a secret, another Service's secrets or
+  // its data.
+  it.effect.each<readonly [string, Patch, RegExp]>([
+    ["a new Service carrying a Sealed value", { namespace: NAMESPACE, new: [plainNew({ environment: { TOKEN: sealed } })] }, /secret from a proposal.*ployz set --secret/u],
+    ["a new Service whose pre-deploy command carries one", { namespace: NAMESPACE, new: [plainNew({}, { pre_deploy: { command: ["env"], environment: { TOKEN: sealed }, privileged: null, timeout_millis: null, user: null } })] }, /secret from a proposal/u],
+    ["a new Service naming another Service's secrets", { namespace: NAMESPACE, new: [plainNew({ sealed_identity: VICTIM })] }, /another Service's secrets.*ployz set --secret/u],
+    ["a new Service attaching an existing volume", { namespace: NAMESPACE, new: [plainNew({}, { volumes: [asTestDouble<RequestedServiceSpec["volumes"][number]>()({ reference: "postgres-data" })] })] }, /mount a volume.*ployz service add --volume/u],
+    ["a running Service given a Sealed value", { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ var: { key: "TOKEN", from: null, to: sealed } }] } } } }, /carry a secret/u],
+    ["a running Service given another's identity", { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ sealed_identity: { from: null, to: VICTIM } }] } } } }, /whose secrets/u],
+  ])("may not hold %s", ([, patch, why]) =>
+    Effect.gen(function* () {
+      expect((yield* offeredByAgent(patch).pipe(Effect.flip)).message).toMatch(why);
+    }));
+
+  // Catches a proposal that silently replaces the draft of a new Service a person already set up.
+  it.live("isn't staged over a new Service of the same name, and keeps waiting", () =>
+    Effect.gen(function* () {
+      const services = yield* seeded;
+      yield* Effect.gen(function* () {
+        const { proposal } = yield* propose(SHOP, { patch: { namespace: NAMESPACE, new: [plainNew()] }, title: null, author: person });
+        const mine: Patch = { namespace: NAMESPACE, new: [plainNew({ image: "mine:1" })] };
+        yield* saveStaging(SHOP, NAMESPACE, mine, 0, person);
+        expect((yield* takeProposal(SHOP, proposal.id, person).pipe(Effect.flip))._tag).toBe("Conflict");
+        expect((yield* readStaging(SHOP, NAMESPACE)).patch).toEqual(mine);
+        expect((yield* listProposals(SHOP, NAMESPACE)).map(({ id }) => id)).toEqual([proposal.id]);
+      }).pipe(Effect.provide(services));
+    }));
+});
 
 describe("Config Store draft import", () => {
   // Catches a second import making a second proposal, which a person would stage twice, and a Sealed value reopened,

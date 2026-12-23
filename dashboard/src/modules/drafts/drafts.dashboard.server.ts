@@ -23,7 +23,11 @@ export const draftsInbox = Effect.fn("Drafts.inbox")(function* (actor: Actor, in
   return {
     staged,
     importable: yield* importableDrafts(organization.id),
-    proposals: proposals.map((proposal) => ({ ...proposal, link: draftLinks(app.url, organization.slug, proposal.patch, proposal.id).link })),
+    proposals: proposals.map((proposal) => ({
+      ...proposal,
+      // Opening a link refuses a new Service, so a proposal that adds one has none to copy.
+      link: (proposal.patch.new ?? []).length > 0 ? null : draftLinks(app.url, organization.slug, proposal.patch, proposal.id).link,
+    })),
   };
 });
 
