@@ -12,8 +12,7 @@ read.
 1. Open your service on the canvas.
 2. Under **Variables**, enter the variable's name, like `LOG_LEVEL`, and its value.
 3. Leave **Secret** ticked, or untick it for a plain value anyone in your organization can read.
-   `PORT` is always plain. Untick it for an empty value or one containing `${{`, which can't be
-   secret.
+   `PORT`, empty values and ones with `${{` must be plain.
 4. Click **Set variable**, then **Deploy** in the bottom bar.
 
 **Unset** on a variable removes it on your next deploy. From the CLI:
@@ -23,9 +22,9 @@ ployz set web.env.LOG_LEVEL=info
 ployz unset web.env.LOG_LEVEL
 ```
 
-Variables reach your service exactly as you typed them. A plain value like
-`${{ postgres.DATABASE_URL }}` is passed as that text: references to another service's variables and generated values aren't
-available in this release.
+Variables reach your service exactly as typed. `${{ postgres.DATABASE_URL }}` is passed as
+that text: references to another service's variables and generated values aren't available in this
+release.
 
 Ployz adds two variables of its own: `PLOYZ_MACHINE_ID`, the ID of the server a container runs on,
 in every container, and `PLOYZ_HOOK_PRE_DEPLOY=true` in a pre-deploy command's container. A service
