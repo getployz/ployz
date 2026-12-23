@@ -52,7 +52,6 @@ const shipAnswer = Effect.fn("ShipTools.answer")(function* (organizationId: stri
   } satisfies Outcome;
 });
 
-/** What an agent hears when no signed rule covers the Service. The link a person approves it at belongs in its details. */
 const needsApproval = ({ namespace, service }: ServiceRef) => refuse(
   "approval_required",
   `Nobody has approved shipping ${service} in ${namespace} from a branch, so nothing was asked for. A person has to approve an automatic deploy rule for it with their own key first.`,
