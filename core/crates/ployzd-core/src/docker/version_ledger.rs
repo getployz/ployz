@@ -160,19 +160,16 @@ pub(super) fn recall(
     Ok(memories.collect::<Result<_, _>>()?)
 }
 
-/// Start the ledger of a Machine an earlier release ran from the versions it kept, so the
-/// next version to go In replaces those too. Which of them went In is unknown, so none
-/// replaces another. A row this release can't read is left out.
-pub(super) fn adopt_kept(connection: &mut Connection) -> Result<(), Error> {
+/// Bring the ledger up to what an earlier release did here since this one last ran: the
+/// versions it kept ran, its copies are held, and the copies it removed are not. When its
+/// copies went In is unknown, so the next one to go In replaces those versions. A row this
+/// release can't read is left out.
+pub(super) fn catch_up(connection: &mut Connection) -> Result<(), Error> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let started: bool = transaction.query_row(
-        "SELECT EXISTS (SELECT 1 FROM version_runs) OR EXISTS (SELECT 1 FROM copy_versions)",
+    transaction.execute(
+        "DELETE FROM copy_versions WHERE id NOT IN (SELECT id FROM containers)",
         [],
-        |row| row.get(0),
     )?;
-    if started {
-        return Ok(());
-    }
     let kept: Vec<KeptServiceVersion> = transaction
         .prepare("SELECT kept FROM kept_versions")?
         .query_map([], |row| row.get::<_, String>(0))?
@@ -191,7 +188,8 @@ pub(super) fn adopt_kept(connection: &mut Connection) -> Result<(), Error> {
     let copies: Vec<(String, Namespace, ResolvedServiceSpec)> = transaction
         .prepare(
             "SELECT containers.id, creations.slot, containers.service_spec FROM containers \
-             JOIN creations ON creations.id = containers.id",
+             JOIN creations ON creations.id = containers.id \
+             WHERE containers.id NOT IN (SELECT id FROM copy_versions)",
         )?
         .query_map([], |row| {
             Ok((

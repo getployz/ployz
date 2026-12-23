@@ -354,26 +354,22 @@ mod tests {
         assert_eq!(signed, [kept.digest]);
     }
 
-    /// A Machine an earlier release ran starts its ledger from what it kept: the version its
-    /// copy runs is held, and the next one to go In replaces those with no copy left.
+    /// Whatever an earlier release did here, before this one or after a downgrade, the ledger
+    /// catches up at the start: a version it kept ran, a copy it left is held and one it
+    /// removed is not, and the next copy to go In replaces those with no copy left.
     #[tokio::test]
-    async fn a_machine_an_earlier_release_ran_remembers_the_versions_it_kept() {
+    async fn the_ledger_catches_up_with_what_an_earlier_release_did() {
         let dir = crate::test_dir::TestDir::new("version-ledger");
         let path = dir.0.join("machine.db");
-        let store = MachineSpecStore::open(path.clone()).await.unwrap();
-        let (gone, running) = (kept(&spec(1)), kept(&spec(2)));
         let app = app();
-        let old = store.test_made(1, (&app, &spec(1)), Some(&gone)).await;
-        store.test_made(2, (&app, &spec(2)), Some(&running)).await;
-        store.remove(&old).await.unwrap();
-        drop(store);
-        rusqlite::Connection::open(&path)
-            .unwrap()
-            .execute_batch("DROP TABLE copy_versions; DROP TABLE version_runs;")
-            .unwrap();
-
-        let store = MachineSpecStore::open(path).await.unwrap();
-        let recalled = async || {
+        let (gone, running) = (kept(&spec(1)), kept(&spec(2)));
+        let as_an_earlier_release = |sql: &str| {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(sql)
+                .unwrap();
+        };
+        let recalled = async |store: &MachineSpecStore| {
             store
                 .recall_versions(RecallVersionsRequest {
                     namespace: app.clone(),
@@ -387,21 +383,36 @@ mod tests {
                 .await
                 .unwrap()
         };
-        let before = recalled().await;
-        let held: Vec<_> = before.iter().map(|memory| memory.held).collect();
-        assert_eq!(held, [false, true]);
-        assert!(before.iter().all(|memory| memory.last_run.is_some()));
-        assert!(before.iter().all(|memory| memory.overtaken.is_none()));
+        let store = MachineSpecStore::open(path.clone()).await.unwrap();
+        let old = store.test_made(1, (&app, &spec(1)), Some(&gone)).await;
+        let copy = store.test_made(2, (&app, &spec(2)), Some(&running)).await;
+        store.remove(&old).await.unwrap();
+        drop(store);
 
+        for forgotten in [
+            "DROP TABLE copy_versions; DROP TABLE version_runs;".to_owned(),
+            format!("DELETE FROM copy_versions WHERE id = '{copy}'"),
+        ] {
+            as_an_earlier_release(&forgotten);
+            let store = MachineSpecStore::open(path.clone()).await.unwrap();
+            let memories = recalled(&store).await;
+            let held: Vec<_> = memories.iter().map(|memory| memory.held).collect();
+            assert_eq!(held, [false, true]);
+            assert!(memories.iter().all(|memory| memory.last_run.is_some()));
+            assert!(memories.iter().all(|memory| memory.overtaken.is_none()));
+        }
+
+        as_an_earlier_release(&format!("DELETE FROM containers WHERE id = '{copy}'"));
+        let store = MachineSpecStore::open(path).await.unwrap();
         let newest = store
             .test_made(3, (&app, &spec(3)), Some(&kept(&spec(3))))
             .await;
         store.test_went_in(&newest).await;
-        let after = recalled().await;
-        let replaced: Vec<_> = after
+        let replaced: Vec<_> = recalled(&store)
+            .await
             .into_iter()
             .map(|memory| ployz_decide::replaced_version::replaced([memory]))
             .collect();
-        assert_eq!(replaced, [true, false]);
+        assert_eq!(replaced, [true, true]);
     }
 }

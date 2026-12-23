@@ -1566,7 +1566,7 @@ fn initialize(path: &Path) -> Result<Connection, Error> {
     connection.execute_batch(KEY_NAMED_SERVICES)?;
     connection.execute_batch(service_versions::SCHEMA)?;
     connection.execute_batch(version_ledger::SCHEMA)?;
-    version_ledger::adopt_kept(&mut connection)?;
+    version_ledger::catch_up(&mut connection)?;
     Ok(connection)
 }
 
