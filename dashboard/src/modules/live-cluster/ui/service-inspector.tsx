@@ -254,8 +254,7 @@ export function Variables({ namespace, cluster, sealed, service, disabled, onSta
   };
   const readable = whyReadable(typed, cluster);
   const secret = readable === null && (picked ?? !isText(now(typed)));
-  // Versions deployed before a variable was sealed keep its text.
-  const exposed = [...staged.values()].filter((change) => isText(change.from) && isSecret(change.to)).map((change) => change.key);
+  const readableInEarlierVersions = [...staged.values()].filter((change) => isText(change.from) && isSecret(change.to)).map((change) => change.key);
 
   const clear = () => { setKey(""); setValue(""); setPicked(null); };
   const stageText = (name: string, to: string | null) => {
@@ -269,7 +268,6 @@ export function Variables({ namespace, cluster, sealed, service, disabled, onSta
     const from = staged.get(name)?.from ?? running[name] ?? null;
     const held = stagedValue(service.edits, "sealed_identity")?.to ?? service.spec.container.sealed_identity ?? null;
     const identity: SealedIdentity = held ?? { organization: "standalone", environment: environmentId(namespace), service: crypto.randomUUID() };
-    // One at a time: two first secrets sealed at once would each make the Service an identity.
     setSealing(true);
     try {
       const { sealValue } = await import("@ployz/sdk/authority");
@@ -308,9 +306,9 @@ export function Variables({ namespace, cluster, sealed, service, disabled, onSta
           );
         })}
       </ul>
-      {exposed.length > 0 ? (
+      {readableInEarlierVersions.length > 0 ? (
         <p className="text-xs text-warning">
-          Earlier versions still show the old value of <span className="font-mono">{exposed.join(", ")}</span>. Replace it if it was private.
+          Earlier versions still show the old value of <span className="font-mono">{readableInEarlierVersions.join(", ")}</span>. Replace it if it was private.
         </p>
       ) : null}
       <div className="flex flex-col gap-2 rounded-md border p-2">
