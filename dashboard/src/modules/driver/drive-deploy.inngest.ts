@@ -20,8 +20,7 @@ export async function executeDriveDeploy(
   }
   const heads = "report" in result ? branchesToShip(result.report) : [];
   if (heads.length > 0) {
-    // A run of their own, in each branch's lane, so the commit is read once every push before it is done.
-    await step.sendEvent("ship-branch-heads", heads.map((ask) => driveRequested.create({
+    await step.sendEvent("ship-heads-after-queued-pushes", heads.map((ask) => driveRequested.create({
       organizationId: asked.organizationId, key: `${asked.key}:head:${ask.repositoryId}:${ask.branch}`,
       lane: branchLane(asked.organizationId, ask.repositoryId, ask.branch), ask,
     })));

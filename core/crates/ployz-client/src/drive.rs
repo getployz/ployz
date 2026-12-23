@@ -65,7 +65,8 @@ pub enum Drive {
         #[ts(optional, as = "Option<BTreeMap<DockerVolumeName, MachineId>>")]
         first_copies: BTreeMap<DockerVolumeName, MachineId>,
         /// Automatic deploy rules a person signed, each handed to every Server it names
-        /// before anything deploys. With no spec or removal, nothing else happens.
+        /// before anything deploys, so a push that lands meanwhile builds the new settings.
+        /// With no spec or removal, nothing else happens.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(optional, as = "Option<Vec<RuleInstall>>")]
         rules: Vec<RuleInstall>,
@@ -145,7 +146,6 @@ pub async fn drive(
             rules,
         } => {
             if !rules.is_empty() {
-                // First, so a push that lands during the Deploy builds the new settings.
                 handed_out = rules::hand_out(client, rules).await?;
                 if specs.is_empty() && removals.is_empty() {
                     return Ok(DriveReport {

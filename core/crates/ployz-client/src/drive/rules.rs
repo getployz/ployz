@@ -8,7 +8,7 @@ use ployz_build::remote::{SourceAuthority, SourceBuild};
 use ployz_core::{
     BUILD_REPOSITORY_PREFIX, BUILD_SOURCE_HELD_RULE_CAPABILITY, EnvironmentValues, GithubToken,
     HoldRuleRequest, ListRulesRequest, MachineId, MachineName, MachineTarget, Namespace,
-    RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceName,
+    RequestedServiceSpec, RpcError, RpcErrorCode, RuleId, RuleInstall, ServiceName,
     authority::{
         AutoDeployRule, BuildStage, CommitSha, KeptRule, RuleEvidence, RuleProof, Signed,
         rule::RuleEvent,
@@ -71,7 +71,7 @@ pub(super) async fn hand_out(
     let installs = (installs.into_iter())
         .map(|install| {
             let body = (install.rule.open())
-                .map_err(|error| RpcError::invalid_argument(error_chain::inline(&error)))?;
+                .map_err(|error| RpcError::caused(RpcErrorCode::InvalidArgument, &error))?;
             Ok((install, body))
         })
         .collect::<Result<Vec<_>, RpcError>>()?;
