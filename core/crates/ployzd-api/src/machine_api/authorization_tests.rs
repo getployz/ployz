@@ -321,7 +321,6 @@ fn proven_elsewhere(case: &Case) -> bool {
         .any(|(capability, branch, _)| *capability == case.capability && *branch == case.branch)
 }
 
-/// The request a case sends, after any state the case needs is set up on `machine`.
 /// A plain Docker Volume `app_plain` on `machine`, and which copy it is.
 fn plain_volume(machine: &Enforcing) -> ployz_core::VolumeIncarnation {
     let home = machine.data_dir.join("app_plain");
@@ -343,6 +342,7 @@ fn plain_volume(machine: &Enforcing) -> ployz_core::VolumeIncarnation {
     )
 }
 
+/// The request a case sends, after any state the case needs is set up on `machine`.
 #[expect(clippy::too_many_lines, reason = "one arm per coverage case")]
 async fn sample(case: &Case, machine: &Enforcing) -> Sample {
     if proven_elsewhere(case) {
