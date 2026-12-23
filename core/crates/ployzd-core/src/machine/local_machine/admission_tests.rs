@@ -1548,7 +1548,8 @@ async fn a_version_that_made_no_copy_ends_with_the_copies_it_changed() {
 async fn a_version_that_made_no_copy_moves_with_the_copies_it_changed() {
     let server = Running::start().await;
     let (spec, first) = server.approve(1, 60_000);
-    let (_, change) = server.approve(1, 30_000);
+    let (fixture, now) = (&server.fixture, Timestamp::now());
+    let change = version(fixture, &spec, &fixture.signer, now, false);
     let admitted = server.admit(&spec, &[first]).await.unwrap();
     let old_copy = server.create(1, &spec, admitted.kept()).await;
     server.bring_in(&old_copy).await;
