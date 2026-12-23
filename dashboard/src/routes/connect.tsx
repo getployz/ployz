@@ -101,7 +101,7 @@ function ConnectConsent({ email, organizations, selected, agent }: { email: stri
           Returns to <span className="font-mono">{agent.host}</span>
         </p>
         <p className="text-sm text-muted-foreground">
-          Signed in as {email}. The agent can read and change this Organization as you. Deploys and destroys wait for your approval.
+          Signed in as {email}. The agent can read and change this Organization as you. Deploys and destroys wait for your approval, except deploys from a branch you already approved.
         </p>
       </div>
       <div className="flex flex-col gap-2">
