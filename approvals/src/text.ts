@@ -26,7 +26,9 @@ const ALPHABETS = [/\p{Script=Latin}/u, /\p{Script=Cyrillic}/u, /\p{Script=Greek
 const FOREIGN = /[^\x00-\x7f]/u;
 /** Phonetic letters, such as ɑ and ɡ. No language's ordinary words hold one, and many are drawn like a plain letter. */
 const PHONETIC = /[\u0250-\u02af\u1d00-\u1dbf\ua730-\ua731]/u;
-const ADDRESS = /:\/\/|^[\w.-]*[^\x00-\x7f]\S*\.\S+$/u;
+const URL_LIKE = /:\/\//u;
+/** A host's name inside a longer text: letters on both sides of a dot, one of them not plain. */
+const HOST = /[\p{L}\p{M}\p{N}-]+(?:[.\u3002\uff0e\uff61][\p{L}\p{M}\p{N}-]+)+/gu;
 
 const styled = (text: string) => text.normalize("NFKC") !== text.normalize("NFC");
 
@@ -48,9 +50,16 @@ function tell(piece: string, name: boolean): string {
  */
 export function lookalike(text: string, name = false): string | null {
   if (ESCAPED.test(text)) return "Holds hidden characters, shown here as \\u{…}.";
-  if (name || ADDRESS.test(text)) return FOREIGN.test(text) ? tell(text, name) : null;
+  if (name || URL_LIKE.test(text)) return FOREIGN.test(text) ? tell(text, name) : null;
+  return oddText(text);
+}
+
+/** Why ordinary `text`, as it's stored, may not be what it looks like, or null. */
+export function oddText(text: string): string | null {
   const hidden = HIDDEN.exec(text);
   if (hidden !== null) return tell(hidden[0], true);
+  const host = text.match(HOST)?.find((part) => FOREIGN.test(part) && /\.[a-z]{2,}$/iu.test(part));
+  if (host !== undefined) return tell(host, true);
   const word = text.split(/[^\p{L}\p{M}\p{N}]+/u).find((part) => FOREIGN.test(part)
     && (styled(part) || TWINS.test(part) || PHONETIC.test(part) || ALPHABETS.filter((alphabet) => alphabet.test(part)).length > 1));
   return word === undefined ? null : tell(word, false);

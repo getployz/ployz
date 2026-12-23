@@ -1,12 +1,13 @@
-import type { ContainerObservation, EnvValue, Patch, PatchConflict, PatchVolumes, RequestedServiceSpec, ResolvedServiceSpec, SignedLine, StagedFile } from "@ployz/sdk";
+import type { ContainerObservation, Patch, PatchConflict, PatchVolumes, RequestedServiceSpec, ResolvedServiceSpec, SignedLine, StagedFile } from "@ployz/sdk";
 import { patchVolumes } from "@ployz/sdk/authority";
 import { overlayPatch, patchTo, placeOf, signedLines, stagedFiles } from "@ployz/sdk/config";
 import { Refusal } from "./refusal.ts";
 import type { DeployRequest } from "./request.ts";
-import { rowsOf, type Facts, type Row } from "./rows.ts";
+import { BOTH_UNSET, rowsOf, sealedIn, UNSET, type Detail, type Facts, type FieldLine, type Row } from "./rows.ts";
+import { refuseUnknown, secretRow, secretText, type SecretLine } from "./secrets.ts";
 import type { Live } from "./servers.ts";
 import { lookalike, plain } from "./text.ts";
-import { unsaid } from "./unsaid.ts";
+import { placesOf, unsaid } from "./unsaid.ts";
 
 export type ServiceChange = {
   readonly name: string;
@@ -85,29 +86,18 @@ function summarise(isNew: boolean, stopped: boolean, rows: readonly Row[]): stri
   return `Changes ${names.format(parts)}`;
 }
 
-type Extra = Exclude<SignedLine, { kind: "field" | "removed" }>;
-
-function reach(line: Extra): Row {
-  const base = { weight: "check", name: false, note: null, runsCode: false } as const;
-  switch (line.kind) {
-    case "opens": return { ...base, what: `Can open ${line.owner}'s secrets`, details: line.keys.map((to) => ({ to })) };
-    case "shares": return { ...base, what: `Gets secrets ${line.holder} also holds`, details: line.keys.map((to) => ({ to })) };
-    case "foreign": return { ...base, what: "Can open secrets from another Environment", details: [] };
-  }
-}
-
 type Spec = Pick<RequestedServiceSpec, "container" | "pre_deploy">;
 
 const variablesOf = (spec: Spec) => [...Object.entries(spec.container.environment), ...Object.entries(spec.pre_deploy?.environment ?? {})];
-const sealedIn = (value: EnvValue) => typeof value === "string" ? [] : "sealed" in value ? [value] : value.template.filter((part) => typeof part === "object");
 const secretsOf = (spec: Spec) => [...new Set(variablesOf(spec).filter(([, value]) => sealedIn(value).length > 0).map(([key]) => plain(key)))].sort();
 
-/** Whether `spec` opens secrets that none of `own`, its running copies, does: another identity's, or ones more than one Service can open. */
-function opensMore(spec: Spec, own: readonly Spec[]): boolean {
-  const shared = (one: Spec) => variablesOf(one).flatMap(([, value]) => sealedIn(value)).filter(({ scope }) => scope === "shared").map(({ sealed }) => sealed);
-  const who = ({ container: { sealed_identity: identity } }: Spec) => identity == null ? null : `${identity.organization} ${identity.environment} ${identity.service}`;
-  const held = new Set(own.flatMap(shared));
-  return who(spec) !== null && !own.some((copy) => who(copy) === who(spec)) || shared(spec).some((sealed) => !held.has(sealed));
+const isSecret = (line: SignedLine): line is SecretLine => line.kind !== "field" && line.kind !== "removed";
+/** Whether a line may be about secrets a Server that didn't answer holds: one names a secret, or whose secrets open changes. */
+const mayReach = (line: SignedLine) => isSecret(line) || (line.kind === "field" && line.field.startsWith("sealed identity"));
+
+/** The identity a new Service's secrets are sealed for, which the Engine's line about them leaves out. */
+function sealedAs({ container: { sealed_identity: identity } }: RequestedServiceSpec, isNew: boolean): Detail[] {
+  return !isNew || identity == null ? [] : [{ label: "sealed for", to: `${plain(identity.organization)} / ${plain(identity.service)}` }];
 }
 
 /** `rows` with what the Service holds beside each row that changes the code it runs. */
@@ -125,18 +115,27 @@ export function placeName(namespace: string): string {
   return namespace === `${place.project}--${place.environment}` ? named : `${named} (${plain(namespace)})`;
 }
 
+const hostsOf = (hosts: readonly string[] | undefined) => hosts === undefined || hosts.length === 0 ? "" : ` (host: ${hosts.join(", ")})`;
+const HIDDEN = { secret: " (its host may be inside a secret)", replaced: " (its host can no longer be read)" };
+
 function shown(line: SignedLine): string {
   const service = line.service.name;
   switch (line.kind) {
-    case "field": return `${service} ${line.field}: ${line.from === undefined ? "" : `${line.from} → `}${line.to}`;
+    case "field": {
+      const from = line.from === undefined ? "" : `${line.from}${hostsOf(line.from_hosts)} → `;
+      return `${service} ${line.field}: ${from}${line.to}${hostsOf(line.hosts)}${line.hidden_host === undefined ? "" : HIDDEN[line.hidden_host]}`;
+    }
     case "removed": return `${service}: removed`;
-    case "foreign": return `${service} opens secrets sealed for another Environment`;
-    case "opens": return `${service} opens ${line.owner}'s secrets: ${line.keys.join(", ")}`;
-    case "shares": return `${service} opens shared secrets also held by ${line.holder}: ${line.keys.join(", ")}`;
+    default: return `${service} ${secretText(line)}`;
   }
 }
 
 const contentOf = (spec: Pick<RequestedServiceSpec, "configs"> | undefined, file: string) => spec?.configs.find(({ name }) => name === file)?.content;
+/** What file `name` holds before `spec`: the text of a copy it changes, as half of an earlier deploy may have landed. */
+function startOf(own: readonly ResolvedServiceSpec[], spec: RequestedServiceSpec, name: string) {
+  const to = String(contentOf(spec, name));
+  return contentOf(own.find((copy) => String(contentOf(copy, name)) !== to) ?? own[0], name);
+}
 const unreadable = (error: unknown) => plain(error instanceof Error ? error.message : String(error));
 
 /** `specs` with the birth of each new Volume made here, never taken from the request, and what every other Volume holds. */
@@ -162,9 +161,29 @@ function installedOf(copies: readonly ContainerObservation[]): ResolvedServiceSp
   return copies.filter((copy) => isActive(copy) || !running.has(copy.resolved_spec.service_id)).map((copy) => copy.resolved_spec);
 }
 
-/** The specs whose secrets count as someone's beside `spec`: every copy's, a stopped one's too, but not its own when it's shown `whole`. */
-const secretHolders = (copies: readonly ContainerObservation[], spec: RequestedServiceSpec, whole: boolean) =>
-  copies.map((copy) => copy.resolved_spec).filter(({ name }) => !whole || name !== spec.name);
+/** A new Service as the Servers would list it, for the secrets it holds alone. Its ID is only a place among the others. */
+const asListed = ({ container: { shared_writes: _, ...container }, ...spec }: RequestedServiceSpec, at: number) => ({
+  ...spec, container, volumes: [], mounts: [], update: { ...spec.update, order: spec.update.order ?? "start_first" }, service_id: String(at).padStart(32, "f"),
+}) as unknown as ResolvedServiceSpec;
+
+/**
+ * The specs whose secrets count as someone's beside `spec`: every copy's, a stopped one's too, but not its own when it's
+ * shown whole, and every other new Service's of this deploy, so what one takes from another is said by name.
+ */
+function secretHolders(copies: readonly ContainerObservation[], spec: RequestedServiceSpec, added: readonly RequestedServiceSpec[]): ResolvedServiceSpec[] {
+  const whole = added.includes(spec);
+  return [...copies.map((copy) => copy.resolved_spec).filter(({ name }) => !whole || name !== spec.name), ...added.filter((other) => other !== spec).map(asListed)];
+}
+
+/** The Volume a source names, for one that outlives its Service. */
+const volumeName = ({ source }: RequestedServiceSpec["volumes"][number]) =>
+  source.kind === "bind" ? `bind ${source.machine_path}` : source.kind === "tmpfs" ? null : source.name;
+
+/** The other Services of `specs` that use each of `spec`'s Volumes. */
+const besideOf = (spec: RequestedServiceSpec, specs: readonly RequestedServiceSpec[]) => spec.volumes.map((volume) => {
+  const name = volumeName(volume);
+  return name === null ? [] : specs.filter((other) => other !== spec && other.volumes.some((held) => volumeName(held) === name)).map((other) => other.name);
+});
 
 /**
  * What `request` would make a passkey sign, read against what the Servers run now. Cloud's Patch only says what to
@@ -198,12 +217,8 @@ export function readDeploy(request: DeployRequest, live: Live): Deploy {
     throw landed.removals.length === 0 ? new Refusal("Nothing to approve", ["Your Servers already run this."], "You can close this page.")
       : new Refusal("Nothing here needs your passkey", [`It only removes ${landed.removals.map(plain).join(", ")}.`], "Go back to Ployz Cloud.");
   }
-  const untold = complete ? [] : wanted.flatMap((spec) => {
-    const own = runningOf(spec);
-    if (own.length === 0) return [`${plain(spec.name)} doesn't run on any Server that answered.`];
-    return opensMore(spec, own) ? [`${plain(spec.name)} would open more secrets, and one that didn't answer may run the Service they belong to.`] : [];
-  });
-  if (untold.length > 0) throw new Refusal(`${names.format(live.silent)} didn't answer`, untold, EVERY_SERVER);
+  const absent = complete ? [] : wanted.filter((spec) => runningOf(spec).length === 0).map((spec) => `${plain(spec.name)} doesn't run on any Server that answered.`);
+  if (absent.length > 0) throw new Refusal(`${names.format(live.silent)} didn't answer`, absent, EVERY_SERVER);
   const reviewed = withVolumes(request, wanted, live);
   const specs = reviewed.map(({ spec }) => spec);
 
@@ -213,9 +228,14 @@ export function readDeploy(request: DeployRequest, live: Live): Deploy {
   } catch (error) {
     throw new Refusal("This page can't show all of this change", [unreadable(error)], "Deploy it with ployz deploy instead.");
   }
+  const added = specs.filter((spec) => runningOf(spec).length === 0);
   const linesOf = (spec: RequestedServiceSpec) =>
-    signedLines(patch, secretHolders(copies, spec, runningOf(spec).length === 0), complete, []).filter(({ service }) => service.name === spec.name);
+    signedLines(patch, secretHolders(copies, spec, added), complete, []).filter(({ service }) => service.name === spec.name);
   const all = reviewed.map((review) => ({ ...review, lines: linesOf(review.spec) }));
+  refuseUnknown(all.flatMap(({ lines }) => lines));
+  const untold = complete ? [] : all.filter(({ lines }) => lines.some(mayReach))
+    .map(({ spec }) => `${plain(spec.name)} would open more secrets, and one that didn't answer may run the Service they belong to.`);
+  if (untold.length > 0) throw new Refusal(`${names.format(live.silent)} didn't answer`, untold, EVERY_SERVER);
   const missing = all.flatMap((review) => unsaid(review, runningOf(review.spec), namespace, review.lines).map((field) => `${plain(review.spec.name)}: ${plain(field)}`));
   if (missing.length > 0) throw new Refusal("This page can't show all of this change", missing, "Deploy it with ployz deploy instead.");
 
@@ -224,10 +244,21 @@ export function readDeploy(request: DeployRequest, live: Live): Deploy {
     const own = runningOf(spec);
     const isNew = own.length === 0;
     const files = new Map([...new Set([...own.flatMap(({ configs }) => configs), ...spec.configs].map(({ name }) => name))].map((name) =>
-      [name, { from: contentOf(own[0], name), to: contentOf(spec, name) }] as const));
-    const facts: Facts = { isNew, placementSigned: placement_signed, volumes: spec.volumes.map(({ reference }) => volumes[reference]), servers, files };
-    const fields = lines.filter((line) => line.kind === "field");
-    const reaches = lines.filter((line) => line.kind !== "field" && line.kind !== "removed").map(reach);
+      [name, { from: startOf(own, spec, name), to: contentOf(spec, name) }] as const));
+    const facts: Facts = {
+      spec, isNew, placementSigned: placement_signed, volumes: spec.volumes.map(({ reference }) => volumes[reference]), beside: besideOf(spec, specs), servers, files,
+      literal: {
+        from: new Set(own.flatMap((copy) => placesOf(UNSET, copy, false))),
+        to: new Map([UNSET, BOTH_UNSET].flatMap((text) => placesOf(text, spec, isNew).map((field) => [field, text] as const))),
+      },
+    };
+    const fields = lines.filter((line): line is FieldLine => line.kind === "field");
+    const about = lines.filter(isSecret);
+    const identity = sealedAs(spec, isNew);
+    const reaches = about.map((line) => secretRow(line, identity));
+    if (identity.length > 0 && !about.some(({ kind }) => kind === "saved" || kind === "opens")) {
+      reaches.push({ weight: "setting", what: "Can hold secrets", name: false, details: identity, note: null, runsCode: false });
+    }
     const rows = withHoldings([...reaches, ...rowsOf(fields, facts)], spec);
     const odd = lookalike(spec.name, true);
     if (odd !== null) rows.unshift({ weight: "check", what: spec.name, name: true, details: [], note: odd, runsCode: false });

@@ -3,7 +3,7 @@ import { lookalike, plain } from "./text.ts";
 
 test.each([
   ["warn"], ["https://good.example"], ["shop--production"], ["LOG_LEVEL"], ["Café"], ["naïve café"], ["Привет мир"], ["日本語"],
-  ["café.example.com legit note"], ["line one\\u{a}line two"],
+  ["line one\\u{a}line two"],
 ])("%s is what it looks like", (text) => {
   expect(lookalike(text)).toBeNull();
 });
@@ -18,6 +18,7 @@ test.each([
   ["a phonetic letter inside a longer value", "--host=ex\u0251mple.com --quiet", false],
   ["full-width letters", "ｎｇｉｎｘ", true],
   ["an accent in a name", "café", true],
+  ["an accent in an address among other text", "--host=apı.example.com --quiet", false],
 ])("%s is called out", (_, text, name) => {
   expect(lookalike(text, name)).not.toBeNull();
 });

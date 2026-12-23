@@ -42,19 +42,22 @@ function closing(...text: readonly string[]) {
 
 const done = (cluster: Cluster, title: string, next: string, refusal: string | null) => show(cluster.name,
   el("h1", {}, refusal === null ? title : "Signed, but refused"),
-  refusal !== null && el("section", { class: "check stop" }, el("p", {}, plain(refusal))),
+  refusal !== null && el("section", { class: "check stop" }, el("p", {}, `Ployz Cloud says: ${plain(refusal)}`)),
   el("p", {}, next));
 
-function unlockScreen(id: string, request: ApprovalRequest, cluster: Cluster) {
+/** Asks to read the Servers. `refused` holds the ones that don't let this page, once another Server listed them all. */
+function unlockScreen(id: string, request: ApprovalRequest, cluster: Cluster, refused: ReaderRefused | null = null) {
+  const closed = new Intl.ListFormat("en").format(refused?.names ?? []);
   show(cluster.name,
     el("h1", {}, `Let this page read ${cluster.name}`),
+    closed !== "" && el("p", { class: "note" }, `${closed} ${refused?.names.length === 1 ? "doesn't" : "don't"} let this page read yet.`),
     el("p", {}, "It compares each request with what your Servers run now. It can't change anything, and it lasts 29 days in this browser."),
     passkeyButton("Use your passkey", async () => {
       const secret = crypto.getRandomValues(new Uint8Array(32));
       const until = Date.now() + READER_MS;
-      const draft = passkeyReaderStep({ cluster: cluster.key, key: browserKey(secret), key_expires_at: until, members: request.members, ...terms() });
+      const draft = passkeyReaderStep({ cluster: cluster.key, key: browserKey(secret), key_expires_at: until, members: refused?.members ?? request.members, ...terms() });
       const refusal = await sendReader(id, { body: draft.step, signatures: [], proposal: await sign(draft.bundle) });
-      if (refusal !== null) throw new Error(`Your Servers refused: ${plain(refusal)}`);
+      if (refusal !== null) throw new Error(`Ployz Cloud says your Servers refused: ${plain(refusal)}`);
       keepReader(cluster.key, { secret: toBase64(secret), until });
       await open(id, request, cluster);
     }));
@@ -107,7 +110,7 @@ function trustScreen(id: string, { key, label }: TrustRequest, cluster: Cluster,
       const draft = person ? passkeyPasskeyStep({ ...asked, passkey: key.person }) : passkeyDeviceStep({ ...asked, key: key.computer });
       const refusal = await sendAnswer(id, { step: { body: draft.step, signatures: [], proposal: await sign(draft.bundle) } });
       document.body.classList.remove("trust");
-      done(cluster, person ? "They have control now" : "That computer has full control now", "You can close this page.", refusal);
+      done(cluster, "Approved", person ? "Ployz Cloud says your Servers trust them now." : "Ployz Cloud says your Servers trust that computer now.", refusal);
     }, () => bare(typed.value) === code));
 }
 
@@ -124,7 +127,7 @@ async function open(id: string, request: ApprovalRequest, cluster: Cluster): Pro
     if (error instanceof Refusal) return refused(cluster.name, error);
     if (!(error instanceof ReaderRefused)) throw error;
     dropReader(cluster.key);
-    unlockScreen(id, request, cluster);
+    unlockScreen(id, request, cluster, error);
   } finally {
     await closeServers(servers);
   }

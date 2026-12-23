@@ -1,6 +1,6 @@
 import type { Deploy, ServiceChange } from "./deploy.ts";
 import type { Refusal } from "./refusal.ts";
-import type { Detail, Row } from "./rows.ts";
+import type { Detail, Row, Text } from "./rows.ts";
 
 type Child = Node | string | false | null;
 type Props = Readonly<Record<string, string | true>>;
@@ -44,11 +44,16 @@ function apart(from: string, to: string): Child[][] {
   return [was, now].map((text) => [same(before), text.slice(before, text.length - after).join(""), same(after)]);
 }
 
-function detailLine({ label, from, to }: Detail): HTMLElement {
-  const [was, now] = from === undefined ? [[], [to]] : apart(from, to);
+/** `text` as a value in its own letters, or this page's words in the page's. */
+const written = (tag: "del" | "span", text: Text, parts: readonly Child[]) =>
+  typeof text === "string" ? el(tag, { class: "value" }, ...parts) : el(tag, { class: "said" }, text.said);
+
+function detailLine({ label, key, from, to }: Detail): HTMLElement {
+  const [was, now] = typeof from === "string" && typeof to === "string" ? apart(from, to) : [from, to].map((text) => typeof text === "string" ? [text] : []);
   return el("div", { class: "change" },
     label !== undefined && el("span", { class: "muted" }, `${label} `),
-    from !== undefined && el("del", { class: "value" }, ...was ?? []), from !== undefined && " → ", el("span", { class: "value" }, ...now ?? []));
+    key !== undefined && el("span", { class: "value muted" }, `${key} `),
+    from !== undefined && written("del", from, was ?? []), from !== undefined && " → ", written("span", to, now ?? []));
 }
 
 function row({ what, name, details, note, weight }: Row, service: string | null): HTMLElement {
@@ -89,10 +94,11 @@ export function deploy(read: Deploy, servers: { readonly answered: readonly stri
       el("h2", { id: "check" }, "Check these first"),
       el("ul", {},
         ...checks.map(({ line, service: on }) => row(line, on)),
-        read.removals.length > 0 && el("li", {}, el("div", { class: "what" }, `Removes ${names.format(read.removals)}`)))),
+        read.removals.length > 0 && el("li", { class: "unsigned" }, el("div", { class: "what" }, `Removes ${names.format(read.removals)}`),
+          el("p", { class: "note" }, "Your passkey doesn't cover this. Ployz Cloud can do it without you.")))),
     servers.silent.length > 0 && el("p", { class: "note" }, `${names.format(servers.silent)} didn't answer, so this may miss what runs there.`),
     ...read.services.filter((entry) => entry.rows.some((line) => line.weight !== "check")).map((entry) => service(entry, read.services.length === 1)),
-    read.unchanged.length > 0 && el("p", { class: "muted small" }, `${names.format(read.unchanged)} ${read.unchanged.length === 1 ? "stays" : "stay"} as ${read.unchanged.length === 1 ? "it is" : "they are"}.`),
+    read.unchanged.length > 0 && el("p", { class: "muted small beside" }, `Nothing here changes ${names.format(read.unchanged)}.`),
     exactly(read),
     el("p", { class: "muted small" }, `Compared with what ${names.format(servers.answered)} ${servers.answered.length === 1 ? "runs" : "run"} now.`),
   ];

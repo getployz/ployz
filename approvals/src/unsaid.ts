@@ -5,7 +5,7 @@
  */
 import type { Patch, PatchVolumes, RequestedServiceSpec, ResolvedServiceSpec, SignedLine } from "@ployz/sdk";
 import { overlayPatch } from "@ployz/sdk/config";
-import { EDITED, isUnsigned } from "./rows.ts";
+import { coverage, EDITED } from "./rows.ts";
 import { asEngineEscapes } from "./text.ts";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json | undefined };
@@ -46,8 +46,6 @@ function edited(path: string): string {
   return `${REPLICAS.has(head) ? `replicas.${head}` : ENGINE_WORD.get(head) ?? head}${field.slice(head.length)}`;
 }
 
-const PROBE = "PLOYZ_APPROVALS_PROBE";
-
 function land(patch: Patch, installed: readonly ResolvedServiceSpec[]): RequestedServiceSpec {
   const spec = overlayPatch(patch, installed, true).targets[0]?.spec;
   if (spec === undefined) throw new Error("The Engine didn't land a spec to compare with.");
@@ -56,9 +54,11 @@ function land(patch: Patch, installed: readonly ResolvedServiceSpec[]): Requeste
 
 /** `running` in the form a passkey signs, by the Engine's own conversion: an edit lands on it and is taken off again. */
 function asSigned(running: ResolvedServiceSpec, namespace: Patch["namespace"]): RequestedServiceSpec {
-  const probe = { var: { key: PROBE, from: null, to: "1" } };
+  let name = "PROBE";
+  while (Object.hasOwn(running.container.environment, name)) name += "_";
+  const probe = { var: { key: name, from: null, to: "1" } };
   const spec = land({ namespace, services: { [running.service_id]: { edit: { name: running.name, edits: [probe] } } } } as Patch, [running]);
-  const { [PROBE]: _, ...environment } = spec.container.environment;
+  const { [name]: _, ...environment } = spec.container.environment;
   return { ...spec, container: { ...spec.container, environment } };
 }
 
@@ -82,5 +82,15 @@ export function unsaid(
     : copies.flatMap((copy) => differences(
       filesByName(asSigned(copy, namespace)) as unknown as Json, filesByName(spec) as unknown as Json, "",
     ).map(edited));
-  return [...new Set(found)].filter((path) => !isUnsigned({ field: path }, placement_signed) && !said.has(asEngineEscapes(path)));
+  return [...new Set(found)].filter((path) => coverage({ field: path }, placement_signed) !== "unsigned" && !said.has(asEngineEscapes(path)));
+}
+
+/** Each field of `spec` whose value is `text` and nothing else, as the Engine's lines name it. */
+export function placesOf(text: string, spec: RequestedServiceSpec, isNew: boolean): string[] {
+  const find = (value: Json | undefined, path: string): string[] => {
+    const parts = isRecord(value) && Array.isArray(value["template"]) ? value["template"] : Array.isArray(value) ? value : [value];
+    if (parts.every((part) => typeof part === "string") && parts.join("") === text) return [path];
+    return isRecord(value) || holdsRecords(value) ? Object.entries(value).flatMap(([key, item]) => find(item, at(path, key))) : [];
+  };
+  return find((isNew ? spec : filesByName(spec)) as unknown as Json, "").map((path) => asEngineEscapes(isNew ? path : edited(path)));
 }

@@ -73,15 +73,17 @@ ul.plain li { padding: 4px 0; border: 0; }
 .what { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .change { font-size: 14px; overflow-wrap: anywhere; }
 .value { white-space: pre-wrap; }
-del.value { color: var(--muted-foreground); }
+del.value, del.said { color: var(--muted-foreground); }
+.said { font-style: italic; }
 .same { padding: 0 4px; font: 400 12px/1.5 "Geist Variable", system-ui, sans-serif; opacity: 0.75; }
 li p { margin: 4px 0 0; }
 .unsigned { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
 
 .check { padding: 16px; border: 1px solid var(--warning-border); border-radius: 12px; background: var(--warning-soft); }
 .check li { border-color: var(--warning-border); }
+li.unsigned { margin-top: 0; padding-top: 12px; }
 .check li:last-child { padding-bottom: 0; }
-.check .muted, .check del.value { color: inherit; opacity: 0.75; }
+.check .muted, .check del.value, del.said { color: inherit; opacity: 0.75; }
 .stop { border-color: var(--destructive-border); background: var(--destructive-soft); }
 .stop p { margin: 0; }
 .stop p + p { margin-top: 8px; }

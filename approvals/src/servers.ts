@@ -11,8 +11,17 @@ const ANSWER_MS = 12_000;
 
 export type Server = { readonly name: string; readonly member: KeyMember; readonly machine: Machine | null };
 
-/** The Servers no longer take this page's reading key: it ran out, or someone removed it. */
-export class ReaderRefused extends Error {}
+/** Servers that don't take this page's reading key: it ran out, someone removed it, or it never reached them. */
+export class ReaderRefused extends Error {
+  constructor(
+    /** Their names, when a Server that took it lists them. */
+    readonly names: readonly string[] = [],
+    /** Every Server to ask, as one that proved the Cluster's key lists them. Null when none did. */
+    readonly members: readonly KeyMember[] | null = null,
+  ) {
+    super("A Server doesn't take this page's reading key.");
+  }
+}
 
 const within = <Answer>(work: Promise<Answer>): Promise<Answer> =>
   Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("It didn't answer.")), ANSWER_MS))]);
@@ -45,7 +54,8 @@ const identityOf = ({ machine: { runtime } }: MachineObservation) => (runtime as
  * Every Server of `home`'s Cluster, as one that proved the Cluster's key lists them. Each is dialled and proved in turn.
  * The addresses Cloud gave only say where to knock first.
  *
- * @throws {ReaderRefused} when a Server no longer takes this page's reading key.
+ * @throws {ReaderRefused} when any Server answers that it doesn't take this page's reading key. It isn't silent, and the
+ *   person can let this page read it.
  * @throws {Refusal} when none proves it's in the Cluster.
  */
 export async function openServers(home: Home, secret: Uint8Array): Promise<Server[]> {
@@ -55,10 +65,11 @@ export async function openServers(home: Home, secret: Uint8Array): Promise<Serve
   if (entry === undefined) {
     if (knocks.some((knock) => knock.status === "rejected" && refusedKey(knock.reason))) throw new ReaderRefused();
     throw new Refusal("None of your Servers answered", knocks.map((knock, at) =>
-      `${plain(home.servers[at]?.name ?? "A Server")}: ${plain(knock.status === "rejected" ? reason(knock.reason) : "")}`),
+      `The one Ployz Cloud calls “${plain(home.servers[at]?.name ?? "")}”: ${plain(knock.status === "rejected" ? reason(knock.reason) : "")}`),
     "Check that your Servers are online and up to date, then open this request again.");
   }
   const { machines } = await ask<{ machines: MachineObservation[] }>(entry.machine, "list_machines");
+  const closed: string[] = [];
   const servers = await Promise.all(machines.map(async (observation): Promise<Server> => {
     const { id, name, public_key } = observation.machine;
     const member = { id, public_key };
@@ -68,12 +79,17 @@ export async function openServers(home: Home, secret: Uint8Array): Promise<Serve
     try {
       if (identity === null) throw new Error("It doesn't say how to reach it.");
       return { name: plain(name), member, machine: await open(identity, home.cluster, secret) };
-    } catch {
+    } catch (error) {
+      if (refusedKey(error)) closed.push(plain(name));
       return { name: plain(name), member, machine: null };
     }
   }));
   const listed = new Set(servers.map((server) => server.machine));
   await Promise.all(opened.filter(({ machine }) => !listed.has(machine)).map(({ machine }) => machine.close()));
+  if (closed.length > 0) {
+    await closeServers(servers);
+    throw new ReaderRefused(closed, servers.map(({ member }) => member));
+  }
   return servers;
 }
 

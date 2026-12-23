@@ -6,13 +6,17 @@ Cloud says what it would like to change. The page works out the rest itself:
 
 - It reads what runs now from the Servers. Each one first proves it holds the Cluster's key, which the person read from their own Server.
 - It builds the statement to sign and shows what changes. It never signs bytes Cloud sent.
-- It refuses a request with a field it doesn't know, a change that doesn't fit what runs, or a Cluster this browser hasn't added.
+- It refuses a request, a setting or a line of the Engine's review that it has no words for, a change that doesn't fit what runs, and a Cluster this browser hasn't added.
 - It compares the specs it would sign with what runs, value by value, and refuses when it has no line for a difference.
-- It makes each new Volume itself and says which Server it starts on. Any Volume the request brings may hold data, so it's among the checks, with the Service that uses it.
+- It says apart what the passkey doesn't cover, such as copies, limits and removals, and says when only Ployz Cloud's word stands behind a line.
+- It names the Service whose secrets another one would read, wherever in a value or a command's variables they are. When no Server lists that Service, it says so.
+- It makes each new Volume itself and says which Server it starts on. Any Volume the request brings may hold data, so it's among the checks, with the Service that uses it. So is a new Volume that two Services share.
 - It compares with running copies only. A Service with none is listed whole, though its secrets and Volumes still count as its own.
 - It names a Server that didn't answer. While one is silent it refuses a new Service, one no other Server runs, and one that would open more secrets.
+- It asks again for your passkey when a Server doesn't let it read, and doesn't count that Server as silent.
 - It trusts a person's passkey only when it was made on the page's own domain.
-- It can't tell that a secret belonged to a Service no Server lists any more.
+
+A new Service's saved secrets are listed as ones none of your Services holds. The Servers keep no record of a removed Service's secrets, so the page can't say whether one had them before.
 
 Making a passkey here changes nothing about the passkeys you made on Ployz Cloud's domain. Your Servers keep accepting those until you remove them, so the page adds no protection before then. Ployz Cloud doesn't send anyone to this page yet.
 
