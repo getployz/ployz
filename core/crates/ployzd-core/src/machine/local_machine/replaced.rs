@@ -1,8 +1,13 @@
-//! Leaving out the signed versions a newer one replaced, before they admit a new copy.
+//! Leaving out the signed versions a newer one replaced, before they admit a new copy, and
+//! recording the versions that change the copies here without making one.
 
 use ployz_core::{
-    Namespace, RecallVersionsRequest, ResolvedServiceSpec, VersionMemory,
-    authority::{AuthorityRefusal, version::VersionAdmitted},
+    ApplyVersionsRequest, Namespace, RecallVersionsRequest, ResolvedServiceSpec, VersionMemory,
+    VersionsApplied,
+    authority::{
+        AuthorityRefusal, Timestamp,
+        version::{self, VersionAdmitted},
+    },
 };
 use ployz_decide::replaced_version::replaced;
 
@@ -59,5 +64,50 @@ impl LocalMachine {
             .map(|(_, (version, _))| version)
             .collect();
         Ok(approved.without_replaced(&gone))
+    }
+
+    /// Record the first use of each of `request`'s versions, which changes the copies In here
+    /// without making one, so it ends as any other once a newer version replaces it. A version
+    /// some Server already remembers is left as it is, so sending one again never brings back
+    /// a version that was replaced.
+    ///
+    /// # Errors
+    /// Returns [`Error::DeployRefused`] when no key trusted here signed any of them, and as
+    /// [`Self::without_replaced`] for an unreadable record or a Server that didn't answer.
+    pub async fn apply_versions(
+        &self,
+        request: ApplyVersionsRequest,
+    ) -> Result<VersionsApplied, Error> {
+        // Read before the Servers answer, so a version that takes over meanwhile is later.
+        let at = Timestamp::now();
+        let record = self.record();
+        let applied = version::verify_applied(
+            &request.versions,
+            &record.trusted_keys(),
+            self.cluster_key(record.phase()),
+        )
+        .map_err(Error::DeployRefused)?;
+        let specs = self.docker()?.specs();
+        for (service, version) in applied {
+            let serving = specs.serving(&service).await;
+            let Some(service_id) = serving.map_err(crate::docker::Error::from)? else {
+                continue;
+            };
+            let asked = RecallVersionsRequest {
+                namespace: service.namespace.clone(),
+                service: service.name.clone(),
+                service_id,
+                versions: vec![version],
+            };
+            let peers = self.peer_version_memories(&asked).await?;
+            if (peers.iter().flatten()).any(|memory| memory.last_run.is_some()) {
+                continue;
+            }
+            specs
+                .apply_version((service, service_id), version, at)
+                .await
+                .map_err(crate::docker::Error::from)?;
+        }
+        Ok(VersionsApplied {})
     }
 }

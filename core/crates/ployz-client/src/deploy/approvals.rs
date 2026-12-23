@@ -1,7 +1,7 @@
 //! The signatures a Deploy or a drain hands every Server with a Container change.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
 
@@ -414,6 +414,32 @@ impl Approvals {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(service.clone(), verified);
         }
+    }
+
+    /// The signed versions of each Service not in `copied`, by Service, without the parents
+    /// they edit.
+    pub(super) fn uncopied(
+        &self,
+        copied: &BTreeSet<&ServiceName>,
+    ) -> BTreeMap<ServiceName, Vec<Signed<ServiceVersion>>> {
+        let Versions::ByService(by_service) = &self.versions else {
+            return BTreeMap::new();
+        };
+        by_service
+            .iter()
+            .filter(|(service, _)| !copied.contains(service))
+            .map(|(service, kept)| {
+                let versions = kept
+                    .iter()
+                    .filter(|version| {
+                        !(kept.iter()).any(|edit| edit.parent == Some(version.digest))
+                    })
+                    .take(MAX_PRESENTED)
+                    .map(|kept| kept.version.clone())
+                    .collect();
+                (service.clone(), versions)
+            })
+            .collect()
     }
 
     pub(super) async fn carried(&self, machine: &MachineId, want: &ContainerWant) -> Carried {

@@ -4,8 +4,9 @@ description: See the versions your servers keep, roll a service back to one, and
 ---
 
 Your servers keep the last 10 versions of each service they ran, each with the signature that
-approved it, and a record of each deploy. Older versions stop being accepted once a newer one
-runs, so a rollback needs your approval. It works even with Cloud down.
+approved it, and a record of each deploy. Once new copies replace a service's old ones, servers
+stop accepting every version the old ones ran, so a rollback needs your approval. It works even
+with Cloud down.
 
 ## See a service's history
 

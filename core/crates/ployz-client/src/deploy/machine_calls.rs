@@ -5,16 +5,17 @@ use std::time::Duration;
 use crate::cluster::{Call, Carried, Deadline};
 use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use ployz_core::{
-    ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerNow,
-    ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
-    DeploymentLogId, EnsuredContainer, EnvironmentValues, HandoffsRestored, HealthVerdict,
-    ImagePulled, IngressDoorsSet, InspectContainerRequest, ListContainersRequest, LiveRoutesRead,
-    MachineFailure, MachineId, MachineName, MachineObservation, MachineTarget,
-    MembershipObservation, Namespace, ObservationGap, ObservationGapReason, ObservationKind,
-    ObservedVolume, PartialResult, PrivateAccessSet, QualifiedService, ReadLiveRoutesRequest,
-    ResolvedServiceSpec, RestoreHandoffRequest, RouteQuestion, RoutesRead, RpcError, RunTarget,
-    RuntimeChangesRequest, SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
-    UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
+    ApplyVersionsRequest, ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated,
+    ContainerNow, ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey,
+    DeployOperation, DeployWarning, DeploymentLogId, EnsuredContainer, EnvironmentValues,
+    HandoffsRestored, HealthVerdict, ImagePulled, IngressDoorsSet, InspectContainerRequest,
+    ListContainersRequest, LiveRoutesRead, MachineFailure, MachineId, MachineName,
+    MachineObservation, MachineTarget, MembershipObservation, Namespace, ObservationGap,
+    ObservationGapReason, ObservationKind, ObservedVolume, PartialResult, PrivateAccessSet,
+    QualifiedService, ReadLiveRoutesRequest, ResolvedServiceSpec, RestoreHandoffRequest,
+    RouteQuestion, RoutesRead, RpcError, RunTarget, RuntimeChangesRequest, SealedLogin,
+    SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
+    UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
@@ -855,6 +856,52 @@ impl Approved {
             approvals: Arc::new(approvals),
             started: StartedReplicas::default(),
         }
+    }
+
+    /// Tell each Server serving a Service of the signed versions `plan` applies to it without
+    /// making a copy, which no creation carries. A Server that can't record one, as an older
+    /// one can't, only keeps accepting it, so that never stops the Deploy.
+    pub(super) async fn apply_uncopied(&self, plan: &super::DeployPlan) {
+        let copied = plan
+            .operations()
+            .iter()
+            .filter_map(|operation| match operation {
+                DeployOperation::RunContainer { spec, .. } => Some(&spec.name),
+                DeployOperation::ReplaceContainer(replacement) => Some(&replacement.spec.name),
+                DeployOperation::PrepareVolumes { .. }
+                | DeployOperation::WaitHealthy { .. }
+                | DeployOperation::StopContainer { .. }
+                | DeployOperation::RemoveContainer { .. }
+                | DeployOperation::UpdateContainer(_)
+                | DeployOperation::StopHook { .. }
+                | DeployOperation::RunHook { .. }
+                | DeployOperation::RemoveVolume { .. } => None,
+            })
+            .collect();
+        let uncopied = self.approvals.uncopied(&copied);
+        let asks = uncopied
+            .iter()
+            .flat_map(|(service, versions)| {
+                let serving = plan.serving(service);
+                serving.into_iter().map(move |machine| (machine, versions))
+            })
+            .map(|(machine, versions)| async move {
+                let applied = self
+                    .client
+                    .call_shared::<op::ApplyVersions>(
+                        ApplyVersionsRequest {
+                            versions: versions.clone(),
+                        },
+                        Call::once()
+                            .to(&MachineTarget::from(&machine))
+                            .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                    )
+                    .await;
+                if let Err(error) = applied {
+                    tracing::warn!(%error, %machine, "a Server didn't record an approval that makes no copy");
+                }
+            });
+        futures_util::future::join_all(asks).await;
     }
 
     #[must_use]

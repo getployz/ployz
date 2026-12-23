@@ -1502,6 +1502,46 @@ async fn a_version_stops_making_copies_once_another_replaced_it() {
     assert_eq!(rolled_back.kept().unwrap().signed, [again]);
 }
 
+/// A version that changes the copies there without making one lasts as long as they do, a
+/// failed Deploy of another included, and ends once a newer one replaces them. Applied again
+/// after that, it stays ended.
+#[tokio::test]
+async fn a_version_that_made_no_copy_ends_with_the_copies_it_changed() {
+    let server = Running::start().await;
+    let (old_spec, old) = server.approve(1, 60_000);
+    let (change_spec, change) = server.approve(2, 30_000);
+    let (new_spec, new) = server.approve(3, 0);
+    let only = std::slice::from_ref(&change);
+    let apply = async || {
+        let request = ployz_core::ApplyVersionsRequest {
+            versions: vec![change.clone()],
+        };
+        server.operator.apply_versions(request).await.unwrap();
+    };
+
+    let admitted = server.admit(&old_spec, &[old]).await.unwrap();
+    let old_copy = server.create(1, &old_spec, admitted.kept()).await;
+    server.bring_in(&old_copy).await;
+    apply().await;
+
+    let admitted = server.admit(&new_spec, &[new]).await.unwrap();
+    let failed = server.create(2, &new_spec, admitted.kept()).await;
+    server.bring_in(&failed).await;
+    server.admit(&change_spec, only).await.unwrap();
+    server.specs().remove(&failed).await.unwrap();
+    server.bring_in(&old_copy).await;
+    server.admit(&change_spec, only).await.unwrap();
+
+    let new_copy = server.create(3, &new_spec, admitted.kept()).await;
+    server.bring_in(&new_copy).await;
+    server.specs().remove(&old_copy).await.unwrap();
+    for _ in 0..2 {
+        let refused = server.admit(&change_spec, only).await;
+        assert_eq!(refused.unwrap_err(), REPLACED);
+        apply().await;
+    }
+}
+
 /// A copy a rule or Full access made carries no version, and replaces the signed one all
 /// the same. A CI key still edits the version it replaced.
 #[tokio::test]
