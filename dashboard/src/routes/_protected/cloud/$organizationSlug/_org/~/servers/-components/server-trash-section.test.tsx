@@ -119,6 +119,32 @@ it("deletes the picked entries only once the server's name is typed, approving e
   expect(emptyFn).toHaveBeenCalledWith({ data: { organizationSlug: "ada", machineId: server.id, approval: "signed" } });
 });
 
+it("selects every entry but one being restored, and approves them all at once", async () => {
+  const approve = vi.spyOn(approval, "approvedTrash").mockResolvedValue(signed);
+  vi.spyOn(functions, "emptyServerTrashServerFn").mockResolvedValue({ emptied: [first, second, fourth], missing: [], failed: [], restoring: [] });
+  renderTrash({
+    ...listed,
+    entries: entries.map((item) => (item.entry.id === third ? { ...item, entry: { ...item.entry, restoring: true } } : item)),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete 3 entries?" });
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Type web-1 to confirm" }), { target: { value: "web-1" } });
+  const confirm = within(dialog).getByRole("button", { name: "Delete" });
+  await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(approve).toHaveBeenCalledTimes(1));
+  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", server.id, "empty", [first, second, fourth]);
+});
+
+it("gives no date for an entry that waits for a person", async () => {
+  renderTrash({ ...listed, entries: entries.map((item) => (item.entry.id === first ? { ...item, entry: { ...item.entry, waits: true } } : item)) });
+  const row = (await screen.findByText("pg-data")).closest("[role=listitem]");
+  expect(row?.textContent).toContain("Kept until you delete it");
+  expect(screen.getByText("uploads").closest("[role=listitem]")?.textContent).not.toContain("until you delete it");
+});
+
 it("says why a server's trash couldn't be read", async () => {
   renderTrash({ kind: "unread", message: "web-1 runs an older Ployz that shows its Trash only on the Server. Upgrade it to see its Trash here." });
   expect(await screen.findByText(/Upgrade it to see its Trash here/)).toBeTruthy();

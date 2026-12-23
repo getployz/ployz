@@ -1253,7 +1253,7 @@ impl Client {
         volume: &ObservedVolume,
         force: bool,
         deploy_lease: Option<ployz_core::DeployLease>,
-    ) -> Result<(), RpcError> {
+    ) -> Result<ployz_core::VolumeRemoved, RpcError> {
         let ObservedVolume { id, incarnation } = volume;
         let target = MachineTarget::from(&id.machine_id);
         let VolumeMatch::Exact(incarnation) = incarnation else {
@@ -1279,7 +1279,6 @@ impl Client {
                     Call::once().to(&target),
                 )
                 .await
-                .map(drop)
                 .map_err(rpc_error);
         };
         self.call_shared::<op::RemoveVolumeExact>(
@@ -1293,7 +1292,6 @@ impl Client {
             Call::once().to(&target),
         )
         .await
-        .map(drop)
         .map_err(rpc_error)
         .map_err(|error| {
             let reason = error

@@ -201,6 +201,8 @@ macro_rules! rpc_catalog {
                 PRIVATE_ACCESS_APPROVAL_CAPABILITY: ("ployz.private-access.approval.v1", Cluster),
                 /// `ListTrash` serves an Operator, and `RestoreTrash` and `EmptyTrash` take a person's approval of the entries they name on this Machine and serve an Operator only with one.
                 TRASH_APPROVAL_CAPABILITY: ("ployz.volume.trash.approval.v1", Container),
+                /// A deleted Volume's own data stays in the Trash until a person deletes or restores it, unless a person signed for its delete. `ListTrash` and a delete's answer say which `waits`.
+                TRASH_WAITS_CAPABILITY: ("ployz.volume.trash.waits.v1", Container),
                 /// `RemoveVolume`, `RemoveVolumeExact` and `RemoveKeptVolumes` take a person's approval of the Volumes they name on this Machine, and delete one that has no Trash for an Operator only with one. `ListKeptVolumes` says which copy each is.
                 VOLUME_DELETE_APPROVAL_CAPABILITY: ("ployz.volume.delete.approval.v1", Container),
                 /// `EnsureContainer` takes signed versions and creates an Operator's Container only when one signs its spec's digest.
