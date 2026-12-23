@@ -16,7 +16,7 @@ import { fakeGithubApiBy, fakeGithubAuthority } from "#/test/fake-github";
 import { machineId } from "#/test/ids";
 import { startPostgresTestHarness } from "#/test/postgres";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
-import { handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
+import { type DriveResult, handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
 import type { driveRequested } from "./driver.events";
 
 const REPOSITORY = 42;
@@ -126,7 +126,7 @@ it("hands rules out in a run that deploys nothing, then queues the plan as one a
     const drives: Drive[] = [];
     const queued: Array<ReturnType<typeof driveRequested.create>> = [];
     const step = asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
-      run: async (_id: string, work: () => Promise<unknown>) => work(),
+      run: async (_id: string, work: () => Promise<DriveResult>) => work(),
       sendEvent: async (_id: string, events: (typeof queued)[number] | typeof queued) => { queued.push(...[events].flat()); },
     });
     const connected = asTestDouble<ConnectedRuntimeClient>()({

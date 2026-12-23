@@ -27,7 +27,7 @@ async function drive(event: Requested, result: DriveResult | Error) {
   });
   const error = await executeDriveDeploy({ event, step }, () => Promise.reject(new Error("the step answers for the drive")))
     .then(() => undefined, (cause: unknown) => cause);
-  return { slept, sent, ...(error === undefined ? {} : { error }) };
+  return { slept, sent, error };
 }
 
 it("drives a push again, as a request of its own, each time a read limit made it wait", async () => {
@@ -40,14 +40,14 @@ it("drives a push again, as a request of its own, each time a read limit made it
   }
   // Inngest drops an event whose ID it has seen.
   expect(new Set(events.map((event) => event.id)).size).toBe(3);
-  expect(await drive(events[2] as Requested, { skipped: "no_rule" })).toEqual({ slept: [], sent: [] });
+  expect(await drive(events[2] as Requested, { skipped: "no_rule" })).toEqual({ slept: [], sent: [], error: undefined });
 });
 
 const [m1, m2] = ["m1" as MachineId, "m2" as MachineId];
 const plan = { namespace: "shop", specs: [{ name: "db" }], versions: [{}], shipped: "{}" };
 const handOff = (withPlan: boolean) => driveRequested.create({
   organizationId: "org", key: "signed:one", lane: "org:signed:one",
-  ask: { kind: "signed_rules", rules: [{}], ...(withPlan ? { plan } : {}) },
+  ask: { kind: "signed_rules", rules: [{}], plan: withPlan ? plan : undefined },
 });
 /** One Server of two took the rule for main, unless `held` says otherwise. */
 const handedOut = (held: MachineId[] = [m1]): DriveResult => ({ report: {

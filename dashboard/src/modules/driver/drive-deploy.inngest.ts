@@ -26,18 +26,19 @@ async function shipHeads(step: DriveStep, asked: Asked, branches: readonly Branc
  * missed Servers.
  */
 async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk, { kind: "signed_rules" }>, runEffect: EffectRunner) {
-  const handedOut = await step.run("hand-out-rules", () => runEffect(runDrive(asked.organizationId, ask)))
-    .then((result) => ({ result }), (error: unknown) => ({ error }));
-  const ships = "result" in handedOut && "report" in handedOut.result ? heldBranches(handedOut.result.report) : [];
+  const handingOut = step.run("hand-out-rules", () => runEffect(runDrive(asked.organizationId, ask)));
+  const [handedOut] = await Promise.allSettled([handingOut]);
+  const ships = handedOut.status === "fulfilled" && "report" in handedOut.value ? heldBranches(handedOut.value.report) : [];
   if (ask.plan === undefined) await shipHeads(step, asked, ships);
   else {
+    const plan = { kind: "signed", ...ask.plan } as const;
     await step.sendEvent("queue-plan", driveRequested.create({
-      ...asked, key: `${asked.key}:plan`, ask: { kind: "signed", ...ask.plan, ...(ships.length > 0 ? { ships } : {}) },
+      ...asked, key: `${asked.key}:plan`, ask: ships.length === 0 ? plan : { ...plan, ships },
     }));
   }
-  if ("result" in handedOut) return handedOut.result;
-  const { error } = handedOut;
-  throw new NonRetriableError(error instanceof Error ? error.message : "The rules weren't handed out.", { cause: error });
+  if (handedOut.status === "fulfilled") return handedOut.value;
+  const cause: unknown = handedOut.reason;
+  throw new NonRetriableError(cause instanceof Error ? cause.message : "The rules weren't handed out.", { cause });
 }
 
 export async function executeDriveDeploy({ event, step }: { event: { data: unknown }; step: DriveStep }, runEffect: EffectRunner) {

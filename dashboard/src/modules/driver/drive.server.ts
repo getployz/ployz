@@ -109,12 +109,12 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
 }, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
 function signedDrive(ask: SignedAsk | RulesAsk): Drive {
-  // SAFETY: `rules`, `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
-  if (ask.kind === "signed_rules") return { kind: "rules", rules: ask.rules } as Drive;
-  return {
+  const drive = ask.kind === "signed_rules" ? { kind: "rules", rules: ask.rules } : {
     kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
     first_copies: ask.firstCopies ?? {},
-  } as Drive;
+  };
+  // SAFETY: `rules`, `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
+  return drive as Drive;
 }
 
 /** Whether a Deploy ran every step and held each Server's lease throughout, so what it shipped can leave staging. */
@@ -263,7 +263,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     organizationId: input.organizationId,
     key: `signed:${input.key}`,
     lane: `${input.organizationId}:signed:${input.key}`,
-    ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", rules, ...(deploys ? { plan } : {}) },
+    ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", rules, plan: deploys ? plan : undefined },
   }));
   return { handedOff: true } as const;
 });
