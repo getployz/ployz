@@ -25,8 +25,8 @@ pub struct RemoveVolumeRequest {
     /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy_lease: Option<crate::DeployLease>,
-    /// A person's approval of deleting it here, which an Operator's delete of a Volume that
-    /// has no Trash needs.
+    /// A person's approval of deleting it here. An Operator's delete of a Volume that has no
+    /// Trash needs one; without one, a Volume that has it waits there for a person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Signed<VolumeDeleteApproval>>,
 }
@@ -44,8 +44,8 @@ pub struct RemoveVolumeExactRequest {
     /// The lease of the run this step belongs to; see [`DeployLease`](crate::DeployLease).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy_lease: Option<crate::DeployLease>,
-    /// A person's approval of deleting it here, which an Operator's delete of a Volume that
-    /// has no Trash needs.
+    /// A person's approval of deleting it here. An Operator's delete of a Volume that has no
+    /// Trash needs one; without one, a Volume that has it waits there for a person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Signed<VolumeDeleteApproval>>,
 }
@@ -79,7 +79,12 @@ pub struct VolumeIncarnationEntry {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct VolumeRemoved {}
+pub struct VolumeRemoved {
+    /// Its data stays in this Server's Trash until a person deletes or restores it. False
+    /// from a Server that destroys every Trash entry after 7 days.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+}
 
 /// Request fresh storage commitments and physical backing capacity.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

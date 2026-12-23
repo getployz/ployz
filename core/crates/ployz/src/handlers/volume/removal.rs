@@ -158,6 +158,8 @@ impl Environment {
 /// Where `volume rm` deleted the Volume, and the Servers that may still hold a copy.
 struct Removed {
     deleted: Vec<String>,
+    /// Whether any Server keeps the data until a person deletes it.
+    waits: bool,
     unread: Vec<MachineId>,
 }
 
@@ -177,7 +179,7 @@ pub(in crate::handlers) fn remove(root: &ArgMatches, out: Answer) -> Result<Done
         let on = servers(&asked.delete);
         if !matches.get_flag("yes") {
             crate::ui::confirm(
-                &format!("Delete {name} on {on}? Its data waits in the Trash for 7 days."),
+                &format!("Delete {name} on {on}? Its data goes to the Trash."),
                 |why| {
                     Error::coded(
                         RpcErrorCode::ConfirmationRequired,
@@ -211,17 +213,26 @@ pub(in crate::handlers) fn remove(root: &ArgMatches, out: Answer) -> Result<Done
         leases.release(&environment.client).await;
         Ok::<_, Error>((removed?, environment.live.machines))
     })?;
-    let Removed { deleted, unread } = removed;
+    let Removed {
+        deleted,
+        waits,
+        unread,
+    } = removed;
     // A Server that may still hold a copy makes the answer partial, as any fan-out's is.
     let gaps = Gaps::from_parts(Vec::new(), unread).observed(&machines);
     let on = deleted.join(", ");
     Ok(out.fanout(
         "removed",
-        &json!({ "volume": name, "servers": deleted }),
+        &json!({ "volume": name, "servers": deleted, "waits": waits }),
         &gaps,
         || {
+            let until = if waits {
+                "until you delete it"
+            } else {
+                "for 7 days"
+            };
             crate::ui::stream(format_args!(
-                "Deleted {name} on {on}. Its data waits in the Trash for 7 days."
+                "Deleted {name} on {on}. Its data stays in the Trash {until}."
             ));
         },
     )?)
@@ -249,6 +260,7 @@ async fn delete_leased(
         )));
     }
     let mut deleted = Vec::new();
+    let mut waits = false;
     let mut unread = now.unread.clone();
     for copy in &now.delete {
         // Each delete can wait on its Server; renewing first keeps every lease live.
@@ -258,19 +270,20 @@ async fn delete_leased(
             unread.push(copy.observed.id.machine_id);
             continue;
         };
-        if let Err(error) = environment
+        let removed = environment
             .client
             .remove_volume_on(&copy.observed, false, Some(lease))
             .await
-        {
-            let done = if deleted.is_empty() {
-                "Nothing was deleted".to_owned()
-            } else {
-                format!("Deleted it on {}", deleted.join(", "))
-            };
-            return Err(Error::from(error)
-                .context(format!("{} refused to delete {name}. {done}.", copy.server)));
-        }
+            .map_err(|error| {
+                let done = if deleted.is_empty() {
+                    "Nothing was deleted".to_owned()
+                } else {
+                    format!("Deleted it on {}", deleted.join(", "))
+                };
+                Error::from(error)
+                    .context(format!("{} refused to delete {name}. {done}.", copy.server))
+            })?;
+        waits |= removed.waits;
         deleted.push(copy.server.clone());
     }
     if deleted.is_empty() {
@@ -285,7 +298,11 @@ async fn delete_leased(
             ),
         ));
     }
-    Ok(Removed { deleted, unread })
+    Ok(Removed {
+        deleted,
+        waits,
+        unread,
+    })
 }
 
 fn servers(copies: &[Copy]) -> String {

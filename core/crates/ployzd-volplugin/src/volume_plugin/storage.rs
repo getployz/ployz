@@ -82,6 +82,17 @@ pub(super) struct Commitment {
 }
 
 impl Commitment {
+    /// The Pool size that holds the commitment beside `other` bytes. One that asks for no
+    /// new room is held to the headroom alone, so a deploy that adds none still runs.
+    pub(super) fn pool_size(&self, other: u64) -> Result<u64> {
+        if self.requested > 0 {
+            return Ok(ployz_core::storage_set_aside(self.bytes, other)?);
+        }
+        Ok(ployz_core::storage_with_headroom(self.bytes)?
+            .checked_add(other)
+            .ok_or("Pool occupancy overflows u64")?)
+    }
+
     pub(super) fn of(pool: &MachinePool, datasets: &[Dataset], requested: u64) -> Result<Self> {
         let layout = DatasetLayout::of(pool);
         let committed = datasets
@@ -361,7 +372,12 @@ impl VolumeStorage {
     /// Pool's commitment. A slot's copy comes down before its parent, so a write that
     /// fails between them leaves the committed bound at or above the copy's. The bound it
     /// held is noted first, so no prune sees the lower one without it.
-    pub(super) async fn shrink_bound(&self, held: &Held<'_>, wanted: u64) -> Result<()> {
+    pub(super) async fn shrink_bound(
+        &self,
+        held: &Held<'_>,
+        wanted: u64,
+        signed: bool,
+    ) -> Result<()> {
         let wanted = wanted.to_string();
         let copy = match held {
             Held::Root(root) => Some(*root),
@@ -370,7 +386,7 @@ impl VolumeStorage {
         if let Some(copy) = copy {
             let marks = self.marks(&copy.name);
             let before = marks.shrunk().await?;
-            let shrunk = Shrunk::of(copy.refquota, before, self.now_seconds());
+            let shrunk = Shrunk::of(copy.refquota, before, self.now_seconds(), signed);
             marks
                 .apply(&[Write::Set(Mark::Shrunk, shrunk.to_string())])
                 .await?;
@@ -529,7 +545,7 @@ impl VolumeStorage {
     /// [`Self::destroy`].
     pub(super) async fn zfs(&self, args: &[&str]) -> Result<String> {
         if let ["destroy", .., dataset] = args
-            && !dataset.contains('@')
+            && !dataset.contains(['@', '#'])
         {
             return Err(format!("refusing to destroy {dataset} outside the Trash").into());
         }

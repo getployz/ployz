@@ -872,18 +872,22 @@ fn a_key_from_ployz_key_never_signs_a_trash_approval_with_this_computers_device(
 }
 
 #[test]
-fn an_empty_through_cloud_that_names_no_entries_is_refused_before_cloud_is_asked() {
+fn a_key_from_ployz_key_empties_no_trash() {
     let cloud = trash_fixture();
+    let entry = json!({
+        "id": TRASH_ENTRY,
+        "name": "shop-production_vol-1",
+        "place": "root",
+        "trashed_at": 1_797_999_715,
+        "expires_at": 1_798_604_519,
+        "used_bytes": 42_082_304,
+        "waits": true,
+    });
+    cloud.cloud.lock().unwrap().by_command[0].1["trash"]["entries"] = json!([entry]);
 
     let output = cloud.ployz(&["volume", "trash", "empty", "--server", "web-1", "--json"]);
 
-    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stdout));
-    assert!(
-        cloud
-            .routes()
-            .iter()
-            .all(|route| !route.starts_with("POST /api/cli/run/")),
-        "{:?}",
-        cloud.routes()
-    );
+    assert!(!output.status.success(), "{}", text(&output.stdout));
+    let bodies = cloud.cloud.lock().unwrap().bodies.clone();
+    assert_eq!(bodies.len(), 1, "only the list reached Cloud: {bodies:?}");
 }

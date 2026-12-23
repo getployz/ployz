@@ -25,7 +25,7 @@ pub(crate) fn command(command: Command) -> Command {
     )
     .long_about(
         "Delete the Volumes of a Namespace that no Environment runs or stages, such as one a \
-         failed teardown left behind. Their data goes to each Server's Trash for 7 days. \
+         failed teardown left behind. Their data goes to each Server's Trash. \
          Without --namespace, lists those Namespaces. It lists the Volumes and asks yes or no; \
          --yes answers it, and without a terminal or --yes it fails with exit 4. It refuses \
          while a Server doesn't answer, for a plain Docker volume, whose data would skip the \
@@ -130,7 +130,7 @@ pub(crate) fn clean(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         let namespace = &report.namespace;
         match (finished, report.removed.as_slice()) {
             (true, _) => ui::stream(format_args!(
-                "Removed Namespace {namespace}. Its Volumes are in the Trash for 7 days: \
+                "Removed Namespace {namespace}. Its Volumes are in the Trash: \
                  ployz volume trash ls --server SERVER"
             )),
             (false, []) => ui::stream(format_args!(
@@ -303,12 +303,7 @@ fn judge<'a>(
 /// What cleaning `stray` deletes, a line each.
 fn deletes(stray: &Stray, gaps: &Gaps) -> Vec<String> {
     (stray.volumes.iter())
-        .map(|volume| {
-            format!(
-                "Volume {} goes to the Trash for 7 days.",
-                on_server(volume, gaps)
-            )
-        })
+        .map(|volume| format!("Volume {} goes to the Trash.", on_server(volume, gaps)))
         .collect()
 }
 

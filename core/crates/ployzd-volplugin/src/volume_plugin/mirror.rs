@@ -872,7 +872,7 @@ impl VolumeStorage {
         &self,
         wire: &DockerVolumeName,
     ) -> std::result::Result<ployz_core::mirror::VolumeUsage, RpcError> {
-        let root = self.mirror_root(wire).await?;
+        let (_, root) = self.mirror_root(wire).await?;
         let output = self
             .zfs(&[
                 "get",
@@ -901,8 +901,12 @@ impl VolumeStorage {
     }
 
     /// The dataset Mirrors of `wire` send from: its writer root, or the root a Move fenced,
-    /// which sends the Move's final point.
-    async fn mirror_root(&self, wire: &DockerVolumeName) -> std::result::Result<String, RpcError> {
+    /// which sends the Move's final point. While the scope lives, no other change runs, so a
+    /// full Pool can't take a point a Mirror is about to hold.
+    async fn mirror_root(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<(Scope, String), RpcError> {
         let scope = self.scope(wire).await?.ok_or_else(|| {
             RpcError::from(PluginError::from(
                 "this Server has no Machine Pool".to_owned(),
@@ -912,12 +916,13 @@ impl VolumeStorage {
             Some(root) => Some(root.name.clone()),
             None => scope.fenced().map(|fenced| fenced.name.clone()),
         };
-        root.ok_or_else(|| {
-            refused(format!(
+        match root {
+            Some(root) => Ok((scope, root)),
+            None => Err(refused(format!(
                 "Volume {} has no writer on this Server, so it sends no Mirror",
                 scope.name
-            ))
-        })
+            ))),
+        }
     }
 
     async fn mirror_point(
@@ -927,7 +932,7 @@ impl VolumeStorage {
         if !request.tag.starts_with(HOLD_PREFIX) {
             return Err(refused(format!("{:?} isn't a Mirror's hold", request.tag)));
         }
-        let root = self.mirror_root(&request.name).await?;
+        let (_scope, root) = self.mirror_root(&request.name).await?;
         let seconds = chrono::Utc::now().timestamp();
         let snapshot: SnapshotName = format!("w-0-{seconds}")
             .parse()
@@ -952,6 +957,7 @@ impl VolumeStorage {
             .into_iter()
             .next()
             .ok_or_else(|| refused(format!("{root} took no point to send")))?;
+        self.bookmark(&root, &request.tag, &newest).await?;
         let held = self.holds_on(&root, std::slice::from_ref(&newest)).await?;
         if !held.iter().any(|(_, tag)| *tag == request.tag) {
             self.zfs(&["hold", &request.tag, &format!("{root}@{}", newest.name)])
@@ -967,29 +973,111 @@ impl VolumeStorage {
                 request.tag
             )));
         }
-        let root = self
+        let (_scope, root) = self
             .mirror_root(&request.name)
             .await
             .map_err(|error| PluginError::from(error.message))?;
         let snapshots = self.snapshots(&root).await?;
         let held = self.holds_on(&root, &snapshots).await?;
         for (snapshot, tag) in &held {
-            if *tag == request.tag && !request.keep.contains(snapshot) {
+            if *tag == request.tag && !request.keep.iter().any(|keep| keep.name == *snapshot) {
                 self.zfs(&["release", tag, &format!("{root}@{snapshot}")])
                     .await?;
             }
         }
         for keep in &request.keep {
-            let present = snapshots.iter().any(|snapshot| snapshot.name == *keep);
+            let present = snapshots.iter().any(|snapshot| snapshot.guid == keep.guid);
             let holding = held
                 .iter()
-                .any(|(snapshot, tag)| snapshot == keep && *tag == request.tag);
+                .any(|(snapshot, tag)| *snapshot == keep.name && *tag == request.tag);
             if present && !holding {
-                self.zfs(&["hold", &request.tag, &format!("{root}@{keep}")])
+                self.zfs(&["hold", &request.tag, &format!("{root}@{}", keep.name)])
                     .await?;
+            }
+            if present {
+                self.bookmark(&root, &request.tag, keep).await?;
+            }
+        }
+        let kept: Vec<String> = (request.keep.iter())
+            .map(|keep| bookmark_path(&root, &request.tag, keep))
+            .collect();
+        for (path, tag) in self.mirror_bookmarks(&root).await? {
+            if tag == request.tag && !kept.contains(&path) {
+                self.zfs(&["destroy", &path]).await?;
             }
         }
         Ok(())
+    }
+
+    /// Bookmarks a point `tag`'s Mirror holds: once a full Pool lets the snapshot go, the
+    /// Mirror is still known here and goes on from it. Made with the hold, since a Pool with
+    /// no room left takes no bookmark.
+    async fn bookmark(&self, root: &str, tag: &str, point: &Snapshot) -> Result<()> {
+        let path = bookmark_path(root, tag, point);
+        let marks = self.mirror_bookmarks(root).await?;
+        if !marks.iter().any(|(marked, _)| *marked == path) {
+            self.zfs(&["bookmark", &format!("{root}@{}", point.name), &path])
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Each Mirror's bookmark on `under` or a dataset below it, with the Mirror's tag.
+    async fn mirror_bookmarks(&self, under: &str) -> Result<Vec<(String, String)>> {
+        let listed = self
+            .zfs_listing(&["list", "-H", "-o", "name", "-t", "bookmark", "-r", under])
+            .await?;
+        Ok((listed.lines())
+            .filter_map(|path| {
+                let (tag, _) = path.split_once('#')?.1.rsplit_once(':')?;
+                let mirrors = tag.starts_with(HOLD_PREFIX);
+                mirrors.then(|| (path.to_owned(), tag.to_owned()))
+            })
+            .collect())
+    }
+
+    /// Deletes the point `name` Mirrors hold on `root`, keeping its bookmark; false while it is
+    /// being sent, and then it stays held. With no room for a bookmark, a Mirror that holds no
+    /// other point here gets a new one in its place, which it copies in full.
+    pub(super) async fn spend_mirror_point(&self, root: &str, name: &str) -> Result<bool> {
+        let path = format!("{root}@{name}");
+        let snapshots = self.snapshots(root).await?;
+        let mut held = self.holds_on(root, &snapshots).await?;
+        held.retain(|(_, tag)| tag.starts_with(HOLD_PREFIX));
+        let tags = || held.iter().filter(|(point, _)| point.as_str() == name);
+        let point = snapshots.iter().find(|point| point.name.as_str() == name);
+        let Some(point) = point.filter(|_| tags().next().is_some()) else {
+            return Err(PluginError::from(format!("no Mirror holds {path}")));
+        };
+        let mut unmarked = Vec::new();
+        for (_, tag) in tags() {
+            if self.bookmark(root, tag, point).await.is_err() {
+                unmarked.push(tag);
+            }
+        }
+        for (_, tag) in tags() {
+            self.zfs(&["release", tag, &path]).await?;
+        }
+        if self.zfs(&["destroy", &path]).await.is_err() {
+            for (_, tag) in tags() {
+                self.zfs(&["hold", tag, &path]).await?;
+            }
+            return Ok(false);
+        }
+        unmarked
+            .retain(|tag| !(held.iter()).any(|(other, held)| held == *tag && *other != point.name));
+        if !unmarked.is_empty() {
+            let new = format!("w-0-{}", self.now_seconds());
+            let renewed = format!("{root}@{new}");
+            let taken = |other: &Snapshot| other.name.as_str() == new && other.name != point.name;
+            if !snapshots.iter().any(taken) {
+                self.zfs(&["snapshot", &renewed]).await?;
+            }
+            for tag in unmarked {
+                self.zfs(&["hold", tag, &renewed]).await?;
+            }
+        }
+        Ok(true)
     }
 
     async fn mirror_holds(&self, request: &MirrorHoldsRequest) -> Result<Vec<MirrorHold>> {
@@ -1040,13 +1128,14 @@ impl VolumeStorage {
             .filter(|listed| listed.held && roots.contains_key(&listed.dataset))
             .map(|listed| format!("{}@{}", listed.dataset, listed.snapshot.name))
             .collect();
-        if held.is_empty() {
-            return Ok(Vec::new());
-        }
         let mut args = vec!["holds", "-H"];
         args.extend(held.iter().map(String::as_str));
+        let holds = match held.is_empty() {
+            true => String::new(),
+            false => self.zfs_listing(&args).await?,
+        };
         let mut tags_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for line in self.zfs_listing(&args).await?.lines() {
+        for line in holds.lines() {
             let mut fields = line.split('\t');
             if let (Some(snapshot), Some(tag)) = (fields.next(), fields.next())
                 && tag.starts_with(HOLD_PREFIX)
@@ -1065,6 +1154,15 @@ impl VolumeStorage {
                     .entry((listed.dataset.as_str(), tag.clone()))
                     .or_default()
                     .push(listed.snapshot.clone());
+            }
+        }
+        let mut marks = Vec::new();
+        for parent in &parents {
+            marks.extend(self.mirror_bookmarks(parent).await?);
+        }
+        for (path, tag) in &marks {
+            if let Some((root, _)) = path.split_once('#') {
+                found.entry((root, tag.clone())).or_default();
             }
         }
         Ok(found
@@ -1149,8 +1247,15 @@ impl VolumeStorage {
                 }
             }
         }
+        for (path, _) in self.mirror_bookmarks(dataset).await? {
+            self.zfs(&["destroy", &path]).await?;
+        }
         Ok(released)
     }
+}
+
+fn bookmark_path(root: &str, tag: &str, point: &Snapshot) -> String {
+    format!("{root}#{tag}:{}", point.guid)
 }
 
 struct HeldSnapshot {

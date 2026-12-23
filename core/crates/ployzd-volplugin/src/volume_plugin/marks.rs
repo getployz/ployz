@@ -36,6 +36,11 @@ pub(super) enum Mark {
     TrashRestoring,
     TrashPin,
     TrashRestored,
+    /// On a root a restore brought back: Unix seconds when. It outlives the next delete, so
+    /// no approval signed before the restore counts for that delete.
+    RestoredAt,
+    /// On a deleted root: a person signed for its delete, so the sweep may destroy it.
+    TrashSigned,
     /// On a root about to be fenced, and so on its fenced copy: the one Server a Move
     /// fenced it for. A fence for any other Server is refused.
     FencedFor,
@@ -68,6 +73,8 @@ impl Mark {
             Self::TrashRestoring => "ployz:trash-restoring",
             Self::TrashPin => "ployz:trash-pin",
             Self::TrashRestored => "ployz:trash-restored",
+            Self::RestoredAt => "ployz:restored-at",
+            Self::TrashSigned => "ployz:trash-signed",
             Self::FencedFor => "ployz:fenced-for",
             Self::Shrunk => "ployz:shrunk",
             Self::MirrorRequest => "ployz:mirror-request",

@@ -53,9 +53,9 @@ use crate::{
         PREVIEW_CLOSE_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_TAKE_ROUTE,
         SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE,
         STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE, TRASH_LIST_ROUTE, TRASH_RESTORE_INTO_ROUTE,
-        TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_FENCE_ROUTE, VOLUME_INSPECT_ROUTE,
-        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, VOLUME_STATUSES_ROUTE,
-        VOLUME_USAGE_ROUTE,
+        TRASH_RESTORE_ROUTE, TRASH_SIGN_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_FENCE_ROUTE,
+        VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
+        VOLUME_STATUSES_ROUTE, VOLUME_USAGE_ROUTE,
     },
 };
 use error::PluginError;
@@ -204,6 +204,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(TRASH_RESTORE_ROUTE), post(trash::restore))
         .route(&at(TRASH_RESTORE_INTO_ROUTE), post(trash::restore_into))
         .route(&at(TRASH_EMPTY_ROUTE), post(trash::empty))
+        .route(&at(TRASH_SIGN_ROUTE), post(trash::sign))
         .route(&at(TRASH_SWEEP_ROUTE), post(trash::sweep))
         .route(&at(PREVIEW_CLOSE_ROUTE), post(close::close))
         .route("/VolumeDriver.Create", post(create))
@@ -463,6 +464,7 @@ mod tests {
     mod holders_tests;
     mod seed_tests;
     mod size_tests;
+    mod snapshot_tests;
     mod trash_tests;
 
     use fake_zfs::{USABLE_POOL, fake_zfs, fake_zfs_seeding};

@@ -5,10 +5,10 @@
 use clap::ArgMatches;
 use ployz_client::patch::Observed;
 use ployz_client::staging::{Inbox, PatchFiles, Staging};
-use ployz_core::patch::{Base, Edit, Field, Patch, ServiceChange};
+use ployz_core::patch::{Base, ConflictKind, Edit, Field, Overlay, Patch, ServiceChange};
 use ployz_core::{
-    EnvValue, Hint, Namespace, RequestedServiceSpec, SealedIdentity, SealingPublicKey, ServiceId,
-    ServiceName,
+    ClusterUnproven, EnvValue, Hint, Namespace, RequestedServiceSpec, RpcErrorCode, SealedIdentity,
+    SealingPublicKey, ServiceId, ServiceName,
 };
 
 use super::setting::{Setting, To};
@@ -262,6 +262,12 @@ impl Authoring {
             .observed(&self.live.machines)
     }
 
+    /// Refuse a deploy of `landed` while a Service it changes runs on no Server that answered:
+    /// one that didn't may run it already.
+    pub(super) fn refuse_unread(&self, landed: &Overlay) -> Result<(), Error> {
+        unread_refusal(landed, &self.gaps()).map_or(Ok(()), Err)
+    }
+
     pub(super) async fn staged(&self) -> Result<Patch, Error> {
         Ok(self.staging.read(&self.namespace).await?)
     }
@@ -322,13 +328,15 @@ impl Authoring {
                 }
                 let mut identity = None;
                 let mut changes = Vec::new();
+                let mut copies = Vec::new();
                 for spec in &specs {
                     let was = super::setting::with_staged(spec, patch, id);
                     let to = self.to(setting, &typed, &was, &mut identity)?;
                     changes.push(setting.edits(&was, to)?);
+                    copies.push(was);
                 }
                 changes.dedup();
-                let [edits] = &changes[..] else {
+                let Some(edits) = landing_everywhere(&changes, &copies) else {
                     return Err(Error::conflict(format!(
                         "{name}'s copies run different {setting} values; finish the deploy that left them so first."
                     )));
@@ -492,6 +500,65 @@ fn running(id: ServiceId, name: &ServiceName, specs: &[ployz_core::ResolvedServi
     }
 }
 
+/// The one of `changes`, each made from one of `copies`, that lands on them all: a deploy that
+/// left some copies behind is finished by the same change again.
+fn landing_everywhere<'a>(
+    changes: &'a [Vec<Edit>],
+    copies: &[RequestedServiceSpec],
+) -> Option<&'a Vec<Edit>> {
+    if let [edits] = changes {
+        return Some(edits);
+    }
+    changes.iter().find(|edits| {
+        !edits.is_empty()
+            && copies.iter().all(|copy| {
+                let landed = ployz_core::patch::land_edits(edits, &mut copy.clone());
+                landed.moved.is_empty() && landed.invalid_configs.is_none()
+            })
+    })
+}
+
+fn unread_refusal(landed: &Overlay, gaps: &Gaps) -> Option<Error> {
+    let services: Vec<&ServiceName> = (landed.conflicts.iter())
+        .filter(|conflict| conflict.kind == ConflictKind::Unread)
+        .map(|conflict| &conflict.service)
+        .collect();
+    if services.is_empty() {
+        return None;
+    }
+    let services = super::joined(&services);
+    let outdated: Vec<String> = (gaps.failures.iter())
+        .filter(|failure| {
+            (failure.error.marked::<ClusterUnproven>()).is_some_and(|unproven| unproven.outdated)
+        })
+        .map(|failure| gaps.name(&failure.machine_id))
+        .collect();
+    let refused = |message| {
+        Error::detailed(
+            RpcErrorCode::Conflict,
+            message,
+            serde_json::json!({ "conflicts": landed.conflicts, "unread": gaps }),
+        )
+    };
+    if outdated.is_empty() {
+        gaps.warn_that(&format!("it may already run {services}"));
+        return Some(refused(format!(
+            "{services} can't deploy until {} can be checked. Nothing was deployed.",
+            gaps.listed()
+        )));
+    }
+    let upgrade = ["ployz", "server", "upgrade", "stable"]
+        .into_iter()
+        .chain(outdated.iter().map(String::as_str));
+    Some(
+        refused(format!(
+            "{services} can't deploy until you upgrade {}. The Ployz there is too old to prove the Server is yours. Nothing was deployed.",
+            outdated.join(", ")
+        ))
+        .hint(Hint::Next(shell_words::join(upgrade))),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
@@ -510,6 +577,72 @@ mod tests {
         let mode = std::fs::metadata(record).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert!(sealed_here(&config).contains(&ployz_core::patch::confirm::sealed_digest(&value)));
+    }
+
+    /// A deploy that left a Server behind is finished by running it again: the copies that took
+    /// the new image, pinned, are where the change leads. A third image still refuses.
+    #[test]
+    fn a_change_some_copies_already_took_lands_on_the_rest() {
+        let name = ServiceName::parse("web").unwrap();
+        let took = format!("nginx:2@sha256:{}", "2".repeat(64));
+        let staged = |to: &str| {
+            let copies =
+                ["nginx:1", took.as_str()].map(|image| super::super::setting::draft(&name, image));
+            let changes = copies
+                .each_ref()
+                .map(|copy| Setting::Image.edits(copy, To::Text(to.to_owned())).unwrap());
+            landing_everywhere(&changes, &copies).cloned()
+        };
+        assert_eq!(
+            staged("nginx:2"),
+            Some(vec![Edit::Image(ployz_core::patch::Change {
+                from: "nginx:1".into(),
+                to: "nginx:2".into(),
+            })])
+        );
+        assert_eq!(staged("nginx:3"), None);
+    }
+
+    /// A new Service waits for the Server that couldn't be read, and the refusal names it: with
+    /// its upgrade when that lets it be read.
+    #[test]
+    fn a_new_service_blocked_by_an_unread_server_names_that_server() {
+        use ployz_core::{MachineFailure, MachineId, MachineName, RpcError};
+        let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+        patch.stage(
+            ServiceId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+            ServiceName::parse("web").unwrap(),
+            Edit::Image(ployz_core::patch::Change {
+                from: "nginx:1".into(),
+                to: "nginx:2".into(),
+            }),
+        );
+        let id = MachineId::parse("3".repeat(32)).unwrap();
+        let name = MachineName::parse("machine-3").unwrap();
+        let refusal = |complete, error: RpcError| {
+            let gaps = Gaps::from_parts(
+                vec![MachineFailure {
+                    machine_id: id,
+                    error,
+                }],
+                Vec::new(),
+            )
+            .named([(id, &name)]);
+            let landed = ployz_core::patch::overlay(&patch, &Base::of(&[], complete));
+            unread_refusal(&landed, &gaps).map(|error| crate::ui::UiErrorJson::error_json(&error))
+        };
+        let silent = || RpcError::unavailable("no answer");
+        let old = refusal(false, silent().mark(&ClusterUnproven { outdated: true })).unwrap();
+        assert_eq!(
+            old.pointer("/details/next"),
+            Some(&serde_json::json!("ployz server upgrade stable machine-3"))
+        );
+        let down = refusal(false, silent()).unwrap();
+        assert!(
+            down.to_string().contains("until machine-3 can be checked"),
+            "{down}"
+        );
+        assert!(refusal(true, silent()).is_none(), "every Server answered");
     }
 
     #[test]

@@ -833,11 +833,14 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         error @ ConnectError::OlderMachine => RpcError::unsupported(error.to_string())
             .with_details(json!({ "management_protocol": "older" })),
         // A refused entry: the call never went out, whatever answered the dial.
-        error @ (ConnectError::IdentityMismatch { .. }
-        | ConnectError::ClusterMismatch { .. }
-        | ConnectError::ClusterUnproven { .. }) => {
+        error @ (ConnectError::IdentityMismatch { .. } | ConnectError::ClusterMismatch { .. }) => {
             RpcError::unauthenticated(error.to_string()).unreached()
         }
+        ConnectError::ClusterUnproven { .. } => RpcError::unauthenticated(error.to_string())
+            .unreached()
+            .mark(&ployz_core::ClusterUnproven {
+                outdated: error.needs_upgrade(),
+            }),
         ConnectError::NoRoute { ref target } => RpcError::unavailable(error.to_string())
             .with_details(json!({ "target": target, "route": "none" }))
             .unreached(),

@@ -18,7 +18,10 @@ use ployz_core::{
     RpcError, TrashPlace, VolumeOrigin,
 };
 
-use super::{Dataset, PluginError, Result, VolumeName, VolumeStorage, marks::Mark, storage::Holds};
+use super::{
+    Dataset, PluginError, Result, VolumeName, VolumeStorage, marks::Mark, storage::Holds,
+    trash::Consent,
+};
 use crate::dataset_layout::DatasetLayout;
 
 impl VolumeStorage {
@@ -61,7 +64,9 @@ impl VolumeStorage {
                     self.destroy_exactly(&root.name, None).await?;
                     closed.destroyed.push(docker.clone());
                 } else {
-                    let id = self.discard(&root.name, TrashPlace::Root, &name).await?;
+                    let id = self
+                        .discard(&root.name, TrashPlace::Root, &name, Consent::Unsigned)
+                        .await?;
                     closed.trashed.push(PreviewTrashed {
                         name: docker.clone(),
                         id,
@@ -84,7 +89,9 @@ impl VolumeStorage {
                         self.destroy_exactly(parent, Some(fs)).await?;
                     }
                     Some(_) => {
-                        let id = self.discard(parent, TrashPlace::Slot, &name).await?;
+                        let id = self
+                            .discard(parent, TrashPlace::Slot, &name, Consent::Unsigned)
+                            .await?;
                         closed.trashed.push(PreviewTrashed { name: docker, id });
                     }
                 }

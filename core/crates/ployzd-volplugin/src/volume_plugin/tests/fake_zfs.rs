@@ -9,7 +9,8 @@
 //! a ZFS that does not keep `readonly=on` on the received copy, however it is set, and
 //! `props/receive-fails` a receive that fails outright. `props/late`, holding a marker and
 //! a count, makes that marker's dataset appear once the count of dataset listings has run,
-//! as a dataset made between a read and an act. Like ZFS,
+//! as a dataset made between a read and an act. `props/no-room` stands for a Pool so full
+//! that it takes no bookmark. Like ZFS,
 //! a command naming a dataset no marker stands for fails with `dataset does not exist`.
 //!
 //! The Trash is the `trash` directory: it stands for `tank/ployz-trash`, and each
@@ -166,8 +167,8 @@ move_props() {{
   if [ -d '{props}'/"$1" ]; then
     mkdir -p '{props}'/"${{2%/*}}"
     mv '{props}'/"$1" '{props}'/"$2"
-    find '{props}'/"$2" \( -name snapshots -o -name holds \) -type f | while read -r f; do
-      sed -e "s#^$1/#$2/#" -e "s#^$1@#$2@#" "$f" > "$f.new"; mv "$f.new" "$f"
+    find '{props}'/"$2" \( -name snapshots -o -name holds -o -name bookmarks \) -type f | while read -r f; do
+      sed -e "s|^$1/|$2/|" -e "s|^$1\([@#]\)|$2\1|" "$f" > "$f.new"; mv "$f.new" "$f"
     done
   fi
   if [ -e '{props}'/received/"$1" ]; then
@@ -247,6 +248,24 @@ case "$*" in
       fi
     done
     ;;
+  'list -H -o name -t bookmark -r '*)
+    require "$8"
+    [ ! -d '{props}'/"$8" ] || find '{props}'/"$8" -name bookmarks -type f -exec cat {{}} +
+    ;;
+  'bookmark '*)
+    require "$2"
+    b='{props}'/"${{2%%@*}}/bookmarks"
+    if [ -e '{props}/no-room' ]; then echo "cannot create bookmark '$3': out of space" >&2; exit 1; fi
+    grep -q "^$2	" '{props}'/"${{2%%@*}}/snapshots" || {{ echo "cannot create bookmark '$3': snapshot does not exist" >&2; exit 1; }}
+    if [ -e "$b" ] && grep -qxF "$3" "$b"; then echo "cannot create bookmark '$3': bookmark exists" >&2; exit 1; fi
+    printf '%s\n' "$3" >> "$b"
+    ;;
+  'destroy '*'#'*)
+    b='{props}'/"${{2%%#*}}/bookmarks"
+    grep -qxF "$2" "$b" || {{ echo "bookmark '$2' does not exist." >&2; exit 1; }}
+    grep -vxF "$2" "$b" > "$b.new" || true
+    mv "$b.new" "$b"
+    ;;
   'hold '*)
     require "$3"
     h='{props}'/"${{3%%@*}}/holds"
@@ -290,7 +309,7 @@ case "$*" in
     if [ -e '{root}' ]; then
       if [ -e '{incompatible_root}' ]; then root_mountpoint=/tank/ployz; else root_mountpoint=/var/lib/ployz-volumes; fi
       if [ -e '{readonly_root}' ]; then root_readonly=on; else root_readonly=off; fi
-      printf 'tank/ployz\t0\t0\t0\t0\t%s\tno\t%s\n' "$root_mountpoint" "$root_readonly"
+      printf 'tank/ployz\t0\t%s\t0\t0\t%s\tno\t%s\n' "$(prop tank/ployz used 0)" "$root_mountpoint" "$root_readonly"
     fi
     if [ -e '{volume}' ]; then
       if [ -e '{mounted}' ]; then state=yes; else state=no; fi
@@ -303,7 +322,7 @@ case "$*" in
       printf 'tank/ployz/data/child\t536870912\t0\t0\t0\t/var/lib/ployz-volumes/data/child\tno\toff\n'
     fi
     if [ -e '{sibling}' ]; then
-      printf 'tank/ployz/sibling\t1073741824\t0\t0\t0\t/var/lib/ployz-volumes/sibling\tno\toff\n'
+      printf 'tank/ployz/sibling\t1073741824\t%s\t%s\t%s\t/var/lib/ployz-volumes/sibling\tno\toff\n' "$(prop tank/ployz/sibling used 0)" "$(prop tank/ployz/sibling usedbydataset 0)" "$(prop tank/ployz/sibling referenced 0)"
     fi
     if [ -e '{seed_volume}' ]; then
       printf 'tank/ployz/{seed}\t%s\t0\t0\t0\t/var/lib/ployz-volumes/{seed}\tno\t%s\n' "$(prop tank/ployz/{seed} refquota 1073741824)" "$(prop tank/ployz/{seed} readonly off)"
@@ -358,14 +377,20 @@ case "$*" in
   'list -Hp -t snapshot -o name,guid,creation,userrefs -S createtxg -d 1 '*)
     require "${{11}}"
     f='{props}'/"${{11}}/snapshots"
-    [ ! -e "$f" ] || sed 's/$/\t0/' "$f"
+    h='{props}'/"${{11}}/holds"
+    [ -e "$f" ] || exit 0
+    while IFS="$(printf '\t')" read -r snap guid created; do
+      held=0
+      if [ -e "$h" ]; then held=$(grep -c "^$snap	" "$h" || true); fi
+      printf '%s\t%s\t%s\t%s\n' "$snap" "$guid" "$created" "$held"
+    done < "$f"
     ;;
   'get -H -o property,value -s local all '*)
     d='{props}'/"$8"
     [ -d "$d" ] || exit 0
     for f in "$d"/*; do
       [ -f "$f" ] || continue
-      case "${{f##*/}}" in snapshots|holds) continue ;; esac
+      case "${{f##*/}}" in snapshots|holds|bookmarks) continue ;; esac
       printf '%s\t%s\n' "${{f##*/}}" "$(cat "$f")"
     done
     ;;
@@ -805,6 +830,14 @@ case "$*" in
     f='{props}'/"${{2%%@*}}/snapshots"
     grep -v "^$2	" "$f" > "$f.new" || true
     mv "$f.new" "$f"
+    # props/<dataset>/each-snapshot is what one snapshot holds alone; its parent counts it too.
+    d='{props}'/"${{2%%@*}}"
+    if [ -e "$d/each-snapshot" ]; then
+      each=$(cat "$d/each-snapshot")
+      put "$d/usedbysnapshots" "$(($(cat "$d/usedbysnapshots") - each))"
+      put "$d/used" "$(($(cat "$d/used") - each))"
+      put '{props}/tank/ployz/used' "$(($(cat '{props}/tank/ployz/used') - each))"
+    fi
     ;;
   'destroy tank/ployz-trash/'*)
     require "$2"

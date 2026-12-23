@@ -1,10 +1,11 @@
 use ployz_core::{
-    DockerVolumeName, Hint, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode, ServiceName,
+    DeployOperation, DockerVolumeName, ExecutionError, FailedOperation, Hint, MachineAction,
+    MachineId, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode, ServiceName,
     SetVolumeSizeRefused, SizeRefusal, VolumeName,
 };
 
 use super::located::{Located, Mount};
-use super::{size_refusal, size_refused};
+use super::{first_copy_refused, size_refusal, size_refused};
 
 fn gb(size: &str) -> ProvisionedVolumeMaximumBytes {
     ProvisionedVolumeMaximumBytes::parse_gb(size).unwrap()
@@ -63,4 +64,35 @@ fn suggested(error: &crate::handlers::Error) -> ProvisionedVolumeMaximumBytes {
     };
     let size = command.split_whitespace().last().unwrap();
     ProvisionedVolumeMaximumBytes::parse_gb(size).unwrap()
+}
+
+#[test]
+fn a_refused_first_copy_says_why_and_how_to_clear_the_trash_in_its_way() {
+    let id = MachineId::parse("0123456789abcdef0123456789abcdef").unwrap();
+    let refused = |reason: &str| {
+        let failed = FailedOperation::Operation {
+            operation: DeployOperation::PrepareVolumes {
+                machine_id: id,
+                specs: Vec::new(),
+            },
+            error: ExecutionError::Machine {
+                action: MachineAction::PrepareVolumes,
+                error: RpcError::new(RpcErrorCode::Conflict, reason),
+            },
+        };
+        first_copy_refused(&failed, |_| Some("web-1".to_owned())).unwrap()
+    };
+    let full = "No room. 1.3 GB is in this Server's Trash, kept until you delete it. Run `sudo ployz volume trash empty` on this Server to free it.";
+    let error = refused(full);
+    assert!(error.to_string().contains(full), "{error}");
+    assert_eq!(
+        error.hints(),
+        [Hint::Next("ployz volume trash empty --server web-1".into())]
+    );
+    let error = refused("Docker isn't running.");
+    assert!(
+        error.to_string().contains("Docker isn't running."),
+        "{error}"
+    );
+    assert!(error.hints().is_empty());
 }

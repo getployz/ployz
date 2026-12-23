@@ -83,6 +83,12 @@ impl Plugin {
         .await
     }
 
+    /// Records a person's signature for the copy `deleted` names.
+    async fn sign(&self, deleted: &str) -> Value {
+        self.post("/Ployz.Trash.Sign", json!({"deleted": deleted}))
+            .await
+    }
+
     async fn sweep(&self) -> Value {
         self.post("/Ployz.Trash.Sweep", json!(null)).await
     }
@@ -108,6 +114,15 @@ async fn deleted_root(test: &TestDir) -> (Plugin, String) {
         .await;
     assert_eq!(removed, json!({"Err": ""}));
     let entry = trashed_one(test, "root");
+    (plugin, entry)
+}
+
+/// [`deleted_root`], with a person's signature for that copy on its entry.
+async fn signed_root(test: &TestDir) -> (Plugin, String) {
+    let (plugin, entry) = deleted_root(test).await;
+    set_property(test, &entry, "guid", "77");
+    let signed = plugin.sign("zfs:77:0").await;
+    assert_eq!(signed.pointer("/Ok"), Some(&json!(id_of(&entry))));
     (plugin, entry)
 }
 
@@ -580,12 +595,12 @@ async fn a_delete_on_a_full_pool_moves_the_volume_with_the_trash_slack() {
     );
 }
 
-/// The sweep counts one hour per hour of wall time it saw pass, and destroys an entry
-/// once 168 of them passed since its delete.
+/// The sweep counts one hour per hour of wall time it saw pass, and destroys an entry a
+/// person signed for once 168 of them passed since its delete.
 #[tokio::test]
 async fn the_sweep_keeps_an_entry_167_hours_and_destroys_it_at_168() {
     let test = test_dir();
-    let (plugin, entry) = deleted_root(&test).await;
+    let (plugin, entry) = signed_root(&test).await;
     let first = plugin.sweep().await;
     assert_eq!(
         first.pointer("/Ok/advanced"),
@@ -607,12 +622,91 @@ async fn the_sweep_keeps_an_entry_167_hours_and_destroys_it_at_168() {
     assert_eq!(trashed(&test), Vec::<String>::new());
 }
 
+/// The Volume's own data, deleted with no person's signature, outlasts any number of sweeps:
+/// signing for another copy frees nothing, a restore nobody finished starts no clock, and a
+/// person's Empty still deletes it. Its listed expiry never comes closer.
+#[tokio::test]
+async fn a_root_no_person_signed_for_waits_until_a_person_empties_it() {
+    let test = test_dir();
+    let (plugin, entry) = deleted_root(&test).await;
+    set_property(&test, &entry, "guid", "77");
+    assert_eq!(
+        plugin.sign("zfs:78:0").await.pointer("/Ok"),
+        Some(&json!(null))
+    );
+    assert!(plugin.call(&entry, false).await.get("Ok").is_some());
+    plugin.sweep().await;
+    set_property(&test, "tank/ployz-trash", "ployz:trash-hours", "9000");
+    plugin.later(1);
+
+    let swept = plugin.sweep().await;
+
+    assert_eq!(swept.pointer("/Ok/destroyed"), Some(&json!([])), "{swept}");
+    let listed = plugin.post("/Ployz.Trash.List", json!(null)).await;
+    assert_eq!(listed.pointer("/Ok/entries/0/waits"), Some(&json!(true)));
+    let now = i64::try_from(plugin.clock.load(Ordering::SeqCst) / 1000).unwrap();
+    assert_eq!(
+        listed.pointer("/Ok/entries/0/expires_at"),
+        Some(&json!(now + 168 * 3600))
+    );
+    let emptied = plugin
+        .post("/Ployz.Trash.Empty", json!({"ids": [id_of(&entry)]}))
+        .await;
+    assert_eq!(
+        emptied.pointer("/Ok/emptied"),
+        Some(&json!([id_of(&entry)]))
+    );
+}
+
+/// A mirror or old copy, or the copy a refresh replaced, goes after its 7 days unsigned: the
+/// Volume's own data waits apart from it.
+#[tokio::test]
+async fn a_copy_of_a_volume_expires_without_a_signature() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
+    let slot = plant_trash(&test, &trash_id(1), "data", "slot", 0, false);
+    let copy = plant_trash(&test, &trash_id(2), "data", "copy", 0, false);
+    plugin.sweep().await;
+    set_property(&test, "tank/ployz-trash", "ployz:trash-hours", "167");
+    plugin.later(1);
+
+    plugin.sweep().await;
+
+    let left = trashed(&test);
+    assert!(!left.contains(&slot) && !left.contains(&copy), "{left:?}");
+}
+
+/// A signature covers one delete: restored and deleted again with none, or with the one signed
+/// before the restore, the Volume waits.
+#[tokio::test]
+async fn a_signed_root_restored_and_deleted_again_unsigned_waits() {
+    let test = test_dir();
+    let (plugin, entry) = signed_root(&test).await;
+    assert!(plugin.restore(&entry).await.get("Ok").is_some());
+    let removed = plugin
+        .post("/VolumeDriver.Remove", json!({"Name": "data"}))
+        .await;
+    assert_eq!(removed, json!({"Err": ""}));
+
+    let again = trashed_one(&test, "root");
+
+    assert_eq!(property(&test, &again, "ployz:trash-signed"), None);
+
+    let now = plugin.clock.load(Ordering::SeqCst) / 1000;
+    for (signed_at, counts) in [(now, false), (now + 1, true)] {
+        let request = json!({"deleted": "zfs:77:0", "signed_at": signed_at});
+        let signed = plugin.post("/Ployz.Trash.Sign", request).await;
+        let entry = counts.then(|| id_of(&again));
+        assert_eq!(signed.pointer("/Ok"), Some(&json!(entry)), "{signed_at}");
+    }
+}
+
 /// A clock that jumps a year ahead adds one hour, and one that steps back adds none: 167
 /// hours after a delete, nothing goes.
 #[tokio::test]
 async fn a_clock_jump_adds_at_most_one_sweep_hour() {
     let test = test_dir();
-    let (plugin, entry) = deleted_root(&test).await;
+    let (plugin, entry) = signed_root(&test).await;
     plugin.sweep().await;
     set_property(&test, "tank/ployz-trash", "ployz:trash-hours", "166");
 
@@ -1172,7 +1266,7 @@ async fn a_bulk_empty_keeps_a_pinned_entry_and_a_named_one_deletes_it() {
 #[tokio::test]
 async fn an_abandoned_pin_expires_seven_days_after_its_last_attempt() {
     let test = test_dir();
-    let (plugin, entry) = deleted_root(&test).await;
+    let (plugin, entry) = signed_root(&test).await;
     plugin.sweep().await;
     set_property(&test, "tank/ployz-trash", "ployz:trash-hours", "50");
     assert!(plugin.call(&entry, false).await.get("Ok").is_some());

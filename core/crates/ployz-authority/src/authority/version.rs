@@ -619,6 +619,40 @@ pub fn verify_forget(
         .collect()
 }
 
+/// Each of `versions` a key trusted here signed for this Machine's Cluster `cluster`, opened. It admits nothing, so no digest is checked. Statements are charged to
+/// one [`Budget`] in order; one past it is refused as overspent.
+///
+/// # Errors
+/// Returns the first refusal when none opens.
+pub fn verify_applied(
+    versions: &[Signed<ServiceVersion>],
+    trusted: &TrustedKeys,
+    cluster: Option<SealingPublicKey>,
+) -> Result<Vec<(ServiceVersion, Signed<ServiceVersion>)>, AuthorityRefusal> {
+    let mut budget = Budget::default();
+    let mut applied = Vec::new();
+    let mut refused = None;
+    for version in versions.iter().take(MAX_PRESENTED) {
+        let opened = budget
+            .reserve(version, trusted)
+            .and_then(|()| open_approval(version, trusted, cluster))
+            .and_then(|(body, _, cluster)| {
+                first_mismatch([(MismatchField::Cluster, body.cluster == cluster)])?;
+                Ok(body)
+            });
+        match opened {
+            Ok(body) => applied.push((body, version.clone())),
+            Err(refusal) => {
+                refused.get_or_insert(refusal);
+            }
+        }
+    }
+    if applied.is_empty() {
+        return Err(refused.unwrap_or(AuthorityRefusal::NeedsSignature));
+    }
+    Ok(applied)
+}
+
 /// What a signed version must cover of a creation's spec.
 struct Requested {
     spec: RequestedServiceSpec,

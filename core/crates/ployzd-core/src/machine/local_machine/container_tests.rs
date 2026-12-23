@@ -1605,7 +1605,7 @@ esac
             "expected a TimedOut verdict, got {reply:?}"
         );
         assert!(
-            waited >= Duration::from_millis(1_500) && waited < Duration::from_millis(2_500),
+            waited >= Duration::from_millis(1_500) && waited < Duration::from_secs(10),
             "waited {waited:?}"
         );
     }

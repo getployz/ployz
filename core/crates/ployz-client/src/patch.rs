@@ -16,7 +16,8 @@ use ployz_core::{
     AcquireDeployLeaseRequest, DeployEvent, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
     EnvironmentValues, ExecutionError, MachineId, MachineObservation, Namespace, Operator,
-    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceName,
+    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceId,
+    ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -24,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
-use crate::deploy::pipeline::CensusTail;
+use crate::deploy::pipeline::{CensusTail, Rows, read_rows};
 use crate::deploy::{Approvals, Approved, DeployError, DeployPlan, RuleProofs, cleanup::fresh_run};
 use crate::image::{PinError, pin_public};
 
@@ -124,6 +125,69 @@ pub struct Deployed {
     pub held: BTreeMap<MachineId, Held>,
     /// Servers the plan touched that didn't answer the lease request.
     pub unreached: BTreeSet<MachineId>,
+    /// The Servers the run couldn't read when it planned, so it changed nothing on them.
+    pub unread: Unread,
+}
+
+/// The Servers a read of what the Cluster runs is missing.
+#[derive(Clone, Debug, Default)]
+pub struct Unread {
+    pub failures: Vec<ployz_core::MachineFailure<RpcError>>,
+    /// The Servers that weren't asked, as one that is down isn't.
+    pub omitted: Vec<MachineId>,
+}
+
+impl Unread {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.failures.is_empty() && self.omitted.is_empty()
+    }
+
+    /// The part of this that may still run a copy of a Service `touches` accepts, by the
+    /// record each Server last shared with the entry. Every Server counts while no record
+    /// can be read.
+    pub async fn running(
+        mut self,
+        client: &Client,
+        namespace: &Namespace,
+        touches: impl Fn(&ServiceId, &ServiceName) -> bool,
+    ) -> Self {
+        if self.is_empty() {
+            return self;
+        }
+        if let Rows::Read(view) = read_rows(client).await {
+            let clear = clear(&view, namespace, touches);
+            self.failures
+                .retain(|failure| !clear.contains(&failure.machine_id));
+            self.omitted.retain(|machine| !clear.contains(machine));
+        }
+        self
+    }
+}
+
+/// The Servers `view` shows running no copy of a Service `touches` accepts. A Server it
+/// shows nothing of isn't one: an entry that restarted has no record of a Server that is down.
+fn clear(
+    view: &ployz_core::RuntimeView,
+    namespace: &Namespace,
+    touches: impl Fn(&ServiceId, &ServiceName) -> bool,
+) -> BTreeSet<MachineId> {
+    if view.unknown(ployz_core::RowKind::Container) {
+        return BTreeSet::new();
+    }
+    let mut clear: BTreeSet<MachineId> = (view.decoded_machines())
+        .map(|row| row.machine.id)
+        .chain(view.containers().map(|copy| copy.machine_id))
+        .collect();
+    for copy in view.containers() {
+        if copy.namespace == *namespace
+            && touches(&copy.resolved_spec.service_id, &copy.resolved_spec.name)
+            && crate::deploy::is_active_runtime(&copy.runtime)
+        {
+            clear.remove(&copy.machine_id);
+        }
+    }
+    clear
 }
 
 /// What the Servers that answered run, by Namespace, and the Servers asked.
@@ -201,6 +265,14 @@ impl Observed {
     pub fn complete(&self) -> bool {
         self.failures.is_empty() && self.omitted.is_empty()
     }
+
+    #[must_use]
+    pub fn unread(&self) -> Unread {
+        Unread {
+            failures: self.failures.clone(),
+            omitted: self.omitted.clone(),
+        }
+    }
 }
 
 /// What the Servers run, read with each copy's spec.
@@ -237,18 +309,6 @@ pub async fn installed(client: &mut Client, namespace: &Namespace) -> Result<Ins
     })
 }
 
-/// What the Servers run in `namespace`, and the Servers asked.
-///
-/// # Errors
-/// Returns when the Servers can't be listed.
-pub async fn read(
-    client: &mut Client,
-    namespace: &Namespace,
-) -> Result<(Base, Vec<MachineObservation>), RpcError> {
-    let live = read_live(client).await?;
-    Ok((live.base(namespace), live.machines))
-}
-
 /// What a Patch's Deploy asks of the Cluster, one call per step.
 pub(crate) trait Fleet: LeaseCalls {
     type Plan;
@@ -257,6 +317,8 @@ pub(crate) trait Fleet: LeaseCalls {
     async fn pin(&self, image: &str) -> Result<String, PinError>;
     /// Every Server the last read listed: each could hold a Managed Volume's first copy.
     fn every(&self) -> BTreeSet<MachineId>;
+    /// The Servers the last read is missing.
+    fn unread(&self) -> Unread;
     /// The Volume copies `machine` holds, read under `lease`.
     async fn copies(
         &self,
@@ -285,6 +347,7 @@ pub(crate) struct Planned<P> {
 struct Live<'client> {
     client: &'client mut Client,
     machines: Vec<MachineObservation>,
+    unread: Unread,
 }
 
 impl LeaseCalls for Live<'_> {
@@ -326,8 +389,10 @@ impl Fleet for Live<'_> {
     }
 
     async fn read(&mut self, namespace: &Namespace) -> Result<Base, RpcError> {
-        let (base, machines) = read(self.client, namespace).await?;
-        self.machines = machines;
+        let live = read_live(self.client).await?;
+        let base = live.base(namespace);
+        self.unread = live.unread();
+        self.machines = live.machines;
         Ok(base)
     }
 
@@ -339,6 +404,10 @@ impl Fleet for Live<'_> {
         (self.machines.iter())
             .map(|machine| machine.machine.id)
             .collect()
+    }
+
+    fn unread(&self) -> Unread {
+        self.unread.clone()
     }
 
     async fn copies(
@@ -411,6 +480,7 @@ pub async fn deploy(
     let mut live = Live {
         client,
         machines: Vec::new(),
+        unread: Unread::default(),
     };
     run(
         &mut live,
@@ -435,8 +505,10 @@ pub async fn preview(
     let mut live = Live {
         client,
         machines: Vec::new(),
+        unread: Unread::default(),
     };
-    Ok(match plan(&mut live, patch, &FirstCopies::new()).await? {
+    let planned = plan(&mut live, patch, &FirstCopies::new(), placement_seed()).await?;
+    Ok(match planned {
         Some((overlay, planned)) => (overlay, Some(planned.plan.0.preview().clone())),
         None => (Overlay::default(), None),
     })
@@ -466,8 +538,9 @@ pub(crate) async fn run<F: Fleet>(
     let mut leases: Option<Leases> = None;
     let mut leased = BTreeSet::new();
     let mut replans = 0;
+    let run_seed = placement_seed();
     let (overlay, planned) = loop {
-        let (overlay, mut planned) = match plan(fleet, patch, first_copies).await {
+        let (overlay, mut planned) = match plan(fleet, patch, first_copies, run_seed).await {
             Ok(Some(planned)) => planned,
             Ok(None) => {
                 release(fleet, leases).await;
@@ -533,7 +606,12 @@ pub(crate) async fn run<F: Fleet>(
         outcome,
         held: leases.release(fleet).await,
         unreached,
+        unread: fleet.unread(),
     }))
+}
+
+fn placement_seed() -> u64 {
+    uuid::Uuid::new_v4().as_u64_pair().0
 }
 
 /// Land `patch` on what the Servers run now, pin its tags, and plan its Deploy. `None`
@@ -542,6 +620,7 @@ async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
     first_copies: &FirstCopies,
+    placement_seed: u64,
 ) -> Result<Option<(Overlay, Planned<F::Plan>)>, PatchDeployError> {
     let namespace = patch.namespace();
     let base = fleet
@@ -576,7 +655,7 @@ async fn plan<F: Fleet>(
     }
     let options = PlanOptions {
         operator: Operator::Cli,
-        placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
+        placement_seed,
         ..PlanOptions::default()
     };
     let intent = match overlay.intent(&base, namespace.clone(), options) {

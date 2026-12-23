@@ -1,6 +1,6 @@
 use ployz_core::{
     DockerVolumeName, SeedCopyRequest, SeedVolumeRequest, SetVolumeSizeReply, SetVolumeSizeRequest,
-    VolumeCopyView, VolumeIncarnation,
+    TrashId, VolumeCopyView, VolumeIncarnation, VolumeRemoved,
     authority::{
         AuthorityRefusal, CopyFacts, CopyVerified, CopyWindow, MismatchField, Purpose, Signed,
         Timestamp, TrashApproval, TrashAsk, TrashFacts, TrashIntoApproval, TrashIntoAsk,
@@ -11,11 +11,12 @@ use ployz_decide::volume_delete::Designated;
 
 use super::{Error, LocalMachine, Scope, SwitchGuard};
 use crate::{
+    docker::Deletes,
     faults::Point,
     machine::has_cluster_identity,
     volume_copy::{
-        CopyBinding, CopySource, SeedCopy, StartWindow, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE,
-        VOLUME_SIZE_SET_ROUTE,
+        CopyBinding, CopySource, SeedCopy, SignTrashRequest, SizeSetRequest, StartWindow,
+        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
     },
 };
 
@@ -168,9 +169,13 @@ impl LocalMachine {
         &self,
         request: &SetVolumeSizeRequest,
     ) -> Result<SetVolumeSizeReply, Error> {
+        let request = SizeSetRequest {
+            size: request.clone(),
+            signed: matches!(self.scope_now()?, Scope::Full(_)),
+        };
         let switch = self.lock_switch().await?;
         switch
-            .finish_verb("SetVolumeSize", VOLUME_SIZE_SET_ROUTE, request.clone())
+            .finish_verb("SetVolumeSize", VOLUME_SIZE_SET_ROUTE, request)
             .await
     }
 
@@ -357,6 +362,63 @@ impl LocalMachine {
         Ok(())
     }
 
+    /// Admit deleting Volume `name`. A copy the plugin serves needs no approval, since its
+    /// data goes to the Trash: one that doesn't check out counts as none there, and the data
+    /// waits for a person.
+    pub(super) async fn admit_volume_removal(
+        &self,
+        name: &DockerVolumeName,
+        approval: Option<&Signed<VolumeDeleteApproval>>,
+    ) -> Result<Removal, Error> {
+        let (found, admitted) = match self.docker()?.volumes().deletes(name).await? {
+            None => return Ok(Removal::Waits),
+            Some(Deletes::ForGood(found)) => {
+                self.admit_volume_delete(approval, vec![(name.clone(), found)])
+                    .await?;
+                return Ok(Removal::ForGood);
+            }
+            Some(Deletes::ToTrash(found)) => {
+                let asked = vec![(name.clone(), found.clone())];
+                (found, self.admit_volume_delete(approval, asked).await)
+            }
+        };
+        match (admitted, found) {
+            (Ok(()), Designated::Copy(deleted)) => Ok(Removal::Signed(SignTrashRequest {
+                deleted,
+                signed_at: (approval.and_then(|approval| approval.open().ok()))
+                    .map(|body| body.issued_at.as_millis() / 1000),
+            })),
+            (Ok(()), Designated::Absent | Designated::Unreadable) => Ok(Removal::Waits),
+            (Err(Error::VolumeDeleteRefused(refusal)), _) => {
+                if approval.is_some() {
+                    tracing::warn!(%name, %refusal, "a Volume delete's approval doesn't check out, so its data waits in the Trash");
+                }
+                Ok(Removal::Waits)
+            }
+            (Err(error), _) => Err(error),
+        }
+    }
+
+    /// Record a person's signature on the Trash entry a removal just made. An entry that
+    /// can't take it waits for a person instead.
+    pub(super) async fn trashed(&self, removal: Removal) -> VolumeRemoved {
+        let signed = match removal {
+            Removal::ForGood => return VolumeRemoved { waits: false },
+            Removal::Waits => return VolumeRemoved { waits: true },
+            Removal::Signed(signed) => signed,
+        };
+        let signed = self
+            .plugin()
+            .call::<Option<TrashId>>(crate::volume_copy::TRASH_SIGN_ROUTE, &signed)
+            .await;
+        if let Err(error) = &signed {
+            tracing::warn!(%error, "couldn't record the approval on a Trash entry, so it waits");
+        }
+        VolumeRemoved {
+            waits: !matches!(signed, Ok(Some(_))),
+        }
+    }
+
     async fn admit_trash_into(
         &self,
         approval: Option<&Signed<TrashIntoApproval>>,
@@ -388,6 +450,16 @@ impl LocalMachine {
             Err(Error::NotParticipating)
         }
     }
+}
+
+/// How a Volume's removal was admitted.
+pub(super) enum Removal {
+    /// Docker destroys its data at once.
+    ForGood,
+    /// A person signed for deleting this copy.
+    Signed(SignTrashRequest),
+    /// No person did, so its data waits in the Trash.
+    Waits,
 }
 
 impl SwitchGuard {

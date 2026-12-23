@@ -38,6 +38,7 @@ pub const TRASH_LIST_ROUTE: &str = "Ployz.Trash.List";
 pub const TRASH_RESTORE_ROUTE: &str = "Ployz.Trash.Restore";
 pub const TRASH_RESTORE_INTO_ROUTE: &str = "Ployz.Trash.RestoreInto";
 pub const TRASH_EMPTY_ROUTE: &str = "Ployz.Trash.Empty";
+pub const TRASH_SIGN_ROUTE: &str = "Ployz.Trash.Sign";
 pub const TRASH_SWEEP_ROUTE: &str = "Ployz.Trash.Sweep";
 pub const PREVIEW_CLOSE_ROUTE: &str = "Ployz.Preview.Close";
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
@@ -152,6 +153,16 @@ pub struct TakenSnapshot {
     pub written_after_kept: Vec<SnapshotGuid>,
 }
 
+/// A size change as the daemon admitted it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SizeSetRequest {
+    #[serde(flatten)]
+    pub size: ployz_core::SetVolumeSizeRequest,
+    /// A person asked for it, so a shrink's old bound counts for its snapshots for a week.
+    #[serde(default)]
+    pub signed: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SnapshotTickRequest {
     pub hour: String,
@@ -165,6 +176,9 @@ pub struct SnapshotTicked {
     pub pruned: Vec<String>,
     #[serde(default)]
     pub nearly_full: Vec<String>,
+    /// The Volume whose Mirror point a full Pool needs gone but a send still reads.
+    #[serde(default)]
+    pub sending: Option<DockerVolumeName>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -292,7 +306,7 @@ pub struct MirrorPointRequest {
 pub struct MirrorHoldRequest {
     pub name: DockerVolumeName,
     pub tag: String,
-    pub keep: Vec<SnapshotName>,
+    pub keep: Vec<Snapshot>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -311,6 +325,15 @@ pub struct MirrorHold {
     pub name: DockerVolumeName,
     pub tag: String,
     pub snapshots: Vec<Snapshot>,
+}
+
+/// Record a person's signature on the Trash entry that holds the copy `deleted` was.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SignTrashRequest {
+    pub deleted: ployz_core::VolumeIncarnation,
+    /// Unix seconds when the person signed; `None` for a caller that is the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]

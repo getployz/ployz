@@ -22,6 +22,8 @@ use crate::image::PinError;
 #[derive(Default)]
 struct Fake {
     plans: Mutex<VecDeque<BTreeSet<MachineId>>>,
+    /// Place by the plan's seed instead of `plans`: each seed draws its own Server.
+    drawn: bool,
     births: bool,
     down: BTreeSet<MachineId>,
     /// Servers whose lease a renewal finds gone.
@@ -134,6 +136,13 @@ impl Fleet for Fake {
         self.servers.clone()
     }
 
+    fn unread(&self) -> super::Unread {
+        super::Unread {
+            failures: Vec::new(),
+            omitted: self.down.iter().copied().collect(),
+        }
+    }
+
     async fn copies(
         &self,
         machine: MachineId,
@@ -167,10 +176,15 @@ impl Fleet for Fake {
 
     async fn plan(
         &mut self,
-        _intent: &DeployIntent,
+        intent: &DeployIntent,
     ) -> Result<Planned<()>, crate::deploy::DeployError> {
         self.note("plan".into());
-        let touched = self.plans.lock().unwrap().pop_front().unwrap_or_default();
+        let touched = if self.drawn {
+            let seed = intent.options.placement_seed;
+            BTreeSet::from([MachineId::parse(format!("{seed:032x}")).unwrap()])
+        } else {
+            self.plans.lock().unwrap().pop_front().unwrap_or_default()
+        };
         self.touched.lock().unwrap().clone_from(&touched);
         Ok(Planned {
             plan: (),
@@ -278,6 +292,19 @@ async fn a_run_plans_again_under_the_leases_it_took_before_any_step() {
     );
 }
 
+/// A new Service goes to a Server drawn at random, so a second draw under the leases would
+/// ask for a Server they don't cover.
+#[tokio::test]
+async fn a_new_service_stays_on_the_server_its_run_leased() {
+    let mut fake = Fake {
+        drawn: true,
+        ..Fake::default()
+    };
+    deploy(&mut fake).await.unwrap().unwrap();
+    assert_eq!(fake.count("acquire"), 1);
+    assert!(matches!(fake.steps.lock().unwrap().as_slice(), [(_, true)]));
+}
+
 /// A built image's name binds the signature to nothing until it names its digest: a
 /// staged `ployz-build/api:pending` would approve whatever later lands under that name.
 #[tokio::test]
@@ -350,6 +377,94 @@ async fn a_server_skipped_at_lease_time_gets_no_step() {
         [(machine('1'), true), (machine('2'), false)]
     );
     assert_eq!(deployed.unreached, BTreeSet::from([machine('2')]));
+}
+
+/// A Server the plan couldn't read gets no step, so the run says which it was.
+#[tokio::test]
+async fn a_server_the_plan_could_not_read_is_reported_beside_a_success() {
+    let mut fake = Fake {
+        down: BTreeSet::from([machine('2')]),
+        ..Fake::with_plans(&[&[machine('1')], &[machine('1')]])
+    };
+    let deployed = deploy(&mut fake).await.unwrap().unwrap();
+    assert!(deployed.unreached.is_empty());
+    assert_eq!(deployed.unread.omitted, [machine('2')]);
+}
+
+/// Only a Server that runs a copy of what changed can be on an old one.
+#[test]
+fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
+    use ployz_core::{Row, RowOp, RuntimeChange, RuntimeRows};
+    let server = crate::global_fixtures::machine('2', "machine-2");
+    let copy = crate::global_fixtures::running_on(&server, 'c');
+    let read = |ops| {
+        let mut rows = RuntimeRows::new();
+        for change in [
+            RuntimeChange::Snapshot {
+                entry: machine('1'),
+            },
+            RuntimeChange::Rows {
+                ops,
+                at: String::new(),
+            },
+            RuntimeChange::Ready,
+        ] {
+            rows.apply(change).unwrap();
+        }
+        rows.view().clone()
+    };
+    let row = Row::Container(copy);
+    let stopped = RowOp::Incomplete {
+        kind: row.kind(),
+        key: row.key(),
+    };
+    let known = Row::Machine(ployz_core::MachineRow {
+        machine: server,
+        membership: ployz_core::MembershipObservation::Up,
+        membership_evidence: None,
+        heard: None,
+        joined_at: None,
+    });
+    let unread = RowOp::Incomplete {
+        kind: known.kind(),
+        key: known.key(),
+    };
+    let clear = |ops, namespace: &str, service: Option<&str>| {
+        let namespace = Namespace::parse(namespace).unwrap();
+        super::clear(&read(ops), &namespace, |_, name| {
+            service.is_none_or(|service| name.as_str() == service)
+        })
+        .contains(&machine('2'))
+    };
+    // A Server whose daemon stopped keeps its last rows, each marked incomplete.
+    for ops in [
+        vec![RowOp::Put(known.clone()), RowOp::Put(row.clone())],
+        vec![
+            RowOp::Put(known.clone()),
+            RowOp::Put(row),
+            stopped.clone(),
+            unread.clone(),
+        ],
+    ] {
+        assert!(!clear(ops.clone(), "app", Some("api")));
+        assert!(!clear(ops.clone(), "app", None));
+        assert!(clear(ops.clone(), "app", Some("web")));
+        assert!(clear(ops, "shop", Some("api")));
+    }
+    // An entry that restarted since has none of its copies, and one that never decoded could
+    // be any Service's.
+    assert!(!clear(
+        vec![RowOp::Put(known.clone()), unread],
+        "app",
+        Some("api")
+    ));
+    assert!(!clear(vec![], "app", Some("api")));
+    assert!(!clear(
+        vec![RowOp::Put(known.clone()), stopped],
+        "app",
+        Some("web")
+    ));
+    assert!(clear(vec![RowOp::Put(known)], "app", Some("api")));
 }
 
 #[tokio::test]
