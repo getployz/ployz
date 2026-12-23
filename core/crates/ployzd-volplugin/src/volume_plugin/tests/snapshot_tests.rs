@@ -98,6 +98,28 @@ async fn a_full_pool_lets_its_newest_snapshots_go_only_until_live_volumes_have_t
     );
 }
 
+/// A point a copy left goes before anything else, on any Volume, once nothing reads it: a
+/// landed root still being registered keeps the one its landing is judged by.
+#[tokio::test]
+async fn a_pressed_pool_lets_a_leftover_point_go_first_unless_its_volume_is_still_landing() {
+    for landing in [false, true] {
+        let test = test_dir();
+        volumes(&test, 50, 1980);
+        let snapshots = test.0.join("props").join(SIBLING).join("snapshots");
+        let leftover = format!("{SIBLING}@w-0-4");
+        let listed = fs::read_to_string(&snapshots).unwrap();
+        fs::write(&snapshots, format!("{listed}{leftover}\t4\t1700000001\n")).unwrap();
+        if landing {
+            set_property(&test, SIBLING, "ployz:restored", "on");
+        }
+        let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
+        let pruned = tick(&socket).await;
+        server.abort();
+        assert_eq!(pruned.first() == Some(&leftover), !landing, "{pruned:?}");
+        assert_eq!(pruned.contains(&leftover), !landing, "{pruned:?}");
+    }
+}
+
 /// A full Pool spends the points Mirrors hold before a Volume's newest snapshot and one a
 /// person took, and the Mirror is still known by its bookmark, so its next pull goes on.
 #[tokio::test]

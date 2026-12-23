@@ -2,11 +2,10 @@ use axum::{Json, extract::State};
 use ployz_core::{DockerVolumeName, Namespace, PreviewNamespace, RpcError, SnapshotGuid};
 use ployz_decide::backup::Since;
 use ployz_decide::snapshots::{
-    self, BackupKeeper, Kind, Listed, Pressure, backup_released, pool_pressure, prune, share_limit,
-    spares, takes, volume_over,
+    self, BackupKeeper, Kind, Listed, Loss, Pressure, backup_released, pool_pressure, prune,
+    share_limit, spares, takes, volume_over,
 };
 
-use super::mirror::Spent;
 use super::storage::Commitment;
 use super::{Dataset, PluginError, Result, VolumeName, VolumeStorage};
 use crate::{
@@ -500,9 +499,9 @@ impl VolumeStorage {
     }
 
     /// Deletes snapshots of a pressed Pool's Volumes, one at a time in the order of
-    /// [`spares`], until the Pool holds what is set aside for its live Volumes. The points
-    /// Mirrors hold go before the last ones, a Volume's newest and those a person took. It stops
-    /// at one still being sent, so the daemon ends that send and asks again.
+    /// [`spares`], until the Pool holds what is set aside for its live Volumes. It stops at a
+    /// Mirror's point still being sent, so the daemon ends that send and asks again. The point
+    /// a copy landed at stays until the landing is over, since one sent again reads it.
     async fn prune_pool(
         &self,
         pool: &MachinePool,
@@ -519,42 +518,17 @@ impl VolumeStorage {
         let mut listed = Vec::new();
         for dataset in datasets {
             if layout.place(&dataset.name).writer_root().is_some() {
+                let mut snapshots = self.listed(&dataset.name).await?;
+                let reads_its_landing_point =
+                    dataset.readonly || self.marks(&dataset.name).hidden().await?;
+                if reads_its_landing_point {
+                    snapshots.retain(|snapshot| Kind::of(&snapshot.name).is_some());
+                }
                 writers.push(dataset.name.as_str());
-                listed.push(self.listed(&dataset.name).await?);
+                listed.push(snapshots);
             }
         }
-        let mut mirroring = writers.clone();
-        let spares = spares(&listed, keep).into_iter().map(Some);
-        for spare in spares.chain([None]) {
-            while spare
-                .as_ref()
-                .is_none_or(|spare| !spare.goes(Pressure::Pool))
-                && room.pressure()? == Pressure::Full
-                && let Some(dataset) = mirroring.last()
-            {
-                let before = self.used_by_snapshots(dataset).await?;
-                match self.spend_mirror_point(dataset).await {
-                    Ok(Some(Spent::Gone { point, renewed })) => {
-                        let after = self.used_by_snapshots(dataset).await?;
-                        room.released(before.saturating_sub(after));
-                        ticked.pruned.push(point);
-                        if renewed {
-                            mirroring.pop();
-                        }
-                    }
-                    Ok(Some(Spent::Sending)) => {
-                        ticked.sending = (layout.place(dataset).writer_root())
-                            .and_then(|name| DockerVolumeName::parse(name).ok());
-                        return Ok(());
-                    }
-                    Ok(None) => drop(mirroring.pop()),
-                    Err(error) => {
-                        tracing::warn!(%error, dataset, "couldn't let go of a mirror's point in a full pool");
-                        mirroring.pop();
-                    }
-                }
-            }
-            let Some(spare) = spare else { break };
+        for spare in spares(&listed, keep) {
             if !spare.goes(room.pressure()?) {
                 break;
             }
@@ -563,9 +537,23 @@ impl VolumeStorage {
             };
             let before = self.used_by_snapshots(dataset).await?;
             let snapshot = format!("{dataset}@{}", spare.name);
-            if let Err(error) = self.zfs(&["destroy", &snapshot]).await {
-                tracing::warn!(%error, snapshot, "couldn't delete a snapshot of a full pool");
-                continue;
+            let gone = match spare.loss {
+                Loss::Mirrored => self.spend_mirror_point(dataset, &spare.name).await,
+                Loss::Leftover | Loss::Older | Loss::Newest | Loss::Taken => {
+                    self.zfs(&["destroy", &snapshot]).await.map(|_| true)
+                }
+            };
+            match gone {
+                Ok(true) => {}
+                Ok(false) => {
+                    ticked.sending = (layout.place(dataset).writer_root())
+                        .and_then(|name| DockerVolumeName::parse(name).ok());
+                    return Ok(());
+                }
+                Err(error) => {
+                    tracing::warn!(%error, snapshot, "couldn't delete a snapshot of a full pool");
+                    continue;
+                }
             }
             room.released(before.saturating_sub(self.used_by_snapshots(dataset).await?));
             ticked.pruned.push(snapshot);

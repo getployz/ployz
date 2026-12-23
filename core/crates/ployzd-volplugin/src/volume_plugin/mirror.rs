@@ -872,7 +872,7 @@ impl VolumeStorage {
         &self,
         wire: &DockerVolumeName,
     ) -> std::result::Result<ployz_core::mirror::VolumeUsage, RpcError> {
-        let root = self.mirror_root(wire).await?;
+        let (_, root) = self.mirror_root(wire).await?;
         let output = self
             .zfs(&[
                 "get",
@@ -901,8 +901,12 @@ impl VolumeStorage {
     }
 
     /// The dataset Mirrors of `wire` send from: its writer root, or the root a Move fenced,
-    /// which sends the Move's final point.
-    async fn mirror_root(&self, wire: &DockerVolumeName) -> std::result::Result<String, RpcError> {
+    /// which sends the Move's final point. While the scope lives, no other change runs, so a
+    /// full Pool can't take a point a Mirror is about to hold.
+    async fn mirror_root(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<(Scope, String), RpcError> {
         let scope = self.scope(wire).await?.ok_or_else(|| {
             RpcError::from(PluginError::from(
                 "this Server has no Machine Pool".to_owned(),
@@ -912,12 +916,13 @@ impl VolumeStorage {
             Some(root) => Some(root.name.clone()),
             None => scope.fenced().map(|fenced| fenced.name.clone()),
         };
-        root.ok_or_else(|| {
-            refused(format!(
+        match root {
+            Some(root) => Ok((scope, root)),
+            None => Err(refused(format!(
                 "Volume {} has no writer on this Server, so it sends no Mirror",
                 scope.name
-            ))
-        })
+            ))),
+        }
     }
 
     async fn mirror_point(
@@ -927,7 +932,7 @@ impl VolumeStorage {
         if !request.tag.starts_with(HOLD_PREFIX) {
             return Err(refused(format!("{:?} isn't a Mirror's hold", request.tag)));
         }
-        let root = self.mirror_root(&request.name).await?;
+        let (_scope, root) = self.mirror_root(&request.name).await?;
         let seconds = chrono::Utc::now().timestamp();
         let snapshot: SnapshotName = format!("w-0-{seconds}")
             .parse()
@@ -968,7 +973,7 @@ impl VolumeStorage {
                 request.tag
             )));
         }
-        let root = self
+        let (_scope, root) = self
             .mirror_root(&request.name)
             .await
             .map_err(|error| PluginError::from(error.message))?;
@@ -1031,44 +1036,48 @@ impl VolumeStorage {
             .collect())
     }
 
-    /// Deletes the oldest point Mirrors hold on `root`, keeping its bookmark; `None` once they
-    /// hold none. A Pool with no room for a bookmark takes a new point in its place, which the
-    /// Mirror copies in full. ZFS refuses while the point is being sent, and then it stays held.
-    pub(super) async fn spend_mirror_point(&self, root: &str) -> Result<Option<Spent>> {
+    /// Deletes the point `name` Mirrors hold on `root`, keeping its bookmark; false while it is
+    /// being sent, and then it stays held. With no room for a bookmark, a Mirror that holds no
+    /// other point here gets a new one in its place, which it copies in full.
+    pub(super) async fn spend_mirror_point(&self, root: &str, name: &str) -> Result<bool> {
+        let path = format!("{root}@{name}");
         let snapshots = self.snapshots(root).await?;
         let mut held = self.holds_on(root, &snapshots).await?;
         held.retain(|(_, tag)| tag.starts_with(HOLD_PREFIX));
-        let mirrored = |point: &&Snapshot| held.iter().any(|(name, _)| *name == point.name);
-        let Some(point) = snapshots.iter().rev().find(mirrored) else {
-            return Ok(None);
+        let tags = || held.iter().filter(|(point, _)| point.as_str() == name);
+        let point = snapshots.iter().find(|point| point.name.as_str() == name);
+        let Some(point) = point.filter(|_| tags().next().is_some()) else {
+            return Err(PluginError::from(format!("no Mirror holds {path}")));
         };
-        let path = format!("{root}@{}", point.name);
-        let tags = || held.iter().filter(|(name, _)| *name == point.name);
-        let mut marked = true;
+        let mut unmarked = Vec::new();
         for (_, tag) in tags() {
-            marked &= self.bookmark(root, tag, point).await.is_ok();
+            if self.bookmark(root, tag, point).await.is_err() {
+                unmarked.push(tag);
+            }
         }
         for (_, tag) in tags() {
             self.zfs(&["release", tag, &path]).await?;
         }
-        let gone = self.zfs(&["destroy", &path]).await.is_ok();
-        let mut holds = path.clone();
-        if gone && !marked {
-            holds = format!("{root}@w-0-{}", self.now_seconds());
-            self.zfs(&["snapshot", &holds]).await?;
-        }
-        if !(gone && marked) {
+        if self.zfs(&["destroy", &path]).await.is_err() {
             for (_, tag) in tags() {
-                self.zfs(&["hold", tag, &holds]).await?;
+                self.zfs(&["hold", tag, &path]).await?;
+            }
+            return Ok(false);
+        }
+        unmarked
+            .retain(|tag| !(held.iter()).any(|(other, held)| held == *tag && *other != point.name));
+        if !unmarked.is_empty() {
+            let new = format!("w-0-{}", self.now_seconds());
+            let renewed = format!("{root}@{new}");
+            let taken = |other: &Snapshot| other.name.as_str() == new && other.name != point.name;
+            if !snapshots.iter().any(taken) {
+                self.zfs(&["snapshot", &renewed]).await?;
+            }
+            for tag in unmarked {
+                self.zfs(&["hold", tag, &renewed]).await?;
             }
         }
-        Ok(Some(match gone {
-            true => Spent::Gone {
-                point: path,
-                renewed: !marked,
-            },
-            false => Spent::Sending,
-        }))
+        Ok(true)
     }
 
     async fn mirror_holds(&self, request: &MirrorHoldsRequest) -> Result<Vec<MirrorHold>> {
@@ -1243,15 +1252,6 @@ impl VolumeStorage {
         }
         Ok(released)
     }
-}
-
-pub(super) enum Spent {
-    /// `renewed` when a new point is held in its place.
-    Gone {
-        point: String,
-        renewed: bool,
-    },
-    Sending,
 }
 
 fn bookmark_path(root: &str, tag: &str, point: &Snapshot) -> String {

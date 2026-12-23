@@ -70,8 +70,8 @@ Lower the limit from a computer you approved, and the old one counts here for 7 
 Lowered any other way, it counts until you do.
 
 When a server is over 85% full and its volumes can't all reach their limits, snapshots go,
-newest first, until they can. Each volume's newest and the ones you took go only over 95%,
-when no new ones are taken. Snapshots live on the volume's own server and are lost with it.
+newest first, until they can. Each volume's newest goes only over 95%, when none are taken.
+The ones you took go last. Snapshots live on the volume's own server and are lost with it.
 
 Take one before a risky change with `ployz volume snapshot data`, and list them with
 `ployz volume snapshots data`. You can't restore a snapshot in this release.
