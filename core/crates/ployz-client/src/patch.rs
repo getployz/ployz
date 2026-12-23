@@ -503,7 +503,8 @@ pub async fn preview(
         machines: Vec::new(),
         unread: Unread::default(),
     };
-    Ok(match plan(&mut live, patch, &FirstCopies::new()).await? {
+    let planned = plan(&mut live, patch, &FirstCopies::new(), placement_seed()).await?;
+    Ok(match planned {
         Some((overlay, planned)) => (overlay, Some(planned.plan.0.preview().clone())),
         None => (Overlay::default(), None),
     })
@@ -533,8 +534,9 @@ pub(crate) async fn run<F: Fleet>(
     let mut leases: Option<Leases> = None;
     let mut leased = BTreeSet::new();
     let mut replans = 0;
+    let run_seed = placement_seed();
     let (overlay, planned) = loop {
-        let (overlay, mut planned) = match plan(fleet, patch, first_copies).await {
+        let (overlay, mut planned) = match plan(fleet, patch, first_copies, run_seed).await {
             Ok(Some(planned)) => planned,
             Ok(None) => {
                 release(fleet, leases).await;
@@ -604,12 +606,17 @@ pub(crate) async fn run<F: Fleet>(
     }))
 }
 
+fn placement_seed() -> u64 {
+    uuid::Uuid::new_v4().as_u64_pair().0
+}
+
 /// Land `patch` on what the Servers run now, pin its tags, and plan its Deploy. `None`
 /// when the Patch names nothing to deploy.
 async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
     first_copies: &FirstCopies,
+    placement_seed: u64,
 ) -> Result<Option<(Overlay, Planned<F::Plan>)>, PatchDeployError> {
     let namespace = patch.namespace();
     let base = fleet
@@ -644,7 +651,7 @@ async fn plan<F: Fleet>(
     }
     let options = PlanOptions {
         operator: Operator::Cli,
-        placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
+        placement_seed,
         ..PlanOptions::default()
     };
     let intent = match overlay.intent(&base, namespace.clone(), options) {
