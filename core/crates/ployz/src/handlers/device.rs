@@ -77,7 +77,8 @@ pub(crate) fn remove_command(command: Command) -> Command {
         .after_help(concat!(
             "Examples:\n",
             "  ployz device rm mmg42klgyq\n",
-            "  ployz device rm --left"
+            "  ployz device rm --left\n",
+            "  ployz device rm --left --yes"
         ))
         .arg(
             positional("code", false).required_unless_present("left").help(
@@ -91,6 +92,7 @@ pub(crate) fn remove_command(command: Command) -> Command {
                 .conflicts_with("code")
                 .help("Remove the passkeys and devices of everyone removed from the Organization, on every server"),
         )
+        .arg(yes("With --left, remove them without asking").conflicts_with("code"))
 }
 
 pub(crate) fn approve(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -290,7 +292,7 @@ async fn approve_waiting_join(
 pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     if leaf.get_flag("left") {
-        return remove_left(leaf, out);
+        return remove_left(root, out);
     }
     let code = typed_code(leaf).or_else(|named| {
         CheckCode::parse(typed(leaf))
@@ -300,10 +302,7 @@ pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     let own_key = key::path(&config_path(leaf)?);
     let own = key::load(&own_key)?.map(|secret| key::public(&secret));
     if own.is_some_and(|own| own.code() == code) {
-        ui::warn(format!(
-            "This is this computer's own device. Once removed, these Servers never trust it again. To manage them from here later, delete {} and run: ployz device approve --this-device --connect ssh://root@HOST",
-            own_key.display()
-        ));
+        warn_own(&own_key);
     }
     runtime()?.block_on(async {
         let mut client = route::connect_full(leaf, context(leaf)).await?;
@@ -320,7 +319,15 @@ pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     })
 }
 
-fn remove_left(leaf: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+fn warn_own(own_key: &Path) {
+    ui::warn(format!(
+        "This is this computer's own device. Once removed, these Servers never trust it again. To manage them from here later, delete {} and run: ployz device approve --this-device --connect ssh://root@HOST",
+        own_key.display()
+    ));
+}
+
+fn remove_left(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let leaf = leaf_matches(root);
     let config = config_path(leaf)?;
     let signing = DeviceSigning::load(&key::path(&config))?.ok_or_else(|| {
         Error::conflict("Removing their keys needs this computer's approved device.")
@@ -329,7 +336,7 @@ fn remove_left(leaf: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let store = CredentialStore::beside(&config);
     runtime()?.block_on(async {
         let credential = cloud::account::from_env(&store).await?;
-        left::remove(&credential, &signing, out).await
+        left::remove(root, &credential, &signing, out).await
     })
 }
 

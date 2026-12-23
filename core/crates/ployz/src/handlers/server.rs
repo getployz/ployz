@@ -78,14 +78,6 @@ pub(super) fn holds_device_key(matches: &ArgMatches) -> Result<bool, Error> {
     Ok(crate::device::key::load(&key)?.is_some())
 }
 
-/// The Servers Cloud's dial sees.
-pub(super) fn servers(matches: &ArgMatches) -> Result<Vec<ployz_core::MachineObservation>, Error> {
-    super::runtime()?.block_on(async {
-        let mut client = route::connect(matches, None).await?;
-        Ok(client.machines().await?)
-    })
-}
-
 pub(super) struct ConnectionOptions {
     config_path: PathBuf,
     context: Option<String>,

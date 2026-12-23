@@ -742,13 +742,13 @@ async fn plan_scoped(
     Ok((plan, tail))
 }
 
-enum Rows {
+pub(crate) enum Rows {
     Read(ployz_core::RuntimeView),
     Unsupported,
     Unread(RpcError),
 }
 
-async fn read_rows(client: &Client) -> Rows {
+pub(crate) async fn read_rows(client: &Client) -> Rows {
     let read = tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
         .await
         .unwrap_or_else(|_| {
