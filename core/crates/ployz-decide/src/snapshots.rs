@@ -2,8 +2,11 @@
 //! `<kind>-<key>`: ZFS refuses a second snapshot of the same name, so a resend answers the
 //! one already taken. Order is ZFS's creation order, never a time in a name.
 //!
-//! Nothing here ever lets go of a Volume's newest snapshot, a held one, a point a Baton
-//! record names, a Manual one, or one another part of Ployz named.
+//! Nothing here ever lets go of a held restore point, a point a Baton record names, or one
+//! Ployz didn't name. A pressed Pool lets go in the order of [`Loss`], so one a person took
+//! goes only once nothing else on the Server may.
+
+use ployz_core::SnapshotName;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Kind {
@@ -150,12 +153,13 @@ pub struct Shrunk {
 
 impl Shrunk {
     /// A shrink at `now` of a Volume holding `bound`. One soon after another keeps the
-    /// larger bound, so a shrink in steps costs no more snapshots than one.
+    /// larger bound, so a shrink in steps costs no more snapshots than one. One no person
+    /// `signed` stays recent until a person shrinks the Volume.
     #[must_use]
-    pub fn of(bound: u64, before: Option<Self>, now: i64) -> Self {
+    pub fn of(bound: u64, before: Option<Self>, now: i64, signed: bool) -> Self {
         Self {
             from: share_limit(bound, before, now),
-            at: now,
+            at: if signed { now } else { i64::MAX },
         }
     }
 }
@@ -198,6 +202,12 @@ pub struct Listed<P> {
     pub held: bool,
 }
 
+/// Where a Volume's newest snapshot is in `listed`. A Mirror's own points are no one's
+/// restore point, so none counts.
+fn newest<P>(listed: &[Listed<P>]) -> Option<usize> {
+    (listed.iter()).position(|snapshot| Kind::of(&snapshot.name).is_some())
+}
+
 /// The snapshots a Volume lets go, each list oldest first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Prune {
@@ -209,9 +219,8 @@ pub struct Prune {
 
 /// Which of `listed`, a Volume's snapshots newest first, it lets go under `pressure`.
 /// `keep` names the points a Baton record holds. An Asked one past its count goes only
-/// once it is no longer recent at `now`. Under a pressed Pool every snapshot
-/// that may go goes now; over half its bound, the Volume lets its Hourly ones go first,
-/// then its passes, then those asked for.
+/// once it is no longer recent at `now`. Over half its bound, the Volume lets its Hourly
+/// ones go first, then its passes, then those asked for.
 #[must_use]
 pub fn prune<P: PartialEq>(
     listed: &[Listed<P>],
@@ -220,8 +229,9 @@ pub fn prune<P: PartialEq>(
     preview: bool,
     now: i64,
 ) -> Prune {
+    let newest = newest(listed);
     let maygo = |index: usize, snapshot: &Listed<P>| {
-        index > 0
+        Some(index) != newest
             && !snapshot.held
             && !keep.contains(&snapshot.point)
             && Kind::of(&snapshot.name).is_some_and(|kind| kind.kept(preview).is_some())
@@ -241,7 +251,7 @@ pub fn prune<P: PartialEq>(
         }
         let beyond = kind.kept(preview).is_some_and(|kept| count > kept)
             && !(kind.outlives_count(preview) && recent(snapshot.created, now));
-        if beyond || matches!(pressure, Pressure::Pool | Pressure::Full) {
+        if beyond {
             gone.push(snapshot.name.clone());
         } else if let Some(rank) = kind.room_rank() {
             rest.push((rank, index, snapshot.name.clone()));
@@ -258,6 +268,94 @@ pub fn prune<P: PartialEq>(
         now: gone,
         for_room,
     }
+}
+
+/// What a pressed Pool loses with a snapshot, the least first.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Loss {
+    /// A point a copy between Servers left behind, which nothing holds any more.
+    Leftover,
+    /// A restore point Ployz took, with a newer one after it.
+    Older,
+    /// A point a Mirror holds.
+    Mirrored,
+    /// A Volume's newest restore point, when Ployz took it.
+    Newest,
+    /// One a person took.
+    Taken,
+}
+
+impl Loss {
+    fn of<P>(snapshot: &Listed<P>, newest: bool) -> Option<Self> {
+        match Kind::of(&snapshot.name) {
+            Some(_) if snapshot.held => None,
+            Some(Kind::Manual) => Some(Self::Taken),
+            Some(_) if newest => Some(Self::Newest),
+            Some(_) => Some(Self::Older),
+            None if snapshot.name.parse::<SnapshotName>().is_err() => None,
+            None if snapshot.held => Some(Self::Mirrored),
+            None => Some(Self::Leftover),
+        }
+    }
+}
+
+/// One snapshot of a pressed Pool.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Spare {
+    /// Its Volume's place in the list [`spares`] was given.
+    pub volume: usize,
+    pub name: String,
+    pub loss: Loss,
+    created: i64,
+}
+
+impl Spare {
+    /// Whether it goes while the Pool is under `pressure`.
+    #[must_use]
+    pub fn goes(&self, pressure: Pressure) -> bool {
+        match pressure {
+            Pressure::Calm | Pressure::Volume => false,
+            Pressure::Pool => self.loss <= Loss::Older,
+            Pressure::Full => true,
+        }
+    }
+}
+
+/// The order a pressed Pool lets its Volumes' snapshots go in, one at a time until it is no
+/// longer pressed: by [`Loss`], and of the same loss the newest first, whichever Volume they
+/// are of, so writes that fill the Pool cost the snapshots taken since and not the older ones.
+/// A Mirror's points go oldest first, since its next pull sends the newest.
+#[must_use]
+pub fn spares<P: PartialEq>(volumes: &[Vec<Listed<P>>], keep: &[P]) -> Vec<Spare> {
+    let mut spares: Vec<Spare> = volumes
+        .iter()
+        .enumerate()
+        .flat_map(|(volume, listed)| {
+            let newest = newest(listed);
+            listed
+                .iter()
+                .enumerate()
+                .filter(|(_, snapshot)| !keep.contains(&snapshot.point))
+                .filter_map(move |(index, snapshot)| {
+                    Some(Spare {
+                        volume,
+                        name: snapshot.name.clone(),
+                        loss: Loss::of(snapshot, Some(index) == newest)?,
+                        created: snapshot.created,
+                    })
+                })
+        })
+        .collect();
+    spares.sort_by_key(|spare| {
+        let oldest_first = spare.loss == Loss::Mirrored;
+        let age = if oldest_first {
+            spare.created
+        } else {
+            -spare.created
+        };
+        (spare.loss, age)
+    });
+    spares
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -387,15 +485,22 @@ mod tests {
     #[test]
     fn a_shrunk_volumes_snapshots_keep_the_larger_limits_share_for_a_week() {
         const DAY: i64 = 24 * 60 * 60;
-        let first = Shrunk::of(5_000, None, 0);
+        let first = Shrunk::of(5_000, None, 0, true);
         assert_eq!(share_limit(1_200, Some(first), 7 * DAY - 1), 5_000);
         assert_eq!(share_limit(1_200, Some(first), 7 * DAY), 1_200);
         assert_eq!(share_limit(8_000, Some(first), DAY), 8_000);
 
-        let second = Shrunk::of(1_200, Some(first), 6 * DAY);
+        let second = Shrunk::of(1_200, Some(first), 6 * DAY, true);
         assert_eq!(share_limit(1_000, Some(second), 12 * DAY), 5_000);
-        let later = Shrunk::of(1_200, Some(first), 8 * DAY);
+        let later = Shrunk::of(1_200, Some(first), 8 * DAY, true);
         assert_eq!(share_limit(1_000, Some(later), 9 * DAY), 1_200);
+
+        let waits = Shrunk::of(5_000, None, 0, false);
+        assert_eq!(share_limit(1_200, Some(waits), 400 * DAY), 5_000);
+        assert_eq!(waits.to_string().parse(), Ok(waits));
+        let signed = Shrunk::of(1_200, Some(waits), 400 * DAY, true);
+        assert_eq!(share_limit(1_000, Some(signed), 407 * DAY - 1), 5_000);
+        assert_eq!(share_limit(1_000, Some(signed), 407 * DAY), 1_000);
 
         assert_eq!(second.to_string().parse(), Ok(second));
         assert!("5000".parse::<Shrunk>().is_err());
@@ -403,12 +508,159 @@ mod tests {
 
     #[test]
     fn nothing_lets_go_of_the_newest_a_held_one_a_batons_point_or_another_parts_snapshot() {
-        let mut snapshots = listed(&["hourly-1", "hourly-2", "pass-ab-1", "w-3-1", "manual-a"]);
-        if let Some(held) = snapshots.get_mut(1) {
+        let mut snapshots = listed(&["hourly-1", "hourly-2", "pass-ab-1", "by-hand", "manual-a"]);
+        let mut mirrored = listed(&["w-0-9", "hourly-1"]);
+        for held in [snapshots.get_mut(1), mirrored.get_mut(0)] {
+            held.expect("a snapshot").held = true;
+        }
+        let half = prune(&mirrored, &[], Pressure::Volume, false, 0);
+        assert_eq!(half, Prune::default());
+        let gone: Vec<String> = spares(&[snapshots, mirrored], &[2])
+            .into_iter()
+            .filter(|spare| spare.goes(Pressure::Pool))
+            .map(|spare| spare.name)
+            .collect();
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    #[test]
+    fn a_pressed_pool_lets_leftovers_go_first_then_its_newest_and_a_persons_own_last() {
+        let at = |names: &[(&str, i64)]| -> Vec<Listed<usize>> {
+            let mut snapshots = listed(&names.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+            for (snapshot, (_, created)) in snapshots.iter_mut().zip(names) {
+                snapshot.created = *created;
+            }
+            snapshots
+        };
+        let mut volumes = [
+            at(&[("hourly-9", 90), ("manual-a", 50), ("asked-d1-web", 20)]),
+            at(&[
+                ("w-0-95", 95),
+                ("w-0-85", 85),
+                ("hourly-8", 80),
+                ("hourly-7", 70),
+                ("w-0-60", 60),
+                ("pass-ab-1", 10),
+                ("f-5", 5),
+            ]),
+        ];
+        for held in volumes[1].iter_mut().take(2) {
             held.held = true;
         }
-        let prune = prune(&snapshots, &[2], Pressure::Full, false, RECENT_SECONDS);
-        assert!(prune.now.is_empty(), "{prune:?}");
+        let order = spares(&volumes, &[]);
+        let names = |pressure| -> Vec<&str> {
+            order
+                .iter()
+                .filter(|spare| spare.goes(pressure))
+                .map(|spare| spare.name.as_str())
+                .collect()
+        };
+        let first = ["w-0-60", "f-5", "hourly-7", "asked-d1-web", "pass-ab-1"];
+        let last = ["w-0-85", "w-0-95", "hourly-9", "hourly-8", "manual-a"];
+        assert_eq!(names(Pressure::Pool), first);
+        assert_eq!(names(Pressure::Full), [first.as_slice(), &last].concat());
+        assert!(names(Pressure::Calm).is_empty());
+    }
+
+    /// Who a generated snapshot is for.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum For {
+        Person,
+        Ployz,
+        /// A copy between Servers, as a Mirror's point is; a held one still may go.
+        Copy,
+        /// Someone's own, made beside Ployz.
+        Other,
+    }
+
+    /// xorshift64: a fixed seed keeps a failure reproducible.
+    struct Draw(u64);
+
+    impl Draw {
+        fn below(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    #[test]
+    fn a_persons_snapshot_goes_only_once_nothing_else_may_on_any_volume() {
+        let shapes = [
+            ("manual-", For::Person),
+            ("hourly-", For::Ployz),
+            ("pass-", For::Ployz),
+            ("asked-", For::Ployz),
+            ("backup-", For::Ployz),
+            ("w-0-", For::Copy),
+            ("w-3-", For::Copy),
+            ("f-", For::Copy),
+            ("dep-", For::Copy),
+            ("by-hand-", For::Other),
+        ];
+        let mut draw = Draw(0x9E37_79B9_7F4A_7C15);
+        let mut spent = 0;
+        for case in 0..20_000 {
+            let mut point = 0;
+            let mut keep = Vec::new();
+            let (mut persons, mut others) = (Vec::new(), Vec::new());
+            let volumes: Vec<Vec<Listed<usize>>> = (0..=draw.below(3) as usize)
+                .map(|volume| {
+                    let mut created = 100;
+                    (0..draw.below(6))
+                        .map(|_| {
+                            point += 1;
+                            created -= draw.below(20) as i64;
+                            let shape = draw.below(shapes.len() as u64) as usize;
+                            let (prefix, whose) = shapes[shape];
+                            let name = format!("{prefix}{point}");
+                            let held = draw.below(3) == 0;
+                            let kept = draw.below(8) == 0;
+                            if kept {
+                                keep.push(point);
+                            }
+                            let may_go = !kept
+                                && match whose {
+                                    For::Person | For::Ployz => !held,
+                                    For::Copy => true,
+                                    For::Other => false,
+                                };
+                            if may_go {
+                                let list = match whose {
+                                    For::Person => &mut persons,
+                                    For::Ployz | For::Copy | For::Other => &mut others,
+                                };
+                                list.push((volume, name.clone()));
+                            }
+                            Listed {
+                                name,
+                                point,
+                                created,
+                                held,
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let order: Vec<(usize, String)> = spares(&volumes, &keep)
+                .into_iter()
+                .map(|spare| (spare.volume, spare.name))
+                .collect();
+            let (before, last) = order.split_at(order.len().saturating_sub(persons.len()));
+            let sorted = |list: &[(usize, String)]| {
+                let mut list = list.to_vec();
+                list.sort();
+                list
+            };
+            assert_eq!(
+                (sorted(before), sorted(last)),
+                (sorted(&others), sorted(&persons)),
+                "case {case}: {volumes:?} keeping {keep:?} went {order:?}"
+            );
+            spent += persons.len();
+        }
+        assert!(spent > 0, "with nothing else left, a person's own go too");
     }
 
     #[test]
