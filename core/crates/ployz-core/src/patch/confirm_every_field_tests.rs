@@ -289,13 +289,16 @@ fn secret_in_both(at: &str, one: &Value, two: &Value) -> bool {
     })
 }
 
-/// The fields each object type of the spec declares, as `(needed, all)`, one entry per form
+/// The fields one form of an object type declares, as `(needed, all)`.
+type Form = (BTreeSet<String>, BTreeSet<String>);
+
+/// The fields each object type of the spec declares, one entry per form
 /// of an enum. A quoted tag naming the form is left out, since another form is another entry,
 /// and so is a branded string's `readonly` mark.
 #[derive(Default)]
 struct Declared {
     seen: BTreeSet<TypeId>,
-    forms: BTreeMap<String, Vec<(BTreeSet<String>, BTreeSet<String>)>>,
+    forms: BTreeMap<String, Vec<Form>>,
 }
 
 impl TypeVisitor for Declared {
@@ -313,7 +316,7 @@ impl TypeVisitor for Declared {
 }
 
 /// The fields of each outermost `{ … }` of a TypeScript declaration.
-fn forms(declaration: &str) -> Vec<(BTreeSet<String>, BTreeSet<String>)> {
+fn forms(declaration: &str) -> Vec<Form> {
     let mut text = declaration.to_owned();
     while let Some((before, rest)) = text.split_once("/*") {
         let after = rest.split_once("*/").map_or("", |(_, after)| after);

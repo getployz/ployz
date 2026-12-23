@@ -248,7 +248,8 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
     }
     let mut said: Vec<SignedLine> = Vec::new();
     for line in lines.into_iter().map(escape) {
-        if !said.contains(&line) {
+        // Two fields can escape to one text, and each still gets its line.
+        if matches!(line, SignedLine::Field { .. }) || !said.contains(&line) {
             said.push(line);
         }
     }
