@@ -28,6 +28,14 @@ pub enum Pressure {
     Full,
 }
 
+/// How long an Asked snapshot outlives its count, and a size limit the shrink that lowered it.
+pub const RECENT_SECONDS: i64 = 7 * 24 * 60 * 60;
+
+/// A time ahead of `now` is recent: the clock went back since.
+const fn recent(at: i64, now: i64) -> bool {
+    now.saturating_sub(at) < RECENT_SECONDS
+}
+
 const KINDS: [Kind; 5] = [
     Kind::Hourly,
     Kind::Pass,
@@ -61,6 +69,12 @@ impl Kind {
             (Self::Backup, false) => Some(1),
             (Self::Manual, _) => None,
         }
+    }
+
+    /// Whether a recent one stays however many newer ones follow it. An Hourly one comes at
+    /// most once an hour, so its count alone keeps a day of them.
+    const fn outlives_count(self, preview: bool) -> bool {
+        matches!(self, Self::Asked) && !preview
     }
 
     /// The kind `name` was taken as, `None` for a name another part of Ployz gave.
@@ -117,14 +131,60 @@ pub const fn pool_pressure(used: u64, size: u64) -> Pressure {
     }
 }
 
-/// Whether a Volume's snapshots, `snapshot_bytes` of them, take more than half of its
-/// `bound`. A Volume without a bound is never over.
+/// Whether a Volume's snapshots, `snapshot_bytes` of them, take more than half of `limit`,
+/// from [`share_limit`]. A Volume without a bound is never over.
 #[must_use]
-pub const fn volume_over(snapshot_bytes: u64, bound: Option<u64>) -> bool {
-    match bound {
-        Some(bound) => snapshot_bytes as u128 * 2 > bound as u128,
+pub const fn volume_over(snapshot_bytes: u64, limit: Option<u64>) -> bool {
+    match limit {
+        Some(limit) => snapshot_bytes as u128 * 2 > limit as u128,
         None => false,
     }
+}
+
+/// The largest bound a Volume held before a shrink, and when it last shrank.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shrunk {
+    pub from: u64,
+    pub at: i64,
+}
+
+impl Shrunk {
+    /// A shrink at `now` of a Volume holding `bound`. One soon after another keeps the
+    /// larger bound, so a shrink in steps costs no more snapshots than one.
+    #[must_use]
+    pub fn of(bound: u64, before: Option<Self>, now: i64) -> Self {
+        Self {
+            from: share_limit(bound, before, now),
+            at: now,
+        }
+    }
+}
+
+impl std::fmt::Display for Shrunk {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}@{}", self.from, self.at)
+    }
+}
+
+impl std::str::FromStr for Shrunk {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (from, at) = value.split_once('@').unwrap_or((value, ""));
+        Ok(Self {
+            from: from.parse()?,
+            at: at.parse()?,
+        })
+    }
+}
+
+/// The limit a Volume's snapshots may take half of: its `bound`, or for a while after a
+/// shrink the larger one it held, so a shrink lets go of no recent snapshot at once.
+#[must_use]
+pub fn share_limit(bound: u64, shrunk: Option<Shrunk>, now: i64) -> u64 {
+    shrunk
+        .filter(|shrunk| recent(shrunk.at, now))
+        .map_or(bound, |shrunk| shrunk.from.max(bound))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -132,6 +192,8 @@ pub struct Listed<P> {
     /// The part after `@`.
     pub name: String,
     pub point: P,
+    /// Unix seconds, from the Server's clock.
+    pub created: i64,
     /// ZFS holds it: a send, a backup base or a restore's source reads it.
     pub held: bool,
 }
@@ -146,7 +208,8 @@ pub struct Prune {
 }
 
 /// Which of `listed`, a Volume's snapshots newest first, it lets go under `pressure`.
-/// `keep` names the points a Baton record holds. Under a pressed Pool every snapshot
+/// `keep` names the points a Baton record holds. An Asked one past its count goes only
+/// once it is no longer recent at `now`. Under a pressed Pool every snapshot
 /// that may go goes now; over half its bound, the Volume lets its Hourly ones go first,
 /// then its passes, then those asked for.
 #[must_use]
@@ -155,6 +218,7 @@ pub fn prune<P: PartialEq>(
     keep: &[P],
     pressure: Pressure,
     preview: bool,
+    now: i64,
 ) -> Prune {
     let maygo = |index: usize, snapshot: &Listed<P>| {
         index > 0
@@ -163,7 +227,7 @@ pub fn prune<P: PartialEq>(
             && Kind::of(&snapshot.name).is_some_and(|kind| kind.kept(preview).is_some())
     };
     let mut seen = std::collections::HashMap::<Kind, usize>::new();
-    let mut now = Vec::new();
+    let mut gone = Vec::new();
     let mut rest = Vec::new();
     for (index, snapshot) in listed.iter().enumerate() {
         let Some(kind) = Kind::of(&snapshot.name) else {
@@ -175,21 +239,25 @@ pub fn prune<P: PartialEq>(
         if !maygo(index, snapshot) {
             continue;
         }
-        let beyond = kind.kept(preview).is_some_and(|kept| count > kept);
+        let beyond = kind.kept(preview).is_some_and(|kept| count > kept)
+            && !(kind.outlives_count(preview) && recent(snapshot.created, now));
         if beyond || matches!(pressure, Pressure::Pool | Pressure::Full) {
-            now.push(snapshot.name.clone());
+            gone.push(snapshot.name.clone());
         } else if let Some(rank) = kind.room_rank() {
             rest.push((rank, index, snapshot.name.clone()));
         }
     }
-    now.reverse();
+    gone.reverse();
     let for_room = if pressure == Pressure::Volume {
         rest.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
         rest.into_iter().map(|(_, _, name)| name).collect()
     } else {
         Vec::new()
     };
-    Prune { now, for_room }
+    Prune {
+        now: gone,
+        for_room,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -234,6 +302,7 @@ mod tests {
             .map(|(point, name)| Listed {
                 name: name.to_owned(),
                 point,
+                created: 0,
                 held: true,
             })
             .collect();
@@ -265,6 +334,7 @@ mod tests {
             .map(|(point, name)| Listed {
                 name: (*name).to_owned(),
                 point,
+                created: 0,
                 held: false,
             })
             .collect()
@@ -276,7 +346,7 @@ mod tests {
         names.extend((0..12).map(|n| format!("pass-ab-{n}")));
         names.push("manual-x".into());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let prune = prune(&listed(&names), &[], Pressure::Calm, false);
+        let prune = prune(&listed(&names), &[], Pressure::Calm, false, RECENT_SECONDS);
         assert_eq!(
             prune.now,
             [
@@ -294,12 +364,50 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_asked_for_in_the_last_week_stays_past_its_count() {
+        let mut names: Vec<String> = (0..12).map(|n| format!("asked-{n}-web")).collect();
+        names.extend((0..26).map(|hour| format!("hourly-{hour}")));
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut snapshots = listed(&names);
+        for snapshot in &mut snapshots {
+            snapshot.created = 100;
+        }
+        let gone = |now, preview| prune(&snapshots, &[], Pressure::Calm, preview, now).now;
+        let hourly = ["hourly-25", "hourly-24"];
+        assert_eq!(gone(100, false), hourly);
+        assert_eq!(gone(99, false), hourly, "the clock went back");
+        assert_eq!(gone(99 + RECENT_SECONDS, false), hourly);
+        assert_eq!(
+            gone(100 + RECENT_SECONDS, false),
+            [hourly.as_slice(), &["asked-11-web", "asked-10-web"]].concat()
+        );
+        assert_eq!(gone(100, true).len(), 37, "a preview keeps none of either");
+    }
+
+    #[test]
+    fn a_shrunk_volumes_snapshots_keep_the_larger_limits_share_for_a_week() {
+        const DAY: i64 = 24 * 60 * 60;
+        let first = Shrunk::of(5_000, None, 0);
+        assert_eq!(share_limit(1_200, Some(first), 7 * DAY - 1), 5_000);
+        assert_eq!(share_limit(1_200, Some(first), 7 * DAY), 1_200);
+        assert_eq!(share_limit(8_000, Some(first), DAY), 8_000);
+
+        let second = Shrunk::of(1_200, Some(first), 6 * DAY);
+        assert_eq!(share_limit(1_000, Some(second), 12 * DAY), 5_000);
+        let later = Shrunk::of(1_200, Some(first), 8 * DAY);
+        assert_eq!(share_limit(1_000, Some(later), 9 * DAY), 1_200);
+
+        assert_eq!(second.to_string().parse(), Ok(second));
+        assert!("5000".parse::<Shrunk>().is_err());
+    }
+
+    #[test]
     fn nothing_lets_go_of_the_newest_a_held_one_a_batons_point_or_another_parts_snapshot() {
         let mut snapshots = listed(&["hourly-1", "hourly-2", "pass-ab-1", "w-3-1", "manual-a"]);
         if let Some(held) = snapshots.get_mut(1) {
             held.held = true;
         }
-        let prune = prune(&snapshots, &[2], Pressure::Full, false);
+        let prune = prune(&snapshots, &[2], Pressure::Full, false, RECENT_SECONDS);
         assert!(prune.now.is_empty(), "{prune:?}");
     }
 
@@ -313,7 +421,7 @@ mod tests {
             "hourly-4",
             "asked-d0-web",
         ]);
-        let prune = prune(&snapshots, &[], Pressure::Volume, false);
+        let prune = prune(&snapshots, &[], Pressure::Volume, false, RECENT_SECONDS);
         assert!(prune.now.is_empty());
         assert_eq!(
             prune.for_room,

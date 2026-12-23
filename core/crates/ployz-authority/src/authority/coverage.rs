@@ -221,7 +221,9 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (SEED_COPY_CAPABILITY, Signed(&[Statement::Copy])),
     (
         SET_VOLUME_SIZE_CAPABILITY,
-        Bound("residual: a bound can refuse writes, a drop"),
+        Bound(
+            "residual: a bound can refuse writes, a drop; the Volume's snapshots keep the larger bound's share for 7 days",
+        ),
     ),
     (LIST_TRASH_CAPABILITY, Read),
     (RESTORE_TRASH_CAPABILITY, Signed(&[Statement::Trash])),
@@ -240,7 +242,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         SNAPSHOT_VOLUME_CAPABILITY,
         Bound(
-            "adds a read-only point of a Volume the Server already holds, and takes none past 95% of its Pool",
+            "adds a read-only point of a Volume the Server already holds, and takes none past 95% of its Pool; those asked for in the last 7 days stay past their count",
         ),
     ),
     (LIST_IMAGES_CAPABILITY, Read),
