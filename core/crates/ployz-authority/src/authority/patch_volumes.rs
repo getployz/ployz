@@ -77,11 +77,7 @@ impl PatchVolumesAsked {
             |name| birth::nonce(&seed, name),
             |_, name| first_on.get(name).copied(),
         )?;
-        // A preview's birth derives from its Namespace, so an earlier one may have filled it.
-        let minted = match PreviewNamespace::of(&namespace) {
-            Some(_) => Births::new(),
-            None => minted,
-        };
+        let minted = never_filled(&namespace, minted);
         let before = (specs.iter())
             .map(|spec| (spec.name.clone(), Before::New))
             .collect();
@@ -140,6 +136,15 @@ fn unborn(
             (name.clone(), planned)
         })
         .collect()
+}
+
+/// The births of `minted` no earlier Volume can have. A preview's derives from its Namespace, so
+/// a preview before it may have filled that Volume.
+fn never_filled(namespace: &Namespace, minted: Births) -> Births {
+    match PreviewNamespace::of(namespace) {
+        Some(_) => Births::new(),
+        None => minted,
+    }
 }
 
 fn uses(seen: &ContainerObservation, physical: &DockerVolumeName) -> bool {
