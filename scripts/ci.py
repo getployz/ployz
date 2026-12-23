@@ -77,6 +77,10 @@ def select_normal(paths):
         if path.startswith("minter/"):
             selected.add("minter")
             continue
+        # The approval page is built and tested against the SDK the Cloud workflow builds.
+        if path.startswith("approvals/"):
+            selected.add("cloud")
+            continue
         # The uptime crate is its own Cargo workspace, so its manifests select only its job.
         if path.startswith("dashboard/uptime/"):
             selected.add("uptime")
