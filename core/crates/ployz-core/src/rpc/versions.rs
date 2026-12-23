@@ -9,8 +9,8 @@
 
 use crate::{
     ContainerId, ContainerRefusalReason, DeploymentLogId, Namespace, ResolvedServiceSpec,
-    ServiceId,
-    authority::{PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp},
+    ServiceId, ServiceName,
+    authority::{PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp, VersionId},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -51,6 +51,38 @@ pub struct KeptServiceVersion {
     pub source_tag: Option<String>,
     /// When this Server last created a copy under it, on its own clock.
     pub kept_at: Timestamp,
+}
+
+/// Ask what a Server remembers of `versions` of one Service. A Server asks every other one
+/// before it makes a copy under them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RecallVersionsRequest {
+    pub namespace: Namespace,
+    pub service: ServiceName,
+    pub service_id: ServiceId,
+    pub versions: Vec<VersionId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct VersionsRecalled {
+    /// One per version asked, in order.
+    pub versions: Vec<VersionMemory>,
+}
+
+/// What one Server remembers of one signed version, on its own clock.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct VersionMemory {
+    /// When a copy of it was last made or went In here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_run: Option<Timestamp>,
+    /// Whether a copy of it is here, running or not.
+    pub held: bool,
+    /// When the newest copy of the Service made under anything else, and that went In here,
+    /// was created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overtaken: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

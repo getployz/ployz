@@ -12,8 +12,8 @@ use ployz_core::{
     DockerVolumeName, InspectContainerRequest, InspectVolumeCopyRequest, ListContainersRequest,
     ListVolumesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineId,
     MachineName, MachineRpcClient, ManagementAddress, PoolRead, QualifiedService,
-    RequestedServiceSpec, ResolvedServiceSpec, SpecChange, VolumeCopy, VolumeCopyView,
-    compare_specs, op,
+    RecallVersionsRequest, RequestedServiceSpec, ResolvedServiceSpec, SpecChange, VersionMemory,
+    VolumeCopy, VolumeCopyView, compare_specs, op,
 };
 use tonic::transport::{Channel, Endpoint};
 
@@ -98,6 +98,30 @@ pub(crate) async fn volumes_on(
     Ok(inventory.volumes)
 }
 
+/// `None` from a daemon that doesn't serve the call.
+async fn memories_on(
+    mut client: MachineRpcClient<Channel>,
+    request: RecallVersionsRequest,
+) -> Result<Option<Vec<VersionMemory>>, PeerError> {
+    let asked = request.versions.len();
+    let answer = client
+        .recall_versions(op::RecallVersions::into_request(request).encode()?)
+        .await;
+    let answer = match answer {
+        Err(status) if status.code() == tonic::Code::Unimplemented => return Ok(None),
+        answer => answer?,
+    };
+    let memories = answer
+        .into_inner()
+        .decode_response()?
+        .decode::<op::RecallVersions>()?
+        .versions;
+    if memories.len() != asked {
+        return Err(PeerError::Inventory);
+    }
+    Ok(Some(memories))
+}
+
 impl LocalMachine {
     pub(crate) async fn peer_containers(
         &self,
@@ -153,6 +177,25 @@ impl LocalMachine {
             .await?;
             rows.retain(|row| row.service_id() == service_id);
             Ok(rows)
+        })
+        .await
+    }
+
+    /// What each peer remembers of the versions `request` names. A peer from before the
+    /// ledger remembers nothing.
+    pub(crate) async fn peer_version_memories(
+        &self,
+        request: &RecallVersionsRequest,
+    ) -> Result<Vec<Vec<VersionMemory>>, Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.inventory_for_test.is_some() {
+            return Ok(Vec::new());
+        }
+        self.peer_inventory(|_, client| async move {
+            Ok(memories_on(client, request.clone())
+                .await?
+                .into_iter()
+                .collect())
         })
         .await
     }
@@ -331,15 +374,19 @@ mod answer_tests {
 
 #[cfg(test)]
 mod inventory_tests {
-    use super::{PeerError, containers_on};
+    use super::{PeerError, containers_on, memories_on};
     use crate::machine::test_support::ApprovingCluster;
     use ployz_core::{
         ContainerAddress, ContainerId, ContainerList, ContainerObservation, Machine,
-        MachineRpcClient, MachineRpcServer, OpaquePayload, ResolvedServiceSpec,
+        MachineRpcClient, MachineRpcServer, OpaquePayload, RecallVersionsRequest,
+        ResolvedServiceSpec, VersionMemory, VersionsRecalled,
     };
     use ployz_testkit::fake_machine::{Fake, FakeMachine, reply};
     use std::net::Ipv4Addr;
-    use tonic::{Request, Response, Status, transport::Server};
+    use tonic::{
+        Request, Response, Status,
+        transport::{Channel, Server},
+    };
 
     struct Owner(Vec<ContainerObservation>);
 
@@ -386,14 +433,13 @@ mod inventory_tests {
         .unwrap()
     }
 
-    async fn listed(
-        machine: &Machine,
-        rows: Vec<ContainerObservation>,
-    ) -> Result<usize, PeerError> {
+    async fn connected(
+        peer: impl FakeMachine,
+    ) -> (MachineRpcClient<Channel>, tokio::task::AbortHandle) {
         let (client, server) = tokio::io::duplex(64 * 1024);
         let served = tokio::spawn(
             Server::builder()
-                .add_service(MachineRpcServer::new(Fake(Owner(rows))))
+                .add_service(MachineRpcServer::new(Fake(peer)))
                 .serve_with_incoming(tokio_stream::once(Ok::<_, std::io::Error>(server))),
         );
         let mut client = Some(client);
@@ -404,7 +450,15 @@ mod inventory_tests {
             }))
             .await
             .unwrap();
-        let answer = containers_on(machine, MachineRpcClient::new(channel), Default::default())
+        (MachineRpcClient::new(channel), served.abort_handle())
+    }
+
+    async fn listed(
+        machine: &Machine,
+        rows: Vec<ContainerObservation>,
+    ) -> Result<usize, PeerError> {
+        let (client, served) = connected(Owner(rows)).await;
+        let answer = containers_on(machine, client, Default::default())
             .await
             .map(|rows| rows.len());
         served.abort();
@@ -430,6 +484,43 @@ mod inventory_tests {
                 listed(&machine, rows).await,
                 Err(PeerError::Inventory)
             ));
+        }
+    }
+
+    /// What a peer answers when it is asked for its memory of versions.
+    struct Remembering(Option<usize>);
+
+    #[tonic::async_trait]
+    impl FakeMachine for Remembering {
+        async fn recall_versions(
+            &self,
+            _request: Request<OpaquePayload>,
+        ) -> Result<Response<OpaquePayload>, Status> {
+            match self.0 {
+                Some(answers) => reply(VersionsRecalled {
+                    versions: vec![VersionMemory::default(); answers],
+                }),
+                None => Err(Status::unavailable("starting")),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_peer_too_old_to_remember_versions_is_passed_over() {
+        let request = RecallVersionsRequest {
+            namespace: ployz_core::Namespace::parse("app").unwrap(),
+            service: ployz_core::ServiceName::parse("api").unwrap(),
+            service_id: ployz_core::ServiceId::parse("a".repeat(32)).unwrap(),
+            versions: vec![ployz_core::authority::VersionId::from_bytes([1; 32])],
+        };
+        let (old, _served) = connected(Owner(Vec::new())).await;
+        assert_eq!(memories_on(old, request.clone()).await.unwrap(), None);
+        let (current, _served) = connected(Remembering(Some(1))).await;
+        let remembered = memories_on(current, request.clone()).await.unwrap();
+        assert_eq!(remembered, Some(vec![VersionMemory::default()]));
+        for broken in [Some(0), None] {
+            let (peer, _served) = connected(Remembering(broken)).await;
+            assert!(memories_on(peer, request.clone()).await.is_err());
         }
     }
 }

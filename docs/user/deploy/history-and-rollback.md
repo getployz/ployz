@@ -4,8 +4,8 @@ description: See the versions your servers keep, roll a service back to one, and
 ---
 
 Your servers keep the last 10 versions of each service they ran, each with the signature that
-approved it, and a record of each deploy. That history lives on your servers, not in Ployz Cloud,
-so you can roll back even when Cloud is down.
+approved it, and a record of each deploy. Older versions stop being accepted once a newer one
+runs, so a rollback needs your approval. It works even with Cloud down.
 
 ## See a service's history
 
@@ -38,8 +38,7 @@ image. To keep it, set the image back where it comes from too.
 
 ## When a version can't come back
 
-- **Only the last 10.** An older version is gone from your servers. Deploy it again as a new
-  change.
+- **Only the last 10.** Deploy an older one again as a new change.
 - **Removing a device.** A version only that device signed stops counting: servers refuse to start
   it again until a person deploys it again.
 - **Sealed values.** A version carries its sealed values as your servers sealed them, so a
