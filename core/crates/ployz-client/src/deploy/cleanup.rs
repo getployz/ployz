@@ -1412,8 +1412,10 @@ pub async fn user_restart<C: CopyLifecycle>(
             copy.container_id
         )));
     }
+    let unanswered = brought.as_ref().is_err_and(RpcError::target_unanswered);
     let left = format!(
-        "It is left Held and not routed. Run ployz service start {} to bring it back.",
+        "It {} no requests until you start or deploy {}.",
+        if unanswered { "may get" } else { "gets" },
         copy.service.name
     );
     if let Err(error) = stopped {

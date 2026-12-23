@@ -81,7 +81,7 @@ export const controlCopies = Effect.fn("ServiceControl.copies")(function* (sessi
     yield* settle(copy);
     const last = failed.at(-1);
     if (last === undefined) continue;
-    last.reason += yield* leftDown(session, { namespace, service, action }, copy);
+    if (!last.reason.includes("until you start or deploy")) last.reason += yield* leftDown(session, { namespace, service, action }, copy);
     break;
   }
   return { done, failed, untouched: copies.slice(done.length + failed.length).map((copy) => copy.server), unanswered } satisfies ServiceControlled;

@@ -1478,7 +1478,7 @@ async fn a_restart_a_lease_outlasts_says_whether_the_copy_is_down() {
     assert!(
         error
             .message
-            .contains("not routed. Run ployz service start api"),
+            .contains("gets no requests until you start or deploy api"),
         "{error:?}"
     );
 
