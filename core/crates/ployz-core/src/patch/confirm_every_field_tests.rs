@@ -223,9 +223,9 @@ fn parsed(spec: &Value) -> Option<RequestedServiceSpec> {
 }
 
 /// Every single change to `was` at or under `at`: each value replaced by the one `other`
-/// holds there, by nothing and by an empty one, and each list with an empty item more.
-fn changes(at: &str, was: &Value, other: &Value, into: &mut Vec<(String, Value)>) {
-    for value in [other.clone(), Value::Null, json!([]), json!({})] {
+/// holds there or an empty one, or left out (`None`), and each list with an empty item more.
+fn changes(at: &str, was: &Value, other: &Value, into: &mut Vec<(String, Option<Value>)>) {
+    for value in [Some(other.clone()), None, Some(json!([])), Some(json!({}))] {
         into.push((at.to_owned(), value));
     }
     match was {
@@ -233,7 +233,7 @@ fn changes(at: &str, was: &Value, other: &Value, into: &mut Vec<(String, Value)>
             for empty in [json!([]), json!({}), json!("")] {
                 let mut longer = items.clone();
                 longer.push(empty);
-                into.push((at.to_owned(), Value::Array(longer)));
+                into.push((at.to_owned(), Some(Value::Array(longer))));
             }
             for (index, item) in items.iter().enumerate() {
                 let other = other.get(index).unwrap_or(&Value::Null);
@@ -290,7 +290,8 @@ fn secret_in_both(at: &str, one: &Value, two: &Value) -> bool {
 }
 
 /// The fields each object type of the spec declares, as `(needed, all)`, one entry per form
-/// of an enum. A tag naming the form is left out: another form is another entry.
+/// of an enum. A quoted tag naming the form is left out, since another form is another entry,
+/// and so is a branded string's `readonly` mark.
 #[derive(Default)]
 struct Declared {
     seen: BTreeSet<TypeId>,
@@ -335,9 +336,8 @@ fn forms(declaration: &str) -> Vec<(BTreeSet<String>, BTreeSet<String>)> {
             }
             ':' if depth == 1 => {
                 let field = word.trim();
-                if let (false, Some((needed, all))) = (field.contains('"'), forms.last_mut())
-                    && !field.is_empty()
-                {
+                let named = !field.is_empty() && !field.contains(['"', ' ']);
+                if let (true, Some((needed, all))) = (named, forms.last_mut()) {
                     all.insert(field.trim_end_matches('?').to_owned());
                     if !field.ends_with('?') {
                         needed.insert(field.to_owned());
@@ -373,20 +373,28 @@ fn every_field_of_a_spec_changed_alone_gives_a_line_or_cannot_be_staged() {
         }
         for (at, value) in table {
             let mut to = was.clone();
-            *to.pointer_mut(&at).unwrap() = value.clone();
+            let (parent, field) = at.rsplit_once('/').unwrap();
+            match (to.pointer_mut(parent).unwrap(), value.clone()) {
+                (Value::Object(fields), Some(value)) => drop(fields.insert(field.into(), value)),
+                (Value::Object(fields), None) => drop(fields.remove(field)),
+                (Value::Array(items), Some(value)) => {
+                    items[field.parse::<usize>().unwrap()] = value
+                }
+                (Value::Array(items), None) => drop(items.remove(field.parse().unwrap())),
+                (parent, _) => panic!("{parent} has no parts"),
+            }
             let Some(changed_spec) = parsed(&to).filter(|to| *to != spec) else {
                 continue;
             };
-            let (parent, field) = at.rsplit_once('/').unwrap();
             changed
                 .entry((under, parent.to_owned()))
                 .or_default()
                 .insert(field.to_owned());
             if edits_between(&spec, &changed_spec).is_ok_and(|edits| lines_of(edits).is_empty()) {
-                silent.push(format!("running: {at} = {value}"));
+                silent.push(format!("running: {at} = {value:?}"));
             }
             if !secret_in_both(&at, &was, &to) && read_new == lines_of_new(changed_spec) {
-                silent.push(format!("new: {at} = {value}"));
+                silent.push(format!("new: {at} = {value:?}"));
             }
         }
     }
