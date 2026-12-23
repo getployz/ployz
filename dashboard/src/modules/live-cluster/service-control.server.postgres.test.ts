@@ -1,6 +1,5 @@
 import { it } from "@effect/vitest";
 import type { MachineId } from "@ployz/sdk";
-import { RpcError } from "@ployz/sdk";
 import { eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { describe, expect } from "vitest";
@@ -10,7 +9,7 @@ import type { AgentCaller } from "#/modules/identity/actor";
 import { controlCopies, controlService, type ServiceAction } from "#/modules/live-cluster/service-control.server";
 import { member } from "#/modules/organization/tables";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import { PloyzProviderError, type PloyzSession } from "#/modules/runtime/ployz.server";
+import { PloyzProviderError, type PloyzSession, RpcError } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { withRows } from "#/test/organization-runtime";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
