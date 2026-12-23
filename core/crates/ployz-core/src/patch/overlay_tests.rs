@@ -110,7 +110,12 @@ fn a_base_someone_moved_is_a_conflict_not_an_overwrite() {
     assert!(overlay.targets.is_empty());
     assert!(
         overlay
-            .intent(&base(&[]), namespace(), PlanOptions::default())
+            .intent(
+                &base(&[]),
+                &BTreeSet::new(),
+                namespace(),
+                PlanOptions::default()
+            )
             .is_err()
     );
 }
@@ -195,29 +200,36 @@ fn a_new_service_starts_once_and_then_settles_on_its_pin() {
 }
 
 /// What a Patch doesn't name rides along unselected: the planner reads a pre-start
-/// snapshot's or a dependency's Service from the target, and changes none of it.
+/// snapshot's or a dependency's Service from the target, and changes none of it. One to tidy
+/// is selected as it runs.
 #[test]
-fn a_patch_deploys_only_what_it_names() {
+fn a_patch_deploys_only_what_it_names_and_what_it_tidies() {
     let mut patch = bump();
     patch.remove(id('b'), name("cron"));
     let specs = [
         running(id('a'), &web()),
         running(id('b'), &spec("cron", OLD)),
         running(id('c'), &spec("db", OLD)),
+        running(id('d'), &spec("cache", OLD)),
     ];
     let base = base(&specs);
     let intent = overlay(&patch, &base)
-        .intent(&base, namespace(), PlanOptions::default())
+        .intent(
+            &base,
+            &BTreeSet::from([id('c')]),
+            namespace(),
+            PlanOptions::default(),
+        )
         .unwrap()
         .unwrap();
     let selected: Vec<_> = (intent.options.selected.iter())
         .map(|attempt| attempt.name.clone())
         .collect();
-    assert_eq!(selected, [name("cron"), name("web")]);
+    assert_eq!(selected, [name("cron"), name("db"), name("web")]);
     assert!(intent.options.removals.contains(&name("cron")));
     assert_eq!(intent.options.prune, PruneScope::Removals);
     let target: Vec<_> = intent.target.iter().map(|spec| spec.name.clone()).collect();
-    assert_eq!(target, [name("web"), name("db")]);
+    assert_eq!(target, [name("web"), name("db"), name("cache")]);
 }
 
 #[test]
@@ -227,7 +239,12 @@ fn an_empty_overlay_never_becomes_a_deploy() {
         &base(&[running(id('a'), &web())]),
     );
     assert_eq!(
-        empty.intent(&base(&[]), namespace(), PlanOptions::default()),
+        empty.intent(
+            &base(&[]),
+            &BTreeSet::new(),
+            namespace(),
+            PlanOptions::default()
+        ),
         Ok(None)
     );
 }

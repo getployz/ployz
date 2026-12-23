@@ -22,6 +22,8 @@ use crate::image::PinError;
 #[derive(Default)]
 struct Fake {
     plans: Mutex<VecDeque<BTreeSet<MachineId>>>,
+    /// The Services each plan starts a copy of.
+    starts: Mutex<VecDeque<BTreeSet<ServiceName>>>,
     births: bool,
     down: BTreeSet<MachineId>,
     /// Servers whose lease a renewal finds gone.
@@ -182,6 +184,7 @@ impl Fleet for Fake {
         Ok(Planned {
             plan: (),
             touched,
+            starts: self.starts.lock().unwrap().pop_front().unwrap_or_default(),
             births: if self.births {
                 vec![DockerVolumeName::parse("shop--production_data").unwrap()]
             } else {
@@ -249,6 +252,7 @@ async fn deploy_patch(
         &CancellationToken::new(),
         None,
         &super::FirstCopies::new(),
+        &BTreeSet::new(),
     )
     .await
 }
@@ -534,7 +538,12 @@ fn a_run_leases_the_server_a_pre_start_snapshot_is_taken_on() {
     );
     let base = Base::of([&web, &db], true);
     let intent = ployz_core::patch::overlay(&patch, &base)
-        .intent(&base, namespace, ployz_core::PlanOptions::default())
+        .intent(
+            &base,
+            &BTreeSet::new(),
+            namespace,
+            ployz_core::PlanOptions::default(),
+        )
         .unwrap()
         .unwrap();
     let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
@@ -573,6 +582,7 @@ async fn deploy_first_copy(fake: &mut Fake) -> Result<Option<super::Deployed>, P
         &CancellationToken::new(),
         None,
         &first,
+        &BTreeSet::new(),
     )
     .await
 }
@@ -614,28 +624,62 @@ async fn a_first_copy_is_refused_when_a_server_that_could_hold_it_lists_nothing(
     assert_eq!(fake.count("release"), fake.count("acquire"));
 }
 
-/// Which images say what a Service is now, from each routed copy's `(Server, image, gen)`,
-/// an image ending in `?` not routed yet.
-fn images(mode: ServiceMode, copies: &[(char, &str, u64)]) -> BTreeSet<String> {
+/// Nobody signs a Service that is only tidied, so a plan that would also start a copy of it
+/// does neither.
+#[tokio::test]
+async fn a_tidied_service_loses_copies_and_never_gains_one() {
+    let nothing = Patch::empty(Namespace::parse("shop--production").unwrap());
+    let tidied = BTreeSet::from([service_id('a')]);
+    for (starts, runs) in [(None, true), (Some("api"), false)] {
+        let mut fake = Fake::with_plans(&[&[machine('1')], &[machine('1')]]);
+        let starts = starts.map(|name| ServiceName::parse(name).unwrap());
+        fake.starts = Mutex::new([starts.into_iter().collect()].into());
+        let deployed = run(
+            &mut fake,
+            &nothing,
+            &Signer::from_seed(&[7; 32]),
+            &CancellationToken::new(),
+            None,
+            &super::FirstCopies::new(),
+            &tidied,
+        )
+        .await
+        .unwrap();
+        assert_eq!(deployed.is_some(), runs);
+        assert_eq!(fake.count("confirm"), usize::from(runs));
+    }
+}
+
+/// Which images say what a Service is now, and whether it runs a replaced copy beside them,
+/// from each routed copy's `(Server, image, gen)`, an image ending in `?` not routed yet and
+/// one ending in `!` out of rotation.
+fn images(mode: ServiceMode, copies: &[(char, &str, u64)]) -> (BTreeSet<String>, bool) {
     let copies: Vec<_> = (copies.iter().zip('0'..))
         .map(|((server, image, made), id)| {
             let mut copy = running_on(&fixture(*server, "s"), id);
             copy.try_update(|parts| {
                 let mut spec = requested(mode.clone());
-                spec.container.image = image.trim_end_matches('?').into();
+                spec.container.image = image.trim_end_matches(['?', '!']).into();
                 parts.resolved_spec = spec
                     .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
                     .unwrap();
-                parts.rotation = (!image.ends_with('?')).then_some(CopyRotation::In);
+                parts.rotation = match image.chars().last() {
+                    Some('?') => None,
+                    Some('!') => Some(CopyRotation::Out),
+                    _ => Some(CopyRotation::In),
+                };
                 parts.r#gen = Some(Gen::new(*made));
             })
             .unwrap();
             copy
         })
         .collect();
-    current(copies.iter().collect())
+    let copies: Vec<_> = copies.iter().collect();
+    let replaced = super::runs_a_replaced_copy(&copies);
+    let now = (current(copies))
         .map(|copy| copy.resolved_spec.container.image.clone())
-        .collect()
+        .collect();
+    (now, replaced)
 }
 
 #[test]
@@ -646,7 +690,7 @@ fn a_version_that_serves_whole_is_what_its_service_is_beside_the_old_copies_kept
     let one = ServiceMode::Replicated {
         replicas: 1.try_into().unwrap(),
     };
-    for (why, mode, copies, expected) in [
+    for (why, mode, copies, expected, replaced) in [
         (
             "a Deploy kept old copies for a Server that is off",
             &three,
@@ -658,51 +702,73 @@ fn a_version_that_serves_whole_is_what_its_service_is_beside_the_old_copies_kept
                 ('3', "b", 2),
             ][..],
             &["b"][..],
+            true,
         ),
         (
             "and the next one replaced only its copies",
             &one,
             &[('1', "a", 1), ('1', "c", 3)],
             &["c"],
+            true,
         ),
         (
             "the Server came back with its old copy",
             &one,
             &[('1', "b", 2), ('2', "a", 1)],
             &["b"],
+            true,
         ),
         (
             "a Deploy stopped partway",
             &three,
             &[('1', "b", 2), ('3', "b", 2), ('2', "a", 1)],
             &["a", "b"],
+            false,
         ),
         (
             "the new copy isn't routed",
             &one,
             &[('1', "a", 1), ('1', "b?", 2)],
             &["a", "b"],
+            false,
         ),
         (
             "two versions are as new",
             &one,
             &[('1', "b", 2), ('2', "c", 2)],
             &["b", "c"],
+            false,
         ),
         (
             "a Server of a Global Service runs only the old one",
             &ServiceMode::Global,
             &[('1', "b", 2), ('2', "a", 1)],
             &["a", "b"],
+            false,
         ),
         (
             "every Server of a Global Service runs the new one",
             &ServiceMode::Global,
             &[('1', "b", 2), ('2', "b", 2), ('2', "a", 1)],
             &["b"],
+            true,
+        ),
+        (
+            "a Deploy kept its own version's older copy out of rotation",
+            &one,
+            &[('1', "a!", 1), ('1', "a", 3)],
+            &["a"],
+            true,
+        ),
+        (
+            "nothing is left over",
+            &one,
+            &[('1', "a", 1)],
+            &["a"],
+            false,
         ),
     ] {
         let expected: BTreeSet<String> = expected.iter().map(ToString::to_string).collect();
-        assert_eq!(images(mode.clone(), copies), expected, "{why}");
+        assert_eq!(images(mode.clone(), copies), (expected, replaced), "{why}");
     }
 }

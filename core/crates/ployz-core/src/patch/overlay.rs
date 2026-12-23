@@ -296,36 +296,39 @@ impl Overlay {
         }
     }
 
-    #[must_use]
-    pub fn is_noop(&self) -> bool {
-        self.targets.is_empty() && self.removals.is_empty()
-    }
-
     /// The Deploy of this Overlay on `base`: its targets and removals alone, never a prune
     /// of what it doesn't name. Every other Service `base` runs one spec of rides along
     /// unselected, as what a target's pre-start snapshot or dependency reads. `None` when
     /// it changes nothing, since an empty target with nothing selected would retire the
     /// whole Namespace.
     ///
+    /// Each of those in `tidied` is selected as it runs, so the Deploy also removes the copies
+    /// an earlier one left beside it.
+    ///
     /// # Errors
     /// The conflicts, when there are any: no part of a Patch deploys while one stands.
     pub fn intent(
         &self,
         base: &Base,
+        tidied: &BTreeSet<ServiceId>,
         namespace: crate::Namespace,
         mut options: PlanOptions,
     ) -> Result<Option<DeployIntent>, &[Conflict]> {
         if !self.conflicts.is_empty() {
             return Err(&self.conflicts);
         }
-        if self.is_noop() {
-            return Ok(None);
-        }
         let named: BTreeSet<&ServiceName> = (self.targets.iter())
             .map(|target| &target.spec.name)
             .chain(&self.removals)
             .collect();
-        options.selected = (named.iter())
+        let tidied: BTreeSet<&ServiceName> = (base.services.iter())
+            .filter(|(id, installed)| tidied.contains(id) && installed.specs.len() == 1)
+            .map(|(_, installed)| &installed.name)
+            .collect();
+        if named.is_empty() && tidied.is_empty() {
+            return Ok(None);
+        }
+        options.selected = (named.union(&tidied))
             .map(|name| ServiceAttempt {
                 name: (*name).clone(),
             })

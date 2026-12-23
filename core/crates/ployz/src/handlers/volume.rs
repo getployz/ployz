@@ -160,6 +160,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             &cancellation,
             Some(sender),
             &first_copies,
+            &std::collections::BTreeSet::new(),
         );
         let telling = async {
             let mut told = std::collections::BTreeMap::new();

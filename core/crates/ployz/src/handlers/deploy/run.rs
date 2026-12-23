@@ -10,8 +10,8 @@ use ployz_core::authority::Signer;
 use ployz_core::authority::deploy::content_addressed;
 use ployz_core::patch::{Base, Change, Edit, Patch, ServiceChange, overlay};
 use ployz_core::{
-    DeployEvent, DeployOperation, DeployOutcome, Hint, MachineId, OperationRow, OperationStatus,
-    RpcError, RpcErrorCode, ServiceId, ServiceName,
+    DeployEvent, DeployOperation, DeployOutcome, DeployWarning, Hint, MachineId, OperationRow,
+    OperationStatus, RpcError, RpcErrorCode, ServiceId, ServiceName,
 };
 use serde_json::json;
 
@@ -116,7 +116,9 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let staged = takes(&asked, &held);
         let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
         let namespace = authoring.namespace.clone();
-        if patch.is_empty() {
+        let tidied = tidied(&authoring, &asked);
+        let tidying: BTreeSet<ServiceId> = tidied.keys().copied().collect();
+        if patch.is_empty() && tidied.is_empty() {
             let said = match asked.tags_only {
                 true => format!("Every tag in {namespace} already runs its newest image."),
                 false => format!(
@@ -136,7 +138,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let removals = landed.removals;
         if asked.plan {
             let (landed, preview) =
-                ployz_client::patch::preview(&mut authoring.client, &patch).await?;
+                ployz_client::patch::preview(&mut authoring.client, &patch, &tidying).await?;
             let steps: Vec<String> = (preview.iter())
                 .flat_map(|preview| preview.operations.iter())
                 .map(line)
@@ -186,14 +188,23 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             &cancellation,
             Some(sender),
             &no_first_copies,
+            &tidying,
         );
         let telling = async {
             let mut told = BTreeMap::new();
+            let mut kept = Vec::new();
             while let Some(event) = events.recv().await {
                 tell(&event, &mut told);
+                if let DeployEvent::Warning { warning } = event
+                    && warning.leaves_a_copy_running()
+                    && !kept.contains(&warning)
+                {
+                    kept.push(warning);
+                }
             }
+            kept
         };
-        let (deployed, ()) = tokio::join!(deploying, telling);
+        let (deployed, kept) = tokio::join!(deploying, telling);
         let Some(deployed) = deployed? else {
             let unread = authoring.live.unread();
             if let Some(left) =
@@ -214,8 +225,29 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                 format!("{namespace} already runs everything staged."),
             )?);
         };
-        finish(root, &authoring, &staged, &patch, deployed, out).await
+        let tidied = tidied.into_values().collect();
+        finish(
+            root,
+            &authoring,
+            (&staged, &patch),
+            (deployed, tidied, kept),
+            out,
+        )
+        .await
     })
+}
+
+/// The Services this run may touch that still run a replaced copy, which it removes beside
+/// what it ships.
+fn tidied(authoring: &Authoring, asked: &Asked) -> BTreeMap<ServiceId, ServiceName> {
+    if asked.tags_only {
+        return BTreeMap::new();
+    }
+    let replaced = authoring.live.replaced(&authoring.namespace);
+    (authoring.base().services())
+        .filter(|(id, name, _)| replaced.contains(id) && asked.names(id, name))
+        .map(|(id, name, _)| (id, name.clone()))
+        .collect()
 }
 
 /// What a deploy may take from `held`, everything staged, and so drop from it once
@@ -576,13 +608,13 @@ fn nothing_deployed(
 }
 
 /// Answer with what the deploy did, and drop from staging what it shipped once it
-/// succeeded everywhere it held its leases and left no Server on an old copy.
+/// succeeded everywhere it held its leases and left no Server on an old copy. A replaced copy
+/// it `kept` running is no plain success, though what it shipped is served.
 async fn finish(
     root: &ArgMatches,
     authoring: &Authoring,
-    staged: &Patch,
-    shipped: &Patch,
-    deployed: Deployed,
+    (staged, shipped): (&Patch, &Patch),
+    (deployed, tidied, kept): (Deployed, Vec<ServiceName>, Vec<DeployWarning>),
     out: Follow,
 ) -> Result<Done, Error> {
     let namespace = &authoring.namespace;
@@ -602,6 +634,7 @@ async fn finish(
     let changed: Vec<ServiceName> = (overlay.targets.iter())
         .map(|target| target.spec.name.clone())
         .chain(overlay.removals.iter().cloned())
+        .chain(tidied.iter().cloned())
         .collect();
     let left = match succeeded {
         true => left_behind(authoring, unread, |_, name| changed.contains(name)).await,
@@ -628,17 +661,27 @@ async fn finish(
         "deployed": true,
         "services": services,
         "removals": overlay.removals,
+        "tidied": tidied,
+        "kept": kept,
         "outcome": outcome,
         "held": held.iter().map(|(machine, held)| (machine.to_string(), matches!(held, Held::Throughout))).collect::<BTreeMap<_, _>>(),
         "unreached": unreached,
         "left_behind": left,
     });
     let answer_out = out.answer();
+    for warning in &kept {
+        ui::warn(warning.to_string());
+    }
     match (&outcome, partial.is_empty()) {
         (DeployOutcome::Success { .. }, true) => {
-            let said = described(namespace, &services, &overlay.removals);
+            let said = described(namespace, &services, &overlay.removals, (&tidied, &kept));
             let Some(left) = &left else {
-                return Ok(answer_out.done(&answer, said)?);
+                if kept.is_empty() {
+                    return Ok(answer_out.done(&answer, said)?);
+                }
+                ui::stream(said);
+                ui::stream(still_kept(&kept));
+                return Err(answer_out.failed_after(answer, Error::partial()));
             };
             ui::stream(format!(
                 "{}, except on {}.",
@@ -669,13 +712,39 @@ async fn finish(
     }
 }
 
+/// What to do about the replaced copies a deploy `kept`, naming the Servers it waits for.
+fn still_kept(kept: &[DeployWarning]) -> String {
+    let away: BTreeSet<&str> = (kept.iter())
+        .filter_map(|warning| {
+            let DeployWarning::MixedAfterReturn { machine } = warning else {
+                return None;
+            };
+            Some(machine.as_str())
+        })
+        .collect();
+    let once = match away.is_empty() {
+        true => String::new(),
+        false => format!(
+            " once {} answers",
+            away.into_iter().collect::<Vec<_>>().join(" and ")
+        ),
+    };
+    format!("Replaced copies still run. Run ployz deploy again{once} to remove them.")
+}
+
 fn described(
     namespace: &ployz_core::Namespace,
     services: &[String],
-    removals: &[ployz_core::ServiceName],
+    removals: &[ServiceName],
+    (tidied, kept): (&[ServiceName], &[DeployWarning]),
 ) -> String {
     let removed = super::super::joined(removals);
     match (services.is_empty(), removals.is_empty()) {
+        (true, true) if kept.is_empty() => format!(
+            "Removed the replaced copies of {} in {namespace}.",
+            super::super::joined(tidied)
+        ),
+        (true, true) => format!("Nothing new to deploy in {namespace}."),
         (false, true) => format!("Deployed {} to {namespace}.", services.join(", ")),
         (true, false) => format!("Removed {removed} from {namespace}."),
         _ => format!(
