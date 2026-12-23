@@ -619,8 +619,7 @@ pub fn verify_forget(
         .collect()
 }
 
-/// The Service and ID of each of `versions` a key trusted here signed for this Machine's
-/// Cluster `cluster`. It admits nothing, so no digest is checked. Statements are charged to
+/// Each of `versions` a key trusted here signed for this Machine's Cluster `cluster`, opened. It admits nothing, so no digest is checked. Statements are charged to
 /// one [`Budget`] in order; one past it is refused as overspent.
 ///
 /// # Errors
@@ -629,7 +628,7 @@ pub fn verify_applied(
     versions: &[Signed<ServiceVersion>],
     trusted: &TrustedKeys,
     cluster: Option<SealingPublicKey>,
-) -> Result<Vec<(QualifiedService, VersionId)>, AuthorityRefusal> {
+) -> Result<Vec<(ServiceVersion, Signed<ServiceVersion>)>, AuthorityRefusal> {
     let mut budget = Budget::default();
     let mut applied = Vec::new();
     let mut refused = None;
@@ -639,10 +638,10 @@ pub fn verify_applied(
             .and_then(|()| open_approval(version, trusted, cluster))
             .and_then(|(body, _, cluster)| {
                 first_mismatch([(MismatchField::Cluster, body.cluster == cluster)])?;
-                Ok(QualifiedService::new(body.namespace, body.service))
+                Ok(body)
             });
         match opened {
-            Ok(service) => applied.push((service, VersionId::of(version))),
+            Ok(body) => applied.push((body, version.clone())),
             Err(refusal) => {
                 refused.get_or_insert(refusal);
             }

@@ -1542,6 +1542,30 @@ async fn a_version_that_made_no_copy_ends_with_the_copies_it_changed() {
     }
 }
 
+/// A drain makes the copy again on another Server from what this one kept, under both the
+/// version that made it and the one that changed it.
+#[tokio::test]
+async fn a_version_that_made_no_copy_moves_with_the_copies_it_changed() {
+    let server = Running::start().await;
+    let (spec, first) = server.approve(1, 60_000);
+    let (_, change) = server.approve(1, 30_000);
+    let admitted = server.admit(&spec, &[first]).await.unwrap();
+    let old_copy = server.create(1, &spec, admitted.kept()).await;
+    server.bring_in(&old_copy).await;
+    let request = ployz_core::ApplyVersionsRequest {
+        versions: vec![change.clone()],
+    };
+    server.operator.apply_versions(request).await.unwrap();
+
+    let service = resolved(&spec, &app()).service_id;
+    let kept = server.specs().kept_versions(service).await.unwrap();
+    let admitted = server.admit(&spec, &kept[0].signed).await.unwrap();
+    let moved = server.create(2, &spec, admitted.kept()).await;
+    server.bring_in(&moved).await;
+    server.specs().remove(&old_copy).await.unwrap();
+    server.admit(&spec, &[change]).await.unwrap();
+}
+
 /// A copy a rule or Full access made carries no version, and replaces the signed one all
 /// the same. A CI key still edits the version it replaced.
 #[tokio::test]

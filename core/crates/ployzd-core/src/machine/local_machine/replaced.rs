@@ -2,10 +2,10 @@
 //! recording the versions that change the copies here without making one.
 
 use ployz_core::{
-    ApplyVersionsRequest, Namespace, RecallVersionsRequest, ResolvedServiceSpec, VersionMemory,
-    VersionsApplied,
+    ApplyVersionsRequest, Namespace, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec,
+    VersionMemory, VersionsApplied,
     authority::{
-        AuthorityRefusal, Timestamp,
+        AuthorityRefusal, Timestamp, VersionId,
         version::{self, VersionAdmitted},
     },
 };
@@ -87,7 +87,8 @@ impl LocalMachine {
         )
         .map_err(Error::DeployRefused)?;
         let specs = self.docker()?.specs();
-        for (service, version) in applied {
+        for (body, version) in applied {
+            let service = QualifiedService::new(body.namespace, body.service);
             let serving = specs.serving(&service).await;
             let Some(service_id) = serving.map_err(crate::docker::Error::from)? else {
                 continue;
@@ -96,14 +97,14 @@ impl LocalMachine {
                 namespace: service.namespace.clone(),
                 service: service.name.clone(),
                 service_id,
-                versions: vec![version],
+                versions: vec![VersionId::of(&version)],
             };
             let peers = self.peer_version_memories(&asked).await?;
             if (peers.iter().flatten()).any(|memory| memory.last_run.is_some()) {
                 continue;
             }
             specs
-                .apply_version((service, service_id), version, before_asking)
+                .apply_version((service, service_id), (body.digest, version), before_asking)
                 .await
                 .map_err(crate::docker::Error::from)?;
         }

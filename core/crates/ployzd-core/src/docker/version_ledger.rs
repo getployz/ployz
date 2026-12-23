@@ -148,14 +148,14 @@ pub(super) fn serving(
 }
 
 /// Record that `version` changes the copies of `service` In here at `at` without making
-/// one: it runs in each from now on, beside the version that made it. A version that ran
-/// here before is left as it is.
+/// one: it runs in each from now on, beside the version that made it. False when it ran
+/// here before, which changes nothing, or no copy is In here.
 pub(super) fn applied(
     transaction: &Transaction<'_>,
     (service, service_id): (&QualifiedService, ServiceId),
     version: &VersionId,
     at: Timestamp,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let (namespace, name) = (service.namespace.as_str(), service.name.as_str());
     let version = version.to_string();
     let ran_before: bool = transaction.query_row(
@@ -164,7 +164,7 @@ pub(super) fn applied(
         |row| row.get(0),
     )?;
     if ran_before {
-        return Ok(());
+        return Ok(false);
     }
     let copies = transaction.execute(
         "UPDATE copy_versions SET versions = json_insert(versions, '$[#]', ?1) \
@@ -185,7 +185,7 @@ pub(super) fn applied(
             at,
         )?;
     }
-    Ok(())
+    Ok(copies > 0)
 }
 
 /// What this Machine remembers of each version `request` names, in its order. The Service's
