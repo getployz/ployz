@@ -66,7 +66,7 @@ struct WaitingTrash {
     server: String,
     entries: usize,
     used_bytes: u64,
-    /// The command that deletes it.
+    /// The command that deletes it, on the Server itself when signed out.
     next: String,
 }
 
@@ -87,7 +87,7 @@ impl WaitingTrash {
                     shell_words::quote(server)
                 )
             } else {
-                format!("sudo ployz volume trash empty (on {server})")
+                "sudo ployz volume trash empty".to_owned()
             },
         })
     }
