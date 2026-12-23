@@ -172,7 +172,7 @@ impl fmt::Display for SignedLine {
             ),
             Self::Saved { service, keys } => write!(
                 formatter,
-                "{service} starts with saved secrets: {}",
+                "{service} starts with saved secrets sealed under an identity none of your Servers' Services has: {}",
                 keys.join(", ")
             ),
             Self::Opens {

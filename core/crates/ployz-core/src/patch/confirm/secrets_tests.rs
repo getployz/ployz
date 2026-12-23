@@ -309,7 +309,9 @@ fn every_secret_a_change_newly_opens_is_named_with_whose_it_is() {
             "a new Service with secrets of its own",
             web_and_db(),
             added(holder("api", 4, "TOKEN")),
-            vec!["api (new) starts with saved secrets: TOKEN"],
+            vec![
+                "api (new) starts with saved secrets sealed under an identity none of your Servers' Services has: TOKEN",
+            ],
         ),
         (
             "a running Service's first secret",
@@ -322,7 +324,9 @@ fn every_secret_a_change_newly_opens_is_named_with_whose_it_is() {
                     set("TOKEN", whole(of(WEB, "TOKEN"))),
                 ],
             ),
-            vec!["web (000000000000) starts with saved secrets: TOKEN"],
+            vec![
+                "web (000000000000) starts with saved secrets sealed under an identity none of your Servers' Services has: TOKEN",
+            ],
         ),
         (
             "one more secret of the Service's own",

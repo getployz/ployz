@@ -49,7 +49,7 @@ function Line({ line }: { line: SignedLine }) {
     case "removed":
       return <span className="text-destructive">Removed, with its copies on every Server.</span>;
     case "saved":
-      return <span className="text-muted-foreground">Starts with saved secrets: <Keys keys={line.keys} /></span>;
+      return <span>Starts with saved secrets sealed under an identity none of your servers' services has: <Keys keys={line.keys} /></span>;
     case "reads":
       return <span>Reads {line.owner}'s secrets: <Keys keys={line.keys} /></span>;
     case "foreign":
