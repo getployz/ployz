@@ -1,8 +1,8 @@
 import type { PloyzInngest, PloyzStepTools } from "#/modules/inngest/client";
 import { requiredEventData } from "#/modules/inngest/define-event";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
-import { listFollowedOrganizationIds, runDrive } from "./drive.server";
-import { driveRequested } from "./driver.events";
+import { branchesToShip, listFollowedOrganizationIds, runDrive } from "./drive.server";
+import { branchLane, driveRequested } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
 const FOLLOW_EVERY_MINUTES = 5;
@@ -17,6 +17,14 @@ export async function executeDriveDeploy(
   if ("waitSeconds" in result) {
     await step.sleep("wait-for-read-limit", result.waitSeconds * 1000);
     await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
+  }
+  const heads = "report" in result ? branchesToShip(result.report) : [];
+  if (heads.length > 0) {
+    // A run of their own, in each branch's lane, so the commit is read once every push before it is done.
+    await step.sendEvent("ship-branch-heads", heads.map((ask) => driveRequested.create({
+      organizationId: asked.organizationId, key: `${asked.key}:head:${ask.repositoryId}:${ask.branch}`,
+      lane: branchLane(asked.organizationId, ask.repositoryId, ask.branch), ask,
+    })));
   }
   return result;
 }

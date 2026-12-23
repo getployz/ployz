@@ -1,3 +1,4 @@
+import type { DriveReport } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
@@ -19,7 +20,7 @@ async function drive(event: Requested, result: DriveResult) {
   const step = asTestDouble<Step>()({
     run: async () => result,
     sleep: async (_id: string, ms: number) => { slept.push(ms); },
-    sendEvent: async (_id: string, again: Requested) => { sent.push(again); },
+    sendEvent: async (_id: string, events: Requested | Requested[]) => { sent.push(...[events].flat()); },
   });
   await executeDriveDeploy({ event, step }, () => Promise.reject(new Error("the step answers for the drive")));
   return { slept, sent };
@@ -36,4 +37,17 @@ it("drives a push again, as a request of its own, each time a read limit made it
   // Inngest drops an event whose ID it has seen.
   expect(new Set(events.map((event) => event.id)).size).toBe(3);
   expect(await drive(events[2] as Requested, { skipped: "no_rule" })).toEqual({ slept: [], sent: [] });
+});
+
+it("ships a branch's newest commit once a Server holds its signed rule, in the branch's own lane, and not after a plan that failed", async () => {
+  const signed = driveRequested.create({
+    organizationId: "org", key: "signed:one", lane: "org:signed:one", ask: { kind: "signed", namespace: "shop", specs: [], versions: [], rules: [{}] },
+  });
+  const report = (held: string[], deploys: DriveReport["deploys"] = []): DriveResult => ({ report: {
+    rules: [{ rule: "r1", generation: 1, branch: { repository_id: 42, branch: "main" }, held, missed: [{ machine: "m2", name: "web-2", message: "didn't answer" }] }], deploys,
+  } });
+  // One Server missed it: the ones that hold it still ship.
+  expect((await drive(signed, report(["m1"]))).sent).toMatchObject([{ data: { lane: asked.lane, ask: { kind: "head", repositoryId: 42, branch: "main" } } }]);
+  expect((await drive(signed, report([]))).sent).toEqual([]);
+  expect((await drive(signed, report(["m1"], [{ namespace: "shop", ended: { status: "refused", message: "no" } }]))).sent).toEqual([]);
 });

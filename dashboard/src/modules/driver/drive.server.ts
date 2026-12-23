@@ -5,8 +5,8 @@ import { organizationAccess } from "#/modules/github/github-access";
 import { createHash } from "node:crypto";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GITHUB_BUILD_WORKFLOW_PATH, GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
-import { GithubApi, isGithubReadLimited, readGithubRepositoryContents } from "#/modules/github/github-observation.api";
-import { findLinkedGithubLogin, listLinkedOrganizationIds } from "#/modules/github/github.repository";
+import { GithubApi, isGithubReadLimited, readGithubRepositoryContents, resolveGithubBranchHead } from "#/modules/github/github-observation.api";
+import { findGithubRepositoryByIdForOrganization, findLinkedGithubLogin, listLinkedOrganizationIds } from "#/modules/github/github.repository";
 import type { Actor } from "#/modules/identity/actor";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { organizationMachine } from "#/modules/machines/tables";
@@ -16,16 +16,17 @@ import { rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { dropShippedStaging } from "#/modules/drafts/drafts.server";
-import { type DriveAsk, driveRequested } from "./driver.events";
+import { branchLane, type DriveAsk, driveRequested } from "./driver.events";
 
 /** The report stays in the Inngest run's history and its log line (see `runDrive`); Cloud stores no row. */
 export type DriveResult =
-  | { readonly skipped: "actions" | "unreachable" | "no_rule" | "unlinked" }
+  | { readonly skipped: "actions" | "unreachable" | "no_rule" | "unlinked" | "no_branch" }
   /** The minter gives out no more repositories' code this hour: drive the push again after this long. */
   | { readonly waitSeconds: number }
   | { readonly report: DriveReport };
 
 type PushAsk = Extract<DriveAsk, { kind: "push" }>;
+type HeadAsk = Extract<DriveAsk, { kind: "head" }>;
 
 /** A workflow file's digest with CRLF read as LF, as GitHub's editors may save either. */
 const workflowDigest = (text: string) => createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
@@ -52,7 +53,7 @@ const collaboratorPermission = Schema.Struct({ permission: Schema.String });
  * Whether the GitHub account that linked the installation can still read the push's repository. When it can't, as when
  * it left the GitHub organization, the link grants the Organization's Servers nothing.
  */
-const linkStillReads = Effect.fn("Driver.linkStillReads")(function* (organizationId: string, ask: PushAsk) {
+const linkStillReads = Effect.fn("Driver.linkStillReads")(function* (organizationId: string, ask: Pick<PushAsk, "installationId" | "repositoryId">) {
   const login = yield* findLinkedGithubLogin(organizationId, ask.installationId);
   if (login === null) return false;
   const permission = yield* (yield* GithubApi).json({
@@ -68,31 +69,64 @@ const linkStillReads = Effect.fn("Driver.linkStillReads")(function* (organizatio
   return permission !== "none";
 });
 
+/** The linked installation a branch's repository is read through, with the repository's name now. */
+const linkedSource = Effect.fn("Driver.linkedSource")(function* (organizationId: string, ask: PushAsk | HeadAsk) {
+  if (ask.kind === "push") return { installationId: ask.installationId, repository: ask.repository };
+  const found = yield* findGithubRepositoryByIdForOrganization(organizationId, ask.repositoryId);
+  return found === null ? null : { installationId: found.installationId, repository: found.fullName };
+});
+
+/** The commit a push named, or the one the branch points at now; null when the branch is gone. */
+const commitToShip = Effect.fn("Driver.commitToShip")(function* (
+  organizationId: string, ask: PushAsk | HeadAsk, source: Pick<PushAsk, "installationId" | "repository">,
+) {
+  if (ask.kind === "push") return ask.commit;
+  const head = yield* resolveGithubBranchHead(
+    organizationAccess(organizationId, source.installationId), { id: ask.repositoryId, fullName: source.repository }, `refs/heads/${ask.branch}`,
+  );
+  return head.state === "present" ? head.headSha : null;
+});
+
 /**
  * The Drive a push becomes, or why nothing builds it. Cloud reads the repository's code, its workflow included, only
  * once a rule the Servers hold, signed by a key they trust now, covers the push's branch, and only while the linking
  * GitHub account can still read the repository.
  */
-const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: PushAsk, session: ConnectedRuntimeClient) {
+const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: PushAsk | HeadAsk, session: ConnectedRuntimeClient) {
   const rules = yield* session.pushedBy(ask.repositoryId, ask.branch);
   if (rules.length === 0) return { skipped: "no_rule" } as const;
-  if (!(yield* linkStillReads(organizationId, ask))) return { skipped: "unlinked" } as const;
-  if (yield* actionsBuildsPush(organizationId, ask)) return { skipped: "actions" } as const;
-  const reader = yield* (yield* GithubAuthority).readToken(ask.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
-  return { drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit: ask.commit, reader } satisfies Drive };
+  const source = yield* linkedSource(organizationId, ask);
+  if (source === null || !(yield* linkStillReads(organizationId, { ...source, repositoryId: ask.repositoryId }))) return { skipped: "unlinked" } as const;
+  const commit = yield* commitToShip(organizationId, ask, source);
+  if (commit === null) return { skipped: "no_branch" } as const;
+  const push: PushAsk = { kind: "push", ...source, repositoryId: ask.repositoryId, branch: ask.branch, commit };
+  if (yield* actionsBuildsPush(organizationId, push)) return { skipped: "actions" } as const;
+  const reader = yield* (yield* GithubAuthority).readToken(source.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
+  return { drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader } satisfies Drive };
 }, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
 function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
-  // SAFETY: `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
+  // SAFETY: `specs`, `versions` and `rules` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
   return {
     kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
-    first_copies: ask.firstCopies ?? {},
+    first_copies: ask.firstCopies ?? {}, rules: ask.rules ?? [],
   } as Drive;
 }
 
 /** Whether a Deploy ran every step and held each Server's lease throughout, so what it shipped can leave staging. */
 const ranEverywhere = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
   || (run.ended.status === "deployed" && run.ended.outcome.type === "success" && run.ended.partial.length === 0 && run.ended.unreached.length === 0);
+
+const landed = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
+  || (run.ended.status === "deployed" && run.ended.outcome.type === "success");
+
+/**
+ * The branches whose newest commit ships after a signed plan: each one a rule it brought deploys, once a Server holds
+ * that rule and the plan's own Deploy landed.
+ */
+export const branchesToShip = (report: DriveReport): readonly HeadAsk[] =>
+  !report.deploys.every(landed) ? [] : report.rules.flatMap(({ branch, held }) =>
+    branch === undefined || held.length === 0 ? [] : [{ kind: "head", repositoryId: branch.repository_id, branch: branch.branch }]);
 
 /** How one Deploy of a drive ended, for its run's log: specs and versions stay out of it. */
 function endedOf(run: DriveReport["deploys"][number]) {
@@ -113,12 +147,12 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
     if (ask.kind === "follow") return { skipped: "unreachable" } satisfies DriveResult;
     return yield* new Unavailable({ message: "Your servers didn't answer. Ployz tries again.", userFacing: true });
   }
-  const asked = ask.kind === "push"
+  const asked = ask.kind === "push" || ask.kind === "head"
     ? yield* pushDrive(organizationId, ask, opened.connected)
     : { drive: ask.kind === "follow" ? { kind: "follow" } satisfies Drive : signedDrive(ask) };
   if ("skipped" in asked || "waitSeconds" in asked) {
     yield* Effect.logInfo("waitSeconds" in asked ? "Push waits for the read limit." : "Push not built.", {
-      organizationId, repository: ask.kind === "push" ? ask.repository : null, ...asked,
+      organizationId, repositoryId: ask.kind === "push" || ask.kind === "head" ? ask.repositoryId : null, ...asked,
     });
     return asked;
   }
@@ -127,6 +161,9 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
     Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error) =>
       Effect.fail(new Validation({ message: `This drive can't run: ${error.message}`, userFacing: true }))),
   );
+  for (const rule of report.rules) {
+    if (rule.missed.length > 0) yield* Effect.logWarning("Servers don't hold a signed rule that names them.", { organizationId, ...rule });
+  }
   // The run's log is the only place Cloud says how a drive ended.
   yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
   if (ask.kind === "signed" && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
@@ -153,8 +190,7 @@ export const drivePush = Effect.fn("Driver.drivePush")(function* (push: BranchPu
     yield* sendInngestEvent(organizations.map((organizationId) => driveRequested.create({
       organizationId,
       key: `push:${push.deliveryId}`,
-      // Pushes to one branch run one at a time, in the order they came, so an older commit never lands last.
-      lane: `${organizationId}:push:${push.repositoryId}:${push.branch}`,
+      lane: branchLane(organizationId, push.repositoryId, push.branch),
       ask: {
         kind: "push",
         installationId: push.installationId,
@@ -188,6 +224,7 @@ export const HandOffInput = Schema.Struct({
   removals: Schema.optional(Schema.Array(Schema.String)),
   firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   shipped: Schema.optional(Schema.String),
+  rules: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 
 /** Hand Cloud a plan a person signed, to run after the client that signed it is gone. */
@@ -202,7 +239,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     lane: `${input.organizationId}:signed:${input.key}`,
     ask: {
       kind: "signed", namespace: input.namespace, specs: input.specs, versions: input.versions,
-      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
+      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped, rules: input.rules,
     },
   }));
   return { handedOff: true } as const;

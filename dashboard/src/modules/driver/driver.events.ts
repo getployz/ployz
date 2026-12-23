@@ -3,8 +3,9 @@ import { githubBranchNameSchema, githubExactShaSchema, githubIdSchema, githubNon
 import { defineEvent } from "#/modules/inngest/define-event";
 
 /**
- * What one drive asks. A signed plan carries specs and the versions a person signed for them;
- * a push names the commit and the installation Cloud reads it through; a tag follow names nothing.
+ * What one drive asks. A signed plan carries specs and the versions a person signed for them, and any automatic deploy
+ * rules they signed; a push names the commit and the installation Cloud reads it through; a head ships the newest
+ * commit of a branch, read when its turn comes; a tag follow names nothing.
  */
 export const DriveAsk = Schema.Union([
   Schema.Struct({
@@ -17,6 +18,8 @@ export const DriveAsk = Schema.Union([
     firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
     shipped: Schema.optional(Schema.String),
+    /** Rules handed to every Server they name, each with its Services' specs. Their branches' newest commits ship next. */
+    rules: Schema.optional(Schema.Array(Schema.Unknown)),
   }),
   Schema.Struct({
     kind: Schema.Literal("push"),
@@ -26,6 +29,7 @@ export const DriveAsk = Schema.Union([
     branch: githubBranchNameSchema,
     commit: githubExactShaSchema,
   }),
+  Schema.Struct({ kind: Schema.Literal("head"), repositoryId: githubIdSchema, branch: githubBranchNameSchema }),
   Schema.Struct({ kind: Schema.Literal("follow") }),
 ]);
 export type DriveAsk = typeof DriveAsk.Type;
@@ -43,3 +47,7 @@ export const driveRequested = defineEvent({
   }),
   id: ({ organizationId, key, waits }) => `drive:${organizationId}:${key}${waits === undefined ? "" : `:waited-${waits}`}`,
 });
+
+/** Pushes to one branch run one at a time, in the order they came, so an older commit never lands last. */
+export const branchLane = (organizationId: string, repositoryId: number, branch: string) =>
+  `${organizationId}:push:${repositoryId}:${branch}`;
