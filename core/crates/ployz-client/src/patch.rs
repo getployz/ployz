@@ -16,7 +16,8 @@ use ployz_core::{
     AcquireDeployLeaseRequest, DeployEvent, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
     EnvironmentValues, ExecutionError, MachineId, MachineObservation, Namespace, Operator,
-    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceName,
+    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceId,
+    ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -142,48 +143,51 @@ impl Unread {
         self.failures.is_empty() && self.omitted.is_empty()
     }
 
-    /// The part of this that still runs a copy of one of `services`, by the record each
-    /// Server last shared with the entry. Every Server counts while that record can't be read.
+    /// The part of this that may still run a copy of a Service `touches` accepts, by the
+    /// record each Server last shared with the entry. Every Server counts while no record
+    /// can be read.
     pub async fn running(
         mut self,
         client: &Client,
         namespace: &Namespace,
-        services: &[ServiceName],
+        touches: impl Fn(&ServiceId, &ServiceName) -> bool,
     ) -> Self {
         if self.is_empty() {
             return self;
         }
-        if let Rows::Read(view) = read_rows(client).await
-            && let Some(holders) = holders(&view, namespace, services)
-        {
+        if let Rows::Read(view) = read_rows(client).await {
+            let clear = clear(&view, namespace, touches);
             self.failures
-                .retain(|failure| holders.contains(&failure.machine_id));
-            self.omitted.retain(|machine| holders.contains(machine));
+                .retain(|failure| !clear.contains(&failure.machine_id));
+            self.omitted.retain(|machine| !clear.contains(machine));
         }
         self
     }
 }
 
-/// The Servers `view` shows running a copy of one of `services`; `None` when it holds a
-/// container record nothing is known of, which could be one.
-fn holders(
+/// The Servers `view` shows running no copy of a Service `touches` accepts. A Server it
+/// shows nothing of isn't one: an entry that restarted has no record of a Server that is down.
+fn clear(
     view: &ployz_core::RuntimeView,
     namespace: &Namespace,
-    services: &[ServiceName],
-) -> Option<BTreeSet<MachineId>> {
+    touches: impl Fn(&ServiceId, &ServiceName) -> bool,
+) -> BTreeSet<MachineId> {
     if view.unknown(ployz_core::RowKind::Container) {
-        return None;
+        return BTreeSet::new();
     }
-    Some(
-        view.containers()
-            .filter(|copy| {
-                copy.namespace == *namespace
-                    && services.contains(&copy.resolved_spec.name)
-                    && crate::deploy::is_active_runtime(&copy.runtime)
-            })
-            .map(|copy| copy.machine_id)
-            .collect(),
-    )
+    let mut clear: BTreeSet<MachineId> = (view.decoded_machines())
+        .map(|row| row.machine.id)
+        .chain(view.containers().map(|copy| copy.machine_id))
+        .collect();
+    for copy in view.containers() {
+        if copy.namespace == *namespace
+            && touches(&copy.resolved_spec.service_id, &copy.resolved_spec.name)
+            && crate::deploy::is_active_runtime(&copy.runtime)
+        {
+            clear.remove(&copy.machine_id);
+        }
+    }
+    clear
 }
 
 /// What the Servers that answered run, by Namespace, and the Servers asked.

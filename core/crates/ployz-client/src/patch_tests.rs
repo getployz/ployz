@@ -373,12 +373,10 @@ async fn a_server_the_plan_could_not_read_is_reported_beside_a_success() {
 
 /// Only a Server that runs a copy of what changed can be on an old one.
 #[test]
-fn an_unread_server_counts_only_when_it_runs_a_changed_service() {
+fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
     use ployz_core::{Row, RowOp, RuntimeChange, RuntimeRows};
-    let api = ServiceName::parse("api").unwrap();
-    let app = Namespace::parse("app").unwrap();
-    let copy =
-        crate::global_fixtures::running_on(&crate::global_fixtures::machine('2', "machine-2"), 'c');
+    let server = crate::global_fixtures::machine('2', "machine-2");
+    let copy = crate::global_fixtures::running_on(&server, 'c');
     let read = |ops| {
         let mut rows = RuntimeRows::new();
         for change in [
@@ -400,26 +398,53 @@ fn an_unread_server_counts_only_when_it_runs_a_changed_service() {
         kind: row.kind(),
         key: row.key(),
     };
-    let holders = |view: &ployz_core::RuntimeView, namespace: &Namespace, service: &ServiceName| {
-        super::holders(view, namespace, std::slice::from_ref(service))
+    let known = Row::Machine(ployz_core::MachineRow {
+        machine: server,
+        membership: ployz_core::MembershipObservation::Up,
+        membership_evidence: None,
+        heard: None,
+        joined_at: None,
+    });
+    let unread = RowOp::Incomplete {
+        kind: known.kind(),
+        key: known.key(),
+    };
+    let clear = |ops, namespace: &str, service: Option<&str>| {
+        let namespace = Namespace::parse(namespace).unwrap();
+        super::clear(&read(ops), &namespace, |_, name| {
+            service.is_none_or(|service| name.as_str() == service)
+        })
+        .contains(&machine('2'))
     };
     // A Server whose daemon stopped keeps its last rows, each marked incomplete.
     for ops in [
-        vec![RowOp::Put(row.clone())],
-        vec![RowOp::Put(row), stopped.clone()],
+        vec![RowOp::Put(known.clone()), RowOp::Put(row.clone())],
+        vec![
+            RowOp::Put(known.clone()),
+            RowOp::Put(row),
+            stopped.clone(),
+            unread.clone(),
+        ],
     ] {
-        let view = read(ops);
-        assert_eq!(
-            holders(&view, &app, &api),
-            Some(BTreeSet::from([machine('2')]))
-        );
-        for (namespace, service) in [("app", "web"), ("shop", "api")] {
-            let namespace = Namespace::parse(namespace).unwrap();
-            let service = ServiceName::parse(service).unwrap();
-            assert_eq!(holders(&view, &namespace, &service), Some(BTreeSet::new()));
-        }
+        assert!(!clear(ops.clone(), "app", Some("api")));
+        assert!(!clear(ops.clone(), "app", None));
+        assert!(clear(ops.clone(), "app", Some("web")));
+        assert!(clear(ops, "shop", Some("api")));
     }
-    assert_eq!(holders(&read(vec![stopped]), &app, &api), None);
+    // An entry that restarted since has none of its copies, and one that never decoded could
+    // be any Service's.
+    assert!(!clear(
+        vec![RowOp::Put(known.clone()), unread],
+        "app",
+        Some("api")
+    ));
+    assert!(!clear(vec![], "app", Some("api")));
+    assert!(!clear(
+        vec![RowOp::Put(known.clone()), stopped],
+        "app",
+        Some("web")
+    ));
+    assert!(clear(vec![RowOp::Put(known)], "app", Some("api")));
 }
 
 #[tokio::test]

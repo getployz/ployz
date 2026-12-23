@@ -96,14 +96,6 @@ impl Asked {
         self.only.is_empty()
             || (self.only.iter()).any(|typed| typed == name.as_str() || typed == id.as_str())
     }
-
-    /// The running Services this run may touch.
-    fn services(&self, base: &Base) -> Vec<ServiceName> {
-        (base.services())
-            .filter(|(id, name, _)| self.names(id, name))
-            .map(|(_, name, _)| name.clone())
-            .collect()
-    }
 }
 
 pub(crate) fn deploy(root: &ArgMatches, out: Follow) -> Result<Done, Error> {
@@ -132,7 +124,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                 ),
             };
             let unread = authoring.live.unread();
-            return match left_behind(&authoring, unread, &asked.services(&authoring.base())).await {
+            return match left_behind(&authoring, unread, |id, name| asked.names(id, name)).await {
                 Some(left) => nothing_deployed(&namespace, &left, out),
                 None => Ok(out
                     .answer()
@@ -205,7 +197,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let Some(deployed) = deployed? else {
             let unread = authoring.live.unread();
             if let Some(left) =
-                left_behind(&authoring, unread, &asked.services(&authoring.base())).await
+                left_behind(&authoring, unread, |id, name| asked.names(id, name)).await
             {
                 return nothing_deployed(&namespace, &left, out);
             }
@@ -549,15 +541,15 @@ fn verb(operation: &DeployOperation) -> &'static str {
     }
 }
 
-/// The Servers in `unread` that still run a copy of one of `services`, warned of by name.
+/// The Servers in `unread` that may still run a copy of a Service `touches` accepts, warned of by name.
 /// `None` when there are none.
 async fn left_behind(
     authoring: &Authoring,
     unread: Unread,
-    services: &[ServiceName],
+    touches: impl Fn(&ServiceId, &ServiceName) -> bool,
 ) -> Option<ui::Gaps> {
     let left = unread
-        .running(&authoring.client, &authoring.namespace, services)
+        .running(&authoring.client, &authoring.namespace, touches)
         .await;
     if left.is_empty() {
         return None;
@@ -612,7 +604,7 @@ async fn finish(
         .chain(overlay.removals.iter().cloned())
         .collect();
     let left = match succeeded {
-        true => left_behind(authoring, unread, &changed).await,
+        true => left_behind(authoring, unread, |_, name| changed.contains(name)).await,
         false => None,
     };
     if succeeded && partial.is_empty() && left.is_none() {
