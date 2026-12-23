@@ -237,6 +237,8 @@ macro_rules! rpc_catalog {
                 SERVICE_COMMAND_MODES_CAPABILITY: ("ployz.service.command-modes.v1", Always),
                 /// `BuildSource` under an automatic deploy rule takes no deployment, and the Server builds the spec it holds for the rule's Service.
                 BUILD_SOURCE_HELD_RULE_CAPABILITY: ("ployz.build.source.held-rule.v1", Always),
+                /// `HoldRule` takes the signed generation that ends a rule, and the Server builds and deploys nothing under a generation older than one it holds.
+                HOLD_RULE_END_CAPABILITY: ("ployz.rule.hold.end.v1", Always),
             }
         }
     };

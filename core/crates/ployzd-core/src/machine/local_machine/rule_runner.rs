@@ -87,9 +87,9 @@ impl LocalMachine {
         Ok(HeldRules { rules })
     }
 
-    /// Hold a rule a person signed, as a runner's check-in holds one it brings: only when
-    /// a key trusted now signed it, it names this Server, and it is the same generation as,
-    /// or newer than, every one Servers hold for it.
+    /// Hold a rule a person signed, or the generation that ends it, only when a key trusted
+    /// now signed it, it names this Server, and it is the same rule as, or newer than, every
+    /// one Servers hold for it. From then on [`Self::mark_rule`] refuses every older one.
     ///
     /// # Errors
     /// [`Error::RuleRunnerRefused`] for a rule this Server won't hold, and
@@ -100,11 +100,11 @@ impl LocalMachine {
         let held = HeldRule::new(rule, templates)
             .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
         let body = check_hold(&record, &held)?;
-        let (rule, generation) = (held.rule, body.generation);
+        let (rule, generation, ended) = (held.rule, body.generation, body.ended);
         self.owner
             .mutate(move |store| store.write_setting(Value::Rule(Box::new(held))))
             .await??;
-        tracing::info!(%rule, generation, "holding an automatic deploy rule");
+        tracing::info!(%rule, generation, ended, "holding an automatic deploy rule");
         Ok(RuleHeld { generation })
     }
 
@@ -137,7 +137,11 @@ impl LocalMachine {
             Some(install) => {
                 let held = HeldRule::new(install.rule.clone(), install.templates.clone())
                     .map_err(|refusal| refused(RuleRunnerRefusal::Install(refusal)))?;
-                Some((check_hold(&record, &held)?, held))
+                let body = check_hold(&record, &held)?;
+                if body.ended {
+                    return Err(refused(RuleRunnerRefusal::InstallEnded));
+                }
+                Some((body, held))
             }
             None => None,
         };
@@ -673,9 +677,6 @@ pub(crate) fn check_hold(
         .charge(&held.signed, &trusted)
         .map_err(Error::RuleGrantRefused)?;
     verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
-    if body.ended {
-        return Err(refused(RuleRunnerRefusal::InstallEnded));
-    }
     let here = record.id();
     if !body.machines.contains(&here) {
         return Err(refused(RuleRunnerRefusal::InstallElsewhere));

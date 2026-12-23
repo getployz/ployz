@@ -82,6 +82,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: an older daemon refuses the unknown call, naming the capability, and holds no rule",
     ),
     (
+        "ployz.rule.hold.end.v1",
+        "refused legibly: an older daemon refuses to hold an ended rule and keeps the live one, so whoever turns a rule off names that Server to upgrade",
+    ),
+    (
         "ployz.build.source.held-rule.v1",
         "gated: a driver builds a push only on a rule Server that advertises it, and reports the push unbuilt when none does",
     ),
