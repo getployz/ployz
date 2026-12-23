@@ -153,6 +153,16 @@ pub struct TakenSnapshot {
     pub written_after_kept: Vec<SnapshotGuid>,
 }
 
+/// A size change as the daemon admitted it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SizeSetRequest {
+    #[serde(flatten)]
+    pub size: ployz_core::SetVolumeSizeRequest,
+    /// A person asked for it, so a shrink's old bound counts for its snapshots for a week.
+    #[serde(default)]
+    pub signed: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SnapshotTickRequest {
     pub hour: String,

@@ -3,9 +3,10 @@ use ployz_core::{Namespace, PreviewNamespace, RpcError, SnapshotGuid};
 use ployz_decide::backup::Since;
 use ployz_decide::snapshots::{
     self, BackupKeeper, Kind, Listed, Pressure, backup_released, pool_pressure, prune, share_limit,
-    takes, volume_over,
+    spares, takes, volume_over,
 };
 
+use super::storage::Commitment;
 use super::{Dataset, PluginError, Result, VolumeName, VolumeStorage};
 use crate::{
     dataset_layout::DatasetLayout,
@@ -16,6 +17,10 @@ use crate::{
         TakenSnapshot,
     },
 };
+
+/// How many snapshots one pass deletes while the Pool isn't pressed: about 5 seconds of
+/// holding up every other Volume change.
+const CALM_PER_PASS: usize = 100;
 
 pub(super) const BACKUP_HOLD: &str = "ployz-backup";
 
@@ -103,6 +108,59 @@ struct Root<'a> {
     pressure: Pressure,
 }
 
+/// A Pool's room beside what admission set aside for its live Volumes.
+struct Room {
+    size: u64,
+    used: u64,
+    committed: u64,
+    unmanaged: u64,
+    /// A writer has no bound, so nothing is set aside for what it may still write.
+    unbounded: bool,
+}
+
+impl Room {
+    fn of(pool: &MachinePool, datasets: &[Dataset]) -> Result<Self> {
+        let commitment = Commitment::of(pool, datasets, 0)?;
+        let layout = DatasetLayout::of(pool);
+        Ok(Self {
+            size: pool.size_bytes().get(),
+            used: pool.size_bytes().get().saturating_sub(pool.free_bytes()),
+            committed: commitment.bytes,
+            unmanaged: commitment.unmanaged_used_bytes,
+            unbounded: datasets.iter().any(|dataset| {
+                layout.place(&dataset.name).writer_root().is_some() && dataset.bound().is_none()
+            }),
+        })
+    }
+
+    /// Calm while the Pool still holds everything set aside for its live Volumes, however
+    /// full it is.
+    fn pressure(&self) -> Result<Pressure> {
+        let holds = ployz_core::storage_set_aside(self.committed, self.unmanaged)? <= self.size;
+        Ok(if holds && !self.unbounded {
+            Pressure::Calm
+        } else {
+            pool_pressure(self.used, self.size)
+        })
+    }
+
+    fn released(&mut self, bytes: u64) {
+        self.used = self.used.saturating_sub(bytes);
+        self.unmanaged = self.unmanaged.saturating_sub(bytes);
+    }
+}
+
+/// What the snapshots of a Pool's writers hold. It counts a destroy at once, which the
+/// Pool's own free bytes don't.
+fn snapshot_bytes(pool: &MachinePool, datasets: &[Dataset]) -> u64 {
+    let layout = DatasetLayout::of(pool);
+    datasets
+        .iter()
+        .filter(|dataset| layout.place(&dataset.name).writer_root().is_some())
+        .map(|dataset| dataset.used_bytes - dataset.active_used_bytes)
+        .fold(0, u64::saturating_add)
+}
+
 impl VolumeStorage {
     async fn take_snapshot(&self, request: &SnapshotTakeRequest) -> Result<TakenSnapshot> {
         let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
@@ -118,7 +176,7 @@ impl VolumeStorage {
         })?;
         let root = Root {
             dataset,
-            pressure: pool_pressure(pool_used(&pool), pool.size_bytes().get()),
+            pressure: Room::of(&pool, &datasets)?.pressure()?,
             name,
         };
         let mut taken = None;
@@ -128,7 +186,7 @@ impl VolumeStorage {
             })?;
             taken = self.take_named(&root, kind, snapshot).await?;
         }
-        self.prune_root(&root, &request.keep).await?;
+        self.prune_root(&root, &request.keep, CALM_PER_PASS).await?;
         let listed = self.listed(&root.dataset.name).await?;
         let mut unwritten = None;
         let mut written_after_kept = Vec::new();
@@ -166,7 +224,7 @@ impl VolumeStorage {
         })?;
         let root = Root {
             dataset,
-            pressure: pool_pressure(pool_used(&pool), pool.size_bytes().get()),
+            pressure: Room::of(&pool, &datasets)?.pressure()?,
             name,
         };
         let guid = self.take_named(&root, Kind::Backup, &snapshot).await?;
@@ -390,7 +448,12 @@ impl VolumeStorage {
         };
         let datasets = self.datasets(&pool).await?;
         let layout = DatasetLayout::of(&pool);
-        let pressure = pool_pressure(pool_used(&pool), pool.size_bytes().get());
+        let mut room = Room::of(&pool, &datasets)?;
+        let pressure = room.pressure()?;
+        let mut left = match pressure {
+            Pressure::Calm | Pressure::Volume => CALM_PER_PASS,
+            Pressure::Pool | Pressure::Full => usize::MAX,
+        };
         let mut ticked = SnapshotTicked::default();
         for dataset in &datasets {
             let Some(name) = layout
@@ -424,14 +487,67 @@ impl VolumeStorage {
             {
                 ticked.taken.push(format!("{}@{hourly}", dataset.name));
             }
-            ticked
-                .pruned
-                .extend(self.prune_root(&root, &request.keep).await?);
+            let pruned = self.prune_root(&root, &request.keep, left).await?;
+            left = left.saturating_sub(pruned.len());
+            ticked.pruned.extend(pruned);
         }
+        let after = snapshot_bytes(&pool, &self.datasets(&pool).await?);
+        room.released(snapshot_bytes(&pool, &datasets).saturating_sub(after));
+        ticked.pruned.extend(
+            self.prune_pool(&pool, &datasets, room, &request.keep)
+                .await?,
+        );
         Ok(ticked)
     }
 
-    async fn prune_root(&self, root: &Root<'_>, keep: &[SnapshotGuid]) -> Result<Vec<String>> {
+    /// Deletes snapshots of a pressed Pool's Volumes, one at a time in the order of
+    /// [`spares`], until the Pool holds what is set aside for its live Volumes.
+    async fn prune_pool(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        mut room: Room,
+        keep: &[SnapshotGuid],
+    ) -> Result<Vec<String>> {
+        let mut pruned = Vec::new();
+        if room.pressure()? == Pressure::Calm {
+            return Ok(pruned);
+        }
+        let layout = DatasetLayout::of(pool);
+        let mut writers = Vec::new();
+        let mut listed = Vec::new();
+        for dataset in datasets {
+            if layout.place(&dataset.name).writer_root().is_some() {
+                writers.push(dataset.name.as_str());
+                listed.push(self.listed(&dataset.name).await?);
+            }
+        }
+        for spare in spares(&listed, keep) {
+            if !spare.goes(room.pressure()?) {
+                break;
+            }
+            let Some(dataset) = writers.get(spare.volume) else {
+                continue;
+            };
+            let before = self.used_by_snapshots(dataset).await?;
+            let snapshot = format!("{dataset}@{}", spare.name);
+            if let Err(error) = self.zfs(&["destroy", &snapshot]).await {
+                tracing::warn!(%error, snapshot, "couldn't delete a snapshot of a full pool");
+                continue;
+            }
+            room.released(before.saturating_sub(self.used_by_snapshots(dataset).await?));
+            pruned.push(snapshot);
+        }
+        Ok(pruned)
+    }
+
+    /// Deletes at most `at_most` of the snapshots `root` keeps no longer, the oldest first.
+    async fn prune_root(
+        &self,
+        root: &Root<'_>,
+        keep: &[SnapshotGuid],
+        at_most: usize,
+    ) -> Result<Vec<String>> {
         let dataset = &root.dataset.name;
         let now = self.now_seconds();
         let limit = match root.dataset.bound() {
@@ -441,24 +557,23 @@ impl VolumeStorage {
             }
             None => None,
         };
-        let pressure = match root.pressure {
-            Pressure::Calm if volume_over(self.used_by_snapshots(dataset).await?, limit) => {
-                Pressure::Volume
-            }
-            pressure @ (Pressure::Calm | Pressure::Volume | Pressure::Pool | Pressure::Full) => {
-                pressure
-            }
+        let pressure = if volume_over(self.used_by_snapshots(dataset).await?, limit) {
+            Pressure::Volume
+        } else {
+            root.pressure
         };
         let listed = self.listed(dataset).await?;
         let plan = prune(&listed, keep, pressure, preview(&root.name), now);
         let mut pruned = Vec::new();
-        for snapshot in plan.now {
+        for snapshot in plan.now.into_iter().take(at_most) {
             self.zfs(&["destroy", &format!("{dataset}@{snapshot}")])
                 .await?;
             pruned.push(format!("{dataset}@{snapshot}"));
         }
         for snapshot in plan.for_room {
-            if !volume_over(self.used_by_snapshots(dataset).await?, limit) {
+            if pruned.len() >= at_most
+                || !volume_over(self.used_by_snapshots(dataset).await?, limit)
+            {
                 break;
             }
             self.zfs(&["destroy", &format!("{dataset}@{snapshot}")])
@@ -534,8 +649,4 @@ impl VolumeStorage {
 
 fn backup_name(upload: u64) -> String {
     snapshots::name(Kind::Backup, &upload.to_string()).expect("a number is a snapshot key")
-}
-
-fn pool_used(pool: &MachinePool) -> u64 {
-    pool.size_bytes().get().saturating_sub(pool.free_bytes())
 }

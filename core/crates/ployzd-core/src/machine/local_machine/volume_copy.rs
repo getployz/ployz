@@ -15,8 +15,8 @@ use crate::{
     faults::Point,
     machine::has_cluster_identity,
     volume_copy::{
-        CopyBinding, CopySource, SeedCopy, StartWindow, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE,
-        VOLUME_SIZE_SET_ROUTE,
+        CopyBinding, CopySource, SeedCopy, SizeSetRequest, StartWindow, VOLUME_SEED_COPY_ROUTE,
+        VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
     },
 };
 
@@ -169,9 +169,13 @@ impl LocalMachine {
         &self,
         request: &SetVolumeSizeRequest,
     ) -> Result<SetVolumeSizeReply, Error> {
+        let request = SizeSetRequest {
+            size: request.clone(),
+            signed: matches!(self.scope_now()?, Scope::Full(_)),
+        };
         let switch = self.lock_switch().await?;
         switch
-            .finish_verb("SetVolumeSize", VOLUME_SIZE_SET_ROUTE, request.clone())
+            .finish_verb("SetVolumeSize", VOLUME_SIZE_SET_ROUTE, request)
             .await
     }
 

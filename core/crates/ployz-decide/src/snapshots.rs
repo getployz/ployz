@@ -2,8 +2,8 @@
 //! `<kind>-<key>`: ZFS refuses a second snapshot of the same name, so a resend answers the
 //! one already taken. Order is ZFS's creation order, never a time in a name.
 //!
-//! Nothing here ever lets go of a Volume's newest snapshot, a held one, a point a Baton
-//! record names, a Manual one, or one another part of Ployz named.
+//! Nothing here ever lets go of a held one, a point a Baton record names, or one another
+//! part of Ployz named. A Volume's newest and a Manual one go only from a full Pool, last.
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Kind {
@@ -150,12 +150,13 @@ pub struct Shrunk {
 
 impl Shrunk {
     /// A shrink at `now` of a Volume holding `bound`. One soon after another keeps the
-    /// larger bound, so a shrink in steps costs no more snapshots than one.
+    /// larger bound, so a shrink in steps costs no more snapshots than one. One no person
+    /// `signed` stays recent until a person shrinks the Volume.
     #[must_use]
-    pub fn of(bound: u64, before: Option<Self>, now: i64) -> Self {
+    pub fn of(bound: u64, before: Option<Self>, now: i64, signed: bool) -> Self {
         Self {
             from: share_limit(bound, before, now),
-            at: now,
+            at: if signed { now } else { i64::MAX },
         }
     }
 }
@@ -209,9 +210,8 @@ pub struct Prune {
 
 /// Which of `listed`, a Volume's snapshots newest first, it lets go under `pressure`.
 /// `keep` names the points a Baton record holds. An Asked one past its count goes only
-/// once it is no longer recent at `now`. Under a pressed Pool every snapshot
-/// that may go goes now; over half its bound, the Volume lets its Hourly ones go first,
-/// then its passes, then those asked for.
+/// once it is no longer recent at `now`. Over half its bound, the Volume lets its Hourly
+/// ones go first, then its passes, then those asked for.
 #[must_use]
 pub fn prune<P: PartialEq>(
     listed: &[Listed<P>],
@@ -241,7 +241,7 @@ pub fn prune<P: PartialEq>(
         }
         let beyond = kind.kept(preview).is_some_and(|kept| count > kept)
             && !(kind.outlives_count(preview) && recent(snapshot.created, now));
-        if beyond || matches!(pressure, Pressure::Pool | Pressure::Full) {
+        if beyond {
             gone.push(snapshot.name.clone());
         } else if let Some(rank) = kind.room_rank() {
             rest.push((rank, index, snapshot.name.clone()));
@@ -258,6 +258,57 @@ pub fn prune<P: PartialEq>(
         now: gone,
         for_room,
     }
+}
+
+/// One snapshot of a pressed Pool.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Spare {
+    /// Its Volume's place in the list [`spares`] was given.
+    pub volume: usize,
+    pub name: String,
+    created: i64,
+    /// Its Volume's newest, or one a person took.
+    last: bool,
+}
+
+impl Spare {
+    /// Whether it goes while the Pool is under `pressure`.
+    #[must_use]
+    pub const fn goes(&self, pressure: Pressure) -> bool {
+        match pressure {
+            Pressure::Calm | Pressure::Volume => false,
+            Pressure::Pool => !self.last,
+            Pressure::Full => true,
+        }
+    }
+}
+
+/// The order a pressed Pool lets its Volumes' snapshots go in, one at a time until it is no
+/// longer pressed. The newest go first, whichever Volume they are of, so writes that fill the
+/// Pool cost the snapshots taken since and not the older ones.
+#[must_use]
+pub fn spares<P: PartialEq>(volumes: &[Vec<Listed<P>>], keep: &[P]) -> Vec<Spare> {
+    let mut spares: Vec<Spare> = volumes
+        .iter()
+        .enumerate()
+        .flat_map(|(volume, listed)| {
+            listed
+                .iter()
+                .enumerate()
+                .filter(|(_, snapshot)| !snapshot.held && !keep.contains(&snapshot.point))
+                .filter_map(move |(index, snapshot)| {
+                    let kind = Kind::of(&snapshot.name)?;
+                    Some(Spare {
+                        volume,
+                        name: snapshot.name.clone(),
+                        created: snapshot.created,
+                        last: index == 0 || kind == Kind::Manual,
+                    })
+                })
+        })
+        .collect();
+    spares.sort_by_key(|spare| (spare.last, std::cmp::Reverse(spare.created)));
+    spares
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -387,15 +438,22 @@ mod tests {
     #[test]
     fn a_shrunk_volumes_snapshots_keep_the_larger_limits_share_for_a_week() {
         const DAY: i64 = 24 * 60 * 60;
-        let first = Shrunk::of(5_000, None, 0);
+        let first = Shrunk::of(5_000, None, 0, true);
         assert_eq!(share_limit(1_200, Some(first), 7 * DAY - 1), 5_000);
         assert_eq!(share_limit(1_200, Some(first), 7 * DAY), 1_200);
         assert_eq!(share_limit(8_000, Some(first), DAY), 8_000);
 
-        let second = Shrunk::of(1_200, Some(first), 6 * DAY);
+        let second = Shrunk::of(1_200, Some(first), 6 * DAY, true);
         assert_eq!(share_limit(1_000, Some(second), 12 * DAY), 5_000);
-        let later = Shrunk::of(1_200, Some(first), 8 * DAY);
+        let later = Shrunk::of(1_200, Some(first), 8 * DAY, true);
         assert_eq!(share_limit(1_000, Some(later), 9 * DAY), 1_200);
+
+        let waits = Shrunk::of(5_000, None, 0, false);
+        assert_eq!(share_limit(1_200, Some(waits), 400 * DAY), 5_000);
+        assert_eq!(waits.to_string().parse(), Ok(waits));
+        let signed = Shrunk::of(1_200, Some(waits), 400 * DAY, true);
+        assert_eq!(share_limit(1_000, Some(signed), 407 * DAY - 1), 5_000);
+        assert_eq!(share_limit(1_000, Some(signed), 407 * DAY), 1_000);
 
         assert_eq!(second.to_string().parse(), Ok(second));
         assert!("5000".parse::<Shrunk>().is_err());
@@ -407,8 +465,42 @@ mod tests {
         if let Some(held) = snapshots.get_mut(1) {
             held.held = true;
         }
-        let prune = prune(&snapshots, &[2], Pressure::Full, false, RECENT_SECONDS);
-        assert!(prune.now.is_empty(), "{prune:?}");
+        let gone: Vec<String> = spares(&[snapshots], &[2])
+            .into_iter()
+            .filter(|spare| spare.goes(Pressure::Pool))
+            .map(|spare| spare.name)
+            .collect();
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    #[test]
+    fn a_pressed_pool_lets_its_newest_snapshots_go_first_and_a_persons_own_last() {
+        let at = |names: &[(&str, i64)]| -> Vec<Listed<usize>> {
+            let mut snapshots = listed(&names.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+            for (snapshot, (_, created)) in snapshots.iter_mut().zip(names) {
+                snapshot.created = *created;
+            }
+            snapshots
+        };
+        let volumes = [
+            at(&[("hourly-9", 90), ("manual-a", 50), ("asked-d1-web", 20)]),
+            at(&[("hourly-8", 80), ("hourly-7", 70), ("pass-ab-1", 10)]),
+        ];
+        let order = spares(&volumes, &[]);
+        let names = |pressure| -> Vec<&str> {
+            order
+                .iter()
+                .filter(|spare| spare.goes(pressure))
+                .map(|spare| spare.name.as_str())
+                .collect()
+        };
+        let first = ["hourly-7", "asked-d1-web", "pass-ab-1"];
+        assert_eq!(names(Pressure::Pool), first);
+        assert_eq!(
+            names(Pressure::Full),
+            [first.as_slice(), &["hourly-9", "hourly-8", "manual-a"]].concat()
+        );
+        assert!(names(Pressure::Calm).is_empty());
     }
 
     #[test]

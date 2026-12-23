@@ -290,7 +290,7 @@ case "$*" in
     if [ -e '{root}' ]; then
       if [ -e '{incompatible_root}' ]; then root_mountpoint=/tank/ployz; else root_mountpoint=/var/lib/ployz-volumes; fi
       if [ -e '{readonly_root}' ]; then root_readonly=on; else root_readonly=off; fi
-      printf 'tank/ployz\t0\t0\t0\t0\t%s\tno\t%s\n' "$root_mountpoint" "$root_readonly"
+      printf 'tank/ployz\t0\t%s\t0\t0\t%s\tno\t%s\n' "$(prop tank/ployz used 0)" "$root_mountpoint" "$root_readonly"
     fi
     if [ -e '{volume}' ]; then
       if [ -e '{mounted}' ]; then state=yes; else state=no; fi
@@ -303,7 +303,7 @@ case "$*" in
       printf 'tank/ployz/data/child\t536870912\t0\t0\t0\t/var/lib/ployz-volumes/data/child\tno\toff\n'
     fi
     if [ -e '{sibling}' ]; then
-      printf 'tank/ployz/sibling\t1073741824\t0\t0\t0\t/var/lib/ployz-volumes/sibling\tno\toff\n'
+      printf 'tank/ployz/sibling\t1073741824\t%s\t%s\t%s\t/var/lib/ployz-volumes/sibling\tno\toff\n' "$(prop tank/ployz/sibling used 0)" "$(prop tank/ployz/sibling usedbydataset 0)" "$(prop tank/ployz/sibling referenced 0)"
     fi
     if [ -e '{seed_volume}' ]; then
       printf 'tank/ployz/{seed}\t%s\t0\t0\t0\t/var/lib/ployz-volumes/{seed}\tno\t%s\n' "$(prop tank/ployz/{seed} refquota 1073741824)" "$(prop tank/ployz/{seed} readonly off)"
@@ -805,6 +805,14 @@ case "$*" in
     f='{props}'/"${{2%%@*}}/snapshots"
     grep -v "^$2	" "$f" > "$f.new" || true
     mv "$f.new" "$f"
+    # props/<dataset>/each-snapshot is what one snapshot holds alone; its parent counts it too.
+    d='{props}'/"${{2%%@*}}"
+    if [ -e "$d/each-snapshot" ]; then
+      each=$(cat "$d/each-snapshot")
+      put "$d/usedbysnapshots" "$(($(cat "$d/usedbysnapshots") - each))"
+      put "$d/used" "$(($(cat "$d/used") - each))"
+      put '{props}/tank/ployz/used' "$(($(cat '{props}/tank/ployz/used') - each))"
+    fi
     ;;
   'destroy tank/ployz-trash/'*)
     require "$2"
