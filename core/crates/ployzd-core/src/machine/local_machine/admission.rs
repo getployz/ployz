@@ -704,6 +704,13 @@ impl LocalMachine {
             Ok(approved) => approved,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        let approved = match self
+            .without_replaced(namespace, creation.spec, approved)
+            .await?
+        {
+            Ok(approved) => approved,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let Some(cluster) = cluster else {
             return Ok(Err(AuthorityRefusal::NoClusterIdentity));
         };

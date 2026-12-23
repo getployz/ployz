@@ -35,7 +35,10 @@
 //! between is the accepted handoff race, so the properties hold each check to the floor it
 //! read, never to a later one.
 //!
-//! Out of scope: a second Machine (each one decides alone), the forget fan-out, and the
+//! The `replaced` module checks the other way an approval ends, across two Servers: another
+//! version took its Service over.
+//!
+//! Out of scope here: a second Machine (each one decides its floor alone), the forget fan-out, and the
 //! signature checks before the floor (the authority tests cover them).
 
 use std::{collections::BTreeMap, fmt::Write as _, sync::OnceLock};
@@ -53,6 +56,8 @@ use stateright::{Model, Property};
 use uuid::Uuid;
 
 use crate::harness::Variant;
+
+mod replaced;
 
 /// Minutes past the model's epoch.
 type Minute = u8;
