@@ -9,7 +9,8 @@
 //! a ZFS that does not keep `readonly=on` on the received copy, however it is set, and
 //! `props/receive-fails` a receive that fails outright. `props/late`, holding a marker and
 //! a count, makes that marker's dataset appear once the count of dataset listings has run,
-//! as a dataset made between a read and an act. Like ZFS,
+//! as a dataset made between a read and an act. `props/no-room` stands for a Pool so full
+//! that it takes no bookmark. Like ZFS,
 //! a command naming a dataset no marker stands for fails with `dataset does not exist`.
 //!
 //! The Trash is the `trash` directory: it stands for `tank/ployz-trash`, and each
@@ -254,6 +255,7 @@ case "$*" in
   'bookmark '*)
     require "$2"
     b='{props}'/"${{2%%@*}}/bookmarks"
+    if [ -e '{props}/no-room' ]; then echo "cannot create bookmark '$3': out of space" >&2; exit 1; fi
     grep -q "^$2	" '{props}'/"${{2%%@*}}/snapshots" || {{ echo "cannot create bookmark '$3': snapshot does not exist" >&2; exit 1; }}
     if [ -e "$b" ] && grep -qxF "$3" "$b"; then echo "cannot create bookmark '$3': bookmark exists" >&2; exit 1; fi
     printf '%s\n' "$3" >> "$b"

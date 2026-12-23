@@ -102,41 +102,50 @@ async fn a_full_pool_lets_its_newest_snapshots_go_only_until_live_volumes_have_t
 /// person took, and the Mirror is still known by its bookmark, so its next pull goes on.
 #[tokio::test]
 async fn a_full_pool_lets_a_mirrors_points_go_first_and_still_knows_the_mirror() {
-    let test = test_dir();
-    let tag = "ployz-mirror:7:0123456789abcdef0123456789abcdef";
-    let point = format!("{SIBLING}@w-0-5");
-    volumes(&test, 50, 1980);
-    let sibling = test.0.join("props").join(SIBLING);
-    let snapshots = fs::read_to_string(sibling.join("snapshots")).unwrap();
-    let with_point = format!("{point}\t41\t1700000010\n{snapshots}");
-    fs::write(sibling.join("snapshots"), with_point).unwrap();
-    fs::write(sibling.join("holds"), format!("{point}\t{tag}\n")).unwrap();
-    set_property(&test, SIBLING, "written@w-0-5", "0");
-    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
+    for room in [true, false] {
+        let test = test_dir();
+        let tag = "ployz-mirror:7:0123456789abcdef0123456789abcdef";
+        let point = format!("{SIBLING}@w-0-5");
+        volumes(&test, 50, 1980);
+        let sibling = test.0.join("props").join(SIBLING);
+        let snapshots = fs::read_to_string(sibling.join("snapshots")).unwrap();
+        let with_point = format!("{point}\t41\t1700000010\n{snapshots}");
+        fs::write(sibling.join("snapshots"), with_point).unwrap();
+        fs::write(sibling.join("holds"), format!("{point}\t{tag}\n")).unwrap();
+        set_property(&test, SIBLING, "written@w-0-5", "0");
+        if !room {
+            fs::write(test.0.join("props/no-room"), "").unwrap();
+        }
+        let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
 
-    let pruned = tick(&socket).await;
+        let pruned = tick(&socket).await;
 
-    let first = ["data@hourly-3", "sibling@pass-ab-2", "data@asked-d1-web"];
-    let mut expected: Vec<String> = first.map(|name| format!("tank/ployz/{name}")).into();
-    expected.push(point);
-    assert_eq!(pruned, expected);
-    let held = post(&socket, "/Ployz.Mirror.Holds", json!({"name": "sibling"})).await;
-    assert_eq!(
-        held.pointer("/Ok"),
-        Some(&json!([{"name": "sibling", "tag": tag, "snapshots": []}]))
-    );
-    let landed = json!({"name": "w-0-5", "guid": "41", "created_unix_seconds": 1_700_000_010});
-    let bookmarks = || fs::read_to_string(sibling.join("bookmarks")).unwrap();
-    for (keep, left) in [
-        (json!([landed]), format!("{SIBLING}#{tag}:41\n")),
-        (json!([]), String::new()),
-    ] {
-        let hold = json!({"name": "sibling", "tag": tag, "keep": keep});
-        let answer = post(&socket, "/Ployz.Mirror.Hold", hold).await;
-        assert!(answer.get("Err").is_none(), "{answer}");
-        assert_eq!(bookmarks(), left, "only a stopped Mirror's bookmark goes");
+        let first = ["data@hourly-3", "sibling@pass-ab-2", "data@asked-d1-web"];
+        let mut expected: Vec<String> = first.map(|name| format!("tank/ployz/{name}")).into();
+        expected.push(point);
+        assert_eq!(pruned, expected);
+        let held = post(&socket, "/Ployz.Mirror.Holds", json!({"name": "sibling"})).await;
+        let known = held.pointer("/Ok/0/tag").and_then(Value::as_str);
+        assert_eq!(known, Some(tag), "{held}");
+        let points = held.pointer("/Ok/0/snapshots").and_then(Value::as_array);
+        assert_eq!(points.map(Vec::len), Some(usize::from(!room)), "{held}");
+        if !room {
+            server.abort();
+            continue;
+        }
+        let landed = json!({"name": "w-0-5", "guid": "41", "created_unix_seconds": 1_700_000_010});
+        let bookmarks = || fs::read_to_string(sibling.join("bookmarks")).unwrap();
+        for (keep, left) in [
+            (json!([landed]), format!("{SIBLING}#{tag}:41\n")),
+            (json!([]), String::new()),
+        ] {
+            let hold = json!({"name": "sibling", "tag": tag, "keep": keep});
+            let answer = post(&socket, "/Ployz.Mirror.Hold", hold).await;
+            assert!(answer.get("Err").is_none(), "{answer}");
+            assert_eq!(bookmarks(), left, "only a stopped Mirror's bookmark goes");
+        }
+        server.abort();
     }
-    server.abort();
 }
 
 #[tokio::test]

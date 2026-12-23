@@ -1032,7 +1032,8 @@ impl VolumeStorage {
     }
 
     /// Deletes the oldest point Mirrors hold on `root`, keeping its bookmark; `None` once they
-    /// hold none. ZFS refuses while the point is being sent, and then it stays held.
+    /// hold none. A Pool with no room for a bookmark takes a new point in its place, which the
+    /// Mirror copies in full. ZFS refuses while the point is being sent, and then it stays held.
     pub(super) async fn spend_mirror_point(&self, root: &str) -> Result<Option<Spent>> {
         let snapshots = self.snapshots(root).await?;
         let mut held = self.holds_on(root, &snapshots).await?;
@@ -1043,19 +1044,31 @@ impl VolumeStorage {
         };
         let path = format!("{root}@{}", point.name);
         let tags = || held.iter().filter(|(name, _)| *name == point.name);
+        let mut marked = true;
         for (_, tag) in tags() {
-            self.bookmark(root, tag, point).await?;
+            marked &= self.bookmark(root, tag, point).await.is_ok();
         }
         for (_, tag) in tags() {
             self.zfs(&["release", tag, &path]).await?;
         }
-        if self.zfs(&["destroy", &path]).await.is_ok() {
-            return Ok(Some(Spent::Gone(path)));
+        let gone = self.zfs(&["destroy", &path]).await.is_ok();
+        let mut holds = path.clone();
+        if gone && !marked {
+            holds = format!("{root}@w-0-{}", self.now_seconds());
+            self.zfs(&["snapshot", &holds]).await?;
         }
-        for (_, tag) in tags() {
-            self.zfs(&["hold", tag, &path]).await?;
+        if !(gone && marked) {
+            for (_, tag) in tags() {
+                self.zfs(&["hold", tag, &holds]).await?;
+            }
         }
-        Ok(Some(Spent::Sending))
+        Ok(Some(match gone {
+            true => Spent::Gone {
+                point: path,
+                renewed: !marked,
+            },
+            false => Spent::Sending,
+        }))
     }
 
     async fn mirror_holds(&self, request: &MirrorHoldsRequest) -> Result<Vec<MirrorHold>> {
@@ -1233,7 +1246,11 @@ impl VolumeStorage {
 }
 
 pub(super) enum Spent {
-    Gone(String),
+    /// `renewed` when a new point is held in its place.
+    Gone {
+        point: String,
+        renewed: bool,
+    },
     Sending,
 }
 

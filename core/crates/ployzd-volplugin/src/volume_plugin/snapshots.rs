@@ -534,10 +534,13 @@ impl VolumeStorage {
             {
                 let before = self.used_by_snapshots(dataset).await?;
                 match self.spend_mirror_point(dataset).await {
-                    Ok(Some(Spent::Gone(point))) => {
+                    Ok(Some(Spent::Gone { point, renewed })) => {
                         let after = self.used_by_snapshots(dataset).await?;
                         room.released(before.saturating_sub(after));
                         ticked.pruned.push(point);
+                        if renewed {
+                            mirroring.pop();
+                        }
                     }
                     Ok(Some(Spent::Sending)) => {
                         ticked.sending = (layout.place(dataset).writer_root())
