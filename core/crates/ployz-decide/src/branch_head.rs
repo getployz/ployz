@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ployz_core::{
     BranchHead,
-    authority::{CommitSha, Timestamp},
+    authority::{CommitSha, Timestamp, validity::CLOCK_SKEW_MILLIS},
 };
 
 /// How long ago a commit may have been read as the head for it to ship while another Server
@@ -25,6 +25,22 @@ pub const fn read(commit: CommitSha, at: Timestamp) -> BranchHead {
         at,
         after: None,
     }
+}
+
+/// Whether a head read `at` is further ahead of `now`, this Server's clock, than clocks may
+/// differ: GitHub's time is wrong, or this clock runs behind.
+#[must_use]
+pub fn ahead(at: Timestamp, now: Timestamp) -> bool {
+    at > now.plus(CLOCK_SKEW_MILLIS)
+}
+
+/// The head `commit`, just read with a time [`ahead`] of `now`. It counts as read now, and
+/// after every head in `known`, so neither the wrong time nor a clock running
+/// behind holds up a push.
+#[must_use]
+pub fn read_now(commit: CommitSha, known: &[BranchHead], now: Timestamp) -> BranchHead {
+    let after = known.iter().map(|head| head.at.plus(1)).max();
+    read(commit, after.map_or(now, |after| now.max(after)))
 }
 
 /// The newest head among `heads`, with what all of them say of when it became the head.
@@ -93,7 +109,7 @@ mod tests {
         authority::{CommitSha, Timestamp},
     };
 
-    use super::{Place, newest, place, read};
+    use super::{Place, ahead, newest, place, read, read_now};
 
     fn commit(name: char) -> CommitSha {
         CommitSha::parse(&name.to_string().repeat(40)).unwrap()
@@ -156,6 +172,25 @@ mod tests {
             assert_eq!(newest(&heads, commit(asked)), expected, "{why}");
             let turned: Vec<_> = heads.into_iter().rev().collect();
             assert_eq!(newest(&turned, commit(asked)), expected, "{why}, turned");
+        }
+    }
+
+    #[test]
+    fn a_time_ahead_of_this_clock_counts_as_now_and_after_every_known_head() {
+        let now = at(5);
+        assert!(!ahead(now.plus(120_000), now));
+        assert!(ahead(now.plus(120_001), now));
+        for (why, known, kept) in [
+            ("nothing known", vec![], now),
+            ("older heads known", vec![head('a', 4, 4, None)], now),
+            (
+                "this clock runs an hour behind the other Servers'",
+                vec![head('a', 4, 4, None), head('a', 6, 6, None)],
+                at(6).plus(1),
+            ),
+        ] {
+            let found = read_now(commit('b'), &known, now);
+            assert_eq!(found, read(commit('b'), kept), "{why}");
         }
     }
 

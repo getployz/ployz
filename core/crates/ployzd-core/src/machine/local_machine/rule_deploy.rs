@@ -541,7 +541,7 @@ impl LocalMachine {
         let newest = if claim.authority == CommitAuthority::Head && rule.preview.is_none() {
             self.newest_commit(
                 (&proof.rule, rule.rule),
-                (&new.slot.namespace, &new.resolved_spec),
+                (&service, new.resolved_spec.service_id),
                 claim.commit,
                 now,
                 admit,

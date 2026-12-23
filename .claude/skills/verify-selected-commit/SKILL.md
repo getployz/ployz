@@ -5,7 +5,7 @@ covers:
   - core/crates/ployz-authority/src/authority/rule.rs: AutoDeployRule::build_policy, AutoDeployRule::verify_selected, AutoDeployRule::verify_authority, AutoDeployRule::verify_creation, VerifiedBuild::input, SelectedCommit, RuleBodyDigest::of, CommitAuthority
   - core/crates/ployz-authority/src/authority/scope.rs: Ask
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys::covers
-  - core/crates/ployz-decide/src/branch_head.rs: newest, place
+  - core/crates/ployz-decide/src/branch_head.rs: newest, place, ahead, read_now
   - core/crates/ployz-decide/src/replaced_version.rs: replaced
   - core/crates/ployz-decide/src/rule_mark.rs: Mark, Mark::supersedes, Mark::rises_to, Mark::admits
   - core/crates/ployz-decide/src/service_floor.rs: admits
@@ -34,7 +34,7 @@ A `SelectedCommit` is a person's standing yes to **one commit, under one exact r
 
 The model is a hand copy of the gates. Nothing calls the daemon, so it drifts unless you keep it in step. Its module doc names every actor and the function each gate copies; read it before changing anything.
 
-A second model, `selected_commit/newest.rs`, asks which finished builds of the branch's own commits still ship on two Servers while the branch moves on and back. It calls the real `branch_head` and `replaced_version` decisions, so only the memory around them is restated. See [Only the newest commit](#only-the-newest-commit).
+A second model, `selected_commit/newest.rs`, asks which finished builds of the branch's own commits still ship on two Servers while the branch moves on and back, for one Service and for two under one rule. It calls the real `branch_head` and `replaced_version` decisions, so only the memory around them is restated. See [Only the newest commit](#only-the-newest-commit).
 
 ## Run it
 
@@ -92,8 +92,9 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `ReplacedIgnored` | The question whether a later copy took over | `ROLLBACK_STANDS` |
 | `EachReadIsABuild` | One name for a commit however often it is read as the head | `ROLLBACK_STANDS` |
 | `SameBuildWhenBack` | A new name once the branch left the commit and came back | `NEWEST_SHIPS` |
+| `ServicesShareABuild` | The Service in a build's name, so web and api answer for each other | `ROLLBACK_STANDS` and `NEWEST_SHIPS`, with two Services |
 
-`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled it back. Its module doc lists what the model leaves out.
+`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled that Service back. The two-Service run keeps both Servers answering and moves the branch once. Its module doc lists what the model leaves out.
 
 ## Read a counterexample
 

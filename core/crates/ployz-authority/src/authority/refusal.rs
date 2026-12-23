@@ -486,7 +486,7 @@ impl MismatchField {
             Self::Audience => {
                 "This push was built under another approval of the automatic deploy rule. Push again."
             }
-            Self::Commit => "This commit is no longer the head of its branch.",
+            Self::Commit => "This isn't the newest commit on its branch. Deploy the newest one.",
             Self::Replaced => {
                 "A newer version of this service replaced this commit. Push a new commit to deploy again."
             }

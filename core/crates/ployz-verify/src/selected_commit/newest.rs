@@ -1,16 +1,18 @@
 //! Which finished builds of an automatic deploy rule still ship on each of two Servers,
-//! while its branch moves on and back.
+//! while its branch moves on and back. The rule covers one Service, or two that share the
+//! branch, whose builds are presented one by one.
 //!
 //! A Server reads the branch's head from GitHub when it builds, and keeps the build. Anyone
 //! may present any finished build to either Server, at any time and as often as they like,
 //! while the other Server answers or is off. The Server decides as
 //! `LocalMachine::newest_commit` does (ployzd-core's newest_commit.rs), with the real
 //! `ployz_decide::branch_head` and `ployz_decide::replaced_version`. A copy that ships takes
-//! the place of every other one, or fails and is removed. Once, a person deploys a signed
-//! version over it, which asks none of this.
+//! the place of every other one of its Service, or fails and is removed. Once per Service, a
+//! person deploys a signed version over it, which asks none of this.
 //!
 //! Each step but a push takes an hour, so the two hours a read counts while a Server is off
-//! are two steps.
+//! are two steps. With two Services both Servers always answer and the branch moves once,
+//! since the head belongs to the branch, not to a Service.
 //!
 //! Left out: a Server from an earlier release, which turns the check off; two heads read in
 //! one second, where the commit asked for wins; previews and registry rules; and what a
@@ -37,9 +39,31 @@ type Stretch = u8;
 
 const SERVERS: [usize; 2] = [0, 1];
 const COMMITS: [usize; 2] = [0, 1];
-const MAX_PUSHES: u8 = 2;
-const MAX_BUILDS: u8 = 3;
-const MAX_DEPLOYS: u8 = 2;
+
+/// Which Services the rule covers, and how much happens to them.
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    services: &'static [usize],
+    pushes: u8,
+    builds: u8,
+    deploys: u8,
+    a_server_goes_off: bool,
+}
+
+const ONE_SERVICE: Bounds = Bounds {
+    services: &[0],
+    pushes: 2,
+    builds: 3,
+    deploys: 2,
+    a_server_goes_off: true,
+};
+const TWO_SERVICES: Bounds = Bounds {
+    services: &[0, 1],
+    pushes: 1,
+    builds: 2,
+    deploys: 3,
+    a_server_goes_off: false,
+};
 
 fn time(hour: Hour) -> Timestamp {
     Timestamp::from_millis(1_800_000_000_000 + u64::from(hour) * 3_600_000).expect("a safe time")
@@ -56,16 +80,17 @@ fn sha(commit: usize) -> CommitSha {
     .expect("a commit")
 }
 
-/// What a copy runs under: a build of a commit, by the time it became the head, or the one
-/// signed version.
+/// What a copy runs under: a build of a commit, by the time it became the head and the
+/// Service it is for, or that Service's one signed version.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Ran {
-    Build(CommitSha, Option<Timestamp>),
-    Signed,
+    Build(CommitSha, Option<Timestamp>, Option<usize>),
+    Signed(usize),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Row {
+    service: usize,
     ran: Ran,
     last_run: Hour,
     in_created_at: Option<Hour>,
@@ -75,7 +100,7 @@ struct Row {
 struct Server {
     head: Option<BranchHead>,
     rows: Vec<Row>,
-    copy: Option<Ran>,
+    copies: [Option<Ran>; 2],
     /// Ghost: the newest stretch it read or ran a commit of.
     knows: Stretch,
 }
@@ -87,15 +112,16 @@ struct State {
     pushes: u8,
     builds: u8,
     deploys: u8,
-    signed: bool,
+    signed: [bool; 2],
     servers: [Server; 2],
     /// Ghost: when each commit was last read as the head, and in which stretch.
     read: [Option<(Hour, Stretch)>; 2],
     /// Ghost: the commit read last.
     newest: Option<usize>,
-    /// Ghost: the stretches whose commit ran, and those that had before the rollback.
-    ran: [bool; 5],
-    rolled_back: [bool; 5],
+    /// Ghost: the stretches whose commit each Service ran, and those it had before its
+    /// rollback.
+    ran: [[bool; 5]; 2],
+    rolled_back: [[bool; 5]; 2],
     /// Ghost: a build shipped while a Server was off.
     apart: bool,
     presented: Option<Presented>,
@@ -104,6 +130,7 @@ struct State {
 /// Ghost: the last build presented, and how it stood when it was.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Presented {
+    service: usize,
     shipped: bool,
     off: bool,
     newest: bool,
@@ -125,12 +152,14 @@ enum Action {
         server: usize,
     },
     Present {
+        service: usize,
         commit: usize,
         server: usize,
         off: bool,
         fails: bool,
     },
     Rollback {
+        service: usize,
         server: usize,
     },
 }
@@ -150,11 +179,14 @@ enum Mutation {
     SameBuildWhenBack,
     /// Each read of a commit names another build.
     EachReadIsABuild,
+    /// Services of one rule name the same build, as before the ID named one.
+    ServicesShareABuild,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Newest {
     variant: Variant<Mutation>,
+    bounds: Bounds,
 }
 
 impl State {
@@ -172,10 +204,13 @@ impl State {
             .map_or(0, |(_, stretch)| stretch)
     }
 
-    fn run(&mut self, server: usize, ran: Ran, went_in: bool) {
+    fn run(&mut self, (service, server): (usize, usize), ran: Ran, went_in: bool) {
         let now = self.clock;
         let rows = &mut self.server_mut(server).rows;
-        if let Some(row) = rows.iter_mut().find(|row| row.ran == ran) {
+        if let Some(row) = rows
+            .iter_mut()
+            .find(|row| (row.service, row.ran) == (service, ran))
+        {
             row.last_run = now;
             row.in_created_at = if went_in {
                 Some(now)
@@ -184,16 +219,16 @@ impl State {
             };
         } else {
             rows.push(Row {
+                service,
                 ran,
                 last_run: now,
                 in_created_at: went_in.then_some(now),
             });
         }
         if went_in {
-            for server in &mut self.servers {
-                server.copy = None;
+            for (at, held) in self.servers.iter_mut().enumerate() {
+                *held.copies.get_mut(service).expect("a Service") = (at == server).then_some(ran);
             }
-            self.server_mut(server).copy = Some(ran);
         }
     }
 }
@@ -203,11 +238,11 @@ impl Newest {
         self.variant.proposal() == Some(mutation)
     }
 
-    /// The head `commit` ships as on `server`, and what its copy runs under.
+    /// The head `commit` ships as for `service` on `server`, and what its copy runs under.
     fn admits(
         self,
         state: &State,
-        commit: usize,
+        (service, commit): (usize, usize),
         server: usize,
         off: bool,
     ) -> Option<(BranchHead, Ran)> {
@@ -239,14 +274,22 @@ impl Newest {
             } else {
                 Some(head.since)
             },
+            (!self.has(Mutation::ServicesShareABuild)).then_some(service),
         );
         let memories = asked().map(|server| VersionMemory {
             last_run: (server.rows.iter())
-                .find(|row| row.ran == ran)
-                .map(|row| time(row.last_run)),
-            held: server.copy == Some(ran),
+                .filter(|row| row.ran == ran)
+                .map(|row| row.last_run)
+                .max()
+                .map(time),
+            held: server.copies.contains(&Some(ran)),
             overtaken: (server.rows.iter())
-                .filter(|row| row.ran != ran)
+                .filter(|row| {
+                    row.ran != ran
+                        && (row.service == service
+                            || (server.rows.iter())
+                                .any(|other| other.ran == ran && other.service == row.service))
+                })
                 .filter_map(|row| row.in_created_at)
                 .max()
                 .map(time),
@@ -265,31 +308,37 @@ impl Model for Newest {
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
-        if state.pushes < MAX_PUSHES {
+        if state.pushes < self.bounds.pushes {
             actions.push(Action::Push);
         }
         for server in SERVERS {
-            if state.builds < MAX_BUILDS {
+            if state.builds < self.bounds.builds {
                 actions.push(Action::Build { server });
             }
-            if state.deploys > 0 && !state.signed {
-                actions.push(Action::Rollback { server });
-            }
-            if state.deploys == MAX_DEPLOYS {
-                continue;
-            }
-            for commit in COMMITS {
-                if state.read.get(commit).is_none_or(Option::is_none) {
+            for &service in self.bounds.services {
+                if state.deploys > 0 && state.signed.get(service) == Some(&false) {
+                    actions.push(Action::Rollback { service, server });
+                }
+                if state.deploys == self.bounds.deploys {
                     continue;
                 }
-                for off in [false, true] {
-                    for fails in [false, true] {
-                        actions.push(Action::Present {
-                            commit,
-                            server,
-                            off,
-                            fails,
-                        });
+                for commit in COMMITS {
+                    if state.read.get(commit).is_none_or(Option::is_none) {
+                        continue;
+                    }
+                    for off in [false, true] {
+                        if off && !self.bounds.a_server_goes_off {
+                            continue;
+                        }
+                        for fails in [false, true] {
+                            actions.push(Action::Present {
+                                service,
+                                commit,
+                                server,
+                                off,
+                                fails,
+                            });
+                        }
                     }
                 }
             }
@@ -321,6 +370,7 @@ impl Model for Newest {
                 kept.knows = stretch;
             }
             Action::Present {
+                service,
                 commit,
                 server,
                 off,
@@ -328,12 +378,15 @@ impl Model for Newest {
             } => {
                 state.deploys += 1;
                 let (at, stretch) = (*last.read.get(commit)?)?;
-                let shipped = self.admits(last, commit, server, off);
+                let shipped = self.admits(last, (service, commit), server, off);
                 if shipped.is_none() && fails {
                     return None;
                 }
-                let of = |stretches: &[bool; 5]| stretches.get(usize::from(stretch)).copied();
+                let of = |stretches: &[[bool; 5]; 2]| {
+                    stretches.get(service)?.get(usize::from(stretch)).copied()
+                };
                 state.presented = Some(Presented {
+                    service,
                     shipped: shipped.is_some(),
                     off,
                     newest: last.newest == Some(commit),
@@ -343,14 +396,14 @@ impl Model for Newest {
                     apart: last.apart,
                     again: of(&last.ran)?
                         && SERVERS.iter().all(|server| {
-                            !matches!(last.server(*server).copy, Some(Ran::Build(ran, _)) if ran == sha(commit))
+                            !matches!(last.server(*server).copies.get(service), Some(Some(Ran::Build(ran, ..))) if *ran == sha(commit))
                         }),
                     back: stretch > 2,
                 });
                 if let Some((head, ran)) = shipped {
-                    state.run(server, ran, !fails);
+                    state.run((service, server), ran, !fails);
                     state.apart |= off;
-                    *state.ran.get_mut(usize::from(stretch))? = true;
+                    *state.ran.get_mut(service)?.get_mut(usize::from(stretch))? = true;
                     let kept = state.server_mut(server);
                     kept.knows = kept.knows.max(stretch);
                     if !self.has(Mutation::RunKeepsNothing) && !self.has(Mutation::AnyCommit) {
@@ -359,10 +412,10 @@ impl Model for Newest {
                     }
                 }
             }
-            Action::Rollback { server } => {
-                state.signed = true;
-                state.rolled_back = last.ran;
-                state.run(server, Ran::Signed, true);
+            Action::Rollback { service, server } => {
+                *state.signed.get_mut(service)? = true;
+                *state.rolled_back.get_mut(service)? = *last.ran.get(service)?;
+                state.run((service, server), Ran::Signed(service), true);
             }
         }
         Some(state)
@@ -372,7 +425,7 @@ impl Model for Newest {
         fn shipped(state: &State) -> Option<Presented> {
             state.presented.filter(|presented| presented.shipped)
         }
-        vec![
+        let mut properties = vec![
             Property::always(NEWEST_ONLY, |_, state: &State| {
                 shipped(state).is_none_or(|build| build.off || build.newest)
             }),
@@ -391,16 +444,23 @@ impl Model for Newest {
             Property::sometimes(FAILED_AGAIN, |_, state: &State| {
                 shipped(state).is_some_and(|build| build.again)
             }),
-            Property::sometimes(BRANCH_BACK, |_, state: &State| {
-                shipped(state).is_some_and(|build| build.back)
-            }),
-            Property::sometimes(ONE_OFF, |_, state: &State| {
-                shipped(state).is_some_and(|build| build.off)
-            }),
             Property::sometimes(PUSH_AFTER_ROLLBACK, |_, state: &State| {
-                state.signed && shipped(state).is_some_and(|build| !build.rolled_back)
+                shipped(state).is_some_and(|build| {
+                    state.signed.get(build.service) == Some(&true) && !build.rolled_back
+                })
             }),
-        ]
+        ];
+        if self.bounds.a_server_goes_off {
+            properties.extend([
+                Property::sometimes(BRANCH_BACK, |_, state: &State| {
+                    shipped(state).is_some_and(|build| build.back)
+                }),
+                Property::sometimes(ONE_OFF, |_, state: &State| {
+                    shipped(state).is_some_and(|build| build.off)
+                }),
+            ]);
+        }
+        properties
     }
 }
 
@@ -437,27 +497,37 @@ mod tests {
 
     #[test]
     fn only_the_newest_commit_ships_and_every_honest_push_does() {
-        let checker = check(Newest {
-            variant: Variant::Shipped,
-        });
-        println!("newest commit: {} states", checker.unique_state_count());
-        checker.assert_properties();
+        for bounds in [ONE_SERVICE, TWO_SERVICES] {
+            let checker = check(Newest {
+                variant: Variant::Shipped,
+                bounds,
+            });
+            println!(
+                "newest commit, {} of the rule's Services: {} states",
+                bounds.services.len(),
+                checker.unique_state_count()
+            );
+            checker.assert_properties();
+        }
     }
 
     #[test]
     fn each_part_of_the_newest_commit_check_is_needed() {
-        for (mutation, broken) in [
-            (Mutation::AnyCommit, NEWEST_ONLY),
-            (Mutation::AsksNoPeer, NEWEST_ONLY),
-            (Mutation::RunKeepsNothing, OFF_IS_BOUNDED),
-            (Mutation::AnyAge, OFF_IS_BOUNDED),
-            (Mutation::ReplacedIgnored, ROLLBACK_STANDS),
-            (Mutation::EachReadIsABuild, ROLLBACK_STANDS),
-            (Mutation::SameBuildWhenBack, NEWEST_SHIPS),
+        for (bounds, mutation, broken) in [
+            (ONE_SERVICE, Mutation::AnyCommit, NEWEST_ONLY),
+            (ONE_SERVICE, Mutation::AsksNoPeer, NEWEST_ONLY),
+            (ONE_SERVICE, Mutation::RunKeepsNothing, OFF_IS_BOUNDED),
+            (ONE_SERVICE, Mutation::AnyAge, OFF_IS_BOUNDED),
+            (ONE_SERVICE, Mutation::ReplacedIgnored, ROLLBACK_STANDS),
+            (ONE_SERVICE, Mutation::EachReadIsABuild, ROLLBACK_STANDS),
+            (ONE_SERVICE, Mutation::SameBuildWhenBack, NEWEST_SHIPS),
+            (TWO_SERVICES, Mutation::ServicesShareABuild, ROLLBACK_STANDS),
+            (TWO_SERVICES, Mutation::ServicesShareABuild, NEWEST_SHIPS),
         ] {
             breaks(
                 Newest {
                     variant: Variant::Proposed(mutation),
+                    bounds,
                 },
                 broken,
             );

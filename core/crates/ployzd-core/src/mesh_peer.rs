@@ -8,12 +8,12 @@ use std::{
 use crate::machine::{LocalMachine, LocalMachineError as Error};
 use futures_util::future::{join_all, try_join_all};
 use ployz_core::{
-    CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation, DockerVolume,
-    DockerVolumeName, InspectContainerRequest, InspectVolumeCopyRequest, ListContainersRequest,
-    ListVolumesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineId,
-    MachineName, MachineRpcClient, ManagementAddress, PoolRead, QualifiedService,
-    RecallVersionsRequest, RequestedServiceSpec, ResolvedServiceSpec, SpecChange, VersionMemory,
-    VersionsRecalled, VolumeCopy, VolumeCopyView, compare_specs, op,
+    BranchHead, CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation,
+    DockerVolume, DockerVolumeName, InspectContainerRequest, InspectVolumeCopyRequest,
+    ListContainersRequest, ListVolumesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
+    Machine, MachineId, MachineName, MachineRpcClient, ManagementAddress, PoolRead,
+    QualifiedService, RecallVersionsRequest, RequestedServiceSpec, ResolvedServiceSpec, SpecChange,
+    VersionMemory, VersionsRecalled, VolumeCopy, VolumeCopyView, compare_specs, op,
 };
 use tonic::transport::{Channel, Endpoint};
 
@@ -105,6 +105,14 @@ pub(crate) struct PeersRecalled {
     pub(crate) silent: Vec<MachineId>,
     /// A Server from before this memory answered.
     pub(crate) too_old: bool,
+}
+
+impl PeersRecalled {
+    /// The head each Server that answered knows, with this one's `own`.
+    pub(crate) fn heads(&self, own: Option<BranchHead>) -> Vec<BranchHead> {
+        let theirs = self.answers.iter().filter_map(|answer| answer.branch?.head);
+        theirs.chain(own).collect()
+    }
 }
 
 /// `None` from a daemon that doesn't serve the call.

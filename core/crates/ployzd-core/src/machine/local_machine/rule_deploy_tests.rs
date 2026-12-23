@@ -294,41 +294,77 @@ async fn a_verified_build_creates_after_its_token_expired_and_the_branch_moved()
         .unwrap();
 }
 
-/// A Server with Docker, asked for the fixture's build of `commit()` again and again.
+/// A Server with Docker, asked again and again for web's and api's builds of `commit()`
+/// under one rule.
 struct Rebuilt {
     fixture: Fixture,
     machine: super::LocalMachine,
-    proof: RuleProof,
+    rule: ployz_core::authority::AutoDeployRule,
     _docker: crate::docker::test_support::FakeDocker,
 }
 
+fn named(service: &str) -> Value {
+    let mut spec = spec();
+    spec["name"] = json!(service);
+    spec["container"]["image"] = json!(format!("ployz-build/{service}@sha256:{IMAGE}"));
+    spec
+}
+
+fn want_named(service: &str) -> ContainerWant {
+    let mut want = want("service_container", "k", &named(service));
+    if let ContainerWant::Running {
+        container: RunTarget::New(new),
+        ..
+    } = &mut want
+    {
+        let id = if service == "web" { "c" } else { "d" };
+        new.resolved_spec.service_id = ployz_core::ServiceId::parse(id.repeat(32)).unwrap();
+    }
+    want
+}
+
 impl Rebuilt {
-    /// The build of `commit()`, once a create read it as the head.
+    /// Both builds of `commit()`, once GitHub named it the head.
     async fn start() -> Self {
         let fixture = fixture().await;
         let (runtime, docker) =
             crate::docker::test_support::fake_runtime_with(Default::default()).await;
         let machine = fixture.machine.clone().with_containers(Some(runtime));
-        let rule = fixture.deploy_rule(3);
-        let claim = fixture.built(&rule, fixture.attest());
-        let proof = fixture.proof(&rule, &claim, token_for(&claim, "newest"));
-        let mut server = Self {
+        let mut rule = fixture.deploy_rule(3);
+        super::super::rule_grant::tests::with_api(&mut rule);
+        for service in &mut rule.services {
+            service.template = ployz_core::authority::rule::template(
+                &requested(&named(service.name.as_str())),
+                &Namespace::parse("app").unwrap(),
+            )
+            .unwrap();
+        }
+        let server = Self {
             fixture,
             machine,
-            proof,
+            rule,
             _docker: docker,
         };
-        let verified = server.present().await.unwrap().verified.unwrap();
-        server.proof = Fixture::offline(&server.proof, verified);
+        server.read(commit(), 0).await;
         server
     }
 
-    async fn present(&self) -> Result<RuleAdmitted, Error> {
+    /// Ask for a copy of `service` from its build of `commit()`, finished long ago.
+    async fn present(&self, service: &str) -> Result<RuleAdmitted, Error> {
+        let claim = BuildClaim {
+            service: ServiceName::parse(service).unwrap(),
+            ..self.fixture.built(&self.rule, self.fixture.attest())
+        };
+        let proof = self
+            .fixture
+            .proof(&self.rule, &claim, token_for(&claim, service));
+        let want = want_named(service);
+        let verified = self.fixture.issued(want.clone(), &proof).await;
         let (github, registry) = (github(commit()), NoRegistry);
         self.machine
             .admit_rule_deploy(
-                &want("service_container", "k", &spec()),
-                &self.proof,
+                &want,
+                &Fixture::offline(&proof, verified),
                 (&github, &registry),
                 now(),
                 &mut Budget::default(),
@@ -340,17 +376,16 @@ impl Rebuilt {
     /// A later build reads `head` from GitHub.
     async fn read(&self, head: CommitSha, seconds: u64) {
         let at = Timestamp::from_millis(Timestamp::now().as_millis() + seconds * 1000).unwrap();
-        let rule = self.fixture.deploy_rule(3);
         let read = ployz_decide::branch_head::read(head, at);
-        self.machine.saw_head(&rule, read).await.unwrap();
+        self.machine.saw_head(&self.rule, read).await.unwrap();
     }
 
-    async fn run(&self, id: u8, by: Option<&AdmittedBy>) -> ployz_core::ContainerId {
+    async fn run(&self, id: u8, service: &str, by: Option<&AdmittedBy>) -> ployz_core::ContainerId {
         let namespace = Namespace::parse("app").unwrap();
         let ContainerWant::Running {
             container: RunTarget::New(new),
             ..
-        } = want("service_container", "k", &spec())
+        } = want_named(service)
         else {
             unreachable!("a new container");
         };
@@ -373,11 +408,17 @@ impl Rebuilt {
 #[tokio::test]
 async fn a_finished_build_ships_only_while_its_commit_is_the_newest() {
     let server = Rebuilt::start().await;
-    server.present().await.unwrap();
+    server.present("web").await.unwrap();
     server.read(moved(), 1).await;
-    assert_eq!(refused(server.present().await.map(drop)), "a commit");
+    assert_eq!(refused(server.present("web").await.map(drop)), "a commit");
     server.read(commit(), 2).await;
-    server.present().await.unwrap();
+    server.present("web").await.unwrap();
+
+    // GitHub dates one answer a day ahead. The next push still ships.
+    server.read(moved(), 86_400).await;
+    assert_eq!(refused(server.present("web").await.map(drop)), "a commit");
+    server.read(commit(), 3).await;
+    server.present("web").await.unwrap();
 }
 
 /// The same commit ships again after its copy failed, and not after a later copy took over,
@@ -385,24 +426,50 @@ async fn a_finished_build_ships_only_while_its_commit_is_the_newest() {
 #[tokio::test]
 async fn a_retry_never_undoes_what_replaced_its_commit() {
     let server = Rebuilt::start().await;
-    let admitted = server.present().await.unwrap();
-    let copy = server.run(1, Some(&admitted.by)).await;
+    let admitted = server.present("web").await.unwrap();
+    let copy = server.run(1, "web", Some(&admitted.by)).await;
     server.remove(&copy).await;
-    let admitted = server.present().await.unwrap();
-    let copy = server.run(2, Some(&admitted.by)).await;
+    let admitted = server.present("web").await.unwrap();
+    let copy = server.run(2, "web", Some(&admitted.by)).await;
 
-    server.run(3, None).await;
-    server.present().await.unwrap();
+    server.run(3, "web", None).await;
+    server.present("web").await.unwrap();
     server.remove(&copy).await;
     server.read(commit(), 1).await;
     assert_eq!(
-        refused(server.present().await.map(drop)),
+        refused(server.present("web").await.map(drop)),
         "a version that still runs"
     );
 
     server.read(moved(), 2).await;
     server.read(commit(), 3).await;
-    server.present().await.unwrap();
+    server.present("web").await.unwrap();
+}
+
+/// web and api under one rule never answer for each other: api's rollback stands while web
+/// still runs the push, and an api that crashed on it can have it again after web was
+/// deployed by a person.
+#[tokio::test]
+async fn a_rule_s_services_never_answer_for_each_other() {
+    for api_crashed in [false, true] {
+        let server = Rebuilt::start().await;
+        let web = server.present("web").await.unwrap();
+        server.run(1, "web", Some(&web.by)).await;
+        let api = server.present("api").await.unwrap();
+        let api = server.run(2, "api", Some(&api.by)).await;
+        server.remove(&api).await;
+        if api_crashed {
+            server.run(3, "web", None).await;
+            server.present("api").await.unwrap();
+        } else {
+            server.run(3, "api", None).await;
+            assert_eq!(
+                refused(server.present("api").await.map(drop)),
+                "a version that still runs"
+            );
+            server.present("web").await.unwrap();
+        }
+    }
 }
 
 #[tokio::test]
