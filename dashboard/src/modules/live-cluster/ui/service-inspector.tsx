@@ -225,6 +225,17 @@ function ReplicasField({ service, disabled, onStage }: FieldProps) {
   );
 }
 
+/** A JSON secret on one line: JSON strings hold no raw line break, and logs can't hide a line as short as `{`. */
+function jsonOnOneLine(value: string): string {
+  if (!/^\s*[{[]/.test(value)) return value;
+  try {
+    JSON.parse(value);
+    return value.replace(/[\r\n]+/g, "");
+  } catch {
+    return value;
+  }
+}
+
 /** Why a variable named `key` can only be readable, or null when it can be sealed. */
 function whyReadable(key: string, cluster: string | null): string | null {
   if (cluster === null) return "Your servers hold no key to seal a secret to, so this variable will be readable.";
@@ -272,7 +283,7 @@ export function Variables({ namespace, cluster, sealed, service, disabled, onSta
     setSealing(true);
     try {
       const { sealValue } = await import("@ployz/sdk/authority");
-      const sealedValue = sealValue(cluster, identity, name, to).value;
+      const sealedValue = sealValue(cluster, identity, name, jsonOnOneLine(to)).value;
       sealed.add(sealedDigest(sealedValue));
       const also: PatchEdit[] = held === null ? [{ sealed_identity: { from: service.spec.container.sealed_identity ?? null, to: identity } }] : [];
       onStage({ var: { key: name, from, to: sealedValue } }, also);
@@ -315,7 +326,7 @@ export function Variables({ namespace, cluster, sealed, service, disabled, onSta
       <div className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex gap-2">
           <Input aria-label="Variable name" className="font-mono" placeholder="KEY" value={key} disabled={busy} onChange={(event) => setKey(event.target.value)} />
-          <Textarea aria-label="Variable value" rows={1} className={cn("min-h-8 min-w-0 py-1 font-mono", secret && "[-webkit-text-security:disc]")} placeholder="value"
+          <Textarea aria-label="Variable value" rows={1} className={cn("max-h-40 min-h-8 min-w-0 py-1 font-mono", secret && "[-webkit-text-security:disc]")} placeholder="value"
             autoComplete="off" spellCheck={false} value={value} disabled={busy} onChange={(event) => setValue(event.target.value)} />
         </div>
         <div className="flex items-center justify-between gap-2">

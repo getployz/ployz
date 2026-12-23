@@ -22,9 +22,9 @@ ployz set web.env.LOG_LEVEL=info
 ployz unset web.env.LOG_LEVEL
 ```
 
-Variables reach your service exactly as typed. `${{ postgres.DATABASE_URL }}` is passed as
-that text: references to another service's variables and generated values aren't available in this
-release.
+Variables arrive as typed, but the dashboard puts a JSON secret on one line.
+`${{ postgres.DATABASE_URL }}` stays that text: references to other services' variables and
+generated values don't exist yet.
 
 Ployz adds two variables of its own: `PLOYZ_MACHINE_ID`, the ID of the server a container runs on,
 in every container, and `PLOYZ_HOOK_PRE_DEPLOY=true` in a pre-deploy command's container. A service

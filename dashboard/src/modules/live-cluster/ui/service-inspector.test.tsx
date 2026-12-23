@@ -64,6 +64,13 @@ describe("Variables", () => {
     expect(staged).toEqual([{ var: { key: "TLS_KEY", from: null, to: "-----BEGIN KEY-----\nabcdef\n-----END KEY-----\n" } }]);
   });
 
+  it("seals an indented JSON key", async () => {
+    const staged = open();
+    set("GCP_KEY", '{\n  "type": "service_account",\n  "private_key": "-----BEGIN KEY-----\\nabc\\n"\n}\n');
+    await waitFor(() => expect(staged).toHaveLength(2));
+    expect(staged[1]).toMatchObject(sealedEdit("GCP_KEY", null));
+  });
+
   it("makes a readable variable secret in one click", async () => {
     const staged = open({ API_KEY: "hunter2-secret", PORT: "3000" });
     expect(screen.queryByRole("button", { name: "Make PORT secret" })).toBeNull();

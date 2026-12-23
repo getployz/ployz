@@ -259,7 +259,9 @@ pub fn sealed_value_problem(key: &str, value: &str) -> Option<&'static str> {
     } else if value.contains("${{") {
         Some("A secret can't contain ${{. Set it as a plain value instead.")
     } else if crate::scrub::has_short_row(value) {
-        Some("Each line of a multiline sealed value needs at least 6 characters.")
+        Some(
+            "Each line of a secret needs at least 6 characters, so logs can hide it. Put JSON on one line, or encode the value as base64.",
+        )
     } else if key.len() + value.len() + 2 > MAX_ENV_STRING {
         Some("Too long: a variable holds at most 128 KiB, name included.")
     } else {
