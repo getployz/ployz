@@ -13,10 +13,11 @@ use ployz_core::authority::{
 };
 use ployz_core::patch::{Base, Conflict, Overlay, Patch, Target, overlay};
 use ployz_core::{
-    AcquireDeployLeaseRequest, DeployEvent, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
-    DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
-    EnvironmentValues, ExecutionError, MachineId, MachineObservation, Namespace, Operator,
-    PlanOptions, ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceName,
+    AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
+    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
+    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen, MachineId,
+    MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
+    SealingPublicKey, ServiceContainer, ServiceMode, ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -170,24 +171,13 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         .map_err(crate::connect::rpc_error)?;
     let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
     for service in live.services() {
-        // A copy that stopped for good keeps the spec it ran; the running ones say
-        // what the Service is now, unless none runs.
-        let running: Vec<&ServiceContainer> = (service.containers.iter())
-            .filter(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime))
+        let copies: Vec<_> = (service.containers.iter())
+            .map(ServiceContainer::as_observation)
             .collect();
-        let copies = if running.is_empty() {
-            service.containers.iter().collect()
-        } else {
-            running
-        };
         specs
             .entry(service.identity.namespace.clone())
             .or_default()
-            .extend(
-                copies
-                    .into_iter()
-                    .map(|copy| copy.as_observation().resolved_spec.clone()),
-            );
+            .extend(current(copies).map(|copy| copy.resolved_spec.clone()));
     }
     Ok(Observed {
         machines,
@@ -195,6 +185,41 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         omitted: live.containers.omissions,
         specs,
     })
+}
+
+/// The copies whose specs say what their Service is now. A copy that stopped for good keeps
+/// the spec it ran, so the running ones say it, unless none runs. Once the newest spec serves
+/// whole, it alone does: a Deploy keeps an older copy beside it while a Server that is off
+/// may still route there, and a Server that was off comes back with its old copies.
+fn current(copies: Vec<&ContainerObservation>) -> impl Iterator<Item = &ContainerObservation> {
+    let running: Vec<_> = (copies.iter().copied())
+        .filter(|copy| crate::deploy::is_active_runtime(&copy.runtime))
+        .collect();
+    let newest = whole(&running);
+    let copies = if running.is_empty() { copies } else { running };
+    (copies.into_iter()).filter(move |copy| newest.is_none_or(|spec| copy.resolved_spec == *spec))
+}
+
+/// The spec of the newest copies of a Service, when as many as it asks for are routed.
+fn whole<'a>(running: &[&'a ContainerObservation]) -> Option<&'a ResolvedServiceSpec> {
+    let made = |copy: &ContainerObservation| copy.r#gen.unwrap_or(Gen::FIRST);
+    let latest = running.iter().map(|copy| made(copy)).max()?;
+    let mut newest = (running.iter())
+        .filter(|copy| made(copy) == latest)
+        .map(|copy| &copy.resolved_spec);
+    let spec = newest.next()?;
+    if newest.any(|other| other != spec) {
+        return None;
+    }
+    let routed: Vec<_> = (running.iter())
+        .filter(|copy| copy.resolved_spec == *spec && copy.rotation == Some(CopyRotation::In))
+        .map(|copy| copy.machine_id)
+        .collect();
+    let whole = match spec.mode {
+        ServiceMode::Replicated { replicas } => routed.len() >= replicas.get() as usize,
+        ServiceMode::Global => (running.iter()).all(|copy| routed.contains(&copy.machine_id)),
+    };
+    whole.then_some(spec)
 }
 
 /// The specs a Namespace's copies run, Sealed values as their ciphertext: what a Patch

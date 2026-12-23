@@ -211,9 +211,27 @@ export type LiveNamespace = {
 
 const ACTIVE = new Set(["running", "paused", "restarting"]);
 
+/** The spec of a Service's newest copies, when as many as it asks for are routed. */
+function whole(running: ReadonlyArray<ContainerObservation>): string | undefined {
+  const made = (copy: ContainerObservation) => copy.gen ?? 1;
+  const latest = Math.max(...running.map(made));
+  const newest = running.filter((copy) => made(copy) === latest);
+  const [first] = newest;
+  if (first === undefined) return undefined;
+  const spec = JSON.stringify(first.resolved_spec);
+  if (newest.some((copy) => JSON.stringify(copy.resolved_spec) !== spec)) return undefined;
+  const routed = running.filter((copy) => copy.rotation === "in" && JSON.stringify(copy.resolved_spec) === spec);
+  const { mode } = first.resolved_spec;
+  const enough = mode.mode === "replicated"
+    ? routed.length >= mode.replicas
+    : running.every((copy) => routed.some((other) => other.machine_id === copy.machine_id));
+  return enough ? spec : undefined;
+}
+
 /**
- * The spec each copy runs: a copy that stopped for good keeps the spec it ran, and the running ones say what the
- * Service is now, unless none runs. The same rule as `ployz_client::patch::read_live`.
+ * The specs that say what each Service is now: the running copies', unless none runs, and the newest alone once it
+ * serves whole. A Deploy keeps older copies beside it while a Server is off, and one that was off comes back with its
+ * own. The same rule as `ployz_client::patch::read_live`.
  */
 export function installedOf(copies: ReadonlyArray<ContainerObservation>): ResolvedServiceSpec[] {
   const byService = new Map<string, ContainerObservation[]>();
@@ -224,7 +242,10 @@ export function installedOf(copies: ReadonlyArray<ContainerObservation>): Resolv
   }
   return [...byService.values()].flatMap((group) => {
     const running = group.filter((copy) => ACTIVE.has(copy.runtime.state));
-    return (running.length > 0 ? running : group).map((copy) => copy.resolved_spec);
+    const newest = whole(running);
+    return (running.length > 0 ? running : group)
+      .map((copy) => copy.resolved_spec)
+      .filter((spec) => newest === undefined || JSON.stringify(spec) === newest);
   });
 }
 
