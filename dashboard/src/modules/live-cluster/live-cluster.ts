@@ -203,6 +203,8 @@ export type LiveNamespace = {
   readonly services: ReadonlyArray<LiveService>;
   /** The specs a Patch lands on, Sealed values as ciphertext, as `ployz deploy` reads them. */
   readonly installed: ReadonlyArray<ResolvedServiceSpec>;
+  /** `installed`, then the specs stopped copies keep: a review names whose secrets a change opens, and those still open. */
+  readonly holders: ReadonlyArray<ResolvedServiceSpec>;
   readonly volumes: ReadonlyArray<DockerVolume>;
   /** Whether every Server answered: otherwise a Service seen nowhere may run on one that didn't. */
   readonly complete: boolean;
@@ -254,11 +256,13 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
     service.copies.push(copy);
     services.set(id, service);
   }
+  const installed = installedOf(copies);
   const unanswered = answers.flatMap((answer) => "problem" in answer ? [{ name: answer.server.name, problem: answer.problem }] : []);
   return {
     namespace,
     services: [...services.values()].sort((left, right) => left.name.localeCompare(right.name)),
-    installed: installedOf(copies),
+    installed,
+    holders: [...new Set([...installed, ...copies.filter((copy) => copy.kind === "service_container").map((copy) => copy.resolved_spec)])],
     volumes: answers.flatMap((answer) => "volumes" in answer ? answer.volumes : [])
       .filter((volume) => volume.labels["ployz.namespace"] === namespace),
     complete: unanswered.length === 0,
