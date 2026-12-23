@@ -56,6 +56,15 @@ fn review(spec: RequestedServiceSpec, containers: Vec<ContainerObservation>) -> 
     asked.review().unwrap().remove(0)
 }
 
+/// The source mounted, who else runs, the data it says it holds, and whether it reaches the host.
+type Case = (
+    &'static str,
+    Value,
+    Vec<ContainerObservation>,
+    Option<&'static str>,
+    bool,
+);
+
 /// A hacked Cloud picks every field of a request. Only a Volume with no birth and no holder is
 /// new, and each other one reads as data, by the Service that has it.
 #[test]
@@ -80,7 +89,7 @@ fn only_a_volume_this_approval_made_reads_as_new() {
     let hidden = json!({"kind": "ordinary", "name": "data",
         "driver": {"name": "local", "options": {"type": "none", "o": "bind", "device": "/etc"}}});
     let external = |name: &str| json!({"kind": "external", "name": name});
-    let cases: [(&str, Value, Vec<ContainerObservation>, Option<&str>, bool); 12] = [
+    let cases: [Case; 12] = [
         (
             "no birth",
             source("provisioned", None),
