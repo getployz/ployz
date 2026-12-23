@@ -22,6 +22,10 @@ on:
         description: The commit to build, when not the run's own
         type: string
         default: ''
+    outputs:
+      artifact-id:
+        description: The packed archives and their checksums
+        value: ${{ jobs.pack.outputs.artifact-id }}
   workflow_dispatch:
 
 concurrency:
@@ -47,9 +51,9 @@ env:
   # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
   KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
   RUST_VERSION: 1.97.1
-  ZIG_VERSION: 0.13.0
   CARGO_ZIGBUILD_VERSION: 0.19.7
   GORELEASER_VERSION: 2.6.0
+  GORELEASER_CURRENT_TAG: ${{ inputs.release-tag }}
 
 defaults:
   run:
@@ -82,10 +86,9 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: ${{ matrix.rust_target }}
-      - uses: mlugg/setup-zig@53fc45b17fe98b52f92ee5ea08ff48a85a3e7eb7 # v1.2.2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-          use-cache: ${{ inputs.release-tag == '' }}
+      - run: |
+          bash scripts/install-zig.sh "$RUNNER_TEMP/zig"
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
         with:
           tool: cargo-zigbuild@${{ env.CARGO_ZIGBUILD_VERSION }}
@@ -202,6 +205,9 @@ jobs:
   macos-smoke:
     needs: [build-macos]
     runs-on: macos-15
+    env:
+      KACHE_S3_ACCESS_KEY_ID: ''
+      KACHE_S3_SECRET_ACCESS_KEY: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -218,6 +224,11 @@ jobs:
   pack:
     needs: [build-linux, macos-smoke]
     runs-on: ubuntu-latest
+    env:
+      KACHE_S3_ACCESS_KEY_ID: ''
+      KACHE_S3_SECRET_ACCESS_KEY: ''
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -242,6 +253,7 @@ jobs:
           cp linux/target/x86_64-unknown-linux-musl/release/sqlite-probe target/x86_64-unknown-linux-musl/release/
           cp linux/target/aarch64-unknown-linux-musl/release/sqlite-probe target/aarch64-unknown-linux-musl/release/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
         with:
           name: release-contracts
           path: |
@@ -252,6 +264,9 @@ jobs:
   linux-smoke:
     needs: [build-linux]
     runs-on: ubuntu-latest
+    env:
+      KACHE_S3_ACCESS_KEY_ID: ''
+      KACHE_S3_SECRET_ACCESS_KEY: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
