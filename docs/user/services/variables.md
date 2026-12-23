@@ -4,15 +4,15 @@ description: Give a service its settings and secrets as environment variables.
 ---
 
 Variables are environment variables your service reads when it starts, like `DATABASE_URL` or
-`LOG_LEVEL`. Each service has its own, in each environment. A secret is a variable sealed to your
-servers' key, so only your servers can read it.
+`LOG_LEVEL`. Each service has its own, in each environment. A secret is one only your servers can
+read.
 
 ## Add a variable
 
 1. Open your service on the canvas.
 2. Under **Variables**, enter the variable's name, like `LOG_LEVEL`, and its value.
-3. Tick **Secret** for a secret. Leave it unticked for a plain value anyone in your organization
-   can read.
+3. Leave **Secret** ticked, or untick it for a plain value anyone in your organization can read.
+   `PORT`, empty values and ones with `${{` must be plain.
 4. Click **Set variable**, then **Deploy** in the bottom bar.
 
 **Unset** on a variable removes it on your next deploy. From the CLI:
@@ -22,9 +22,9 @@ ployz set web.env.LOG_LEVEL=info
 ployz unset web.env.LOG_LEVEL
 ```
 
-Variables reach your service exactly as you typed them. A value like `${{ postgres.DATABASE_URL }}`
-is passed as that text: references to another service's variables and generated values aren't
-available in this release.
+Variables arrive as typed, but the dashboard puts a JSON secret on one line.
+`${{ postgres.DATABASE_URL }}` stays that text: references to other services' variables and
+generated values don't exist yet.
 
 Ployz adds two variables of its own: `PLOYZ_MACHINE_ID`, the ID of the server a container runs on,
 in every container, and `PLOYZ_HOOK_PRE_DEPLOY=true` in a pre-deploy command's container. A service
@@ -32,15 +32,19 @@ a push rule builds also gets `PORT=8080` unless you set it.
 
 ## Seal a secret
 
-A secret is sealed on your device, in the browser or the `ployz` CLI, and opened only on your
-servers. The dashboard never shows it again: it reads **secret** in the list, and setting the
-variable again replaces it. Your service still gets the real value when it deploys.
+A secret is sealed on your device, in the browser or the `ployz` CLI. The dashboard never shows it
+again: it reads **secret** in the list, and setting the variable again replaces it.
+
+To seal a plain variable, click **Make secret** on it, then **Deploy**. Earlier versions still show
+the old value, so replace it if it was private.
+
+In the CLI, add `--secret`:
 
 ```sh
 ployz set web.env.STRIPE_KEY --secret
 ```
 
-The CLI asks for the value without showing what you type, or reads it from stdin.
+The CLI prompts for the value, or reads it from stdin.
 
 - A new secret needs a server in your organization first. If your server's page says
   **Sealed values are locked**, run `sudo ployz recover` on it instead
@@ -49,10 +53,10 @@ The CLI asks for the value without showing what you type, or reads it from stdin
   connection. The CLI seals only to your cluster's key as
   [pinned on your computer](../servers/devices-and-keys.md#pin-your-clusters-key), so run
   `ployz device pin` before you seal with the CLI.
-- Your secrets open only on your servers. Each computer running `ployz` and each trusted passkey
-  can keep a [copy of the key](../servers/recovery-code.md) to open them again.
-- A review before you deploy shows a secret as `(secret)`, never its value, and one this
-  computer didn't seal as `(secret, not sealed on this computer)`.
+- Each computer running `ployz` and each trusted passkey can keep a
+  [copy of the key](../servers/recovery-code.md) to open your secrets again.
+- A review before you deploy shows a secret as `(secret)`, and one this computer didn't
+  seal as `(secret, not sealed on this computer)`.
 - Rolling back a service brings back the secrets that version ran, so set a rotated secret again
   after you roll back.
 

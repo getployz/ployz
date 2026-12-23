@@ -10,6 +10,7 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { Textarea } from "#/components/ui/textarea";
 import { toErrorMessage } from "#/lib/error-message";
+import { cn } from "#/lib/utils";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { portsAction } from "../domain-login";
 import { type CanvasService, stagedValue, stagedVars } from "../environment-model";
@@ -44,7 +45,9 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
   takenHosts: ReadonlySet<string>;
 }) {
   const { patch, stage } = useStaging(namespace);
-  const regions = [...new Set((useFleet()?.servers ?? []).flatMap((server) => server.region ?? []))];
+  const { sealed } = useLiveCluster();
+  const fleet = useFleet();
+  const regions = [...new Set((fleet?.servers ?? []).flatMap((server) => server.region ?? []))];
   const state = copiesState(service);
 
   /** Stage `edit` on a running Service, or fold it into a new one's draft. */
@@ -77,7 +80,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
         <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <Variables namespace={namespace} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onPorts={editPorts} />
         <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <HealthcheckField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
@@ -222,33 +225,74 @@ function ReplicasField({ service, disabled, onStage }: FieldProps) {
   );
 }
 
-function Variables({ namespace, service, disabled, onStage }: FieldProps & { namespace: string }) {
-  const { sealed } = useLiveCluster();
-  const fleet = useFleet();
+/** A JSON secret on one line: JSON strings hold no raw line break, and logs can't hide a line as short as `{`. */
+function jsonOnOneLine(value: string): string {
+  if (!/^\s*[{[]/.test(value)) return value;
+  try {
+    JSON.parse(value);
+    return value.replace(/[\r\n]+/g, "");
+  } catch {
+    return value;
+  }
+}
+
+/** Why a variable named `key` can only be readable, or null when it can be sealed. */
+function whyReadable(key: string, cluster: string | null): string | null {
+  if (cluster === null) return "Your servers hold no key to seal a secret to, so this variable will be readable.";
+  return key === "PORT" ? "PORT can't be sealed: Ployz reads it to route traffic." : null;
+}
+
+/** A Service's variables. A new one is sealed unless the person unticks Secret; a readable one stays so until they say. */
+export function Variables({ namespace, cluster, sealed, service, disabled, onStage }: FieldProps & {
+  namespace: string;
+  /** The Sealing Key to seal to. */
+  cluster: string | null;
+  /** Takes the digest of each value sealed here. */
+  sealed: Set<string>;
+}) {
   const running = service.spec.container.environment ?? {};
   const staged = stagedVars(service.edits);
   const keys = [...new Set([...Object.keys(running), ...staged.keys()])].sort();
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
-  const [secret, setSecret] = useState(false);
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const [sealing, setSealing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const busy = disabled || sealing;
+  const typed = key.trim();
+  const now = (name: string) => {
+    const change = staged.get(name);
+    return change !== undefined ? change.to : running[name];
+  };
+  const readable = whyReadable(typed, cluster);
+  const secret = readable === null && (picked ?? !isText(now(typed)));
+  const readableInEarlierVersions = [...staged.values()].filter((change) => isText(change.from) && isSecret(change.to)).map((change) => change.key);
 
-  const set = async (name: string, to: string | null, asSecret: boolean) => {
+  const clear = () => { setKey(""); setValue(""); setPicked(null); };
+  const stageText = (name: string, to: string | null) => {
     setProblem(null);
+    onStage({ var: { key: name, from: staged.get(name)?.from ?? running[name] ?? null, to } });
+  };
+  /** Seal `to` in this browser and stage it. Answers whether it was staged. */
+  const stageSecret = async (name: string, to: string): Promise<boolean> => {
+    setProblem(null);
+    if (cluster === null) return false;
     const from = staged.get(name)?.from ?? running[name] ?? null;
-    if (to === null || !asSecret) return onStage({ var: { key: name, from, to } });
-    const cluster = fleet?.cluster;
-    if (cluster === null || cluster === undefined) return setProblem("The server this browser entered by holds no Sealing Key to seal a secret to.");
     const held = stagedValue(service.edits, "sealed_identity")?.to ?? service.spec.container.sealed_identity ?? null;
     const identity: SealedIdentity = held ?? { organization: "standalone", environment: environmentId(namespace), service: crypto.randomUUID() };
+    setSealing(true);
     try {
       const { sealValue } = await import("@ployz/sdk/authority");
-      const sealedValue = sealValue(cluster, identity, name, to).value;
+      const sealedValue = sealValue(cluster, identity, name, jsonOnOneLine(to)).value;
       sealed.add(sealedDigest(sealedValue));
       const also: PatchEdit[] = held === null ? [{ sealed_identity: { from: service.spec.container.sealed_identity ?? null, to: identity } }] : [];
       onStage({ var: { key: name, from, to: sealedValue } }, also);
+      return true;
     } catch (error) {
       setProblem(toErrorMessage(error, "That secret couldn't be sealed."));
+      return false;
+    } finally {
+      setSealing(false);
     }
   };
 
@@ -258,7 +302,7 @@ function Variables({ namespace, service, disabled, onStage }: FieldProps & { nam
       <ul className="flex flex-col gap-1">
         {keys.map((name) => {
           const change = staged.get(name);
-          const shown = change !== undefined ? change.to : running[name];
+          const shown = now(name);
           return (
             <li key={name} className="flex items-center gap-2 text-sm">
               <span className="min-w-0 shrink-0 font-mono text-xs">{name}</span>
@@ -266,29 +310,39 @@ function Variables({ namespace, service, disabled, onStage }: FieldProps & { nam
                 {shownValue(shown ?? running[name])}
               </span>
               {change !== undefined ? <Badge variant="changed">{change.to === null ? "Unset" : "Staged"}</Badge> : null}
+              {isText(shown) && shown !== "" && whyReadable(name, cluster) === null
+                ? <Button variant="ghost" size="xs" disabled={busy} aria-label={`Make ${name} secret`} onClick={() => void stageSecret(name, shown)}>Make secret</Button> : null}
               {shown !== null && shown !== undefined
-                ? <Button variant="ghost" size="xs" disabled={disabled} onClick={() => void set(name, null, false)}>Unset</Button> : null}
+                ? <Button variant="ghost" size="xs" disabled={busy} onClick={() => stageText(name, null)}>Unset</Button> : null}
             </li>
           );
         })}
       </ul>
+      {readableInEarlierVersions.length > 0 ? (
+        <p className="text-xs text-warning">
+          Earlier versions still show the old value of <span className="font-mono">{readableInEarlierVersions.join(", ")}</span>. Replace it if it was private.
+        </p>
+      ) : null}
       <div className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex gap-2">
-          <Input aria-label="Variable name" className="font-mono" placeholder="KEY" value={key} disabled={disabled} onChange={(event) => setKey(event.target.value)} />
-          <Input aria-label="Variable value" className="font-mono" placeholder="value" type={secret ? "password" : "text"} value={value} disabled={disabled}
-            onChange={(event) => setValue(event.target.value)} />
+          <Input aria-label="Variable name" className="font-mono" placeholder="KEY" value={key} disabled={busy} onChange={(event) => setKey(event.target.value)} />
+          <Textarea aria-label="Variable value" rows={1} className={cn("max-h-40 min-h-8 min-w-0 py-1 font-mono", secret && "[-webkit-text-security:disc]")} placeholder="value"
+            autoComplete="off" spellCheck={false} value={value} disabled={busy} onChange={(event) => setValue(event.target.value)} />
         </div>
         <div className="flex items-center justify-between gap-2">
           <Label className="flex items-center gap-2 text-sm font-normal">
-            <Checkbox checked={secret} onCheckedChange={(checked) => setSecret(checked === true)} /> Secret
+            <Checkbox checked={secret} disabled={busy || readable !== null} onCheckedChange={(checked) => setPicked(checked === true)} /> Secret
           </Label>
-          <Button variant="outline" size="sm" disabled={disabled || key.trim() === ""} onClick={() => {
-            void set(key.trim(), value, secret).then(() => { setKey(""); setValue(""); });
+          <Button variant="outline" size="sm" disabled={busy || typed === ""} onClick={() => {
+            if (secret) return void stageSecret(typed, value).then((done) => { if (done) clear(); });
+            stageText(typed, value);
+            clear();
           }}>Set variable</Button>
         </div>
+        {readable !== null ? <p className="text-xs text-muted-foreground">{readable}</p> : null}
         {problem !== null ? <p role="alert" className="text-sm text-destructive">{problem}</p> : null}
       </div>
-      {isSecret(running[key]) ? <p className="text-xs text-muted-foreground">{key} holds a secret now. Setting it replaces it.</p> : null}
+      {isSecret(running[typed]) ? <p className="text-xs text-muted-foreground">{typed} holds a secret now. Setting it replaces it.</p> : null}
     </section>
   );
 }
