@@ -176,6 +176,9 @@ pub struct SnapshotTicked {
     pub pruned: Vec<String>,
     #[serde(default)]
     pub nearly_full: Vec<String>,
+    /// The Volume whose Mirror point a full Pool needs gone but a send still reads.
+    #[serde(default)]
+    pub sending: Option<DockerVolumeName>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

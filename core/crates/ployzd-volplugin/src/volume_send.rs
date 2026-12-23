@@ -58,30 +58,47 @@ pub struct Sending {
     pub total: Option<u64>,
 }
 
-static SENDS: Mutex<BTreeMap<(String, IpAddr), Sending>> = Mutex::new(BTreeMap::new());
+static SENDS: Mutex<BTreeMap<(String, IpAddr), (Sending, CancellationToken)>> =
+    Mutex::new(BTreeMap::new());
 
 pub fn sending(name: &DockerVolumeName, peer: IpAddr) -> Option<Sending> {
     SENDS
         .lock()
         .expect("send registry is not poisoned")
         .get(&(name.to_string(), peer.to_canonical()))
-        .copied()
+        .map(|(sending, _)| *sending)
+}
+
+/// Stops every send of Volume `name`; false when none runs.
+pub fn stop(name: &DockerVolumeName) -> bool {
+    let sends = SENDS.lock().expect("send registry is not poisoned");
+    let mut stopped = false;
+    for (_, (_, stop)) in sends.iter().filter(|((sent, _), _)| sent == name.as_str()) {
+        stop.cancel();
+        stopped = true;
+    }
+    stopped
 }
 
 struct SendProgressGuard((String, IpAddr));
 
 impl SendProgressGuard {
-    fn start(name: &DockerVolumeName, peer: IpAddr, total: Option<u64>) -> Self {
+    fn start(
+        name: &DockerVolumeName,
+        peer: IpAddr,
+        total: Option<u64>,
+    ) -> (Self, CancellationToken) {
         let key = (name.to_string(), peer.to_canonical());
+        let stop = CancellationToken::new();
         SENDS
             .lock()
             .expect("send registry is not poisoned")
-            .insert(key.clone(), Sending { sent: 0, total });
-        Self(key)
+            .insert(key.clone(), (Sending { sent: 0, total }, stop.clone()));
+        (Self(key), stop)
     }
 
     fn add(&self, bytes: usize) {
-        if let Some(sending) = SENDS
+        if let Some((sending, _)) = SENDS
             .lock()
             .expect("send registry is not poisoned")
             .get_mut(&self.0)
@@ -281,7 +298,16 @@ async fn send_stream(
         )));
     }
     let args = stream_args(programs, stream, &point.dataset).await?;
-    let counted = SendProgressGuard::start(&stream.name, peer, estimate(programs, &args).await?);
+    let (counted, stopped) =
+        SendProgressGuard::start(&stream.name, peer, estimate(programs, &args).await?);
+    let removed = async move {
+        tokio::select! {
+            reason = removed => reason,
+            () = stopped.cancelled() => io::ErrorKind::ConnectionAborted,
+        }
+    }
+    .boxed()
+    .shared();
     #[expect(
         clippy::disallowed_methods,
         reason = "begin::READ_BOUND bounds the first record, then removal or hang-up stops the child"
@@ -810,54 +836,63 @@ esac
     }
 
     #[tokio::test]
-    async fn removal_stops_a_send_even_when_the_reader_stalls_after_begin() {
+    async fn removal_or_a_full_pool_stops_a_send_even_when_the_reader_stalls_after_begin() {
         use futures_util::StreamExt;
         use nix::{sys::stat::Mode, unistd::mkfifo};
         use tokio::{io::AsyncReadExt, net::unix::pipe};
 
-        let dir = TestDir::new("held-send");
-        let removed = CancellationToken::new();
-        let (zfs, zpool) = programs(&dir, POOLS);
-        let sender = Sender {
-            programs: Programs {
-                zfs,
-                zpool,
-                plugin: Plugin::at(plugin(&dir)),
-            },
-            recipients: ToAll(removed.clone()),
-        };
-        let path = dir.0.join("zfs.child");
-        mkfifo(&path, Mode::S_IRWXU).unwrap();
-        let mut child = pipe::OpenOptions::new().open_receiver(path).unwrap();
-        let response = send(
-            State(sender.clone()),
-            ConnectInfo(SocketAddr::new(MEMBER, 1)),
-            Request::get("/volume-send/data?target=w-1-2")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let mut body = response.into_body().into_data_stream();
-        assert_eq!(
-            body.next().await.unwrap().unwrap().len(),
-            begin::RECORD_BYTES
-        );
-        assert!(body.next().await.unwrap().is_ok());
-        removed.cancel();
-        assert_eq!(child.read(&mut [0]).await.unwrap(), 0);
-        assert!(body.next().await.unwrap().is_err());
-        for request in [
-            Request::get("/volume-bound/data")
-                .body(Body::empty())
-                .unwrap(),
-            Request::post(protocol::MIRROR_PATH)
-                .body(Body::from(r#"{"name":"data","slot":"1"}"#))
-                .unwrap(),
-        ] {
-            let peer = ConnectInfo(SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 1)));
-            let response = send(State(sender.clone()), peer, request).await;
-            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        for full_pool in [true, false] {
+            let dir = TestDir::new("held-send");
+            let removed = CancellationToken::new();
+            let (zfs, zpool) = programs(&dir, POOLS);
+            let sender = Sender {
+                programs: Programs {
+                    zfs,
+                    zpool,
+                    plugin: Plugin::at(plugin(&dir)),
+                },
+                recipients: ToAll(removed.clone()),
+            };
+            let path = dir.0.join("zfs.child");
+            mkfifo(&path, Mode::S_IRWXU).unwrap();
+            let mut child = pipe::OpenOptions::new().open_receiver(path).unwrap();
+            let response = send(
+                State(sender.clone()),
+                ConnectInfo(SocketAddr::new(MEMBER, 1)),
+                Request::get("/volume-send/data?target=w-1-2")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut body = response.into_body().into_data_stream();
+            assert_eq!(
+                body.next().await.unwrap().unwrap().len(),
+                begin::RECORD_BYTES
+            );
+            assert!(body.next().await.unwrap().is_ok());
+            if full_pool {
+                assert!(stop(&DockerVolumeName::parse("data").unwrap()));
+            } else {
+                removed.cancel();
+            }
+            assert_eq!(child.read(&mut [0]).await.unwrap(), 0);
+            assert!(body.next().await.unwrap().is_err());
+            if full_pool {
+                continue;
+            }
+            for request in [
+                Request::get("/volume-bound/data")
+                    .body(Body::empty())
+                    .unwrap(),
+                Request::post(protocol::MIRROR_PATH)
+                    .body(Body::from(r#"{"name":"data","slot":"1"}"#))
+                    .unwrap(),
+            ] {
+                let peer = ConnectInfo(SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 1)));
+                let response = send(State(sender.clone()), peer, request).await;
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            }
         }
     }
 

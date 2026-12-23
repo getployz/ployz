@@ -1,5 +1,5 @@
 use axum::{Json, extract::State};
-use ployz_core::{Namespace, PreviewNamespace, RpcError, SnapshotGuid};
+use ployz_core::{DockerVolumeName, Namespace, PreviewNamespace, RpcError, SnapshotGuid};
 use ployz_decide::backup::Since;
 use ployz_decide::snapshots::{
     self, BackupKeeper, Kind, Listed, Pressure, backup_released, pool_pressure, prune, share_limit,
@@ -494,27 +494,25 @@ impl VolumeStorage {
         }
         let after = snapshot_bytes(&pool, &self.datasets(&pool).await?);
         room.released(snapshot_bytes(&pool, &datasets).saturating_sub(after));
-        ticked.pruned.extend(
-            self.prune_pool(&pool, &datasets, room, &request.keep)
-                .await?,
-        );
+        self.prune_pool(&pool, &datasets, room, &request.keep, &mut ticked)
+            .await?;
         Ok(ticked)
     }
 
     /// Deletes snapshots of a pressed Pool's Volumes, one at a time in the order of
     /// [`spares`], until the Pool holds what is set aside for its live Volumes. The points
-    /// Mirrors hold go before the last ones, a Volume's newest and those a person took, which
-    /// stay for this pass while such a point is still being sent.
+    /// Mirrors hold go before the last ones, a Volume's newest and those a person took. It stops
+    /// at one still being sent, so the daemon ends that send and asks again.
     async fn prune_pool(
         &self,
         pool: &MachinePool,
         datasets: &[Dataset],
         mut room: Room,
         keep: &[SnapshotGuid],
-    ) -> Result<Vec<String>> {
-        let mut pruned = Vec::new();
+        ticked: &mut SnapshotTicked,
+    ) -> Result<()> {
         if room.pressure()? == Pressure::Calm {
-            return Ok(pruned);
+            return Ok(());
         }
         let layout = DatasetLayout::of(pool);
         let mut writers = Vec::new();
@@ -539,9 +537,13 @@ impl VolumeStorage {
                     Ok(Some(Spent::Gone(point))) => {
                         let after = self.used_by_snapshots(dataset).await?;
                         room.released(before.saturating_sub(after));
-                        pruned.push(point);
+                        ticked.pruned.push(point);
                     }
-                    Ok(Some(Spent::Sending)) => return Ok(pruned),
+                    Ok(Some(Spent::Sending)) => {
+                        ticked.sending = (layout.place(dataset).writer_root())
+                            .and_then(|name| DockerVolumeName::parse(name).ok());
+                        return Ok(());
+                    }
                     Ok(None) => drop(mirroring.pop()),
                     Err(error) => {
                         tracing::warn!(%error, dataset, "couldn't let go of a mirror's point in a full pool");
@@ -563,9 +565,9 @@ impl VolumeStorage {
                 continue;
             }
             room.released(before.saturating_sub(self.used_by_snapshots(dataset).await?));
-            pruned.push(snapshot);
+            ticked.pruned.push(snapshot);
         }
-        Ok(pruned)
+        Ok(())
     }
 
     /// Deletes at most `at_most` of the snapshots `root` keeps no longer, the oldest first.

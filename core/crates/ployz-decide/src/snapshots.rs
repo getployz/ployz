@@ -199,6 +199,12 @@ pub struct Listed<P> {
     pub held: bool,
 }
 
+/// Where a Volume's newest snapshot is in `listed`. A Mirror's own points are no one's
+/// restore point, so none counts.
+fn newest<P>(listed: &[Listed<P>]) -> Option<usize> {
+    (listed.iter()).position(|snapshot| Kind::of(&snapshot.name).is_some())
+}
+
 /// The snapshots a Volume lets go, each list oldest first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Prune {
@@ -220,8 +226,9 @@ pub fn prune<P: PartialEq>(
     preview: bool,
     now: i64,
 ) -> Prune {
+    let newest = newest(listed);
     let maygo = |index: usize, snapshot: &Listed<P>| {
-        index > 0
+        Some(index) != newest
             && !snapshot.held
             && !keep.contains(&snapshot.point)
             && Kind::of(&snapshot.name).is_some_and(|kind| kind.kept(preview).is_some())
@@ -285,15 +292,14 @@ impl Spare {
 
 /// The order a pressed Pool lets its Volumes' snapshots go in, one at a time until it is no
 /// longer pressed. The newest go first, whichever Volume they are of, so writes that fill the
-/// Pool cost the snapshots taken since and not the older ones. A Mirror's own points are no
-/// one's restore point, so none counts as its Volume's newest.
+/// Pool cost the snapshots taken since and not the older ones.
 #[must_use]
 pub fn spares<P: PartialEq>(volumes: &[Vec<Listed<P>>], keep: &[P]) -> Vec<Spare> {
     let mut spares: Vec<Spare> = volumes
         .iter()
         .enumerate()
         .flat_map(|(volume, listed)| {
-            let newest = (listed.iter()).position(|snapshot| Kind::of(&snapshot.name).is_some());
+            let newest = newest(listed);
             listed
                 .iter()
                 .enumerate()
@@ -468,6 +474,8 @@ mod tests {
             held.held = true;
         }
         let mirrored = listed(&["w-0-9", "hourly-1"]);
+        let half = prune(&mirrored, &[], Pressure::Volume, false, 0);
+        assert_eq!(half, Prune::default());
         let gone: Vec<String> = spares(&[snapshots, mirrored], &[2])
             .into_iter()
             .filter(|spare| spare.goes(Pressure::Pool))

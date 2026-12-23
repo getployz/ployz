@@ -18,8 +18,8 @@ use crate::{
         FenceRequest, MIRROR_HOLD_PREFIX as HOLD_PREFIX, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE,
         MIRROR_LAND_ROUTE, MIRROR_POINT_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE, MirrorHold,
         MirrorHoldRequest, MirrorHoldsRequest, MirrorPointRequest, MirrorSeen, MirrorStartRequest,
-        MirrorStarted, MirrorStopRequest, VOLUME_FENCE_ROUTE, VOLUME_INSPECT_ROUTE,
-        VOLUME_USAGE_ROUTE, VolumeUsageRequest,
+        MirrorStarted, MirrorStopRequest, SNAPSHOT_TICK_ROUTE, SnapshotTickRequest, SnapshotTicked,
+        VOLUME_FENCE_ROUTE, VOLUME_INSPECT_ROUTE, VOLUME_USAGE_ROUTE, VolumeUsageRequest,
     },
     volume_send::protocol::{MirrorAsk as Ask, mirror_url},
 };
@@ -424,17 +424,23 @@ impl LocalMachine {
                 _ = ticks.tick() => {}
             }
             let hour = chrono::Utc::now().format("%Y%m%d%H").to_string();
-            let ticked: Result<crate::volume_copy::SnapshotTicked, Error> = self
-                .plugin
-                .call(
-                    crate::volume_copy::SNAPSHOT_TICK_ROUTE,
-                    &crate::volume_copy::SnapshotTickRequest {
-                        hour,
-                        keep: Vec::new(),
-                    },
-                )
-                .await
-                .map_err(Into::into);
+            let mut ticked = self.snapshot_tick(&hour).await;
+            for _ in 0..3 {
+                let Ok(SnapshotTicked {
+                    sending: Some(volume),
+                    pruned,
+                    ..
+                }) = &ticked
+                else {
+                    break;
+                };
+                if !crate::volume_send::stop(volume) {
+                    break;
+                }
+                tracing::info!(%volume, ?pruned, "stopped a Mirror's copy to make room in a full Pool");
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                ticked = self.snapshot_tick(&hour).await;
+            }
             match ticked {
                 Ok(ticked) => {
                     for volume in &ticked.nearly_full {
@@ -452,6 +458,14 @@ impl LocalMachine {
                 tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the Volume loop's backups failed");
             }
         }
+    }
+
+    async fn snapshot_tick(&self, hour: &str) -> Result<SnapshotTicked, Error> {
+        let request = SnapshotTickRequest {
+            hour: hour.to_owned(),
+            keep: Vec::new(),
+        };
+        Ok(self.plugin.call(SNAPSHOT_TICK_ROUTE, &request).await?)
     }
 
     /// Every 15 minutes until `shutdown`, a pull for each Mirror this Server holds points
