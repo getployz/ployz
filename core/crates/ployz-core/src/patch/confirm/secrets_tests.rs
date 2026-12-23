@@ -160,6 +160,16 @@ fn every_secret_a_change_newly_opens_is_named_with_whose_it_is() {
         web.pre_deploy = hook(Some(inside(vec![password()])), "migrate");
         web
     };
+    let unnamed = || {
+        let mut web = reader();
+        web.container.sealed_identity = None;
+        web
+    };
+    let holder_elsewhere = || {
+        let mut web = web();
+        web.container.sealed_identity = Some(elsewhere(WEB));
+        web
+    };
     let changed_hook = |to| {
         Edit::PreDeploy(Change {
             from: reader().pre_deploy,
@@ -389,6 +399,62 @@ fn every_secret_a_change_newly_opens_is_named_with_whose_it_is() {
                 ],
             ),
             vec!["web (000000000000) reads db's secrets: DB_PASSWORD"],
+        ),
+        (
+            "an identity one copy already has, on a Service that reads another's",
+            vec![(WEB, unnamed()), (WEB, reader()), (DB, db())],
+            edited(WEB, "web", vec![opens_for(None, identity(WEB))]),
+            vec![
+                "web (000000000000) reads db's secrets: DB_PASSWORD",
+                "web (000000000000) starts with saved secrets sealed under an identity none of your Servers' Services has: TOKEN",
+            ],
+        ),
+        (
+            "another Environment's identity one copy already has",
+            vec![(WEB, web()), (WEB, holder_elsewhere()), (DB, db())],
+            edited(
+                WEB,
+                "web",
+                vec![opens_for(Some(identity(WEB)), elsewhere(WEB))],
+            ),
+            vec!["web (000000000000) opens secrets sealed for another Environment: TOKEN"],
+        ),
+        (
+            "an identity that opens a value the Service holds and couldn't open",
+            vec![
+                (
+                    WEB,
+                    spec(
+                        "web",
+                        Some(identity(WEB)),
+                        vec![("OLD_TOKEN", whole(of(GONE, "OLD_TOKEN")))],
+                    ),
+                ),
+                (DB, db()),
+            ],
+            edited(
+                WEB,
+                "web",
+                vec![opens_for(Some(identity(WEB)), identity(GONE))],
+            ),
+            vec![
+                "web (000000000000) reads secrets that belong to a Service your Servers don't list: OLD_TOKEN",
+            ],
+        ),
+        (
+            "a first secret one copy already has",
+            vec![(WEB, spec("web", None, vec![])), (WEB, web())],
+            edited(
+                WEB,
+                "web",
+                vec![
+                    opens_for(None, identity(WEB)),
+                    set("TOKEN", whole(of(WEB, "TOKEN"))),
+                ],
+            ),
+            vec![
+                "web (000000000000) starts with saved secrets sealed under an identity none of your Servers' Services has: TOKEN",
+            ],
         ),
         (
             "a value only a stopped copy read",

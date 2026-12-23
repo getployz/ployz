@@ -34,9 +34,10 @@ impl Opened {
         }
     }
 
-    /// What `edits` make Service `id` open beyond what every copy they land on opens. Only the
-    /// copies say what was open, since an edit also lands where its `from` isn't what runs. A
-    /// copy they don't land on, such as one that stopped before a later Deploy, says nothing
+    /// What `edits` make a copy of Service `id` open that it didn't. Each copy they land on is
+    /// judged by itself, since copies can differ, and an edit also lands where its `from`
+    /// isn't what runs. A copy whose identity changes may open anything it holds anew. A copy
+    /// the edits don't land on, such as one that stopped before a later Deploy, says nothing
     /// of what the Service opens now.
     pub(super) fn by_edits(id: ServiceId, edits: &[Edit], base: &Base) -> Self {
         let copies: Vec<(RequestedServiceSpec, RequestedServiceSpec)> = (base.services())
@@ -63,35 +64,30 @@ impl Opened {
             was.extend(held.filter(|held| !was.contains(held)).cloned());
         }
         let now = match identity {
-            Some(change) => change.to.clone(),
+            Some(change) => {
+                was.retain(|held| Some(held) != change.to.as_ref());
+                change.to.clone()
+            }
             None => was.first().cloned(),
         };
-        let moved = identity.is_some()
-            && !was.iter().any(|was| {
-                now.as_ref().is_some_and(|now| {
-                    (&was.organization, was.environment) == (&now.organization, now.environment)
-                })
-            });
-        let mut to: Vec<&SealedValue> = edits.iter().flat_map(set_by).collect();
-        if moved {
-            to.extend(copies.iter().flat_map(|(_, now)| sealed_in(now)));
+        let mut values: Vec<SealedValue> = Vec::new();
+        for (was, now) in &copies {
+            let moved = was.container.sealed_identity != now.container.sealed_identity;
+            values.extend(
+                sealed_in(now)
+                    .filter(|value| moved || !sealed_in(was).any(|held| held == *value))
+                    .cloned(),
+            );
         }
-        let held = |value: &&SealedValue| {
-            !moved
-                && !copies.is_empty()
-                && (copies.iter()).all(|(was, _)| sealed_in(was).any(|held| held == *value))
-        };
+        if copies.is_empty() {
+            values.extend(edits.iter().flat_map(set_by).cloned());
+        }
         Self {
             id: Some(id),
-            values: to
-                .iter()
-                .copied()
-                .filter(|value| !held(value))
-                .cloned()
-                .collect(),
             was,
             now,
             adopted: identity.is_some(),
+            values,
         }
     }
 
