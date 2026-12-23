@@ -676,7 +676,8 @@ async fn a_copy_of_a_volume_expires_without_a_signature() {
     assert!(!left.contains(&slot) && !left.contains(&copy), "{left:?}");
 }
 
-/// A signature covers one delete: restored and deleted again with none, the Volume waits.
+/// A signature covers one delete: restored and deleted again with none, or with the one signed
+/// before the restore, the Volume waits.
 #[tokio::test]
 async fn a_signed_root_restored_and_deleted_again_unsigned_waits() {
     let test = test_dir();
@@ -690,6 +691,14 @@ async fn a_signed_root_restored_and_deleted_again_unsigned_waits() {
     let again = trashed_one(&test, "root");
 
     assert_eq!(property(&test, &again, "ployz:trash-signed"), None);
+
+    let now = plugin.clock.load(Ordering::SeqCst) / 1000;
+    for (signed_at, counts) in [(now, false), (now + 1, true)] {
+        let request = json!({"deleted": "zfs:77:0", "signed_at": signed_at});
+        let signed = plugin.post("/Ployz.Trash.Sign", request).await;
+        let entry = counts.then(|| id_of(&again));
+        assert_eq!(signed.pointer("/Ok"), Some(&json!(entry)), "{signed_at}");
+    }
 }
 
 /// A clock that jumps a year ahead adds one hour, and one that steps back adds none: 167

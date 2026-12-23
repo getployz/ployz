@@ -5,8 +5,9 @@ use clap::{ArgMatches, Command};
 use ployz_core::cloud_contract::MIN_MANAGED_VOLUME_BYTES;
 use ployz_core::patch::Patch;
 use ployz_core::{
-    DockerVolumeName, Hint, ProvisionedVolumeMaximumBytes, RawVolumeSource, RequestedServiceSpec,
-    ServiceName, VolumeBirth,
+    DeployOperation, DeployOutcome, DockerVolumeName, ExecutionError, FailedOperation, Hint,
+    MachineId, ProvisionedVolumeMaximumBytes, RawVolumeSource, RequestedServiceSpec, ServiceName,
+    VolumeBirth,
 };
 use serde_json::json;
 
@@ -196,14 +197,22 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
         if !succeeded {
-            return Err(out.failed_after(
-                answer,
+            let refused = match deployed.map(|deployed| deployed.outcome) {
+                Some(DeployOutcome::Failed { failed, .. }) => first_copy_refused(&failed, |id| {
+                    (machines.iter())
+                        .find(|machine| machine.machine.id == *id)
+                        .map(|machine| machine.machine.name.to_string())
+                }),
+                _ => None,
+            };
+            let unfinished = refused.unwrap_or_else(|| {
                 Error::coded(
                     ployz_core::RpcErrorCode::Internal,
-                    "The Volume's first copy didn't finish; run the same command again.",
+                    "The Volume's first copy didn't finish.",
                 )
-                .outcome(),
-            ));
+            });
+            let unfinished = unfinished.hint(crate::cli::Rerun::again(root));
+            return Err(out.failed_after(answer, unfinished.outcome()));
         }
         Ok(out.done(
             &answer,
@@ -212,6 +221,36 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                 started.join(", ")
             ),
         )?)
+    })
+}
+
+/// A Server's refusal of a first copy in its own words, with the command that clears its Trash
+/// from here when that is what holds the room.
+fn first_copy_refused(
+    failed: &FailedOperation<ExecutionError>,
+    server: impl Fn(&MachineId) -> Option<String>,
+) -> Option<Error> {
+    let FailedOperation::Operation {
+        operation: DeployOperation::PrepareVolumes { machine_id, .. },
+        error: ExecutionError::Machine { error, .. },
+    } = failed
+    else {
+        return None;
+    };
+    let server = server(machine_id).unwrap_or_else(|| machine_id.to_string());
+    let refused = Error::coded(
+        error.code.clone(),
+        format!(
+            "{server} didn't make the Volume's first copy: {}",
+            error.message
+        ),
+    );
+    Some(match error.message.contains("ployz volume trash empty") {
+        true => refused.hint(Hint::Next(format!(
+            "ployz volume trash empty --server {}",
+            shell_words::quote(&server)
+        ))),
+        false => refused,
     })
 }
 
