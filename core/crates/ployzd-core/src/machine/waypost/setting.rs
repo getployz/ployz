@@ -25,6 +25,13 @@ use crate::machine::LocalMachineRecord;
 
 const MAX_SETTINGS: usize = super::directory::MAX_ITEMS / 4;
 const MAX_SETTING_BYTES: usize = super::directory::MAX_BYTES / 16;
+/// The part of that room only a change a person just signed may use.
+const SIGNED_SETTINGS: usize = MAX_SETTINGS / 4;
+const SIGNED_BYTES: usize = MAX_SETTING_BYTES / 4;
+/// Room outside the settings budget that only the ends of rules use, half of what
+/// `reserve_join` leaves for withdrawals.
+const MAX_ENDS: usize = MAX_SETTINGS / 2;
+const MAX_END_BYTES: usize = super::directory::MAX_BYTES / 8;
 /// A rule and its specs ride in one Waypost fact, beside the setting's signature and
 /// the changes it replaces.
 pub(crate) const MAX_RULE_BYTES: usize = super::directory::MAX_ITEM - 8 * 1024;
@@ -364,29 +371,102 @@ fn heads<'d>(history: &'d Directory, subject: Subject<'_>) -> Vec<(&'d Id, &'d S
     settings::heads(settings(history), |s| s.value.subject() == subject)
 }
 
-impl Directory {
-    /// Settings may never take the room membership keeps for withdrawals.
-    pub(in crate::machine) fn setting_room(&self) -> io::Result<(usize, usize)> {
-        let mut count = 0;
-        let mut bytes = 0;
-        for (_, item) in settings(self).filter(|(_, item)| !witness(item)) {
-            count += 1;
-            bytes += serde_json::to_vec(item)?.len();
+/// Whose room a change takes. Every replica reads the same answer from the change and the
+/// changes it replaces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::machine) enum Share {
+    /// Membership's room, so a full budget never stops a withdrawal.
+    Witness,
+    End,
+    Signed,
+    /// Anything an Operator can write with no new signature, a restated rule included.
+    Unsigned,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Left {
+    count: usize,
+    bytes: usize,
+}
+
+impl Left {
+    fn take(&mut self, size: usize) -> bool {
+        let left = self.count.checked_sub(1).zip(self.bytes.checked_sub(size));
+        if let Some((count, bytes)) = left {
+            *self = Self { count, bytes };
         }
-        Ok((
-            MAX_SETTINGS.saturating_sub(count),
-            MAX_SETTING_BYTES.saturating_sub(bytes),
-        ))
+        left.is_some()
+    }
+}
+
+/// The room a history has left for settings.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::machine) struct SettingRoom {
+    settings: Left,
+    ends: Left,
+}
+
+impl SettingRoom {
+    /// Take what a change needs. A change that does not fit takes nothing.
+    pub(in crate::machine) fn take(&mut self, share: Share, item: &Setting) -> io::Result<bool> {
+        let left = match share {
+            Share::Witness => return Ok(true),
+            Share::End => &mut self.ends,
+            Share::Signed | Share::Unsigned => &mut self.settings,
+        };
+        Ok(left.take(serde_json::to_vec(item)?.len()))
     }
 
-    /// A witness takes membership's room, never the settings budget, so a full
-    /// budget never stops a withdrawal.
-    pub(in crate::machine) fn setting_size(fact: &Fact) -> io::Result<Option<usize>> {
-        match fact {
-            Fact::Setting(item) if witness(item) => Ok(None),
-            Fact::Setting(item) => Ok(Some(serde_json::to_vec(item)?.len())),
-            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => Err(invalid()),
+    /// Whether signed changes still have the part kept for them. Only a writer asks, so
+    /// replicas take the same changes as Servers that keep no such part.
+    pub(in crate::machine) fn keeps_signed(&self) -> bool {
+        self.settings.count >= SIGNED_SETTINGS && self.settings.bytes >= SIGNED_BYTES
+    }
+}
+
+impl Directory {
+    /// Whose room `item` takes. Every change in its `after` must be held.
+    pub(in crate::machine) fn share(&self, item: &Setting) -> Share {
+        match &item.value {
+            Value::Witness { .. } => Share::Witness,
+            Value::Bucket(_) => Share::Signed,
+            Value::Rule(held) => {
+                let restated = item
+                    .after
+                    .iter()
+                    .filter_map(|id| setting(self, id))
+                    .any(|prior| prior.value == item.value);
+                if restated {
+                    Share::Unsigned
+                } else if held.body().is_ok_and(|body| body.ended) {
+                    Share::End
+                } else {
+                    Share::Signed
+                }
+            }
+            Value::Name(_)
+            | Value::Doors(_)
+            | Value::Certificate { .. }
+            | Value::Ingress { .. } => Share::Unsigned,
         }
+    }
+
+    /// Settings may never take the room membership keeps for withdrawals.
+    pub(in crate::machine) fn setting_room(&self) -> io::Result<SettingRoom> {
+        let mut room = SettingRoom {
+            settings: Left {
+                count: MAX_SETTINGS,
+                bytes: MAX_SETTING_BYTES,
+            },
+            ends: Left {
+                count: MAX_ENDS,
+                bytes: MAX_END_BYTES,
+            },
+        };
+        for (_, item) in settings(self) {
+            room.take(self.share(item), item)?;
+        }
+        Ok(room)
     }
 }
 

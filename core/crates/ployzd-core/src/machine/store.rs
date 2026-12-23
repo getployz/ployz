@@ -888,8 +888,8 @@ impl LocalMachineStore {
         value: super::waypost::setting::Value,
     ) -> Result<bool, StoreError> {
         use super::waypost::{
-            directory::{Directory, Fact},
-            setting::{Admission, Setting},
+            directory::Fact,
+            setting::{Admission, Setting, Share},
         };
         let record = &self.record;
         if record.phase() != LocalMachinePhase::Participating || record.assignments().is_empty() {
@@ -902,12 +902,16 @@ impl LocalMachineStore {
         if record.admit_setting(&item, &record.history, false) != Admission::Accept {
             return Err(StoreError::NotParticipating);
         }
-        let item = Fact::Setting(Box::new(item));
-        let (count, bytes) = record.history.setting_room()?;
-        if count == 0 || Directory::setting_size(&item)?.is_some_and(|size| size > bytes) {
-            return Err(io::Error::other("the Cluster's settings history is full").into());
+        let share = record.history.share(&item);
+        let mut room = record.history.setting_room()?;
+        if !room.take(share, &item)? || (share == Share::Unsigned && !room.keeps_signed()) {
+            return Err(if share == Share::End {
+                StoreError::RuleEndsFull
+            } else {
+                StoreError::SettingsFull
+            });
         }
-        self.commit_facts(vec![item])?;
+        self.commit_facts(vec![Fact::Setting(Box::new(item))])?;
         Ok(true)
     }
 
@@ -2053,6 +2057,14 @@ pub enum StoreError {
     GrantMoved(DeviceCode),
     #[error("Key {0} is a device on this Server, not a CI or agent key. Nothing changed here.")]
     NotGrant(DeviceCode),
+    #[error(
+        "This Cluster's settings history is full, so this change wasn't saved. Servers never drop old settings, so making this change takes a new Cluster. You can still turn off automatic deploys and remove Devices and Servers."
+    )]
+    SettingsFull,
+    #[error(
+        "This Cluster has no room to record another automatic deploy rule being turned off, so nothing changed. To stop this rule, remove the Device or passkey that signed it."
+    )]
+    RuleEndsFull,
     #[error("local Machine record I/O failed")]
     Io(#[from] io::Error),
     #[error("local Machine record JSON is invalid")]
