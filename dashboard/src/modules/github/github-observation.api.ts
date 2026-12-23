@@ -22,6 +22,7 @@ import {
   isValidGithubId,
   type GithubResolvedRepository,
 } from "#/modules/github/github-ingestion.contracts";
+import type { GithubReadPermission, GithubReadScope } from "#/modules/github/github-authority.server";
 import { GithubTokens } from "#/modules/github/github-token.server";
 import { AppConfig } from "#/server/config.server";
 
@@ -179,13 +180,35 @@ const installationRepositoriesSchema = Schema.Struct({
 export type GithubInstallationRepositoriesResponse = typeof installationRepositoriesSchema.Type;
 export const GITHUB_REPOSITORIES_PAGE_SIZE = 100;
 
-/** A read. Every write, and every Actions call, goes through `GithubAuthority`. */
+/** What each repository read needs of GitHub, and all its token gets. */
+const READ_PERMISSIONS = {
+  resolve_repository: "metadata",
+  read_collaborator_permission: "metadata",
+  fetch_check_suite: "checks",
+  fetch_pull_request: "pull_requests",
+  resolve_branch_head: "contents",
+  compare_commits: "contents",
+  list_branches: "contents",
+  list_commits: "contents",
+  resolve_commit: "contents",
+  resolve_file_ref: "contents",
+  list_files: "contents",
+  fetch_contents: "contents",
+  download_source: "contents",
+} as const satisfies Partial<Record<GithubObservationOperation, GithubReadPermission>>;
+
+/**
+ * A read of one repository, which its token covers alone; a public read needs no token, so it may know only a name.
+ * Every write goes through `GithubAuthority`.
+ */
 export type GithubJsonRequest<S extends Schema.ConstraintDecoder<unknown>> = {
-  access: GithubAccess;
   path: `/${string}`;
-  operation: GithubObservationOperation;
+  operation: keyof typeof READ_PERMISSIONS;
   schema: S;
-};
+} & (
+  | { access: GithubAccess; repositoryId: number }
+  | { access: Extract<GithubAccess, { type: "public" }>; repositoryId?: undefined }
+);
 
 export type GithubReadError = GithubObservationError | GithubDisconnected;
 
@@ -248,6 +271,7 @@ export const resolveGithubRepository = Effect.fn(
   const api = yield* GithubApi;
   const observed = yield* api.json({
     access,
+    repositoryId,
     path: `/repositories/${repositoryId}`,
     operation,
     schema: repositoryResponseSchema,
@@ -287,6 +311,7 @@ export const resolveGithubBranchHead = Effect.fn(
   const observed = yield* api
     .json({
       access,
+      repositoryId: repository.id,
       path: `/repos/${repositoryPath}/git/ref/${encodeURIComponent(gitRef)}`,
       operation,
       schema: branchRefResponseSchema,
@@ -340,6 +365,7 @@ export const compareInstallationRepositoryCommits = Effect.fn(
   const api = yield* GithubApi;
   const testimony = yield* api.json({
     access,
+    repositoryId: repository.id,
     path: `/repos/${repositoryPath}/compare/${baseSha}...${headSha}`,
     operation,
     schema: compareResponseSchema,
@@ -420,6 +446,7 @@ export const compareGithubCommitsBehind = Effect.fn("Github.compareCommitsBehind
   const api = yield* GithubApi;
   const compared = yield* api.json({
     access,
+    repositoryId: repository.id,
     path: `/repos/${repositoryPath}/compare/${baseSha}...${headSha}`,
     operation,
     schema: behindResponseSchema,
@@ -459,6 +486,7 @@ export const fetchInstallationCheckSuite = Effect.fn(
   const api = yield* GithubApi;
   const testimony = yield* api.json({
     access,
+    repositoryId: repository.id,
     path: `/repos/${repositoryPath}/check-suites/${checkSuiteId}`,
     operation,
     schema: checkSuiteResponseSchema,
@@ -490,6 +518,7 @@ export const fetchInstallationPullRequest = Effect.fn(
   const api = yield* GithubApi;
   const observed = yield* api.json({
     access,
+    repositoryId,
     path: `/repositories/${repositoryId}/pulls/${number}`,
     operation,
     schema: pullRequestResponseSchema,
@@ -553,9 +582,9 @@ export const listInstallationReposPage = Effect.fn(
 
 export const listGithubRepositoryBranches = Effect.fn(
   "Github.listGithubRepositoryBranches",
-)(function* (access: GithubAccess, repositoryFullName: string) {
-  const repository = yield* Schema.decodeUnknownEffect(RepositoryFullName)(
-    repositoryFullName,
+)(function* (access: GithubAccess, repository: GithubResolvedRepository) {
+  const fullName = yield* Schema.decodeUnknownEffect(RepositoryFullName)(
+    repository.fullName,
   ).pipe(
     Effect.mapError(
       () =>
@@ -573,7 +602,8 @@ export const listGithubRepositoryBranches = Effect.fn(
   while (true) {
     const pageBranches = yield* api.json({
       access,
-      path: `/repos/${repository}/branches?per_page=100&page=${page}`,
+      repositoryId: repository.id,
+      path: `/repos/${fullName}/branches?per_page=100&page=${page}`,
       operation: "list_branches",
       schema: GithubBranchesResponse,
     });
@@ -585,12 +615,13 @@ export const listGithubRepositoryBranches = Effect.fn(
 });
 
 export const listGithubRepositoryFiles = Effect.fn("Github.listGithubRepositoryFiles")(
-  function* (access: GithubAccess, repositoryFullName: string, ref: string) {
+  function* (access: GithubAccess, repository: GithubResolvedRepository, ref: string) {
     const api = yield* GithubApi;
-    const repositoryPath = encodeGithubPath(repositoryFullName);
+    const repositoryPath = encodeGithubPath(repository.fullName);
     const base: `/${string}` = `/repos/${repositoryPath}`;
     const commit = yield* api.json({
       access,
+      repositoryId: repository.id,
       path: `${base}/commits/${encodeURIComponent(ref)}`,
       operation: "resolve_file_ref",
       schema: Schema.Struct({
@@ -599,6 +630,7 @@ export const listGithubRepositoryFiles = Effect.fn("Github.listGithubRepositoryF
     });
     const tree = yield* api.json({
       access,
+      repositoryId: repository.id,
       path: `${base}/git/trees/${commit.commit.tree.sha}?recursive=1`,
       operation: "list_files",
       schema: Schema.Struct({
@@ -621,12 +653,13 @@ export const listGithubRepositoryFiles = Effect.fn("Github.listGithubRepositoryF
 
 /** What GitHub's contents API holds at `path`: a directory's entries, or one file, its base64 `content` absent past 1 MB. */
 export const readGithubRepositoryContents = Effect.fn("Github.readGithubRepositoryContents")(
-  function* (access: GithubAccess, repositoryFullName: string, path: string, ref: string) {
+  function* (access: GithubAccess, repository: GithubResolvedRepository, path: string, ref: string) {
     const api = yield* GithubApi;
-    const repositoryPath = encodeGithubPath(repositoryFullName);
+    const repositoryPath = encodeGithubPath(repository.fullName);
     const filePath = encodeGithubPath(path);
     return yield* api.json({
       access,
+      repositoryId: repository.id,
       path: `/repos/${repositoryPath}/contents/${filePath}?ref=${encodeURIComponent(ref)}`,
       operation: "fetch_contents",
       schema: Schema.Union([
@@ -664,11 +697,12 @@ const commitOf = (observed: typeof commitResponseSchema.Type): GithubCommit => (
 export const PICKER_COMMITS = 20;
 
 export const listGithubBranchCommits = Effect.fn("Github.listGithubBranchCommits")(
-  function* (access: GithubAccess, repositoryFullName: string, branch: string, limit: number) {
+  function* (access: GithubAccess, repository: GithubResolvedRepository, branch: string, limit: number) {
     const api = yield* GithubApi;
     const observed = yield* api.json({
       access,
-      path: `/repos/${encodeGithubPath(repositoryFullName)}/commits?sha=${encodeURIComponent(branch)}&per_page=${limit}`,
+      repositoryId: repository.id,
+      path: `/repos/${encodeGithubPath(repository.fullName)}/commits?sha=${encodeURIComponent(branch)}&per_page=${limit}`,
       operation: "list_commits",
       schema: Schema.Array(commitResponseSchema),
     });
@@ -677,7 +711,7 @@ export const listGithubBranchCommits = Effect.fn("Github.listGithubBranchCommits
 );
 
 export const resolveGithubCommit = Effect.fn("Github.resolveGithubCommit")(
-  function* (access: GithubAccess, repositoryFullName: string, prefix: string) {
+  function* (access: GithubAccess, repository: GithubResolvedRepository, prefix: string) {
     const operation = "resolve_commit";
     if (!/^[0-9a-f]{4,40}$/iu.test(prefix)) {
       return yield* githubObservationError({ code: "not_found", operation, retriable: false });
@@ -685,7 +719,8 @@ export const resolveGithubCommit = Effect.fn("Github.resolveGithubCommit")(
     const api = yield* GithubApi;
     const observed = yield* api.json({
       access,
-      path: `/repos/${encodeGithubPath(repositoryFullName)}/commits/${prefix.toLowerCase()}`,
+      repositoryId: repository.id,
+      path: `/repos/${encodeGithubPath(repository.fullName)}/commits/${prefix.toLowerCase()}`,
       operation,
       schema: commitResponseSchema,
     }).pipe(Effect.catchIf(
@@ -706,11 +741,9 @@ export const GithubApiLive = Layer.effect(
     const config = yield* AppConfig;
     const tokens = yield* GithubTokens;
 
-    const bearer = (access: GithubAccess) => {
-      if (access.type === "public") return Effect.succeed(null);
-      if (access.type === "installation") return tokens.systemInstallationToken(access.installationId);
-      return tokens.installationToken(access.organizationId, access.installationId);
-    };
+    const bearer = (access: Exclude<GithubAccess, { type: "public" }>, scope: GithubReadScope) => access.type === "installation"
+      ? tokens.systemInstallationToken(access.installationId, scope)
+      : tokens.installationToken(access.organizationId, access.installationId, scope);
 
     const request = Effect.fn("GithubApi.request")(
       function* <S extends Schema.ConstraintDecoder<unknown>>(input: {
@@ -759,11 +792,12 @@ export const GithubApiLive = Layer.effect(
     );
 
     const json: GithubApiService["json"] = Effect.fn("GithubApi.json")(
-      function* <S extends Schema.ConstraintDecoder<unknown>>({ access, ...input }: GithubJsonRequest<S>) {
-        if (access.type !== "public" && !isValidGithubId(access.installationId)) {
+      function* <S extends Schema.ConstraintDecoder<unknown>>({ access, repositoryId, ...input }: GithubJsonRequest<S>) {
+        if (access.type === "public") return yield* request({ ...input, token: null });
+        if (!isValidGithubId(access.installationId) || !isValidGithubId(repositoryId)) {
           return yield* githubObservationError({ code: "invalid_argument", operation: input.operation, retriable: false });
         }
-        const token = yield* bearer(access);
+        const token = yield* bearer(access, { repositoryId, permission: READ_PERMISSIONS[input.operation] });
         return yield* request({ ...input, token });
       },
     );
@@ -777,7 +811,7 @@ export const GithubApiLive = Layer.effect(
         if (!isValidGithubId(input.installationId) || !Number.isSafeInteger(input.page) || input.page < 1) {
           return yield* githubObservationError({ code: "invalid_argument", operation: "list_repositories", retriable: false });
         }
-        const token = yield* tokens.systemInstallationToken(input.installationId);
+        const token = yield* tokens.systemInstallationToken(input.installationId, { repositoryId: null, permission: "metadata" });
         return yield* request({
           token,
           path: `/installation/repositories?per_page=${GITHUB_REPOSITORIES_PAGE_SIZE}&page=${input.page}`,
@@ -792,7 +826,9 @@ export const GithubApiLive = Layer.effect(
       if (!repository || !isValidGithubExactSha(input.sha)) {
         return yield* githubObservationError({ code: "invalid_argument", operation: "download_source", retriable: false });
       }
-      const token = yield* bearer(input.access);
+      const token = input.access.type === "public"
+        ? null
+        : yield* bearer(input.access, { repositoryId: input.repository.id, permission: READ_PERMISSIONS.download_source });
       const headers: GithubRequestHeaders = { "X-GitHub-Api-Version": GITHUB_API_VERSION };
       if (token !== null) headers.Authorization = `Bearer ${token}`;
       return yield* Effect.tryPromise({

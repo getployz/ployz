@@ -3,7 +3,7 @@ import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { githubLacksPermission } from "./github-observation.api";
 import {
-  GITHUB_READ_SET, GithubAuthority, GithubAuthorityLive, type GithubAuthorityService,
+  GithubAuthority, GithubAuthorityLive, type GithubAuthorityService,
 } from "./github-authority.server";
 import { testConfigEnvironment, testConfigLayer } from "#/test/config-environment";
 import { AppConfig } from "#/server/config.server";
@@ -44,6 +44,7 @@ const viaMinter = <A>(use: (authority: GithubAuthorityService) => Effect.Effect<
 const token = (permissions: Record<string, string>) => Response.json({ token: "minted", expires_at: "2099-01-01T00:00:00Z", permissions });
 const minted = (sent: Sent[]) => sent.filter((request) => request.url.pathname.endsWith("/access_tokens")).map((request) => request.body);
 const HEAD = "c".repeat(40);
+const CODE = { repositoryId: 42, permission: "contents" } as const;
 
 /** Repositories whose pull request 3 has no comment yet, where the App's one comment is created. */
 function commentable() {
@@ -60,21 +61,22 @@ const comment = (repositoryId: number) => ({ installationId: 7, repositoryId, nu
 const check = { installationId: 7, repositoryId: 42, headSha: HEAD, name: "Ployz · ready to merge", externalId: "e", conclusion: "success", detailsUrl: "https://cloud.ployz.test/x", title: "t", summary: "s" } as const;
 
 describe("the App's authority held in Cloud", () => {
-  it("asks GitHub for read tokens no wider than the read set, and narrower when told", async () => {
-    const sent = serve(({ url }) => url.pathname === "/app/installations/7/access_tokens" ? token({ contents: "read", metadata: "read" }) : undefined);
-    await local((authority) => Effect.all([authority.readToken(7), authority.readToken(7, { repositoryIds: [42], permissions: { contents: "read" } })]));
-    expect(minted(sent)).toEqual([{ permissions: GITHUB_READ_SET }, { permissions: { contents: "read" }, repository_ids: [42] }]);
+  it("asks GitHub for one permission on one repository, or metadata across the installation", async () => {
+    const sent = serve(({ url }) => url.pathname === "/app/installations/7/access_tokens" ? token({ metadata: "read" }) : undefined);
+    await local((authority) => Effect.all([authority.readToken(7, { repositoryId: null, permission: "metadata" }), authority.readToken(7, CODE)]));
+    expect(minted(sent)).toEqual([{ permissions: { metadata: "read" } }, { permissions: { contents: "read" }, repository_ids: [42] }]);
     expect(sent[0]?.headers.get("authorization")).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
   });
 
-  it("asks only for the read permissions an installation accepted, when GitHub refuses the whole read set", async () => {
-    const sent = serve(({ url, body }) => {
-      if (url.pathname === "/app/installations/7") return Response.json({ html_url: "https://github.com/settings/installations/7", permissions: { contents: "read", metadata: "read", actions: "write" } });
-      if (url.pathname !== "/app/installations/7/access_tokens") return undefined;
-      return JSON.stringify(body).includes("checks") ? Response.json({ message: "The permissions requested are not granted to this installation." }, { status: 422 }) : token({ contents: "read", metadata: "read" });
+  it("reads a repository the installation no longer grants as not found, and a permission it never accepted as lacking", async () => {
+    serve(({ url }) => {
+      if (url.pathname === "/app/installations/7") return Response.json({ html_url: "https://github.com/settings/installations/7", permissions: { contents: "read", metadata: "read" } });
+      return url.pathname === "/app/installations/7/access_tokens" ? Response.json({ message: "Unprocessable" }, { status: 422 }) : undefined;
     });
-    expect(await local((authority) => authority.readToken(7))).toBe("minted");
-    expect(minted(sent)).toEqual([{ permissions: GITHUB_READ_SET }, { permissions: { contents: "read", metadata: "read" } }]);
+    expect(await local((authority) => authority.readToken(7, CODE).pipe(Effect.flip))).toMatchObject({ code: "not_found" });
+    const lacking = await local((authority) => authority.readToken(7, { repositoryId: 42, permission: "checks" }).pipe(Effect.flip));
+    expect(lacking).toMatchObject({ code: "request_failed", status: 422 });
+    expect(githubLacksPermission(lacking)).toBe(true);
   });
 
   it("keeps an operation's token for its repository, and mints again for another need", async () => {
@@ -104,9 +106,9 @@ describe("the App's authority held in Cloud", () => {
     ]);
   });
 
-  it("refuses a read token GitHub granted more than reading", async () => {
-    serve(({ url }) => url.pathname === "/app/installations/7/access_tokens" ? token({ contents: "read", actions: "write" }) : undefined);
-    await expect(local((authority) => authority.readToken(7))).rejects.toMatchObject({ code: "invalid_response", operation: "installation_token" });
+  it("refuses a read token GitHub granted more than asked", async () => {
+    serve(({ url }) => url.pathname === "/app/installations/7/access_tokens" ? token({ contents: "read", checks: "read" }) : undefined);
+    await expect(local((authority) => authority.readToken(7, CODE))).rejects.toMatchObject({ code: "invalid_response", operation: "installation_token" });
   });
 
   it("reads every page of a person's installations and whether they own each account", async () => {
@@ -167,9 +169,9 @@ describe("the App's authority held in Cloud", () => {
 
   it("tries a mint again when GitHub cut its body short or answered a bare 403", async () => {
     serve(() => new Response("{\"tok", { status: 201 }));
-    await expect(local((authority) => authority.readToken(7))).rejects.toMatchObject({ code: "request_failed", retriable: true });
+    await expect(local((authority) => authority.readToken(7, CODE))).rejects.toMatchObject({ code: "request_failed", retriable: true });
     serve(() => new Response("", { status: 403 }));
-    await expect(local((authority) => authority.readToken(7))).rejects.toMatchObject({ code: "request_failed", status: 403, retriable: true });
+    await expect(local((authority) => authority.readToken(7, CODE))).rejects.toMatchObject({ code: "request_failed", status: 403, retriable: true });
   });
 });
 
@@ -184,7 +186,7 @@ type MinterAnswer =
 describe("the App's authority held by the minter", () => {
   it("signs each request for the minter's Lambda Function URL, and sends the token's scope as given", async () => {
     const sent = serve(() => Response.json({ token: "minted", expires_at: "2099-01-01T00:00:00Z" }));
-    expect(await viaMinter((authority) => authority.readToken(7, { repositoryIds: [42], permissions: { contents: "read" } }))).toBe("minted");
+    expect(await viaMinter((authority) => authority.readToken(7, CODE))).toBe("minted");
     const [request] = sent;
     expect(request?.url.href).toBe(`${minterUrl}/v1/token`);
     expect(request?.method).toBe("POST");
@@ -193,19 +195,15 @@ describe("the App's authority held by the minter", () => {
     expect(request?.body).toEqual({ installation_id: 7, repository_ids: [42], permissions: { contents: "read" } });
   });
 
-  it("asks only for the read permissions an installation accepted, when the minter reports GitHub refused the whole set", async () => {
-    const sent = serve(({ url, body }) => {
-      if (url.pathname === "/v1/installation") return Response.json({ url: "https://github.com/settings/installations/7", permissions: { contents: "read", metadata: "read" } });
-      return JSON.stringify(body).includes("checks")
-        ? Response.json({ error: "github", operation: "installation_token", failure: "status", status: 422 }, { status: 502 })
-        : Response.json({ token: "minted", expires_at: "2099-01-01T00:00:00Z" });
-    });
-    expect(await viaMinter((authority) => authority.readToken(7))).toBe("minted");
-    expect(sent.map((request) => [request.url.pathname, request.body])).toEqual([
-      ["/v1/token", { installation_id: 7, permissions: GITHUB_READ_SET }],
-      ["/v1/installation", { installation_id: 7 }],
-      ["/v1/token", { installation_id: 7, permissions: { contents: "read", metadata: "read" } }],
-    ]);
+  it("lists what an installation grants with a metadata token that names no repository", async () => {
+    const sent = serve(() => Response.json({ token: "minted", expires_at: "2099-01-01T00:00:00Z" }));
+    await viaMinter((authority) => authority.readToken(7, { repositoryId: null, permission: "metadata" }));
+    expect(sent.map((request) => request.body)).toEqual([{ installation_id: 7, permissions: { metadata: "read" } }]);
+  });
+
+  it("waits out the minter's read limit rather than failing for good", async () => {
+    serve(() => Response.json({ error: "read_limit", reason: "over 30 repositories of one installation in an hour" }, { status: 429 }));
+    expect(await viaMinter((authority) => authority.readToken(7, CODE).pipe(Effect.flip))).toMatchObject({ code: "request_failed", retriable: true });
   });
 
   it("reads the minter's answers as the errors GitHub itself would have given", async () => {

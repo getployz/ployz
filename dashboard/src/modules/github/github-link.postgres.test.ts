@@ -21,8 +21,9 @@ it("hands an installation token only to an Organization that links an unsuspende
       await harness.runEffect(linkGithubInstallation({ organizationId, installationId: 7, connectedByUserId: user, connectedGithubLogin: "ada" }));
     }
     let mints = 0;
+    const code = { repositoryId: 42, permission: "contents" } as const;
     const tokens = await harness.runEffect(makeGithubTokens((installationId) => Effect.sync(() => `token-${installationId}-${(mints += 1)}`)));
-    const token = (organizationId: string, installationId: number) => harness.runEffect(Effect.result(tokens.installationToken(organizationId, installationId)));
+    const token = (organizationId: string, installationId: number) => harness.runEffect(Effect.result(tokens.installationToken(organizationId, installationId, code)));
 
     expect(await token(shop, 7)).toEqual(Result.succeed("token-7-1"));
     expect(await token(lab, 7)).toEqual(Result.succeed("token-7-1"));
@@ -35,12 +36,12 @@ it("hands an installation token only to an Organization that links an unsuspende
 
     expect(await token(lab, 9)).toEqual(Result.fail(new GithubDisconnected({ organizationId: lab, installationId: 9, accountLogin: "installation 9", reason: "disconnected" })));
     expect(mints).toBe(1);
-    expect(await harness.runEffect(tokens.systemInstallationToken(7))).toBe("token-7-1");
+    expect(await harness.runEffect(tokens.systemInstallationToken(7, code))).toBe("token-7-1");
 
     const started = performance.now();
     const calls = await harness.runEffect(Effect.forEach(
       Array.from({ length: 200 }, () => 7),
-      (installationId) => tokens.installationToken(lab, installationId),
+      (installationId) => tokens.installationToken(lab, installationId, code),
     ));
     const perCall = (performance.now() - started) / calls.length;
     expect(calls).toEqual(calls.map(() => "token-7-1"));
@@ -54,9 +55,18 @@ it("hands an installation token only to an Organization that links an unsuspende
     expect(await token(lab, 7)).toEqual(Result.succeed("token-7-2"));
 
     await harness.runEffect(suspendGithubInstallation(7));
-    expect(await harness.runEffect(Effect.result(tokens.systemInstallationToken(7)))).toMatchObject({ _tag: "Failure", failure: { code: "not_found" } });
+    expect(await harness.runEffect(Effect.result(tokens.systemInstallationToken(7, code)))).toMatchObject({ _tag: "Failure", failure: { code: "not_found" } });
     await unsuspend();
-    expect(await harness.runEffect(tokens.systemInstallationToken(7))).toBe("token-7-3");
+    expect(await harness.runEffect(tokens.systemInstallationToken(7, code))).toBe("token-7-3");
+
+    const other = { repositoryId: 43, permission: "contents" } as const;
+    expect(await harness.runEffect(tokens.systemInstallationToken(7, other))).toBe("token-7-4");
+    expect(await harness.runEffect(tokens.systemInstallationToken(7, { ...code, permission: "checks" }))).toBe("token-7-5");
+    expect(await harness.runEffect(tokens.systemInstallationToken(7, code))).toBe("token-7-3");
+    await harness.runEffect(suspendGithubInstallation(7));
+    await token(lab, 7);
+    await unsuspend();
+    expect(await harness.runEffect(tokens.systemInstallationToken(7, other))).toBe("token-7-6");
   } finally { await harness.stop(); }
 }, 60_000);
 

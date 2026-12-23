@@ -76,23 +76,23 @@ const readableRepository = Effect.fn("Github.readableRepository")(function* (act
 
 export const listGithubBranches = Effect.fn("Github.listBranches")(
   function* (actor: Actor, input: RepositoryInput) {
-    const repository = yield* readableRepository(actor, input);
-    const branches = yield* listGithubRepositoryBranches(repository.access, repository.fullName);
+    const { access, repository } = yield* readableRepository(actor, input);
+    const branches = yield* listGithubRepositoryBranches(access, repository);
     return { branches };
   },
 );
 
 export const listGithubCommits = Effect.fn("Github.listCommits")(
   function* (actor: Actor, input: RepositoryInput & { readonly branch: string }) {
-    const repository = yield* readableRepository(actor, input);
-    return { commits: yield* listGithubBranchCommits(repository.access, repository.fullName, input.branch, PICKER_COMMITS) };
+    const { access, repository } = yield* readableRepository(actor, input);
+    return { commits: yield* listGithubBranchCommits(access, repository, input.branch, PICKER_COMMITS) };
   },
 );
 
 export const resolveGithubCommitRef = Effect.fn("Github.resolveCommit")(
   function* (actor: Actor, input: RepositoryInput & { readonly ref: string }) {
-    const repository = yield* readableRepository(actor, input);
-    return yield* resolveGithubCommit(repository.access, repository.fullName, input.ref).pipe(
+    const { access, repository } = yield* readableRepository(actor, input);
+    return yield* resolveGithubCommit(access, repository, input.ref).pipe(
       Effect.catchIf(isGithubObservationNotFound, () => Effect.succeed(null)),
     );
   },
@@ -113,7 +113,7 @@ export const githubRepositoryOwner = Effect.fn("Github.repositoryOwner")(
 
 export const searchGithubFiles = Effect.fn("Github.searchFiles")(
   function* (actor: Actor, input: RepositoryInput & { readonly ref: string; readonly pattern: string }) {
-    const repository = yield* readableRepository(actor, input);
-    return yield* repositoryPaths(repository.access, repository.fullName, input.ref, { cap: 200, match: input.pattern, sorted: true });
+    const { access, repository } = yield* readableRepository(actor, input);
+    return yield* repositoryPaths(access, repository, input.ref, { cap: 200, match: input.pattern, sorted: true });
   },
 );

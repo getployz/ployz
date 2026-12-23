@@ -35,7 +35,7 @@ export function actionsBuilds(base64: string | undefined) {
 /** Whether the commit's `ployz-build.yml` is the rule workflow, which GitHub Actions runs on every push. */
 const actionsBuildsPush = Effect.fn("Driver.actionsBuildsPush")(function* (organizationId: string, ask: PushAsk) {
   const access = organizationAccess(organizationId, ask.installationId);
-  const file = yield* readGithubRepositoryContents(access, ask.repository, GITHUB_BUILD_WORKFLOW_PATH, ask.commit).pipe(
+  const file = yield* readGithubRepositoryContents(access, { id: ask.repositoryId, fullName: ask.repository }, GITHUB_BUILD_WORKFLOW_PATH, ask.commit).pipe(
     Effect.map((found) => ("content" in found && found.encoding === "base64" ? found.content : undefined)),
     Effect.catchIf((error) => error._tag === "GithubObservationError" && error.code === "not_found", () => Effect.succeed(undefined)),
   );
@@ -53,6 +53,7 @@ const linkedReader = Effect.fn("Driver.linkedReader")(function* (organizationId:
   if (login === null) return null;
   const permission = yield* (yield* GithubApi).json({
     access: organizationAccess(organizationId, ask.installationId),
+    repositoryId: ask.repositoryId,
     path: `/repositories/${ask.repositoryId}/collaborators/${encodeURIComponent(login)}/permission`,
     operation: "read_collaborator_permission",
     schema: collaboratorPermission,
@@ -61,10 +62,7 @@ const linkedReader = Effect.fn("Driver.linkedReader")(function* (organizationId:
     Effect.catchIf((error) => error._tag === "GithubObservationError" && error.code === "not_found", () => Effect.succeed("none")),
   );
   if (permission === "none") return null;
-  return yield* (yield* GithubAuthority).readToken(ask.installationId, {
-    repositoryIds: [ask.repositoryId],
-    permissions: { contents: "read" },
-  });
+  return yield* (yield* GithubAuthority).readToken(ask.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
 });
 
 /**

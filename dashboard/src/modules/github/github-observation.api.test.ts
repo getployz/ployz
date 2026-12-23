@@ -677,7 +677,7 @@ describe("GitHub repository synchronization provider", () => {
       jsonResponse([{ name: "main", provider_only: "removed" }]),
     );
 
-    const result = await listGithubRepositoryBranches(access(8_102), "acme/api");
+    const result = await listGithubRepositoryBranches(access(8_102), { id: 77, fullName: "acme/api" });
 
     expect(Result.isSuccess(result)).toBe(true);
     if (Result.isFailure(result)) return;
@@ -810,6 +810,7 @@ describe("GitHub origins", () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ token: "installation-secret", expires_at: "2099-01-01T00:00:00Z" }))
       .mockResolvedValueOnce(Response.json({ id: 42, full_name: "acme/web" }))
+      .mockResolvedValueOnce(Response.json({ token: "installation-secret", expires_at: "2099-01-01T00:00:00Z" }))
       .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: archive } }))
       .mockResolvedValueOnce(new Response("tarball"));
     vi.stubGlobal("fetch", fetchMock);
@@ -824,6 +825,7 @@ describe("GitHub origins", () => {
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
       `${api}/app/installations/7/access_tokens`,
       `${api}/repositories/42`,
+      `${api}/app/installations/7/access_tokens`,
       `${api}/repos/acme/web/tarball/${originsSha}`,
       archive,
     ]);

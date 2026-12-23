@@ -14,7 +14,7 @@ import {
   repositoryCountOf,
 } from "#/modules/github/github.repository";
 import { githubConnectHref } from "#/modules/github/github-connect";
-import { repositoryOwnerId, repositoryPaths, resolveReadableRepository, type ReadableRepository } from "#/modules/github/readable-repository.server";
+import { repositoryOwnerId, repositoryPaths, resolvedRepository, resolveReadableRepository, type ReadableRepository } from "#/modules/github/readable-repository.server";
 import type { Caller } from "#/modules/identity/actor";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -75,7 +75,7 @@ const readableBy = Effect.fn("GithubCli.readableBy")(function* (caller: Caller, 
 export const githubBranches = Effect.fn("GithubCli.branches")(function* (caller: Caller, repository: string) {
   const readable = yield* readableBy(caller, repository);
   const access = accessFor(readable.organizationId, readable.installationId);
-  const branches = yield* listGithubRepositoryBranches(access, readable.fullName);
+  const branches = yield* listGithubRepositoryBranches(access, resolvedRepository(readable));
   return {
     repository: readable.fullName,
     // The IDs an automatic deploy rule names, which renames and transfers keep.
@@ -90,7 +90,7 @@ export const githubBranches = Effect.fn("GithubCli.branches")(function* (caller:
 export const githubCommits = Effect.fn("GithubCli.commits")(function* (caller: Caller, repository: string, branch: string | null) {
   const readable = yield* readableBy(caller, repository);
   const at = branch ?? readable.defaultBranch;
-  const commits = yield* listGithubBranchCommits(accessFor(readable.organizationId, readable.installationId), readable.fullName, at, PICKER_COMMITS).pipe(
+  const commits = yield* listGithubBranchCommits(accessFor(readable.organizationId, readable.installationId), resolvedRepository(readable), at, PICKER_COMMITS).pipe(
     Effect.catchIf(isGithubObservationNotFound, () => Effect.fail(new StoreRefused({
       code: "not_found", message: `No branch ${at} in ${readable.fullName}.`, details: null,
     }))));
@@ -99,7 +99,7 @@ export const githubCommits = Effect.fn("GithubCli.commits")(function* (caller: C
 
 export const githubCommit = Effect.fn("GithubCli.commit")(function* (caller: Caller, repository: string, ref: string) {
   const readable = yield* readableBy(caller, repository);
-  const commit = yield* resolveGithubCommit(accessFor(readable.organizationId, readable.installationId), readable.fullName, ref).pipe(
+  const commit = yield* resolveGithubCommit(accessFor(readable.organizationId, readable.installationId), resolvedRepository(readable), ref).pipe(
     Effect.catchIf(isGithubObservationNotFound, () => Effect.fail(new StoreRefused({
       code: "not_found", message: `No commit ${ref} in ${readable.fullName}.`, details: null,
     }))));
@@ -118,7 +118,7 @@ export const repositoryTree = Effect.fn("GithubCli.repositoryTree")(function* (
   repository: ReadableRepository, query: Omit<GithubTreeQuery, "repository">,
 ) {
   const at = query.ref ?? repository.defaultBranch;
-  const listed = yield* repositoryPaths(accessFor(repository.organizationId, repository.installationId), repository.fullName, at, {
+  const listed = yield* repositoryPaths(accessFor(repository.organizationId, repository.installationId), resolvedRepository(repository), at, {
     cap: TREE_PATHS, directory: directoryOf(query.path), match: query.match,
   }).pipe(
     Effect.catchIf(isGithubObservationNotFound, () => new NotFound({ message: `No ref ${at} in ${repository.fullName}.` })));
@@ -139,7 +139,7 @@ export const repositoryFile = Effect.fn("GithubCli.repositoryFile")(function* (
   const at = query.ref ?? repository.defaultBranch;
   const file = directoryOf(query.path);
   if (file === "") return yield* new Validation({ message: "Name a file; list the repository with github tree.", userFacing: true });
-  const contents = yield* readGithubRepositoryContents(accessFor(repository.organizationId, repository.installationId), repository.fullName, file, at).pipe(
+  const contents = yield* readGithubRepositoryContents(accessFor(repository.organizationId, repository.installationId), resolvedRepository(repository), file, at).pipe(
     Effect.catchIf(isGithubObservationNotFound,
       () => new NotFound({ message: `No file ${file} at ${at} in ${repository.fullName}.` })));
   if (!("type" in contents)) {

@@ -127,6 +127,8 @@ export async function run() {
   const hidden = new Set(fixture.installations.flatMap((i) => i.repositories.filter((r) => r.awaitsGrant).map((r) => r.id)));
   const installationTokens = new Map<string, number>();
   const tokenPermissions = new Map<string, Record<string, string>>();
+  /** The repositories a token was minted for; a token with none here covers its whole installation. */
+  const tokenRepositories = new Map<string, readonly number[]>();
   const comments = new Map<string, Comment[]>();
   const checkRuns = new Map<string, CheckRun[]>();
   let commentId = 70001;
@@ -240,13 +242,22 @@ export async function run() {
     html_url: `${origin}/${fullName(i, r)}/pull/${p.number}`,
   });
 
-  type Caller = { installationId?: number; user?: User; permissions?: Record<string, string> };
+  type Caller = { installationId?: number; user?: User; permissions?: Record<string, string>; repositoryIds?: readonly number[] };
   const caller = (request: IncomingMessage): Caller => {
     const bearer = /^(?:Bearer|token) (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
-    return { installationId: installationTokens.get(bearer), user: userTokens.get(bearer), permissions: tokenPermissions.get(bearer) };
+    return { installationId: installationTokens.get(bearer), user: userTokens.get(bearer), permissions: tokenPermissions.get(bearer), repositoryIds: tokenRepositories.get(bearer) };
   };
   const canWrite = (who: Caller, permission: string) => who.permissions?.[permission] === "write";
   const FORBIDDEN: Reply = { status: 403, json: { message: "Resource not accessible by integration" } };
+  /** Whether an installation token lacks the permission GitHub wants for a read of a private repository. */
+  const mayNotRead = (who: Caller, r: Repository, rest: string, method: string) => {
+    if (method !== "GET" || !r.private || who.permissions === undefined) return false;
+    const needed = rest === "" || rest.startsWith("/collaborators/") ? "metadata"
+      : /^\/(pulls|issues)\//.test(rest) ? "pull_requests"
+      : /^\/(check-suites\/|check-runs|commits\/[0-9a-f]{40}\/check-runs$)/.test(rest) ? "checks"
+      : rest.startsWith("/actions/") ? "actions" : "contents";
+    return needed !== "metadata" && who.permissions[needed] === undefined;
+  };
 
   const commentJson = (c: Comment) => ({
     id: c.id, body: c.body, created_at: c.created_at, updated_at: c.created_at,
@@ -324,7 +335,7 @@ export async function run() {
   const granted = (i: Installation, r: Repository) => installation(i.id) !== undefined && !hidden.has(r.id);
   const readable = (who: Caller, i: Installation, r: Repository) =>
     !r.private || (granted(i, r)
-      && (who.installationId === i.id || (who.user !== undefined && i.users.includes(who.user.login))));
+      && ((who.installationId === i.id && (who.repositoryIds?.includes(r.id) ?? true)) || (who.user !== undefined && i.users.includes(who.user.login))));
   const byName = (who: Caller, owner: string, name: string) =>
     located.find(({ installation: i, repository: r }) => i.account.login === owner && r.name === name && readable(who, i, r));
 
@@ -773,10 +784,14 @@ export async function run() {
       if (suspended.has(i.id)) return SUSPENDED;
       const accepted: Record<string, string> = installationJson(i).permissions;
       // GitHub answers with what the token can do: the permissions the request named, or all the installation's.
-      const requested = (JSON.parse(body || "{}") as { permissions?: Record<string, string> }).permissions;
+      const { permissions: requested, repository_ids: repositoryIds } = JSON.parse(body || "{}") as { permissions?: Record<string, string>; repository_ids?: number[] };
       const beyond = Object.entries(requested ?? {}).some(([name, level]) => accepted[name] !== level && !(level === "read" && accepted[name] === "write"));
       if (beyond) return { status: 422, json: { message: "The permissions requested are not granted to this installation." } };
+      if (repositoryIds?.some((id) => !listed(i).some((r) => r.id === id))) {
+        return { status: 422, json: { message: "There is at least one repository that does not exist or is not accessible to the parent installation." } };
+      }
       const minted = token("ghs");
+      if (repositoryIds !== undefined) tokenRepositories.set(minted, repositoryIds);
       installationTokens.set(minted, i.id);
       tokenPermissions.set(minted, requested ?? accepted);
       return { status: 201, json: { token: minted, expires_at: new Date(Date.now() + 3600_000).toISOString(), permissions: requested ?? accepted } };
@@ -887,6 +902,7 @@ export async function run() {
       const found = located.find(({ installation: i, repository: r }) => r.id === Number(m?.[1]) && readable(who, i, r));
       if (!found) return notFound;
       const rest = m[2] ?? "";
+      if (mayNotRead(who, found.repository, rest, method)) return FORBIDDEN;
       if (rest === "") return { status: 200, json: repositoryJson(found.installation, found.repository) };
       const checked = checkRunRoute(who, found.repository, rest, url, method, body);
       if (checked) return checked;
@@ -905,6 +921,7 @@ export async function run() {
     if ((m = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path))) {
       const found = byName(who, m[1] ?? "", m[2] ?? "");
       if (!found) return notFound;
+      if (mayNotRead(who, found.repository, m[3] ?? "", method)) return FORBIDDEN;
       return repositoryRoute(found, m[3] ?? "", url, method, body, request.headers.accept ?? "");
     }
     if ((m = /^\/([^/]+)\/([^/]+)\/pull\/(\d+)$/.exec(path))) {

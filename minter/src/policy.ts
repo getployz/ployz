@@ -22,13 +22,23 @@ export const PREVIEW_COMMENT_LINE = /^[^\r\n\u2028\u2029]+$/;
 export const PREVIEW_COMMENT_MAX = 2000;
 
 /**
- * The permissions to send GitHub for a Cloud token request, or the reason it is refused. No permissions means the
- * whole read set, sent explicitly so GitHub never falls back to everything the installation accepted.
+ * How many repositories one minter process gives Cloud tokens for in an hour, which is how long a token lives. Cloud
+ * mints one per repository someone deploys or opens, so real use stays far below both.
  */
-export function readTokenPermissions(asked: Readonly<Record<string, unknown>> | undefined):
-  { ok: true; permissions: ReadPermissions } | { ok: false; reason: string } {
-  if (asked === undefined) return { ok: true, permissions: { ...READ_SET } };
-  const entries = Object.entries(asked);
+export const READ_LIMITS = { windowMs: 60 * 60_000, perInstallation: 30, overall: 150 } as const;
+
+/**
+ * What to ask GitHub for a Cloud token request, or the reason it is refused. A token that reads past `metadata`
+ * reaches code, a pull request's diff included, so it covers exactly one repository. `metadata` alone may cover the
+ * whole installation, which is how Cloud lists what an installation grants. No permissions means the whole read set.
+ */
+export type ReadTokenDecision =
+  | { ok: true; permissions: ReadPermissions; repositoryIds: readonly number[] | undefined; reads: "metadata" }
+  | { ok: true; permissions: ReadPermissions; repositoryIds: readonly [number]; reads: "code" }
+  | { ok: false; reason: string };
+
+export function decideReadToken(asked: Readonly<Record<string, unknown>> | undefined, repositoryIds: readonly number[] | undefined): ReadTokenDecision {
+  const entries = Object.entries(asked ?? READ_SET);
   if (entries.length === 0) return { ok: false, reason: "permissions is empty" };
   const permissions: ReadPermissions = {};
   for (const [name, level] of entries) {
@@ -36,5 +46,8 @@ export function readTokenPermissions(asked: Readonly<Record<string, unknown>> | 
     if (level !== "read") return { ok: false, reason: `permission ${name} must be read` };
     permissions[name as ReadPermission] = "read";
   }
-  return { ok: true, permissions };
+  if (Object.keys(permissions).every((name) => name === "metadata")) return { ok: true, permissions, repositoryIds, reads: "metadata" };
+  const [repositoryId, ...more] = repositoryIds ?? [];
+  if (repositoryId === undefined || more.length > 0) return { ok: false, reason: "a token that reads past metadata must name exactly one repository" };
+  return { ok: true, permissions, repositoryIds: [repositoryId], reads: "code" };
 }

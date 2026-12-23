@@ -17,10 +17,18 @@ import { AppConfig, type GithubMinterAuth } from "#/server/config.server";
  */
 
 export type GithubReadPermission = "contents" | "metadata" | "pull_requests" | "checks";
-export type GithubReadPermissions = Partial<Record<GithubReadPermission, "read">>;
 
-/** The most a token Cloud holds may read. A token request names a subset, or gets all of it. */
-export const GITHUB_READ_SET = { contents: "read", metadata: "read", pull_requests: "read", checks: "read" } as const satisfies GithubReadPermissions;
+/**
+ * What one read token covers: one permission on one repository. Only `metadata`, which reaches no code, may cover a
+ * whole installation (`repositoryId` null), to list what it grants.
+ */
+export type GithubReadScope =
+  | { readonly repositoryId: number; readonly permission: GithubReadPermission }
+  | { readonly repositoryId: null; readonly permission: "metadata" };
+
+/** GitHub adds `metadata` to every token. */
+const grantedBeyond = (scope: GithubReadScope, granted: Readonly<Record<string, string>>) =>
+  Object.entries(granted).some(([name, level]) => (name !== scope.permission && name !== "metadata") || level !== "read");
 
 /** What each operation's own token may do, for that one repository. */
 const OWN_PERMISSIONS = {
@@ -32,31 +40,21 @@ type OwnNeed = keyof typeof OWN_PERMISSIONS;
 /** An installation token lives an hour; an operation's own token is kept for less, so none expires mid-call. */
 const OWN_TOKEN_TTL = Duration.minutes(50);
 
-/** GitHub refuses the whole mint when it names a permission the installation never accepted. */
-const unaccepted = (error: GithubObservationError) => error.operation === "installation_token" && error.status === 422;
-
 /**
- * A read token with `scope`'s permissions, or the whole read set. An installation that never accepted, say, Checks
- * still reads its code: on GitHub's refusal, the token asks only for what the installation accepted.
+ * GitHub answers 422 both for a permission the installation never accepted and for a repository it no longer grants.
+ * When it accepted the permission, the repository is what's missing, so the read is not found.
  */
-function readSetToken(
-  installationId: number,
-  scope: GithubReadScope | undefined,
-  installation: GithubAuthorityService["installation"],
-  mintWith: (permissions: GithubReadPermissions) => Effect.Effect<string, GithubObservationError>,
-): Effect.Effect<string, GithubObservationError> {
-  if (scope?.permissions !== undefined) return mintWith(scope.permissions);
-  return mintWith(GITHUB_READ_SET).pipe(Effect.catchIf(unaccepted, () => installation(installationId).pipe(
-    Effect.flatMap(({ permissions }) => mintWith(Object.fromEntries(Object.keys(GITHUB_READ_SET)
-      .filter((name) => permissions[name] === "read" || permissions[name] === "write")
-      .map((name) => [name, "read"])))),
-  )));
-}
+const orMissing = (
+  installationId: number, scope: GithubReadScope, installation: GithubAuthorityService["installation"], minting: Effect.Effect<string, GithubObservationError>,
+): Effect.Effect<string, GithubObservationError> =>
+  minting.pipe(Effect.catchIf(
+    (error) => scope.repositoryId !== null && error.operation === "installation_token" && error.status === 422,
+    (error) => installation(installationId).pipe(Effect.flatMap(({ permissions }) => permissions[scope.permission] === undefined
+      ? Effect.fail(error)
+      : failure({ code: "not_found", operation: "installation_token", status: 422, retriable: false }))),
+  ));
 
 export type GithubRepositoryRef = { readonly installationId: number; readonly repositoryId: number };
-
-/** Which repositories and read permissions a read token covers. Left out, every repository and the whole read set. */
-export type GithubReadScope = { readonly repositoryIds?: ReadonlyArray<number>; readonly permissions?: GithubReadPermissions };
 
 /** The Ployz check on a commit, completed. Two checks of one name on one commit stay apart by `externalId`. */
 export type GithubCheck = GithubRepositoryRef & {
@@ -96,11 +94,8 @@ export type GithubConnectedUser = {
 type Failure = GithubObservationError;
 
 export interface GithubAuthorityService {
-  /** A token that reads `permissions` (the whole read set by default), on `repositoryIds` or every repository. */
-  readonly readToken: (
-    installationId: number,
-    scope?: GithubReadScope,
-  ) => Effect.Effect<string, Failure>;
+  /** Not found when the installation no longer grants the repository. */
+  readonly readToken: (installationId: number, scope: GithubReadScope) => Effect.Effect<string, Failure>;
   readonly installation: (installationId: number) => Effect.Effect<{ url: string; permissions: Readonly<Record<string, string>> }, Failure>;
   readonly postCheck: (input: GithubCheck) => Effect.Effect<{ checkRunId: number }, Failure>;
   /** Refused, as `githubLacksPermission` reads it, by an installation that hasn't accepted Pull requests: write. */
@@ -315,13 +310,13 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
     return { url: found.html_url, permissions: found.permissions };
   });
 
-  const readToken: GithubAuthorityService["readToken"] = (installationId, scope) => readSetToken(installationId, scope, installation, (permissions) =>
-    Effect.gen(function* () {
-      const minted = yield* mint(installationId, { permissions, repository_ids: scope?.repositoryIds });
-      const beyond = Object.entries(minted.permissions ?? {}).some(([name, level]) => !Object.hasOwn(GITHUB_READ_SET, name) || level !== "read");
-      if (beyond) return yield* failure({ code: "invalid_response", operation: "installation_token", retriable: false });
-      return minted.token;
-    }));
+  const readToken: GithubAuthorityService["readToken"] = (installationId, scope) => orMissing(installationId, scope, installation, Effect.gen(function* () {
+    const minted = yield* mint(installationId, {
+      permissions: { [scope.permission]: "read" }, repository_ids: scope.repositoryId === null ? undefined : [scope.repositoryId],
+    });
+    if (grantedBeyond(scope, minted.permissions ?? {})) return yield* failure({ code: "invalid_response", operation: "installation_token", retriable: false });
+    return minted.token;
+  }));
 
   const postCheck: GithubAuthorityService["postCheck"] = Effect.fn("GithubAuthority.local.postCheck")(function* (input) {
     const token = yield* own(input, "check");
@@ -435,7 +430,7 @@ const minterConnectSchema = Schema.Struct({
 });
 
 /** A minter route's JSON body: ids, names and inputs Cloud chose. JSON drops a field left undefined. */
-type MinterBody = Readonly<Record<string, string | number | ReadonlyArray<number> | GithubReadPermissions | Readonly<Record<string, string | undefined>> | undefined>>;
+type MinterBody = Readonly<Record<string, string | number | ReadonlyArray<number> | Readonly<Record<string, string | undefined>> | undefined>>;
 
 
 /** The minter's answer when it refused or GitHub failed, as the error a direct GitHub call would have given. */
@@ -505,10 +500,11 @@ export function makeGithubAuthorityMinter(minter: { readonly url: URL; readonly 
   const installation: GithubAuthorityService["installation"] = (installationId) =>
     post("/v1/installation", "fetch_installation", { installation_id: installationId }, minterInstallationSchema);
 
-  const readToken: GithubAuthorityService["readToken"] = (installationId, scope) => readSetToken(installationId, scope, installation, (permissions) =>
-    post("/v1/token", "installation_token", { installation_id: installationId, repository_ids: scope?.repositoryIds, permissions }, minterTokenSchema).pipe(
-      Effect.map((minted) => minted.token),
-    ));
+  const readToken: GithubAuthorityService["readToken"] = (installationId, scope) => orMissing(installationId, scope, installation, post("/v1/token", "installation_token", {
+    installation_id: installationId,
+    repository_ids: scope.repositoryId === null ? undefined : [scope.repositoryId],
+    permissions: { [scope.permission]: "read" },
+  }, minterTokenSchema).pipe(Effect.map((minted) => minted.token)));
 
   return {
     readToken,

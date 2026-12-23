@@ -1,7 +1,7 @@
 import type { JsonValue } from "@ployz/sdk";
 import { Cache, Effect, Layer, Schema } from "effect";
 import type { GithubAccess } from "#/modules/github/github-access";
-import { GithubAuthority, GithubAuthorityLive, type GithubAuthorityService, type GithubConnectedUser } from "#/modules/github/github-authority.server";
+import { GithubAuthority, GithubAuthorityLive, type GithubReadScope, type GithubAuthorityService, type GithubConnectedUser } from "#/modules/github/github-authority.server";
 import { GithubObservationError, type GithubApiService } from "#/modules/github/github-observation.api";
 import { GithubTokens } from "#/modules/github/github-token.server";
 
@@ -10,10 +10,10 @@ type GithubRequest = Parameters<GithubApiService["json"]>[0];
 /** Read tokens from the real authority with no link checks, for tests of what GitHub answers. */
 export const GithubTokensUnchecked = Layer.effect(GithubTokens, Effect.gen(function* () {
   const authority = yield* GithubAuthority;
-  const cache = yield* Cache.make({ capacity: 64, lookup: (installationId: number) => authority.readToken(installationId) });
-  const token = (installationId: number) => Cache.get(cache, installationId);
+  const cache = yield* Cache.make({ capacity: 64, lookup: ({ installationId, ...scope }: GithubReadScope & { installationId: number }) => authority.readToken(installationId, scope) });
+  const token = (installationId: number, scope: GithubReadScope) => Cache.get(cache, { ...scope, installationId });
   return {
-    installationToken: (_organizationId, installationId) => token(installationId),
+    installationToken: (_organizationId, installationId, scope) => token(installationId, scope),
     systemInstallationToken: token,
     usable: (access) => Effect.succeed(access.installationId),
   };
