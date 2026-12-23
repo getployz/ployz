@@ -34,9 +34,10 @@ impl Opened {
         }
     }
 
-    /// What `edits` make Service `id` open beyond what every copy they land on opens. A copy
-    /// they don't land on, such as one that stopped before a later Deploy, says nothing of
-    /// what the Service opens now.
+    /// What `edits` make Service `id` open beyond what every copy they land on opens. Only the
+    /// copies say what was open, since an edit also lands where its `from` isn't what runs. A
+    /// copy they don't land on, such as one that stopped before a later Deploy, says nothing
+    /// of what the Service opens now.
     pub(super) fn by_edits(id: ServiceId, edits: &[Edit], base: &Base) -> Self {
         let copies: Vec<(RequestedServiceSpec, RequestedServiceSpec)> = (base.services())
             .filter(|(service, ..)| *service == id)
@@ -57,12 +58,8 @@ impl Opened {
             Some(change)
         });
         let mut was: Vec<SealedIdentity> = Vec::new();
-        for held in match identity {
-            Some(change) => vec![change.from.as_ref()],
-            None => (copies.iter())
-                .map(|(was, _)| was.container.sealed_identity.as_ref())
-                .collect(),
-        } {
+        for (copy, _) in &copies {
+            let held = copy.container.sealed_identity.as_ref();
             was.extend(held.filter(|held| !was.contains(held)).cloned());
         }
         let now = match identity {
@@ -75,20 +72,14 @@ impl Opened {
                     (&was.organization, was.environment) == (&now.organization, now.environment)
                 })
             });
-        let (mut from, mut to) = (Vec::new(), Vec::new());
-        for edit in edits {
-            let (was, now) = carried(edit);
-            from.extend(was);
-            to.extend(now);
-        }
+        let mut to: Vec<&SealedValue> = edits.iter().flat_map(set_by).collect();
         if moved {
             to.extend(copies.iter().flat_map(|(_, now)| sealed_in(now)));
         }
         let held = |value: &&SealedValue| {
             !moved
                 && !copies.is_empty()
-                && (from.contains(value)
-                    || (copies.iter()).all(|(was, _)| sealed_in(was).any(|held| held == *value)))
+                && (copies.iter()).all(|(was, _)| sealed_in(was).any(|held| held == *value))
         };
         Self {
             id: Some(id),
@@ -269,20 +260,14 @@ fn sealed_in(spec: &RequestedServiceSpec) -> impl Iterator<Item = &SealedValue> 
         .flat_map(|(_, value)| value.sealed_parts())
 }
 
-/// The Sealed values `edit` moves a Service from, and to.
-fn carried(edit: &Edit) -> (Vec<&SealedValue>, Vec<&SealedValue>) {
-    fn hook(hook: Option<&PreDeployHook>) -> Vec<&SealedValue> {
-        (hook.into_iter())
+/// The Sealed values `edit` gives a Service.
+fn set_by(edit: &Edit) -> Vec<&SealedValue> {
+    match edit {
+        Edit::Var { to, .. } => to.iter().flat_map(EnvValue::sealed_parts).collect(),
+        Edit::PreDeploy(change) => (change.to.iter())
             .flat_map(|hook| hook.environment.values())
             .flat_map(EnvValue::sealed_parts)
-            .collect()
-    }
-    match edit {
-        Edit::Var { from, to, .. } => (
-            from.iter().flat_map(EnvValue::sealed_parts).collect(),
-            to.iter().flat_map(EnvValue::sealed_parts).collect(),
-        ),
-        Edit::PreDeploy(change) => (hook(change.from.as_ref()), hook(change.to.as_ref())),
+            .collect(),
         Edit::Image(_)
         | Edit::Command(_)
         | Edit::Entrypoint(_)
@@ -297,6 +282,6 @@ fn carried(edit: &Edit) -> (Vec<&SealedValue>, Vec<&SealedValue>) {
         | Edit::Ports(_)
         | Edit::Update(_)
         | Edit::Config { .. }
-        | Edit::ConfigMounts(_) => (Vec::new(), Vec::new()),
+        | Edit::ConfigMounts(_) => Vec::new(),
     }
 }
