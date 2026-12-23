@@ -833,7 +833,9 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         error @ ConnectError::OlderMachine => RpcError::unsupported(error.to_string())
             .with_details(json!({ "management_protocol": "older" })),
         // A refused entry: the call never went out, whatever answered the dial.
-        error @ (ConnectError::IdentityMismatch { .. } | ConnectError::ClusterMismatch { .. }) => {
+        error @ (ConnectError::IdentityMismatch { .. }
+        | ConnectError::ClusterMismatch { .. }
+        | ConnectError::ClusterUnproven { .. }) => {
             RpcError::unauthenticated(error.to_string()).unreached()
         }
         ConnectError::NoRoute { ref target } => RpcError::unavailable(error.to_string())
@@ -1029,6 +1031,55 @@ impl ClusterExpectation {
     }
 }
 
+/// What a dial asks of an entry before anything it says is used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClusterDemand {
+    /// It reports the expected Sealing Key.
+    Reports(ClusterExpectation),
+    /// It opens a nonce sealed to the Cluster's Sealing Key for this connection's own client
+    /// key. The key is public, so reporting it proves nothing over a route Cloud picked. The
+    /// client key must be one Cloud doesn't hold, or Cloud could have a real Server open the
+    /// nonce. `Some` is the key this computer pinned. With `None` the entry proves the key it
+    /// reports: what this computer then signs names that key, and no other Cluster takes it.
+    Proves(Option<ployz_core::SealingPublicKey>),
+}
+
+impl ClusterDemand {
+    /// Whether an entry a redial reached, now naming `key`, is still in the Cluster the first
+    /// dial found. A redial reaches the Management Identity that already gave its proof.
+    pub(crate) fn still_met(
+        &self,
+        machine_id: MachineId,
+        key: ployz_core::Sealing,
+    ) -> Result<(), ConnectError> {
+        match self {
+            Self::Reports(expect) => expect.check(machine_id, Some(key), None).map(|_| ()),
+            Self::Proves(proven) if *proven == key.public_key() => Ok(()),
+            Self::Proves(_) => Err(ConnectError::ClusterMismatch { machine_id }),
+        }
+    }
+}
+
+/// Why an entry didn't meet [`ClusterDemand::Proves`].
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+pub enum Unproven {
+    #[error("it reports another Sealing Key than the one this computer pinned")]
+    OtherKey,
+    #[error("it holds no Sealing Key")]
+    NoKey,
+    #[error("its Ployz release can't prove it. Upgrade it")]
+    TooOld,
+    #[error("it couldn't open what this computer sealed to that key")]
+    Unopened,
+    #[error(
+        "it proved one Sealing Key, then named another. Pin yours with ployz device pin, which reads it over SSH"
+    )]
+    NamedAnother,
+    /// Only a Management connection has a client key to seal the nonce for.
+    #[error("Ployz Cloud named a connection that can't carry the proof")]
+    Transport,
+}
+
 /// The first release whose daemon holds a Sealing Key and reports it in Inspect.
 const SEALING_SINCE: &str = "0.3.3";
 
@@ -1045,20 +1096,20 @@ pub fn predates_sealing(
     (version < since).then_some(version)
 }
 
-/// What a dial with a [`ClusterExpectation`] confirmed about the entry's Cluster.
+/// What a dial with a [`ClusterDemand`] confirmed about the entry's Cluster.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct ClusterCheck {
-    /// The entry holds the expected Sealing Key; false for an accepted entry holding none.
+    /// The entry holds the demanded Sealing Key; false for an accepted entry holding none.
     pub verified: bool,
     /// Machines this dial reached and left because they hold another Cluster's key.
     pub foreign: Vec<MachineId>,
 }
 
-/// The Cluster a client's dial expected, kept so every redial checks it again, with what
-/// the first dial confirmed.
+/// What a client's dial demanded of its Cluster, kept so every redial and every other Server
+/// it dials meets it too, with what the first dial confirmed.
 #[derive(Clone, Debug)]
 pub struct ExpectedCluster {
-    pub expect: ClusterExpectation,
+    pub demand: ClusterDemand,
     pub check: ClusterCheck,
 }
 
@@ -1155,6 +1206,12 @@ pub enum ConnectError {
     PredatesSealing {
         machine_id: MachineId,
         version: ployz_core::MachineVersion,
+    },
+    /// Nothing the Server said is used: Cloud picks the route, and could have made it up.
+    #[error("Server {machine_id} didn't prove it holds your Cluster's Sealing Key: {why}")]
+    ClusterUnproven {
+        machine_id: MachineId,
+        why: Unproven,
     },
     #[error("connection attempt failed: {0}")]
     Attempt(Cow<'static, str>),
@@ -1279,6 +1336,7 @@ impl Coded for ConnectError {
             ConnectError::IdentityMismatch { .. }
             | ConnectError::ClusterMismatch { .. }
             | ConnectError::ClusterUnverified { .. }
+            | ConnectError::ClusterUnproven { .. }
             | ConnectError::PredatesSealing { .. } => RpcErrorCode::Unauthenticated,
             ConnectError::Attempt(_)
             | ConnectError::Exhausted(_)
@@ -1484,6 +1542,7 @@ impl ConnectError {
             Self::IdentityMismatch { .. }
             | Self::ClusterMismatch { .. }
             | Self::ClusterUnverified { .. }
+            | Self::ClusterUnproven { .. }
             | Self::PredatesSealing { .. }
             | Self::MissingMachineDetails
             | Self::ClientRefused
@@ -1530,7 +1589,15 @@ impl ConnectError {
     /// The daemon answered but is too old for this dial; only its upgrade lets it be used.
     #[must_use]
     pub fn needs_upgrade(&self) -> bool {
-        matches!(self, Self::OlderMachine | Self::PredatesSealing { .. })
+        matches!(
+            self,
+            Self::OlderMachine
+                | Self::PredatesSealing { .. }
+                | Self::ClusterUnproven {
+                    why: Unproven::TooOld,
+                    ..
+                }
+        )
     }
 
     #[must_use]

@@ -49,6 +49,29 @@ export const resolveReadableRepository = Effect.fn("Github.resolveReadableReposi
   } satisfies ReadableRepository;
 });
 
+/** A folder a Service can build from, and whether it holds a Dockerfile. */
+export type RepositoryFolder = { readonly path: string; readonly dockerfile: boolean };
+
+/** Every folder of the repository at `ref`, the top (`/`) first and then the shallowest. */
+export const repositoryFolders = Effect.fn("Github.repositoryFolders")(function* (
+  access: GithubAccess, repository: GithubResolvedRepository, ref: string,
+) {
+  const { paths } = yield* listGithubRepositoryFiles(access, repository, ref);
+  const folders = new Map([["/", false]]);
+  for (const path of paths) {
+    const parts = path.split("/");
+    const file = parts.pop();
+    for (let depth = 1; depth <= parts.length; depth += 1) {
+      const folder = `/${parts.slice(0, depth).join("/")}`;
+      if (!folders.has(folder)) folders.set(folder, false);
+    }
+    if (file === "Dockerfile") folders.set(`/${parts.join("/")}`, true);
+  }
+  const depth = (path: string) => path === "/" ? 0 : path.split("/").length;
+  return [...folders].map(([path, dockerfile]): RepositoryFolder => ({ path, dockerfile }))
+    .sort((left, right) => depth(left.path) - depth(right.path) || left.path.localeCompare(right.path));
+});
+
 const RepositoryOwner = Schema.Struct({ owner: Schema.Struct({ id: githubIdSchema }) });
 
 /** The repository as GitHub reads name it: the ID its token covers, and the name in its paths. */

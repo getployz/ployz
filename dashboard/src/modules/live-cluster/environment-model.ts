@@ -3,6 +3,7 @@
  * on it in Cloud's inbox, and each Service staged to start.
  */
 import type { ContainerObservation, DockerVolume, Patch, PatchEdit, RequestedServiceSpec, ResolvedServiceSpec } from "@ployz/sdk";
+import { sourceOf, type StagedSource, type StagedSources } from "#/modules/drafts/staged-source";
 import type { LiveNamespace } from "./live-cluster";
 
 export type Copy = {
@@ -19,6 +20,8 @@ export type CanvasService = {
   /** Its spec as one copy runs it, or as staged for a new Service. */
   readonly spec: ResolvedServiceSpec | RequestedServiceSpec;
   readonly copies: ReadonlyArray<Copy>;
+  /** The GitHub branch a new Service builds from; null when it runs an image. */
+  readonly source: StagedSource | null;
   /** Its staged edits, as the inbox holds them. */
   readonly edits: ReadonlyArray<PatchEdit>;
   readonly removing: boolean;
@@ -33,7 +36,7 @@ const healthOf = (copy: ContainerObservation) => copy.runtime.state === "running
 const newest = (copies: ReadonlyArray<ContainerObservation>) =>
   [...copies].sort((left, right) => right.created_at_unix_nanos - left.created_at_unix_nanos)[0];
 
-export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (id: string) => string): CanvasService[] {
+export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (id: string) => string, sources: StagedSources = {}): CanvasService[] {
   const running = live.services.flatMap((service): CanvasService[] => {
     const change = Object.entries(patch.services ?? {}).find(([id]) => id === service.id)?.[1];
     const specs = new Set(live.installed.filter((spec) => spec.service_id === service.id).map((spec) => JSON.stringify(spec)));
@@ -45,6 +48,7 @@ export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (i
       name: service.name,
       spec: current.resolved_spec,
       copies: service.copies.map((copy) => ({ machine: serverName(copy.machine_id), state: copy.runtime.state, health: healthOf(copy) })),
+      source: null,
       edits: change !== undefined && "edit" in change ? change.edit.edits : [],
       removing: change !== undefined && "remove" in change,
       isNew: false,
@@ -52,7 +56,7 @@ export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (i
     }];
   });
   const staged = (patch.new ?? []).map((spec): CanvasService => ({
-    key: `new:${spec.name}`, id: null, name: spec.name, spec, copies: [], edits: [], removing: false, isNew: true, mixed: false,
+    key: `new:${spec.name}`, id: null, name: spec.name, spec, copies: [], source: sourceOf(sources, spec.name), edits: [], removing: false, isNew: true, mixed: false,
   }));
   return [...running, ...staged];
 }

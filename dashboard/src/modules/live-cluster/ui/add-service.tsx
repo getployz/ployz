@@ -5,7 +5,7 @@ import { Field, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { toErrorMessage } from "#/lib/error-message";
 import { useStaging } from "../live-cluster-provider";
-import { newService, SERVICE_NAME } from "../settings-values";
+import { NAME_RULE, newService, SERVICE_NAME } from "../settings-values";
 
 /** A new Service from an image, staged in the inbox until a Deploy starts it, as `ployz service add` stages one. */
 export function AddService({ namespace, taken }: { namespace: string; taken: ReadonlySet<string> }) {
@@ -16,7 +16,7 @@ export function AddService({ namespace, taken }: { namespace: string; taken: Rea
   const [problem, setProblem] = useState<string | null>(null);
   const submit = () => {
     const typed = name.trim();
-    if (!SERVICE_NAME.test(typed)) return setProblem("A name is lowercase letters, digits and hyphens, starting with a letter.");
+    if (!SERVICE_NAME.test(typed)) return setProblem(NAME_RULE);
     if (taken.has(typed)) return setProblem(`${typed} is already a service here.`);
     const spec = newService(typed, image.trim());
     if (!spec.ok) return setProblem(spec.why);

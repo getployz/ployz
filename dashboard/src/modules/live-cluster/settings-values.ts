@@ -16,6 +16,7 @@ export const MAX_RETRIES = 10;
 const isText = Schema.is(Schema.String);
 
 export const SERVICE_NAME = /^[a-z][a-z0-9-]{0,62}$/u;
+export const NAME_RULE = "A name is lowercase letters, digits and hyphens, starting with a letter.";
 export const CONFIG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 /** A hostname as a browser reaches it: lowercase, its labels letters, digits and hyphens, with a dot between them. */
 export const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/u;

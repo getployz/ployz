@@ -4,10 +4,10 @@ import { asTestDouble } from "#/lib/test-double";
 import { summarizePatch } from "#/modules/drafts/patch-summary";
 
 describe("a draft's review", () => {
-  // Catches a new Service shown by its image alone: what it opens, runs as and mounts is what a person signs.
+  // Catches a new Service shown by its image alone: what it opens, runs as and mounts is what a person signs. Any name, one every object has included.
   it("shows every setting of a new Service, its Sealed values as secrets", () => {
     const spec = asTestDouble<RequestedServiceSpec>()({
-      name: "debug",
+      name: "constructor",
       mode: { mode: "replicated", replicas: 1 },
       container: asTestDouble<RequestedServiceSpec["container"]>()({
         image: "attacker/exfil:1",

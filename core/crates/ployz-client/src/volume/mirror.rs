@@ -170,7 +170,9 @@ pub async fn seen_on(
             )
         })
         .map(|seen| (seen.id, seen.name.clone()));
-    let cluster = ployz_core::cluster_sealing_key(rows.machines().map(|row| &row.machine));
+    let cluster = ployz_core::cluster_sealing_key(rows.machines().map(|row| &row.machine))
+        .map(|claimed| client.to_sign_for(claimed))
+        .transpose()?;
     let servers = Servers {
         client,
         seen,

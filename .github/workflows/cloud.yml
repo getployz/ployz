@@ -222,7 +222,6 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.commit }}
           persist-credentials: false
       - name: Download the tested image
         env:
@@ -239,4 +238,9 @@ jobs:
           zstd -dc "$RUNNER_TEMP/image/ployz-cloud.tar.zst" | docker load
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag ployz-cloud:ci "$IMAGE"
-          docker push "$IMAGE"
+          # ghcr.io at times answers a push with "unknown blob"; a second push sends only what is missing.
+          for attempt in 1 2 3; do
+            docker push "$IMAGE" && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1

@@ -2,7 +2,7 @@
 
 Entry: `/cloud/ada/shop/production` (any `/cloud/<org>/<project>/<environment>`). Needs `SERVERS=N`: the canvas reads the Servers straight from the browser, so without real Servers nothing draws.
 
-Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_canvas/resources/$resourceId.tsx`, and `dashboard/src/modules/live-cluster/` (`ui/connect-gate.tsx`, `ui/live-environment.tsx`, `ui/environment-canvas.tsx`, `ui/service-inspector.tsx`, `ui/service-settings.tsx`, `ui/volume-inspector.tsx`, `ui/add-service.tsx`, `ui/add-template.tsx`, `ui/domains-section.tsx`, `ui/config-files-section.tsx`; the template catalog is `core/crates/ployz-sdk/templates.json`, which `templates.ts` and `ployz template` read).
+Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_canvas/resources/$resourceId.tsx`, and `dashboard/src/modules/live-cluster/` (`ui/connect-gate.tsx`, `ui/live-environment.tsx`, `ui/environment-canvas.tsx`, `ui/service-inspector.tsx`, `ui/service-settings.tsx`, `ui/volume-inspector.tsx`, `ui/add-service.tsx`, `ui/add-from-github.tsx`, `ui/add-template.tsx`, `ui/domains-section.tsx`, `ui/config-files-section.tsx`; the template catalog is `core/crates/ployz-sdk/templates.json`, which `templates.ts` and `ployz template` read).
 
 ## Connect
 
@@ -14,6 +14,7 @@ Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_can
 
 - Each Service is a `link "<name> … <state>"` node; a staged one carries a pink `Staged`, `New` or `Removing` badge. Volumes on the Environment's Servers are their own nodes.
 - **Add service** (`button "Add service"`) stages a new Service from a name and an image.
+- **Add from GitHub** (`button "Add from GitHub"`) shows only with `FAKE_GITHUB=1`. Pick with `combobox "Repository"`, `"Branch"` and `"Folder"`, then **Stage service**. acme/web has `/apps/site` with a Dockerfile and `/apps/api` without. The card and the inspector's **Source** show the pick. **Deploy** refuses it (`site runs a build no digest names`) and signs nothing, so discard it before deploying anything else.
 - **Add from template** (`button "Add from template"`) lists one `radio "<name> <summary>"` per catalog entry, such as `radio "Nginx …"` and `radio "Redis …"`. A template with a volume asks for the Server that keeps its data (`radio "machine-1"`, one per reached Server; none with one Server), and its button reads **Stage and make its volume**: it stages every Service, then opens the Deploy approval for only the Services that mount the new volume, listing it under **New volumes** with its Server. A template without one stages and toasts. Generated passwords are sealed in the browser and show as `(secret)`. Check a first copy with `verify-cluster exec <cluster.json> machine-N -- docker volume ls`.
 
 ## Service inspector

@@ -2,6 +2,7 @@ import type { Patch } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createdAt, updatedAt } from "#/db/tables";
+import type { StagedSources } from "#/modules/drafts/staged-source";
 import { organization } from "#/modules/organization/tables";
 
 /** Who wrote a draft: a person, an agent acting for one, a link a person saved, or the import of a Config Store draft. */
@@ -25,6 +26,8 @@ export const draftPatch = pgTable("draft_patch", {
   author: jsonb("author").notNull().$type<DraftAuthor>(),
   title: text("title"),
   patch: jsonb("patch").notNull().$type<Patch>(),
+  /** Where staged new Services build from. One whose draft is gone may linger here: read them through `sourcesIn`. */
+  sources: jsonb("sources").notNull().default({}).$type<StagedSources>(),
   revision: integer("revision").notNull().default(1),
   /** What made this proposal, once: a second import of the same Config Store Environment finds it here. */
   sourceKey: text("source_key"),

@@ -1,6 +1,7 @@
 connect/identity-mismatch | unauthenticated | null
 connect/cluster-mismatch | unauthenticated | null
 connect/cluster-unverified | unauthenticated | null
+connect/cluster-unproven | unauthenticated | null
 connect/attempt | unavailable | null
 connect/exhausted | unavailable | null
 connect/entry-not-ready | unavailable | null

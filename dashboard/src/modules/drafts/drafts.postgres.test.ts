@@ -5,11 +5,14 @@ import { describe, expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { configStoreArchive } from "#/modules/config-store-archive/tables";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
-import { listDrafts, listProposals, offered, offeredByAgent, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
+import { stageGithubService } from "#/modules/drafts/drafts.dashboard.server";
+import { editStaging, listDrafts, listProposals, offered, offeredByAgent, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
+import { githubRepositoryCache } from "#/modules/github/tables";
 import { organization } from "#/modules/organization/tables";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
+import { fakeGithubApi } from "#/test/fake-github";
 import { withRows } from "#/test/organization-runtime";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
@@ -111,6 +114,81 @@ describe("an offered Patch", () => {
     Effect.gen(function* () {
       const added: Patch = { namespace: NAMESPACE, new: [asTestDouble<RequestedServiceSpec>()({ name: "debug" })] };
       expect((yield* offered(added).pipe(Effect.flip))._tag).toBe("Validation");
+    }));
+});
+
+const SITE = { name: "site", repositoryId: 4243, installationId: 7, branch: "main", folder: "apps/site/" };
+const files = ["README.md", "apps/site/Dockerfile", "apps/api/src/main.ts"];
+const github = () => fakeGithubApi({
+  "/repos/acme/web/git/ref/heads%2Fmain": { ref: "refs/heads/main", object: { type: "commit", sha: "a".repeat(40) } },
+  "/repos/acme/web/commits/main": { commit: { tree: { sha: "b".repeat(40) } } },
+  [`/repos/acme/web/git/trees/${"b".repeat(40)}?recursive=1`]: {
+    truncated: false, tree: files.map((path) => ({ path, type: "blob", mode: "100644" })),
+  },
+}).service;
+
+/** Shop, whose GitHub installation 7 reads the private `acme/web`, in a Cloud that offers GitHub Services. */
+const connected = Effect.fn(function* (env: Record<string, string> = { PLOYZ_VERIFY_ADD_FROM_GITHUB: "1" }) {
+  const services = yield* storeTestCloud({ github: github(), env });
+  const ada = yield* Effect.gen(function* () {
+    const userId = yield* seedStoreOrganization(SHOP);
+    const { drizzle } = yield* Database;
+    yield* drizzle.insert(githubRepositoryCache).values({
+      installationId: 7, repositoryId: SITE.repositoryId, name: "web", fullName: "acme/web", defaultBranch: "main", private: true,
+      htmlUrl: "https://github.test/acme/web", repoUpdatedAt: new Date(0),
+    });
+    return { userId, credential: { kind: "session", id: crypto.randomUUID() } } as const;
+  }).pipe(Effect.provide(services));
+  const stage = (input: Partial<typeof SITE> = {}) => stageGithubService(ada, { organizationSlug: "shop", namespace: NAMESPACE, ...SITE, ...input });
+  return { services, stage };
+});
+
+describe("a new Service from GitHub", () => {
+  // Catches a source written into the Patch, which every published CLI refuses to read, and one lost when the CLI
+  // saves the same draft.
+  it.live("keeps the source beside the Patch, through a CLI's save, until its draft goes", () =>
+    Effect.gen(function* () {
+      const { services, stage } = yield* connected();
+      yield* Effect.gen(function* () {
+        const source = {
+          repository: "acme/web", repositoryId: 4243, installationId: 7, branch: "main", rootDir: "/apps/site",
+          build: { buildMethod: "dockerfile", dockerfilePath: null, command: null },
+        };
+        const staged = yield* stage();
+        expect(staged.sources).toEqual({ site: source });
+        expect(JSON.stringify(staged.patch)).not.toContain("acme/web");
+
+        const both = { ...staged.patch, ...imageTo("nginx:1.29") };
+        expect(yield* saveStaging(SHOP, NAMESPACE, both, staged.revision, person)).toMatchObject({ saved: true, staging: { sources: { site: source } } });
+
+        yield* editStaging(SHOP, NAMESPACE, [{ drop_new: { name: "site" } }], person);
+        const draft = staged.patch.new?.[0];
+        if (draft === undefined) return expect.unreachable("The Service wasn't staged.");
+        const again = yield* editStaging(SHOP, NAMESPACE, [{ put_new: { spec: draft } }], person);
+        expect(again.sources).toEqual({});
+      }).pipe(Effect.provide(services));
+    }));
+
+  // Catches a draft that can never build, and a repository read through another Organization's installation.
+  it.live("refuses what GitHub doesn't show this Organization", () =>
+    Effect.gen(function* () {
+      const { services, stage } = yield* connected();
+      yield* Effect.gen(function* () {
+        for (const wrong of [{ folder: "apps/gone" }, { folder: "../web" }, { branch: "gone" }, { repositoryId: 4244 }, { installationId: 8 }]) {
+          expect((yield* stage(wrong).pipe(Effect.flip))._tag).toBe("NotFound");
+        }
+        expect((yield* stage({ folder: "/" })).sources["site"]).toMatchObject({ rootDir: "/", build: { buildMethod: "railpack" } });
+      }).pipe(Effect.provide(services));
+    }));
+
+  // Catches a Service nobody can deploy: nothing signs its rule yet.
+  it.live("is refused where Cloud doesn't offer it", () =>
+    Effect.gen(function* () {
+      const { services, stage } = yield* connected({});
+      yield* Effect.gen(function* () {
+        expect((yield* stage().pipe(Effect.flip))._tag).toBe("Conflict");
+        expect((yield* readStaging(SHOP, NAMESPACE)).revision).toBe(0);
+      }).pipe(Effect.provide(services));
     }));
 });
 

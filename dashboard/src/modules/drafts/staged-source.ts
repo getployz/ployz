@@ -1,0 +1,40 @@
+import type { Patch, ServiceBuildConfig } from "@ployz/sdk";
+
+/**
+ * The GitHub branch and folder a staged new Service builds from. It is kept beside the Patch, never in it: a CLI
+ * refuses a Patch with a field it doesn't know. Cloud's word only, until a person signs a rule that names it.
+ */
+export type StagedSource = {
+  /** `owner/name`, as GitHub named it when it was picked. */
+  readonly repository: string;
+  readonly repositoryId: number;
+  readonly installationId: number;
+  readonly branch: string;
+  /** From the top of the repository, which is `/`. */
+  readonly rootDir: string;
+  readonly build: ServiceBuildConfig;
+};
+
+/** Each staged source, by its new Service's name. */
+export type StagedSources = Readonly<Record<string, StagedSource>>;
+
+/** Where the new Service `name` builds from, or null. A Service may be named `constructor`. */
+export const sourceOf = (sources: StagedSources, name: string) =>
+  Object.hasOwn(sources, name) ? sources[name] ?? null : null;
+
+/** The image of a Service no build has run for yet, as `ployz_core::pending_image` names it. No client signs it. */
+export const pendingImage = (service: string) => `ployz-build/${service}:pending`;
+
+/** The sources `patch` still builds from: one goes with its Service's draft, or once the draft runs another image. */
+export const sourcesIn = (patch: Patch, sources: StagedSources): StagedSources =>
+  Object.fromEntries((patch.new ?? []).flatMap(({ name, container }) => {
+    const source = sourceOf(sources, name);
+    return source !== null && container.image === pendingImage(name) ? [[name, source]] : [];
+  }));
+
+/** A folder as {@link StagedSource} keeps it, from what a person typed. */
+export const rootDirOf = (typed: string) => `/${typed.trim().replace(/^\/+|\/+$/gu, "")}`;
+
+/** A source on one line. */
+export const sourceLine = ({ repository, branch, rootDir }: StagedSource) =>
+  [repository, branch, ...(rootDir === "/" ? [] : [rootDir])].join(" · ");

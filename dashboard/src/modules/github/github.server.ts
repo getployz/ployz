@@ -11,7 +11,7 @@ import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
 import { isGithubObservationNotFound, listGithubBranchCommits, listGithubRepositoryBranches, PICKER_COMMITS, resolveGithubCommit } from "./github-observation.api";
 import {
-  repositoryOwnerId, repositoryPaths, resolveReadableRepository, resolveReadableRepositoryById,
+  repositoryFolders, repositoryOwnerId, repositoryPaths, resolveReadableRepository, resolveReadableRepositoryById,
 } from "./readable-repository.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound } from "#/server/public-error";
@@ -79,6 +79,16 @@ export const listGithubBranches = Effect.fn("Github.listBranches")(
     const { access, repository } = yield* readableRepository(actor, input);
     const branches = yield* listGithubRepositoryBranches(access, repository);
     return { branches };
+  },
+);
+
+/** The most folders a picker lists. A person can type a deeper one. */
+const PICKER_FOLDERS = 1000;
+
+export const listGithubFolders = Effect.fn("Github.listFolders")(
+  function* (actor: Actor, input: RepositoryInput & { readonly branch: string }) {
+    const { access, repository } = yield* readableRepository(actor, input);
+    return { folders: (yield* repositoryFolders(access, repository, input.branch)).slice(0, PICKER_FOLDERS) };
   },
 );
 
