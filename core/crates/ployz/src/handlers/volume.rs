@@ -347,9 +347,11 @@ pub(super) fn rename_command(command: Command) -> Command {
 }
 
 pub(super) fn remove_command(command: Command) -> Command {
-    place::scoped(command.about(
-        "Delete a Volume no running Service mounts; its data waits in its Server's Trash for 7 days",
-    ))
+    place::scoped(
+        command.about(
+            "Delete a Volume no running Service mounts; its data goes to its Server's Trash",
+        ),
+    )
     .arg(positional("volume", true).help("Volume name"))
     .arg(crate::cli::yes("Delete without asking"))
 }

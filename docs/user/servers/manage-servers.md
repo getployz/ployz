@@ -112,8 +112,8 @@ off.
 
 `ployz server clean` lists namespaces that hold volumes but no environment.
 `--namespace NAME` lists the volumes and asks first; their data goes to their server's
-[Trash](../services/volumes.md#get-deleted-data-back) for 7 days. It refuses while a server is
-silent, or for a plain Docker volume.
+[Trash](../services/volumes.md#get-deleted-data-back). It refuses while a server is silent, or for
+a plain Docker volume.
 
 ## Set a server's region
 

@@ -1279,7 +1279,7 @@ impl FakeMachine for DeployService {
             .lock()
             .unwrap()
             .retain(|volume| volume.id.machine_id != machine_id || volume.id.name != remove.name);
-        reply(ployz_core::VolumeRemoved {})
+        reply(ployz_core::VolumeRemoved::default())
     }
     async fn check_container(
         &self,

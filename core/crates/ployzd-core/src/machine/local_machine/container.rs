@@ -918,11 +918,7 @@ impl LocalMachine {
     ) -> Result<VolumeRemoved, Error> {
         self.finish_mutation(move |local| async move {
             let volumes = local.docker()?.volumes();
-            if let Some(found) = volumes.untrashed(&name).await? {
-                local
-                    .admit_volume_delete(approval.as_ref(), vec![(name.clone(), found)])
-                    .await?;
-            }
+            let removal = local.admit_volume_removal(&name, approval.as_ref()).await?;
             if let Err(error) = volumes.remove_volume(&name, force).await {
                 // A root restored from the Trash that no Create took up is hidden from
                 // Docker, so only the plugin can move it back to the Trash. The plugin's
@@ -951,7 +947,7 @@ impl LocalMachine {
                     .await
                     .map_err(Error::StoragePreparation)?;
             }
-            Ok(VolumeRemoved {})
+            Ok(local.trashed(removal).await)
         })
         .await
     }
@@ -988,13 +984,11 @@ impl LocalMachine {
                 .with_details(serde_json::json!({ "reason": "volume_unreadable" }))
                 .into()),
                 VolumeDelete::Delete => {
-                    if let Some(found) = volumes.untrashed(&name).await? {
-                        local
-                            .admit_volume_delete(approval.as_ref(), vec![(name.clone(), found)])
-                            .await?;
-                    }
+                    let removal = local
+                        .admit_volume_removal(&name, approval.as_ref())
+                        .await?;
                     volumes.remove_volume(&name, force).await?;
-                    Ok(VolumeRemoved {})
+                    Ok(local.trashed(removal).await)
                 }
             }
         })

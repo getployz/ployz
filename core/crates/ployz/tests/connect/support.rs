@@ -1294,7 +1294,7 @@ impl FakeMachine for DiscoveryService {
                 machine_id,
                 name: remove.name.clone(),
             });
-            RpcResponse::from(VolumeRemoved {})
+            RpcResponse::from(VolumeRemoved::default())
         };
         reply(response)
     }
