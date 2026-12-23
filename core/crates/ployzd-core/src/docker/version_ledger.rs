@@ -257,9 +257,17 @@ impl super::spec_store::MachineSpecStore {
 
     /// Write copy `id` In as its rotation turn does.
     pub(crate) async fn test_went_in(&self, id: &ployz_core::ContainerId) {
+        self.test_rotated(id, &ployz_core::CopyRotation::In).await;
+    }
+
+    pub(crate) async fn test_rotated(
+        &self,
+        id: &ployz_core::ContainerId,
+        to: &ployz_core::CopyRotation,
+    ) {
         let read = self.rotation(id).await.unwrap();
         let written = self
-            .set_rotation_from(id, read.as_ref(), &ployz_core::CopyRotation::In, None)
+            .set_rotation_from(id, read.as_ref(), to, None)
             .await
             .unwrap();
         assert!(written);

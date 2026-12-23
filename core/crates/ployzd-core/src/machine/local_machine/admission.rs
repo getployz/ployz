@@ -9,13 +9,16 @@ use ployz_core::{
         VerifiedBuild, VersionFacts, deploy::Creation, version,
     },
 };
-use ployz_decide::service_floor::{self, Refused, Signature};
+use ployz_decide::{
+    rule_mark::Mark,
+    service_floor::{self, Refused, Signature},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{
     Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, LogUnavailable, RecordOwner,
-    Scope,
+    Scope, container::never_started, rule_deploy::superseded_by_held,
 };
 use crate::docker::{ContainerRuntime, KeptVersion};
 
@@ -35,7 +38,8 @@ pub enum AdmittedBy {
         reach: Option<Reach>,
     },
     /// An automatic deploy rule at one generation, signed by `signer`. It admits while
-    /// that key is trusted and no newer generation of the rule has reached this Machine.
+    /// that key is trusted, and until the copy first runs only while the rule stands at
+    /// that generation, as [`Standing::rule_live`] decides.
     Rule {
         service: QualifiedService,
         signer: KeptKey,
@@ -119,7 +123,7 @@ impl KeptKey {
         }
     }
 
-    const fn approver(self) -> Approver {
+    pub(super) const fn approver(self) -> Approver {
         match self {
             Self::Device(key) => Approver::Signing(key),
             Self::Passkey(code) => Approver::Passkey(code),
@@ -137,7 +141,7 @@ impl From<Approver> for KeptKey {
 }
 
 /// What a kept admission is checked against each time it is used: the keys this Machine
-/// trusts and its marks of automatic deploy rules, both read at the check.
+/// trusts, its Services' floors and its automatic deploy rules, all read at the check.
 #[derive(Clone)]
 pub(crate) struct Standing {
     owner: RecordOwner,
@@ -147,15 +151,14 @@ pub(crate) struct Standing {
 impl Standing {
     /// Whether `by` still admits here: one of its keys still covers its Service and all
     /// it reaches alone, as [`TrustedKeys::covers_kept`] decides, and signed at or after
-    /// its Service's floor, and for a rule its signer is trusted, its generation is still
-    /// the newest this Machine has seen and it was issued at or after the floor.
+    /// its Service's floor, and for a rule its signer is trusted and it was issued at or
+    /// after the floor.
     ///
     /// # Errors
     /// The outer error is `unread`'s, when the record cannot be read. The inner one is the
     /// refusal: the first key's when none covers, the floor when every covering one is
-    /// below it, a generation for a rule a newer one replaced, an admission for a rule
-    /// this Machine has no mark of, and no Cluster identity when the Sealing Key file can't
-    /// be read on a Machine that keeps a floor.
+    /// below it, and no Cluster identity when the Sealing Key file can't be read on a
+    /// Machine that keeps a floor.
     pub(crate) async fn admits<E: From<LogUnavailable> + Send + 'static>(
         &self,
         by: &AdmittedBy,
@@ -216,33 +219,52 @@ impl Standing {
             AdmittedBy::Rule {
                 service,
                 signer,
-                rule,
-                generation,
                 issued_at,
                 selected,
-            } => match self.rules.newest_rule_mark(*rule, unread).await? {
+                ..
+            } => match selected {
                 _ if !signer.trusted(&trusted) => Err(signer.untrusted()),
-                _ if selected.is_some_and(|selected| !selected.signer.trusted(&trusted)) => Err(
-                    selected.map_or(AuthorityRefusal::UnknownPasskey, |selected| {
-                        gone_key(selected.signer.untrusted())
-                    }),
-                ),
-                Some(newest) if newest.admits(*generation) => {
+                Some(selected) if !selected.signer.trusted(&trusted) => {
+                    Err(gone_key(selected.signer.untrusted()))
+                }
+                _ => {
                     let floor = floor(service).await?;
                     stands(*issued_at, floor).and_then(|()| {
                         selected.map_or(Ok(()), |selected| stands(selected.issued_at, floor))
                     })
                 }
-                Some(_) => Err(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Generation,
-                }),
-                None => Err(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Admission,
-                }),
             },
             AdmittedBy::Local { service, at } => stands(*at, floor(service).await?),
             AdmittedBy::Legacy => Ok(()),
         })
+    }
+
+    /// Whether `rule` still stands at `generation` here, which a copy it admitted needs
+    /// until it first runs. A copy that ran needs nothing more of its rule.
+    ///
+    /// # Errors
+    /// As [`Self::admits`]. The refusal is an ended rule, a generation a newer one
+    /// replaced, or an admission for a rule this Machine has no mark of.
+    pub(super) async fn rule_live<E: From<LogUnavailable> + Send + 'static>(
+        &self,
+        rule: RuleId,
+        generation: u64,
+        unread: fn(io::Error) -> E,
+    ) -> Result<Result<(), AuthorityRefusal>, E> {
+        let mark = Mark {
+            generation,
+            ended: false,
+        };
+        let field = match superseded_by_held(&self.owner.record(), rule, mark) {
+            Some(field) => field,
+            None => match self.rules.newest_rule_mark(rule, unread).await? {
+                Some(newest) if newest.admits(generation) => return Ok(Ok(())),
+                Some(newest) if newest.ended => MismatchField::EndedRule,
+                Some(_) => MismatchField::Generation,
+                None => MismatchField::Admission,
+            },
+        };
+        Ok(Err(AuthorityRefusal::Mismatch { field }))
     }
 }
 
@@ -294,6 +316,9 @@ pub struct AdmittedSpec {
     pin: Option<ployz_core::ImageDigest>,
     /// The signed versions that admitted it, which its create keeps.
     kept: Option<KeptVersion>,
+    /// Whether it is another copy of a version its rule already ran, so the create doesn't
+    /// need that rule to stand still.
+    repeats: bool,
 }
 
 impl std::fmt::Debug for AdmittedSpec {
@@ -334,6 +359,7 @@ impl AdmittedSpec {
             preview_image: None,
             pin: None,
             kept: None,
+            repeats: false,
         })
     }
 
@@ -394,13 +420,21 @@ impl AdmittedSpec {
     /// its rule may have arrived, during the image pull.
     ///
     /// # Errors
-    /// As [`Standing::admits`].
+    /// As [`Standing::admits`] and [`Standing::rule_live`].
     pub(crate) async fn still_holds<E: From<LogUnavailable> + Send + 'static>(
         &self,
         unread: fn(io::Error) -> E,
     ) -> Result<Result<(), AuthorityRefusal>, E> {
         match &self.standing {
-            Some(standing) => standing.admits(&self.by, unread).await,
+            Some(standing) => match (standing.admits(&self.by, unread).await?, &self.by) {
+                (
+                    Ok(()),
+                    AdmittedBy::Rule {
+                        rule, generation, ..
+                    },
+                ) if !self.repeats => standing.rule_live(*rule, *generation, unread).await,
+                (admitted, _) => Ok(admitted),
+            },
             None => Ok(Ok(())),
         }
     }
@@ -453,6 +487,7 @@ impl AdmittedSpec {
             preview_image: None,
             pin: None,
             kept: None,
+            repeats: false,
         }
     }
 
@@ -476,6 +511,7 @@ impl AdmittedSpec {
             preview_image: None,
             pin: None,
             kept: None,
+            repeats: false,
         }
     }
 }
@@ -488,8 +524,9 @@ impl LocalMachine {
     /// [`Checked::start_kept`].
     ///
     /// A version that admits the spec records its signers, so removing them stops a later
-    /// start. A rule can also admit the creation. Otherwise only a Full Device or a
-    /// local system creation qualifies. The scope is the caller's as the keys stand now, and
+    /// start. A rule can also admit the creation, and so does a copy it ran of the same
+    /// version that is still in rotation, as [`Self::repeated`] finds. Otherwise only a Full
+    /// Device or a local system creation qualifies. The scope is the caller's as the keys stand now, and
     /// what this keeps is checked again under the turn right before Docker creates, so a
     /// key removed in between makes nothing.
     ///
@@ -539,6 +576,7 @@ impl LocalMachine {
                 preview_image: None,
                 pin,
                 kept,
+                repeats: false,
             }))
         };
         // One budget for every signature this attempt opens, whichever proof carries it.
@@ -592,23 +630,37 @@ impl LocalMachine {
                 Err(error) => return Err(error),
             }
         }
-        let Scope::Full(full) = scope else {
+        if let Scope::Full(full) = scope {
+            let reach = Reach::of(new.slot.kind, &new.resolved_spec).map_err(|_| {
+                refused(AuthorityRefusal::Mismatch {
+                    field: MismatchField::Payload,
+                })
+            })?;
+            let by = self.full_access(full, service.clone(), reach).await?;
+            if by.allows_creation(&new.slot.namespace) {
+                return admitted(by, None, None, None, None);
+            }
+        }
+        let repeated = match new.slot.kind {
+            ContainerKind::ServiceContainer => self.repeated(&service, &new.resolved_spec).await?,
+            ContainerKind::PreDeployHook => None,
+        };
+        let Some(by) = repeated else {
             return Err(refused(
                 unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
             ));
         };
-        let reach = Reach::of(new.slot.kind, &new.resolved_spec).map_err(|_| {
-            refused(AuthorityRefusal::Mismatch {
-                field: MismatchField::Payload,
-            })
-        })?;
-        let by = self.full_access(full, service, reach).await?;
-        if !by.allows_creation(&new.slot.namespace) {
-            return Err(refused(
-                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
-            ));
-        }
-        admitted(by, None, None, None, None)
+        self.standing()
+            .admits(&by, Error::ApprovalRecord)
+            .await?
+            .map_err(refused)?;
+        tracing::info!("{service} admitted as another copy of what its automatic deploy rule runs");
+        Ok(
+            admitted(by, None, None, None, None)?.map(|admitted| AdmittedSpec {
+                repeats: true,
+                ..admitted
+            }),
+        )
     }
 
     /// The admission of `new`'s spec under `versions`: every key that signed one of them,
@@ -917,11 +969,11 @@ impl LocalMachine {
         run: Option<&ployz_core::DeploymentLogId>,
     ) -> Result<Option<AuthorityRefusal>, Error> {
         if let Some(by) = containers.lifecycle().admitted_by(id).await? {
-            return Ok(self
-                .standing()
-                .admits(&by, Error::ApprovalRecord)
-                .await?
-                .err());
+            let standing = self.standing();
+            if let Err(refusal) = standing.admits(&by, Error::ApprovalRecord).await? {
+                return Ok(Some(refusal));
+            }
+            return self.first_run_refusal(containers, id, &by).await;
         }
         let handed_off = match run {
             Some(run) => containers
@@ -934,6 +986,45 @@ impl LocalMachine {
         Ok((!handed_off).then_some(AuthorityRefusal::Mismatch {
             field: MismatchField::KeptAdmission,
         }))
+    }
+
+    /// Why `id`, kept under a rule and never run, may not run for the first time: its rule
+    /// moved on, and no copy of the same version serves.
+    async fn first_run_refusal(
+        &self,
+        containers: &ContainerRuntime,
+        id: &ContainerId,
+        by: &AdmittedBy,
+    ) -> Result<Option<AuthorityRefusal>, Error> {
+        let AdmittedBy::Rule {
+            service,
+            rule,
+            generation,
+            ..
+        } = by
+        else {
+            return Ok(None);
+        };
+        let observed = containers
+            .observation()
+            .inspect_managed(id, &self.record().id())
+            .await?;
+        if !never_started(&observed) {
+            return Ok(None);
+        }
+        let live = self
+            .standing()
+            .rule_live(*rule, *generation, Error::ApprovalRecord)
+            .await?;
+        let Err(refusal) = live else {
+            return Ok(None);
+        };
+        let repeats = observed.kind == ContainerKind::ServiceContainer
+            && self
+                .repeated(service, &observed.resolved_spec)
+                .await?
+                .is_some();
+        Ok((!repeats).then_some(refusal))
     }
 }
 

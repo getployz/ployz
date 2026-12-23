@@ -572,6 +572,7 @@ define_responses! {
     DeployHistory(DeployHistory) => "deploy_history";
     HeldRules(HeldRules) => "held_rules";
     RuleHeld(RuleHeld) => "rule_held";
+    RuleCopyFound(RuleCopyFound) => "rule_copy_found";
     CertificateMaterialPublished(CertificateMaterialPublished) => "certificate_material_published";
     LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";

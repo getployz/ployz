@@ -10,7 +10,10 @@
 //!   `rule_deploy_admitted` (rule_deploy.rs) with `AutoDeployRule::verify_creation`,
 //!   `rule_floor`, `issued_floor`, and `holds` and `issue` over `VerifiedBuild::input`.
 //! - Cloud's `KeptStart`: `admit_kept` restates `Standing::admits` on `AdmittedBy::Rule`
-//!   and its `selected: KeptSelected` (admission.rs).
+//!   and its `selected: KeptSelected` (admission.rs). The copy ran, so its rule's mark
+//!   isn't read; `verify-rule-end` holds a copy that never ran to it.
+//! - Cloud's `Repeat`: `admit_repeat` restates `LocalMachine::serving_rule_copy` and
+//!   `peer_serving_rule_copy` (held_copy.rs), then `Standing::admits`.
 //! - `verify_selected` restates `AutoDeployRule::verify_selected` (rule.rs), its signer
 //!   trusted for `Ask::Selected` (trusted_key.rs, scope.rs).
 //! - `mark_rule` restates `ConsumptionLog::mark_rule` and `check_mark` (consumption.rs).
@@ -137,10 +140,25 @@ impl M {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Kept {
+    version: Version,
+    rotation: Rotation,
+    running: bool,
+}
+
+/// What a copy runs: a Service, with the settings of one rule body and the commit of one
+/// pick, which `PayloadDigest` tells apart.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Version {
     service: Service,
     rule: Body,
     selected: Sel,
-    running: bool,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Rotation {
+    Pending,
+    In,
+    Out,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -173,6 +191,8 @@ struct Broke {
     trust: bool,
     checkout: bool,
     ended: bool,
+    kept: bool,
+    repeat: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -183,6 +203,8 @@ enum Took {
     Repick,
     KeptRestart,
     KeptRefused,
+    KeptPastRule,
+    Repeated,
     EndBeatsLive,
     ServerBuilt,
 }
@@ -254,6 +276,14 @@ impl State {
         })
     }
 
+    fn serves(&self, version: Version) -> bool {
+        M::ALL.into_iter().any(|m| {
+            self.machine(m)
+                .kept
+                .is_some_and(|kept| kept.version == version && kept.rotation == Rotation::In)
+        })
+    }
+
     fn stands(&self, m: M, sel: Sel, service: Service) -> bool {
         self.trusts(m) && !self.retired(m, Statement::Selected(sel), service)
     }
@@ -296,6 +326,10 @@ enum Action {
     ServerBuild(Grant),
     Create(Create),
     KeptStart(M),
+    /// Cloud asks a Machine for another copy of a version, with nothing signed.
+    Repeat(M, Version),
+    GoIn(M),
+    GoOut(M),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -310,6 +344,16 @@ enum Why {
     Service,
     Mac,
     NothingKept,
+    NotServed,
+}
+
+/// How a copy came to start: on a build checked online, on a Machine's own answer for one,
+/// or as a version that ran already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    Online,
+    Verified,
+    Again,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -332,6 +376,9 @@ struct Broken {
     sha_as_commit: bool,
     cache_on: bool,
     kept_start_skips_selected: bool,
+    kept_start_reads_mark: bool,
+    repeats_any_rotation: bool,
+    repeats_any_version: bool,
     ended_unchecked: bool,
     server_build_takes_pick: bool,
 }
@@ -347,6 +394,7 @@ enum Run {
     Main,
     ServerBuilds,
     BothEnds,
+    Repeats,
 }
 
 impl SelectedCommit {
@@ -525,28 +573,54 @@ impl SelectedCommit {
         ))
     }
 
-    fn admit_kept(&self, state: &State, m: M) -> Result<Kept, Why> {
+    fn admit_kept(&self, state: &State, m: M) -> Result<Version, Why> {
         let Some(kept) = state.machine(m).kept.filter(|kept| !kept.running) else {
             return Err(Why::NothingKept);
         };
+        self.stands(state, m, kept.version)?;
+        if self.broken.kept_start_reads_mark
+            && !state
+                .machine(m)
+                .mark
+                .is_some_and(|mark| mark.admits(kept.version.rule.generation().into()))
+        {
+            return Err(Why::Generation);
+        }
+        Ok(kept.version)
+    }
+
+    fn admit_repeat(&self, state: &State, m: M, version: Version) -> Result<Version, Why> {
+        let served = M::ALL.into_iter().any(|m| {
+            state.machine(m).kept.is_some_and(|kept| {
+                kept.version.service == version.service
+                    && (self.broken.repeats_any_version || kept.version == version)
+                    && (self.broken.repeats_any_rotation || kept.rotation == Rotation::In)
+            })
+        });
+        if !served {
+            return Err(Why::NotServed);
+        }
+        self.stands(state, m, version)?;
+        Ok(version)
+    }
+
+    /// `Standing::admits` on `AdmittedBy::Rule`.
+    fn stands(&self, state: &State, m: M, version: Version) -> Result<(), Why> {
+        let Version {
+            service,
+            rule,
+            selected,
+        } = version;
         let checks_selected = !self.broken.kept_start_skips_selected;
         if checks_selected && !state.trusts(m) {
             return Err(Why::Untrusted);
         }
-        if !state
-            .machine(m)
-            .mark
-            .is_some_and(|mark| mark.admits(kept.rule.generation().into()))
+        if state.retired(m, Statement::Rule(rule), service)
+            || (checks_selected && state.retired(m, Statement::Selected(selected), service))
         {
-            return Err(Why::Generation);
-        }
-        if state.retired(m, Statement::Rule(kept.rule), kept.service) {
             return Err(Why::Floor);
         }
-        if checks_selected && state.retired(m, Statement::Selected(kept.selected), kept.service) {
-            return Err(Why::Floor);
-        }
-        Ok(kept)
+        Ok(())
     }
 
     fn granted(state: &mut State, ask: Grant, cache: bool) {
@@ -587,21 +661,22 @@ impl SelectedCommit {
         state: &mut State,
         (m, service): (M, Service),
         (claim, built): (Receipt, u8),
-        replay: bool,
+        start: Start,
     ) {
         let head = state.head();
         let named = state
             .signed()
             .any(|sel| sel.runs(service) && sel.commit() == claim.commit);
-        let head_build = replay && claim.authority == Authority::Head;
+        let head_build = start != Start::Online && claim.authority == Authority::Head;
         let run = claim.commit == head || head_build || named;
         let mark = state.mark_generation(m);
-        let generation = built == mark && claim.rule.generation() == mark;
+        let again = start == Start::Again;
+        let generation = again || (built == mark && claim.rule.generation() == mark);
         let trust = match claim.authority {
             Authority::Head => true,
             Authority::Selected(sel) => state.stands(m, sel, service),
         };
-        let ended = !state.ended_on(m);
+        let ended = again || !state.ended_on(m);
         let broke = &mut state.broke;
         broke.run |= !run;
         broke.generation |= !generation;
@@ -609,10 +684,25 @@ impl SelectedCommit {
         broke.ended |= !ended;
     }
 
+    fn again(state: &mut State, m: M, version: Version) {
+        let claim = Receipt {
+            rule: version.rule,
+            commit: version.selected.commit(),
+            authority: Authority::Selected(version.selected),
+        };
+        Self::started(
+            state,
+            (m, version.service),
+            (claim, version.rule.generation()),
+            Start::Again,
+        );
+    }
+
     fn steps(state: &State, run: Run) -> Vec<Action> {
         let server_builds = run == Run::ServerBuilds;
+        let repeats = run == Run::Repeats;
         let mut actions = Vec::new();
-        if !state.pushed {
+        if !state.pushed && !repeats {
             actions.push(Action::Push);
         }
         let both = run == Run::BothEnds;
@@ -655,6 +745,10 @@ impl SelectedCommit {
                 Some(Kept { running: true, .. }) => actions.push(Action::Crash(m)),
                 Some(Kept { running: false, .. }) => actions.push(Action::KeptStart(m)),
                 None => {}
+            }
+            if repeats {
+                actions.extend(Self::copy_steps(state, m));
+                continue;
             }
             for &rule in &rules {
                 for &authority in &authorities {
@@ -700,6 +794,52 @@ impl SelectedCommit {
                 }
             }
         }
+        actions
+    }
+
+    /// Creates of the pick under either live body, and what Cloud asks of the copies.
+    fn copy_steps(state: &State, m: M) -> Vec<Action> {
+        let mut actions = Vec::new();
+        match state.machine(m).kept.map(|kept| kept.rotation) {
+            Some(Rotation::Pending) => actions.push(Action::GoIn(m)),
+            Some(Rotation::In) => actions.push(Action::GoOut(m)),
+            Some(Rotation::Out) | None => {}
+        }
+        for (rule, selected) in [
+            (Body::A, Sel::S1),
+            (Body::Next, Sel::S2),
+            (Body::Ended, Sel::S1),
+        ] {
+            for service in [Service::Web, Service::Worker] {
+                actions.push(Action::Create(Create {
+                    machine: m,
+                    service,
+                    rule,
+                    evidence: Evidence::Online {
+                        commit: Commit::P,
+                        authority: Authority::Selected(selected),
+                    },
+                }));
+                actions.push(Action::Repeat(
+                    m,
+                    Version {
+                        service,
+                        rule,
+                        selected,
+                    },
+                ));
+            }
+        }
+        actions.retain(|action| match action {
+            Action::Create(Create { rule, .. }) | Action::Repeat(_, Version { rule, .. }) => {
+                match rule {
+                    Body::A | Body::B => true,
+                    Body::Next => state.repicked,
+                    Body::Ended => state.end_signed,
+                }
+            }
+            _ => true,
+        });
         actions
     }
 }
@@ -764,69 +904,124 @@ impl Model for SelectedCommit {
             }
             Action::Create(ask) => {
                 if let Ok((claim, built)) = self.admit_rule_deploy(&mut state, ask) {
-                    let replay = matches!(ask.evidence, Evidence::Verified(_));
+                    let start = match ask.evidence {
+                        Evidence::Online { .. } => Start::Online,
+                        Evidence::Verified(_) => Start::Verified,
+                    };
                     Self::started(
                         &mut state,
                         (ask.machine, ask.service),
                         (claim, built),
-                        replay,
+                        start,
                     );
-                    if !replay && claim.commit == Commit::P {
+                    if start == Start::Online
+                        && claim.commit == Commit::P
+                        && self.run != Run::Repeats
+                    {
                         state.receipts.insert(claim);
                     }
                     if let Authority::Selected(selected) = claim.authority {
                         state.machine_mut(ask.machine).kept = Some(Kept {
-                            service: ask.service,
-                            rule: claim.rule,
-                            selected,
+                            version: Version {
+                                service: ask.service,
+                                rule: claim.rule,
+                                selected,
+                            },
+                            rotation: if self.run == Run::Repeats {
+                                Rotation::Pending
+                            } else {
+                                Rotation::In
+                            },
                             running: true,
                         });
-                        state.took = Some(match (selected, replay) {
-                            (Sel::S1, false) => Took::SelectedRun,
-                            (Sel::S1, true) => Took::Replay,
+                        state.took = Some(match (selected, start) {
+                            (Sel::S1, Start::Online) => Took::SelectedRun,
+                            (Sel::S1, _) => Took::Replay,
                             (Sel::S2, _) => Took::Repick,
                         });
                     }
                 }
             }
             Action::KeptStart(m) => match self.admit_kept(&state, m) {
-                Ok(kept) => {
-                    let claim = Receipt {
-                        rule: kept.rule,
-                        commit: kept.selected.commit(),
-                        authority: Authority::Selected(kept.selected),
-                    };
-                    Self::started(
-                        &mut state,
-                        (m, kept.service),
-                        (claim, kept.rule.generation()),
-                        true,
-                    );
+                Ok(version) => {
+                    Self::again(&mut state, m, version);
                     if let Some(kept) = &mut state.machine_mut(m).kept {
                         kept.running = true;
                     }
-                    state.took = Some(Took::KeptRestart);
+                    state.took = Some(
+                        if state.ended_on(m) || state.mark_generation(m) > version.rule.generation()
+                        {
+                            Took::KeptPastRule
+                        } else {
+                            Took::KeptRestart
+                        },
+                    );
                 }
-                Err(Why::Untrusted) => state.took = Some(Took::KeptRefused),
-                Err(_) => {}
+                Err(why) => {
+                    if why == Why::Untrusted {
+                        state.took = Some(Took::KeptRefused);
+                    }
+                    let gone = state.machine(m).kept.is_some_and(|kept| {
+                        let Version {
+                            service,
+                            rule,
+                            selected,
+                        } = kept.version;
+                        !state.stands(m, selected, service)
+                            || state.retired(m, Statement::Rule(rule), service)
+                    });
+                    state.broke.kept |= !gone;
+                }
             },
+            Action::Repeat(m, version) => {
+                if self.admit_repeat(&state, m, version).is_ok() {
+                    state.broke.repeat |= !state.serves(version);
+                    Self::again(&mut state, m, version);
+                    if state.ended_on(m) {
+                        state.took = Some(Took::Repeated);
+                    }
+                    state.machine_mut(m).kept = Some(Kept {
+                        version,
+                        rotation: Rotation::Pending,
+                        running: true,
+                    });
+                }
+            }
+            Action::GoIn(m) => {
+                if let Some(kept) = &mut state.machine_mut(m).kept {
+                    kept.rotation = Rotation::In;
+                }
+            }
+            Action::GoOut(m) => {
+                if let Some(kept) = &mut state.machine_mut(m).kept {
+                    kept.rotation = Rotation::Out;
+                }
+            }
         }
         Some(state)
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
         let unexplored: &[&str] = match self.run {
-            Run::Main => &[SERVER_BUILD_OPENS, END_BEATS_LIVE],
+            Run::Main => &[SERVER_BUILD_OPENS, END_BEATS_LIVE, VERSION_REPEATS],
             Run::ServerBuilds => &[
                 SELECTED_GRANT_OPENS,
                 SELECTED_BUILD_RUNS,
                 REPLAY_WITHIN_G_RUNS,
                 REPICK_AFTER_G1_RUNS,
                 KEPT_RESTARTS,
+                KEPT_OUTLIVES_RULE,
                 REMOVAL_STOPS_KEPT,
                 END_BEATS_LIVE,
+                VERSION_REPEATS,
             ],
-            Run::BothEnds => &[SERVER_BUILD_OPENS],
+            Run::BothEnds => &[SERVER_BUILD_OPENS, VERSION_REPEATS],
+            Run::Repeats => &[
+                SELECTED_GRANT_OPENS,
+                REPLAY_WITHIN_G_RUNS,
+                END_BEATS_LIVE,
+                SERVER_BUILD_OPENS,
+            ],
         };
         let mut properties = vec![
             Property::always(SECRETS_ONLY_SIGNED, |_, state: &State| !state.broke.secrets),
@@ -840,6 +1035,8 @@ impl Model for SelectedCommit {
                 !state.broke.checkout
             }),
             Property::always(ENDED_STAYS_ENDED, |_, state: &State| !state.broke.ended),
+            Property::always(KEPT_KEEPS_STARTING, |_, state: &State| !state.broke.kept),
+            Property::always(ONLY_SERVED_REPEATS, |_, state: &State| !state.broke.repeat),
             Property::sometimes(SELECTED_GRANT_OPENS, |_, state: &State| {
                 state.took == Some(Took::SelectedGrant)
             }),
@@ -854,6 +1051,12 @@ impl Model for SelectedCommit {
             }),
             Property::sometimes(KEPT_RESTARTS, |_, state: &State| {
                 state.took == Some(Took::KeptRestart)
+            }),
+            Property::sometimes(KEPT_OUTLIVES_RULE, |_, state: &State| {
+                state.took == Some(Took::KeptPastRule)
+            }),
+            Property::sometimes(VERSION_REPEATS, |_, state: &State| {
+                state.took == Some(Took::Repeated)
             }),
             Property::sometimes(REMOVAL_STOPS_KEPT, |_, state: &State| {
                 state.took == Some(Took::KeptRefused)
@@ -876,14 +1079,22 @@ const SECRETS_ONLY_SIGNED: &str = "a grant opens a producer's secrets only for t
 const RUN_ONLY_NAMED: &str =
     "a Container runs a commit that isn't a head build only for a Service an S lists";
 const NO_CROSS_GENERATION: &str =
-    "no build of one generation opens or runs under another, nor below a Machine's mark";
+    "no build of one generation opens or first runs under another, nor below a Machine's mark";
 const NO_SHARED_CACHE: &str = "a build of a commit other than the head never shares the head \
      builds' cache scope";
 const TRUST_AND_FLOOR_LIVE: &str = "S opens or starts nothing on a Machine that learned its \
      signer's removal or a floor above it";
 const CHECKED_OUT_IS_SIGNED: &str =
     "a granted build checks out the head or a commit a person signed";
-const ENDED_STAYS_ENDED: &str = "a Machine that saw the rule end grants and starts nothing";
+const ENDED_STAYS_ENDED: &str = "a Machine that saw the rule end grants nothing and runs \
+     nothing but copies of what ran before";
+const KEPT_KEEPS_STARTING: &str = "a copy that ran starts again unless S's signer is removed or \
+     its Service's floor passed it";
+const ONLY_SERVED_REPEATS: &str =
+    "with nothing signed, a Machine copies only a version some Machine has in rotation";
+const KEPT_OUTLIVES_RULE: &str = "a kept Container starts again after its rule was signed again \
+     or ended";
+const VERSION_REPEATS: &str = "a version in rotation gets another copy after its rule ended";
 const SELECTED_GRANT_OPENS: &str = "a selected build of P gets web's secrets";
 const SELECTED_BUILD_RUNS: &str = "a Container runs a selected build of P, checked online";
 const REPLAY_WITHIN_G_RUNS: &str = "a VerifiedBuild of S's claim starts a Container within g";
@@ -994,12 +1205,22 @@ fn reads_as(model: &SelectedCommit, last: &State, action: Action) -> String {
         }
         Action::KeptStart(m) => format!(
             "Cloud: starts {m:?}'s kept Container, Standing::admits{under}: {}",
-            answer(model.admit_kept(last, m).map(|kept| format!(
-                "it runs {:?} for {:?}",
-                kept.selected.commit(),
-                kept.service
-            )))
+            answer(
+                model
+                    .admit_kept(last, m)
+                    .map(|version| format!("it runs {version:?}"))
+            )
         ),
+        Action::Repeat(m, version) => format!(
+            "Cloud: asks {m:?} for another copy of {version:?}, nothing signed{under}: {}",
+            answer(
+                model
+                    .admit_repeat(last, m, version)
+                    .map(|_| "it runs".to_owned())
+            )
+        ),
+        Action::GoIn(m) => format!("{m:?}'s copy goes In"),
+        Action::GoOut(m) => format!("{m:?}'s copy goes Out"),
     }
 }
 
@@ -1063,6 +1284,54 @@ mod tests {
         let checker = check(with_server_builds(Broken::default()));
         println!("server builds: {} states", checker.unique_state_count());
         checker.assert_properties();
+    }
+
+    const fn with_repeats(broken: Broken) -> SelectedCommit {
+        SelectedCommit {
+            broken,
+            run: Run::Repeats,
+        }
+    }
+
+    #[test]
+    fn a_version_in_rotation_gets_more_copies_with_nothing_signed() {
+        let checker = check(with_repeats(Broken::default()));
+        println!("repeats: {} states", checker.unique_state_count());
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn a_copy_only_repeats_what_serves() {
+        for broken in [
+            Broken {
+                repeats_any_rotation: true,
+                ..Broken::default()
+            },
+            Broken {
+                repeats_any_version: true,
+                ..Broken::default()
+            },
+        ] {
+            breaks(with_repeats(broken), ONLY_SERVED_REPEATS);
+        }
+    }
+
+    #[test]
+    fn a_repeat_rechecks_s() {
+        let broken = Broken {
+            kept_start_skips_selected: true,
+            ..Broken::default()
+        };
+        breaks(with_repeats(broken), TRUST_AND_FLOOR_LIVE);
+    }
+
+    #[test]
+    fn a_kept_start_that_reads_the_mark_loses_a_copy_that_ran() {
+        let broken = Broken {
+            kept_start_reads_mark: true,
+            ..Broken::default()
+        };
+        breaks(without(broken), KEPT_KEEPS_STARTING);
     }
 
     #[test]

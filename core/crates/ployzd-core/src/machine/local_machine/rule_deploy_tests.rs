@@ -553,27 +553,115 @@ async fn a_newer_generation_refuses_every_proof_below_it() {
     );
 }
 
+/// The fixture's Server with a Docker that makes, starts and lists Containers, called by
+/// an Operator.
+struct Running {
+    fixture: Fixture,
+    operator: LocalMachine,
+    docker: crate::docker::test_support::FakeDocker,
+}
+
+impl Running {
+    async fn start() -> Self {
+        let fixture = fixture().await;
+        let (runtime, docker) = crate::docker::test_support::fake_runtime_with(
+            crate::docker::test_support::FakeDocker {
+                named_containers: Some(Default::default()),
+                list_named: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        let operator = fixture
+            .machine
+            .clone()
+            .with_containers(Some(runtime))
+            .at_operator_scope();
+        Self {
+            fixture,
+            operator,
+            docker,
+        }
+    }
+
+    async fn admit(
+        &self,
+        key: &str,
+        spec: &Value,
+        proof: Option<&RuleProof>,
+    ) -> Result<crate::machine::AdmittedSpec, AuthorityRefusal> {
+        let want = want("service_container", key, spec);
+        match self
+            .operator
+            .admit_spec(&want, proof, &[], Admit::Record)
+            .await
+        {
+            Ok(admitted) => Ok(admitted.expect("a creation")),
+            Err(Error::DeployRefused(refusal)) => Err(refusal),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// The copy of `spec()` in slot `key`, made and started under `proof`.
+    async fn copy(&self, key: &str, proof: &RuleProof) -> ployz_core::ContainerId {
+        let admitted = self.admit(key, &spec(), Some(proof)).await.unwrap();
+        let want = want("service_container", key, &spec());
+        let slot = match &want {
+            ContainerWant::Running {
+                container: RunTarget::New(new),
+                ..
+            } => new.slot.clone(),
+            other => panic!("{other:?}"),
+        };
+        drop(self.operator.ensure_container(want, Some(admitted)).await);
+        match self
+            .operator
+            .container_now(&ployz_core::ContainerLocator::Key(slot))
+            .await
+            .unwrap()
+        {
+            ployz_core::ContainerNow::Present(copy) => copy.container_id,
+            absent => panic!("{absent:?}"),
+        }
+    }
+
+    async fn rotate(&self, id: &ployz_core::ContainerId, to: ployz_core::CopyRotation) {
+        let specs = self.operator.docker().unwrap().specs();
+        specs.test_rotated(id, &to).await;
+    }
+
+    async fn start_refusal(&self, id: &ployz_core::ContainerId) -> Option<AuthorityRefusal> {
+        self.operator
+            .operator_start_refusal(self.operator.docker().unwrap(), id, None)
+            .await
+            .unwrap()
+    }
+}
+
+/// Signing a rule again stops what it hasn't run yet. The copy it ran keeps starting, and
+/// repeats with nothing signed while it serves.
 #[tokio::test]
-async fn what_a_rule_admitted_stops_standing_once_a_newer_generation_arrives() {
-    let fixture = fixture().await;
+async fn a_rule_signed_again_stops_only_what_it_never_ran() {
+    let server = Running::start().await;
+    let fixture = &server.fixture;
     let old = fixture.deploy_rule(3);
     let claim = fixture.built(&old, fixture.attest());
-    let by = fixture
-        .machine
-        .admit_rule_deploy(
-            &want("service_container", "k1", &spec()),
-            &fixture.proof(&old, &claim, token_for(&claim, "old")),
-            (&github(commit()), &NoRegistry),
-            now(),
-            &mut Budget::default(),
-            Admit::Record,
-        )
-        .await
-        .unwrap()
-        .by;
-    let standing = fixture.machine.standing();
+    let online = fixture.proof(&old, &claim, token_for(&claim, "old"));
+    let verified = fixture
+        .issued(want("service_container", "k0", &spec()), &online)
+        .await;
+    let proof = Fixture::offline(&online, verified);
+
+    let ran = server.copy("k1", &proof).await;
+    server.rotate(&ran, ployz_core::CopyRotation::In).await;
+    server
+        .docker
+        .refuse_next_start
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let never_ran = server.copy("k2", &proof).await;
+    let pulling = server.admit("k3", &spec(), Some(&proof)).await.unwrap();
     assert_eq!(
-        standing.admits(&by, Error::ApprovalRecord).await.unwrap(),
+        pulling.still_holds(Error::ApprovalRecord).await.unwrap(),
         Ok(())
     );
 
@@ -581,7 +669,7 @@ async fn what_a_rule_admitted_stops_standing_once_a_newer_generation_arrives() {
     let claim4 = fixture.built(&new, fixture.attest());
     fixture
         .deploy(
-            want("service_container", "k2", &spec()),
+            want("service_container", "k4", &spec()),
             &fixture.proof(&new, &claim4, token_for(&claim4, "new")),
             commit(),
             now(),
@@ -589,13 +677,58 @@ async fn what_a_rule_admitted_stops_standing_once_a_newer_generation_arrives() {
         .await
         .unwrap();
 
+    let replaced = AuthorityRefusal::Mismatch {
+        field: MismatchField::Generation,
+    };
     assert_eq!(
-        standing.admits(&by, Error::ApprovalRecord).await.unwrap(),
-        Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Generation
-        }),
-        "a Container made under generation 3 neither starts nor is created once 4 arrived"
+        pulling.still_holds(Error::ApprovalRecord).await.unwrap(),
+        Err(replaced.clone())
     );
+    assert_eq!(server.start_refusal(&ran).await, None);
+    assert_eq!(
+        server.start_refusal(&never_ran).await,
+        None,
+        "the version it runs serves already"
+    );
+    let repeated = server.admit("k5", &spec(), None).await.unwrap();
+    assert!(matches!(
+        repeated.by(),
+        AdmittedBy::Rule { generation: 3, .. }
+    ));
+    assert_eq!(
+        repeated.still_holds(Error::ApprovalRecord).await.unwrap(),
+        Ok(())
+    );
+    let mut other = spec();
+    *other.pointer_mut("/container/environment/PLAIN").unwrap() = json!("two");
+    assert_eq!(
+        server.admit("k6", &other, None).await.unwrap_err(),
+        AuthorityRefusal::NeedsSignature
+    );
+
+    server.rotate(&ran, ployz_core::CopyRotation::Out).await;
+    assert_eq!(server.start_refusal(&ran).await, None);
+    assert_eq!(server.start_refusal(&never_ran).await, Some(replaced));
+    assert_eq!(
+        server.admit("k7", &spec(), None).await.unwrap_err(),
+        AuthorityRefusal::NeedsSignature,
+        "a version out of rotation"
+    );
+
+    server.rotate(&ran, ployz_core::CopyRotation::In).await;
+    let code = DeviceKey::from(fixture.signer.public()).code();
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| {
+            store
+                .remove_by_code(&crate::machine::KeyChangeHeld::for_test(), code)
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    assert!(server.start_refusal(&ran).await.is_some());
+    assert!(server.admit("k8", &spec(), None).await.is_err());
 }
 
 /// GitHub that answers the read at `at` only once `release` fires, telling `reached` it
