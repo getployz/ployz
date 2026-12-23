@@ -177,6 +177,12 @@ pub enum RotationFailure {
 }
 
 impl Unconfirmed {
+    /// Whether every proxy left is one that gave no answer, as on a Server that is off.
+    #[must_use]
+    pub fn only_silent(&self) -> bool {
+        !self.machines.is_empty() && self.machines == self.unanswered
+    }
+
     /// Why a copy these proxies didn't confirm was left, naming each Machine by `name`.
     pub fn left_reason(&self, name: impl Fn(&MachineId) -> String) -> String {
         // Every proxy in the read confirmed, but the read did not name every live Machine.

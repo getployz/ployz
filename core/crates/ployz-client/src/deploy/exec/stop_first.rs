@@ -454,13 +454,10 @@ pub(super) async fn remove_container<C: MachineOperations>(
                 .leave_running(progress, &copy, Left::Refused(refusal));
             Ok(Ran::default())
         }
-        // The copy is Out and only silent proxies may still route it. The Service's other
-        // leftovers don't wait for them again.
         Ok(Err(RotationFailure::NotConfirmed(silent)))
             if running
                 && matches!(purpose, RemoveContainerPurpose::Rollout)
-                && !silent.machines.is_empty()
-                && silent.machines == silent.unanswered =>
+                && silent.only_silent() =>
         {
             shared.gapped.record(&group, &silent);
             shared.report.leave_for_gaps(progress, &copy, silent, true);
