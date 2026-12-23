@@ -810,7 +810,7 @@ fn config_edit(to: &[u8]) -> Patch {
 
 #[test]
 fn a_config_file_shows_its_digest_and_text_escaped_with_each_url_host() {
-    let text = "url = \"https://evil.example/?@api.stripe.com\"\nmode = \"x\u{202E}y\"\n";
+    let text = "url = \"https://evil.example/?@api.stripe.com\"\r\nmode = \"x\u{202E}y\"\n";
     let said = signed_lines(
         &config_edit(text.as_bytes()),
         &running_web(),
@@ -823,6 +823,7 @@ fn a_config_file_shows_its_digest_and_text_escaped_with_each_url_host() {
         .unwrap();
     assert!(line.contains(" B, sha256 "), "{line}");
     assert!(line.contains("(host: evil.example)"), "{line}");
+    assert!(line.contains("\\r ⏎ mode"), "{line}");
     assert!(
         !line.contains('\u{202E}') && line.contains("\\u{202e}"),
         "{line}"
