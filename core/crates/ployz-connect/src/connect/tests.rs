@@ -2256,6 +2256,8 @@ enum Prover {
     /// It reports that secret's public key from a release with no proof to give.
     Old([u8; 32]),
     Keyless,
+    /// It proves the Cluster of its own that the first secret opens, then names the other's.
+    Switches([u8; 32], [u8; 32]),
 }
 
 impl Prover {
@@ -2264,7 +2266,8 @@ impl Prover {
             Self::Holds(secret)
             | Self::Relays(secret)
             | Self::MakesUp(secret)
-            | Self::Old(secret) => ployz_core::Sealing::Held {
+            | Self::Old(secret)
+            | Self::Switches(secret, _) => ployz_core::Sealing::Held {
                 public_key: sealing_key(secret),
             },
             Self::Keyless => ployz_core::Sealing::NeedsAccess,
@@ -2286,7 +2289,7 @@ impl Prover {
             .ok()
         };
         match self {
-            Self::Holds(secret) => opened(secret, client_key(DEVICE)),
+            Self::Holds(secret) | Self::Switches(secret, _) => opened(secret, client_key(DEVICE)),
             Self::Relays(secret) => opened(secret, client_key(CLOUDS_OWN)),
             Self::MakesUp(_) => Some(ployz_core::ProofNonce::from_bytes([0; 32])),
             Self::Old(_) | Self::Keyless => None,
@@ -2351,31 +2354,44 @@ impl Connector for Provers {
             .find(|(route, _)| route == connection)
             .expect("a dial goes to a route Cloud named");
         let (prover, machine_id) = (*prover, *connection.machine_id().unwrap());
-        let (client, _) = test_support::rpc_client(move |request| async move {
+        let proved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (client, _) = test_support::rpc_client(move |request| {
             let body = request.into_inner().decode_request().unwrap().body;
             let answer = if let ployz_core::RpcRequestBody::ProveCluster(asked) = body {
-                let nonce = prover.prove(&asked.proof).ok_or_else(|| match prover {
-                    Prover::Old(_) => tonic::Status::unimplemented(""),
-                    Prover::Holds(_) | Prover::Relays(_) | Prover::MakesUp(_) | Prover::Keyless => {
-                        tonic::Status::unavailable("It doesn't open.")
+                proved.store(true, std::sync::atomic::Ordering::SeqCst);
+                match (prover.prove(&asked.proof), prover) {
+                    (Some(nonce), _) => {
+                        Ok(ployz_core::RpcResponse::from(ployz_core::ClusterProven {
+                            nonce,
+                        }))
                     }
-                })?;
-                ployz_core::RpcResponse::from(ployz_core::ClusterProven { nonce })
+                    (None, Prover::Old(_)) => Err(tonic::Status::unimplemented("")),
+                    (None, _) => Err(tonic::Status::unavailable("It doesn't open.")),
+                }
             } else {
                 assert!(matches!(
                     body,
                     ployz_core::RpcRequestBody::DescribeContract(_)
                 ));
-                ployz_core::RpcResponse::from(ployz_core::ContractDescription {
-                    attest: None,
-                    machine_id,
-                    protocol_major: ployz_core::PROTOCOL_MAJOR,
-                    daemon_version: "fixture".into(),
-                    capabilities: Default::default(),
-                    sealing: Some(prover.sealing()),
-                })
+                let sealing = if let Prover::Switches(_, claimed) = prover
+                    && proved.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    Prover::Holds(claimed).sealing()
+                } else {
+                    prover.sealing()
+                };
+                Ok(ployz_core::RpcResponse::from(
+                    ployz_core::ContractDescription {
+                        attest: None,
+                        machine_id,
+                        protocol_major: ployz_core::PROTOCOL_MAJOR,
+                        daemon_version: "fixture".into(),
+                        capabilities: Default::default(),
+                        sealing: Some(sealing),
+                    },
+                ))
             };
-            Ok(tonic::Response::new(answer.encode().unwrap()))
+            std::future::ready(answer.map(|answer| tonic::Response::new(answer.encode().unwrap())))
         })
         .await;
         Ok(client.test_channel())
@@ -2460,6 +2476,20 @@ async fn every_server_behind_a_proven_entry_proves_the_same_key() {
             Err(ConnectError::ClusterUnproven { .. })
         ));
     }
+}
+
+/// With nothing pinned, any Cluster's Server proves itself. Naming another Cluster after that
+/// must not get this Device's signature for it.
+#[tokio::test]
+async fn a_server_that_proved_one_cluster_gets_nothing_signed_for_another() {
+    let provers = Provers::on_clouds_route(&[Prover::Switches(ANOTHER_CLUSTER, CLUSTER)]);
+    let mut client = provers.dial(provers.routes(), None).await.unwrap();
+    assert!(matches!(
+        client.confirm_entry().await,
+        Err(ConnectError::ClusterMismatch { .. })
+    ));
+    assert!(client.to_sign_for(sealing_key(CLUSTER)).is_err());
+    assert!(client.to_sign_for(sealing_key(ANOTHER_CLUSTER)).is_ok());
 }
 
 /// `sealings` with each entry's daemon release in its Machine record, as `versions` names it.

@@ -438,9 +438,32 @@ impl Client {
     /// # Errors
     ///
     /// Returns a transport or codec error, or [`ConnectError::EntryNotReady`]
-    /// when the daemon does not answer within [`CONNECT_CONFIRM_TIMEOUT`].
+    /// when the daemon does not answer within [`CONNECT_CONFIRM_TIMEOUT`], and as
+    /// [`Self::to_sign_for`] for the key it names.
     pub async fn confirm_entry(&mut self) -> Result<Option<ployz_core::Sealing>, ConnectError> {
-        self.session.confirm_entry().await
+        let sealing = self.session.confirm_entry().await?;
+        if let Some(key) = sealing.and_then(ployz_core::Sealing::held_key) {
+            self.to_sign_for(key)?;
+        }
+        Ok(sealing)
+    }
+
+    /// `claimed`, the Cluster key an answer named, for a statement to name. A Server proves
+    /// one key at the dial and could name another after it, so once it proved one, only that
+    /// one is signed for.
+    ///
+    /// # Errors
+    /// [`ConnectError::ClusterMismatch`] when the dial proved another key.
+    pub fn to_sign_for(
+        &self,
+        claimed: ployz_core::SealingPublicKey,
+    ) -> Result<ployz_core::SealingPublicKey, ConnectError> {
+        match (self.cluster_demand(), self.session.entry()) {
+            (Some(ClusterDemand::Proves(Some(proven))), Some(machine_id)) if proven != claimed => {
+                Err(ConnectError::ClusterMismatch { machine_id })
+            }
+            _ => Ok(claimed),
+        }
     }
 
     /// Whether the Machine at `target`, the entry when there is none, promises `capability` in
