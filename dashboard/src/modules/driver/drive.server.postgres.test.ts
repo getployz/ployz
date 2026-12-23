@@ -1,15 +1,20 @@
 import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 import type { Drive, JsonValue } from "@ployz/sdk";
-import { Effect } from "effect";
-import { expect, it } from "vitest";
+import { Effect, Schema } from "effect";
+import { Inngest } from "inngest";
+import { expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi, GithubReadLimited } from "#/modules/github/github-observation.api";
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
+import { InngestClient } from "#/modules/inngest/client";
 import { type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
+import { PloyzProviderError } from "#/modules/runtime/ployz.server";
 import { fakeGithubApiBy, fakeGithubAuthority } from "#/test/fake-github";
+import { machineId } from "#/test/ids";
 import { startPostgresTestHarness } from "#/test/postgres";
-import { runDrive } from "./drive.server";
+import { handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
 
 const REPOSITORY = 42;
 const HEAD = "b".repeat(40);
@@ -79,4 +84,72 @@ it("reads a pushed repository's code only for an Organization whose rule covers 
     expect(await run(shop)).toEqual({ waitSeconds: 1500 });
     expect(drives).toHaveLength(1);
   } finally { await harness.stop(); }
+});
+
+/** What a worker released before hand-offs carried rules takes, as that release wrote it. */
+const OlderWorkerAsk = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("signed"), namespace: Schema.NonEmptyString, specs: Schema.Array(Schema.Unknown), versions: Schema.Array(Schema.Unknown),
+    removals: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("push") }),
+  Schema.Struct({ kind: Schema.Literal("follow") }),
+]);
+const olderWorkerTakes = Schema.is(Schema.Struct({ data: Schema.Struct({ ask: OlderWorkerAsk }) }));
+
+it("queues a hand-off that brings rules as one an older worker refuses, and never one that asks nothing", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const [shop, ada] = [randomUUID(), randomUUID()];
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    await harness.pool.query("insert into \"user\"(id,name,email) values($1,'Ada','ada@example.com')", [ada]);
+    await harness.pool.query("insert into member(user_id,organization_id,role) values($1,$2,'owner')", [ada, shop]);
+    const inngest = new Inngest({ id: "driver-test" });
+    const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    const handOff = (plan: Partial<typeof HandOffInput.Type>) => harness.runEffect(
+      handOffSignedPlan({ userId: ada }, { organizationId: shop, key: "k".repeat(16), namespace: "shop", specs: [], versions: [], ...plan })
+        .pipe(Effect.provideService(InngestClient, inngest)),
+    );
+
+    for (const empty of [{}, { removals: [], rules: [] }]) await expect(handOff(empty)).rejects.toThrow("nothing to deploy or remove");
+    await expect(handOff({ rules: Array.from({ length: 17 }, () => ({})) })).rejects.toThrow("at most 16");
+    expect(send).not.toHaveBeenCalled();
+
+    for (const plan of [{ specs: [{}] }, { removals: ["web"] }]) {
+      await handOff(plan);
+      expect(olderWorkerTakes(send.mock.lastCall?.[0])).toBe(true);
+    }
+    for (const plan of [{ rules: [{}] }, { rules: [{}], specs: [{}] }]) {
+      await handOff(plan);
+      expect(send.mock.lastCall?.[0]).toMatchObject({ data: { ask: plan } });
+      expect(olderWorkerTakes(send.mock.lastCall?.[0])).toBe(false);
+    }
+  } finally { await harness.stop(); }
+});
+
+it("says why a signed plan can't run, and logs a rule many Servers missed in one short entry", async () => {
+  const harness = await startPostgresTestHarness();
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    const run = (drive: ConnectedRuntimeClient["drive"]) => harness.runEffect(
+      runDrive("org", { kind: "signed_rules", namespace: "shop", specs: [], versions: [], rules: [{}] }).pipe(
+        Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
+        Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
+        Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
+          open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ drive }) }),
+        })),
+      ),
+    );
+    await expect(run(() => Effect.fail(new PloyzProviderError({ operation: "drive", cause: { code: "invalid_argument", message: "rules[0]: missing field `rule`" } }))))
+      .rejects.toThrow("This drive can't run: rules[0]: missing field `rule`");
+
+    const missed = Array.from({ length: 1000 }, (_, index) => ({ machine: machineId(index.toString(16).padStart(32, "0")), message: "The Cluster doesn't list this Server." }));
+    await run(() => Effect.succeed({ rules: [{ rule: "r1", generation: 1, held: [], missed }], deploys: [] }));
+    const entry = log.mock.calls.map((args) => inspect(args, { depth: null, maxArrayLength: null })).find((line) => line.includes("don't hold a signed rule")) ?? "";
+    expect(entry).toContain("missed: 1000");
+    expect(entry.length).toBeLessThan(2000);
+  } finally {
+    log.mockRestore();
+    await harness.stop();
+  }
 });

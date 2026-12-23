@@ -128,8 +128,9 @@ impl Ended {
 }
 
 /// # Errors
-/// Returns only when the Servers can't be listed or a signed plan's rule doesn't parse,
-/// before anything changed; every later failure is a run's outcome.
+/// Returns only when the Servers can't be listed or a signed plan asks nothing, brings a
+/// rule that doesn't parse, or asks too much, before anything changed; every later failure
+/// is a run's outcome.
 pub async fn drive(
     client: &mut Client,
     drive: Drive,
@@ -145,14 +146,20 @@ pub async fn drive(
             first_copies,
             rules,
         } => {
+            let deploys = !specs.is_empty() || !removals.is_empty();
+            if !deploys && rules.is_empty() {
+                return Err(RpcError::invalid_argument(
+                    "This plan has nothing to deploy or remove.",
+                ));
+            }
             if !rules.is_empty() {
                 handed_out = rules::hand_out(client, rules).await?;
-                if specs.is_empty() && removals.is_empty() {
-                    return Ok(DriveReport {
-                        rules: handed_out,
-                        deploys: Vec::new(),
-                    });
-                }
+            }
+            if !deploys {
+                return Ok(DriveReport {
+                    rules: handed_out,
+                    deploys: Vec::new(),
+                });
             }
             let approvals = Approvals::signed(versions, RuleProofs::default());
             let ended = deploy(
@@ -222,10 +229,7 @@ async fn deploy(
             .chain(&removals)
             .map(|name| ServiceAttempt { name: name.clone() })
             .collect(),
-        prune: match removals.is_empty() {
-            true => PruneScope::default(),
-            false => PruneScope::Removals,
-        },
+        prune: PruneScope::Removals,
         removals: ServiceRemovals::from_names(removals),
         placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
         ..PlanOptions::default()

@@ -2,24 +2,32 @@ import { Schema } from "effect";
 import { githubBranchNameSchema, githubExactShaSchema, githubIdSchema, githubNonEmptyStringSchema } from "#/modules/github/github-ingestion.contracts";
 import { defineEvent } from "#/modules/inngest/define-event";
 
+const signedPlan = {
+  namespace: githubNonEmptyStringSchema,
+  specs: Schema.Array(Schema.Unknown),
+  versions: Schema.Array(Schema.Unknown),
+  removals: Schema.optional(Schema.Array(githubNonEmptyStringSchema)),
+  /** Each new Volume's first copy, by its name on the Server, on the Server its signed birth names. */
+  firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
+  shipped: Schema.optional(Schema.String),
+};
+
 /**
- * What one drive asks. A signed plan carries specs and the versions a person signed for them, and any automatic deploy
- * rules they signed; a push names the commit and the installation Cloud reads it through; a head ships the newest
- * commit of a branch, read when its turn comes; a tag follow names nothing.
+ * What one drive asks. A signed plan carries specs and the versions a person signed for them, and `signed_rules` also
+ * the automatic deploy rules they signed; a push names the commit and the installation Cloud reads it through; a head
+ * ships the newest commit of a branch, read when its turn comes; a tag follow names nothing.
+ *
+ * A worker ignores a field it doesn't know and refuses a kind it doesn't know. During a rollout an older worker reads
+ * what a newer web queued, so what it must not skip gets a kind of its own.
  */
 export const DriveAsk = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("signed"), ...signedPlan }),
   Schema.Struct({
-    kind: Schema.Literal("signed"),
-    namespace: githubNonEmptyStringSchema,
-    specs: Schema.Array(Schema.Unknown),
-    versions: Schema.Array(Schema.Unknown),
-    removals: Schema.optional(Schema.Array(githubNonEmptyStringSchema)),
-    /** Each new Volume's first copy, by its name on the Server, on the Server its signed birth names. */
-    firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-    /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
-    shipped: Schema.optional(Schema.String),
+    kind: Schema.Literal("signed_rules"),
+    ...signedPlan,
     /** Rules handed to every Server they name, each with its Services' specs. Their branches' newest commits ship next. */
-    rules: Schema.optional(Schema.Array(Schema.Unknown)),
+    rules: Schema.Array(Schema.Unknown).check(Schema.isMinLength(1)),
   }),
   Schema.Struct({
     kind: Schema.Literal("push"),

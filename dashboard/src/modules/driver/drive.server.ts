@@ -12,7 +12,7 @@ import { sendInngestEvent } from "#/modules/inngest/client";
 import { organizationMachine } from "#/modules/machines/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import { rpcErrorCode } from "#/modules/runtime/ployz.server";
+import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { dropShippedStaging } from "#/modules/drafts/drafts.server";
@@ -27,6 +27,7 @@ export type DriveResult =
 
 type PushAsk = Extract<DriveAsk, { kind: "push" }>;
 type HeadAsk = Extract<DriveAsk, { kind: "head" }>;
+type SignedAsk = Extract<DriveAsk, { kind: "signed" | "signed_rules" }>;
 
 /** A workflow file's digest with CRLF read as LF, as GitHub's editors may save either. */
 const workflowDigest = (text: string) => createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
@@ -105,11 +106,11 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
   return { drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader } satisfies Drive };
 }, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
-function signedDrive(ask: Extract<DriveAsk, { kind: "signed" }>): Drive {
+function signedDrive(ask: SignedAsk): Drive {
   // SAFETY: `specs`, `versions` and `rules` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
   return {
     kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
-    first_copies: ask.firstCopies ?? {}, rules: ask.rules ?? [],
+    first_copies: ask.firstCopies ?? {}, rules: ask.kind === "signed_rules" ? ask.rules : [],
   } as Drive;
 }
 
@@ -127,6 +128,9 @@ const landed = (run: DriveReport["deploys"][number]) => run.ended.status === "un
 export const branchesToShip = (report: DriveReport): readonly HeadAsk[] =>
   !report.deploys.every(landed) ? [] : report.rules.flatMap(({ branch, held }) =>
     branch === undefined || held.length === 0 ? [] : [{ kind: "head", repositoryId: branch.repository_id, branch: branch.branch }]);
+
+/** How many of the Servers that missed a rule its log entry names; it counts the rest. */
+const MISSED_LOGGED = 5;
 
 /** How one Deploy of a drive ended, for its run's log: specs and versions stay out of it. */
 function endedOf(run: DriveReport["deploys"][number]) {
@@ -159,14 +163,18 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
   const { drive } = asked;
   const report = yield* opened.connected.drive(drive).pipe(
     Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error) =>
-      Effect.fail(new Validation({ message: `This drive can't run: ${error.message}`, userFacing: true }))),
+      Effect.fail(new Validation({ message: `This drive can't run: ${refusalWords(error)}`, userFacing: true }))),
   );
-  for (const rule of report.rules) {
-    if (rule.missed.length > 0) yield* Effect.logWarning("Servers don't hold a signed rule that names them.", { organizationId, ...rule });
+  for (const { missed, held, ...rule } of report.rules) {
+    if (missed.length > 0) {
+      yield* Effect.logWarning("Servers don't hold a signed rule that names them.", {
+        organizationId, ...rule, held: held.length, missed: missed.length, first: missed.slice(0, MISSED_LOGGED),
+      });
+    }
   }
   // The run's log is the only place Cloud says how a drive ended.
   yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
-  if (ask.kind === "signed" && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
+  if ((ask.kind === "signed" || ask.kind === "signed_rules") && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
     yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
   }
   return { report } satisfies DriveResult;
@@ -213,6 +221,8 @@ export const listFollowedOrganizationIds = Effect.fn("Driver.listFollowedOrganiz
 
 /** The most a hand-off carries: past it, a client deploys the plan itself. */
 const MAX_HAND_OFF_BYTES = 256 * 1024;
+/** The most rules one hand-off brings, as the Engine's driver also holds it to. */
+const MAX_HAND_OFF_RULES = 16;
 
 export const HandOffInput = Schema.Struct({
   organizationId: Schema.String,
@@ -233,14 +243,24 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
   if (new TextEncoder().encode(JSON.stringify(input)).length > MAX_HAND_OFF_BYTES) {
     return yield* new Validation({ message: "This plan is too large to hand to Ployz Cloud. Deploy it from this computer.", userFacing: true });
   }
+  const rules = input.rules ?? [];
+  if (input.specs.length === 0 && (input.removals ?? []).length === 0 && rules.length === 0) {
+    return yield* new Validation({ message: "This plan has nothing to deploy or remove.", userFacing: true });
+  }
+  if (rules.length > MAX_HAND_OFF_RULES) {
+    return yield* new Validation({
+      message: `This plan brings ${rules.length} automatic deploy rules, and one plan may bring at most ${MAX_HAND_OFF_RULES}.`, userFacing: true,
+    });
+  }
+  const plan = {
+    namespace: input.namespace, specs: input.specs, versions: input.versions,
+    removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
+  };
   yield* sendInngestEvent(driveRequested.create({
     organizationId: input.organizationId,
     key: `signed:${input.key}`,
     lane: `${input.organizationId}:signed:${input.key}`,
-    ask: {
-      kind: "signed", namespace: input.namespace, specs: input.specs, versions: input.versions,
-      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped, rules: input.rules,
-    },
+    ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", ...plan, rules },
   }));
   return { handedOff: true } as const;
 });

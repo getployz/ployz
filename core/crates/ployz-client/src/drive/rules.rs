@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use futures_util::future::join_all;
+use futures_util::{StreamExt, stream};
 use ployz_build::remote::{SourceAuthority, SourceBuild};
 use ployz_core::{
     BUILD_REPOSITORY_PREFIX, BUILD_SOURCE_HELD_RULE_CAPABILITY, EnvironmentValues, GithubToken,
     HoldRuleRequest, ListRulesRequest, MachineId, MachineName, MachineTarget, Namespace,
-    RequestedServiceSpec, RpcError, RpcErrorCode, RuleId, RuleInstall, ServiceName,
+    RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceName,
     authority::{
         AutoDeployRule, BuildStage, CommitSha, KeptRule, RuleEvidence, RuleProof, Signed,
         rule::RuleEvent,
@@ -41,8 +41,8 @@ pub struct RuleHandedOut {
     #[ts(optional)]
     pub branch: Option<RuleBranch>,
     pub held: BTreeSet<MachineId>,
-    /// Every Server the rule names that doesn't hold it. One that comes back takes it from
-    /// the others.
+    /// Every Server the rule names that doesn't hold it, those the Cluster lists first. One
+    /// that comes back takes it from the others.
     pub missed: Vec<RuleMissed>,
 }
 
@@ -63,44 +63,73 @@ pub struct RuleMissed {
     pub message: String,
 }
 
-/// Hand each of `installs` to every Server it names.
+/// The most rules one plan brings, and the most Servers one rule may name.
+const MOST_RULES: usize = 16;
+const MOST_SERVERS: usize = 1024;
+/// How many Servers are handed a rule at once. Only a request in flight holds its own copy
+/// of the rule.
+const HANDED_AT_ONCE: usize = 8;
+
+/// Each of `installs` with its parsed body, refusing them all when one can't be handed out.
+/// No refusal quotes a body, which can hold a person's values.
+fn parsed(installs: Vec<RuleInstall>) -> Result<Vec<(RuleInstall, AutoDeployRule)>, RpcError> {
+    if installs.len() > MOST_RULES {
+        return Err(RpcError::invalid_argument(format!(
+            "This plan brings {} automatic deploy rules, and one plan may bring at most {MOST_RULES}.",
+            installs.len()
+        )));
+    }
+    (installs.into_iter().enumerate())
+        .map(|(index, install)| {
+            let body = install.rule.open().map_err(|_| {
+                RpcError::invalid_argument(format!(
+                    "rules[{index}]: its signed body isn't an automatic deploy rule this version reads"
+                ))
+            })?;
+            if body.machines.len() > MOST_SERVERS {
+                return Err(RpcError::invalid_argument(format!(
+                    "rules[{index}] names {} Servers, and one rule may name at most {MOST_SERVERS}.",
+                    body.machines.len()
+                )));
+            }
+            Ok((install, body))
+        })
+        .collect()
+}
+
+/// Hand each of `installs` to every Server it names that the Cluster lists.
 pub(super) async fn hand_out(
     client: &mut Client,
     installs: Vec<RuleInstall>,
 ) -> Result<Vec<RuleHandedOut>, RpcError> {
-    let installs = (installs.into_iter())
-        .map(|install| {
-            let body = (install.rule.open())
-                .map_err(|error| RpcError::caused(RpcErrorCode::InvalidArgument, &error))?;
-            Ok((install, body))
-        })
-        .collect::<Result<Vec<_>, RpcError>>()?;
+    let installs = parsed(installs)?;
     let names: BTreeMap<MachineId, MachineName> = (client.machines().await)
         .map_err(crate::connect::rpc_error)?
         .into_iter()
         .map(|observed| (observed.machine.id, observed.machine.name))
         .collect();
     let mut handed_out = Vec::new();
-    for (install, body) in installs {
-        let answers = join_all(body.machines.iter().map(|&machine| {
-            let (mut client, install) = (client.clone(), install.clone());
-            async move {
-                let target = MachineTarget::from(&machine);
-                let answer = client
-                    .call::<op::HoldRule>(
-                        HoldRuleRequest { install },
-                        Call::converging()
-                            .to(&target)
-                            .budget(crate::connect::target_read_timeout()),
-                    )
-                    .await;
-                (machine, answer)
-            }
-        }))
-        .await;
+    for (install, body) in &installs {
+        let (listed, unlisted): (Vec<MachineId>, Vec<MachineId>) =
+            (body.machines.iter()).partition(|machine| names.contains_key(machine));
+        let mut answers = stream::iter(listed)
+            .map(|machine| {
+                let mut client = client.clone();
+                async move {
+                    let target = MachineTarget::from(&machine);
+                    let request = HoldRuleRequest {
+                        install: install.clone(),
+                    };
+                    let call = Call::converging()
+                        .to(&target)
+                        .budget(crate::connect::target_read_timeout());
+                    (machine, client.call::<op::HoldRule>(request, call).await)
+                }
+            })
+            .buffer_unordered(HANDED_AT_ONCE);
         let mut held = BTreeSet::new();
         let mut missed = Vec::new();
-        for (machine, answer) in answers {
+        while let Some((machine, answer)) = answers.next().await {
             match answer {
                 Ok(_) => {
                     held.insert(machine);
@@ -112,6 +141,12 @@ pub(super) async fn hand_out(
                 }),
             }
         }
+        missed.sort_by_key(|missed| missed.machine);
+        missed.extend(unlisted.into_iter().map(|machine| RuleMissed {
+            machine,
+            name: None,
+            message: "The Cluster doesn't list this Server.".to_owned(),
+        }));
         handed_out.push(RuleHandedOut {
             rule: body.rule,
             generation: body.generation,
@@ -446,11 +481,18 @@ async fn running(client: &mut Client) -> Result<BTreeSet<(Namespace, ServiceName
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
     use ployz_core::{
-        MachineId, MachineList, MachineObservation, MembershipObservation, Namespace, RpcError,
-        RpcRequestBody, RpcResponse, RuleHeld, RuleId, RuleInstall, SealingPublicKey,
+        Machine, MachineId, MachineList, MachineObservation, MembershipObservation, Namespace,
+        RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, RuleHeld, RuleId, RuleInstall,
+        SealingPublicKey,
         authority::{
             AutoDeployRule, Signed, Signer, SignerKey, Timestamp,
             rule::{RegistrySource, RuleSource},
@@ -460,7 +502,7 @@ mod tests {
 
     use super::super::{Drive, drive};
     use super::tag_of;
-    use crate::global_fixtures::machine;
+    use crate::{connect::Client, global_fixtures::machine};
 
     fn install(machines: Vec<MachineId>) -> RuleInstall {
         let signer = Signer::from_seed(&[7; 32]);
@@ -487,21 +529,20 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_rule_goes_to_every_server_it_names_and_each_one_it_missed_is_named_with_why() {
-        let [takes, refuses, silent, other] = [('a', "s1"), ('b', "s2"), ('c', "s3"), ('d', "s4")]
-            .map(|(hex, name)| machine(hex, name));
-        let gone = machine('e', "s5").id;
-        let fleet = [&takes, &refuses, &silent, &other].map(|server| server.id);
-        let listed: Vec<_> = [&takes, &refuses, &silent, &other]
-            .map(|server| MachineObservation::new(server.clone(), MembershipObservation::Up))
-            .into();
-        let (refusing, hanging, unnamed) = (refuses.id, silent.id, other.id);
-        let mut client = crate::connect::test_support::fleet_client(
+    /// A client of a Cluster of `servers`, each answering a rule it is handed with `hold`.
+    async fn cluster<F, Fut>(servers: &[Machine], hold: F) -> Client
+    where
+        F: Fn(MachineId) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = RpcResponse> + Send + 'static,
+    {
+        let machines: Vec<_> = (servers.iter().cloned())
+            .map(|server| MachineObservation::new(server, MembershipObservation::Up))
+            .collect();
+        crate::connect::test_support::fleet_client(
             crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
-            &fleet,
+            &servers.iter().map(|server| server.id).collect::<Vec<_>>(),
             move |target, rpc: tonic::Request<ployz_core::OpaquePayload>| {
-                let machines = listed.clone();
+                let (machines, hold) = (machines.clone(), hold.clone());
                 async move {
                     #[expect(
                         clippy::wildcard_enum_match_arm,
@@ -512,32 +553,52 @@ mod tests {
                             enrollment: None,
                             machines,
                         }),
-                        RpcRequestBody::HoldRule(_) if target == hanging => {
-                            std::future::pending::<()>().await;
-                            unreachable!("a silent Server never answers")
-                        }
-                        RpcRequestBody::HoldRule(_) if target == refusing => RpcResponse::from(
-                            RpcError::invalid_argument("no trusted key signed it"),
-                        ),
-                        RpcRequestBody::HoldRule(_) if target != unnamed => {
-                            RpcResponse::from(RuleHeld { generation: 3 })
-                        }
+                        RpcRequestBody::HoldRule(_) => hold(target).await,
                         other => panic!("unexpected on {target}: {other:?}"),
                     };
                     Ok(tonic::Response::new(response.encode().unwrap()))
                 }
             },
         )
-        .await;
+        .await
+    }
 
-        let signed = Drive::Signed {
+    /// A signed plan with no spec or removal, only `rules`.
+    fn only(rules: Vec<RuleInstall>) -> Drive {
+        Drive::Signed {
             namespace: Namespace::parse("app").unwrap(),
             specs: Vec::new(),
             versions: Vec::new(),
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
-            rules: vec![install(vec![takes.id, refuses.id, silent.id, gone])],
-        };
+            rules,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rule_goes_to_every_server_it_names_and_each_one_it_missed_is_named_with_why() {
+        let [takes, refuses, silent, other] = [('a', "s1"), ('b', "s2"), ('c', "s3"), ('d', "s4")]
+            .map(|(hex, name)| machine(hex, name));
+        let gone = MachineId::parse("0".repeat(32)).unwrap();
+        let (refusing, hanging, unnamed) = (refuses.id, silent.id, other.id);
+        let mut client = cluster(
+            &[takes.clone(), refuses.clone(), silent.clone(), other],
+            move |target| async move {
+                assert_ne!(target, unnamed);
+                if target == hanging {
+                    std::future::pending::<()>().await;
+                }
+                match target == refusing {
+                    true => {
+                        RpcResponse::from(RpcError::invalid_argument("no trusted key signed it"))
+                    }
+                    false => RpcResponse::from(RuleHeld { generation: 3 }),
+                }
+            },
+        )
+        .await;
+
+        let signed = only(vec![install(vec![gone, takes.id, refuses.id, silent.id])]);
         let report = drive(&mut client, signed, &CancellationToken::new())
             .await
             .unwrap();
@@ -559,17 +620,82 @@ mod tests {
                 (gone, None),
             ]
         );
-        assert!(
-            handed_out.missed[0]
-                .message
-                .contains("no trusted key signed it")
-        );
-        assert!(
-            handed_out
-                .missed
-                .iter()
-                .all(|missed| !missed.message.is_empty())
-        );
+        let [refused, unanswered, unlisted] = &handed_out.missed[..] else {
+            unreachable!("three were just named");
+        };
+        assert!(refused.message.contains("no trusted key signed it"));
+        assert!(!unanswered.message.is_empty());
+        assert_eq!(unlisted.message, "The Cluster doesn't list this Server.");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rule_naming_many_servers_goes_only_to_those_the_cluster_lists_a_few_at_a_time() {
+        let servers: Vec<_> = ('0'..='9')
+            .chain('a'..='f')
+            .map(|hex| machine(hex, &format!("s{hex}")))
+            .collect();
+        let calls = Arc::new((
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        ));
+        let seen = Arc::clone(&calls);
+        let mut client = cluster(&servers, move |_| {
+            let seen = Arc::clone(&seen);
+            async move {
+                let (total, now, most) = &*seen;
+                total.fetch_add(1, Ordering::SeqCst);
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                now.fetch_sub(1, Ordering::SeqCst);
+                RpcResponse::from(RuleHeld { generation: 3 })
+            }
+        })
+        .await;
+
+        let unlisted = (1..=900_u32).map(|n| MachineId::parse(format!("{n:032x}")).unwrap());
+        let named: BTreeSet<_> = (servers.iter().map(|server| server.id))
+            .chain(unlisted)
+            .collect();
+        let report = drive(
+            &mut client,
+            only(vec![install(named.into_iter().collect())]),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let [handed_out] = &report.rules[..] else {
+            panic!("one rule was brought: {:?}", report.rules);
+        };
+        assert_eq!((handed_out.held.len(), handed_out.missed.len()), (16, 900));
+        let (total, _, most) = &*calls;
+        assert_eq!(total.load(Ordering::SeqCst), 16);
+        assert!(most.load(Ordering::SeqCst) <= super::HANDED_AT_ONCE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_plan_that_asks_nothing_or_too_much_or_brings_a_broken_rule_is_refused_whole() {
+        let server = machine('a', "s1");
+        let mut client = cluster(std::slice::from_ref(&server), |target| async move {
+            panic!("{target} was handed a rule of a refused plan")
+        })
+        .await;
+        let mut broken = install(vec![server.id]);
+        broken.rule.body = r#"{"namespace":"PRIVATE"}"#.into();
+        let many = (1..=2_600_u32).map(|n| MachineId::parse(format!("{n:032x}")).unwrap());
+        for (rules, why) in [
+            (Vec::new(), "nothing to deploy or remove"),
+            (vec![install(vec![server.id]); 17], "at most 16"),
+            (vec![install(many.collect())], "names 2600 Servers"),
+            (vec![install(vec![server.id]), broken], "rules[1]"),
+        ] {
+            let refused = drive(&mut client, only(rules), &CancellationToken::new())
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+            assert!(refused.message.contains(why), "{}", refused.message);
+            assert!(!refused.message.contains("PRIVATE"), "{}", refused.message);
+        }
     }
 
     #[test]

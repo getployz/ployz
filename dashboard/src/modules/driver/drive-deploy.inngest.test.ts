@@ -41,7 +41,7 @@ it("drives a push again, as a request of its own, each time a read limit made it
 
 it("ships a branch's newest commit once a Server holds its signed rule, in the branch's own lane, and not after a plan that failed", async () => {
   const signed = driveRequested.create({
-    organizationId: "org", key: "signed:one", lane: "org:signed:one", ask: { kind: "signed", namespace: "shop", specs: [], versions: [], rules: [{}] },
+    organizationId: "org", key: "signed:one", lane: "org:signed:one", ask: { kind: "signed_rules", namespace: "shop", specs: [], versions: [], rules: [{}] },
   });
   const [m1, m2] = ["m1" as MachineId, "m2" as MachineId];
   const report = (held: MachineId[], deploys: DriveReport["deploys"] = []): DriveResult => ({ report: {
