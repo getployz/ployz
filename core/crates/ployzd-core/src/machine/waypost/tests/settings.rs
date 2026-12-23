@@ -882,3 +882,88 @@ async fn no_rule_of_generation_zero_replaces_anything() {
         site.router.shutdown().await.unwrap();
     }
 }
+
+/// Unsigned changes written straight into the history, as a Server that kept no part of the
+/// room for signed ones would, until it holds `total` settings.
+async fn fill(local: &LocalMachine, total: usize) {
+    let held = changes(local).len();
+    local
+        .owner()
+        .mutate(move |store| {
+            let facts = (held..total)
+                .map(|n| {
+                    let value = Value::Certificate {
+                        host: CertificateHost::parse(format!("n{n}.example.com")).unwrap(),
+                        fingerprint: Some(CertificateFingerprint([1; 32])),
+                    };
+                    let item = Setting::issue(store.record(), 1, BTreeSet::new(), value).unwrap();
+                    Fact::Setting(Box::new(item))
+                })
+                .collect();
+            store.commit_facts(facts)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_signed_end_lands_on_every_server_when_the_settings_history_is_full() {
+    use crate::machine::{LocalMachineError, waypost::setting::HeldRule};
+    let Three { a, b, c, _dir } = Three::new().await;
+    let live = held_rule(&a.local, 0x41, 1, 0);
+    let mut body = live.body().unwrap();
+    (body.generation, body.ended) = (2, true);
+    let signed = Signed::sign(&body, &ApprovingCluster::new(1).signer).unwrap();
+    let end = HeldRule::new(signed, live.templates.clone()).unwrap();
+    assert!(hold(&a.local, &live).await.unwrap());
+
+    fill(&a.local, 767).await;
+    a.local.set_cluster_name(name("last")).await.unwrap();
+    let refused = a.local.set_cluster_name(name("one-more")).await;
+    assert!(
+        matches!(
+            refused,
+            Err(LocalMachineError::Store(StoreError::SettingsFull))
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        hold(&a.local, &held_rule(&a.local, 0x42, 1, 0))
+            .await
+            .unwrap()
+    );
+
+    fill(&a.local, 1024).await;
+    let refused = hold(&a.local, &held_rule(&a.local, 0x43, 1, 0)).await;
+    assert!(
+        matches!(refused, Err(StoreError::SettingsFull)),
+        "{refused:?}"
+    );
+    assert!(pull(&b, &a, None).await.unwrap());
+    // Two Servers each take the end before either hears of the other. C was down throughout.
+    assert!(hold(&a.local, &end).await.unwrap());
+    assert!(hold(&b.local, &end).await.unwrap());
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(pull(&b, &a, None).await.unwrap());
+    assert!(pull(&c, &a, None).await.unwrap());
+    for site in [&a, &b, &c] {
+        let record = site.local.record();
+        assert_eq!(record.held_rule(end.rule), Ok(Some(end.clone())));
+        assert_eq!(record.history.digest(), a.local.record().history.digest());
+        // Asking again finds it off already, and takes no room.
+        assert!(!hold(&site.local, &end).await.unwrap());
+        assert_eq!(
+            site.local.record().history.digest(),
+            record.history.digest()
+        );
+    }
+    let gone = c.local.record().id();
+    forget(&a.local, gone).await;
+    let record = a.local.record();
+    assert!(record.assignments().iter().all(|row| row.id != gone));
+    assert_eq!(record.held_rule(end.rule), Ok(Some(end)));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}

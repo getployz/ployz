@@ -494,7 +494,7 @@ Scripts can tell failures apart by exit code:
 | 0 | Done. A deploy that applied also exits 0 when the only things left are old replicas no proxy sends requests to any more, or a skipped prune. It names them. |
 | 1 | It failed: something wasn't found, a server couldn't be reached, a deploy failed, Ployz refused, the server or Cloud doesn't support what you asked, or the output couldn't be written, as with `> /dev/full`. |
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
-| 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a deploy that another run reached some servers during, a `ployz status` with a server that joined down or not answering. A deploy that failed exits 1. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
+| 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a deploy that left a server on an old copy, a `ployz status` with a server that joined down or not answering. A deploy that failed exits 1. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
 | 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made, a secret nothing piped in, or changes staged in Ployz Cloud with no person at a terminal. With `--json` the error's `code` is `confirmation_required`, `choice_required`, `secret_required` or `approval_required`. The error names the command that answers it. |
 | 5 | You aren't allowed to: your role or your token refuses it, or only a person can do it. The error says what you can't do, such as "You can't deploy here." |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` stops at its next step, keeping what it already changed; running it again finishes it. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
@@ -562,9 +562,8 @@ after either, it belongs to that command.
 ## Follow a deploy
 
 `ployz deploy` prints each step as it finishes, like `start web on web-1: done`, then what it
-deployed. It waits while another deploy of the environment runs on a server it needs. If another
-run reached some servers during the deploy, it says
-`Another run reached some Servers during this deploy; run ployz deploy again to finish there.`
-and exits 3. A deploy that failed or was interrupted partway exits 1 and names the command to run
-again: running it again finishes what's left. `ployz deploy --plan` shows each step without
-changing anything.
+deployed. It waits while another deploy of the environment runs on a server it needs. It exits 3
+when another run reached some servers during the deploy, or when a server it couldn't read may
+still run an old copy, and says what to do. A deploy that failed or was interrupted partway exits 1
+and names the command to run again: running it again finishes what's left. `ployz deploy --plan`
+shows each step without changing anything.

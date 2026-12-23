@@ -430,14 +430,17 @@ it.live("a remote agent's secret is refused and nothing is proposed", () =>
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const proposed = (changes: JsonObject[]) => Effect.promise(() => agent.client.callTool({ name: "draft_propose", arguments: { namespace: "shop-production", title: "Rotate", changes } }));
-    expect(yield* proposed([{ service: "web", set: "secret", key: "TOKEN" }])).toMatchObject({
-      isError: true,
-      structuredContent: { ok: false, refusal: { code: "invalid_argument", message: expect.stringContaining("A secret never passes through an agent") } },
-    });
-    expect(yield* proposed([{ service: "web", set: "var", key: "TOKEN", to: { sealed: "x", scope: "shared", key: "TOKEN" } }])).toMatchObject({
-      isError: true,
-      structuredContent: { ok: false, refusal: { code: "invalid_argument" } },
-    });
+    for (const [change, why] of [
+      [{ set: "secret", key: "TOKEN" }, /never passes through an agent.*ployz set web\.env\.TOKEN --secret/u],
+      [{ set: "secret", key: "TOKEN", to: "hunter2" }, /never passes through an agent/u],
+      [{ set: "var", key: "TOKEN", to: { sealed: "x", scope: "shared", key: "TOKEN" } }, /never passes through an agent/u],
+      [{ set: "var", key: "TOKEN", to: "${{ db.PASSWORD }}" }, /another Service's value.*--secret/u],
+      [{ set: "volume", key: "postgres-data", to: "/data" }, /ployz service add --volume/u],
+    ] as const) {
+      const refused = yield* proposed([{ service: "web", ...change }]);
+      expect(refused).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", message: expect.stringMatching(why) } } });
+      expect(JSON.stringify(refused)).not.toContain("hunter2");
+    }
     const shown = yield* Effect.promise(() => agent.client.callTool({ name: "draft_show", arguments: { namespace: "shop-production" } }));
     expect(shown).toMatchObject({ isError: false, structuredContent: { ok: true, value: { proposals: [] } } });
   }).pipe(Effect.scoped), 30_000);
@@ -459,13 +462,18 @@ it.live("a remote agent reads drafts without any variable's value", () =>
     const shop = yield* shopCloud();
     yield* shop.provided(saveStaging(ORGANIZATION, "shop-production", {
       namespace: "shop-production",
-      services: { ["0123456789abcdef0123456789abcdef" as ServiceId]: { edit: { name: "web", edits: [{ var: { key: "DATABASE_URL", from: "postgres://live-secret", to: "postgres://staged-secret" } }] } } },
+      services: { ["0123456789abcdef0123456789abcdef" as ServiceId]: { edit: { name: "web", edits: [
+        { var: { key: "DATABASE_URL", from: "postgres://live-secret", to: "postgres://staged-secret" } },
+        { config: { name: "app.toml", from: [115, 101, 99], to: null } },
+      ] } } },
     }, 0, { kind: "person", userId: shop.boId }));
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const shown = yield* Effect.promise(() => agent.client.callTool({ name: "draft_show", arguments: { namespace: "shop-production" } }));
     expect(shown).toMatchObject({ isError: false, structuredContent: { ok: true } });
     expect(JSON.stringify(shown)).toContain("DATABASE_URL");
+    expect(JSON.stringify(shown)).toContain("app.toml");
     expect(JSON.stringify(shown)).not.toContain("secret");
+    expect(JSON.stringify(shown)).not.toContain("115");
   }).pipe(Effect.scoped), 30_000);
 
 // Catches a member tool, or any tool that changes something, reachable through Remote MCP.

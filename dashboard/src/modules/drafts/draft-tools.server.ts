@@ -1,12 +1,15 @@
 import "@tanstack/react-start/server-only";
-import type { Patch } from "@ployz/sdk";
-import { overlayPatch, patchFragment, stagePatch } from "@ployz/sdk/config";
+import type { EnvValue, Patch, PatchEdit, PreDeployHook } from "@ployz/sdk";
+import { overlayPatch, patchFragment } from "@ployz/sdk/config";
 import { Effect, Schema } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, projectJsonValue } from "#/lib/json";
 import { visitorRead } from "#/modules/agent/visitor-key.server";
-import { authorOf, emptyPatch, listProposals, parseNamespace, propose, readStaging } from "#/modules/drafts/drafts.server";
-import { Changes, intentsOf, liveServices, resolveIntent } from "#/modules/drafts/live-edits";
+import { jsonSchema } from "#/modules/commands/define";
+import {
+  alreadyAdded, authorOf, listProposals, offeredByAgent, parseNamespace, parsePatch, patchIsEmpty, propose, readStaging,
+} from "#/modules/drafts/drafts.server";
+import { Changes, proposedPatch, refusedChanges } from "#/modules/drafts/proposed-changes";
 import type { AgentCaller } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { landsIn } from "#/modules/policy/decide";
@@ -25,28 +28,43 @@ export const draftLinks = (appUrl: URL, organizationSlug: string, patch: Patch, 
   return { review_at: inbox.href, link: link.href.length <= MAX_LINK_CHARS ? link.href : null };
 };
 
-/** Marks a variable's value an agent is not shown. */
+/** Marks a value an agent is not shown. */
 const HIDDEN = "(a value; read it with ployz)";
 
-/** `patch` as an agent reads it: which variables change, never their values, as logs and service_ls keep them back. */
-const withoutValues = (patch: Patch): Patch => ({
+const hidden = (value: EnvValue | ReadonlyArray<number> | null) => value === null ? null : HIDDEN;
+const hideValues = <T>(values: Record<string, T>) => Object.fromEntries(Object.keys(values).map((key) => [key, HIDDEN]));
+const hideHook = (hook: PreDeployHook | null) => hook === null ? null : { ...hook, environment: hideValues(hook.environment) };
+
+/** `edit` with the values of variables and the content of config files left out. */
+const hideEdit = (edit: PatchEdit) => {
+  if ("var" in edit) return { var: { key: edit.var.key, from: hidden(edit.var.from), to: hidden(edit.var.to) } };
+  if ("config" in edit) return { config: { name: edit.config.name, from: hidden(edit.config.from), to: hidden(edit.config.to) } };
+  return "pre_deploy" in edit ? { pre_deploy: { from: hideHook(edit.pre_deploy.from), to: hideHook(edit.pre_deploy.to) } } : edit;
+};
+
+/** `patch` as an agent reads it: which variables and config files change, never what they hold, as logs and service_ls keep them back. */
+const withoutValues = (patch: Patch) => ({
   ...patch,
   services: Object.fromEntries(Object.entries(patch.services ?? {}).map(([id, change]) => [id, "remove" in change ? change : {
     edit: {
       ...change.edit,
-      edits: change.edit.edits.map((edit) => "var" in edit
-        ? { var: { key: edit.var.key, from: edit.var.from === null ? null : HIDDEN, to: edit.var.to === null ? null : HIDDEN } }
-        : edit),
+      edits: change.edit.edits.map(hideEdit),
     },
   }])),
   new: (patch.new ?? []).map((spec) => ({
     ...spec,
-    container: { ...spec.container, environment: Object.fromEntries(Object.keys(spec.container.environment).map((key) => [key, HIDDEN])) },
+    container: { ...spec.container, environment: hideValues(spec.container.environment) },
+    configs: spec.configs.map(({ name }) => ({ name, content: HIDDEN })),
+    pre_deploy: hideHook(spec.pre_deploy),
   })),
 });
 
 const ShowInput = Schema.Struct({ namespace: Schema.String });
-const ProposeInput = Schema.Struct({ namespace: Schema.String, title: Schema.String.check(Schema.isMaxLength(200)), changes: Changes });
+const ProposeInput = Schema.Struct({
+  namespace: Schema.String.annotate({ description: NAMESPACE.description }),
+  title: Schema.String.check(Schema.isMaxLength(200)).annotate({ description: "What the proposal does, in a few words." }),
+  changes: Changes,
+});
 
 const environment = (caller: AgentCaller, namespaceName: string, permission: "project:read" | "changes:stage") =>
   Effect.gen(function* () {
@@ -74,16 +92,17 @@ const runPropose = Effect.fn("DraftTools.propose")(function* (caller: AgentCalle
   const input = yield* decodeInput(ProposeInput, raw);
   const namespace = yield* environment(caller, input.namespace, "changes:stage");
   const title = input.title.trim() === "" ? null : input.title.trim();
-  const parsed = intentsOf(input.changes);
-  if (!parsed.ok) return refuse("invalid_argument", `${parsed.why} Nothing was proposed.`);
+  const refused = refusedChanges(input.changes);
+  if (refused !== null) return refuse("invalid_argument", `${refused} Nothing was proposed.`);
   const read = yield* visitorRead(caller.organization.id, (session) => session.installedSpecs(namespace));
   if ("refused" in read) return refuse("unavailable", `${VISITOR_REFUSALS[read.refused]} Nothing was proposed.`);
   const installed = read.answer;
-  const live = liveServices(installed.specs);
-  const resolved = parsed.intents.map((intent) => resolveIntent(live, intent));
-  const unresolved = resolved.flatMap((outcome, index) => outcome.ok ? [] : [`change ${index + 1}: ${outcome.why}`]);
-  if (unresolved.length > 0) return refuse("invalid_argument", `${unresolved.join("; ")}. Nothing was proposed.`);
-  const patch = resolved.reduce<Patch>((staged, outcome) => outcome.ok ? stagePatch(staged, outcome.action) : staged, emptyPatch(namespace));
+  const proposed = proposedPatch(namespace, installed.specs, input.changes);
+  if (!proposed.ok) return refuse("invalid_argument", `${proposed.why} Nothing was proposed.`);
+  const patch = yield* offeredByAgent(yield* parsePatch(JSON.stringify(proposed.value), namespace));
+  if (patchIsEmpty(patch)) return refuse("invalid_argument", "The servers already run all of this. Nothing was proposed.");
+  const staged = alreadyAdded(patch, (yield* readStaging(caller.organization.id, namespace)).patch);
+  if (staged !== null) return refuse("invalid_argument", `${staged} is already staged as a new Service, waiting for a person to deploy it. Nothing was proposed.`);
   const { conflicts } = overlayPatch(patch, installed.specs, installed.complete);
   const { proposal } = yield* propose(caller.organization.id, { patch, title, author: authorOf(caller) });
   return {
@@ -114,31 +133,8 @@ export const DRAFT_TOOLS = [
   remoteTool({
     name: "draft_propose",
     title: "Propose changes for a person to review",
-    description: "Propose changes to an Environment's Services. Cloud reads what the Servers run, saves the changes as a proposal and answers a review link. Nothing deploys: a person stages it and signs. Variables take plain text only; ask a person to set secrets.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        namespace: NAMESPACE,
-        title: { type: "string", description: "What the proposal does, in a few words." },
-        changes: {
-          type: "array",
-          minItems: 1,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-              service: { type: "string", description: "The Service's name." },
-              set: { type: "string", enum: ["image", "command", "var", "replicas", "remove", "secret"], description: "secret is always refused: ask a person to set secrets." },
-              key: { type: "string", description: "For var: the variable's name." },
-              to: { description: "image: an image reference. command: a list of strings. var: plain text, or null to unset. replicas: a whole number. remove: leave out." },
-            },
-            required: ["service", "set"],
-          },
-        },
-      },
-      required: ["namespace", "title", "changes"],
-    },
+    description: "Propose changes to any setting of an Environment's Services, or a new Service. Cloud reads what the Servers run, saves the changes as a proposal and answers a review link. Nothing deploys: a person stages it and signs. Send plain values only: a person sets secrets and adds volumes.",
+    inputSchema: jsonSchema(ProposeInput),
     readOnly: false,
     run: (caller, input, appUrl) => settle(runPropose(caller, input, appUrl)),
   }),

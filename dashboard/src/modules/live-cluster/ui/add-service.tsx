@@ -1,5 +1,3 @@
-import type { RequestedServiceSpec } from "@ployz/sdk";
-import { parseServiceSetting } from "@ployz/sdk/config";
 import { useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
@@ -7,9 +5,7 @@ import { Field, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { toErrorMessage } from "#/lib/error-message";
 import { useStaging } from "../live-cluster-provider";
-
-export const NAME = /^[a-z][a-z0-9-]{0,62}$/u;
-export const NAME_RULE = "A name is lowercase letters, digits and hyphens, starting with a letter.";
+import { NAME_RULE, newService, SERVICE_NAME } from "../settings-values";
 
 /** A new Service from an image, staged in the inbox until a Deploy starts it, as `ployz service add` stages one. */
 export function AddService({ namespace, taken }: { namespace: string; taken: ReadonlySet<string> }) {
@@ -20,17 +16,11 @@ export function AddService({ namespace, taken }: { namespace: string; taken: Rea
   const [problem, setProblem] = useState<string | null>(null);
   const submit = () => {
     const typed = name.trim();
-    if (!NAME.test(typed)) return setProblem(NAME_RULE);
+    if (!SERVICE_NAME.test(typed)) return setProblem(NAME_RULE);
     if (taken.has(typed)) return setProblem(`${typed} is already a service here.`);
-    let checked: string;
-    try {
-      checked = parseServiceSetting("imageReference", image.trim());
-    } catch (error) {
-      return setProblem(toErrorMessage(error, "That isn't an image reference."));
-    }
-    // SAFETY: the Servers fill every other field of a new Service with its default, as `ployz service add` leaves them.
-    const spec = { name: typed, mode: { mode: "replicated", replicas: 1 }, container: { image: checked, pull_policy: "missing" } } as RequestedServiceSpec;
-    stage.mutate([{ put_new: { spec } }], { onSuccess: () => { setOpen(false); setName(""); setImage(""); } });
+    const spec = newService(typed, image.trim());
+    if (!spec.ok) return setProblem(spec.why);
+    stage.mutate([{ put_new: { spec: spec.value } }], { onSuccess: () => { setOpen(false); setName(""); setImage(""); } });
   };
   return (
     <>

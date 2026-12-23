@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 use crate::patch::Edit;
 use crate::patch::tests::{OLD, id, image, name, namespace, sealed, spec, text, var};
@@ -66,6 +68,32 @@ fn edits_land_on_what_runs_and_keep_every_other_sealed_value() {
     assert_eq!(environment.get("TOKEN"), Some(&sealed(7)));
     assert_eq!(environment.get("SECRET"), Some(&sealed(9)));
     assert!(!target.settled);
+}
+
+/// The dashboard signs a landed spec after it crossed WASM as JSON. An edit there keeps the data
+/// the Service mounts, as the CLI's does.
+#[test]
+fn an_edit_sent_as_json_keeps_the_volume_the_service_runs_on() {
+    for kind in ["ordinary", "provisioned"] {
+        let mut db = serde_json::to_value(web()).unwrap();
+        db["volumes"] = json!([{"reference": "data", "source": {
+            "kind": kind, "name": "data", "maximum_bytes": 1024, "driver": {"name": "local", "options": {}}, "labels": {},
+        }}]);
+        db["mounts"] = json!([{"volume": "data", "target": "/data"}]);
+        let mut db: RequestedServiceSpec = serde_json::from_value(db).unwrap();
+        db.mount_graph = db.mount_graph.scope_to_namespace(&namespace()).unwrap();
+        let overlay = overlay(&bump(), &base(&[running(id('a'), &db)]));
+        let sent = serde_json::to_value(only(&overlay)).unwrap();
+        let sent: RequestedServiceSpec = serde_json::from_value(sent["spec"].clone()).unwrap();
+        let mounts = sent.mount_graph.scope_to_namespace(&namespace()).unwrap();
+        assert_eq!(
+            mounts.volume_graph().volumes()[0]
+                .source
+                .docker_volume_name(),
+            db.volume_graph().volumes()[0].source.docker_volume_name(),
+            "{kind}"
+        );
+    }
 }
 
 #[test]

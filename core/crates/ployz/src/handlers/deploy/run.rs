@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clap::ArgMatches;
 use ployz_client::deploy::lease::Held;
-use ployz_client::patch::Deployed;
+use ployz_client::patch::{Deployed, Unread};
 use ployz_core::authority::Signer;
 use ployz_core::authority::deploy::content_addressed;
 use ployz_core::patch::{Base, Change, Edit, Patch, ServiceChange, overlay};
 use ployz_core::{
     DeployEvent, DeployOperation, DeployOutcome, Hint, MachineId, OperationRow, OperationStatus,
-    RpcError, RpcErrorCode,
+    RpcError, RpcErrorCode, ServiceId, ServiceName,
 };
 use serde_json::json;
 
@@ -90,6 +90,12 @@ impl Asked {
             tags_only: false,
         })
     }
+
+    /// Whether this run may touch a Service: any of them, unless it was given some by name or ID.
+    fn names(&self, id: &ServiceId, name: &ServiceName) -> bool {
+        self.only.is_empty()
+            || (self.only.iter()).any(|typed| typed == name.as_str() || typed == id.as_str())
+    }
 }
 
 pub(crate) fn deploy(root: &ArgMatches, out: Follow) -> Result<Done, Error> {
@@ -117,11 +123,17 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     "Nothing to deploy in {namespace}: nothing is staged and every tag is current."
                 ),
             };
-            return Ok(out
-                .answer()
-                .done(&json!({ "namespace": namespace, "deployed": false }), said)?);
+            let unread = authoring.live.unread();
+            return match left_behind(&authoring, unread, |id, name| asked.names(id, name)).await {
+                Some(left) => nothing_deployed(&namespace, &left, out),
+                None => Ok(out
+                    .answer()
+                    .done(&json!({ "namespace": namespace, "deployed": false }), said)?),
+            };
         }
-        let removals = overlay(&patch, &authoring.base()).removals;
+        let landed = overlay(&patch, &authoring.base());
+        authoring.refuse_unread(&landed)?;
+        let removals = landed.removals;
         if asked.plan {
             let (landed, preview) =
                 ployz_client::patch::preview(&mut authoring.client, &patch).await?;
@@ -183,6 +195,12 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         };
         let (deployed, ()) = tokio::join!(deploying, telling);
         let Some(deployed) = deployed? else {
+            let unread = authoring.live.unread();
+            if let Some(left) =
+                left_behind(&authoring, unread, |id, name| asked.names(id, name)).await
+            {
+                return nothing_deployed(&namespace, &left, out);
+            }
             // A run that stopped after its last step, or a teammate, already shipped it.
             authoring
                 .staging
@@ -371,8 +389,7 @@ async fn shipped(
     }
     let refreshing: Vec<_> = (base.services())
         .filter(|(id, name, _)| {
-            asked.only.is_empty()
-                || (asked.only.iter()).any(|typed| typed == name.as_str() || typed == id.as_str())
+            asked.names(id, name)
         })
         .filter(|(id, name, _)| match keeps_image(&patch, id) && keeps_image(held, id) {
             true => true,
@@ -524,8 +541,42 @@ fn verb(operation: &DeployOperation) -> &'static str {
     }
 }
 
+/// The Servers in `unread` that may still run a copy of a Service `touches` accepts, warned of by name.
+/// `None` when there are none.
+async fn left_behind(
+    authoring: &Authoring,
+    unread: Unread,
+    touches: impl Fn(&ServiceId, &ServiceName) -> bool,
+) -> Option<ui::Gaps> {
+    let left = unread
+        .running(&authoring.client, &authoring.namespace, touches)
+        .await;
+    if left.is_empty() {
+        return None;
+    }
+    let gaps = ui::Gaps::from_parts(left.failures, left.omitted).observed(&authoring.live.machines);
+    gaps.warn_that("it may still run an old copy");
+    Some(gaps)
+}
+
+/// Answer a deploy that found nothing to do while `left` wasn't read. What is staged stays,
+/// to finish there.
+fn nothing_deployed(
+    namespace: &ployz_core::Namespace,
+    left: &ui::Gaps,
+    out: Follow,
+) -> Result<Done, Error> {
+    ui::stream(format!(
+        "Nothing to deploy in {namespace} on the Servers that answered."
+    ));
+    Err(out.answer().failed_after(
+        json!({ "namespace": namespace, "deployed": false, "left_behind": left }),
+        Error::partial(),
+    ))
+}
+
 /// Answer with what the deploy did, and drop from staging what it shipped once it
-/// succeeded everywhere it held its leases.
+/// succeeded everywhere it held its leases and left no Server on an old copy.
 async fn finish(
     root: &ArgMatches,
     authoring: &Authoring,
@@ -540,6 +591,7 @@ async fn finish(
         outcome,
         held,
         unreached,
+        unread,
     } = deployed;
     let partial: Vec<&MachineId> = (held.iter())
         .filter(|(_, held)| **held == Held::Partial)
@@ -547,7 +599,15 @@ async fn finish(
         .chain(&unreached)
         .collect();
     let succeeded = matches!(outcome, DeployOutcome::Success { .. });
-    if succeeded && partial.is_empty() {
+    let changed: Vec<ServiceName> = (overlay.targets.iter())
+        .map(|target| target.spec.name.clone())
+        .chain(overlay.removals.iter().cloned())
+        .collect();
+    let left = match succeeded {
+        true => left_behind(authoring, unread, |_, name| changed.contains(name)).await,
+        false => None,
+    };
+    if succeeded && partial.is_empty() && left.is_none() {
         authoring
             .staging
             .update(namespace, |patch| {
@@ -571,11 +631,22 @@ async fn finish(
         "outcome": outcome,
         "held": held.iter().map(|(machine, held)| (machine.to_string(), matches!(held, Held::Throughout))).collect::<BTreeMap<_, _>>(),
         "unreached": unreached,
+        "left_behind": left,
     });
     let answer_out = out.answer();
     match (&outcome, partial.is_empty()) {
         (DeployOutcome::Success { .. }, true) => {
-            Ok(answer_out.done(&answer, described(namespace, &services, &overlay.removals))?)
+            let said = described(namespace, &services, &overlay.removals);
+            let Some(left) = &left else {
+                return Ok(answer_out.done(&answer, said)?);
+            };
+            ui::stream(format!(
+                "{}, except on {}.",
+                said.trim_end_matches('.'),
+                left.listed()
+            ));
+            ui::hint(&crate::cli::Rerun::again(root).into());
+            Err(answer_out.failed_after(answer, Error::partial()))
         }
         (DeployOutcome::Success { .. }, false) => {
             ui::warn(
@@ -675,6 +746,26 @@ mod tests {
             Patch::empty(staged.namespace().clone())
         );
         assert_eq!(takes(&asked(false), &staged), staged);
+    }
+
+    /// `ployz update bbb` must not fail for a Server that runs only another Service.
+    #[test]
+    fn a_run_given_services_touches_only_those() {
+        let id = |hex: &str| ServiceId::parse(hex.repeat(32)).unwrap();
+        let name = |name: &str| ServiceName::parse(name).unwrap();
+        let touched = |only: &[&str]| {
+            let asked = Asked {
+                only: only.iter().map(ToString::to_string).collect(),
+                inline: Vec::new(),
+                plan: false,
+                yes: false,
+                tags_only: true,
+            };
+            [("a", "aaa"), ("b", "bbb")].map(|(hex, given)| asked.names(&id(hex), &name(given)))
+        };
+        assert_eq!(touched(&["bbb"]), [false, true]);
+        assert_eq!(touched(&[&"a".repeat(32)]), [true, false]);
+        assert_eq!(touched(&[]), [true, true]);
     }
 
     #[test]
