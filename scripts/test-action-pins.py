@@ -59,6 +59,9 @@ class ActionPinsTest(unittest.TestCase):
             "        with: {fetch-depth: 0, ref: v1.2.3}",
             "          ref: >-\n            ${{ inputs.tag }}",
             "      commit: ${{ inputs.tag || github.ref_name }}",
+            "          ref:\n            v1.2.3",
+            "          ref: # the tag\n\n            # to build\n            ${{ inputs.tag }}",
+            f"          ref: {SHA[:12]}",
         ]:
             with self.subTest(line=line):
                 self.assertTrue(flagged(line))
@@ -69,6 +72,10 @@ class ActionPinsTest(unittest.TestCase):
             "          ref: ${{ needs.tag.outputs.sha }}",
             "          ref: refs/tags/${{ env.RELEASE_TAG }}",
             "      commit:\n        type: string",
+            "          ref:\n          path: core",
+            "          ref:\n            ${{ needs.tag.outputs.sha }}",
+            f"          ref: {SHA}",
+            f"          ref: {SHA} # v1.2.3",
         ]:
             with self.subTest(line=line):
                 self.assertFalse(flagged(line))
