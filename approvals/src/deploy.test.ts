@@ -194,11 +194,13 @@ test.each<[string, PatchEdit, string]>([
 test("a dash, no value and the Engine's word for either read apart", () => {
   const values = [null, "-", "- (changed)"];
   const flagged = (value: string | null) => ({ ...running, container: { ...running.container, environment: value === null ? {} : { FLAG: value } } }) as ResolvedServiceSpec;
-  const shown = (from: string | null, to: string | null) =>
-    read(edit(variable("FLAG", to as never, from)), {}, live([copy(flagged(from))])).services[0]?.rows[0]?.details[0];
+  const shown = (from: string | null, to: string | null, ...moved: ContainerObservation[]) =>
+    read(edit(variable("FLAG", to as never, from)), {}, live([...moved, copy(flagged(from))])).services[0]?.rows[0]?.details[0];
   for (const from of values) {
     for (const to of values.filter((value) => value !== from)) {
-      expect(shown(from, to)).toEqual({ ...from === null ? {} : { from }, to: to ?? { said: "removed" } });
+      const change = { ...from === null ? {} : { from }, to: to ?? { said: "removed" } };
+      expect(shown(from, to)).toEqual(change);
+      expect(shown(from, to, copy(flagged(to)))).toEqual(change);
     }
   }
 });

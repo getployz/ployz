@@ -245,10 +245,11 @@ export function readDeploy(request: DeployRequest, live: Live): Deploy {
     const isNew = own.length === 0;
     const files = new Map([...new Set([...own.flatMap(({ configs }) => configs), ...spec.configs].map(({ name }) => name))].map((name) =>
       [name, { from: startOf(own, spec, name), to: contentOf(spec, name) }] as const));
+    const keptDashes = new Set(placesOf(UNSET, spec, isNew));
     const facts: Facts = {
       spec, isNew, placementSigned: placement_signed, volumes: spec.volumes.map(({ reference }) => volumes[reference]), beside: besideOf(spec, specs), servers, files,
       literal: {
-        from: new Set(own.flatMap((copy) => placesOf(UNSET, copy, false))),
+        from: new Set(own.flatMap((copy) => placesOf(UNSET, copy, false)).filter((field) => !keptDashes.has(field))),
         to: new Map([UNSET, BOTH_UNSET].flatMap((text) => placesOf(text, spec, isNew).map((field) => [field, text] as const))),
       },
     };

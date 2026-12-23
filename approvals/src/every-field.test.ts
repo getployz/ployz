@@ -3,7 +3,7 @@
  * would answer is held against the text on screen: another answer needs another text, and the same answer needs the same.
  */
 import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
-import { editsTo } from "@ployz/sdk/config";
+import { editsTo, environmentId } from "@ployz/sdk/config";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { digest, full, MACHINES, NAMESPACE, otherForms, uuid, type Side } from "./testing/full-spec.ts";
 import type { DeployRequest } from "./request.ts";
@@ -147,6 +147,8 @@ const EDITS: Readonly<Record<Names<PatchEdit>, string>> = {
 
 const isEdited = (path: string) => Object.values(EDITS).some((place) => `${path}.`.startsWith(`${place}.`));
 
+const asking = (edits: readonly PatchEdit[]) => ({ patch: { namespace: NAMESPACE, services: { [ID]: { edit: { name: "full", edits } } } } as unknown as Patch });
+
 function askEdit(spec: RequestedServiceSpec): Look | null {
   let edits: PatchEdit[];
   try {
@@ -155,7 +157,13 @@ function askEdit(spec: RequestedServiceSpec): Look | null {
     // No request can carry it: a change to a Volume or a mount, or a spec the Engine doesn't take.
     return null;
   }
-  return look({ patch: { namespace: NAMESPACE, services: { [ID]: { edit: { name: "full", edits: [...edits, ALONG] } } } } as unknown as Patch }, live([running(RUNNING)]));
+  const request = asking([...edits, ALONG]);
+  const seen = look(request, live([running(RUNNING)]));
+  if ("refused" in seen) return seen;
+  const [[signed]] = JSON.parse(seen.specs) as [[RequestedServiceSpec]];
+  // A copy an earlier try already moved says nothing of what this one changes.
+  expect(look(request, live([running(asRunning(signed, ID)), running(RUNNING, 1)])), JSON.stringify(edits)).toEqual(seen);
+  return seen;
 }
 
 describe.each(PAIRS.map((pair) => [pair.under.length === 0 ? "every field" : `${named(pair.under)} as ${JSON.stringify(get(pair.one, pair.under)).slice(0, 40)}`, pair] as const))(
@@ -184,6 +192,43 @@ describe.each(PAIRS.map((pair) => [pair.under.length === 0 ? "every field" : `${
 const small = (name: string, more: object = {}) => ({
   name, mode: { mode: "replicated", replicas: 1 }, container: { image: `nginx:1${digest("1")}`, pull_policy: "missing", restart: { name: "always" } }, ...more,
 }) as unknown as RequestedServiceSpec;
+
+/** An edit of each kind that says a field was the other side's and is now what every copy already runs. */
+const UNTRUE = editsTo(asRunning(Object.values(EDITS).map((place) => place.split(".")).reduce<Json>((spec, path) => put(spec, path, get(OTHER, path)), ONE) as unknown as RequestedServiceSpec, ID), RUNNING);
+const kindOf = (edit: PatchEdit) => Object.keys(edit)[0] ?? "";
+
+describe("what a request says a field was is never believed", () => {
+  test("for every kind of edit", () => {
+    expect([...new Set(UNTRUE.map(kindOf))].sort()).toEqual(Object.keys(EDITS).sort());
+  });
+
+  /** Two Services that own the secrets the other side holds, neither of which `full` opens. */
+  const owners = [3, 4].map((digit) => {
+    const own = { sealed: Buffer.alloc(48, 6).toString("base64"), scope: { service: uuid(digit) }, key: "OTHER" };
+    const container = { ...small("").container, environment: { OTHER: own }, sealed_identity: { organization: "ada", environment: environmentId(NAMESPACE), service: uuid(digit) } };
+    return { own, copy: running(asRunning(small(`owner-${digit}`, { container }), `${digit}`.repeat(32))) };
+  });
+  const now = live([running(RUNNING), ...owners.map(({ copy }) => copy)]);
+  const borrows = owners.map(({ own }, at): PatchEdit => ({ var: { key: `BORROWED_${at}`, from: null, to: { template: [own] } } } as unknown as PatchEdit));
+
+  test.each(UNTRUE.map((edit) => [JSON.stringify(edit).slice(0, 60), edit] as const))("%s", (_, untrue) => {
+    const honest = look(asking(borrows), now);
+    expect(honest).toMatchObject({ checks: expect.stringMatching(/Reads owner-3's secrets[^]*Reads owner-4's secrets/u) });
+    expect(look(asking([untrue, ...borrows]), now)).toEqual(honest);
+
+    const [kind, change] = Object.entries(untrue)[0] as [string, { readonly from: unknown }];
+    expect(look(asking([{ [kind]: { ...change, to: change.from } } as unknown as PatchEdit, ...borrows]), now)).toEqual({ refused: expect.stringMatching(/^This doesn't fit what your Servers run now: .* isn't what the request says it is now\.$/u) });
+  });
+
+  test("a secret only one copy held is named for the rest", () => {
+    const [{ own }] = owners as [(typeof owners)[number]];
+    const template = { template: [own] };
+    const held = { ...RUNNING, container: { ...RUNNING.container, environment: { ...RUNNING.container.environment, OLD: template } } } as unknown as typeof RUNNING;
+    const edits = [{ var: { key: "OLD", from: template, to: null } }, { var: { key: "NEW", from: null, to: template } }] as unknown as PatchEdit[];
+    expect(look(asking(edits), live([running(held), running(RUNNING, 1), ...owners.map(({ copy }) => copy)]))).toMatchObject({ checks: expect.stringContaining("Reads owner-3's secrets") });
+  });
+});
+
 const [A, B] = MACHINES.map(({ id }) => id) as [string, string];
 const holding = (name: string) => small(name, {
   volumes: [{ reference: "data", source: { kind: "provisioned", name: "data", maximum_bytes: 1024 ** 3, labels: {} } }],
