@@ -1,4 +1,4 @@
-import type { SignedLine, SignedService } from "@ployz/sdk";
+import type { HiddenHost, SignedLine, SignedService } from "@ployz/sdk";
 import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -36,12 +36,15 @@ function Line({ line }: { line: SignedLine }) {
   switch (line.kind) {
     case "field":
       return (
-        <span className="min-w-0 break-all">
-          <span className="font-mono text-xs">{line.field}</span>{" "}
-          {line.from === undefined
-            ? <span className="font-mono text-xs">{line.to}</span>
-            : <><span className="font-mono text-xs text-muted-foreground">{line.from}</span> → <span className="font-mono text-xs">{line.to}</span></>}
-        </span>
+        <>
+          <span className="min-w-0 break-all">
+            <span className="font-mono text-xs">{line.field}</span>{" "}
+            {line.from === undefined
+              ? <Value text={line.to} hosts={line.hosts} />
+              : <><span className="text-muted-foreground"><Value text={line.from} hosts={line.from_hosts} /></span> → <Value text={line.to} hosts={line.hosts} /></>}
+          </span>
+          {line.hidden_host === undefined ? null : <Warning>{HIDDEN_HOST[line.hidden_host]}</Warning>}
+        </>
       );
     case "removed":
       return <span className="text-destructive">Removed, with its copies on every Server.</span>;
@@ -63,6 +66,15 @@ function Line({ line }: { line: SignedLine }) {
         </Warning>
       );
   }
+}
+
+const HIDDEN_HOST = {
+  secret: "Its host may be inside a secret.",
+  replaced: "Its host can no longer be read.",
+} satisfies Record<HiddenHost, string>;
+
+function Value({ text, hosts = [] }: { text: string; hosts?: ReadonlyArray<string> | undefined }) {
+  return <span className="font-mono text-xs">{text}{hosts.length > 0 ? ` (host: ${hosts.join(", ")})` : null}</span>;
 }
 
 function Keys({ keys }: { keys: ReadonlyArray<string> }) {

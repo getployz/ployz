@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::sealed_digest;
+use super::{HiddenHost, SignedLine, sealed_digest};
 use crate::patch::{Base, Change, Edit, Patch};
 use crate::{
     EnvValue, Namespace, RequestedServiceSpec, ResolvedUpdateConfig, SealedIdentity, ServiceId,
@@ -302,7 +302,7 @@ fn a_secret_inside_a_urls_authority_is_said_to_hide_its_host() {
     .unwrap();
     let said = confirmed(&[("HOOK", template)]);
     assert!(
-        line_of(&said, "HOOK").contains("its host is inside a secret"),
+        line_of(&said, "HOOK").contains("its host may be inside a secret"),
         "{said}"
     );
 }
@@ -333,7 +333,19 @@ fn a_pre_deploy_edit_giving_a_running_service_a_shared_secret_says_so() {
     );
 }
 
+fn new_service_lines(value: EnvValue) -> Vec<SignedLine> {
+    let mut draft = plain("payments");
+    draft.container.environment.insert("CALLBACK".into(), value);
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    patch.put_new(draft);
+    super::signed_lines(&patch, &Base::default(), &BTreeSet::new())
+}
+
 fn hook_edit(value: EnvValue) -> String {
+    masked(hook_lines(value).iter().map(ToString::to_string).collect())
+}
+
+fn hook_lines(value: EnvValue) -> Vec<SignedLine> {
     let api_id = "fedcba9876543210fedcba9876543210";
     let base = base_of(&[(api_id, plain("api"))]);
     let hook = with_hook(plain("api"), "CALLBACK", value).pre_deploy;
@@ -346,7 +358,7 @@ fn hook_edit(value: EnvValue) -> String {
             to: hook,
         }),
     );
-    masked(signed_lines(&patch, &base, &BTreeSet::new()))
+    super::signed_lines(&patch, &base, &BTreeSet::new())
 }
 
 fn secret_at(scope: serde_json::Value, key: &str) -> serde_json::Value {
@@ -389,46 +401,175 @@ fn a_secret_in_an_edited_pre_deploy_command_is_masked_and_flagged_as_itself() {
         line.contains("(secret, not sealed on this computer)"),
         "{line}"
     );
-    assert!(line.contains("its host is inside a secret"), "{line}");
+    assert!(line.contains("its host may be inside a secret"), "{line}");
     assert!(!said.contains("z7QJ4"), "{said}");
 }
 
+/// Every place a secret can stand in a template, and whether the review says it may hold the
+/// host: in a variable of a new Service and in a running one's pre-deploy command.
 #[test]
-
-fn a_template_whose_destination_rests_on_a_secret_sealed_elsewhere_says_so() {
-    let scope = || serde_json::json!({"service": "621528c5-d2da-43af-9deb-969bf3347fa4"});
-    let flagged = "where this value goes depends on a secret not sealed on this computer";
+fn a_host_a_secret_could_decide_is_said_wherever_the_secret_stands() {
+    let secret = || {
+        secret_at(
+            serde_json::json!({"service": "621528c5-d2da-43af-9deb-969bf3347fa4"}),
+            "CALLBACK",
+        )
+    };
+    let hidden = Some(HiddenHost::Secret);
     let cases = [
+        (serde_json::json!(["https://", secret(), "/v1"]), hidden),
         (
-            serde_json::json!([
-                secret_at(scope(), "U"),
-                secret_at(scope(), "U"),
-                "@api.stripe.com/v1"
-            ]),
-            true,
+            serde_json::json!(["https://a.", secret(), ".example"]),
+            hidden,
         ),
         (
-            serde_json::json!([secret_at(scope(), "U"), "@api.stripe.com/v1"]),
-            true,
+            serde_json::json!(["https://", secret(), "@api.example/v1"]),
+            hidden,
         ),
         (
-            serde_json::json!(["https://api.stripe.com/v1?k=", secret_at(scope(), "U")]),
-            false,
+            serde_json::json!(["postgres:", secret(), "prod.internal"]),
+            hidden,
         ),
+        (
+            serde_json::json!(["postgres", secret(), "prod.internal"]),
+            hidden,
+        ),
+        (serde_json::json!([secret(), "good.example"]), hidden),
+        (serde_json::json!([secret(), "@good.example/v1"]), hidden),
+        (serde_json::json!([secret(), secret()]), hidden),
+        (
+            serde_json::json!(["https://ok.example ", secret(), "@good.example"]),
+            hidden,
+        ),
+        (
+            serde_json::json!(["https://ok.example/,", secret()]),
+            hidden,
+        ),
+        (
+            serde_json::json!(["password=", secret(), ";url=tcp://db"]),
+            hidden,
+        ),
+        (serde_json::json!(["Bearer ", secret()]), None),
+        (
+            serde_json::json!(["password=", secret(), ";user=app"]),
+            None,
+        ),
+        (
+            serde_json::json!(["https://api.example/v1?k=", secret()]),
+            None,
+        ),
+        (
+            serde_json::json!(["https://api.example/v1?k=", secret(), "&next=/a"]),
+            None,
+        ),
+        (serde_json::json!([secret()]), None),
     ];
-    for (parts, flags) in cases {
-        let said = confirmed(&[("U", template(parts.clone()))]);
+    let mut wrong = Vec::new();
+    for (parts, expected) in cases {
+        let value = template(parts.clone());
+        for (at, lines) in [
+            ("variable", new_service_lines(value.clone())),
+            ("hook", hook_lines(value.clone())),
+        ] {
+            let found = lines.iter().find_map(|line| {
+                let SignedLine::Field {
+                    field, hidden_host, ..
+                } = line
+                else {
+                    return None;
+                };
+                field
+                    .ends_with("environment.CALLBACK")
+                    .then_some(*hidden_host)
+            });
+            if found != Some(expected) {
+                wrong.push(format!("{at} {parts}: {found:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_url_a_secret_replaces_says_its_host_can_no_longer_be_read() {
+    let scope = || serde_json::json!({"service": "621528c5-d2da-43af-9deb-969bf3347fa4"});
+    let url = || EnvValue::Text("https://api.example/v1".into());
+    let whole: EnvValue = serde_json::from_value(secret_at(scope(), "URL")).unwrap();
+    let cases = [
+        (url(), whole.clone(), Some(HiddenHost::Replaced)),
+        (
+            url(),
+            template(serde_json::json!([secret_at(scope(), "URL")])),
+            Some(HiddenHost::Replaced),
+        ),
+        (
+            url(),
+            template(serde_json::json!([
+                "https://api.example/v2?k=",
+                secret_at(scope(), "URL")
+            ])),
+            None,
+        ),
+        (EnvValue::Text("debug".into()), whole, None),
+    ];
+    for (from, to, expected) in cases {
+        let mut web = plain("web");
+        web.container.environment.insert("URL".into(), from.clone());
+        let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+        patch.stage(
+            ServiceId::parse(WEB).unwrap(),
+            ServiceName::parse("web").unwrap(),
+            Edit::Var {
+                key: "URL".into(),
+                from: Some(from.clone()),
+                to: Some(to.clone()),
+            },
+        );
+        let lines = super::signed_lines(&patch, &base_of(&[(WEB, web)]), &BTreeSet::new());
+        let Some(SignedLine::Field {
+            from_hosts,
+            hidden_host,
+            ..
+        }) = lines.first()
+        else {
+            panic!("{lines:?}");
+        };
+        assert_eq!(*hidden_host, expected, "{from:?} → {to:?}");
         assert_eq!(
-            line_of(&said, "container.environment.U").contains(flagged),
-            flags,
-            "{parts}\n{said}"
+            from_hosts.is_empty(),
+            !matches!(&from, EnvValue::Text(text) if text.contains("://"))
         );
     }
-    let single = confirmed(&[(
-        "U",
-        serde_json::from_value(secret_at(scope(), "U")).unwrap(),
-    )]);
-    assert!(!single.contains(flagged), "{single}");
+}
+
+#[test]
+fn two_values_that_read_alike_are_said_to_differ() {
+    let scope = || serde_json::json!({"service": "621528c5-d2da-43af-9deb-969bf3347fa4"});
+    let whole: EnvValue = serde_json::from_value(secret_at(scope(), "TOKEN")).unwrap();
+    let one_part = template(serde_json::json!([secret_at(scope(), "TOKEN")]));
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    patch.stage(
+        ServiceId::parse(WEB).unwrap(),
+        ServiceName::parse("web").unwrap(),
+        Edit::Var {
+            key: "TOKEN".into(),
+            from: Some(whole),
+            to: Some(one_part),
+        },
+    );
+    let said = signed_lines(&patch, &running_web(), &BTreeSet::new()).join("\n");
+    assert!(said.contains(" (changed)"), "{said}");
+}
+
+#[test]
+fn a_new_global_service_unsets_no_replica_count() {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    let mut draft = plain("agent");
+    draft.mode = crate::ServiceMode::Global;
+    patch.put_new(draft);
+    let said = signed_lines(&patch, &Base::default(), &BTreeSet::new()).join("\n");
+    assert!(said.contains("mode.mode: global"), "{said}");
+    assert!(!said.contains("replicas"), "{said}");
 }
 
 #[test]

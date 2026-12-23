@@ -119,22 +119,18 @@ fn secret_decides_host(value: &EnvValue) -> bool {
     }
     let probe = stripped(&rendered(value, &|_| SECRET_MARK.to_string()));
     let reaches = !urls(&probe).is_empty();
-    probe.split(' ').any(|word| {
-        word.match_indices(SECRET_MARK).any(|(at, mark)| {
-            let before = word.get(..at).unwrap_or_default();
-            let after = word.get(at + mark.len()..).unwrap_or_default();
-            if let Some(url) = urls(before).last() {
-                let authority = (url.split_once(':'))
-                    .map_or("", |(_, rest)| rest.trim_start_matches(['/', '\\']));
-                return !authority.contains(['/', '?', '#', '\\'])
-                    || before.ends_with([',', ';', '|']);
-            }
-            let start = before
-                .rfind(|c: char| !scheme_char(c) && c != ':')
-                .map_or(before, |at| before.get(at..).unwrap_or_default());
-            let scheme = start.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
-            reaches || !scheme.is_empty() || after.starts_with(host_char)
-        })
+    probe.match_indices(SECRET_MARK).any(|(at, mark)| {
+        let before = probe.get(..at).unwrap_or_default();
+        let before = before.rsplit(' ').next().unwrap_or_default();
+        let after = probe.get(at + mark.len()..).unwrap_or_default();
+        if let Some(url) = urls(before).last() {
+            let authority =
+                (url.split_once(':')).map_or("", |(_, rest)| rest.trim_start_matches(['/', '\\']));
+            return !authority.contains(['/', '?', '#', '\\']) || before.ends_with([',', ';', '|']);
+        }
+        let scheme = (before.rsplit(|c| !scheme_char(c) && c != ':').next())
+            .is_some_and(|start| start.contains(|c: char| c.is_ascii_alphabetic()));
+        reaches || scheme || after.starts_with(host_char) || after.contains(['@', '/', ':'])
     })
 }
 
@@ -144,9 +140,9 @@ fn stripped(text: &str) -> String {
         .collect()
 }
 
-/// Whether `c` right after a secret can carry on the URL the secret starts.
+/// Whether `c` right after a secret can carry on a host the secret starts.
 fn host_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '-' | '.' | ':' | '@' | '/' | '\\' | '[')
+    c.is_alphanumeric() || matches!(c, '-' | '.' | SECRET_MARK)
 }
 
 fn scheme_char(c: char) -> bool {

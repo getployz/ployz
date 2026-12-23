@@ -421,6 +421,31 @@ mod tests {
     }
 
     #[test]
+    fn diff_json_masks_a_pre_deploy_commands_secrets() {
+        let hook: PreDeployHook = serde_json::from_value(json!({
+            "command": ["migrate"],
+            "environment": {"PLAIN": "debug", "TOKEN": {
+                "sealed": "z7QJ4VRAYMR0etAxYmsX3+2WND0SrLVGJpHiLBji4nlCfuMgG1UTXTd02w4AgUUlZEL2HPzjG6mw7ZSVPlQ=",
+                "scope": {"service": "621528c5-d2da-43af-9deb-969bf3347fa4"},
+                "key": "TOKEN",
+            }},
+        }))
+        .unwrap();
+        let edit = Edit::PreDeploy(ployz_core::patch::Change {
+            from: Some(hook.clone()),
+            to: Some(hook),
+        });
+        let side = json!(side(&edit, &masked));
+        for hook in [side.get("from").unwrap(), side.get("to").unwrap()] {
+            assert_eq!(
+                hook.get("environment"),
+                Some(&json!({"PLAIN": "debug", "TOKEN": {"secret": true}})),
+                "{side}"
+            );
+        }
+    }
+
+    #[test]
     fn no_staged_text_reaches_the_diff_table_unescaped() {
         let mut patch = Patch::empty(ployz_core::Namespace::parse("shop--production").unwrap());
         patch.stage(
