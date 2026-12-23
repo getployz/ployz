@@ -16,11 +16,15 @@ import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { dropShippedStaging } from "#/modules/drafts/drafts.server";
-import { branchLane, type DriveAsk, driveRequested } from "./driver.events";
+import { type BranchDrive, driveEnded, driveSkipped, driveStarted, endsOf, servicesOf } from "./branch-ship.server";
+import { type BranchToShip, branchLane, type DriveAsk, driveRequested } from "./driver.events";
+import type { ServiceEnd } from "./tables";
 
-/** The report stays in the Inngest run's history and its log line (see `runDrive`); Cloud stores no row. */
+type Unbuilt = "actions" | "no_rule" | "unlinked" | "no_branch";
+
+/** The report stays in the Inngest run's history and its log line; of a branch's drive, Cloud also keeps how the last one ended. */
 export type DriveResult =
-  | { readonly skipped: "actions" | "unreachable" | "no_rule" | "unlinked" | "no_branch" }
+  | { readonly skipped: Unbuilt | "unreachable" }
   /** The minter gives out no more repositories' code this hour: drive the push again after this long. */
   | { readonly waitSeconds: number }
   | { readonly report: DriveReport };
@@ -29,7 +33,14 @@ type PushAsk = Extract<DriveAsk, { kind: "push" }>;
 type HeadAsk = Extract<DriveAsk, { kind: "head" }>;
 type SignedAsk = Extract<DriveAsk, { kind: "signed" }>;
 type RulesAsk = Extract<DriveAsk, { kind: "signed_rules" }>;
-export type BranchToShip = NonNullable<SignedAsk["ships"]>[number];
+
+/** What a Service's result says when a drive of its branch built nothing. */
+const UNBUILT = {
+  no_rule: { state: "failed", reason: "The automatic deploy rule for this branch was turned off or changed. A person has to approve deploys from it again." },
+  unlinked: { state: "failed", reason: "Ployz Cloud can't read this repository: the GitHub account that connected it lost access, or the repository was removed. A person has to connect GitHub again." },
+  no_branch: { state: "failed", reason: "The branch is gone from GitHub." },
+  actions: { state: "unknown", reason: "GitHub Actions builds this branch and deploys it, so its workflow run on GitHub says how it went. To ship again, run the workflow again there." },
+} as const satisfies Record<Unbuilt, Pick<ServiceEnd, "state" | "reason">>;
 
 /** A workflow file's digest with CRLF read as LF, as GitHub's editors may save either. */
 const workflowDigest = (text: string) => createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
@@ -96,16 +107,18 @@ const commitToShip = Effect.fn("Driver.commitToShip")(function* (
  * GitHub account can still read the repository.
  */
 const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: PushAsk | HeadAsk, session: ConnectedRuntimeClient) {
-  const rules = yield* session.pushedBy(ask.repositoryId, ask.branch);
-  if (rules.length === 0) return { skipped: "no_rule" } as const;
+  const rules = (yield* session.pushRules()).filter(({ source }) => source.repository_id === ask.repositoryId && source.branch === ask.branch);
+  if (rules.length === 0) return { rules, commit: null, skipped: "no_rule" } as const;
   const source = yield* linkedSource(organizationId, ask);
-  if (source === null || !(yield* linkStillReads(organizationId, { ...source, repositoryId: ask.repositoryId }))) return { skipped: "unlinked" } as const;
+  if (source === null || !(yield* linkStillReads(organizationId, { ...source, repositoryId: ask.repositoryId }))) {
+    return { rules, commit: ask.kind === "push" ? ask.commit : null, skipped: "unlinked" } as const;
+  }
   const commit = yield* commitToShip(organizationId, ask, source);
-  if (commit === null) return { skipped: "no_branch" } as const;
+  if (commit === null) return { rules, commit, skipped: "no_branch" } as const;
   const push: PushAsk = { kind: "push", ...source, repositoryId: ask.repositoryId, branch: ask.branch, commit };
-  if (yield* actionsBuildsPush(organizationId, push)) return { skipped: "actions" } as const;
+  if (yield* actionsBuildsPush(organizationId, push)) return { rules, commit, skipped: "actions" } as const;
   const reader = yield* (yield* GithubAuthority).readToken(source.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
-  return { drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader } satisfies Drive };
+  return { rules, commit, drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader } satisfies Drive };
 }, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
 function signedDrive(ask: SignedAsk | RulesAsk): Drive {
@@ -150,27 +163,50 @@ function endedOf(run: DriveReport["deploys"][number]) {
   }
 }
 
-export const runDrive = Effect.fn("Driver.run")(function* (organizationId: string, ask: DriveAsk) {
+/** Have the Servers run `drive`, and log how it ended. */
+const driven = Effect.fn("Driver.driven")(function* (session: ConnectedRuntimeClient, organizationId: string, drive: Drive) {
+  const report = yield* session.drive(drive).pipe(
+    Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error) =>
+      Effect.fail(new Validation({ message: `This drive can't run: ${refusalWords(error)}`, userFacing: true }))),
+  );
+  yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
+  return report;
+});
+
+/** Ship one commit of a branch, and record how that goes for each Service its rules cover. */
+const runBranchDrive = Effect.fn("Driver.runBranch")(function* (
+  organizationId: string, ask: PushAsk | HeadAsk, key: string, session: ConnectedRuntimeClient,
+) {
+  const branch: BranchDrive = { organizationId, key, repositoryId: ask.repositoryId, branch: ask.branch };
+  const asked = yield* pushDrive(organizationId, ask, session);
+  if ("waitSeconds" in asked) {
+    yield* Effect.logInfo("Push waits for the read limit.", { organizationId, repositoryId: ask.repositoryId, ...asked });
+    return asked;
+  }
+  const { rules, commit, skipped } = asked;
+  if (skipped !== undefined) {
+    yield* Effect.logInfo("Push not built.", { organizationId, repositoryId: ask.repositoryId, skipped });
+    // A push no rule covers was never going to ship, so it leaves the branch's last result alone.
+    if (ask.kind === "head" || rules.length > 0) yield* driveSkipped(branch, commit, servicesOf(rules), UNBUILT[skipped]);
+    return { skipped } satisfies DriveResult;
+  }
+  yield* driveStarted(branch, asked.commit, servicesOf(rules));
+  const report = yield* driven(session, organizationId, asked.drive);
+  yield* driveEnded(branch, endsOf(rules, report));
+  return { report } satisfies DriveResult;
+});
+
+/** Run one drive. `key` is its event's, by which a branch's last drive is recorded. */
+export const runDrive = Effect.fn("Driver.run")(function* (organizationId: string, ask: DriveAsk, key: string) {
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") {
     // The next follow reads the tags again, so a follow doesn't retry; a push or a plan does.
     if (ask.kind === "follow") return { skipped: "unreachable" } satisfies DriveResult;
     return yield* new Unavailable({ message: "Your servers didn't answer. Ployz tries again.", userFacing: true });
   }
-  const asked = ask.kind === "push" || ask.kind === "head"
-    ? yield* pushDrive(organizationId, ask, opened.connected)
-    : { drive: ask.kind === "follow" ? { kind: "follow" } satisfies Drive : signedDrive(ask) };
-  if ("skipped" in asked || "waitSeconds" in asked) {
-    yield* Effect.logInfo("waitSeconds" in asked ? "Push waits for the read limit." : "Push not built.", {
-      organizationId, repositoryId: ask.kind === "push" || ask.kind === "head" ? ask.repositoryId : null, ...asked,
-    });
-    return asked;
-  }
-  const { drive } = asked;
-  const report = yield* opened.connected.drive(drive).pipe(
-    Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error) =>
-      Effect.fail(new Validation({ message: `This drive can't run: ${refusalWords(error)}`, userFacing: true }))),
-  );
+  if (ask.kind === "push" || ask.kind === "head") return yield* runBranchDrive(organizationId, ask, key, opened.connected);
+  const drive = ask.kind === "follow" ? { kind: "follow" } satisfies Drive : signedDrive(ask);
+  const report = yield* driven(opened.connected, organizationId, drive);
   for (const { missed, held, ...rule } of report.rules) {
     if (missed.length > 0) {
       yield* Effect.logWarning("Servers don't hold a signed rule that names them.", {
@@ -178,8 +214,6 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
       });
     }
   }
-  // The run's log is the only place Cloud says how a drive ended.
-  yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
   if (ask.kind === "signed" && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
     yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
   }

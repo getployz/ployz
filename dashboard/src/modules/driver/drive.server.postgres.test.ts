@@ -44,7 +44,7 @@ it("reads a pushed repository's code only for an Organization whose rule covers 
     const drives: Array<{ readonly organizationId: string; readonly drive: Drive }> = [];
     const session = (organizationId: string) => asTestDouble<ConnectedRuntimeClient>()({
       // Every Organization's Servers hold a signed rule for the branch, except Idle's.
-      pushedBy: () => Effect.succeed(organizationId === idle ? [] : ["rule"]),
+      pushRules: () => Effect.succeed(organizationId === idle ? [] : [{ rule: "r1", namespace: "shop", source: { repository_id: REPOSITORY, branch: "main" }, services: ["web"] }]),
       drive: (drive: Drive) => Effect.sync(() => {
         drives.push({ organizationId, drive });
         return { rules: [], deploys: [] };
@@ -53,7 +53,7 @@ it("reads a pushed repository's code only for an Organization whose rule covers 
     const runtime = asTestDouble<OrganizationRuntimeService>()({
       open: (organizationId: string) => Effect.succeed({ status: "connected" as const, connected: session(organizationId) }),
     });
-    const run = (organizationId: string, ask: typeof push | typeof head = push) => harness.runEffect(runDrive(organizationId, ask).pipe(
+    const run = (organizationId: string, ask: typeof push | typeof head = push) => harness.runEffect(runDrive(organizationId, ask, randomUUID()).pipe(
       Effect.provideService(GithubApi, github.service),
       Effect.provideService(GithubAuthority, authority.service),
       Effect.provideService(OrganizationRuntime, runtime),
@@ -132,7 +132,7 @@ it("hands rules out in a run that deploys nothing, then queues the plan as one a
     });
     const runtime = asTestDouble<OrganizationRuntimeService>()({ open: () => Effect.succeed({ status: "connected" as const, connected }) });
     const job = (event: (typeof queued)[number]) => executeDriveDeploy({ event, step: asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
-      run: () => harness.runEffect(runDrive(shop, event.data.ask).pipe(
+      run: () => harness.runEffect(runDrive(shop, event.data.ask, event.data.key).pipe(
         Effect.provideService(OrganizationRuntime, runtime),
         Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
         Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
@@ -159,7 +159,7 @@ it("says why a signed plan can't run, and logs a rule many Servers missed in one
   const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
   try {
     const run = (drive: ConnectedRuntimeClient["drive"]) => harness.runEffect(
-      runDrive("org", { kind: "signed_rules", rules: [{}] }).pipe(
+      runDrive("org", { kind: "signed_rules", rules: [{}] }, "k").pipe(
         Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
         Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
         Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({

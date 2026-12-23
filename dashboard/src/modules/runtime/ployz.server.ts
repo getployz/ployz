@@ -46,6 +46,7 @@ import type {
   ObservedDataLoss,
   PendingJoins,
   PublishCertificateMaterialRequest,
+  PushRule,
   MachineList,
   RowOp,
   RuntimeChange,
@@ -229,8 +230,8 @@ export interface PloyzSession {
   readonly listMachines: () => Effect.Effect<MachineList, PloyzSdkError>;
   /** Run one ask of the deploy driver to its end. */
   readonly drive: (drive: Drive) => Effect.Effect<DriveReport, PloyzSdkError>;
-  /** The rules the Servers hold that deploy each push to `branch` of `repositoryId`. */
-  readonly pushedBy: (repositoryId: number, branch: string) => Effect.Effect<readonly string[], PloyzSdkError>;
+  /** The rules the Servers hold that deploy each push to a branch, with the names of the Services each ships. */
+  readonly pushRules: () => Effect.Effect<readonly PushRule[], PloyzSdkError>;
   /** `ployz.runtime.changes.v1` as it comes: a snapshot, the rows, ready, then row ops. */
   readonly changes: (
     options?: WatchOptions,
@@ -508,7 +509,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
       sdkPromise("publish certificate material", () => client.publishCertificateMaterial(request).then(() => undefined)),
     listMachines: () => sdkPromise("list machines", () => client.listMachines()),
     drive: (drive) => sdkPromise("drive", () => client.drive(drive)),
-    pushedBy: (repositoryId, branch) => sdkPromise("pushed by", () => client.pushedBy(repositoryId, branch)),
+    pushRules: () => sdkPromise("push rules", () => client.pushRules()),
     changes: (options) => Effect.try({
       try: () => client.runtime.changes(options),
       catch: (cause) => new RuntimeConnectionFailure({ cause }),

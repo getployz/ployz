@@ -52,6 +52,16 @@ pub struct RuleBranch {
     pub branch: String,
 }
 
+/// A rule the Servers hold that deploys each push to `source`, and what it deploys: names
+/// only, never a spec.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct PushRule {
+    pub rule: RuleId,
+    pub namespace: Namespace,
+    pub source: RuleBranch,
+    pub services: Vec<ServiceName>,
+}
+
 /// A Server that didn't take a rule that names it.
 #[derive(Debug, Serialize, TS)]
 pub struct RuleMissed {
@@ -225,25 +235,29 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
         .collect())
 }
 
-/// Whether `rule` deploys each push to `branch` of `repository_id`.
-fn covers(rule: &Listed, repository_id: u64, branch: &str) -> bool {
-    rule.body.source.github().is_some_and(|source| {
-        source.repository_id == repository_id
-            && source.branch == branch
-            && source.events.contains(&RuleEvent::Push)
+/// The branch whose pushes `rule` deploys, if it deploys any.
+fn pushed_from(rule: &AutoDeployRule) -> Option<RuleBranch> {
+    let source = rule.source.github()?;
+    (source.events.contains(&RuleEvent::Push)).then(|| RuleBranch {
+        repository_id: source.repository_id,
+        branch: source.branch.clone(),
     })
 }
 
-/// The rules the Servers hold that deploy a push to `branch` of `repository_id`, so a caller
-/// hands a token for the repository only to Servers whose rule a key they trust signed.
-pub(super) async fn pushed_by(
-    client: &mut Client,
-    repository_id: u64,
-    branch: &str,
-) -> Result<Vec<RuleId>, RpcError> {
+/// The rules the Servers hold that deploy pushes, so a caller hands a token for a repository
+/// only to Servers whose rule a key they trust signed.
+pub(super) async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, RpcError> {
     Ok((listed(client).await?.into_iter())
-        .filter(|rule| covers(rule, repository_id, branch))
-        .map(|rule| rule.body.rule)
+        .filter_map(|Listed { body, .. }| {
+            Some(PushRule {
+                rule: body.rule,
+                source: pushed_from(&body)?,
+                services: (body.services.iter())
+                    .map(|service| service.name.clone())
+                    .collect(),
+                namespace: body.namespace,
+            })
+        })
         .collect())
 }
 
@@ -255,7 +269,9 @@ pub(super) async fn push(
 ) -> Result<Vec<DriveDeploy>, RpcError> {
     let mut runs = Vec::new();
     for rule in listed(client).await? {
-        if !covers(&rule, push.repository_id, &push.branch) {
+        if !pushed_from(&rule.body).is_some_and(|source| {
+            source.repository_id == push.repository_id && source.branch == push.branch
+        }) {
             continue;
         }
         let ended = built(client, &rule, push, cancellation).await;

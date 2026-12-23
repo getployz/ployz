@@ -25,9 +25,10 @@ use std::{
 };
 
 use ployz_core::{
-    DeployIntent, DeployOutcome, DockerVolumeName, EnvironmentValues, ExecutionError, GithubToken,
-    MachineId, MachineObservation, Namespace, PlanOptions, PruneScope, RequestedServiceSpec,
-    RpcError, RuleId, RuleInstall, ServiceAttempt, ServiceName, ServiceRemovals,
+    DeployIntent, DeployOutcome, DockerVolumeName, EnvironmentValues, ExecutionError,
+    FailedOperation, GithubToken, MachineId, MachineObservation, Namespace, PlanOptions,
+    PruneScope, RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceAttempt, ServiceName,
+    ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
 };
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, Leases};
 use crate::deploy::{Approvals, Approved, RuleProofs, cleanup::fresh_run, pipeline};
 use crate::patch::Unread;
-pub use rules::{RuleBranch, RuleHandedOut, RuleMissed};
+pub use rules::{PushRule, RuleBranch, RuleHandedOut, RuleMissed};
 
 /// How long a Server keeps this run's lease without a renewal.
 const LEASE_TTL: Duration = Duration::from_secs(30);
@@ -118,9 +119,30 @@ pub enum Ended {
         unreached: BTreeSet<MachineId>,
         /// Servers that didn't answer and may still run an old copy of what it deployed.
         left_behind: BTreeSet<MachineId>,
+        /// What stopped it, in words; `None` when every step completed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stopped_by: Option<String>,
     },
     /// Nothing changed; `message` is user-facing copy.
     Refused { message: String },
+}
+
+/// What stopped a Deploy, naming the Service whose step it was when the step names one.
+fn stopped_by(outcome: &DeployOutcome<ExecutionError>) -> Option<String> {
+    let (service, error) = match outcome {
+        DeployOutcome::Success { .. } => return None,
+        DeployOutcome::Interrupted { .. } => {
+            return Some("Another deploy took over before this one finished.".to_owned());
+        }
+        DeployOutcome::Failed { failed, .. } => match failed {
+            FailedOperation::Operation { operation, error } => (operation.service_name(), error),
+            FailedOperation::Replacement {
+                operation, error, ..
+            } => (Some(&operation.spec.name), error),
+        },
+    };
+    Some(service.map_or_else(|| error.to_string(), |name| format!("{name}: {error}")))
 }
 
 impl Ended {
@@ -196,16 +218,12 @@ pub async fn drive(
     })
 }
 
-/// The rules the Servers hold that deploy each push to `branch` of `repository_id`.
+/// The rules the Servers hold that deploy each push to a branch.
 ///
 /// # Errors
 /// Returns when no Server lists its rules.
-pub async fn pushed_by(
-    client: &mut Client,
-    repository_id: u64,
-    branch: &str,
-) -> Result<Vec<RuleId>, RpcError> {
-    rules::pushed_by(client, repository_id, branch).await
+pub async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, RpcError> {
+    rules::push_rules(client).await
 }
 
 /// Deploy `specs` in `namespace` and remove `removals`, nothing else, carrying `approvals`,
@@ -328,6 +346,7 @@ async fn deploy(
             .collect();
         let left_behind = left_behind(client, unread, namespace, &changed).await;
         return Ended::Deployed {
+            stopped_by: stopped_by(&outcome),
             outcome: Box::new(outcome),
             partial,
             unreached,
