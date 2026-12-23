@@ -37,9 +37,9 @@ Only distinct repositories count, so retries and a restarted Cloud don't. `metad
 
 The minter keeps no storage, so the count lives in the Lambda instance. The function's concurrency multiplies it, and AWS replacing an instance resets it. With 5 instances the ceiling is 500 repositories of one installation and 5000 overall in an hour, a little more when AWS recycles instances.
 
-So a hacked Cloud can't copy one big installation at once, or read many repositories without an alarm. The limits don't stop these:
+So a hacked Cloud can't copy one big installation at once, and reading a lot sets off an alarm. The limits don't stop these:
 
-- Someone in Cloud who stays under the alarm numbers, or who spreads requests over instances. They read quietly.
+- Someone in Cloud who stays under the alarm numbers, or who spreads requests over instances. They read quietly: up to 745 repositories an hour with five instances.
 - Someone who ignores the alarm. They still read up to the ceiling every hour until you stop them, which can be every repository of a small installation.
 - A few chosen repositories. Someone who wants one customer's code gets it on the first request.
 - A token already given. It works until it expires, up to an hour later.
