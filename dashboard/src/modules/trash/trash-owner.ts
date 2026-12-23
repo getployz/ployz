@@ -97,6 +97,17 @@ export function trashEntryTitle(entry: Pick<TrashEntry, "name">, owner: TrashOwn
   return { title: entry.name, isMachineName: true };
 }
 
+const when = (unixSeconds: number) =>
+  new Date(unixSeconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** When the entry was deleted, and what ends its stay: a date, or a person when it waits for one. */
+export function trashStay(entry: Pick<TrashEntry, "trashed_at" | "expires_at" | "waits">): readonly [string, string] {
+  return [
+    `Deleted ${when(entry.trashed_at)}`,
+    entry.waits === true ? "Kept until you delete it" : `Kept until ${when(entry.expires_at)}`,
+  ];
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 function sanitizeVolumeNameBase(raw: string): string {

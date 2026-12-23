@@ -697,7 +697,7 @@ async fn plain_volume(
 
 /// An Operator deletes a Volume that skips the Trash only with a person's approval of that
 /// copy: none, one of another Volume, and one sent again once the Volume was made anew all
-/// leave it. A Device deletes it unsigned, and a Volume the plugin serves needs no approval.
+/// leave it. A Device deletes it unsigned.
 #[tokio::test]
 async fn an_operators_delete_of_a_volume_with_no_trash_takes_only_an_approval_of_that_copy() {
     let fixture = fixture().await;
@@ -762,20 +762,96 @@ async fn an_operators_delete_of_a_volume_with_no_trash_takes_only_an_approval_of
 
     device.remove_volume(again.name, false, None).await.unwrap();
     assert!(!held("data"));
+}
 
-    fake.volumes.lock().unwrap().insert(
-        "managed".to_owned(),
-        json!({"Name": "managed", "Driver": "ployz", "Mountpoint": dir.0.join("managed")}),
+/// A delete of a Volume the plugin serves always works, and only a person starts its 7 days:
+/// an Operator's with no approval, or one of another copy, leaves the data waiting, while an
+/// approval of that copy and a Device's own call sign the Trash entry that holds it.
+#[tokio::test]
+async fn a_managed_volumes_data_waits_unless_a_person_signed_for_that_copy() {
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("managed-delete-approval");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let fake = crate::docker::test_support::FakeDocker::default();
+    let (runtime, _docker) = crate::docker::test_support::fake_runtime_with(fake.clone()).await;
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    plugin.reply(
+        crate::volume_copy::TRASH_SIGN_ROUTE,
+        json!({"Ok": "a".repeat(26)}),
     );
-    operator
-        .remove_volume(
-            ployz_core::DockerVolumeName::parse("managed").unwrap(),
-            false,
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(!held("managed"));
+    let (served, _server) = plugin.serve(&dir.0);
+    let device = fixture
+        .machine
+        .clone()
+        .with_containers(Some(runtime))
+        .with_plugin(served);
+    let operator = device.clone().at_operator_scope();
+    let name = ployz_core::DockerVolumeName::parse("managed").unwrap();
+    let copy = |guid| ployz_core::VolumeIncarnation::zfs(guid, 0);
+    let approve = |guid| {
+        let body = ployz_core::authority::VolumeDeleteApproval::drafted(
+            ployz_core::authority::VolumeDeleteTerms {
+                cluster: fixture.cluster,
+                machine: device.record().id(),
+                volumes: vec![ployz_core::authority::VolumeCopyRef {
+                    name: name.clone(),
+                    incarnation: copy(guid),
+                }],
+                issued_at: Timestamp::now(),
+                signer: SignerKey::Device(fixture.signer.public().into()),
+            },
+        );
+        Some(Signed::sign(&body, &fixture.signer).unwrap())
+    };
+    for (caller, approval, waits) in [
+        (&operator, None, true),
+        (&operator, approve(8), true),
+        (&operator, approve(7), false),
+        (&device, None, false),
+    ] {
+        for exact in [false, true] {
+            fake.volumes.lock().unwrap().insert(
+                name.to_string(),
+                json!({"Name": name, "Driver": "ployz", "Mountpoint": dir.0.join("managed"),
+                    "Status": {"bound_bytes": 1, "used_bytes": 0, "incarnation": copy(7)}}),
+            );
+            plugin.calls.lock().unwrap().clear();
+            let removed = if exact {
+                caller
+                    .remove_volume_exact(name.clone(), copy(7), false, approval.clone())
+                    .await
+            } else {
+                caller
+                    .remove_volume(name.clone(), false, approval.clone())
+                    .await
+            }
+            .unwrap();
+            assert_eq!(removed.waits, waits);
+            assert!(!fake.volumes.lock().unwrap().contains_key(name.as_str()));
+            let signs: Vec<Value> = (plugin.calls.lock().unwrap().iter())
+                .filter(|(route, _)| route == crate::volume_copy::TRASH_SIGN_ROUTE)
+                .map(|(_, sent)| sent.clone())
+                .collect();
+            let expected = if waits {
+                vec![]
+            } else {
+                vec![json!({"deleted": copy(7)})]
+            };
+            assert_eq!(signs, expected);
+        }
+    }
+
+    plugin.reply(crate::volume_copy::TRASH_SIGN_ROUTE, json!({"Ok": null}));
+    fake.volumes.lock().unwrap().insert(
+        name.to_string(),
+        json!({"Name": name, "Driver": "ployz", "Mountpoint": dir.0.join("managed"),
+            "Status": {"bound_bytes": 1, "used_bytes": 0, "incarnation": copy(7)}}),
+    );
+    let unrecorded = device.remove_volume(name, false, None).await.unwrap();
+    assert!(
+        unrecorded.waits,
+        "a signature no entry took leaves it waiting"
+    );
 }
 
 /// A Kept Volume whose copy can't be read stays and says so, and the approval of the others

@@ -221,10 +221,11 @@ computer that runs them, so set that clock right first.
 ## My deploy exited with code 3
 
 `Another run reached some Servers during this deploy; run ployz deploy again to finish there.`
+or `Deployed web to my-app--production, except on web-2.`
 
-Another deploy of the same environment, yours, a teammate's or a push under a signed rule, took its turn on some
-servers while yours ran, so those servers may run a mix. Run `ployz deploy` again: it finishes
-what's left and leaves what already landed.
+Some servers may still run the old version: another deploy overlapped yours, or web-2 was down or
+runs an old Ployz. Bring it back or run `ployz server upgrade stable web-2`, then deploy the same
+again.
 
 For every exit code, see [Use ployz in scripts](../cli/overview.md#use-ployz-in-scripts).
 
