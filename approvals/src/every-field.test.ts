@@ -79,8 +79,8 @@ const isCiphertext = (path: Path) => path.at(-1) === "sealed";
 type Tried = { readonly path: Path; readonly value: Json | undefined; readonly seen: Seen };
 
 /**
- * Every spec one change away from the first of `pair`, looked at through `ask`. Of the places no change was shown for, alone or
- * with what holds it, `refused` are those the page turned down and `uncarried` those no request can change.
+ * Every spec one change away from the first of `pair`, looked at through `ask`. Of the places no change was shown
+ * for, alone or with what holds it, `refused` are those the page turned down and `uncarried` those no request can change.
  */
 function tryAll(ask: (spec: RequestedServiceSpec) => Look | null, pair: Pair) {
   const { one, under } = pair;
@@ -119,10 +119,10 @@ function wrong(one: Seen, two: Seen): string | null {
 const said = ({ path, value }: Pick<Tried, "path" | "value">, what: string) => `${path.join(".")} = ${JSON.stringify(value) ?? "left out"}: ${what}`;
 
 /** Each pair at one place, and each change against `start`, where the screen and the signature disagree. */
-function disagreements(tried: readonly Tried[], start: Seen | null): string[] {
+function disagreements(tried: readonly Tried[], start: Seen): string[] {
   const byPlace = Map.groupBy(tried, ({ path }) => path.join("."));
   return [...byPlace.values()].flatMap((all) => all.flatMap((one, at) => [
-    ...start === null ? [] : [start], ...all.slice(at + 1).map(({ seen }) => seen),
+    start, ...all.slice(at + 1).map(({ seen }) => seen),
   ].flatMap((seen) => {
     const why = isCiphertext(one.path) ? null : wrong(one.seen, seen);
     return why === null ? [] : [said(one, why)];
