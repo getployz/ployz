@@ -70,6 +70,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "skipped: a drain reads kept versions from each Server that answers, and refuses before it turns anything off when none keeps one",
     ),
     (
+        "ployz.service.versions.recall.v1",
+        "skipped: a Server asks its peers before it makes a copy, and one that doesn't serve the call remembers no version",
+    ),
+    (
         "ployz.service.deploy-history.v1",
         "refused legibly: nothing reads deploy history yet, and an older daemon refuses the unknown call, naming the capability",
     ),
