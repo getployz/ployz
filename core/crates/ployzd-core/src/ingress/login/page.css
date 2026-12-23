@@ -43,7 +43,8 @@ code { font: 0.85em ui-monospace, "SF Mono", Menlo, Consolas, monospace; backgro
 @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
 h1 { margin: 1.1rem 0 0.6rem; font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.15; letter-spacing: -0.02em; font-weight: 650; text-wrap: balance; }
 .lede { margin: 0; color: var(--soft); font-size: 1.05rem; text-wrap: pretty; overflow-wrap: anywhere; }
-.btn { margin-top: 2rem; border-radius: 0.65rem; height: 2.75rem; padding: 0 1.1rem; font-weight: 600; font-size: 0.95rem; background: var(--accent); color: var(--accent-ink); text-decoration: none; display: inline-flex; align-items: center; }
+.btn { margin-top: 2rem; border-radius: 0.65rem; height: 2.75rem; padding: 0 1.1rem; font-weight: 600; font-size: 0.95rem; background: var(--accent); color: var(--accent-ink); text-decoration: none; display: flex; width: fit-content; align-items: center; }
+.btn + .btn { margin-top: 0.75rem; }
 .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .hops { margin: 2.25rem 0 0; padding: 0; list-style: none; display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--muted); }
 .hops li { display: flex; align-items: center; gap: 0.4rem; }

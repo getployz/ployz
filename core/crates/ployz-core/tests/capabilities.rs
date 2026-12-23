@@ -202,6 +202,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Deploy of a Service with a Ployz login domain is refused while any ingress Server lacks it, naming those Servers to upgrade, since an older Ingress Proxy can't read the publication and keeps serving its last config",
     ),
     (
+        "ployz.ingress.login.sites.v1",
+        "claims nothing: an older daemon sends every visitor to the site of the first passkey it trusts, so a visitor whose passkey is of another site can't sign in there and uses `ployz open`",
+    ),
+    (
         "ployz.service.command-modes.v1",
         "gated: Builder selection for a source Build of a Service that sets `after`, `replaceEntrypoint` or a command as a list considers only Machines advertising it, and refuses naming each Machine that lacks it with its version, since an older daemon refuses those settings mid-build",
     ),
