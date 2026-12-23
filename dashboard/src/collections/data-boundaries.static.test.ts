@@ -96,6 +96,7 @@ const ON_DEMAND_READS = {
   githubFileSearchQueryOptions: "searches as the user types",
   githubRepoAccessQueryOptions: "read when a repository picker opens; installation access changes in GitHub, so each picker rechecks it",
   githubBranchesQueryOptions: "depends on the repository the user just picked",
+  githubFoldersQueryOptions: "depends on the repository and branch the user just picked",
   githubCommitsQueryOptions: "read only when the user opens Deploy a version",
   githubRepositoryOwnerQueryOptions: "read when the automatic deploys dialog opens, for the repository the drafted rule names",
   environmentCrashesQueryOptions: "one for the canvas's cards, reading Cloud's metrics store; a card shows nothing extra until it answers, so the canvas never waits on it",

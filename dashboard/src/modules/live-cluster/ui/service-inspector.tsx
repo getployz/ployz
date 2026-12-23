@@ -11,6 +11,7 @@ import { Label } from "#/components/ui/label";
 import { Textarea } from "#/components/ui/textarea";
 import { toErrorMessage } from "#/lib/error-message";
 import { cn } from "#/lib/utils";
+import type { StagedSource } from "#/modules/drafts/staged-source";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { portsAction } from "../domain-login";
 import { type CanvasService, stagedValue, stagedVars } from "../environment-model";
@@ -77,7 +78,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
       <div className="flex flex-col gap-6 overflow-y-auto p-4">
         {stage.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(stage.error, "That change wasn't staged.")}</p> : null}
         {service.mixed ? <p className="text-sm text-warning">Its copies run different specs. Deploy one version to all of them before editing it here.</p> : null}
-        <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        {service.source !== null ? <SourceSection source={service.source} /> : <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />}
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
@@ -165,6 +166,32 @@ function landNew(draft: RequestedServiceSpec, edits: PatchEdit[]): RequestedServ
 }
 
 type FieldProps = { service: CanvasService; disabled: boolean; onStage: (edit: PatchEdit, also?: PatchEdit[]) => void };
+
+/** What a new Service builds from. Nothing here has built yet. */
+function SourceSection({ source }: { source: StagedSource }) {
+  const rows = [
+    ["Repository", source.repository],
+    ["Branch", source.branch],
+    ["Folder", source.rootDir],
+  ] as const;
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold">Source</h3>
+      <dl className="flex flex-col gap-1 text-sm">
+        {rows.map(([name, value]) => (
+          <div key={name} className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="min-w-0 break-all font-mono text-xs">{value}</dd>
+          </div>
+        ))}
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted-foreground">Build</dt>
+          <dd>{source.build.buildMethod === "dockerfile" ? "Dockerfile" : "Detected"}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
 
 function ImageField({ service, disabled, onStage }: FieldProps) {
   const running = service.spec.container.image;

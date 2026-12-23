@@ -7,6 +7,7 @@ import { useMemo } from "react";
 import { Badge } from "#/components/ui/badge";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { cn } from "#/lib/utils";
+import { sourceLine } from "#/modules/drafts/staged-source";
 import { type CanvasService, volumeName } from "../environment-model";
 
 type ServiceNode = Node<{ service: CanvasService }, "liveService">;
@@ -44,7 +45,7 @@ function LiveServiceNode({ data: { service } }: NodeProps<ServiceNode>) {
         <span className="truncate text-sm font-medium">{service.name}</span>
         {staged ? <Badge variant="changed" className="ml-auto">{service.removing ? "Removing" : service.isNew ? "New" : "Staged"}</Badge> : null}
       </div>
-      <span className="truncate font-mono text-xs text-muted-foreground">{service.spec.container.image}</span>
+      <span className="truncate font-mono text-xs text-muted-foreground">{service.source === null ? service.spec.container.image : sourceLine(service.source)}</span>
       <span className="flex items-center gap-1.5 text-xs">
         <span className={cn("size-2 rounded-full", TONES[state.tone])} />
         {state.words}

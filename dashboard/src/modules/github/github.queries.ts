@@ -1,8 +1,9 @@
-/** @data-source remote: access fresh on mount because installs change in GitHub; install URL never changes; branches and file search cached briefly; build workflow readiness cached 30s, refetched on focus and polled while a workflow commit is awaited; a branch's recent commits cached 30s, read when the version picker opens; a repository's owner cached a minute, read when the automatic deploys dialog opens */
+/** @data-source remote: access fresh on mount because installs change in GitHub; install URL never changes; branches, a branch's folders and file search cached briefly; build workflow readiness cached 30s, refetched on focus and polled while a workflow commit is awaited; a branch's recent commits cached 30s, read when the version picker opens; a repository's owner cached a minute, read when the automatic deploys dialog opens */
 import { queryOptions } from "@tanstack/react-query";
 import {
   getGithubRepoAccessStateServerFn,
   listGithubBranchesServerFn,
+  listGithubFoldersServerFn,
   searchGithubFilesServerFn,
   githubRepositoryOwnerServerFn,
   listGithubCommitsServerFn,
@@ -56,6 +57,14 @@ export function githubBranchesQueryOptions(input: GithubRepositorySelector) {
     queryKey: githubKeys.branches(input),
     staleTime: 60_000,
     queryFn: () => listGithubBranchesServerFn({ data: input }),
+  });
+}
+
+export function githubFoldersQueryOptions(input: GithubRepositorySelector & { branch: string }) {
+  return queryOptions({
+    queryKey: [...githubKeys.all, "folders", input] as const,
+    staleTime: 60_000,
+    queryFn: () => listGithubFoldersServerFn({ data: input }),
   });
 }
 
