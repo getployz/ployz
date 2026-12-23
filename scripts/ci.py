@@ -20,7 +20,7 @@ CONTRACT_SCRIPTS = {
     "run-layer3-tests.sh", "test-cli-installer.sh", "test-daemon-lifecycle.sh",
     "uninstall.sh", "stage-ployz-sh-site.sh",
     "check-release-tag.sh", "release-tag.sh", "promote-release.sh",
-    "publish-github-release.sh",
+    "publish-github-release.sh", "unpack-artifact.sh",
     "agent-docs.py", "test-agent-docs.py", "docs-size.py", "test-docs-size.py", "membership-lint.py", "test-membership-lint.py",
     "helper-copies-lint.py", "test-helper-copies-lint.py",
     "clippy-configs.py", "test-clippy-configs.py", "test-nextest-filters.py",

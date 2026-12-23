@@ -919,6 +919,21 @@ pub fn patch_versions(input: &str) -> Result<String, JsError> {
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
+/// Each of `input.specs` with the births of its new Volumes minted, and what every Volume holds, as
+/// [`PatchVolumesAsked::review`] reads it.
+///
+/// # Errors
+/// Rejects malformed input and whatever `review` refuses.
+#[wasm_bindgen]
+pub fn patch_volumes(input: &str) -> Result<String, JsError> {
+    let input: ployz_core::authority::patch_volumes::PatchVolumesAsked =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let reviewed = input
+        .review()
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&reviewed).map_err(|error| JsError::new(&error.to_string()))
+}
+
 /// The key a browser connects with, from the 32 random bytes it keeps for one visit.
 ///
 /// # Errors

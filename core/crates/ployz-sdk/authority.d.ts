@@ -59,6 +59,8 @@ export type {
   VersionsDraft,
   VersionStep,
   PasskeyVersions,
+  PatchVolume,
+  PatchVolumes,
   PasskeyVersionStep,
 } from "./generated/payloads";
 
@@ -66,6 +68,7 @@ import type {
   BucketRecord,
   ClientSealedValue,
   CommitApproval,
+  ContainerObservation,
   CopyDraft,
   CopyTerms,
   HeldContainer,
@@ -78,6 +81,7 @@ import type {
   PasskeyDeviceDraft,
   PasskeyRemovalDraft,
   PasskeyVersions,
+  PatchVolumes,
   KeyRef,
   PasskeyJoinDraft,
   PasskeyPublicKey,
@@ -374,6 +378,22 @@ export function patchVersions(asked: {
   issued_at: number;
   expires_at: number;
 }): PasskeyVersions;
+
+/**
+ * Each of `asked.specs` with a birth minted for every Volume that is new, and what each other Volume holds. A birth that
+ * came with the Patch is data that may exist, never new. `containers` is every Container the Servers list, `first_on` the
+ * Server each new managed Volume begins on, by the name its spec declares, and `seed` 16 random bytes. Refuse new
+ * Services while a Server is silent, since that one may hold the data. Throws an Error for a Volume born in another
+ * Namespace, or a new managed Volume with no first Server.
+ */
+export function patchVolumes(asked: {
+  namespace: string;
+  specs: readonly RequestedServiceSpec[];
+  containers: readonly ContainerObservation[];
+  first_on: Readonly<Record<string, string>>;
+  made_at: number;
+  seed: readonly number[];
+}): PatchVolumes[];
 
 /** The key a browser connects with this visit, from its 32 random bytes, which never leave the page. */
 export function browserKey(secret: Uint8Array): number[];

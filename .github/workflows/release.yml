@@ -60,7 +60,8 @@ jobs:
       commit: ${{ needs.tag.outputs.sha }}
 
   cloud:
-    needs: [tag]
+    # Runs third-party build code, so it starts only once the archives are packed and known by ID.
+    needs: [tag, artifacts]
     uses: ./.github/workflows/cloud.yml
     permissions:
       contents: read
@@ -78,23 +79,27 @@ jobs:
     environment: release
     permissions:
       contents: read
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.tag.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-contracts
-          path: core
+      - run: bash scripts/unpack-artifact.sh "$ARCHIVES" "$RUNNER_TEMP/release"
+        env:
+          ARCHIVES: ${{ needs.artifacts.outputs.artifact-id }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: sudo apt-get update && sudo apt-get install -y minisign
-      - run: bash scripts/sign-release.sh "$RELEASE_TAG"
+      - run: DIST="$RUNNER_TEMP/release/dist" bash scripts/sign-release.sh "$RELEASE_TAG"
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
         with:
           name: release-signature
-          path: core/dist/checksums.txt.minisig
+          path: ${{ runner.temp }}/release/dist/checksums.txt.minisig
           if-no-files-found: error
 
   publish:
@@ -102,20 +107,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.tag.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-contracts
-          path: core
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-signature
-          path: core/dist
-      - run: bash scripts/publish-github-release.sh "$RELEASE_TAG"
+      - run: |
+          bash scripts/unpack-artifact.sh "$ARCHIVES" "$RUNNER_TEMP/release"
+          bash scripts/unpack-artifact.sh "$SIGNATURE" "$RUNNER_TEMP/release/dist"
+        env:
+          ARCHIVES: ${{ needs.artifacts.outputs.artifact-id }}
+          SIGNATURE: ${{ needs.sign.outputs.artifact-id }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: DIST="$RUNNER_TEMP/release/dist" bash scripts/publish-github-release.sh "$RELEASE_TAG"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Attach self-host Compose pinned to this release

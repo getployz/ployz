@@ -369,7 +369,9 @@ impl Resealing {
             &ConnectionSource::Cloud,
             &connector,
             false,
-            expect.as_ref(),
+            expect
+                .map(crate::transport::ClusterDemand::Reports)
+                .as_ref(),
         )
         .await
         .unwrap()

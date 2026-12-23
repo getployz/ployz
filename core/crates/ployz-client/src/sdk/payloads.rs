@@ -176,6 +176,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::patch::confirm::SignedLine>();
     declarations.add::<ployz_core::patch::confirm::StagedFile>();
     declarations.add::<ployz_core::authority::patch_versions::PasskeyVersions>();
+    declarations.add::<ployz_core::authority::patch_volumes::PatchVolumes>();
     declarations.add::<RegisterRequest>();
     declarations.add::<Registered>();
     declarations.add::<ployz_core::EnrollStage>();

@@ -12,8 +12,10 @@ OURS = re.compile(r"\s*(?:- )?uses: getployz/\S+@[0-9a-f]{40}")
 PINNED = re.compile(r"\s*(?:- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d\S*")
 # A bare name can be a branch or a tag. `commit` is what our reusable workflows check out.
 REF = re.compile(r"""(?:[^#]*[{,])?\s*['"]?(?:ref|commit)['"]?\s*:\s*[^\s#]""")
+OPEN = re.compile(r"""(\s*)['"]?(?:ref|commit)['"]?\s*:\s*(?:#.*)?""")
+KEY = re.compile(r"""\s*['"]?[\w-]+['"]?\s*:(?:\s|$)""")
 COMMIT = r"(?:[\w-]+\.)+(?:sha|commit)"
-RESOLVED = re.compile(rf"\s*(?:ref|commit): (?:refs/(?:heads|tags)/\S.*|\$\{{\{{ {COMMIT}(?: \|\| {COMMIT})* \}}\}})")
+RESOLVED = re.compile(rf"\s*(?:ref|commit): (?:refs/(?:heads|tags)/\S.*|[0-9a-f]{{40}}(?: #.*)?|\$\{{\{{ {COMMIT}(?: \|\| {COMMIT})* \}}\}})")
 
 
 def problem(line: str) -> str | None:
@@ -26,13 +28,24 @@ def problem(line: str) -> str | None:
     return None
 
 
+def joined(lines: list[str], index: int) -> str:
+    """The line, with the value YAML lets a `ref:` or `commit:` put on the next one."""
+    line = lines[index].rstrip()
+    if key := OPEN.fullmatch(line):
+        value = next((rest for rest in lines[index + 1:] if rest.strip() and not rest.lstrip().startswith("#")), "")
+        if len(value) - len(value.lstrip()) > len(key[1]) and not KEY.match(value):
+            return f"{line.split('#')[0].rstrip()} {value.strip()}"
+    return line
+
+
 def problems(root: Path) -> list[str]:
     files = subprocess.run(["git", "ls-files", ".github/workflows", "*action.yml", "*action.yaml"],
                            cwd=root, capture_output=True, text=True, check=True).stdout.splitlines()
     return [f"{rel}:{number}: {line.strip()}\n  {found}"
             for rel in files
-            for number, line in enumerate((root / rel).read_text().splitlines(), 1)
-            if (found := problem(line.rstrip()))]
+            for lines in [(root / rel).read_text().splitlines()]
+            for number, line in enumerate(lines, 1)
+            if (found := problem(joined(lines, number - 1)))]
 
 
 if __name__ == "__main__":

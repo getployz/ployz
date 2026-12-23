@@ -135,17 +135,22 @@ pub enum ConflictKind {
     InvalidConfigs { why: String },
 }
 
-/// A Service whose spec differs from what runs in a way no Patch carries, so no line can say it.
+/// Why no Patch says how a spec differs from what runs.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{0} changes a setting no Patch carries, so it can't be shown. Nothing signed.")]
-pub struct Unshown(pub ServiceName);
+pub enum Unshown {
+    #[error("{0} changes a setting no Patch carries, so it can't be shown. Nothing signed.")]
+    Uncarried(ServiceName),
+    #[error("{service}'s copies run a different {field} each, so what changes can't be shown. Nothing signed.")]
+    Apart { service: ServiceName, field: Field },
+}
 
 /// The Patch that makes what `base` runs in `namespace` into exactly `specs`: an edit of each
 /// field that differs on any copy of the Service of that name, and each other spec new. An
 /// approver who reads it reads what they sign, never a Patch someone handed them.
 ///
 /// # Errors
-/// [`Unshown`] when a spec differs in a way no edit carries.
+/// [`Unshown`] when a spec differs in a way no edit carries, or from two copies that hold
+/// different values of one field.
 pub fn patch_to(
     namespace: Namespace,
     specs: &[RequestedServiceSpec],
@@ -158,10 +163,23 @@ pub fn patch_to(
             patch.put_new(spec.clone());
         }
         for (id, installed) in named {
+            let mut edits = BTreeMap::<Field, Edit>::new();
             for running in &installed.specs {
-                for edit in edits_to(running, spec).map_err(|_| Unshown(spec.name.clone()))? {
-                    patch.stage(id, spec.name.clone(), edit);
+                for edit in edits_to(running, spec)
+                    .map_err(|_| Unshown::Uncarried(spec.name.clone()))?
+                {
+                    let field = edit.field();
+                    if edits.get(&field).is_some_and(|other| *other != edit) {
+                        return Err(Unshown::Apart {
+                            service: spec.name.clone(),
+                            field,
+                        });
+                    }
+                    edits.insert(field, edit);
                 }
+            }
+            for edit in edits.into_values() {
+                patch.stage(id, spec.name.clone(), edit);
             }
         }
     }

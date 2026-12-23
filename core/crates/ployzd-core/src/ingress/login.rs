@@ -299,17 +299,17 @@ impl<A: Authority> Gate<A> {
         }
     }
 
-    /// A browser that only reads goes straight to the passkey sign-in; anything else, or a
-    /// Server with nowhere to send it, gets the sign-in page.
+    /// A browser that only reads goes straight to the one site that can ask for its passkey;
+    /// anything else, or a Server that trusts passkeys of no site or several, gets the
+    /// sign-in page.
     fn ask_to_sign_in(&self, site: &Site, to: &str) -> Response {
         let page = self.sign_in_page(site, to, false);
-        if let Page::SignIn {
-            link: Some(link), ..
-        } = &page
+        if let Page::SignIn { links, .. } = &page
+            && let [link] = links.as_slice()
             && site.html
             && site.reads
         {
-            return match HeaderValue::from_str(link) {
+            return match HeaderValue::from_str(link.as_str()) {
                 Ok(location) => {
                     (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
                 }
@@ -320,24 +320,25 @@ impl<A: Authority> Gate<A> {
     }
 
     fn sign_in_page<'a>(&self, site: &Site, to: &'a str, device_refused: bool) -> Page<'a> {
-        let trusted = self.authority.trusted();
-        let cluster = self.authority.cluster();
-        let link = trusted
-            .passkeys()
-            .next()
-            .zip(cluster)
-            .and_then(|(held, cluster)| {
-                let mut link = held.passkey.relying_party.origin.join("login-gate").ok()?;
-                let place = url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("host", site.host.as_str())
-                    .append_pair("cluster", &cluster.to_string())
-                    .append_pair("to", to)
-                    .finish();
+        let mut links = Vec::new();
+        if let Some(cluster) = self.authority.cluster() {
+            let place = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("host", site.host.as_str())
+                .append_pair("cluster", &cluster.to_string())
+                .append_pair("to", to)
+                .finish();
+            for held in self.authority.trusted().passkeys() {
+                let Ok(mut link) = held.passkey.relying_party.origin.join("login-gate") else {
+                    continue;
+                };
                 link.set_fragment(Some(&place));
-                Some(link.to_string())
-            });
+                if !links.contains(&link) {
+                    links.push(link);
+                }
+            }
+        }
         Page::SignIn {
-            link,
+            links,
             device_refused,
         }
     }

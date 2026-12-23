@@ -36,6 +36,7 @@ use ployz_core::{
         deploy::Creation, rule::verify_signature,
     },
 };
+use ployz_decide::rule_mark::Mark;
 
 use super::{
     Admit, AdmittedBy, Error, KeptSelected, LocalMachine, approval_clock::ApprovalClock,
@@ -337,7 +338,7 @@ impl LocalMachine {
             refused(refusal)
         };
         // An ended generation still supersedes every one below it.
-        self.approvals.mark_rule(&rule, admit, superseded).await?;
+        self.mark_rule(&rule, admit, superseded).await?;
         let service = QualifiedService::new(new.slot.namespace.clone(), new.slot.service.clone());
         self.rule_floor(cluster, &service, &rule, now)
             .await?
@@ -405,7 +406,7 @@ impl LocalMachine {
                     })?;
                 // Checked again: a newer generation may have landed while the registry
                 // answered.
-                self.approvals.mark_rule(&rule, admit, superseded).await?;
+                self.mark_rule(&rule, admit, superseded).await?;
                 // The caller's pin counts for nothing beside the Server's own pull, and
                 // one that names other content is refused rather than overridden.
                 if new
@@ -527,7 +528,7 @@ impl LocalMachine {
             RuleEvidence::Pinned => None,
             RuleEvidence::Online(_) => {
                 // Checked again: a newer generation may have landed while GitHub answered.
-                self.approvals.mark_rule(&rule, admit, superseded).await?;
+                self.mark_rule(&rule, admit, superseded).await?;
                 issue(
                     &CheckedOnline {
                         rule: &proof.rule,
@@ -593,8 +594,7 @@ impl LocalMachine {
         if !rule.machines.contains(&record.id()) {
             return Err(refused(MismatchField::Machine));
         }
-        self.approvals
-            .mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
+        self.mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
             .await?;
         if rule.ended {
             return Err(refused(MismatchField::EndedRule));
@@ -627,6 +627,36 @@ impl LocalMachine {
         .await?
         .map_err(Error::RuleGrantRefused)?;
         Ok(rule)
+    }
+
+    /// Refuse `rule` when this Server holds a newer generation of it, then check and raise
+    /// its mark. A rule held here or gossiped here may never have deployed, so no mark rose
+    /// for it. The mark isn't raised on holding one, since that would stop the copies an
+    /// older generation made from starting again. Every head counts, as in
+    /// [`check_hold`](super::rule_runner::check_hold), so an end outlives its signer's key.
+    pub(super) async fn mark_rule(
+        &self,
+        rule: &AutoDeployRule,
+        admit: Admit,
+        refused: impl FnOnce(AuthorityRefusal) -> Error + Send + 'static,
+    ) -> Result<(), Error> {
+        let mark = |rule: &AutoDeployRule| Mark {
+            generation: rule.generation,
+            ended: rule.ended,
+        };
+        let newest = (self.record().rule_heads(rule.rule).iter())
+            .filter_map(|head| head.body().ok())
+            .filter(|head| mark(head).supersedes(mark(rule)))
+            .max_by_key(|head| (head.generation, head.ended));
+        if let Some(newest) = newest {
+            let field = if newest.ended {
+                MismatchField::EndedRule
+            } else {
+                MismatchField::Generation
+            };
+            return Err(refused(AuthorityRefusal::Mismatch { field }));
+        }
+        self.approvals.mark_rule(rule, admit, refused).await
     }
 
     /// Refuse `rule` for `service` when it was issued before the Service's floor here, or

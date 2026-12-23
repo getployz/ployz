@@ -301,10 +301,10 @@ async fn refused_on_redial() -> (
     .await;
     client.enter_at(machine_id('a'));
     client.expect_cluster(crate::connect::ExpectedCluster {
-        expect: crate::connect::ClusterExpectation {
+        demand: crate::connect::ClusterDemand::Reports(crate::connect::ClusterExpectation {
             sealing_public_key: ployz_core::SealingPublicKey::from_bytes([7; 32]),
             allow_unverified: false,
-        },
+        }),
         check: crate::connect::ClusterCheck::default(),
     });
     (client, server, read, output)

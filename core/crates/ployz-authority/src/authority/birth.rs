@@ -557,6 +557,14 @@ impl Held {
             .filter(|container| (container.mounts.values()).any(|held| mounted.is(held.as_ref())));
         (holders.clone().find(|container| container.running)).or_else(|| holders.next())
     }
+
+    /// A Container that mounts the data `mounted`'s birth continues, which a move copies there.
+    fn source(&self, mounted: &Mounted<'_>) -> Option<&HeldContainer> {
+        let birth = mounted.volume.birth?;
+        (self.containers.iter()).find(|container| {
+            (container.mounts.values().flatten()).any(|(_, origin)| birth.continues(origin))
+        })
+    }
 }
 
 impl HeldContainer {
@@ -588,18 +596,23 @@ impl HeldContainer {
                 });
                 Self {
                     service: seen.resolved_spec.name.clone(),
-                    running: matches!(
-                        seen.runtime,
-                        ContainerRuntimeObservation::Running { .. }
-                            | ContainerRuntimeObservation::Paused
-                            | ContainerRuntimeObservation::Restarting
-                    ),
+                    running: is_running(&seen.runtime),
                     mounts: mounts.collect(),
                     machine: Some(seen.machine_id),
                 }
             })
             .collect()
     }
+}
+
+/// Running, paused or restarting, so a Container uses its data now.
+pub(super) const fn is_running(runtime: &ContainerRuntimeObservation) -> bool {
+    matches!(
+        runtime,
+        ContainerRuntimeObservation::Running { .. }
+            | ContainerRuntimeObservation::Paused
+            | ContainerRuntimeObservation::Restarting
+    )
 }
 
 /// What a person's Deploy compares each mount with.
@@ -929,8 +942,12 @@ impl Mounts<'_> {
             });
         }
         let holder = held.and_then(|held| held.holder(mounted));
-        let seen = match (holder, held) {
-            (Some(holder), _) => witness(holder),
+        let source = held.and_then(|held| held.source(mounted));
+        let seen = match (holder.or(source), held) {
+            (Some(seen), _) if holder.is_none() => Shown::words(", a move of the data ")
+                .and_text(seen.service.as_str())
+                .and_words(" mounts"),
+            (Some(holder), _) => witness(holder.service.as_str(), holder.running),
             (None, Some(_)) => Shown::words(", that no server lists a container using"),
             (None, None) => Shown::default(),
         }
@@ -1094,9 +1111,8 @@ fn when(at: Timestamp, now: Timestamp) -> Shown {
 }
 
 /// `, that db uses now`, or `, that a container of db mounts` for one that doesn't run.
-fn witness(holder: &HeldContainer) -> Shown {
-    let service = holder.service.as_str();
-    match holder.running {
+pub(super) fn witness(service: &str, running: bool) -> Shown {
+    match running {
         true => Shown::words(", that ")
             .and_text(service)
             .and_words(" uses now"),
@@ -1300,4 +1316,4 @@ impl<'a> Lined<'a> {
 
 #[cfg(test)]
 #[path = "birth_tests.rs"]
-mod tests;
+pub(crate) mod tests;
