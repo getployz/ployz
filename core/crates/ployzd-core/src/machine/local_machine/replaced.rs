@@ -36,6 +36,7 @@ impl LocalMachine {
             service: spec.name.clone(),
             service_id: spec.service_id,
             versions: approved.admitting().collect(),
+            rule: None,
         };
         let here = docker
             .specs()
@@ -99,6 +100,7 @@ impl LocalMachine {
                 service: service.name.clone(),
                 service_id,
                 versions: vec![VersionId::of(&version)],
+                rule: None,
             };
             let peers = self.peer_version_memories(&asked).await?;
             if (peers.iter().flatten()).any(|memory| memory.last_run.is_some()) {

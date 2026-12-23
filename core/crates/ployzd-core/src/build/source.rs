@@ -174,6 +174,11 @@ async fn captured(
                     .branch_head(source.repository_id, branch, reader.as_ref())
                     .await
                     .map_err(|error| error_chain::inline(&error))?;
+                local
+                    .saw_head(&rule, head)
+                    .await
+                    .map_err(|error| error_chain::inline(&error))?;
+                let head = head.commit;
                 if head != pinned {
                     return Err(format!(
                         "{branch} moved to {head} after this deployment pinned {pinned}, so this server won't build it. Deploy again."

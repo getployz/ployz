@@ -16,17 +16,18 @@ use tracing::Instrument as _;
 
 use ployz_core::authority::{Signed, VolumeDeleteApproval, version::MAX_PRESENTED};
 use ployz_core::{
-    AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
-    ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
-    ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
-    CopyRotation, DeployHistory, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened,
-    ImageIngestReason, ImagePulled, ImagesRemoved, KeptVolumeRemoval, KeptVolumeRemovalOutcome,
-    KeptVolumes, KeptVolumesRemoved, ListDeployHistoryRequest, ListKeptVolumesRequest,
-    ListServiceVersionsRequest, LocalMachinePhase, MachineStorageObservation, Namespace,
-    NewContainer, PeerPullSent, PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest,
-    QualifiedService, RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind,
-    ResolvedServiceSpec, RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions,
-    StopOptions, VersionsRecalled, VolumeRemoved,
+    AnonymousVolumes, AwaitPeerPullSentRequest, BranchRecalled, ContainerId, ContainerKind,
+    ContainerLimitsUpdated, ContainerLocator, ContainerNow, ContainerObservation,
+    ContainerPlacementUpdated, ContainerRefusal, ContainerRefusalReason,
+    ContainerRuntimeObservation, ContainerWant, CopyRotation, DeployHistory, DockerVolumeName,
+    Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason, ImagePulled, ImagesRemoved,
+    KeptVolumeRemoval, KeptVolumeRemovalOutcome, KeptVolumes, KeptVolumesRemoved,
+    ListDeployHistoryRequest, ListKeptVolumesRequest, ListServiceVersionsRequest,
+    LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
+    PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
+    RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec,
+    RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions, StopOptions,
+    VersionsRecalled, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1147,7 +1148,8 @@ impl LocalMachine {
         })
     }
 
-    /// What this Machine remembers of the versions another Server is about to run.
+    /// What this Machine remembers of the versions another Server is about to run, and of
+    /// the branch of the rule that builds them.
     ///
     /// # Errors
     ///
@@ -1158,8 +1160,15 @@ impl LocalMachine {
     ) -> Result<VersionsRecalled, Error> {
         request.versions.truncate(MAX_PRESENTED);
         let specs = self.docker()?.specs();
+        let branch = match request.rule {
+            Some(rule) => Some(BranchRecalled {
+                head: (specs.branch_head(rule).await).map_err(crate::docker::Error::from)?,
+            }),
+            None => None,
+        };
         Ok(VersionsRecalled {
             versions: (specs.recall_versions(request).await).map_err(crate::docker::Error::from)?,
+            branch,
         })
     }
 

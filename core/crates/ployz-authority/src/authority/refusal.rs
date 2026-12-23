@@ -487,6 +487,9 @@ impl MismatchField {
                 "This push was built under another approval of the automatic deploy rule. Push again."
             }
             Self::Commit => "This commit is no longer the head of its branch.",
+            Self::Replaced => {
+                "A newer version of this service replaced this commit. Push a new commit to deploy again."
+            }
             Self::CommitApproval => {
                 "This commit was approved for another preview, or not at all. Approve it for this preview."
             }
@@ -529,7 +532,6 @@ impl MismatchField {
             | Self::SourceBuild
             | Self::KeptReach
             | Self::KeptKey
-            | Self::Replaced
             | Self::Parent
             | Self::ForgetParent
             | Self::Edit

@@ -9,6 +9,7 @@
 //! - Cloud's `Create`: `admit_rule_deploy` restates its namesake and
 //!   `rule_deploy_admitted` (rule_deploy.rs) with `AutoDeployRule::verify_creation`,
 //!   `rule_floor`, `issued_floor`, and `holds` and `issue` over `VerifiedBuild::input`.
+//!   `newest_commit` is left out, so any build of a head runs; `newest` models it alone.
 //! - Cloud's `KeptStart`: `admit_kept` restates `Standing::admits` on `AdmittedBy::Rule`
 //!   and its `selected: KeptSelected` (admission.rs).
 //! - `verify_selected` restates `AutoDeployRule::verify_selected` (rule.rs), its signer
@@ -19,6 +20,8 @@ use std::{collections::BTreeSet, fmt::Write as _};
 
 use ployz_decide::rule_mark::Mark;
 use stateright::{Model, Property};
+
+mod newest;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 enum Commit {

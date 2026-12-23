@@ -294,6 +294,117 @@ async fn a_verified_build_creates_after_its_token_expired_and_the_branch_moved()
         .unwrap();
 }
 
+/// A Server with Docker, asked for the fixture's build of `commit()` again and again.
+struct Rebuilt {
+    fixture: Fixture,
+    machine: super::LocalMachine,
+    proof: RuleProof,
+    _docker: crate::docker::test_support::FakeDocker,
+}
+
+impl Rebuilt {
+    /// The build of `commit()`, once a create read it as the head.
+    async fn start() -> Self {
+        let fixture = fixture().await;
+        let (runtime, docker) =
+            crate::docker::test_support::fake_runtime_with(Default::default()).await;
+        let machine = fixture.machine.clone().with_containers(Some(runtime));
+        let rule = fixture.deploy_rule(3);
+        let claim = fixture.built(&rule, fixture.attest());
+        let proof = fixture.proof(&rule, &claim, token_for(&claim, "newest"));
+        let mut server = Self {
+            fixture,
+            machine,
+            proof,
+            _docker: docker,
+        };
+        let verified = server.present().await.unwrap().verified.unwrap();
+        server.proof = Fixture::offline(&server.proof, verified);
+        server
+    }
+
+    async fn present(&self) -> Result<RuleAdmitted, Error> {
+        let (github, registry) = (github(commit()), NoRegistry);
+        self.machine
+            .admit_rule_deploy(
+                &want("service_container", "k", &spec()),
+                &self.proof,
+                (&github, &registry),
+                now(),
+                &mut Budget::default(),
+                Admit::Record,
+            )
+            .await
+    }
+
+    /// A later build reads `head` from GitHub.
+    async fn read(&self, head: CommitSha, seconds: u64) {
+        let at = Timestamp::from_millis(Timestamp::now().as_millis() + seconds * 1000).unwrap();
+        let rule = self.fixture.deploy_rule(3);
+        let read = ployz_decide::branch_head::read(head, at);
+        self.machine.saw_head(&rule, read).await.unwrap();
+    }
+
+    async fn run(&self, id: u8, by: Option<&AdmittedBy>) -> ployz_core::ContainerId {
+        let namespace = Namespace::parse("app").unwrap();
+        let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = want("service_container", "k", &spec())
+        else {
+            unreachable!("a new container");
+        };
+        let spec = new.resolved_spec;
+        let specs = self.machine.docker().unwrap().specs();
+        let made = match by {
+            Some(by) => specs.test_made_by(id, (&namespace, &spec), None, by).await,
+            None => specs.test_made(id, (&namespace, &spec), None).await,
+        };
+        specs.test_went_in(&made).await;
+        made
+    }
+
+    async fn remove(&self, copy: &ployz_core::ContainerId) {
+        let specs = self.machine.docker().unwrap().specs();
+        specs.remove(copy).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_finished_build_ships_only_while_its_commit_is_the_newest() {
+    let server = Rebuilt::start().await;
+    server.present().await.unwrap();
+    server.read(moved(), 1).await;
+    assert_eq!(refused(server.present().await.map(drop)), "a commit");
+    server.read(commit(), 2).await;
+    server.present().await.unwrap();
+}
+
+/// The same commit ships again after its copy failed, and not after a later copy took over,
+/// as a person's rollback does, until the branch comes back to it.
+#[tokio::test]
+async fn a_retry_never_undoes_what_replaced_its_commit() {
+    let server = Rebuilt::start().await;
+    let admitted = server.present().await.unwrap();
+    let copy = server.run(1, Some(&admitted.by)).await;
+    server.remove(&copy).await;
+    let admitted = server.present().await.unwrap();
+    let copy = server.run(2, Some(&admitted.by)).await;
+
+    server.run(3, None).await;
+    server.present().await.unwrap();
+    server.remove(&copy).await;
+    server.read(commit(), 1).await;
+    assert_eq!(
+        refused(server.present().await.map(drop)),
+        "a version that still runs"
+    );
+
+    server.read(moved(), 2).await;
+    server.read(commit(), 3).await;
+    server.present().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_verified_build_stands_only_for_its_own_build_service_and_generation() {
     let fixture = fixture().await;
@@ -656,7 +767,7 @@ impl Github for Slow {
         repository_id: u64,
         branch: &str,
         reader: Option<&GithubToken>,
-    ) -> Result<CommitSha, crate::github::head::HeadError> {
+    ) -> Result<ployz_core::BranchHead, crate::github::head::HeadError> {
         self.wait(SlowAt::Head).await;
         self.inner.head(repository_id, branch, reader).await
     }

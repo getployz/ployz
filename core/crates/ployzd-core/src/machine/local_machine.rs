@@ -102,6 +102,7 @@ mod directory;
 mod enroll;
 mod membership;
 mod mirror;
+mod newest_commit;
 pub mod order;
 pub use membership::RuntimeTelemetry;
 pub(crate) use order::Claims;

@@ -1,6 +1,6 @@
 //! The `machine.db` tables behind [`ployz_decide::replaced_version`]: which signed versions
-//! made or changed each copy here, when each version last ran, and which copies went In. The
-//! runs outlive their copies and are never pruned: one short row per approval that ran.
+//! and rule builds made or changed each copy here, when each last ran, and which copies went
+//! In. The runs outlive their copies and are never pruned: one short row per approval that ran.
 
 use ployz_core::{
     ContainerKind, CopyRotation, KeptServiceVersion, Namespace, QualifiedService,
@@ -11,7 +11,8 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehav
 
 use super::spec_store::Error;
 
-/// A `version` of `''` is every copy no signed version admitted, as a rule's.
+/// A rule's copy runs under the ID of its build. A `version` of `''` is every copy with
+/// neither.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS copy_versions (
     id         TEXT NOT NULL PRIMARY KEY,
@@ -299,6 +300,20 @@ impl super::spec_store::MachineSpecStore {
         (namespace, spec): (&Namespace, &ResolvedServiceSpec),
         kept: Option<&super::KeptVersion>,
     ) -> ployz_core::ContainerId {
+        let by = crate::machine::AdmittedBy::Local {
+            service: ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone()),
+            at: Timestamp::now(),
+        };
+        self.test_made_by(id, (namespace, spec), kept, &by).await
+    }
+
+    pub(crate) async fn test_made_by(
+        &self,
+        id: u8,
+        (namespace, spec): (&Namespace, &ResolvedServiceSpec),
+        kept: Option<&super::KeptVersion>,
+        by: &crate::machine::AdmittedBy,
+    ) -> ployz_core::ContainerId {
         let before = Timestamp::now();
         while Timestamp::now() == before {
             std::hint::spin_loop();
@@ -306,11 +321,7 @@ impl super::spec_store::MachineSpecStore {
         let id = ployz_core::ContainerId::parse(format!("{id:02x}").repeat(32)).unwrap();
         let kind = ContainerKind::ServiceContainer;
         let slot = super::spec_store::CreationSlot::new(namespace, kind, id.as_str());
-        let by = crate::machine::AdmittedBy::Local {
-            service: ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone()),
-            at: Timestamp::now(),
-        };
-        self.put_created(&id, &slot, spec, &by, None, (namespace, kind, kept))
+        self.put_created(&id, &slot, spec, by, None, (namespace, kind, kept))
             .await
             .unwrap();
         id

@@ -1,0 +1,466 @@
+//! Which finished builds of an automatic deploy rule still ship on each of two Servers,
+//! while its branch moves on and back.
+//!
+//! A Server reads the branch's head from GitHub when it builds, and keeps the build. Anyone
+//! may present any finished build to either Server, at any time and as often as they like,
+//! while the other Server answers or is off. The Server decides as
+//! `LocalMachine::newest_commit` does (ployzd-core's newest_commit.rs), with the real
+//! `ployz_decide::branch_head` and `ployz_decide::replaced_version`. A copy that ships takes
+//! the place of every other one, or fails and is removed. Once, a person deploys a signed
+//! version over it, which asks none of this.
+//!
+//! Each step but a push takes an hour, so the two hours a read counts while a Server is off
+//! are two steps.
+//!
+//! Left out: a Server from an earlier release, which turns the check off; two heads read in
+//! one second, where the commit asked for wins; previews and registry rules; and what a
+//! commit read while a Server was off does to a later rollback, since that Server's reads
+//! can then name the same build otherwise.
+
+use std::fmt::Write as _;
+
+use ployz_core::{
+    BranchHead, VersionMemory,
+    authority::{CommitSha, Timestamp},
+};
+use ployz_decide::{
+    branch_head::{self, Place},
+    replaced_version,
+};
+use stateright::{Model, Property};
+
+use crate::harness::Variant;
+
+type Hour = u8;
+/// Which stretch of the branch's history, in the order Servers read it.
+type Stretch = u8;
+
+const SERVERS: [usize; 2] = [0, 1];
+const COMMITS: [usize; 2] = [0, 1];
+const MAX_PUSHES: u8 = 2;
+const MAX_BUILDS: u8 = 3;
+const MAX_DEPLOYS: u8 = 2;
+
+fn time(hour: Hour) -> Timestamp {
+    Timestamp::from_millis(1_800_000_000_000 + u64::from(hour) * 3_600_000).expect("a safe time")
+}
+
+fn sha(commit: usize) -> CommitSha {
+    CommitSha::parse(
+        ["a", "b"]
+            .get(commit)
+            .expect("a commit")
+            .repeat(40)
+            .as_str(),
+    )
+    .expect("a commit")
+}
+
+/// What a copy runs under: a build of a commit, by the time it became the head, or the one
+/// signed version.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Ran {
+    Build(CommitSha, Option<Timestamp>),
+    Signed,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Row {
+    ran: Ran,
+    last_run: Hour,
+    in_created_at: Option<Hour>,
+}
+
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+struct Server {
+    head: Option<BranchHead>,
+    rows: Vec<Row>,
+    copy: Option<Ran>,
+    /// Ghost: the newest stretch it read or ran a commit of.
+    knows: Stretch,
+}
+
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+struct State {
+    clock: Hour,
+    head: usize,
+    pushes: u8,
+    builds: u8,
+    deploys: u8,
+    signed: bool,
+    servers: [Server; 2],
+    /// Ghost: when each commit was last read as the head, and in which stretch.
+    read: [Option<(Hour, Stretch)>; 2],
+    /// Ghost: the commit read last.
+    newest: Option<usize>,
+    /// Ghost: the stretches whose commit ran, and those that had before the rollback.
+    ran: [bool; 5],
+    rolled_back: [bool; 5],
+    /// Ghost: a build shipped while a Server was off.
+    apart: bool,
+    presented: Option<Presented>,
+}
+
+/// Ghost: the last build presented, and how it stood when it was.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Presented {
+    shipped: bool,
+    off: bool,
+    newest: bool,
+    /// Hours since a Server read it as the head.
+    age: Hour,
+    older_than_known: bool,
+    rolled_back: bool,
+    apart: bool,
+    /// It ran before, and its copy is gone.
+    again: bool,
+    /// The branch left it and came back.
+    back: bool,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Action {
+    Push,
+    Build {
+        server: usize,
+    },
+    Present {
+        commit: usize,
+        server: usize,
+        off: bool,
+        fails: bool,
+    },
+    Rollback {
+        server: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Mutation {
+    /// No Server asks whether the commit is the newest, as before this check.
+    AnyCommit,
+    AsksNoPeer,
+    /// Only a build keeps the head it read, not a Server that runs the commit.
+    RunKeepsNothing,
+    /// A Server that is off never makes a read too old.
+    AnyAge,
+    /// Nothing asks whether a later copy replaced the build.
+    ReplacedIgnored,
+    /// A branch that comes back to a commit names the same build.
+    SameBuildWhenBack,
+    /// Each read of a commit names another build.
+    EachReadIsABuild,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Newest {
+    variant: Variant<Mutation>,
+}
+
+impl State {
+    fn server(&self, server: usize) -> &Server {
+        self.servers.get(server).expect("a Server")
+    }
+
+    fn server_mut(&mut self, server: usize) -> &mut Server {
+        self.servers.get_mut(server).expect("a Server")
+    }
+
+    fn stretch(&self) -> Stretch {
+        self.newest
+            .and_then(|commit| *self.read.get(commit)?)
+            .map_or(0, |(_, stretch)| stretch)
+    }
+
+    fn run(&mut self, server: usize, ran: Ran, went_in: bool) {
+        let now = self.clock;
+        let rows = &mut self.server_mut(server).rows;
+        if let Some(row) = rows.iter_mut().find(|row| row.ran == ran) {
+            row.last_run = now;
+            row.in_created_at = if went_in {
+                Some(now)
+            } else {
+                row.in_created_at
+            };
+        } else {
+            rows.push(Row {
+                ran,
+                last_run: now,
+                in_created_at: went_in.then_some(now),
+            });
+        }
+        if went_in {
+            for server in &mut self.servers {
+                server.copy = None;
+            }
+            self.server_mut(server).copy = Some(ran);
+        }
+    }
+}
+
+impl Newest {
+    fn has(self, mutation: Mutation) -> bool {
+        self.variant.proposal() == Some(mutation)
+    }
+
+    /// The head `commit` ships as on `server`, and what its copy runs under.
+    fn admits(
+        self,
+        state: &State,
+        commit: usize,
+        server: usize,
+        off: bool,
+    ) -> Option<(BranchHead, Ran)> {
+        let asked = || {
+            SERVERS
+                .into_iter()
+                .filter(move |asked| *asked == server || !off && !self.has(Mutation::AsksNoPeer))
+                .map(|asked| state.server(asked))
+        };
+        let commit = sha(commit);
+        let heads: Vec<_> = asked().filter_map(|server| server.head).collect();
+        let newest = branch_head::newest(&heads, commit);
+        let silent = off && !self.has(Mutation::AnyAge);
+        let head = if self.has(Mutation::AnyCommit) {
+            branch_head::read(commit, time(0))
+        } else if branch_head::place(newest.as_ref(), commit, silent, time(state.clock))
+            == Place::Newest
+        {
+            newest?
+        } else {
+            return None;
+        };
+        let ran = Ran::Build(
+            commit,
+            if self.has(Mutation::SameBuildWhenBack) {
+                None
+            } else if self.has(Mutation::EachReadIsABuild) {
+                Some(head.at)
+            } else {
+                Some(head.since)
+            },
+        );
+        let memories = asked().map(|server| VersionMemory {
+            last_run: (server.rows.iter())
+                .find(|row| row.ran == ran)
+                .map(|row| time(row.last_run)),
+            held: server.copy == Some(ran),
+            overtaken: (server.rows.iter())
+                .filter(|row| row.ran != ran)
+                .filter_map(|row| row.in_created_at)
+                .max()
+                .map(time),
+        });
+        (self.has(Mutation::ReplacedIgnored) || !replaced_version::replaced(memories))
+            .then_some((head, ran))
+    }
+}
+
+impl Model for Newest {
+    type State = State;
+    type Action = Action;
+
+    fn init_states(&self) -> Vec<State> {
+        vec![State::default()]
+    }
+
+    fn actions(&self, state: &State, actions: &mut Vec<Action>) {
+        if state.pushes < MAX_PUSHES {
+            actions.push(Action::Push);
+        }
+        for server in SERVERS {
+            if state.builds < MAX_BUILDS {
+                actions.push(Action::Build { server });
+            }
+            if state.deploys > 0 && !state.signed {
+                actions.push(Action::Rollback { server });
+            }
+            if state.deploys == MAX_DEPLOYS {
+                continue;
+            }
+            for commit in COMMITS {
+                if state.read.get(commit).is_none_or(Option::is_none) {
+                    continue;
+                }
+                for off in [false, true] {
+                    for fails in [false, true] {
+                        actions.push(Action::Present {
+                            commit,
+                            server,
+                            off,
+                            fails,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn next_state(&self, last: &State, action: Action) -> Option<State> {
+        let mut state = last.clone();
+        state.presented = None;
+        if !matches!(action, Action::Push) {
+            state.clock += 1;
+        }
+        match action {
+            Action::Push => {
+                state.pushes += 1;
+                state.head = 1 - state.head;
+            }
+            Action::Build { server } => {
+                state.builds += 1;
+                let commit = state.head;
+                let moved = last.newest != Some(commit);
+                let stretch = last.stretch() + u8::from(moved);
+                *state.read.get_mut(commit)? = Some((state.clock, stretch));
+                state.newest = Some(commit);
+                let read = branch_head::read(sha(commit), time(state.clock));
+                let kept = state.server_mut(server);
+                let known: Vec<_> = kept.head.into_iter().chain([read]).collect();
+                kept.head = branch_head::newest(&known, read.commit);
+                kept.knows = stretch;
+            }
+            Action::Present {
+                commit,
+                server,
+                off,
+                fails,
+            } => {
+                state.deploys += 1;
+                let (at, stretch) = (*last.read.get(commit)?)?;
+                let shipped = self.admits(last, commit, server, off);
+                if shipped.is_none() && fails {
+                    return None;
+                }
+                let of = |stretches: &[bool; 5]| stretches.get(usize::from(stretch)).copied();
+                state.presented = Some(Presented {
+                    shipped: shipped.is_some(),
+                    off,
+                    newest: last.newest == Some(commit),
+                    age: last.clock - at,
+                    older_than_known: stretch < last.server(server).knows,
+                    rolled_back: of(&last.rolled_back)?,
+                    apart: last.apart,
+                    again: of(&last.ran)?
+                        && SERVERS.iter().all(|server| {
+                            !matches!(last.server(*server).copy, Some(Ran::Build(ran, _)) if ran == sha(commit))
+                        }),
+                    back: stretch > 2,
+                });
+                if let Some((head, ran)) = shipped {
+                    state.run(server, ran, !fails);
+                    state.apart |= off;
+                    *state.ran.get_mut(usize::from(stretch))? = true;
+                    let kept = state.server_mut(server);
+                    kept.knows = kept.knows.max(stretch);
+                    if !self.has(Mutation::RunKeepsNothing) && !self.has(Mutation::AnyCommit) {
+                        let known: Vec<_> = kept.head.into_iter().chain([head]).collect();
+                        kept.head = branch_head::newest(&known, head.commit);
+                    }
+                }
+            }
+            Action::Rollback { server } => {
+                state.signed = true;
+                state.rolled_back = last.ran;
+                state.run(server, Ran::Signed, true);
+            }
+        }
+        Some(state)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        fn shipped(state: &State) -> Option<Presented> {
+            state.presented.filter(|presented| presented.shipped)
+        }
+        vec![
+            Property::always(NEWEST_ONLY, |_, state: &State| {
+                shipped(state).is_none_or(|build| build.off || build.newest)
+            }),
+            Property::always(OFF_IS_BOUNDED, |_, state: &State| {
+                shipped(state)
+                    .is_none_or(|build| !build.off || build.age <= 2 && !build.older_than_known)
+            }),
+            Property::always(ROLLBACK_STANDS, |_, state: &State| {
+                shipped(state).is_none_or(|build| build.off || build.apart || !build.rolled_back)
+            }),
+            Property::always(NEWEST_SHIPS, |_, state: &State| {
+                state.presented.is_none_or(|build| {
+                    build.shipped || !build.newest || build.off || build.apart || build.rolled_back
+                })
+            }),
+            Property::sometimes(FAILED_AGAIN, |_, state: &State| {
+                shipped(state).is_some_and(|build| build.again)
+            }),
+            Property::sometimes(BRANCH_BACK, |_, state: &State| {
+                shipped(state).is_some_and(|build| build.back)
+            }),
+            Property::sometimes(ONE_OFF, |_, state: &State| {
+                shipped(state).is_some_and(|build| build.off)
+            }),
+            Property::sometimes(PUSH_AFTER_ROLLBACK, |_, state: &State| {
+                state.signed && shipped(state).is_some_and(|build| !build.rolled_back)
+            }),
+        ]
+    }
+}
+
+const NEWEST_ONLY: &str = "a build ships only while its commit is the last one a Server read";
+const OFF_IS_BOUNDED: &str = "with a Server off, a build ships only if its commit was the head within two hours and the other Server knows no newer one";
+const ROLLBACK_STANDS: &str = "a build that ran before a rollback never ships again";
+const NEWEST_SHIPS: &str =
+    "the newest commit ships on either Server unless a person rolled it back";
+const FAILED_AGAIN: &str = "a build whose copy failed ships again";
+const BRANCH_BACK: &str = "a commit the branch came back to ships again";
+const ONE_OFF: &str = "a build ships while a Server is off";
+const PUSH_AFTER_ROLLBACK: &str = "a push after a rollback ships";
+
+mod tests {
+    use super::*;
+    use crate::harness::{Narrated, breaks, check};
+    use stateright::Checker;
+
+    impl Narrated for Newest {
+        fn story(&self, path: &[(State, Option<Action>)]) -> String {
+            let mut story = String::new();
+            let mut led_by = None;
+            for (n, (state, action)) in path.iter().enumerate() {
+                let _ = writeln!(
+                    story,
+                    "{n:2}. {led_by:?}\n    head={} presented={:?} servers={:?}",
+                    state.head, state.presented, state.servers
+                );
+                led_by = *action;
+            }
+            story
+        }
+    }
+
+    #[test]
+    fn only_the_newest_commit_ships_and_every_honest_push_does() {
+        let checker = check(Newest {
+            variant: Variant::Shipped,
+        });
+        println!("newest commit: {} states", checker.unique_state_count());
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn each_part_of_the_newest_commit_check_is_needed() {
+        for (mutation, broken) in [
+            (Mutation::AnyCommit, NEWEST_ONLY),
+            (Mutation::AsksNoPeer, NEWEST_ONLY),
+            (Mutation::RunKeepsNothing, OFF_IS_BOUNDED),
+            (Mutation::AnyAge, OFF_IS_BOUNDED),
+            (Mutation::ReplacedIgnored, ROLLBACK_STANDS),
+            (Mutation::EachReadIsABuild, ROLLBACK_STANDS),
+            (Mutation::SameBuildWhenBack, NEWEST_SHIPS),
+        ] {
+            breaks(
+                Newest {
+                    variant: Variant::Proposed(mutation),
+                },
+                broken,
+            );
+        }
+    }
+}

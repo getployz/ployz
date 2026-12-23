@@ -6,7 +6,7 @@ use ployz_core::{
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, PayloadDigest, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
-        VerifiedBuild, VersionFacts, deploy::Creation, version,
+        VerifiedBuild, VersionFacts, VersionId, deploy::Creation, version,
     },
 };
 use ployz_decide::service_floor::{self, Refused, Signature};
@@ -44,6 +44,10 @@ pub enum AdmittedBy {
         issued_at: Timestamp,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         selected: Option<KeptSelected>,
+        /// The build of the branch's newest commit it runs, as this Machine's memory of
+        /// versions names it. `None` while a Server from before that memory is in the Cluster.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<VersionId>,
     },
     /// This Server's own socket, or the daemon itself, at the time it asked.
     Local {
@@ -69,6 +73,14 @@ impl AdmittedBy {
                 ployz_core::Admission::Signed
             }
             Self::Legacy => ployz_core::Admission::Free,
+        }
+    }
+
+    /// The build of a branch's newest commit it runs, where a rule admitted one.
+    pub(crate) const fn rule_build(&self) -> Option<VersionId> {
+        match self {
+            Self::Rule { build, .. } => *build,
+            Self::Keys { .. } | Self::Local { .. } | Self::Legacy => None,
         }
     }
 
@@ -220,6 +232,7 @@ impl Standing {
                 generation,
                 issued_at,
                 selected,
+                build: _,
             } => match self.rules.newest_rule_mark(*rule, unread).await? {
                 _ if !signer.trusted(&trusted) => Err(signer.untrusted()),
                 _ if selected.is_some_and(|selected| !selected.signer.trusted(&trusted)) => Err(

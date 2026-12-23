@@ -1,18 +1,22 @@
 ---
 name: verify-selected-commit
-description: Model-check a person's pick of an older commit against each Machine's rule gates and a breached Cloud that replays anything stored. Use when a change touches SelectedCommit or rule builds in ployz-authority, rule_grant.rs, rule_deploy.rs, rule marks, or the selected arm of AdmittedBy::Rule.
+description: Model-check which commits an automatic deploy rule ships: only its branch's newest one, or an older one a person picked, against each Machine's gates and a breached Cloud that replays anything stored. Use when a change touches SelectedCommit or rule builds in ployz-authority, rule_grant.rs, rule_deploy.rs, newest_commit.rs, branch heads, rule marks, or AdmittedBy::Rule.
 covers:
   - core/crates/ployz-authority/src/authority/rule.rs: AutoDeployRule::build_policy, AutoDeployRule::verify_selected, AutoDeployRule::verify_authority, AutoDeployRule::verify_creation, VerifiedBuild::input, SelectedCommit, RuleBodyDigest::of, CommitAuthority
   - core/crates/ployz-authority/src/authority/scope.rs: Ask
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys::covers
+  - core/crates/ployz-decide/src/branch_head.rs: newest, place
+  - core/crates/ployz-decide/src/replaced_version.rs: replaced
   - core/crates/ployz-decide/src/rule_mark.rs: Mark, Mark::supersedes, Mark::rises_to, Mark::admits
   - core/crates/ployz-decide/src/service_floor.rs: admits
   - core/crates/ployz/src/handlers/build/rule.rs: build_service, cache_scope
   - core/crates/ployzd-api/src/machine_api/local.rs: admit_rule_grant
   - core/crates/ployzd-core/src/build.rs: still_approved
   - core/crates/ployzd-core/src/build/source.rs: captured
+  - core/crates/ployzd-core/src/docker/branch_heads.rs: keep
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::mark_rule, check_mark, ConsumptionLog::consume_rule_proof
+  - core/crates/ployzd-core/src/machine/local_machine/newest_commit.rs: saw_head, newest_commit, build_id
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: admit_rule_deploy, rule_deploy_admitted, check_rule_build, rule_floor, issued_floor, holds, issue
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs: admit_rule_grant
   - core/crates/ployzd-core/src/sealing_key.rs: SealingKey::rule_built
@@ -30,13 +34,15 @@ A `SelectedCommit` is a person's standing yes to **one commit, under one exact r
 
 The model is a hand copy of the gates. Nothing calls the daemon, so it drifts unless you keep it in step. Its module doc names every actor and the function each gate copies; read it before changing anything.
 
+A second model, `selected_commit/newest.rs`, asks which finished builds of the branch's own commits still ship on two Servers while the branch moves on and back. It calls the real `branch_head` and `replaced_version` decisions, so only the memory around them is restated. See [Only the newest commit](#only-the-newest-commit).
+
 ## Run it
 
 ```
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features -E 'test(/^selected_commit::/)' --no-capture
 ```
 
-`the_gates_keep_a_pick_to_what_was_signed` explores the whole healthy model, grants, creates and kept starts, with the approver signing generation 2's live body or its end: 774560 states in about 45 s on a shared machine. `an_end_beats_a_live_body_at_its_generation` lets the approver sign both and asks only one Machine (37032 states), and `a_server_build_opens_only_the_head` explores Server builds in place of grants and creates (5350 states); each takes about a second. Adding either beside the main run takes it past five minutes. Every `sometimes` a run offers must be reached. Each `Broken` test stops at its first counterexample and takes seconds. Green is 13 passing tests.
+`the_gates_keep_a_pick_to_what_was_signed` explores the whole healthy model, grants, creates and kept starts, with the approver signing generation 2's live body or its end: 774560 states in about 45 s on a shared machine. `an_end_beats_a_live_body_at_its_generation` lets the approver sign both and asks only one Machine (37032 states), and `a_server_build_opens_only_the_head` explores Server builds in place of grants and creates (5350 states); each takes about a second. Adding either beside the main run takes it past five minutes. Every `sometimes` a run offers must be reached. Each `Broken` test stops at its first counterexample and takes seconds. Green is 15 passing tests, the second model's two included.
 
 ## The properties
 
@@ -73,6 +79,22 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 
 `mac_crosses_generations` breaks only through a Head build's VerifiedBuild. A Selected one is still refused under g+1, because `verify_selected` compares S's generation with the presented rule's: for Selected, the claim-generation check and the MAC's body binding back each other up.
 
+## Only the newest commit
+
+`only_the_newest_commit_ships_and_every_honest_push_does` explores the shipped decision, and `each_part_of_the_newest_commit_check_is_needed` turns one property red for each `Mutation`:
+
+| Mutation | What it removes | Property |
+|---|---|---|
+| `AnyCommit` | The question whether the commit is the newest | `NEWEST_ONLY` |
+| `AsksNoPeer` | The other Server's answer | `NEWEST_ONLY` |
+| `RunKeepsNothing` | The head a Server keeps when it runs a commit another one built | `OFF_IS_BOUNDED` |
+| `AnyAge` | The two hours a read counts while a Server is off | `OFF_IS_BOUNDED` |
+| `ReplacedIgnored` | The question whether a later copy took over | `ROLLBACK_STANDS` |
+| `EachReadIsABuild` | One name for a commit however often it is read as the head | `ROLLBACK_STANDS` |
+| `SameBuildWhenBack` | A new name once the branch left the commit and came back | `NEWEST_SHIPS` |
+
+`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled it back. Its module doc lists what the model leaves out.
+
 ## Read a counterexample
 
 Each failing path prints as a numbered story. Every Cloud step names the gate it asked and what that gate answered, then the state: the head, the generation-2 body the approver signed, whether S2 exists, whether `K` is removed, the forget, each Machine's mark, what it learned and its kept Container, the receipts Cloud holds, and the ghost `broke` flags. A break is any `broke` flag set. Check each step against the function its module doc names before calling it a bug.
@@ -87,4 +109,4 @@ Not covered: the grant's rechecks after GitHub answers (trust on a fresh clock, 
 
 ## Keep the model in step
 
-When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` for `Standing::admits`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
+When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` for `Standing::admits`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `Newest::admits` for `newest_commit`, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.

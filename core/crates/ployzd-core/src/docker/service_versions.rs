@@ -396,6 +396,7 @@ mod tests {
                         .iter()
                         .map(|kept| VersionId::of(kept.signed.first().unwrap()))
                         .collect(),
+                    rule: None,
                 })
                 .await
                 .unwrap()
