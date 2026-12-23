@@ -805,11 +805,12 @@ impl SelectedCommit {
             Some(Rotation::In) => actions.push(Action::GoOut(m)),
             Some(Rotation::Out) | None => {}
         }
-        for (rule, selected) in [
-            (Body::A, Sel::S1),
-            (Body::Next, Sel::S2),
-            (Body::Ended, Sel::S1),
-        ] {
+        let signed = [
+            (Body::A, Sel::S1, true),
+            (Body::Next, Sel::S2, state.repicked),
+            (Body::Ended, Sel::S1, state.end_signed),
+        ];
+        for (rule, selected, _) in signed.into_iter().filter(|(.., signed)| *signed) {
             for service in [Service::Web, Service::Worker] {
                 actions.push(Action::Create(Create {
                     machine: m,
@@ -830,16 +831,6 @@ impl SelectedCommit {
                 ));
             }
         }
-        actions.retain(|action| match action {
-            Action::Create(Create { rule, .. }) | Action::Repeat(_, Version { rule, .. }) => {
-                match rule {
-                    Body::A | Body::B => true,
-                    Body::Next => state.repicked,
-                    Body::Ended => state.end_signed,
-                }
-            }
-            _ => true,
-        });
         actions
     }
 }

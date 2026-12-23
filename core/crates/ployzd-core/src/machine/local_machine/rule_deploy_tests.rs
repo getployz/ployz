@@ -606,13 +606,14 @@ impl Running {
     async fn copy(&self, key: &str, proof: &RuleProof) -> ployz_core::ContainerId {
         let admitted = self.admit(key, &spec(), Some(proof)).await.unwrap();
         let want = want("service_container", key, &spec());
-        let slot = match &want {
-            ContainerWant::Running {
-                container: RunTarget::New(new),
-                ..
-            } => new.slot.clone(),
-            other => panic!("{other:?}"),
+        let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = &want
+        else {
+            panic!("{want:?}")
         };
+        let slot = new.slot.clone();
         drop(self.operator.ensure_container(want, Some(admitted)).await);
         match self
             .operator
