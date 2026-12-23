@@ -6,6 +6,7 @@ use ployz_decide::snapshots::{
     spares, takes, volume_over,
 };
 
+use super::mirror::Spent;
 use super::storage::Commitment;
 use super::{Dataset, PluginError, Result, VolumeName, VolumeStorage};
 use crate::{
@@ -501,7 +502,9 @@ impl VolumeStorage {
     }
 
     /// Deletes snapshots of a pressed Pool's Volumes, one at a time in the order of
-    /// [`spares`], until the Pool holds what is set aside for its live Volumes.
+    /// [`spares`], until the Pool holds what is set aside for its live Volumes. The points
+    /// Mirrors hold go before the last ones, a Volume's newest and those a person took, which
+    /// stay for this pass while such a point is still being sent.
     async fn prune_pool(
         &self,
         pool: &MachinePool,
@@ -522,7 +525,29 @@ impl VolumeStorage {
                 listed.push(self.listed(&dataset.name).await?);
             }
         }
-        for spare in spares(&listed, keep) {
+        let mut mirroring = writers.clone();
+        let spares = spares(&listed, keep).into_iter().map(Some);
+        for spare in spares.chain([None]) {
+            while spare.as_ref().is_none_or(|spare| spare.last)
+                && room.pressure()? == Pressure::Full
+                && let Some(dataset) = mirroring.last()
+            {
+                let before = self.used_by_snapshots(dataset).await?;
+                match self.spend_mirror_point(dataset).await {
+                    Ok(Some(Spent::Gone(point))) => {
+                        let after = self.used_by_snapshots(dataset).await?;
+                        room.released(before.saturating_sub(after));
+                        pruned.push(point);
+                    }
+                    Ok(Some(Spent::Sending)) => return Ok(pruned),
+                    Ok(None) => drop(mirroring.pop()),
+                    Err(error) => {
+                        tracing::warn!(%error, dataset, "couldn't let go of a mirror's point in a full pool");
+                        mirroring.pop();
+                    }
+                }
+            }
+            let Some(spare) = spare else { break };
             if !spare.goes(room.pressure()?) {
                 break;
             }

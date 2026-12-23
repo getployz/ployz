@@ -166,8 +166,8 @@ move_props() {{
   if [ -d '{props}'/"$1" ]; then
     mkdir -p '{props}'/"${{2%/*}}"
     mv '{props}'/"$1" '{props}'/"$2"
-    find '{props}'/"$2" \( -name snapshots -o -name holds \) -type f | while read -r f; do
-      sed -e "s#^$1/#$2/#" -e "s#^$1@#$2@#" "$f" > "$f.new"; mv "$f.new" "$f"
+    find '{props}'/"$2" \( -name snapshots -o -name holds -o -name bookmarks \) -type f | while read -r f; do
+      sed -e "s|^$1/|$2/|" -e "s|^$1\([@#]\)|$2\1|" "$f" > "$f.new"; mv "$f.new" "$f"
     done
   fi
   if [ -e '{props}'/received/"$1" ]; then
@@ -246,6 +246,23 @@ case "$*" in
         done || true
       fi
     done
+    ;;
+  'list -H -o name -t bookmark -r '*)
+    require "$8"
+    [ ! -d '{props}'/"$8" ] || find '{props}'/"$8" -name bookmarks -type f -exec cat {{}} +
+    ;;
+  'bookmark '*)
+    require "$2"
+    b='{props}'/"${{2%%@*}}/bookmarks"
+    grep -q "^$2	" '{props}'/"${{2%%@*}}/snapshots" || {{ echo "cannot create bookmark '$3': snapshot does not exist" >&2; exit 1; }}
+    if [ -e "$b" ] && grep -qxF "$3" "$b"; then echo "cannot create bookmark '$3': bookmark exists" >&2; exit 1; fi
+    printf '%s\n' "$3" >> "$b"
+    ;;
+  'destroy '*'#'*)
+    b='{props}'/"${{2%%#*}}/bookmarks"
+    grep -qxF "$2" "$b" || {{ echo "bookmark '$2' does not exist." >&2; exit 1; }}
+    grep -vxF "$2" "$b" > "$b.new" || true
+    mv "$b.new" "$b"
     ;;
   'hold '*)
     require "$3"
@@ -358,14 +375,20 @@ case "$*" in
   'list -Hp -t snapshot -o name,guid,creation,userrefs -S createtxg -d 1 '*)
     require "${{11}}"
     f='{props}'/"${{11}}/snapshots"
-    [ ! -e "$f" ] || sed 's/$/\t0/' "$f"
+    h='{props}'/"${{11}}/holds"
+    [ -e "$f" ] || exit 0
+    while IFS="$(printf '\t')" read -r snap guid created; do
+      held=0
+      if [ -e "$h" ]; then held=$(grep -c "^$snap	" "$h" || true); fi
+      printf '%s\t%s\t%s\t%s\n' "$snap" "$guid" "$created" "$held"
+    done < "$f"
     ;;
   'get -H -o property,value -s local all '*)
     d='{props}'/"$8"
     [ -d "$d" ] || exit 0
     for f in "$d"/*; do
       [ -f "$f" ] || continue
-      case "${{f##*/}}" in snapshots|holds) continue ;; esac
+      case "${{f##*/}}" in snapshots|holds|bookmarks) continue ;; esac
       printf '%s\t%s\n' "${{f##*/}}" "$(cat "$f")"
     done
     ;;

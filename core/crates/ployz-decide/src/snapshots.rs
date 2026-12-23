@@ -292,6 +292,8 @@ pub fn spares<P: PartialEq>(volumes: &[Vec<Listed<P>>], keep: &[P]) -> Vec<Spare
         .iter()
         .enumerate()
         .flat_map(|(volume, listed)| {
+            // A Mirror's own points are no one's restore point, so none counts as the newest.
+            let newest = (listed.iter()).position(|snapshot| Kind::of(&snapshot.name).is_some());
             listed
                 .iter()
                 .enumerate()
@@ -302,7 +304,7 @@ pub fn spares<P: PartialEq>(volumes: &[Vec<Listed<P>>], keep: &[P]) -> Vec<Spare
                         volume,
                         name: snapshot.name.clone(),
                         created: snapshot.created,
-                        last: index == 0 || kind == Kind::Manual,
+                        last: Some(index) == newest || kind == Kind::Manual,
                     })
                 })
         })
@@ -465,7 +467,8 @@ mod tests {
         if let Some(held) = snapshots.get_mut(1) {
             held.held = true;
         }
-        let gone: Vec<String> = spares(&[snapshots], &[2])
+        let mirrored = listed(&["w-0-9", "hourly-1"]);
+        let gone: Vec<String> = spares(&[snapshots, mirrored], &[2])
             .into_iter()
             .filter(|spare| spare.goes(Pressure::Pool))
             .map(|spare| spare.name)

@@ -15,8 +15,8 @@ use crate::{
     faults::Point,
     machine::has_cluster_identity,
     volume_copy::{
-        CopyBinding, CopySource, SeedCopy, SizeSetRequest, StartWindow, VOLUME_SEED_COPY_ROUTE,
-        VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
+        CopyBinding, CopySource, SeedCopy, SignTrashRequest, SizeSetRequest, StartWindow,
+        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
     },
 };
 
@@ -383,7 +383,11 @@ impl LocalMachine {
             }
         };
         match (admitted, found) {
-            (Ok(()), Designated::Copy(deleted)) => Ok(Removal::Signed(deleted)),
+            (Ok(()), Designated::Copy(deleted)) => Ok(Removal::Signed(SignTrashRequest {
+                deleted,
+                signed_at: (approval.and_then(|approval| approval.open().ok()))
+                    .map(|body| body.issued_at.as_millis() / 1000),
+            })),
             (Ok(()), Designated::Absent | Designated::Unreadable) => Ok(Removal::Waits),
             (Err(Error::VolumeDeleteRefused(refusal)), _) => {
                 if approval.is_some() {
@@ -398,17 +402,14 @@ impl LocalMachine {
     /// Record a person's signature on the Trash entry a removal just made. An entry that
     /// can't take it waits for a person instead.
     pub(super) async fn trashed(&self, removal: Removal) -> VolumeRemoved {
-        let deleted = match removal {
+        let signed = match removal {
             Removal::ForGood => return VolumeRemoved { waits: false },
             Removal::Waits => return VolumeRemoved { waits: true },
-            Removal::Signed(deleted) => deleted,
+            Removal::Signed(signed) => signed,
         };
         let signed = self
             .plugin()
-            .call::<Option<TrashId>>(
-                crate::volume_copy::TRASH_SIGN_ROUTE,
-                &crate::volume_copy::SignTrashRequest { deleted },
-            )
+            .call::<Option<TrashId>>(crate::volume_copy::TRASH_SIGN_ROUTE, &signed)
             .await;
         if let Err(error) = &signed {
             tracing::warn!(%error, "couldn't record the approval on a Trash entry, so it waits");
@@ -456,7 +457,7 @@ pub(super) enum Removal {
     /// Docker destroys its data at once.
     ForGood,
     /// A person signed for deleting this copy.
-    Signed(VolumeIncarnation),
+    Signed(SignTrashRequest),
     /// No person did, so its data waits in the Trash.
     Waits,
 }

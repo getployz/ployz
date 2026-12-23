@@ -545,7 +545,7 @@ impl VolumeStorage {
     /// [`Self::destroy`].
     pub(super) async fn zfs(&self, args: &[&str]) -> Result<String> {
         if let ["destroy", .., dataset] = args
-            && !dataset.contains('@')
+            && !dataset.contains(['@', '#'])
         {
             return Err(format!("refusing to destroy {dataset} outside the Trash").into());
         }

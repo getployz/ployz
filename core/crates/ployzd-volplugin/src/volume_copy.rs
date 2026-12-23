@@ -303,7 +303,7 @@ pub struct MirrorPointRequest {
 pub struct MirrorHoldRequest {
     pub name: DockerVolumeName,
     pub tag: String,
-    pub keep: Vec<SnapshotName>,
+    pub keep: Vec<Snapshot>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -328,6 +328,9 @@ pub struct MirrorHold {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct SignTrashRequest {
     pub deleted: ployz_core::VolumeIncarnation,
+    /// Unix seconds when the person signed; `None` for a caller that is the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]

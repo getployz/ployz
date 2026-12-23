@@ -492,7 +492,7 @@ async fn stream_args(
             "-o",
             "name,guid",
             "-t",
-            "snapshot",
+            "snapshot,bookmark",
             "-d",
             "1",
             root,

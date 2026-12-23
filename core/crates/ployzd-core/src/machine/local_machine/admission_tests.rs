@@ -788,6 +788,7 @@ async fn a_managed_volumes_data_waits_unless_a_person_signed_for_that_copy() {
     let operator = device.clone().at_operator_scope();
     let name = ployz_core::DockerVolumeName::parse("managed").unwrap();
     let copy = |guid| ployz_core::VolumeIncarnation::zfs(guid, 0);
+    let issued_at = Timestamp::now();
     let approve = |guid| {
         let body = ployz_core::authority::VolumeDeleteApproval::drafted(
             ployz_core::authority::VolumeDeleteTerms {
@@ -797,7 +798,7 @@ async fn a_managed_volumes_data_waits_unless_a_person_signed_for_that_copy() {
                     name: name.clone(),
                     incarnation: copy(guid),
                 }],
-                issued_at: Timestamp::now(),
+                issued_at,
                 signer: SignerKey::Device(fixture.signer.public().into()),
             },
         );
@@ -834,6 +835,8 @@ async fn a_managed_volumes_data_waits_unless_a_person_signed_for_that_copy() {
                 .collect();
             let expected = if waits {
                 vec![]
+            } else if approval.is_some() {
+                vec![json!({"deleted": copy(7), "signed_at": issued_at.as_millis() / 1000})]
             } else {
                 vec![json!({"deleted": copy(7)})]
             };

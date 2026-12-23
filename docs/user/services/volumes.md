@@ -94,9 +94,9 @@ delete it:
 ployz volume rm data
 ```
 
-It asks first, or takes `--yes`. Its data goes to its server's trash. Deleted on the server, or from
-a computer you approved with `ployz login`, it goes for good after 7 days. Otherwise it stays until
-you empty the trash, even on a full server.
+It asks first, or takes `--yes`. Its data goes to its server's trash. Deleted with this command on the
+server, or from a computer you approved with `ployz login`, it goes for good after 7 days. Otherwise,
+as with `docker volume rm`, it stays until you empty the trash, even on a full server.
 
 ### Get deleted data back
 

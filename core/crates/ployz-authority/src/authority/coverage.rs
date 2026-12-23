@@ -195,19 +195,19 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         REMOVE_VOLUME_CAPABILITY,
         Bound(
-            "residual: a drop; a Managed Volume's data waits 7 days in the Server's Trash, and a Volume with no Trash takes a person's approval",
+            "residual: a drop; a Managed Volume's data waits in the Server's Trash until a person deletes it, and a Volume with no Trash takes a person's approval",
         ),
     ),
     (
         REMOVE_VOLUME_EXACT_CAPABILITY,
         Bound(
-            "residual: a drop; a Managed Volume's data waits 7 days in the Server's Trash, and a Volume with no Trash takes a person's approval",
+            "residual: a drop; a Managed Volume's data waits in the Server's Trash until a person deletes it, and a Volume with no Trash takes a person's approval",
         ),
     ),
     (
         CLOSE_PREVIEW_CAPABILITY,
         Bound(
-            "residual: a preview's own data destroyed early; other data waits 7 days in the Trash",
+            "residual: a preview's own data destroyed early; other data waits in the Trash until a person deletes it",
         ),
     ),
     (LIST_PREVIEWS_CAPABILITY, Read),
@@ -222,7 +222,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         SET_VOLUME_SIZE_CAPABILITY,
         Bound(
-            "residual: a bound can refuse writes, a drop; the Volume's snapshots keep the larger bound's share for 7 days",
+            "residual: a bound can refuse writes, a drop; the Volume's snapshots keep the larger bound's share until a person lowers it",
         ),
     ),
     (LIST_TRASH_CAPABILITY, Read),

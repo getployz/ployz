@@ -561,11 +561,11 @@ impl LocalMachine {
                 size_bytes,
             }) => (newest, pulling, failure, size_bytes),
         };
-        let mut keep = vec![upto.name.clone()];
+        let mut keep = vec![upto.clone()];
         if let Some(newest) = &newest
             && newest.guid != upto.guid
         {
-            keep.push(newest.name.clone());
+            keep.push(newest.clone());
         }
         self.hold_mirror(name, slot, to, keep).await?;
         let copying = match pulling {
@@ -643,7 +643,7 @@ impl LocalMachine {
         name: &DockerVolumeName,
         slot: SlotId,
         to: &MachineId,
-        keep: Vec<ployz_core::SnapshotName>,
+        keep: Vec<ployz_core::Snapshot>,
     ) -> Result<(), Error> {
         Ok(self
             .plugin
