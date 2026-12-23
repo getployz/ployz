@@ -54,7 +54,6 @@ const DOING = { restart: "restarting", stop: "stopping", start: "starting" } sat
 /** What a person still needs to know after `action`: nothing when every copy did as asked. */
 export function leftToSay(run: ServiceRun, action: ServiceAction, result: ServiceControl): string[] {
   if (!result.finished) {
-    // The Servers carry on after the answer, so the rows say when it's over; a restart ends as it began.
     const running = run.copies.filter((copy) => copy.state === "running").length;
     if ((action === "stop" && running === 0) || (action === "start" && running === run.copies.length)) return [];
     return [`Still ${DOING[action]}. It finishes even if you close this tab.`];

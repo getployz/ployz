@@ -86,7 +86,7 @@ the request to. The page reloads itself every 10 seconds.
 
 - **A deploy is in progress.** The page goes away once the first replica passes its health
   check.
-- **The service is stopped.** Click **Start** on its environment's page, or deploy it. See
+- **The service is stopped.** Click **Start** in its environment, or deploy it. See
   [Restart, stop or open a shell](../services/services.md#restart-stop-or-open-a-shell).
 - **Every replica fails its health check.** See
   [Troubleshooting deployments](deployments.md).

@@ -49,7 +49,7 @@ export const decodeInput = <S extends Schema.Decoder<unknown>>(schema: S, input:
     }),
   );
 
-const refusalFor = (error: unknown): Outcome => {
+const refusalFor = <E>(error: E): Outcome => {
   if (error instanceof Validation) return refuse("invalid_argument", error.message);
   if (error instanceof Forbidden) return refuse("forbidden", error.message);
   if (error instanceof NotFound && error.userFacing === true) return refuse("not_found", error.message);

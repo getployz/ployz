@@ -78,17 +78,6 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
       <div className="flex flex-col gap-6 overflow-y-auto p-4">
         {stage.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(stage.error, "That change wasn't staged.")}</p> : null}
         {service.mixed ? <p className="text-sm text-warning">Its copies run different specs. Deploy one version to all of them before editing it here.</p> : null}
-        {service.source !== null ? <SourceSection source={service.source} /> : <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />}
-        <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onPorts={editPorts} />
-        <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <HealthcheckField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <LimitsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <StopsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <DeployField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <RegionField service={service} regions={regions} disabled={service.mixed || stage.isPending} onStage={edit} />
         {service.isNew ? null : (
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold">Copies</h3>
@@ -104,6 +93,17 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
             </ul>
           </section>
         )}
+        {service.source !== null ? <SourceSection source={service.source} /> : <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />}
+        <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onPorts={editPorts} />
+        <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <HealthcheckField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <LimitsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <StopsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <DeployField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <RegionField service={service} regions={regions} disabled={service.mixed || stage.isPending} onStage={edit} />
         {service.id === null ? null : <Versions serviceId={service.id} />}
         <section className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold">Staged changes</h3>
