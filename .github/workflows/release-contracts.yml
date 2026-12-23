@@ -235,12 +235,12 @@ jobs:
           ref: ${{ inputs.commit || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: release-linux-*
+          pattern: release-linux-{ployz,ployzd}-{amd64,arm64}
           merge-multiple: true
           path: core/linux
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: release-darwin-*
+          pattern: release-darwin-{amd64,arm64}
           merge-multiple: true
           path: core/darwin
       - run: |
