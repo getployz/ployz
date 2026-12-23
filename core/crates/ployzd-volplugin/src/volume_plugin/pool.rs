@@ -82,9 +82,8 @@ impl VolumeStorage {
             0
         };
         let live = commitment.unmanaged_used_bytes - trash;
-        let required = ployz_core::storage_with_headroom(commitment.bytes)?
-            .checked_add(commitment.unmanaged_used_bytes)
-            .ok_or("Pool occupancy overflows u64")?;
+        let required = commitment.pool_size(commitment.unmanaged_used_bytes)?;
+        let minimum = commitment.pool_size(live)?;
         let cannot_grow = |size| -> PluginError {
             ployz_core::StorageCapacityError::PoolCannotGrow {
                 required_bytes: required,
@@ -96,15 +95,11 @@ impl VolumeStorage {
         };
         // The size growth for live data would reach decides before anything grows, so a
         // request that fits only once the Trash is emptied leaves the backing file as it was.
-        let fits = match self
-            .pool
-            .live_growth_size(pool, commitment.bytes, live)
-            .await
-        {
+        let fits = match self.pool.live_growth_size(pool, minimum).await {
             Ok(grown) if grown < required => Err(cannot_grow(pool.size_bytes().get())),
             Ok(_) => match self
                 .pool
-                .ensure_capacity(pool, commitment.bytes, live)
+                .ensure_capacity(pool, commitment.bytes, minimum)
                 .await
             {
                 Ok(size) if size < required => Err(cannot_grow(size)),
@@ -629,7 +624,8 @@ impl PoolStorage {
         }
         match self.one_usable().await {
             Ok(Some(pool)) if pool.name() == POOL_NAME => {
-                if let Err(error) = self.ensure_capacity(&pool, requested, 0).await {
+                let minimum = ployz_core::storage_with_headroom(requested)?;
+                if let Err(error) = self.ensure_capacity(&pool, requested, minimum).await {
                     return Err(self.cleanup(error).await);
                 }
                 Ok(pool)
@@ -671,22 +667,13 @@ impl PoolStorage {
         })
     }
 
-    /// The size [`Self::ensure_capacity`] would grow `pool` to for `commitment` beside
-    /// `unmanaged_used_bytes`, read without growing anything: its own size when that holds
-    /// them or it can't grow.
+    /// The size [`Self::ensure_capacity`] would grow `pool` to for `minimum`, read without
+    /// growing anything: its own size when that holds it or it can't grow.
     ///
     /// # Errors
     ///
     /// Returns an error when the backing file can't be read or the growth overflows.
-    pub(super) async fn live_growth_size(
-        &self,
-        pool: &MachinePool,
-        commitment: u64,
-        unmanaged_used_bytes: u64,
-    ) -> Result<u64> {
-        let minimum = ployz_core::storage_with_headroom(commitment)?
-            .checked_add(unmanaged_used_bytes)
-            .ok_or("Pool occupancy overflows u64")?;
+    pub(super) async fn live_growth_size(&self, pool: &MachinePool, minimum: u64) -> Result<u64> {
         let size = pool.size_bytes().get();
         if size >= minimum || pool.name() != POOL_NAME {
             return Ok(size);
@@ -706,11 +693,8 @@ impl PoolStorage {
         &self,
         pool: &MachinePool,
         commitment: u64,
-        unmanaged_used_bytes: u64,
+        minimum: u64,
     ) -> Result<u64> {
-        let minimum = ployz_core::storage_with_headroom(commitment)?
-            .checked_add(unmanaged_used_bytes)
-            .ok_or("Pool occupancy overflows u64")?;
         if pool.name() == POOL_NAME {
             let backing = self.backing_text()?;
             let (length, allocated) = self.backing_allocation(backing).await?;

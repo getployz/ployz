@@ -47,7 +47,7 @@ use chrono::DateTime;
 use ployz_core::{
     EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError,
     TRASH_SWEEP_HOURS, TrashEmptied, TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace,
-    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash, VolumeIncarnation,
+    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 
@@ -954,6 +954,7 @@ impl VolumeStorage {
         self.settle_entry(path).await?;
         let mut marks = vec![
             Write::Set(Mark::TrashRestored, id.to_string()),
+            Write::Set(Mark::RestoredAt, self.now_seconds().to_string()),
             Write::Inherit(Mark::TrashRestoring),
             Write::Inherit(Mark::Seed),
         ];
@@ -1537,8 +1538,9 @@ impl VolumeStorage {
     }
 
     /// Records that a person signed for deleting the copy `deleted` was, so the root entry
-    /// holding it goes after its 7 days. `None` when no entry holds that copy.
-    async fn sign_trash(&self, deleted: &VolumeIncarnation) -> Result<Option<TrashId>> {
+    /// holding it goes after its 7 days. `None` when no entry holds that copy, or a restore
+    /// brought it back since the person signed.
+    async fn sign_trash(&self, request: &SignTrashRequest) -> Result<Option<TrashId>> {
         let _held = self.admit_mutation().await?;
         let _pool_guard = self.pool.lock_mutation().await?;
         let Some(pool) = self.trash_pool().await? else {
@@ -1552,7 +1554,15 @@ impl VolumeStorage {
             let Ok(id) = TrashId::parse(id) else {
                 continue;
             };
-            if self.incarnation(&dataset.name).await? == *deleted {
+            if self.incarnation(&dataset.name).await? == request.deleted {
+                let restored = self.marks(&dataset.name).local(Mark::RestoredAt).await?;
+                if let (Some(signed), Some(restored)) = (request.signed_at, restored)
+                    && restored
+                        .parse::<u64>()
+                        .is_ok_and(|restored| signed <= restored)
+                {
+                    return Ok(None);
+                }
                 self.marks(&dataset.name)
                     .apply(&[Write::Set(Mark::TrashSigned, "on".to_owned())])
                     .await?;
@@ -1806,12 +1816,7 @@ pub(super) async fn sign(
     State(storage): State<VolumeStorage>,
     Json(request): Json<SignTrashRequest>,
 ) -> Json<std::result::Result<Option<TrashId>, RpcError>> {
-    Json(
-        storage
-            .sign_trash(&request.deleted)
-            .await
-            .map_err(RpcError::from),
-    )
+    Json(storage.sign_trash(&request).await.map_err(RpcError::from))
 }
 
 pub(super) async fn sweep(

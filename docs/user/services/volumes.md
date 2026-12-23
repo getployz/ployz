@@ -66,13 +66,15 @@ Each server keeps snapshots of the volumes it writes:
   every one from the last 7 days.
 
 When a volume's snapshots take more than half its storage limit, the oldest go, hourly ones first.
-If you lower the limit, the old one counts here for 7 more days. When the server's storage is over
-85% full, Ployz deletes every snapshot but each volume's newest and the ones you took yourself.
-Over 95%, it takes no new ones. Snapshots live on the volume's own server, so they are lost with it.
+Lower the limit from a computer you approved, and the old one counts here for 7 more days.
+Lowered any other way, it counts until you do.
 
-Take one yourself before a risky change with `ployz volume snapshot data`, and list a volume's
-snapshots, newest first, with `ployz volume snapshots data`. Restoring a snapshot isn't available
-in this release.
+When a server is over 85% full and its volumes can't all reach their limits, snapshots go,
+newest first, until they can. Each volume's newest goes only over 95%, when none are taken.
+The ones you took go last. Snapshots live on the volume's own server and are lost with it.
+
+Take one before a risky change with `ployz volume snapshot data`, and list them with
+`ployz volume snapshots data`. You can't restore a snapshot in this release.
 
 ## When your servers show Docker only
 
@@ -92,15 +94,15 @@ delete it:
 ployz volume rm data
 ```
 
-It asks first, or takes `--yes`. Its data goes to its server's trash. Deleted on the server, or from
-a computer you approved with `ployz login`, it goes for good after 7 days. Otherwise it stays until
-you empty the trash.
+It asks first, or takes `--yes`. Its data goes to its server's trash. Deleted with this command on the
+server, or from a computer you approved with `ployz login`, it goes for good after 7 days. Otherwise,
+as with `docker volume rm`, it stays until you empty the trash, even on a full server.
 
 ### Get deleted data back
 
-In Ployz Cloud, **Organization → Trash** lists **Deleted volumes**, the deleted volume data on your
-servers, and each server's page has a **Trash** section, where **Select all** and **Delete** clear
-it. To put an entry back, use the CLI below.
+In Ployz Cloud, **Organization → Trash** lists **Deleted volumes**, and each server's page has a
+**Trash** section, where **Select all** and **Delete** clear
+it. Restore with the CLI below.
 
 From a terminal, run `ployz volume trash` on the server with `sudo`, over SSH with
 `--connect ssh://USER@HOST`, or through Ployz Cloud with `--server`. A context that reaches
@@ -113,9 +115,8 @@ ployz volume trash restore ID --server web-1
 ployz volume trash empty --server web-1
 ```
 
-Each entry names its volume by project, environment and volume ID, and says when it goes for good.
-`trash empty` takes IDs too, to delete only those. `ployz status` shows the servers whose trash
-waits for you. `ployz volume trash restore ID` puts the entry back in place. Through Ployz Cloud
+Each entry says when it goes for good. `trash empty ID` deletes only that one. `ployz status` shows the servers whose trash
+waits. `ployz volume trash restore ID` puts it back in place. Through Ployz Cloud
 that's refused for a trashed or deleted project's volume, and for a deleted volume with no live
 volume.
 

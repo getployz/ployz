@@ -13,8 +13,10 @@ use crate::handlers::{Error, leaf_matches, runtime};
 use crate::ui::{Answer, Cell, Done, Table};
 
 pub(in crate::handlers) fn command(command: Command) -> Command {
-    place::scoped(command.about("Take a snapshot of a Volume that Ployz keeps until you delete it"))
-        .arg(positional("volume", true).help("Volume name"))
+    place::scoped(
+        command.about("Take a snapshot of a Volume that stays unless its Server's disk fills up"),
+    )
+    .arg(positional("volume", true).help("Volume name"))
 }
 
 pub(in crate::handlers) fn list_command(command: Command) -> Command {

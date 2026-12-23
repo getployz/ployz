@@ -301,6 +301,30 @@ async fn a_shrink_lets_go_of_no_snapshot_the_larger_limit_had_room_for() {
     assert_eq!(fs::read_to_string(&snapshots).unwrap(), held);
 }
 
+/// The note another release reads: the larger limit and, unless a person asked, no end to it.
+#[tokio::test]
+async fn a_shrink_no_person_asked_for_keeps_the_larger_limit_for_snapshots_until_one_does() {
+    let test = test_dir();
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);
+    set_property(&test, ROOT, "refquota", "2147483648");
+    set_property(&test, ROOT, "referenced", "0");
+
+    post(&socket, "/Volume.Size.Set", shrink(2_000_000_000)).await;
+    assert_eq!(
+        property(&test, ROOT, "ployz:shrunk").as_deref(),
+        Some("2147483648@9223372036854775807")
+    );
+    let mut signed = shrink(GIB);
+    signed["signed"] = json!(true);
+    post(&socket, "/Volume.Size.Set", signed).await;
+    server.abort();
+
+    let note = property(&test, ROOT, "ployz:shrunk").unwrap();
+    let (from, at) = note.split_once('@').unwrap();
+    assert_eq!(from, "2147483648");
+    assert!(at.parse::<i64>().unwrap() < i64::MAX, "{note}");
+}
+
 #[tokio::test]
 async fn a_shrink_below_the_floor_is_refused_with_the_floor_and_the_bound_held() {
     let test = test_dir();
