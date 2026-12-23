@@ -15,10 +15,8 @@ export async function executeDriveDeploy(
   // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.
   const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, asked.ask)));
   if ("waitSeconds" in result) {
-    // A new run after the wait, so waiting takes nothing from this function's retries or its finish timeout. Servers
-    // refuse a commit its branch has moved past, so a late drive can't undo a newer push's.
     await step.sleep("wait-for-read-limit", result.waitSeconds * 1000);
-    await step.sendEvent("drive-again", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
+    await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
   }
   return result;
 }

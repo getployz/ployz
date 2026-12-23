@@ -11,8 +11,11 @@ interface Read { installationId: number; grantedAt: number | null; minting: numb
 export function readLimit(now: () => number) {
   const reads = new Map<string, Read>();
   const { windowMs, perInstallation, overall } = READ_LIMITS;
-  const ofInstallation = (installationId: number) => [...reads.values()].filter((read) => read.installationId === installationId);
-  const counts = (installationId: number) => ({ repositories_read: reads.size, installation_repositories_read: ofInstallation(installationId).length });
+  const ofInstallation = (installationId: number, held: Iterable<Read> = reads.values()) => [...held].filter((read) => read.installationId === installationId);
+  const counts = (installationId: number) => {
+    const granted = [...reads.values()].filter((read) => read.grantedAt !== null);
+    return { repositories_read: granted.length, installation_repositories_read: ofInstallation(installationId, granted).length };
+  };
   /** When the first of these leaves the window, or soon when all are still in flight. */
   const secondsUntilOneFrees = (held: Iterable<Read>, at: number) => {
     const first = Math.min(...[...held].map((read) => read.grantedAt === null ? at : read.grantedAt + windowMs));

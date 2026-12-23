@@ -405,6 +405,7 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
 });
 
 const minterRefusalSchema = Schema.Struct({ error: Schema.Literal("refused"), reason: Schema.String });
+const SHORTEST_READ_LIMIT_WAIT_SECONDS = 60;
 const minterReadLimitSchema = Schema.Struct({ error: Schema.Literal("read_limit"), retry_after: Schema.Int });
 const minterGithubSchema = Schema.Union([
   Schema.Struct({
@@ -439,8 +440,7 @@ function minterError(operation: GithubObservationOperation, status: number, text
   const refusal = Schema.decodeUnknownOption(Schema.fromJsonString(minterRefusalSchema))(text);
   if (status === 400 && refusal._tag === "Some") return refused(operation, refusal.value.reason.slice(0, 200));
   const limited = Schema.decodeUnknownOption(Schema.fromJsonString(minterReadLimitSchema))(text);
-  // A minute at least: when many reads wait for one place, all but one of them wait again.
-  if (status === 429 && limited._tag === "Some") return new GithubReadLimited(Math.max(60, limited.value.retry_after));
+  if (status === 429 && limited._tag === "Some") return new GithubReadLimited(Math.max(SHORTEST_READ_LIMIT_WAIT_SECONDS, limited.value.retry_after));
   const github = Schema.decodeUnknownOption(Schema.fromJsonString(minterGithubSchema))(text);
   if (status === 502 && github._tag === "Some") {
     const answer = github.value;

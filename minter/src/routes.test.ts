@@ -171,6 +171,7 @@ describe("/v1/token", () => {
       const minter = harness();
       const statuses = await Promise.all(Array.from({ length: perInstallation.refuse + 20 }, (_, i) => read(minter, 1, i + 1)));
       expect(statuses.filter((status) => status === 200)).toHaveLength(perInstallation.refuse);
+      expect(minter.audit.filter((line) => line.alarm === "reads_high")).toHaveLength(perInstallation.refuse - perInstallation.alarm + 1);
     });
   });
 
