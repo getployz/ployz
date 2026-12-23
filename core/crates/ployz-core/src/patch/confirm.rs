@@ -3,6 +3,8 @@
 //! URL's real host and each secret a change hands to another Service. The CLI prints these
 //! lines and the dashboard shows them through WASM, so the two can't say different things.
 
+mod secrets;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -11,12 +13,10 @@ use serde_json::{Value, json};
 use ts_rs::TS;
 use url::Url;
 
+use self::secrets::Opened;
 use super::{Base, Edit, Patch, ServiceChange};
 use crate::printable::escaped;
-use crate::{
-    Ciphertext, EnvPart, EnvValue, PreDeployHook, RequestedServiceSpec, SealedIdentity,
-    SealedScope, SealedValue, ServiceId, ServiceName,
-};
+use crate::{EnvPart, EnvValue, RequestedServiceSpec, SealedValue, ServiceName};
 
 /// Renders a variable's value as a person reads it.
 pub type Secret<'a> = &'a dyn Fn(&EnvValue) -> String;
@@ -69,15 +69,35 @@ pub enum SignedLine {
         owner: String,
         keys: Vec<String>,
     },
-    /// The Service's Sealed values open under another Environment's identity: that
-    /// Environment's secrets, which no line here lists.
+    /// The Service gets the named Sealed values of `owner`, as a reference to them does.
+    Reads {
+        service: LineService,
+        owner: String,
+        keys: Vec<String>,
+    },
+    /// The Service's Sealed values open under another Environment's identity: `keys`, and
+    /// any other of that Environment's secrets.
     Foreign {
         service: LineService,
+        keys: Vec<String>,
     },
     /// The Service holds Shared Sealed values `holder` holds too, under any identity.
     Shares {
         service: LineService,
         holder: String,
+        keys: Vec<String>,
+    },
+    /// The Service gets Sealed values of a Service no Server lists or, when `shared`,
+    /// Shared ones no listed Service holds.
+    Unlisted {
+        service: LineService,
+        shared: bool,
+        keys: Vec<String>,
+    },
+    /// The Service had no Sealed values and starts with these, under an identity no Server
+    /// lists: fresh ones, or a removed Service's. Nothing here tells which.
+    Saved {
+        service: LineService,
         keys: Vec<String>,
     },
 }
@@ -98,9 +118,42 @@ impl fmt::Display for SignedLine {
                 to,
             } => write!(formatter, "{service} {field}: {to}"),
             Self::Removed { service } => write!(formatter, "{service}: removed"),
-            Self::Foreign { service } => write!(
+            Self::Foreign { service, keys } => {
+                write!(
+                    formatter,
+                    "{service} opens secrets sealed for another Environment"
+                )?;
+                match keys.is_empty() {
+                    true => Ok(()),
+                    false => write!(formatter, ": {}", keys.join(", ")),
+                }
+            }
+            Self::Reads {
+                service,
+                owner,
+                keys,
+            } => write!(
                 formatter,
-                "{service} opens secrets sealed for another Environment"
+                "{service} reads {owner}'s secrets: {}",
+                keys.join(", ")
+            ),
+            Self::Unlisted {
+                service,
+                shared,
+                keys,
+            } => write!(
+                formatter,
+                "{service} reads {}: {}",
+                match shared {
+                    true => "shared secrets that none of your Servers' Services hold",
+                    false => "secrets that belong to a Service your Servers don't list",
+                },
+                keys.join(", ")
+            ),
+            Self::Saved { service, keys } => write!(
+                formatter,
+                "{service} starts with saved secrets: {}",
+                keys.join(", ")
             ),
             Self::Opens {
                 service,
@@ -182,32 +235,8 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
             for (path, from, to) in edit_shown(edit, &secret) {
                 lines.push(field(&service, path, Some(from), to));
             }
-            match edit {
-                Edit::Var { to, .. } => lines.extend(shares(&service, to, base)),
-                Edit::SealedIdentity(change) => {
-                    lines.extend(opens(&service, change.to.as_ref(), base, Some(*id)));
-                    lines.extend(foreign(&service, change.to.as_ref(), patch));
-                }
-                Edit::PreDeploy(change) => {
-                    let held = change.to.iter().flat_map(|hook| hook.environment.values());
-                    lines.extend(shares(&service, held, base));
-                }
-                Edit::Image(_)
-                | Edit::Command(_)
-                | Edit::Entrypoint(_)
-                | Edit::Healthcheck(_)
-                | Edit::Resources(_)
-                | Edit::Restart(_)
-                | Edit::StopTimeout(_)
-                | Edit::StopSignal(_)
-                | Edit::Replicas(_)
-                | Edit::Placement(_)
-                | Edit::Ports(_)
-                | Edit::Update(_)
-                | Edit::Config { .. }
-                | Edit::ConfigMounts(_) => {}
-            }
         }
+        lines.extend(Opened::by_edits(*id, edits, base).lines(&service, base, patch));
     }
     for draft in patch.new_services() {
         let service = LineService::New {
@@ -228,23 +257,7 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
             let value = files.remove(&path).unwrap_or(value);
             lines.push(field(&service, path, None, value));
         }
-        lines.extend(opens(
-            &service,
-            draft.container.sealed_identity.as_ref(),
-            base,
-            None,
-        ));
-        lines.extend(foreign(
-            &service,
-            draft.container.sealed_identity.as_ref(),
-            patch,
-        ));
-        lines.extend(shares(
-            &service,
-            variables(&draft.container.environment, draft.pre_deploy.as_ref())
-                .map(|(_, value)| value),
-            base,
-        ));
+        lines.extend(Opened::by_new(draft).lines(&service, base, patch));
     }
     let mut said: Vec<SignedLine> = Vec::new();
     for line in lines.into_iter().map(escape) {
@@ -256,141 +269,57 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
     said
 }
 
-fn escape(line: SignedLine) -> SignedLine {
-    let service = |service: LineService| match service {
-        LineService::Running { name, id } => LineService::Running {
-            name: escaped(&name),
-            id: escaped(&id),
-        },
-        LineService::New { name } => LineService::New {
-            name: escaped(&name),
-        },
-        LineService::Gone { name, id } => LineService::Gone {
-            name: escaped(&name),
-            id: escaped(&id),
-        },
+fn escape(mut line: SignedLine) -> SignedLine {
+    let text = |text: &mut String| *text = escaped(text);
+    let service = |service: &mut LineService| match service {
+        LineService::New { name } => text(name),
+        LineService::Running { name, id } | LineService::Gone { name, id } => {
+            text(name);
+            text(id);
+        }
     };
-    let all = |keys: Vec<String>| keys.iter().map(|key| escaped(key)).collect();
-    match line {
+    match &mut line {
         SignedLine::Field {
             service: on,
             field,
             from,
             to,
-        } => SignedLine::Field {
-            service: service(on),
-            field: escaped(&field),
-            from: from.as_deref().map(escaped),
-            to: escaped(&to),
-        },
-        SignedLine::Removed { service: on } => SignedLine::Removed {
-            service: service(on),
-        },
-        SignedLine::Foreign { service: on } => SignedLine::Foreign {
-            service: service(on),
-        },
+        } => {
+            service(on);
+            text(field);
+            from.iter_mut().for_each(text);
+            text(to);
+        }
+        SignedLine::Removed { service: on } => service(on),
         SignedLine::Opens {
             service: on,
-            owner,
+            owner: whose,
             keys,
-        } => SignedLine::Opens {
-            service: service(on),
-            owner: escaped(&owner),
-            keys: all(keys),
-        },
-        SignedLine::Shares {
+        }
+        | SignedLine::Reads {
             service: on,
-            holder,
+            owner: whose,
             keys,
-        } => SignedLine::Shares {
-            service: service(on),
-            holder: escaped(&holder),
-            keys: all(keys),
-        },
-    }
-}
-
-/// A line per running Service in `base` that holds the same Shared Sealed values as
-/// `values`: any identity opens a Shared value, so the change opens those secrets too.
-fn shares<'a>(
-    service: &LineService,
-    values: impl IntoIterator<Item = &'a EnvValue>,
-    base: &Base,
-) -> Vec<SignedLine> {
-    let shared: Vec<&Ciphertext> = (values.into_iter())
-        .flat_map(EnvValue::sealed_parts)
-        .filter(|part| part.scope == SealedScope::Shared)
-        .map(|part| &part.sealed)
-        .collect();
-    if shared.is_empty() {
-        return Vec::new();
-    }
-    let mut lines = Vec::new();
-    for (_, name, specs) in base.services() {
-        let keys: BTreeSet<&String> = (specs.iter())
-            .flat_map(|spec| variables(&spec.container.environment, spec.pre_deploy.as_ref()))
-            .filter(|(_, value)| {
-                (value.sealed_parts().iter()).any(|part| shared.contains(&&part.sealed))
-            })
-            .map(|(key, _)| key)
-            .collect();
-        if !keys.is_empty() {
-            lines.push(SignedLine::Shares {
-                service: service.clone(),
-                holder: name.to_string(),
-                keys: keys.into_iter().cloned().collect(),
-            });
+        }
+        | SignedLine::Shares {
+            service: on,
+            holder: whose,
+            keys,
+        } => {
+            service(on);
+            text(whose);
+            keys.iter_mut().for_each(text);
+        }
+        SignedLine::Foreign { service: on, keys }
+        | SignedLine::Unlisted {
+            service: on, keys, ..
+        }
+        | SignedLine::Saved { service: on, keys } => {
+            service(on);
+            keys.iter_mut().for_each(text);
         }
     }
-    lines
-}
-
-/// The line saying `identity` belongs to another Environment than the Patch's own.
-fn foreign(
-    service: &LineService,
-    identity: Option<&SealedIdentity>,
-    patch: &Patch,
-) -> Option<SignedLine> {
-    (identity?.environment != patch.namespace().environment_id()).then(|| SignedLine::Foreign {
-        service: service.clone(),
-    })
-}
-
-/// Every variable a Service's spec holds: its container's, then its pre-deploy command's.
-fn variables<'a>(
-    container: &'a BTreeMap<String, EnvValue>,
-    hook: Option<&'a PreDeployHook>,
-) -> impl Iterator<Item = (&'a String, &'a EnvValue)> {
-    container
-        .iter()
-        .chain(hook.into_iter().flat_map(|hook| hook.environment.iter()))
-}
-
-/// The line saying whose secrets `identity` opens, when a Service in `base` other than
-/// `except` holds Sealed values under it.
-fn opens(
-    service: &LineService,
-    identity: Option<&SealedIdentity>,
-    base: &Base,
-    except: Option<ServiceId>,
-) -> Option<SignedLine> {
-    let identity = identity?;
-    base.services()
-        .filter(|(id, ..)| Some(*id) != except)
-        .find_map(|(_, name, specs)| {
-            let held = specs
-                .iter()
-                .find(|spec| spec.container.sealed_identity.as_ref() == Some(identity))?;
-            let keys = variables(&held.container.environment, held.pre_deploy.as_ref())
-                .filter(|(_, value)| value.is_sealed())
-                .map(|(key, _)| key.clone())
-                .collect();
-            Some(SignedLine::Opens {
-                service: service.clone(),
-                owner: name.to_string(),
-                keys,
-            })
-        })
+    line
 }
 
 /// Whether where a template value goes rests on a Sealed part sealed somewhere else: one
@@ -885,6 +814,10 @@ fn urls(text: &str) -> Vec<&str> {
     }
     found
 }
+
+#[cfg(test)]
+#[path = "confirm/secrets_tests.rs"]
+mod secrets_tests;
 
 #[cfg(test)]
 #[path = "confirm_tests.rs"]

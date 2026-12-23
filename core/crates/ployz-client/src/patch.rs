@@ -134,9 +134,54 @@ pub struct Observed {
     /// The Servers that didn't answer.
     pub omitted: Vec<MachineId>,
     specs: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
+    /// The specs of copies that stopped while another copy of their Service runs.
+    stopped: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
 }
 
 impl Observed {
+    fn of(machines: Vec<MachineObservation>, live: ployz_core::LiveServices<RpcError>) -> Self {
+        let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
+        let mut stopped = BTreeMap::<Namespace, Vec<_>>::new();
+        for service in live.services() {
+            // A copy that stopped for good keeps the spec it ran; the running ones say
+            // what the Service is now, unless none runs.
+            let (mut now, mut was): (Vec<&ServiceContainer>, Vec<_>) = (service.containers.iter())
+                .partition(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime));
+            if now.is_empty() {
+                std::mem::swap(&mut now, &mut was);
+            }
+            for (copies, into) in [(now, &mut specs), (was, &mut stopped)] {
+                into.entry(service.identity.namespace.clone())
+                    .or_default()
+                    .extend(
+                        (copies.into_iter())
+                            .map(|copy| copy.as_observation().resolved_spec.clone()),
+                    );
+            }
+        }
+        Self {
+            machines,
+            failures: live.containers.failures,
+            omitted: live.containers.omissions,
+            specs,
+            stopped,
+        }
+    }
+
+    /// Every copy's spec in `namespace`, a stopped one's too: whose secrets a change opens,
+    /// as a stopped copy's still open. A Patch lands on [`Self::base`] alone.
+    #[must_use]
+    pub fn holders(&self, namespace: &Namespace) -> Base {
+        let of = |specs: &'_ BTreeMap<Namespace, Vec<ResolvedServiceSpec>>| {
+            specs.get(namespace).cloned().unwrap_or_default()
+        };
+        let every: Vec<_> = of(&self.specs)
+            .into_iter()
+            .chain(of(&self.stopped))
+            .collect();
+        Base::of(&every, self.complete())
+    }
+
     /// What runs in `namespace`: nothing when no Server that answered runs it.
     #[must_use]
     pub fn base(&self, namespace: &Namespace) -> Base {
@@ -168,33 +213,7 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         .live_services_from(&machines, EnvironmentValues::Included)
         .await
         .map_err(crate::connect::rpc_error)?;
-    let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
-    for service in live.services() {
-        // A copy that stopped for good keeps the spec it ran; the running ones say
-        // what the Service is now, unless none runs.
-        let running: Vec<&ServiceContainer> = (service.containers.iter())
-            .filter(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime))
-            .collect();
-        let copies = if running.is_empty() {
-            service.containers.iter().collect()
-        } else {
-            running
-        };
-        specs
-            .entry(service.identity.namespace.clone())
-            .or_default()
-            .extend(
-                copies
-                    .into_iter()
-                    .map(|copy| copy.as_observation().resolved_spec.clone()),
-            );
-    }
-    Ok(Observed {
-        machines,
-        failures: live.containers.failures,
-        omitted: live.containers.omissions,
-        specs,
-    })
+    Ok(Observed::of(machines, live))
 }
 
 /// The specs a Namespace's copies run, Sealed values as their ciphertext: what a Patch

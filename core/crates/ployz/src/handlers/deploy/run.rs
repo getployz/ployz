@@ -280,7 +280,7 @@ mod confirm {
             return Ok(Cleared { asked: false });
         }
         let sealed_here = crate::handlers::authoring::sealed_here(&authoring.config);
-        let base = authoring.base();
+        let base = authoring.holders();
         for line in signed_lines(from_staging, &base, &sealed_here) {
             ui::note(line);
         }

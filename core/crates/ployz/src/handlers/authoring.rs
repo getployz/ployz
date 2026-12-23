@@ -251,6 +251,11 @@ impl Authoring {
         self.live.base(&self.namespace)
     }
 
+    /// Every copy's spec, a stopped one's too: whose secrets a review names.
+    pub(super) fn holders(&self) -> Base {
+        self.live.holders(&self.namespace)
+    }
+
     /// The Servers that didn't answer the read, named.
     pub(super) fn gaps(&self) -> Gaps {
         Gaps::from_parts(self.live.failures.clone(), self.live.omitted.clone())

@@ -1,5 +1,6 @@
 import type { SignedLine, SignedService } from "@ployz/sdk";
 import { TriangleAlertIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 /** The Service a line is about, by the name the Servers run it under, with its ID. */
 function ServiceLabel({ service }: { service: SignedService }) {
@@ -44,26 +45,35 @@ function Line({ line }: { line: SignedLine }) {
       );
     case "removed":
       return <span className="text-destructive">Removed, with its copies on every Server.</span>;
+    case "saved":
+      return <span className="text-muted-foreground">Starts with saved secrets: <Keys keys={line.keys} /></span>;
+    case "reads":
+      return <span>Reads {line.owner}'s secrets: <Keys keys={line.keys} /></span>;
     case "foreign":
-      return (
-        <span className="flex items-start gap-1.5 text-warning">
-          <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          <span>Opens secrets sealed for another environment.</span>
-        </span>
-      );
+      return <Warning>Opens secrets sealed for another environment{line.keys.length > 0 ? <>: <Keys keys={line.keys} /></> : "."}</Warning>;
     case "opens":
-      return (
-        <span className="flex items-start gap-1.5 text-warning">
-          <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          <span>Opens {line.owner}'s secrets: <span className="font-mono text-xs">{line.keys.join(", ")}</span></span>
-        </span>
-      );
+      return <Warning>Opens {line.owner}'s secrets: <Keys keys={line.keys} /></Warning>;
     case "shares":
+      return <Warning>Holds shared secrets also held by {line.holder}: <Keys keys={line.keys} /></Warning>;
+    case "unlisted":
       return (
-        <span className="flex items-start gap-1.5 text-warning">
-          <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          <span>Holds shared secrets also held by {line.holder}: <span className="font-mono text-xs">{line.keys.join(", ")}</span></span>
-        </span>
+        <Warning>
+          {line.shared ? "Reads shared secrets that none of your servers' services hold: " : "Reads secrets that belong to a service your servers don't list: "}
+          <Keys keys={line.keys} />
+        </Warning>
       );
   }
+}
+
+function Keys({ keys }: { keys: ReadonlyArray<string> }) {
+  return <span className="font-mono text-xs">{keys.join(", ")}</span>;
+}
+
+function Warning({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex items-start gap-1.5 text-warning">
+      <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+      <span>{children}</span>
+    </span>
+  );
 }
