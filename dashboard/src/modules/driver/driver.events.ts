@@ -2,21 +2,41 @@ import { Schema } from "effect";
 import { githubBranchNameSchema, githubExactShaSchema, githubIdSchema, githubNonEmptyStringSchema } from "#/modules/github/github-ingestion.contracts";
 import { defineEvent } from "#/modules/inngest/define-event";
 
+const branchToShip = Schema.Struct({ repositoryId: githubIdSchema, branch: githubBranchNameSchema });
+
+const signedPlan = {
+  namespace: githubNonEmptyStringSchema,
+  specs: Schema.Array(Schema.Unknown),
+  versions: Schema.Array(Schema.Unknown),
+  removals: Schema.optional(Schema.Array(githubNonEmptyStringSchema)),
+  /** Each new Volume's first copy, by its name on the Server, on the Server its signed birth names. */
+  firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
+  shipped: Schema.optional(Schema.String),
+};
+
 /**
- * What one drive asks. A signed plan carries specs and the versions a person signed for them;
- * a push names the commit and the installation Cloud reads it through; a tag follow names nothing.
+ * What one drive asks. A signed plan carries specs and the versions a person signed for them. `signed_rules` hands out
+ * the automatic deploy rules a person signed and deploys nothing: its run then queues the plan signed beside them as a
+ * `signed` drive of its own. A push names the commit and the installation Cloud reads it through; a head ships the
+ * newest commit of a branch, read when its turn comes; a tag follow names nothing.
+ *
+ * A worker ignores a field it doesn't know and refuses a kind it doesn't know. During a rollout an older worker can take
+ * over any run, so a kind it refuses never stops or starts a Service itself, and a plan never needs a field it ignores.
  */
 export const DriveAsk = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("signed"),
-    namespace: githubNonEmptyStringSchema,
-    specs: Schema.Array(Schema.Unknown),
-    versions: Schema.Array(Schema.Unknown),
-    removals: Schema.optional(Schema.Array(githubNonEmptyStringSchema)),
-    /** Each new Volume's first copy, by its name on the Server, on the Server its signed birth names. */
-    firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-    /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
-    shipped: Schema.optional(Schema.String),
+    ...signedPlan,
+    /** Branches whose newest commit ships once this plan's Deploy landed: those of the rules a Server took beside it. */
+    ships: Schema.optional(Schema.Array(branchToShip)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("signed_rules"),
+    /** Rules handed to every Server they name, each with its Services' specs. */
+    rules: Schema.Array(Schema.Unknown).check(Schema.isMinLength(1)),
+    /** The plan signed beside them; with none, the rules' branches ship straight away. */
+    plan: Schema.optional(Schema.Struct(signedPlan)),
   }),
   Schema.Struct({
     kind: Schema.Literal("push"),
@@ -26,6 +46,7 @@ export const DriveAsk = Schema.Union([
     branch: githubBranchNameSchema,
     commit: githubExactShaSchema,
   }),
+  Schema.Struct({ kind: Schema.Literal("head"), ...branchToShip.fields }),
   Schema.Struct({ kind: Schema.Literal("follow") }),
 ]);
 export type DriveAsk = typeof DriveAsk.Type;
@@ -43,3 +64,7 @@ export const driveRequested = defineEvent({
   }),
   id: ({ organizationId, key, waits }) => `drive:${organizationId}:${key}${waits === undefined ? "" : `:waited-${waits}`}`,
 });
+
+/** Pushes to one branch run one at a time, in the order they came, so an older commit never lands last. */
+export const branchLane = (organizationId: string, repositoryId: number, branch: string) =>
+  `${organizationId}:push:${repositoryId}:${branch}`;

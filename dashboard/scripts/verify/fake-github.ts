@@ -27,6 +27,8 @@ type WebhookInput = {
   event?: string; action?: string; installation?: number; sender?: string; repositories?: string[];
   repository?: string; number?: number; head_branch?: string; target_branch?: string; merged?: boolean;
   ref?: string; head_sha?: string; conclusion?: string; run_id?: number;
+  /** What a push changes, by path; only for a repository without cloneableCommits. */
+  files?: Record<string, string>;
 };
 /** A pull request's comment; `app` when the App wrote it. */
 type Comment = { id: number; body: string; app: boolean; created_at: string };
@@ -493,6 +495,10 @@ export async function run() {
     if (input.event === "push") {
       const branch = /^refs\/heads\/(.+)$/.exec(input.ref ?? "")?.[1];
       if (branch === undefined) return { status: 400, body: "ref must be refs/heads/<branch>." };
+      if (input.files !== undefined) {
+        if (r.cloneableCommits) return { status: 400, body: "files needs a repository without cloneableCommits." };
+        r.files = { ...r.files, ...input.files };
+      }
       const before = r.cloneableCommits && r.branches.includes(branch) ? commitSha(i, r, branch) : undefined;
       const after = before === undefined ? commitSha(i, r, branch) : pushCommit(r, branch);
       // GitHub starts the rule's workflow on the push itself, racing the push's webhook to Cloud.
