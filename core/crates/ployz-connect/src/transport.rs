@@ -1071,6 +1071,10 @@ pub enum Unproven {
     TooOld,
     #[error("it couldn't open what this computer sealed to that key")]
     Unopened,
+    #[error(
+        "it proved one Sealing Key, then named another. Pin yours with ployz device pin, which reads it over SSH"
+    )]
+    NamedAnother,
     /// Only a Management connection has a client key to seal the nonce for.
     #[error("Ployz Cloud named a connection that can't carry the proof")]
     Transport,

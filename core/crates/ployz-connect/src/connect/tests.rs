@@ -2486,7 +2486,10 @@ async fn a_server_that_proved_one_cluster_gets_nothing_signed_for_another() {
     let mut client = provers.dial(provers.routes(), None).await.unwrap();
     assert!(matches!(
         client.confirm_entry().await,
-        Err(ConnectError::ClusterMismatch { .. })
+        Err(ConnectError::ClusterUnproven {
+            why: Unproven::NamedAnother,
+            ..
+        })
     ));
     assert!(client.to_sign_for(sealing_key(CLUSTER)).is_err());
     assert!(client.to_sign_for(sealing_key(ANOTHER_CLUSTER)).is_ok());

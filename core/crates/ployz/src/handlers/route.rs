@@ -375,7 +375,11 @@ fn unproven(why: Unproven, error: Error) -> Error {
     );
     match why {
         Unproven::OtherKey => error.hint(Hint::Next(crate::sealing_pin::PIN_COMMAND.to_owned())),
-        Unproven::NoKey | Unproven::TooOld | Unproven::Unopened | Unproven::Transport => error,
+        Unproven::NoKey
+        | Unproven::TooOld
+        | Unproven::Unopened
+        | Unproven::NamedAnother
+        | Unproven::Transport => error,
     }
 }
 

@@ -453,14 +453,17 @@ impl Client {
     /// one is signed for.
     ///
     /// # Errors
-    /// [`ConnectError::ClusterMismatch`] when the dial proved another key.
+    /// [`ConnectError::ClusterUnproven`] when the dial proved another key.
     pub fn to_sign_for(
         &self,
         claimed: ployz_core::SealingPublicKey,
     ) -> Result<ployz_core::SealingPublicKey, ConnectError> {
         match (self.cluster_demand(), self.session.entry()) {
             (Some(ClusterDemand::Proves(Some(proven))), Some(machine_id)) if proven != claimed => {
-                Err(ConnectError::ClusterMismatch { machine_id })
+                Err(ConnectError::ClusterUnproven {
+                    machine_id,
+                    why: Unproven::NamedAnother,
+                })
             }
             _ => Ok(claimed),
         }
