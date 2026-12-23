@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use crate::cluster::Call;
 use crate::connect::{
-    connect_selected_expecting, connect_selected_in_order, connect_selected_with, test_support,
+    connect_demanding, connect_selected_expecting, connect_selected_in_order,
+    connect_selected_with, test_support,
 };
 use ployz_core::error_chain;
 use std::{fs, os::unix::fs::symlink, process::Command as StdCommand, time::Duration};
@@ -2240,6 +2241,225 @@ async fn a_dial_reaching_only_another_cluster_fails() {
     assert!(
         matches!(*last, ConnectError::ClusterMismatch { machine_id } if Some(&machine_id) == ids.first())
     );
+}
+
+/// How a Server on a route Cloud picked answers a proof of the Cluster's Sealing Key.
+#[derive(Clone, Copy)]
+enum Prover {
+    /// It holds the key with this secret.
+    Holds([u8; 32]),
+    /// It reports that secret's public key and hands the proof to a Server that holds the
+    /// key, over a connection made with Cloud's own client key.
+    Relays([u8; 32]),
+    /// It reports that secret's public key and makes a nonce up.
+    MakesUp([u8; 32]),
+    /// It reports that secret's public key from a release with no proof to give.
+    Old([u8; 32]),
+    Keyless,
+}
+
+impl Prover {
+    fn sealing(self) -> ployz_core::Sealing {
+        match self {
+            Self::Holds(secret)
+            | Self::Relays(secret)
+            | Self::MakesUp(secret)
+            | Self::Old(secret) => ployz_core::Sealing::Held {
+                public_key: sealing_key(secret),
+            },
+            Self::Keyless => ployz_core::Sealing::NeedsAccess,
+        }
+    }
+
+    fn prove(self, proof: &ployz_core::ClusterProof) -> Option<ployz_core::ProofNonce> {
+        let opened = |secret, client: ployz_core::ClientKey| {
+            ployz_core::hpke_suite::open(
+                ployz_core::hpke_suite::OpenAs::Base,
+                &secret,
+                ployz_core::separation::CLUSTER_PROOF,
+                client.as_bytes(),
+                proof.as_bytes(),
+            )
+            .map(|nonce| {
+                ployz_core::ProofNonce::from_bytes(nonce.as_slice().try_into().expect("a nonce"))
+            })
+            .ok()
+        };
+        match self {
+            Self::Holds(secret) => opened(secret, client_key(DEVICE)),
+            Self::Relays(secret) => opened(secret, client_key(CLOUDS_OWN)),
+            Self::MakesUp(_) => Some(ployz_core::ProofNonce::from_bytes([0; 32])),
+            Self::Old(_) | Self::Keyless => None,
+        }
+    }
+}
+
+const DEVICE: [u8; 32] = [3; 32];
+const CLOUDS_OWN: [u8; 32] = [4; 32];
+const CLUSTER: [u8; 32] = [7; 32];
+const ANOTHER_CLUSTER: [u8; 32] = [8; 32];
+
+fn client_key(secret: [u8; 32]) -> ployz_core::ClientKey {
+    ployz_core::ClientKey::from_bytes(*iroh::SecretKey::from_bytes(&secret).public().as_bytes())
+}
+
+fn sealing_key(secret: [u8; 32]) -> ployz_core::SealingPublicKey {
+    ployz_core::SealingPublicKey::from_bytes(ployz_core::hpke_suite::public_key(&secret))
+}
+
+struct Provers(Vec<(Connection, Prover)>);
+
+impl Provers {
+    fn on_clouds_route(provers: &[Prover]) -> Arc<Self> {
+        Arc::new(Self(
+            (1..)
+                .zip(provers)
+                .map(|(byte, prover)| {
+                    let machine = ployz_core::ManagementIdentity::from_bytes([byte; 32]);
+                    let connection =
+                        Connection::device_to(machine, DEVICE).with_machine_id(MachineId::random());
+                    (connection, *prover)
+                })
+                .collect(),
+        ))
+    }
+
+    fn routes(&self) -> Vec<Connection> {
+        (self.0.iter())
+            .map(|(connection, _)| connection.clone())
+            .collect()
+    }
+
+    async fn dial(
+        self: &Arc<Self>,
+        connections: Vec<Connection>,
+        pinned: Option<[u8; 32]>,
+    ) -> Result<crate::connect::Client, ConnectError> {
+        let selected = SelectedConnections {
+            source: ConnectionSource::Cloud,
+            connections,
+        };
+        let demand = ClusterDemand::Proves(pinned.map(sealing_key));
+        connect_demanding(selected, self.clone(), Some(demand)).await
+    }
+}
+
+#[tonic::async_trait]
+impl Connector for Provers {
+    async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
+        let (_, prover) = (self.0.iter())
+            .find(|(route, _)| route == connection)
+            .expect("a dial goes to a route Cloud named");
+        let (prover, machine_id) = (*prover, *connection.machine_id().unwrap());
+        let (client, _) = test_support::rpc_client(move |request| async move {
+            let body = request.into_inner().decode_request().unwrap().body;
+            let answer = if let ployz_core::RpcRequestBody::ProveCluster(asked) = body {
+                let nonce = prover.prove(&asked.proof).ok_or_else(|| match prover {
+                    Prover::Old(_) => tonic::Status::unimplemented(""),
+                    Prover::Holds(_) | Prover::Relays(_) | Prover::MakesUp(_) | Prover::Keyless => {
+                        tonic::Status::unavailable("It doesn't open.")
+                    }
+                })?;
+                ployz_core::RpcResponse::from(ployz_core::ClusterProven { nonce })
+            } else {
+                assert!(matches!(
+                    body,
+                    ployz_core::RpcRequestBody::DescribeContract(_)
+                ));
+                ployz_core::RpcResponse::from(ployz_core::ContractDescription {
+                    attest: None,
+                    machine_id,
+                    protocol_major: ployz_core::PROTOCOL_MAJOR,
+                    daemon_version: "fixture".into(),
+                    capabilities: Default::default(),
+                    sealing: Some(prover.sealing()),
+                })
+            };
+            Ok(tonic::Response::new(answer.encode().unwrap()))
+        })
+        .await;
+        Ok(client.test_channel())
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<BoxProxyStream, ConnectError> {
+        unreachable!("a proof opens no proxy")
+    }
+}
+
+#[tokio::test]
+async fn a_server_on_clouds_route_is_used_only_once_it_opens_a_nonce_sealed_for_this_device() {
+    for (prover, pinned, expected) in [
+        (Prover::Holds(CLUSTER), Some(CLUSTER), None),
+        (Prover::Holds(CLUSTER), None, None),
+        (
+            Prover::Holds(ANOTHER_CLUSTER),
+            Some(CLUSTER),
+            Some(Unproven::OtherKey),
+        ),
+        (
+            Prover::Relays(CLUSTER),
+            Some(CLUSTER),
+            Some(Unproven::Unopened),
+        ),
+        (Prover::Relays(CLUSTER), None, Some(Unproven::Unopened)),
+        (Prover::MakesUp(CLUSTER), None, Some(Unproven::Unopened)),
+        (Prover::Old(CLUSTER), Some(CLUSTER), Some(Unproven::TooOld)),
+        (Prover::Keyless, None, Some(Unproven::NoKey)),
+    ] {
+        let provers = Provers::on_clouds_route(&[prover]);
+        let refused = match provers.dial(provers.routes(), pinned).await {
+            Ok(_) => None,
+            Err(ConnectError::AllFailed {
+                last: Some(last), ..
+            }) if let ConnectError::ClusterUnproven { why, .. } = *last => Some(why),
+            Err(other) => panic!("{other}"),
+        };
+        assert_eq!(refused, expected);
+    }
+    // Cloud can name an endpoint of its own over SSH, which carries no client key to seal for.
+    let ssh = "root@203.0.113.7".parse::<Connection>().unwrap();
+    let provers = Arc::new(Provers(vec![(
+        ssh.clone().with_machine_id(MachineId::random()),
+        Prover::Holds(CLUSTER),
+    )]));
+    assert!(provers.dial(provers.routes(), None).await.is_err());
+}
+
+#[tokio::test]
+async fn every_server_behind_a_proven_entry_proves_the_same_key() {
+    for behind in [Prover::Relays(CLUSTER), Prover::Holds(ANOTHER_CLUSTER)] {
+        let provers =
+            Provers::on_clouds_route(&[Prover::Holds(CLUSTER), Prover::Holds(CLUSTER), behind]);
+        let routes = provers.routes();
+        let [entry, sound, fake] = routes.as_slice() else {
+            unreachable!("three routes")
+        };
+        let client = provers
+            .dial(vec![entry.clone()], None)
+            .await
+            .unwrap()
+            .with_routes(crate::cluster::Routes::from_cloud(routes.clone(), false));
+        let describe = async |route: &Connection| {
+            client
+                .call_shared::<ployz_core::op::DescribeContract>(
+                    ployz_core::DescribeContractRequest {},
+                    Call::once().to(&ployz_core::MachineTarget::from(
+                        route.machine_id().unwrap(),
+                    )),
+                )
+                .await
+        };
+        describe(sound).await.unwrap();
+        assert!(matches!(
+            describe(fake).await,
+            Err(ConnectError::ClusterUnproven { .. })
+        ));
+    }
 }
 
 /// `sealings` with each entry's daemon release in its Machine record, as `versions` names it.

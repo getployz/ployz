@@ -110,7 +110,21 @@ pub async fn connect_selected_expecting(
     connector: Arc<dyn Connector>,
     expect: ClusterExpectation,
 ) -> Result<Client, ConnectError> {
-    connect_selected(selected, connector, true, Some(&expect)).await
+    connect_demanding(selected, connector, Some(ClusterDemand::Reports(expect))).await
+}
+
+/// [`connect_selected_with`], keeping only an entry that meets `demand`, which every other
+/// Server the client dials must meet too.
+///
+/// # Errors
+///
+/// As [`connect_selected_with`]; a candidate that doesn't meet it fails and the race moves on.
+pub async fn connect_demanding(
+    selected: SelectedConnections,
+    connector: Arc<dyn Connector>,
+    demand: Option<ClusterDemand>,
+) -> Result<Client, ConnectError> {
+    connect_selected(selected, connector, true, demand.as_ref()).await
 }
 
 /// Walk every connection and keep the first whose daemon answers. Each connection
@@ -149,7 +163,7 @@ async fn connect_selected(
     mut selected: SelectedConnections,
     connector: Arc<dyn Connector>,
     race: bool,
-    expect: Option<&ClusterExpectation>,
+    demand: Option<&ClusterDemand>,
 ) -> Result<Client, ConnectError> {
     if race {
         spread_remote_tiers(&mut selected.connections);
@@ -167,7 +181,7 @@ async fn connect_selected(
                 let beside = !dialing.is_empty();
                 stagger.reset(Instant::now() + entry_stagger(connection.transport()));
                 dialing.push(async move {
-                    let outcome = connect_one(connection, source, connector, beside, expect).await;
+                    let outcome = connect_one(connection, source, connector, beside, demand).await;
                     (index, connection, outcome)
                 });
             }

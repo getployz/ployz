@@ -17,7 +17,7 @@ use crate::{
     cloud::account::{Credential, StoreCallError},
     cloud::login::{CredentialStore, LoginError},
     cluster::{Call, Peer, Routes},
-    connect::{Client, ConnectError, Connector},
+    connect::{Client, ClusterDemand, ConnectError, Connector, Unproven},
     context::{Connection, ConnectionSource, ContextError, SelectedConnections},
     failure::ConnectFailure,
 };
@@ -59,8 +59,10 @@ pub(crate) async fn connect_entry(
 /// `--connect`, `--context` or current context, or the local daemon, goes first, so over SSH
 /// on a Server that approves the first Device; signed in, Cloud's Server Access follows.
 /// Only a Device slot grants Full, so with a Device key every Management Capability
-/// connection dials as the Device. Several `--connect` reach each Server over its own, as
-/// [`connect_each`] says.
+/// connection dials as the Device. Cloud picks the routes of its Server Access, so on a
+/// computer that signs, whatever each one leads to proves it holds the Cluster's Sealing Key,
+/// the pinned one where there is a pin, before anything it says is used. Several `--connect`
+/// reach each Server over its own, as [`connect_each`] says.
 pub(super) async fn connect_full(
     matches: &ArgMatches,
     context: Option<&str>,
@@ -86,7 +88,7 @@ pub(super) async fn connect_full(
         &ployz_core::MachineLayout::production().socket(),
     ) {
         Ok(mut selected) => {
-            (selected.connections, _) = as_device(selected.connections, &key)?;
+            selected.connections = as_device(selected.connections, &key)?;
             enter_chosen(
                 selected,
                 &config,
@@ -109,17 +111,23 @@ pub(super) async fn connect_full(
         return Ok(client);
     }
     let mut access = cloud::account::server_access(&credential, false).await?;
-    let as_this_device;
-    (access.connections, as_this_device) = as_device(access.connections, &key)?;
+    access.connections = as_device(access.connections, &key)?;
     access.connections = annotated(std::mem::take(&mut access.connections), &access);
-    let mut client = dial(matches, access)
+    let signs = crate::device::key::load(&key)?.is_some();
+    let demand = if signs {
+        let pin = crate::device::pin::pin_for(&config, &credential).await?;
+        Some(ClusterDemand::Proves(pin.map(|pin| pin.public_key)))
+    } else {
+        None
+    };
+    let mut client = dial_demanding(matches, access, demand)
         .await
-        .map_err(|error| {
-            if as_this_device && refused_key(&error) {
+        .map_err(|error| match attempted(&error) {
+            Some(ConnectError::ClientRefused) if signs => {
                 error.hint(Hint::Next("ployz login".into()))
-            } else {
-                error
             }
+            Some(ConnectError::ClusterUnproven { why, .. }) => unproven(*why, error),
+            _ => error,
         })?
         .ok_or_else(no_servers)?;
     crate::recovery_copy::offer(Some(&credential), &mut client, &config).await;
@@ -347,25 +355,36 @@ pub(super) async fn connect_each(
     Ok(client.with_routes(Routes::chosen(routes, false)))
 }
 
-fn refused_key(error: &Error) -> bool {
-    let Some(error) = error.connect_error() else {
-        return false;
-    };
+/// How the last connection `error` reports failed.
+fn attempted(error: &Error) -> Option<&ConnectError> {
+    let error = error.connect_error()?;
     if let ConnectError::AllFailed {
         last: Some(last), ..
     } = error
     {
-        return matches!(**last, ConnectError::ClientRefused);
+        return Some(last);
     }
-    matches!(error, ConnectError::ClientRefused)
+    Some(error)
+}
+
+/// `error`, for a Server on Cloud's route that didn't prove it is in this computer's Cluster.
+fn unproven(why: Unproven, error: Error) -> Error {
+    let error = error.context(
+        "Ployz Cloud's route didn't lead to a Server that proves it's yours, so nothing was \
+         signed. To skip that route, add --connect with a Server's SSH address.",
+    );
+    match why {
+        Unproven::OtherKey => error.hint(Hint::Next(crate::sealing_pin::PIN_COMMAND.to_owned())),
+        Unproven::NoKey | Unproven::TooOld | Unproven::Unopened | Unproven::Transport => error,
+    }
 }
 
 /// `connections`, each Management Capability one dialing as the Device whose key is at `key`
-/// when there is one, and whether any does. SSH and the local socket never read the key.
+/// when there is one. SSH and the local socket never read the key.
 fn as_device(
     connections: Vec<Connection>,
     key: &std::path::Path,
-) -> Result<(Vec<Connection>, bool), crate::device::key::KeyError> {
+) -> Result<Vec<Connection>, crate::device::key::KeyError> {
     let management = |connection: &Connection| {
         matches!(
             connection.transport(),
@@ -373,17 +392,14 @@ fn as_device(
         )
     };
     if !connections.iter().any(management) {
-        return Ok((connections, false));
+        return Ok(connections);
     }
     Ok(match crate::device::key::load(key)? {
-        Some(secret) => (
-            connections
-                .into_iter()
-                .map(|connection| connection.with_device(secret))
-                .collect(),
-            true,
-        ),
-        None => (connections, false),
+        Some(secret) => connections
+            .into_iter()
+            .map(|connection| connection.with_device(secret))
+            .collect(),
+        None => connections,
     })
 }
 
@@ -510,7 +526,8 @@ pub(super) async fn connect_full_avoiding(
             .cloned()
             .collect(),
     };
-    let (client, entry) = enter_avoiding(matches, selected, Some(routes), leaving).await?;
+    let demand = client.cluster_demand();
+    let (client, entry) = enter_avoiding(matches, selected, demand, Some(routes), leaving).await?;
     Ok((client, entry, true))
 }
 
@@ -519,13 +536,15 @@ pub(super) async fn connect_full_avoiding(
 async fn enter_avoiding(
     matches: &ArgMatches,
     selected: SelectedConnections,
+    demand: Option<ClusterDemand>,
     routes: Option<Routes>,
     leaving: &Machine,
 ) -> Result<(Client, ployz_core::MachineId), Error> {
     let via = selected.source.clone();
     if !selected.connections.is_empty() {
         let mut client =
-            crate::connect::connect_selected_with(selected, crate::cli::connector(matches)).await?;
+            crate::connect::connect_demanding(selected, crate::cli::connector(matches), demand)
+                .await?;
         if let Some(routes) = routes {
             client = client.with_routes(routes);
         }
@@ -702,7 +721,7 @@ async fn answering(
     let held = held_servers(&access.connections);
     let refused = access.refused.is_empty();
     let connections = annotated(std::mem::take(&mut access.connections), &access);
-    match dial_connections(matches, connections).await {
+    match dial_connections(matches, connections, None).await {
         Ok(client) => Ok(Some(client)),
         Err(ConnectError::AllFailed { reached: false, .. }) if refused => Ok(None),
         Err(error @ ConnectError::AllFailed { reached: false, .. }) => {
@@ -751,7 +770,16 @@ pub(super) async fn entries(
 /// the route to its Server, or `None` when it has none.
 async fn dial(
     matches: &ArgMatches,
+    access: cloud::account::ServerAccess,
+) -> Result<Option<Client>, Error> {
+    dial_demanding(matches, access, None).await
+}
+
+/// [`dial`], keeping only Servers that meet `demand`.
+async fn dial_demanding(
+    matches: &ArgMatches,
     mut access: cloud::account::ServerAccess,
+    demand: Option<ClusterDemand>,
 ) -> Result<Option<Client>, Error> {
     if access.connections.is_empty() {
         if access.unreachable.is_empty() && access.refused.is_empty() {
@@ -761,7 +789,7 @@ async fn dial(
     }
     let held = held_servers(&access.connections);
     let connections = annotated(std::mem::take(&mut access.connections), &access);
-    match dial_connections(matches, connections).await {
+    match dial_connections(matches, connections, demand).await {
         Ok(client) => Ok(Some(client)),
         Err(error @ ConnectError::AllFailed { reached: false, .. })
             if !held.is_empty() || !access.unreachable.is_empty() || !access.refused.is_empty() =>
@@ -776,13 +804,7 @@ async fn dial(
 /// after a later Set leaves it. Cloud hands a stored key over untried, so the caller asks
 /// once more with [`check_holders`](cloud::account::server_access) for a new one.
 fn cleared_holder(error: &Error) -> bool {
-    match error.connect_error() {
-        Some(ConnectError::ClientCleared) => true,
-        Some(ConnectError::AllFailed {
-            last: Some(last), ..
-        }) => matches!(**last, ConnectError::ClientCleared),
-        _ => false,
-    }
+    matches!(attempted(error), Some(ConnectError::ClientCleared))
 }
 
 /// The Servers Cloud handed connections for, held without probing them.
@@ -818,6 +840,7 @@ fn annotated(
 async fn dial_connections(
     matches: &ArgMatches,
     connections: Vec<crate::context::Connection>,
+    demand: Option<ClusterDemand>,
 ) -> Result<Client, ConnectError> {
     let selected = SelectedConnections {
         source: ConnectionSource::Cloud,
@@ -825,9 +848,11 @@ async fn dial_connections(
     };
     let routes = Routes::from_cloud(selected.connections.clone(), false);
     let connector = crate::cli::connector(matches);
-    Ok(crate::connect::connect_selected_with(selected, connector)
-        .await?
-        .with_routes(routes))
+    Ok(
+        crate::connect::connect_demanding(selected, connector, demand)
+            .await?
+            .with_routes(routes),
+    )
 }
 
 pub(super) fn no_servers() -> Error {
@@ -1155,7 +1180,7 @@ mod tests {
             ssh.clone(),
         ];
         let dialed = |connections| {
-            let (dialed, _) = as_device(connections, &key).unwrap();
+            let dialed = as_device(connections, &key).unwrap();
             let [management, other] = dialed.as_slice() else {
                 panic!("the context's two connections");
             };
@@ -1167,10 +1192,8 @@ mod tests {
         };
 
         assert_eq!(dialed(context.clone()), operator.to_secret_string());
-        assert!(!as_device(context.clone(), &key).unwrap().1);
         std::fs::write(&key, [3; 32]).unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(as_device(context.clone(), &key).unwrap().1);
         assert_eq!(
             dialed(context.clone()),
             ManagementCapability::new(*operator.machine(), [3; 32]).to_secret_string()
@@ -1178,10 +1201,7 @@ mod tests {
 
         std::fs::write(&key, b"broken").unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(
-            as_device(vec![ssh.clone()], &key).unwrap(),
-            (vec![ssh], false)
-        );
+        assert_eq!(as_device(vec![ssh.clone()], &key).unwrap(), [ssh]);
         assert!(as_device(context, &key).is_err());
     }
 

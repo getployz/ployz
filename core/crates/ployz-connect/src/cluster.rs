@@ -33,10 +33,10 @@ use crate::{
     context::{Connection, ConnectionSource, Transport},
     shown::Shown,
     transport::{
-        BoxProxyStream, CONNECT_CONFIRM_TIMEOUT, ClusterCheck, ClusterExpectation, ConnectError,
-        Connector, ExpectedCluster, TARGET_RPC_TIMEOUT, TransportError, diagnostics,
-        naming_local_refusal, observe_read_timeout, predates_sealing, rpc_error,
-        target_read_timeout,
+        BoxProxyStream, CONNECT_CONFIRM_TIMEOUT, ClusterCheck, ClusterDemand, ClusterExpectation,
+        ConnectError, Connector, ExpectedCluster, TARGET_RPC_TIMEOUT, TransportError, Unproven,
+        apply_timeout, diagnostics, naming_local_refusal, observe_read_timeout, predates_sealing,
+        rpc_error, target_read_timeout,
     },
 };
 
@@ -228,7 +228,7 @@ impl Client {
             self.session.source(),
             self.session.connector(),
             false,
-            self.session.cluster.as_ref().map(|cluster| &cluster.expect),
+            self.session.cluster.as_ref().map(|cluster| &cluster.demand),
         ));
         let mut client = match route.missed_cap {
             None => dial.await?,
@@ -273,6 +273,12 @@ impl Client {
     #[must_use]
     pub fn cluster(&self) -> Option<&ClusterCheck> {
         self.session.cluster.as_ref().map(|cluster| &cluster.check)
+    }
+
+    /// What every Server this client dials must show about its Cluster.
+    #[must_use]
+    pub fn cluster_demand(&self) -> Option<ClusterDemand> {
+        self.session.cluster.as_ref().map(|cluster| cluster.demand)
     }
 
     #[must_use]
@@ -329,6 +335,54 @@ impl Client {
                 )
             };
         expect.check(machine_id, sealing, predates)
+    }
+
+    /// The Sealing Key the entry reports in `confirmed`, once it opened a nonce sealed to that
+    /// key for this connection: see [`ClusterDemand::Proves`]. One try, like the confirmation.
+    ///
+    /// # Errors
+    /// [`ConnectError::ClusterUnproven`] for any answer but the nonce, and the transport's
+    /// error when none came back.
+    async fn prove_cluster(
+        &self,
+        pinned: Option<ployz_core::SealingPublicKey>,
+        confirmed: Option<ployz_core::Sealing>,
+    ) -> Result<ployz_core::SealingPublicKey, ConnectError> {
+        let machine_id = self.session.entry().ok_or(ConnectError::EntryNotReady)?;
+        let unproven = |why| ConnectError::ClusterUnproven { machine_id, why };
+        let Transport::Management(capability) = self.connection().transport() else {
+            return Err(unproven(Unproven::Transport));
+        };
+        let key = confirmed
+            .and_then(ployz_core::Sealing::held_key)
+            .ok_or(unproven(Unproven::NoKey))?;
+        if pinned.is_some_and(|pinned| pinned != key) {
+            return Err(unproven(Unproven::OtherKey));
+        }
+        let client = iroh::SecretKey::from_bytes(capability.client_secret()).public();
+        let nonce = ployz_core::ProofNonce::random();
+        let proof = ployz_core::ClusterProof::seal(
+            &key,
+            &ployz_core::ClientKey::from_bytes(*client.as_bytes()),
+            &nonce,
+        )
+        .map_err(|_| unproven(Unproven::Unopened))?;
+        let payload =
+            op::ProveCluster::into_request(ployz_core::ProveClusterRequest { proof }).encode()?;
+        let answer = apply_timeout(
+            Some(CONNECT_CONFIRM_TIMEOUT),
+            self.session.call_once::<op::ProveCluster>(payload),
+        )
+        .await;
+        match answer {
+            Ok(proven) if proven.nonce == nonce => Ok(key),
+            Ok(_) => Err(unproven(Unproven::Unopened)),
+            Err(error) if error.unreached() || error.unreplied() || error.timed_out() => Err(error),
+            Err(error) if error.code() == RpcErrorCode::Unsupported => {
+                Err(unproven(Unproven::TooOld))
+            }
+            Err(_) => Err(unproven(Unproven::Unopened)),
+        }
     }
 
     #[must_use]
@@ -1952,7 +2006,7 @@ pub async fn connect_one(
     source: &ConnectionSource,
     connector: &Arc<dyn Connector>,
     beside: bool,
-    expect: Option<&ClusterExpectation>,
+    demand: Option<&ClusterDemand>,
 ) -> Result<Client, ConnectError> {
     let channel = if beside {
         connector.connect_beside(connection)
@@ -1971,12 +2025,25 @@ pub async fn connect_one(
     stage.finish(&confirmed);
     let sealing = confirmed.map_err(|error| naming_local_refusal(connection, error))?;
     client.confirmed_sealing(sealing);
-    if let Some(expect) = expect {
-        let check = client.check_cluster(expect, sealing).await?;
-        client.expect_cluster(ExpectedCluster {
-            expect: *expect,
-            check,
-        });
+    match demand {
+        None => {}
+        Some(demand @ ClusterDemand::Reports(expect)) => {
+            let check = client.check_cluster(expect, sealing).await?;
+            client.expect_cluster(ExpectedCluster {
+                demand: *demand,
+                check,
+            });
+        }
+        Some(ClusterDemand::Proves(pinned)) => {
+            let key = client.prove_cluster(*pinned, sealing).await?;
+            client.expect_cluster(ExpectedCluster {
+                demand: ClusterDemand::Proves(Some(key)),
+                check: ClusterCheck {
+                    verified: true,
+                    foreign: Vec::new(),
+                },
+            });
+        }
     }
     Ok(client)
 }
