@@ -11,7 +11,7 @@ use ployz_core::authority::deploy::content_addressed;
 use ployz_core::patch::{Base, Change, Edit, Patch, ServiceChange, overlay};
 use ployz_core::{
     DeployEvent, DeployOperation, DeployOutcome, Hint, MachineId, OperationRow, OperationStatus,
-    RpcError, RpcErrorCode, ServiceName,
+    RpcError, RpcErrorCode, ServiceId, ServiceName,
 };
 use serde_json::json;
 
@@ -90,6 +90,20 @@ impl Asked {
             tags_only: false,
         })
     }
+
+    /// Whether this run may touch a Service: any of them, unless it was given some by name or ID.
+    fn names(&self, id: &ServiceId, name: &ServiceName) -> bool {
+        self.only.is_empty()
+            || (self.only.iter()).any(|typed| typed == name.as_str() || typed == id.as_str())
+    }
+
+    /// The running Services this run may touch.
+    fn services(&self, base: &Base) -> Vec<ServiceName> {
+        (base.services())
+            .filter(|(id, name, _)| self.names(id, name))
+            .map(|(_, name, _)| name.clone())
+            .collect()
+    }
 }
 
 pub(crate) fn deploy(root: &ArgMatches, out: Follow) -> Result<Done, Error> {
@@ -118,7 +132,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                 ),
             };
             let unread = authoring.live.unread();
-            return match left_behind(&authoring, unread, &every(&authoring)).await {
+            return match left_behind(&authoring, unread, &asked.services(&authoring.base())).await {
                 Some(left) => nothing_deployed(&namespace, &left, out),
                 None => Ok(out
                     .answer()
@@ -190,7 +204,9 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let (deployed, ()) = tokio::join!(deploying, telling);
         let Some(deployed) = deployed? else {
             let unread = authoring.live.unread();
-            if let Some(left) = left_behind(&authoring, unread, &every(&authoring)).await {
+            if let Some(left) =
+                left_behind(&authoring, unread, &asked.services(&authoring.base())).await
+            {
                 return nothing_deployed(&namespace, &left, out);
             }
             // A run that stopped after its last step, or a teammate, already shipped it.
@@ -381,8 +397,7 @@ async fn shipped(
     }
     let refreshing: Vec<_> = (base.services())
         .filter(|(id, name, _)| {
-            asked.only.is_empty()
-                || (asked.only.iter()).any(|typed| typed == name.as_str() || typed == id.as_str())
+            asked.names(id, name)
         })
         .filter(|(id, name, _)| match keeps_image(&patch, id) && keeps_image(held, id) {
             true => true,
@@ -532,13 +547,6 @@ fn verb(operation: &DeployOperation) -> &'static str {
         DeployOperation::RunHook { .. } => "run the pre-deploy command of",
         DeployOperation::RemoveVolume { .. } => "remove a volume",
     }
-}
-
-/// Every Service a Server that answered runs in the Environment.
-fn every(authoring: &Authoring) -> Vec<ServiceName> {
-    (authoring.base().services())
-        .map(|(_, name, _)| name.clone())
-        .collect()
 }
 
 /// The Servers in `unread` that still run a copy of one of `services`, warned of by name.
@@ -746,6 +754,26 @@ mod tests {
             Patch::empty(staged.namespace().clone())
         );
         assert_eq!(takes(&asked(false), &staged), staged);
+    }
+
+    /// `ployz update bbb` must not fail for a Server that runs only another Service.
+    #[test]
+    fn a_run_given_services_touches_only_those() {
+        let id = |hex: &str| ServiceId::parse(hex.repeat(32)).unwrap();
+        let name = |name: &str| ServiceName::parse(name).unwrap();
+        let touched = |only: &[&str]| {
+            let asked = Asked {
+                only: only.iter().map(ToString::to_string).collect(),
+                inline: Vec::new(),
+                plan: false,
+                yes: false,
+                tags_only: true,
+            };
+            [("a", "aaa"), ("b", "bbb")].map(|(hex, given)| asked.names(&id(hex), &name(given)))
+        };
+        assert_eq!(touched(&["bbb"]), [false, true]);
+        assert_eq!(touched(&[&"a".repeat(32)]), [true, false]);
+        assert_eq!(touched(&[]), [true, true]);
     }
 
     #[test]

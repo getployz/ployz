@@ -562,9 +562,8 @@ after either, it belongs to that command.
 ## Follow a deploy
 
 `ployz deploy` prints each step as it finishes, like `start web on web-1: done`, then what it
-deployed. It waits while another deploy of the environment runs on a server it needs. If another
-run reached some servers during the deploy, it says
-`Another run reached some Servers during this deploy; run ployz deploy again to finish there.`
-and exits 3. A deploy that failed or was interrupted partway exits 1 and names the command to run
-again: running it again finishes what's left. `ployz deploy --plan` shows each step without
-changing anything.
+deployed. It waits while another deploy of the environment runs on a server it needs. It exits 3
+when another run reached some servers during the deploy, or when a server it couldn't read may
+still run an old copy, and says what to do. A deploy that failed or was interrupted partway exits 1
+and names the command to run again: running it again finishes what's left. `ployz deploy --plan`
+shows each step without changing anything.
