@@ -1,7 +1,7 @@
 use super::*;
 use crate::patch::Edit;
 use crate::patch::tests::{OLD, id, image, name, namespace, sealed, spec, text, var};
-use crate::{PruneScope, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceId};
+use crate::{EnvValue, PruneScope, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceId};
 
 const NEW_PIN: &str =
     "nginx:1.29-alpine@sha256:2222222222222222222222222222222222222222222222222222222222222222";
@@ -260,4 +260,34 @@ fn a_change_naming_another_service_than_the_one_its_id_runs_is_a_conflict() {
     let landed = overlay(&removed, &running);
     assert!(landed.removals.is_empty(), "{landed:?}");
     assert_eq!(kinds(&landed).len(), 1);
+}
+
+/// An approver reads the Patch this makes, so it names each field the signed specs change on
+/// any copy, and refuses a change no line would name.
+#[test]
+fn the_patch_to_the_signed_specs_names_every_change_on_every_copy_or_refuses() {
+    let old = running(id('a'), &web());
+    let mut half = web();
+    half.container.image = NEW_PIN.into();
+    let half = running(id('a'), &half);
+    let mut signed = half.to_requested();
+    let installed = base(&[half, old]);
+    signed
+        .container
+        .environment
+        .insert("NODE_OPTIONS".into(), EnvValue::Text("--import=x".into()));
+    let worker = spec("worker", NEW_PIN);
+    let patch = patch_to(namespace(), &[signed.clone(), worker.clone()], &installed).unwrap();
+    let mut said = edited(vec![
+        image(OLD, NEW_PIN),
+        var("NODE_OPTIONS", None, text("--import=x")),
+    ]);
+    said.put_new(worker);
+    assert_eq!(patch, said);
+
+    signed.container.privileged = true;
+    assert_eq!(
+        patch_to(namespace(), &[signed], &installed),
+        Err(Unshown(name("web")))
+    );
 }

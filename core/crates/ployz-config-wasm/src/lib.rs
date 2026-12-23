@@ -7,9 +7,10 @@ use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, CopyStep, CopyTerms, JoinApproval, KeyMember, KeyRef, KeyStep,
     LoginApproval, LoginTerms, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
-    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration,
-    RemovalApproval, RemovalTerms, RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval,
-    TrashIntoApproval, TrashIntoTerms, TrashTerms, version_draft, version_draft::VersionsAsked,
+    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, ProposalApproval, Recover,
+    RecoveryDeclaration, RemovalApproval, RemovalTerms, RuleBasis, RuleTerms, Signed, SignerKey,
+    Timestamp, TrashApproval, TrashIntoApproval, TrashIntoTerms, TrashTerms, version_draft,
+    version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -657,6 +658,17 @@ pub fn device_code(key: &str) -> Result<String, JsError> {
     Ok(DeviceCode::of(&key).to_string())
 }
 
+/// The full code a person compares for Device key `key`, as [`DeviceKey::check_code`]
+/// computes it.
+///
+/// # Errors
+/// Rejects a key that isn't 64 lowercase hex digits.
+#[wasm_bindgen]
+pub fn device_check_code(key: &str) -> Result<String, JsError> {
+    let key = DeviceKey::parse(key).map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(key.check_code().to_string())
+}
+
 /// The code a person reads for a passkey's public key, as [`PasskeyPublicKey::code`]
 /// computes it.
 ///
@@ -753,6 +765,25 @@ pub fn stage_patch(patch: &str, action: &str) -> Result<String, JsError> {
         PatchAction::DropNew { name } => patch.drop_new(&name),
     }
     Ok(patch.to_json())
+}
+
+/// The Patch that makes what the Servers run in `namespace` into exactly `specs`, as
+/// [`ployz_core::patch::patch_to`] makes it.
+///
+/// # Errors
+/// Rejects a malformed Namespace, specs that aren't specs, and a spec that differs from what
+/// runs in a way no Patch carries.
+#[wasm_bindgen]
+pub fn patch_to(namespace: &str, specs: &str, installed: &str) -> Result<String, JsError> {
+    let namespace =
+        Namespace::parse(namespace).map_err(|error| JsError::new(&error.to_string()))?;
+    let specs: Vec<RequestedServiceSpec> =
+        serde_json::from_str(specs).map_err(|error| JsError::new(&error.to_string()))?;
+    let installed: Vec<ResolvedServiceSpec> =
+        serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::patch::patch_to(namespace, &specs, &Base::of(&installed, true))
+        .map(|patch| patch.to_json())
+        .map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// A Patch as a link's fragment.
@@ -952,7 +983,7 @@ pub fn management_capability(identity: &str, secret: &[u8]) -> Result<String, Js
 struct ClientInput {
     cluster: SealingPublicKey,
     key: ployz_core::ClientKey,
-    scope: ployz_core::authority::ClientScope,
+    access: ployz_core::authority::ClientAccess,
     key_expires_at: Timestamp,
     members: Vec<KeyMember>,
     operation: OperationId,
@@ -960,28 +991,40 @@ struct ClientInput {
     expires_at: Timestamp,
 }
 
-/// Trusting this browser's `key` at `scope` on each of `members` until `key_expires_at`, as
+/// Trusting this browser's `key` with `access` on each of `members` until `key_expires_at`, as
 /// step 0 of a bundle a passkey answers, as [`KeyStep::passkey_client`] builds it.
 ///
 /// # Errors
 /// Rejects malformed input.
 #[wasm_bindgen]
-pub fn passkey_browser_step(input: &str) -> Result<String, JsError> {
+pub fn passkey_client_step(input: &str) -> Result<String, JsError> {
     let input: ClientInput =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     let draft = KeyStep::passkey_client(
         input.cluster,
-        (
-            input.key,
-            ployz_core::authority::ClientAccess::Browser { scope: input.scope },
-            input.key_expires_at,
-        ),
+        (input.key, input.access, input.key_expires_at),
         input.members,
         input.operation,
         (input.issued_at, input.expires_at),
     )
     .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The WebAuthn challenge a passkey answers to approve `bundle`, as [`Signed::challenge`]
+/// computes it.
+///
+/// # Errors
+/// Rejects anything but a bundle in canonical form.
+#[wasm_bindgen]
+pub fn bundle_challenge(bundle: &str) -> Result<Vec<u8>, JsError> {
+    let approval: ProposalApproval =
+        serde_json::from_str(bundle).map_err(|error| JsError::new(&error.to_string()))?;
+    let signed = Signed::unsigned(&approval).map_err(|error| JsError::new(&error.to_string()))?;
+    if &*signed.body != bundle {
+        return Err(JsError::new("The bundle isn't in canonical form."));
+    }
+    Ok(signed.challenge().to_vec())
 }
 
 #[derive(serde::Deserialize)]

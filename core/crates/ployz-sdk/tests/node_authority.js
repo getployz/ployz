@@ -112,3 +112,24 @@ test("a restore's bundle lists the step the Server is handed, so the Server take
   assert.equal(step.birth.first_on, machine);
   assert.equal(step.birth.restored, true);
 });
+
+// The approval page signs these with the person's passkey, so a reading key must ask for reading and nothing else.
+test("a reading key only reads, and the passkey answers its bundle alone", async () => {
+  const { browserKey, bundleChallenge, passkeyReaderStep } = await authority;
+  const { createHash } = require("node:crypto");
+  const draft = passkeyReaderStep({
+    cluster: "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+    key: browserKey(new Uint8Array(32).fill(7)),
+    key_expires_at: 1_700_000_000_000,
+    members: [],
+    operation: "0f8fad5bd9cb469fa16570867728950e",
+    issued_at: 1000,
+    expires_at: 601_000,
+  });
+  assert.deepEqual(JSON.parse(draft.step).change.key.access, { kind: "visitor" });
+  assert.deepEqual(
+    Buffer.from(bundleChallenge(draft.bundle)),
+    createHash("sha256").update(`ployz-authority/v1\nworkflow\n${draft.bundle}`).digest(),
+  );
+  assert.throws(() => bundleChallenge(draft.step));
+});

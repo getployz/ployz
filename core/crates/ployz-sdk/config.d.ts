@@ -70,3 +70,6 @@ export function volumeBirth(asked: { namespace: string; name: string; first_on: 
 
 /** The Patch edits that make `running`, the spec a Service runs, into `kept`, a spec its Servers kept: a rollback staged as an ordinary change. Throws an Error when `kept` differs in a way no edit carries. */
 export function editsTo(running: ResolvedServiceSpec, kept: ResolvedServiceSpec): PatchEdit[];
+
+/** The Patch that makes what the Servers run in `namespace` into exactly `specs`: with {@link signedLines}, a person reads the very specs they sign, never a Patch someone handed them. Throws an Error naming a Service that differs in a way no Patch carries. */
+export function patchTo(namespace: string, specs: ReadonlyArray<RequestedServiceSpec>, installed: ReadonlyArray<ResolvedServiceSpec>): Patch;

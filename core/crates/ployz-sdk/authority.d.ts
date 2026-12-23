@@ -351,6 +351,9 @@ export function sealLogin(cluster: string, host: string, login: RegistryAuth): S
 /** The code a person reads for Device key `key` (64 lowercase hex digits). Throws an Error for any other key. */
 export function deviceCode(key: string): string;
 
+/** The full code a person compares for Device key `key`, as its own terminal shows it. Throws an Error for a bad key. */
+export function deviceCheckCode(key: string): string;
+
 /** The code a person reads for a passkey's public key, by the same rule as a Device's. Throws an Error for a bad key. */
 export function passkeyCode(key: PasskeyPublicKey): string;
 
@@ -396,3 +399,21 @@ export function passkeyBrowserStep(asked: {
   issued_at: number;
   expires_at: number;
 }): PasskeyDeviceDraft;
+
+/**
+ * Trusting this browser's `key` to read on each of `asked.members`, as `passkeyBrowserStep` trusts it for a visit. It
+ * never changes anything or opens a Sealed value, and lives up to 30 days, so a page can read the Servers without a
+ * passkey prompt each time. Throws an Error for malformed input.
+ */
+export function passkeyReaderStep(asked: {
+  cluster: string;
+  key: readonly number[];
+  key_expires_at: number;
+  members: readonly KeyMember[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyDeviceDraft;
+
+/** The WebAuthn challenge a passkey answers to approve `bundle`, one of the drafts above. Throws an Error for anything but a bundle. */
+export function bundleChallenge(bundle: string): Uint8Array<ArrayBuffer>;

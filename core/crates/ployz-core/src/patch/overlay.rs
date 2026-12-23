@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{Edit, Field, Patch, ServiceChange};
+use super::{Edit, Field, Patch, ServiceChange, edits_to};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
+    DeployIntent, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
     ServiceAttempt, ServiceId, ServiceName, ServiceRemovals, SpecChange, compare_specs,
 };
 
@@ -133,6 +133,39 @@ pub enum ConflictKind {
     /// Once every edit landed, the Service's config files and mounts don't agree: a mount
     /// names a file it doesn't have, or two files share a name.
     InvalidConfigs { why: String },
+}
+
+/// A Service whose spec differs from what runs in a way no Patch carries, so no line can say it.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{0} changes a setting no Patch carries, so it can't be shown. Nothing signed.")]
+pub struct Unshown(pub ServiceName);
+
+/// The Patch that makes what `base` runs in `namespace` into exactly `specs`: an edit of each
+/// field that differs on any copy of the Service of that name, and each other spec new. An
+/// approver who reads it reads what they sign, never a Patch someone handed them.
+///
+/// # Errors
+/// [`Unshown`] when a spec differs in a way no edit carries.
+pub fn patch_to(
+    namespace: Namespace,
+    specs: &[RequestedServiceSpec],
+    base: &Base,
+) -> Result<Patch, Unshown> {
+    let mut patch = Patch::empty(namespace);
+    for spec in specs {
+        let named = base.named(&spec.name);
+        if named.is_empty() {
+            patch.put_new(spec.clone());
+        }
+        for (id, installed) in named {
+            for running in &installed.specs {
+                for edit in edits_to(running, spec).map_err(|_| Unshown(spec.name.clone()))? {
+                    patch.stage(id, spec.name.clone(), edit);
+                }
+            }
+        }
+    }
+    Ok(patch)
 }
 
 /// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
