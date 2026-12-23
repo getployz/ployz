@@ -424,6 +424,22 @@ pub fn storage_with_headroom(commitment: u64) -> Result<u64, StorageCapacityErro
         .ok_or_else(|| unknown("commitments overflow u64"))
 }
 
+/// The Pool size that holds `commitment` with its headroom beside `other` bytes. ZFS keeps back
+/// a 32nd of a Pool, at most 128 GiB, which the headroom covers only while `other` is small.
+///
+/// # Errors
+/// Returns unknown capacity if arithmetic overflows.
+pub fn storage_set_aside(commitment: u64, other: u64) -> Result<u64, StorageCapacityError> {
+    let overflow = || unknown("Pool occupancy overflows u64");
+    let held = commitment.checked_add(other).ok_or_else(overflow)?;
+    let kept_back = (held / 31 + 1).min(128 * STORAGE_GIB);
+    let usable = held.checked_add(kept_back).ok_or_else(overflow)?;
+    let headroomed = storage_with_headroom(commitment)?
+        .checked_add(other)
+        .ok_or_else(overflow)?;
+    Ok(headroomed.max(usable))
+}
+
 /// Root space preserved for the operating system.
 #[must_use]
 pub fn storage_host_reserve(total: u64) -> u64 {
@@ -830,8 +846,23 @@ mod tests {
     }
 
     #[test]
+    fn a_pool_holds_a_commitment_beside_other_data_without_the_room_zfs_keeps_back() {
+        for (commitment, other) in [(10, 0), (10, 85), (1, 900), (60, 30), (500, 9000)] {
+            let (commitment, other) = (commitment * STORAGE_GIB, other * STORAGE_GIB);
+            let size = storage_set_aside(commitment, other).unwrap();
+            let kept_back = (size / 32).min(128 * STORAGE_GIB);
+            assert!(
+                size - kept_back >= commitment + other,
+                "{commitment} {other}"
+            );
+            assert!(size >= storage_with_headroom(commitment).unwrap() + other);
+        }
+    }
+
+    #[test]
     fn arithmetic_overflow_and_inconsistent_observations_hold_capacity_unknown() {
         assert!(storage_with_headroom(u64::MAX).is_err());
+        assert!(storage_set_aside(1, u64::MAX).is_err());
         assert!(storage_growth_target(u64::MAX, 1, 2).is_err());
         assert!(storage_growth_target(1, 2, 3).is_err());
         assert!(storage_growth_target(3, 2, 1).is_err());

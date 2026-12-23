@@ -186,7 +186,7 @@ ployz volume set [OPTIONS] --size <GB> <volume>
 
 ## ployz volume snapshot
 
-Take a snapshot of a Volume that Ployz keeps until you delete it
+Take a snapshot of a Volume that stays unless its Server's disk fills up
 
 ```sh
 ployz volume snapshot [OPTIONS] <volume>

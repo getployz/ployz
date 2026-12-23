@@ -153,6 +153,16 @@ pub struct TakenSnapshot {
     pub written_after_kept: Vec<SnapshotGuid>,
 }
 
+/// A size change as the daemon admitted it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SizeSetRequest {
+    #[serde(flatten)]
+    pub size: ployz_core::SetVolumeSizeRequest,
+    /// A person asked for it, so a shrink's old bound counts for its snapshots for a week.
+    #[serde(default)]
+    pub signed: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SnapshotTickRequest {
     pub hour: String,
@@ -166,6 +176,9 @@ pub struct SnapshotTicked {
     pub pruned: Vec<String>,
     #[serde(default)]
     pub nearly_full: Vec<String>,
+    /// The Volume whose Mirror point a full Pool needs gone but a send still reads.
+    #[serde(default)]
+    pub sending: Option<DockerVolumeName>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -293,7 +306,7 @@ pub struct MirrorPointRequest {
 pub struct MirrorHoldRequest {
     pub name: DockerVolumeName,
     pub tag: String,
-    pub keep: Vec<SnapshotName>,
+    pub keep: Vec<Snapshot>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -318,6 +331,9 @@ pub struct MirrorHold {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct SignTrashRequest {
     pub deleted: ployz_core::VolumeIncarnation,
+    /// Unix seconds when the person signed; `None` for a caller that is the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
