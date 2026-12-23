@@ -10,6 +10,7 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { Textarea } from "#/components/ui/textarea";
 import { toErrorMessage } from "#/lib/error-message";
+import { cn } from "#/lib/utils";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { portsAction } from "../domain-login";
 import { type CanvasService, stagedValue, stagedVars } from "../environment-model";
@@ -314,8 +315,8 @@ export function Variables({ namespace, cluster, sealed, service, disabled, onSta
       <div className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex gap-2">
           <Input aria-label="Variable name" className="font-mono" placeholder="KEY" value={key} disabled={busy} onChange={(event) => setKey(event.target.value)} />
-          <Input aria-label="Variable value" className="font-mono" placeholder="value" type={secret ? "password" : "text"} autoComplete={secret ? "new-password" : "off"} value={value} disabled={busy}
-            onChange={(event) => setValue(event.target.value)} />
+          <Textarea aria-label="Variable value" rows={1} className={cn("min-h-8 min-w-0 py-1 font-mono", secret && "[-webkit-text-security:disc]")} placeholder="value"
+            autoComplete="off" spellCheck={false} value={value} disabled={busy} onChange={(event) => setValue(event.target.value)} />
         </div>
         <div className="flex items-center justify-between gap-2">
           <Label className="flex items-center gap-2 text-sm font-normal">

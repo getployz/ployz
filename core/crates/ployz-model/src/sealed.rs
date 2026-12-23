@@ -253,11 +253,11 @@ pub fn sealed_value_problem(key: &str, value: &str) -> Option<&'static str> {
     if key == "PORT" {
         Some("PORT can't be sealed: Ployz reads it to route traffic.")
     } else if value.is_empty() {
-        Some("A sealed value can't be empty.")
+        Some("A secret can't be empty. Set it as a plain value instead.")
     } else if value.contains('\0') {
         Some("A value can't hold a null character.")
     } else if value.contains("${{") {
-        Some("A sealed value is stored as-is. Untick Sealed to use a reference.")
+        Some("A secret can't contain ${{. Set it as a plain value instead.")
     } else if crate::scrub::has_short_row(value) {
         Some("Each line of a multiline sealed value needs at least 6 characters.")
     } else if key.len() + value.len() + 2 > MAX_ENV_STRING {

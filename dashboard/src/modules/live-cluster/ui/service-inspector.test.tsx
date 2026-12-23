@@ -57,6 +57,13 @@ describe("Variables", () => {
     expect(keyless).toEqual([{ var: { key: "API_KEY", from: null, to: "x" } }]);
   });
 
+  it("keeps the line breaks of a pasted key", () => {
+    const staged = open();
+    fireEvent.click(screen.getByRole("checkbox"));
+    set("TLS_KEY", "-----BEGIN KEY-----\nabcdef\n-----END KEY-----\n");
+    expect(staged).toEqual([{ var: { key: "TLS_KEY", from: null, to: "-----BEGIN KEY-----\nabcdef\n-----END KEY-----\n" } }]);
+  });
+
   it("makes a readable variable secret in one click", async () => {
     const staged = open({ API_KEY: "hunter2-secret", PORT: "3000" });
     expect(screen.queryByRole("button", { name: "Make PORT secret" })).toBeNull();
@@ -70,6 +77,6 @@ describe("Variables", () => {
     set("GREETING", "${{ web.NAME }}");
     await screen.findByRole("alert");
     expect(staged).toEqual([]);
-    expect(screen.getByLabelText<HTMLInputElement>("Variable value").value).toBe("${{ web.NAME }}");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Variable value").value).toBe("${{ web.NAME }}");
   });
 });
