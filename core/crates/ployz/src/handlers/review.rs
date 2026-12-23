@@ -119,7 +119,7 @@ pub(super) struct Side {
     pub(super) shown: Vec<(String, String, String)>,
 }
 
-pub(super) use ployz_core::patch::confirm::{Secret, leaves, said};
+pub(super) use ployz_core::patch::confirm::{Secret, said};
 
 pub(super) fn diff(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     runtime()?.block_on(async {
@@ -232,11 +232,7 @@ pub(super) fn rows(patch: &Patch, landed: &Overlay, base: &Base) -> Vec<Row> {
                                 .map_or_else(|| "-".to_owned(), |value| said(value, &masked));
                             vec![(setting.to_string(), "-".to_owned(), to)]
                         } else {
-                            let mut leaf = std::collections::BTreeMap::new();
-                            leaves(&setting.to_string(), &value, &masked, &mut leaf);
-                            (leaf.into_iter())
-                                .map(|(path, to)| (path, "-".to_owned(), to))
-                                .collect()
+                            confirm::changed(&setting.to_string(), &Value::Null, &value, &masked)
                         };
                         Side {
                             setting: setting.to_string(),

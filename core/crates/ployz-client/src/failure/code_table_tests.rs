@@ -85,6 +85,13 @@ fn connect_rows() -> Vec<Row> {
                 machine_id: machine(),
             },
         ),
+        row(
+            "connect/cluster-unproven",
+            ConnectError::ClusterUnproven {
+                machine_id: machine(),
+                why: crate::connect::Unproven::Unopened,
+            },
+        ),
         row("connect/attempt", ConnectError::Attempt("no route".into())),
         row(
             "connect/exhausted",

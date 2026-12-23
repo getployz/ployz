@@ -218,7 +218,7 @@ async fn approve_waiting_join(
     code: &str,
     out: ui::Answer,
 ) -> Result<ui::Done, Error> {
-    let mut client = route::connect(leaf, context(leaf)).await?;
+    let mut client = route::connect_full(leaf, context(leaf)).await?;
     let reach = Reach::of(&mut client).await?;
     let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {
         Error::conflict("Approving a Server join needs this computer's approved Device key.")

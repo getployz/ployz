@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "1d9ab663-44f6-4e51-b59e-6d0a2314dd71",
+  "prevIds": [
+    "0799db58-af4f-48e4-a5d3-867c9afe899e"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "draft_patch",
+        "sources"
+      ],
+      "writes": [
+        "s|col|public.draft_patch.sources",
+        "n|col|public.draft_patch.sources",
+        "e|col|public.draft_patch.sources"
+      ],
+      "reads": [
+        "n|tbl|public.draft_patch",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "draft_patch",
+        "name": "sources",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'{}'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

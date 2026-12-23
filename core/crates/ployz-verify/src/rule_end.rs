@@ -1,7 +1,9 @@
 //! One Machine's mark of an automatic deploy rule (`ConsumptionLog::mark_rule`,
 //! `consume_rule_proof` and the kept admission's recheck in admission.rs), as a refresh and
 //! a Revoke signed at one generation, and Approve again after them, reach it in any order,
-//! each up to twice.
+//! each up to twice. The Revoke and Approve again may also arrive as rules the Machine only
+//! holds (`LocalMachine::hold_rule`, or another Server's), which raise no mark and which
+//! `LocalMachine::mark_rule` checks before the mark.
 
 use ployz_decide::rule_mark::Mark;
 use stateright::{Model, Property};
@@ -41,15 +43,18 @@ impl Body {
 #[derive(Clone, Copy, Debug, Default)]
 struct RuleEnd {
     generations_only: bool,
+    held_unchecked: bool,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 struct State {
     mark: Option<Mark>,
+    held: Option<Mark>,
     refreshes: u8,
     revokes: u8,
     approvals: u8,
     revoked: bool,
+    mark_revoked: bool,
     refresh_container_runs: bool,
     refresh_after_revoke: bool,
     container_stood_after_revoke: bool,
@@ -77,6 +82,7 @@ impl State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Arrive(Body),
+    Hold(Body),
     Recheck,
 }
 
@@ -118,6 +124,9 @@ impl Model for RuleEnd {
         for body in Body::ALL {
             if state.sent(body) < SENDS {
                 actions.push(Action::Arrive(body));
+                if body != Body::Refresh {
+                    actions.push(Action::Hold(body));
+                }
             }
         }
         if state.refresh_container_runs {
@@ -131,6 +140,10 @@ impl Model for RuleEnd {
             Action::Arrive(body) => {
                 *next.send(body) += 1;
                 let proposed = body.mark();
+                if !self.held_unchecked && state.held.is_some_and(|held| held.supersedes(proposed))
+                {
+                    return Some(next);
+                }
                 if let Some(mark) = state.mark {
                     if self.supersedes(mark, proposed) {
                         return Some(next);
@@ -142,7 +155,10 @@ impl Model for RuleEnd {
                     next.mark = Some(proposed);
                 }
                 match body {
-                    Body::Revoke => next.revoked = true,
+                    Body::Revoke => {
+                        next.revoked = true;
+                        next.mark_revoked = true;
+                    }
                     Body::Refresh => {
                         next.refresh_container_runs = true;
                         next.refresh_after_revoke |= state.revoked;
@@ -150,12 +166,23 @@ impl Model for RuleEnd {
                     Body::ApproveAgain => next.approved_again |= state.revoked,
                 }
             }
+            Action::Hold(body) => {
+                *next.send(body) += 1;
+                let proposed = body.mark();
+                if state
+                    .held
+                    .is_none_or(|held| held.generation < proposed.generation)
+                {
+                    next.held = Some(proposed);
+                    next.revoked |= body == Body::Revoke;
+                }
+            }
             Action::Recheck => {
                 let stands = state
                     .mark
                     .is_some_and(|mark| self.admits(mark, Body::Refresh.mark().generation));
                 next.refresh_container_runs = stands;
-                next.container_stood_after_revoke |= stands && state.revoked;
+                next.container_stood_after_revoke |= stands && state.mark_revoked;
             }
         }
         Some(next)
@@ -167,12 +194,18 @@ impl Model for RuleEnd {
                 !state.refresh_after_revoke
             }),
             Property::always(
-                "no Container under the refresh stands after the revoke",
+                "no Container under the refresh stands after the revoke reaches the mark",
                 |_, state: &State| !state.container_stood_after_revoke,
             ),
             Property::sometimes(
                 "the refresh deploys before the revoke",
                 |_, state: &State| state.refresh_container_runs && !state.revoked,
+            ),
+            Property::sometimes(
+                "a copy made before a held revoke still stands",
+                |_, state: &State| {
+                    state.refresh_container_runs && state.revoked && !state.mark_revoked
+                },
             ),
             Property::sometimes(
                 "approve again deploys after the revoke",
@@ -187,7 +220,13 @@ impl Narrated for RuleEnd {
         path.iter()
             .filter_map(|(state, action)| {
                 action.map(|action| match action {
-                    Action::Arrive(body) => format!("{body:?} arrives at mark {:?}", state.mark),
+                    Action::Arrive(body) => format!(
+                        "{body:?} arrives at mark {:?}, holding {:?}",
+                        state.mark, state.held
+                    ),
+                    Action::Hold(body) => {
+                        format!("{body:?} is held at mark {:?}", state.mark)
+                    }
                     Action::Recheck => {
                         format!("recheck the refresh's Container at mark {:?}", state.mark)
                     }
@@ -214,11 +253,23 @@ mod tests {
     fn a_mark_of_generations_alone_lets_a_replayed_refresh_undo_the_revoke() {
         let old = RuleEnd {
             generations_only: true,
+            ..RuleEnd::default()
         };
         breaks(old, "no refresh deploys after the revoke");
         breaks(
             old,
-            "no Container under the refresh stands after the revoke",
+            "no Container under the refresh stands after the revoke reaches the mark",
+        );
+    }
+
+    #[test]
+    fn a_held_revoke_nothing_checks_lets_a_replayed_refresh_deploy() {
+        breaks(
+            RuleEnd {
+                held_unchecked: true,
+                ..RuleEnd::default()
+            },
+            "no refresh deploys after the revoke",
         );
     }
 }

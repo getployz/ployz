@@ -185,6 +185,7 @@ APP_ENCRYPTION_SECRET=$secret-encryption
 UPTIME_ENABLED=true
 PLOYZ_VERIFY_METRICS=$verify_metrics
 PLOYZ_VERIFY_RUNTIME=$verify_runtime
+PLOYZ_VERIFY_ADD_FROM_GITHUB=${FAKE_GITHUB:-0}
 VERIFY_SESSION_TOKEN=$(printf 'session:%s' "$wt" | sha256sum | cut -c1-32)
 EOF
   set -a; . "$run/env"; set +a

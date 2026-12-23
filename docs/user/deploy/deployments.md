@@ -90,8 +90,8 @@ web=nginx:1.29-alpine`, `--var web.LOG_LEVEL=debug` or `--start-command 'web=npm
 
 - **Removing a device.** Versions only that device signed stop counting: a stopped container
   won't start again until a person deploys it again.
-- **Sealed values show by name.** A review never shows a sealed value, so whoever staged a change
-  could swap one before you approve it. Set secrets yourself: in a service's **Variables**, or with
+- **A review never shows a secret's value.** A replaced one ends in `(secret changed)`, even when
+  the same value was sealed again. Set secrets yourself: in a service's **Variables**, or with
   `ployz set --secret`.
 - **Your signature doesn't cover how many replicas run.** Replica counts and CPU and memory
   limits can change without a new signature, and so can placement, unless the service mounts a

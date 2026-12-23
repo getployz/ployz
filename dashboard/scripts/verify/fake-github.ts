@@ -69,6 +69,11 @@ const site = {
   "Dockerfile": "FROM nginx:1.27-alpine\nCOPY index.html /usr/share/nginx/html/index.html\n",
   "index.html": "<!doctype html><title>fake</title><h1>Hello from the fake GitHub</h1>\n",
 };
+/** Folders to build from, one with a Dockerfile and one without. */
+const monorepo = {
+  "apps/site/Dockerfile": site.Dockerfile, "apps/site/index.html": site["index.html"],
+  "apps/api/package.json": '{"name":"api","scripts":{"start":"node index.js"}}\n', "apps/api/index.js": 'require("http").createServer((_, r) => r.end("api")).listen(3000);\n',
+};
 const repository = (id: number, name: string, extra: Partial<Repository> = {}): Repository =>
   ({ id, name, private: true, default_branch: "main", branches: ["main", "dev"], files: site, ...extra });
 const DEFAULT_FIXTURE: Fixture = {
@@ -81,7 +86,7 @@ const DEFAULT_FIXTURE: Fixture = {
   ],
   installations: [
     { id: 7, account: { id: 5001, login: "acme", type: "Organization" }, users: ["ada", "grace", "mallory"], admins: ["ada", "grace"], repositories: [
-      repository(4242, "blog", { private: false }), repository(4243, "web"), repository(4244, "docs", { awaitsGrant: true }),
+      repository(4242, "blog", { private: false }), repository(4243, "web", { files: { ...site, ...monorepo } }), repository(4244, "docs", { awaitsGrant: true }),
       repository(4245, "rules", { cloneableCommits: true, files: { ...site, ".github/workflows/ployz-build.yml": GITHUB_RULE_WORKFLOW } }),
     ] },
     { id: 8, account: { id: 9001, login: "ada", type: "User" }, users: ["ada"], repositories: [repository(4250, "notes")] },

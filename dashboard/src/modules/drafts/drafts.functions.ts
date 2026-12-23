@@ -3,8 +3,9 @@ import { Schema } from "effect";
 import { Uuid } from "#/lib/schema";
 import {
   draftsInbox, dropDraftProposal, forgetOrganizationVisitorKey, importDrafts, makeOrganizationVisitorKey, saveLinkedPatch,
-  stageDraftEdit, takeDraftProposal, visitorKeyState,
+  stageDraftEdit, stageGithubService, takeDraftProposal, visitorKeyState,
 } from "#/modules/drafts/drafts.dashboard.server";
+import { githubIdSchema } from "#/modules/github/github-ingestion.contracts";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 
 const Namespace = Schema.String.check(Schema.isMaxLength(200));
@@ -13,6 +14,14 @@ const EnvironmentInput = Schema.Struct({ ...OrganizationSlugInput.fields, namesp
 /** Each action and the Patch arrive as JSON text for the strict parser every client uses, which refuses what it doesn't know. */
 const JsonText = Schema.String.check(Schema.isMaxLength(300_000));
 const EditInput = Schema.Struct({ ...EnvironmentInput.fields, actions: JsonText });
+const GithubServiceInput = Schema.Struct({
+  ...EnvironmentInput.fields,
+  name: Schema.NonEmptyString.check(Schema.isMaxLength(63)),
+  repositoryId: githubIdSchema,
+  installationId: githubIdSchema,
+  branch: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  folder: Schema.String.check(Schema.isMaxLength(1024)),
+});
 const LinkedInput = Schema.Struct({ ...EnvironmentInput.fields, patch: JsonText });
 
 export const draftsInboxServerFn = createServerFn({ method: "GET" })
@@ -24,6 +33,11 @@ export const stageDraftEditServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(EditInput))
   .handler(({ context, data }) => runActor(context, stageDraftEdit(context.actor, data)));
+
+export const stageGithubServiceServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(GithubServiceInput))
+  .handler(({ context, data }) => runActor(context, stageGithubService(context.actor, data)));
 
 export const saveLinkedPatchServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)

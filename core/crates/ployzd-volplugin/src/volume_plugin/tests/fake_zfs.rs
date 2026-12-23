@@ -355,6 +355,11 @@ case "$*" in
     fi
     [ ! -e "$f" ] || cat "$f"
     ;;
+  'list -Hp -t snapshot -o name,guid,creation,userrefs -S createtxg -d 1 '*)
+    require "${{11}}"
+    f='{props}'/"${{11}}/snapshots"
+    [ ! -e "$f" ] || sed 's/$/\t0/' "$f"
+    ;;
   'get -H -o property,value -s local all '*)
     d='{props}'/"$8"
     [ -d "$d" ] || exit 0

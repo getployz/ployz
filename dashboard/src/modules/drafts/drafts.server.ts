@@ -3,6 +3,7 @@ import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { dropShipped, environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { pendingImage, type StagedSource, type StagedSources, sourcesIn } from "#/modules/drafts/staged-source";
 import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
 import { type Caller, throughAgent } from "#/modules/identity/actor";
 import { Database } from "#/server/database.server";
@@ -17,6 +18,7 @@ export type StageAction = Parameters<typeof stagePatch>[1];
 export type Staging = {
   readonly namespace: string;
   readonly patch: Patch;
+  readonly sources: StagedSources;
   readonly revision: number;
   readonly updatedAt: string | null;
   readonly author: DraftAuthor | null;
@@ -95,8 +97,8 @@ export const authorOf = (caller: Caller): DraftAuthor =>
 
 const stagingOf = (namespace: string, row: typeof draftPatch.$inferSelect | undefined): Staging =>
   row === undefined
-    ? { namespace, patch: emptyPatch(namespace), revision: 0, updatedAt: null, author: null }
-    : { namespace, patch: row.patch, revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author };
+    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null }
+    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author };
 
 const ofOrganization = (organizationId: string, namespace: string) =>
   and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.namespace, namespace));
@@ -110,19 +112,20 @@ export const readStaging = Effect.fn("Drafts.readStaging")(function* (organizati
 
 /**
  * Save `patch` as the Environment's staging if it still stands at `revision`. An empty Patch is saved too, never
- * deleted, so revisions only climb and a save that read an older row can never land on a newer one.
+ * deleted, so revisions only climb and a save that read an older row can never land on a newer one. A save without
+ * `sources`, as every CLI's is, leaves them.
  */
 export const saveStaging = Effect.fn("Drafts.saveStaging")(function* (
-  organizationId: string, namespace: string, patch: Patch, revision: number, author: DraftAuthor,
+  organizationId: string, namespace: string, patch: Patch, revision: number, author: DraftAuthor, sources?: StagedSources,
 ) {
   const { drizzle } = yield* Database;
   const [row] = revision === 0
     ? yield* drizzle.insert(draftPatch)
-      .values({ organizationId, namespace, kind: "staging", author, patch })
+      .values({ organizationId, namespace, kind: "staging", author, patch, sources })
       .onConflictDoNothing()
       .returning()
     : yield* drizzle.update(draftPatch)
-      .set({ patch, author, revision: sql`${draftPatch.revision} + 1`, updatedAt: sql`now()` })
+      .set({ patch, author, sources, revision: sql`${draftPatch.revision} + 1`, updatedAt: sql`now()` })
       .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"), eq(draftPatch.revision, revision)))
       .returning();
   if (row !== undefined) return { saved: true, staging: stagingOf(namespace, row) } satisfies Saved;
@@ -134,10 +137,11 @@ const EDIT_ATTEMPTS = 5;
 
 /**
  * Apply `actions` to the Environment's staging and save it, as one edit: each one the way `ployz set` stages it. An
- * editor that saved in between is kept, and the edit lands on top of theirs.
+ * editor that saved in between is kept, and the edit lands on top of theirs. `picked` is where Services the edit adds
+ * build from.
  */
 export const editStaging = Effect.fn("Drafts.editStaging")(function* (
-  organizationId: string, namespace: string, actions: ReadonlyArray<StageAction>, author: DraftAuthor,
+  organizationId: string, namespace: string, actions: ReadonlyArray<StageAction>, author: DraftAuthor, picked: StagedSources = {},
 ) {
   for (let attempt = 1; ; attempt += 1) {
     const current = yield* readStaging(organizationId, namespace);
@@ -145,7 +149,7 @@ export const editStaging = Effect.fn("Drafts.editStaging")(function* (
       try: () => actions.reduce<Patch>((staged, action) => stagePatch(staged, action), current.patch),
       catch: (cause) => new Validation({ message: cause instanceof Error ? cause.message : String(cause), userFacing: true }),
     });
-    const saved = yield* saveStaging(organizationId, namespace, patch, current.revision, author);
+    const saved = yield* saveStaging(organizationId, namespace, patch, current.revision, author, sourcesIn(patch, { ...current.sources, ...picked }));
     if (saved.saved) return saved.staging;
     if (attempt === EDIT_ATTEMPTS) return yield* Effect.die(new Error("Staging kept changing under this edit."));
   }
@@ -166,6 +170,13 @@ export const dropShippedStaging = Effect.fn("Drafts.dropShipped")(function* (org
     if (saved.saved) return;
   }
 });
+
+/** Stage a new Service `name` that builds from `source`. */
+export const stageFromSource = (organizationId: string, namespace: string, name: string, source: StagedSource, author: DraftAuthor) => {
+  // SAFETY: the Servers fill every other field of a new Service with its default, as `ployz service add` leaves them.
+  const spec = { name, mode: { mode: "replicated", replicas: 1 }, container: { image: pendingImage(name), pull_policy: "missing" } } as RequestedServiceSpec;
+  return editStaging(organizationId, namespace, [{ put_new: { spec } }], author, { [name]: source });
+};
 
 const openProposal = and(eq(draftPatch.kind, "proposal"), isNull(draftPatch.closedAt));
 

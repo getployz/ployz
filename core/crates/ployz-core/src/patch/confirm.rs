@@ -213,22 +213,20 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
         let service = LineService::New {
             name: draft.name.to_string(),
         };
-        let mut fields = BTreeMap::new();
-        leaves("", &with_config_text(draft), &secret, &mut fields);
         // Each file as `config_shown` says it, with hosts from its whole text, never noted
         // again from the shortened text.
-        for (index, config) in draft.configs().iter().enumerate() {
-            fields.insert(
-                format!("configs.{index}.content"),
-                config_shown(&config.content),
-            );
-        }
-        let mut plain = BTreeMap::new();
-        leaves("", &json!(plain_draft(&draft.name)), &secret, &mut plain);
-        for (path, value) in fields {
-            if plain.get(&path) != Some(&value) {
-                lines.push(field(&service, path, None, value));
-            }
+        let mut files: BTreeMap<String, String> = (draft.configs().iter().enumerate())
+            .map(|(index, config)| {
+                let path = format!("configs.{index}.content");
+                (path, config_shown(&config.content))
+            })
+            .collect();
+        let plain = json!(plain_draft(&draft.name));
+        let mut set = Vec::new();
+        differences("", &plain, &with_config_text(draft), &secret, &mut set);
+        for (path, _, value) in set {
+            let value = files.remove(&path).unwrap_or(value);
+            lines.push(field(&service, path, None, value));
         }
         lines.extend(opens(
             &service,
@@ -250,7 +248,8 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
     }
     let mut said: Vec<SignedLine> = Vec::new();
     for line in lines.into_iter().map(escape) {
-        if !said.contains(&line) {
+        // Two fields can escape to one text, and each still gets its line.
+        if matches!(line, SignedLine::Field { .. }) || !said.contains(&line) {
             said.push(line);
         }
     }
@@ -484,57 +483,119 @@ pub fn rendered(value: &EnvValue, secret: &dyn Fn(&SealedValue) -> String) -> St
 #[must_use]
 pub fn said(value: &EnvValue, secret: Secret<'_>) -> String {
     let raw = rendered(value, &|_| SECRET_MARK.to_string());
-    format!("{}{}", secret(value), host_note(&raw))
+    let plain = match value {
+        EnvValue::Text(text) if text.contains("(secret") => " (plain text)",
+        EnvValue::Text(_) | EnvValue::Sealed(_) | EnvValue::Template(_) => "",
+    };
+    format!("{}{plain}{}", secret(value), host_note(&raw))
 }
 
-/// Each leaf of `value` under `path` as a person reads it: a variable of an `environment`
-/// map through `secret` as its typed value, any other string as itself, a list of strings
-/// as one shell line, and nothing as JSON text.
-pub fn leaves(path: &str, value: &Value, secret: Secret<'_>, into: &mut BTreeMap<String, String>) {
-    let child = |key: &str| match path.is_empty() {
-        true => key.to_owned(),
-        false => format!("{path}.{key}"),
+/// A variable's change as a person reads it. Two secrets read alike, so a changed one says so.
+fn variable_change(
+    from: Option<&EnvValue>,
+    to: Option<&EnvValue>,
+    secret: Secret<'_>,
+) -> (String, String) {
+    let say = |value: Option<&EnvValue>| value.map_or_else(unset, |value| said(value, secret));
+    let sealed = |value: Option<&EnvValue>| -> Vec<SealedValue> {
+        (value.into_iter().flat_map(EnvValue::sealed_parts).cloned()).collect()
     };
+    let (was, now) = (sealed(from), sealed(to));
+    let changed = !was.is_empty() && !now.is_empty() && was != now;
+    let note = if changed { " (secret changed)" } else { "" };
+    (say(from), format!("{}{note}", say(to)))
+}
+
+fn unset() -> String {
+    "-".to_owned()
+}
+
+/// `value` when a person reads it as one: any string as itself and a list of strings as one
+/// shell line. `None` for a value of parts, an empty one and nothing.
+fn whole(value: &Value) -> Option<String> {
     match value {
-        // Null is unset, as an absent field is: neither is a value a line can show.
-        Value::Null => {}
-        Value::Bool(_) | Value::Number(_) => {
-            into.insert(path.to_owned(), value.to_string());
-        }
-        Value::String(text) => {
-            into.insert(path.to_owned(), format!("{text}{}", host_note(text)));
-        }
-        // An empty list holds nothing to sign, so it shows as absent: `-`, never an empty value.
-        Value::Array(items) if items.is_empty() => {}
-        Value::Array(items) if items.iter().all(Value::is_string) => {
+        Value::Bool(_) | Value::Number(_) => Some(value.to_string()),
+        Value::String(text) => Some(format!("{text}{}", host_note(text))),
+        Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_string) => {
             let words: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
             // Each host from its element as an app gets it, never from the quoted line.
             let notes: String = words.iter().map(|word| host_note(word)).collect();
-            into.insert(
-                path.to_owned(),
-                format!("{}{notes}", shell_words::join(&words)),
-            );
+            Some(format!("{}{notes}", shell_words::join(&words)))
         }
-        Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                leaves(&child(&index.to_string()), item, secret, into);
-            }
-        }
-        Value::Object(fields) => {
-            let environment = path == "environment" || path.ends_with(".environment");
-            for (key, value) in fields {
-                match serde_json::from_value::<EnvValue>(value.clone()) {
-                    Ok(variable) if environment => {
-                        into.insert(child(key), said(&variable, secret));
-                    }
-                    _ => leaves(&child(key), value, secret, into),
-                }
-            }
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+/// The parts of a value [`whole`] doesn't read as one, by key or place.
+fn parts(value: &Value) -> BTreeMap<String, &Value> {
+    match value {
+        Value::Object(fields) => (fields.iter())
+            .map(|(key, value)| (key.clone(), value))
+            .collect(),
+        Value::Array(items) if whole(value).is_none() => (items.iter().enumerate())
+            .map(|(index, item)| (index.to_string(), item))
+            .collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            BTreeMap::new()
         }
     }
 }
 
-/// Each leaf of `field` that differs between `from` and `to`, as `(path, from, to)`.
+/// Adds to `into` each part of `from` and `to` that differs, as `(path, from, to)`: a
+/// variable of an `environment` map through `secret`, and no value as JSON text. It compares
+/// the values and only then says them, so two that differ give a line however alike they read.
+fn differences(
+    path: &str,
+    from: &Value,
+    to: &Value,
+    secret: Secret<'_>,
+    into: &mut Vec<(String, String, String)>,
+) {
+    if from == to {
+        return;
+    }
+    let before = into.len();
+    let (was, now) = (parts(from), parts(to));
+    let environment = path == "environment" || path.ends_with(".environment");
+    let one_sided = from.is_object() != to.is_object();
+    let empty = |value: &Value| whole(value).is_none() && parts(value).is_empty();
+    for key in was.keys().chain(now.keys()).collect::<BTreeSet<_>>() {
+        let part = |parts: &BTreeMap<String, &Value>| {
+            parts.get(key).copied().unwrap_or(&Value::Null).clone()
+        };
+        let (was, now) = (part(&was), part(&now));
+        // What an added or dropped object leaves empty is unset, as its other lines imply.
+        if one_sided && empty(&was) && empty(&now) {
+            continue;
+        }
+        let at = match path.is_empty() {
+            true => key.clone(),
+            false => format!("{path}.{key}"),
+        };
+        if environment && was != now {
+            let variable = |value: &Value| serde_json::from_value::<EnvValue>(value.clone()).ok();
+            let (from, to) = (variable(&was), variable(&now));
+            let (from, to) = variable_change(from.as_ref(), to.as_ref(), secret);
+            into.push((at, from, to));
+        } else {
+            differences(&at, &was, &now, secret, into);
+        }
+    }
+    let (was, now) = (whole(from), whole(to));
+    if was.is_some() || now.is_some() {
+        let say = |said: Option<String>| said.unwrap_or_else(unset);
+        into.push((path.to_owned(), say(was), say(now)));
+    } else if into.len() == before {
+        let say = |value: &Value| match value.is_null() {
+            true => unset(),
+            false => "(empty)".to_owned(),
+        };
+        into.push((path.to_owned(), say(from), say(to)));
+    }
+}
+
+/// Each part of `field` that differs between `from` and `to`, as `(path, from, to)`, one
+/// that reads the same on both sides said to have changed.
 #[must_use]
 pub fn changed(
     field: &str,
@@ -542,18 +603,14 @@ pub fn changed(
     to: &Value,
     secret: Secret<'_>,
 ) -> Vec<(String, String, String)> {
-    let (mut was, mut now) = (BTreeMap::new(), BTreeMap::new());
-    leaves(field, from, secret, &mut was);
-    leaves(field, to, secret, &mut now);
-    let paths: BTreeSet<&String> = was.keys().chain(now.keys()).collect();
-    let said = |leaves: &BTreeMap<String, String>, path: &str| {
-        leaves.get(path).cloned().unwrap_or_else(|| "-".to_owned())
-    };
-    paths
-        .into_iter()
-        .filter(|path| was.get(*path) != now.get(*path))
-        .map(|path| (path.clone(), said(&was, path), said(&now, path)))
-        .collect()
+    let mut lines = Vec::new();
+    differences(field, from, to, secret, &mut lines);
+    for (_, from, to) in &mut lines {
+        if escaped(from) == escaped(to) {
+            to.push_str(" (changed)");
+        }
+    }
+    lines
 }
 
 /// `content`'s size as a person reads it; the digest beside it names every byte.
@@ -651,7 +708,7 @@ pub fn setting_of(edit: &Edit) -> String {
     }
 }
 
-/// `edit` leaf by leaf, as `(path, from, to)` a person reads, each variable through `secret`
+/// `edit` part by part, as `(path, from, to)` a person reads, each variable through `secret`
 /// and no value as JSON text.
 #[must_use]
 pub fn edit_shown(edit: &Edit, secret: Secret<'_>) -> Vec<(String, String, String)> {
@@ -659,12 +716,11 @@ pub fn edit_shown(edit: &Edit, secret: Secret<'_>) -> Vec<(String, String, Strin
     let pair = |from: Value, to: Value| changed(&setting, &from, &to, secret);
     match edit {
         Edit::Var { from, to, .. } => {
-            let say = |value: &Option<EnvValue>| {
-                value
-                    .as_ref()
-                    .map_or_else(|| "-".to_owned(), |value| said(value, secret))
-            };
-            vec![(setting.clone(), say(from), say(to))]
+            if from == to {
+                return Vec::new();
+            }
+            let (from, to) = variable_change(from.as_ref(), to.as_ref(), secret);
+            vec![(setting.clone(), from, to)]
         }
         Edit::Image(change) => pair(json!(change.from), json!(change.to)),
         Edit::Command(change) | Edit::Entrypoint(change) => {
@@ -833,3 +889,7 @@ fn urls(text: &str) -> Vec<&str> {
 #[cfg(test)]
 #[path = "confirm_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "confirm_every_field_tests.rs"]
+mod every_field_tests;

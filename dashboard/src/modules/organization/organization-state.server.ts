@@ -168,6 +168,8 @@ export const getOrganizationState = Effect.fn(
     formerOrganization: organizationSlug === undefined || accessible ? null : yield* formerOrganizationName(actor.userId, organizationSlug),
     billingEnabled: billing,
     uptimeEnabled: config.uptimeEnabled,
+    /** Off outside a verify lab: no page signs the rule such a Service deploys under yet. */
+    addFromGithub: config.verify.addFromGithub,
     /** Whether this Cloud has Ployz support at all, so the support switch means something. */
     supportAvailable: staff.available,
     /** Whether this person filed a passkey, which every Organization they belong to waits on. */

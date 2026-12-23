@@ -5,7 +5,7 @@
 import type { Patch } from "@ployz/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { stageDraftEditServerFn } from "#/modules/drafts/drafts.functions";
+import { stageDraftEditServerFn, stageGithubServiceServerFn } from "#/modules/drafts/drafts.functions";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { browserTermsServerFn, trustBrowserKeyServerFn } from "./live-cluster.functions";
 import { liveNamespaceQuery, liveNamespacesQuery } from "./live-cluster.queries";
@@ -94,6 +94,9 @@ export function useLiveNamespaces() {
   return useQuery(liveNamespacesQuery(useFleet()));
 }
 
+/** A new Service as a person picks it from GitHub. */
+export type GithubPick = Omit<Parameters<typeof stageGithubServiceServerFn>[0]["data"], "organizationSlug" | "namespace">;
+
 /** The Environment's staged changes in Cloud's inbox, the ones `ployz diff` reads, and a way to stage another edit. */
 export function useStaging(namespace: string) {
   const { organizationSlug } = useLiveCluster();
@@ -108,6 +111,10 @@ export function useStaging(namespace: string) {
     },
     onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
   });
+  const stageFromGithub = useMutation({
+    mutationFn: (pick: GithubPick) => stageGithubServiceServerFn({ data: { organizationSlug, namespace, ...pick } }),
+    onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
+  });
   const patch: Patch = staging.data?.patch ?? { namespace };
-  return { staging, patch, stage };
+  return { staging, patch, sources: staging.data?.sources, stage, stageFromGithub };
 }

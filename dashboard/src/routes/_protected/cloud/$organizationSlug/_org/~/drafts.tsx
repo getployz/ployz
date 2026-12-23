@@ -20,6 +20,7 @@ import type { DraftAuthor } from "#/modules/drafts/tables";
 import { dropDraftProposalServerFn, importDraftsServerFn, takeDraftProposalServerFn } from "#/modules/drafts/drafts.functions";
 import { draftsInbox, draftsInboxKey } from "#/modules/drafts/drafts.queries";
 import { summarizePatch } from "#/modules/drafts/patch-summary";
+import type { StagedSources } from "#/modules/drafts/staged-source";
 import { useRoleGate } from "#/modules/organization/members.queries";
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/drafts")({
@@ -55,8 +56,8 @@ function ReviewLink({ organizationSlug, namespace }: { organizationSlug: string;
   );
 }
 
-const Changes = ({ patch }: { patch: Parameters<typeof summarizePatch>[0] }) => {
-  const services = summarizePatch(patch);
+const Changes = ({ patch, sources }: { patch: Parameters<typeof summarizePatch>[0]; sources?: StagedSources }) => {
+  const services = summarizePatch(patch, sources);
   if (services.length === 0) return <span>No changes</span>;
   return <>{services.map(({ key, service, id, changes }) => (
     <span key={key} className="block">
@@ -101,7 +102,7 @@ function Inbox() {
                 media={<FilePenIcon />}
                 commit="none"
                 label={<span className="font-mono">{staging.namespace}</span>}
-                hint={<><Changes patch={staging.patch} />{staging.updatedAt === null ? null : <span className="block">Saved <RelativeTime date={new Date(staging.updatedAt)} /></span>}</>}
+                hint={<><Changes patch={staging.patch} sources={staging.sources} />{staging.updatedAt === null ? null : <span className="block">Saved <RelativeTime date={new Date(staging.updatedAt)} /></span>}</>}
                 actions={<ReviewLink organizationSlug={organizationSlug} namespace={staging.namespace} />}
               />
             ))}

@@ -90,6 +90,11 @@ impl Roster {
         for (machine_id, seen) in answers {
             match seen {
                 Seen::Member(mut member) => {
+                    if let Some(cluster) = member.cluster {
+                        client
+                            .to_sign_for(cluster)
+                            .map_err(crate::connect::rpc_error)?;
+                    }
                     member.name = reach.name(&machine_id);
                     members.push(*member);
                 }
