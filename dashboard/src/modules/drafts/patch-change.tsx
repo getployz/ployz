@@ -7,7 +7,7 @@ function Shown({ piece }: { piece: Piece }) {
     case "said": return <span>{piece.text}</span>;
     case "secret": return <span className="whitespace-nowrap"><LockIcon aria-hidden className="inline size-3" /> a secret</span>;
     case "lines": return (
-      <span className="my-1 block border-l">
+      <span className="my-1 block border-l indent-0">
         {piece.lines.map((line, index) => (
           // eslint-disable-next-line react/no-array-index-key
           <span key={index} className="flex gap-3">
@@ -23,7 +23,7 @@ function Shown({ piece }: { piece: Piece }) {
 // eslint-disable-next-line react/no-array-index-key
 const pieces = (shown: Change["from"]) => shown.map((piece, index) => <Shown key={index} piece={piece} />);
 
-/** One change of a Patch, on a line only it can draw. */
+/** One change of a Patch, on a line only it can draw: what wraps is indented under it. */
 export function PatchChange({ change: { field, from, to } }: { change: Change }) {
-  return <span className="block">{field}: {pieces(from)} to {pieces(to)}</span>;
+  return <span className="block pl-4 -indent-4">{field}: {pieces(from)} to {pieces(to)}</span>;
 }

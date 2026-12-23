@@ -118,7 +118,10 @@ const numbered = (problems: ReadonlyArray<string | null>) => {
   return said.length === 0 ? null : `${said.join("; ")}.`;
 };
 
-const holdsSealed = (value: EnvValue | null | undefined) => value !== null && value !== undefined && !isText(value);
+const holdsSealed = (value: EnvValue | null | undefined) => {
+  if (value === null || value === undefined || isText(value)) return false;
+  return "template" in value ? value.template.some((part) => !isText(part)) : true;
+};
 
 /** Each variable `patch` changes on a running Service, with the Service it's on. */
 const variablesOf = (patch: Patch) => Object.entries(patch.services ?? {}).flatMap(([id, change]) => "remove" in change ? []
@@ -128,7 +131,7 @@ const variablesOf = (patch: Patch) => Object.entries(patch.services ?? {}).flatM
 export const plainOverSecret = (patch: Patch, staged: Patch) => {
   const edits = variablesOf(patch);
   const secrets = [...edits, ...variablesOf(staged)].filter(({ from, to }) => holdsSealed(from) || holdsSealed(to));
-  const over = edits.find(({ id, key, to }) => isText(to) && secrets.some((secret) => secret.id === id && secret.key === key));
+  const over = edits.find(({ id, key, to }) => to !== null && !holdsSealed(to) && secrets.some((secret) => secret.id === id && secret.key === key));
   return over === undefined ? null : secretRefused(over.service, over.key);
 };
 

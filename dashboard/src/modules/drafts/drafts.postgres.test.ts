@@ -279,6 +279,7 @@ describe("a Patch made of an agent's changes", () => {
         const refusal = /secret never passes through an agent/u;
         expect((yield* offer(token(sealed, "hunter2")).pipe(Effect.flip)).message).toMatch(refusal);
         expect((yield* offer(token(sealed, "hunter2"), { kind: "link", userId: "ada" }).pipe(Effect.flip)).message).toMatch(refusal);
+        expect((yield* offer(token(sealed, { template: ["hunter2"] }), { kind: "link", userId: "ada" }).pipe(Effect.flip)).message).toMatch(refusal);
 
         const early = yield* offer(token(null, "hunter2"));
         const unset = yield* offer(token(sealed, null));
