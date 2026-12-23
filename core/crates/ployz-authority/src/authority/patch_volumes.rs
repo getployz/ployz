@@ -2,14 +2,14 @@
 //! Servers list. A Volume is new only when this client mints its birth. A birth that came with
 //! the Patch names data that may exist, so it reads by who holds that data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
     Against, Before, Births, Held, Mounts, PlannedVolume, PlannedVolumes, StorageView,
-    birth::{self, BirthError, is_running, witness},
+    birth::{self, BirthError, Holders, is_running},
     canonical::Timestamp,
     deploy::{placement_signed, volume_reach},
     shown::Shown,
@@ -48,7 +48,7 @@ pub struct PatchVolumes {
 pub struct PatchVolume {
     /// Born in this approval, so it holds no data.
     pub fresh: bool,
-    /// What a Volume that isn't new holds, and the Service that uses it.
+    /// What a Volume that isn't new holds, and every Service that uses it.
     pub data: Option<String>,
     /// Its source can name files or devices of the Server.
     pub reaches_host: bool,
@@ -179,17 +179,16 @@ fn described(
 /// `data from outside this Service, that db uses now, in shop--staging`.
 fn outside(physical: &DockerVolumeName, containers: &[ContainerObservation]) -> String {
     let holders = || containers.iter().filter(|seen| uses(seen, physical));
-    let holder = holders()
-        .find(|seen| is_running(&seen.runtime))
-        .or_else(|| holders().next());
-    let seen = holder.map_or_else(Shown::default, |seen| {
-        witness(seen.resolved_spec.name.as_str(), is_running(&seen.runtime))
-            .and_words(", in ")
-            .and_text(seen.namespace.as_str())
-    });
-    Shown::words("data from outside this Service")
-        .and(seen)
-        .to_string()
+    let mut data = Shown::words("data from outside this Service");
+    let places: BTreeSet<&str> = holders().map(|seen| seen.namespace.as_str()).collect();
+    for place in places {
+        let here = holders().filter(|seen| seen.namespace.as_str() == place);
+        let named = here.map(|seen| (seen.resolved_spec.name.as_str(), is_running(&seen.runtime)));
+        if let Some(holders) = Holders::of(named) {
+            data = (data.and(holders.witness()).and_words(", in ")).and_text(place);
+        }
+    }
+    data.to_string()
 }
 
 #[cfg(test)]
