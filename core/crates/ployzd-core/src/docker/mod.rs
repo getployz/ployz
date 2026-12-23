@@ -43,6 +43,7 @@ mod stream;
 mod telemetry;
 mod unregistry;
 mod volume;
+pub(crate) use volume::Deletes;
 pub use volume::Volumes;
 
 #[cfg(test)]

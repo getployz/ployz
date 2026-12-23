@@ -38,6 +38,7 @@ pub const TRASH_LIST_ROUTE: &str = "Ployz.Trash.List";
 pub const TRASH_RESTORE_ROUTE: &str = "Ployz.Trash.Restore";
 pub const TRASH_RESTORE_INTO_ROUTE: &str = "Ployz.Trash.RestoreInto";
 pub const TRASH_EMPTY_ROUTE: &str = "Ployz.Trash.Empty";
+pub const TRASH_SIGN_ROUTE: &str = "Ployz.Trash.Sign";
 pub const TRASH_SWEEP_ROUTE: &str = "Ployz.Trash.Sweep";
 pub const PREVIEW_CLOSE_ROUTE: &str = "Ployz.Preview.Close";
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
@@ -311,6 +312,12 @@ pub struct MirrorHold {
     pub name: DockerVolumeName,
     pub tag: String,
     pub snapshots: Vec<Snapshot>,
+}
+
+/// Record a person's signature on the Trash entry that holds the copy `deleted` was.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SignTrashRequest {
+    pub deleted: ployz_core::VolumeIncarnation,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
