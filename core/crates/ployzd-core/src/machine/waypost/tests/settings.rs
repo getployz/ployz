@@ -893,7 +893,7 @@ async fn fill(local: &LocalMachine, total: usize) {
             let facts = (held..total)
                 .map(|n| {
                     let value = Value::Certificate {
-                        host: CertificateHost::parse(&format!("n{n}.example.com")).unwrap(),
+                        host: CertificateHost::parse(format!("n{n}.example.com")).unwrap(),
                         fingerprint: Some(CertificateFingerprint([1; 32])),
                     };
                     let item = Setting::issue(store.record(), 1, BTreeSet::new(), value).unwrap();
@@ -958,6 +958,11 @@ async fn a_signed_end_lands_on_every_server_when_the_settings_history_is_full() 
             record.history.digest()
         );
     }
+    let gone = c.local.record().id();
+    forget(&a.local, gone).await;
+    let record = a.local.record();
+    assert!(record.assignments().iter().all(|row| row.id != gone));
+    assert_eq!(record.held_rule(end.rule), Ok(Some(end)));
     for site in [a, b, c] {
         site.router.shutdown().await.unwrap();
     }
