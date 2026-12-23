@@ -610,7 +610,8 @@ async fn estimate(programs: &Programs, args: &[String]) -> Result<Option<u64>, R
 }
 
 /// Whether the `toguid` or `fromguid` that `zfs send -v -t` prints for a token is a
-/// snapshot missing from `snapshots`, this Machine's `(name, guid)` listing.
+/// snapshot missing from `snapshots`, this Machine's `(name, guid)` listing. A bookmark can
+/// stand in for the base alone.
 fn names_a_missing_snapshot<'a>(
     contents: impl Iterator<Item = &'a str>,
     snapshots: &[(&str, &str)],
@@ -619,14 +620,15 @@ fn names_a_missing_snapshot<'a>(
         .filter_map(|line| {
             let line = line.trim();
             line.strip_prefix("toguid = 0x")
-                .or_else(|| line.strip_prefix("fromguid = 0x"))
+                .map(|hex| (hex, true))
+                .or_else(|| Some((line.strip_prefix("fromguid = 0x")?, false)))
         })
-        .filter_map(|hex| u64::from_str_radix(hex, 16).ok())
-        .filter(|guid| *guid != 0)
-        .any(|guid| {
-            !snapshots
-                .iter()
-                .any(|(_, held)| held.parse::<u64>() == Ok(guid))
+        .filter_map(|(hex, target)| Some((u64::from_str_radix(hex, 16).ok()?, target)))
+        .filter(|(guid, _)| *guid != 0)
+        .any(|(guid, target)| {
+            !snapshots.iter().any(|(name, held)| {
+                held.parse::<u64>() == Ok(guid) && !(target && name.contains('#'))
+            })
         })
 }
 
@@ -799,7 +801,7 @@ begin() {
 }
 case "$*" in
   'list -H -o name -t filesystem') printf 'old\nold/ployz\nold/ployz/data\ntank\ntank/ployz\ntank/ployz/data\ntank/ployz-mirror/other\ntank/ployz-mirror/slotted\ntank/ployz-mirror/slotted/fs\ntank/ployz/flaky\n' ;;
-  'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/data') printf 'tank/ployz/data@w-1-1\t11\ntank/ployz/data@w-1-2\t12\n' ;;
+  'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/data') printf 'tank/ployz/data@w-1-1\t11\ntank/ployz/data@w-1-2\t12\ntank/ployz/data#spent\t13\n' ;;
   'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz-mirror/slotted/fs') printf 'tank/ployz-mirror/slotted/fs@w-1-1\t21\ntank/ployz-mirror/slotted/fs@w-1-2\t22\n' ;;
   'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/flaky') printf 'tank/ployz/flaky@w-1-2\t12\n'; echo 'cannot iterate snapshots: I/O error' >&2 ;;
   'send -c tank/ployz/data@w-1-2') begin 12
@@ -817,6 +819,7 @@ case "$*" in
   'send -nvP -t token-missing') printf 'resume token contents:\n\ttoname = tank/ployz/data@w-1-3\n' ;;
   'send -nvP -t token-child') printf 'resume token contents:\n\ttoname = tank/ployz/data/child@w-1-2\n' ;;
   'send -nvP -t token-pruned') printf 'resume token contents:\nnvlist version: 0\n\tfromguid = 0x1f\n\ttoguid = 0xc\n\ttoname = tank/ployz/data@w-1-2\ncannot resume send: incremental source 0x1f no longer exists\n' >&2; exit 1 ;;
+  'send -nvP -t token-spent') printf 'resume token contents:\nnvlist version: 0\n\ttoguid = 0xd\n\ttoname = tank/ployz/data@w-1-0\ncannot resume send: used in the initial send no longer exists\n' >&2; exit 1 ;;
   'send -nvP -t token-io') printf 'resume token contents:\nnvlist version: 0\n\tfromguid = 0xb\n\ttoguid = 0xc\n\ttoname = tank/ployz/data@w-1-2\ncannot resume send: incremental source 0xb no longer exists\n' >&2; exit 1 ;;
   'send -t token-other') printf 'unrelated stream' ;;
   'list -H -o name,guid -t snapshot,bookmark -d 1 tank/ployz/born') printf 'tank/ployz/born@w-1-2\t12\n' ;;
@@ -1150,10 +1153,13 @@ esac
         // send, so a stale token must not read as this Machine failing.
         let dir = TestDir::new("ployzd-volume-send");
         let (base, shutdown) = start(&dir, POOLS).await;
-        let (status, body) = get(&base, "/volume-send/data?target=w-1-2&token=token-pruned").await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-        assert!(body.contains("no longer exists"), "{body}");
-        assert!(!body.contains("token-pruned"), "{body}");
+        for token in ["token-pruned", "token-spent"] {
+            let path = format!("/volume-send/data?target=w-1-2&token={token}");
+            let (status, body) = get(&base, &path).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+            assert!(body.contains("no longer exists"), "{body}");
+            assert!(!body.contains(token), "{body}");
+        }
         // A lookup that failed while this writer still holds both snapshots is this
         // Machine's failure, whatever ZFS says, and the puller must keep its copy.
         let (status, body) = get(&base, "/volume-send/data?target=w-1-2&token=token-io").await;
