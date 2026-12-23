@@ -2,7 +2,8 @@
 //! deploys only what a person signed, each change under a Deploy lease on every Server it
 //! touches, and keeps nothing once it returns.
 //!
-//! A signed plan is specs with the versions a person signed for them. A push names a
+//! A signed plan is specs with the versions a person signed for them. A rule hand-off gives
+//! every Server a signed automatic deploy rule names that rule, and deploys nothing. A push names a
 //! commit of a branch: for each rule the Servers hold for that branch, a rule Server builds
 //! the commit from the spec the rule carries. A tag follow deploys, for each Service a
 //! registry rule covers and a Server runs, the digest its tag names now. Every Server checks
@@ -10,6 +11,7 @@
 //! widen one.
 //!
 //! ```text
+//!   Rules ──▶ each Server a rule names holds it
 //!   Signed ──────────────────────────────────┐
 //!   Push ───▶ list rules ─▶ a Server builds ─┼─▶ plan ─▶ leases ─▶ confirm ─▶ release
 //!   Follow ─▶ list rules ─▶ pin each tag ────┘
@@ -24,8 +26,8 @@ use std::{
 
 use ployz_core::{
     DeployIntent, DeployOutcome, DockerVolumeName, ExecutionError, GithubToken, MachineId,
-    Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId, ServiceAttempt,
-    ServiceName, ServiceRemovals,
+    Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId, RuleInstall,
+    ServiceAttempt, ServiceName, ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
 };
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,7 @@ use ts_rs::TS;
 use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, Leases};
 use crate::deploy::{Approvals, Approved, RuleProofs, cleanup::fresh_run, pipeline};
+pub use rules::{RuleBranch, RuleHandedOut, RuleMissed};
 
 /// How long a Server keeps this run's lease without a renewal.
 const LEASE_TTL: Duration = Duration::from_secs(30);
@@ -63,6 +66,9 @@ pub enum Drive {
         #[ts(optional, as = "Option<BTreeMap<DockerVolumeName, MachineId>>")]
         first_copies: BTreeMap<DockerVolumeName, MachineId>,
     },
+    /// Automatic deploy rules a person signed, each handed to every Server it names. It
+    /// deploys nothing, so a run that ends here leaves no Service halfway.
+    Rules { rules: Vec<RuleInstall> },
     Push {
         repository_id: u64,
         branch: String,
@@ -79,6 +85,8 @@ pub enum Drive {
 
 #[derive(Debug, Serialize, TS)]
 pub struct DriveReport {
+    /// Where each rule a hand-off brought is held, and every Server it missed.
+    pub rules: Vec<RuleHandedOut>,
     pub deploys: Vec<DriveDeploy>,
 }
 
@@ -118,13 +126,21 @@ impl Ended {
 }
 
 /// # Errors
-/// Returns only when the Servers can't be listed; every later failure is a run's outcome.
+/// Returns only when the Servers can't be listed, a signed plan asks nothing, or a hand-off
+/// brings a rule that doesn't parse or too many, before anything changed; every later
+/// failure is a run's outcome.
 pub async fn drive(
     client: &mut Client,
     drive: Drive,
     cancellation: &CancellationToken,
 ) -> Result<DriveReport, RpcError> {
     let deploys = match drive {
+        Drive::Rules { rules } => {
+            return Ok(DriveReport {
+                rules: rules::hand_out(client, rules).await?,
+                deploys: Vec::new(),
+            });
+        }
         Drive::Signed {
             namespace,
             specs,
@@ -132,6 +148,11 @@ pub async fn drive(
             removals,
             first_copies,
         } => {
+            if specs.is_empty() && removals.is_empty() {
+                return Err(RpcError::invalid_argument(
+                    "This plan has nothing to deploy or remove.",
+                ));
+            }
             let approvals = Approvals::signed(versions, RuleProofs::default());
             let ended = deploy(
                 client,
@@ -163,7 +184,10 @@ pub async fn drive(
         }
         Drive::Follow => rules::follow(client, cancellation).await?,
     };
-    Ok(DriveReport { deploys })
+    Ok(DriveReport {
+        rules: Vec::new(),
+        deploys,
+    })
 }
 
 /// The rules the Servers hold that deploy each push to `branch` of `repository_id`.
@@ -197,10 +221,7 @@ async fn deploy(
             .chain(&removals)
             .map(|name| ServiceAttempt { name: name.clone() })
             .collect(),
-        prune: match removals.is_empty() {
-            true => PruneScope::default(),
-            false => PruneScope::Removals,
-        },
+        prune: PruneScope::Removals,
         removals: ServiceRemovals::from_names(removals),
         placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
         ..PlanOptions::default()

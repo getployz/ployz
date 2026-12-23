@@ -74,6 +74,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "skipped: a Server asks its peers before it makes a copy, and one that doesn't serve the call remembers no version",
     ),
     (
+        "ployz.service.versions.apply.v1",
+        "skipped: a deploy tells each Server of an approval that makes no copy, and one that doesn't serve the call keeps accepting it",
+    ),
+    (
         "ployz.service.deploy-history.v1",
         "refused legibly: nothing reads deploy history yet, and an older daemon refuses the unknown call, naming the capability",
     ),

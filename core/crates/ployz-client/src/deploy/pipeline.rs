@@ -378,6 +378,7 @@ impl Approved {
         census: CensusTail,
     ) -> DeployOutcome<ExecutionError> {
         let run = run.unwrap_or_else(super::cleanup::fresh_run);
+        Box::pin(self.apply_uncopied(preview)).await;
         Box::pin(super::exec::execute_with_switch_commit(
             preview,
             &run,

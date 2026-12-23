@@ -344,6 +344,14 @@ impl DeployPlan {
         &self.operations
     }
 
+    /// The Servers the snapshot saw a copy of `service` In on.
+    pub(super) fn serving(&self, service: &ServiceName) -> BTreeSet<MachineId> {
+        (self.facts.serving.iter())
+            .filter(|(key, _)| key.namespace == self.preview.namespace && key.name == *service)
+            .flat_map(|(_, copies)| copies.values().copied())
+            .collect()
+    }
+
     /// Every Server this plan's run sends a change to: each operation's, the source each
     /// hand-over pulls from, each Server an asked snapshot is taken on, and each Server a
     /// stop-first hand-off of an earlier run is restored on. A run that leases Servers

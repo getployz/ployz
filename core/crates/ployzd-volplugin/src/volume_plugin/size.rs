@@ -15,20 +15,19 @@ use ployz_core::{
 use ployz_decide::volume_size::{Refused, SizeFacts, SizePlan, size_plan};
 
 use super::{PluginError, VolumeName, VolumeStorage, storage::Held};
+use crate::volume_copy::SizeSetRequest;
 
 impl VolumeStorage {
     async fn set_size(
         &self,
-        request: &SetVolumeSizeRequest,
+        SizeSetRequest { size, signed }: SizeSetRequest,
     ) -> Result<SetVolumeSizeReply, RpcError> {
-        let name = VolumeName::try_from(&request.name)?;
-        let wanted = request.maximum_bytes;
-        let allow_shrink = request.allow_shrink;
+        let name = VolumeName::try_from(&size.name)?;
         let admission = self.admit_mutation().await?;
         let storage = self.clone();
         tokio::spawn(async move {
             let _admission = admission;
-            storage.set_size_admitted(&name, wanted, allow_shrink).await
+            storage.set_size_admitted(&name, &size, signed).await
         })
         .await
         .unwrap_or_else(|error| Err(RpcError::internal(error.to_string())))
@@ -37,8 +36,12 @@ impl VolumeStorage {
     async fn set_size_admitted(
         &self,
         name: &VolumeName,
-        wanted: ProvisionedVolumeMaximumBytes,
-        allow_shrink: bool,
+        &SetVolumeSizeRequest {
+            maximum_bytes: wanted,
+            allow_shrink,
+            ..
+        }: &SetVolumeSizeRequest,
+        signed: bool,
     ) -> Result<SetVolumeSizeReply, RpcError> {
         let _pool_guard = self.pool.lock_mutation().await?;
         let not_found = || {
@@ -120,7 +123,7 @@ impl VolumeStorage {
                 referenced = ployz_core::Bytes(held.referenced_bytes()),
             ))),
             SizePlan::Shrink => {
-                self.shrink_bound(&held, wanted.get())
+                self.shrink_bound(&held, wanted.get(), signed)
                     .await
                     ?;
                 Ok(SetVolumeSizeReply {
@@ -195,7 +198,7 @@ fn refuse(
 
 pub(super) async fn set_volume_size(
     State(storage): State<VolumeStorage>,
-    Json(request): Json<SetVolumeSizeRequest>,
+    Json(request): Json<SizeSetRequest>,
 ) -> Json<Result<SetVolumeSizeReply, RpcError>> {
-    Json(storage.set_size(&request).await)
+    Json(storage.set_size(request).await)
 }

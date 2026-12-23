@@ -464,6 +464,7 @@ mod tests {
     mod holders_tests;
     mod seed_tests;
     mod size_tests;
+    mod snapshot_tests;
     mod trash_tests;
 
     use fake_zfs::{USABLE_POOL, fake_zfs, fake_zfs_seeding};

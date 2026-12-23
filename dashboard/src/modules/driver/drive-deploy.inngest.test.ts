@@ -1,3 +1,4 @@
+import type { DriveReport, MachineId } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
@@ -12,17 +13,21 @@ const asked = {
 type Requested = ReturnType<typeof driveRequested.create>;
 type Step = Parameters<typeof executeDriveDeploy>[0]["step"];
 
-/** Runs the job on `event`, with the drive ending as `result`; how long it slept and the events it sent. */
-async function drive(event: Requested, result: DriveResult) {
+/** Runs the job on `event`, with the drive ending as `result`; how long it slept, the events it sent and why it failed. */
+async function drive(event: Requested, result: DriveResult | Error) {
   const slept: number[] = [];
   const sent: Requested[] = [];
   const step = asTestDouble<Step>()({
-    run: async () => result,
+    run: async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    },
     sleep: async (_id: string, ms: number) => { slept.push(ms); },
-    sendEvent: async (_id: string, again: Requested) => { sent.push(again); },
+    sendEvent: async (_id: string, events: Requested | Requested[]) => { sent.push(...[events].flat()); },
   });
-  await executeDriveDeploy({ event, step }, () => Promise.reject(new Error("the step answers for the drive")));
-  return { slept, sent };
+  const error = await executeDriveDeploy({ event, step }, () => Promise.reject(new Error("the step answers for the drive")))
+    .then(() => undefined, (cause: unknown) => cause);
+  return { slept, sent, error };
 }
 
 it("drives a push again, as a request of its own, each time a read limit made it wait", async () => {
@@ -35,5 +40,48 @@ it("drives a push again, as a request of its own, each time a read limit made it
   }
   // Inngest drops an event whose ID it has seen.
   expect(new Set(events.map((event) => event.id)).size).toBe(3);
-  expect(await drive(events[2] as Requested, { skipped: "no_rule" })).toEqual({ slept: [], sent: [] });
+  expect(await drive(events[2] as Requested, { skipped: "no_rule" })).toEqual({ slept: [], sent: [], error: undefined });
+});
+
+const [m1, m2] = ["m1" as MachineId, "m2" as MachineId];
+const plan = { namespace: "shop", specs: [{ name: "db" }], versions: [{}], shipped: "{}" };
+const handOff = (withPlan: boolean) => driveRequested.create({
+  organizationId: "org", key: "signed:one", lane: "org:signed:one",
+  ask: { kind: "signed_rules", rules: [{}], plan: withPlan ? plan : undefined },
+});
+/** One Server of two took the rule for main, unless `held` says otherwise. */
+const handedOut = (held: MachineId[] = [m1]): DriveResult => ({ report: {
+  rules: [{ rule: "r1", generation: 1, branch: { repository_id: 42, branch: "main" }, held, missed: [{ machine: m2, name: "web-2", message: "didn't answer" }] }], deploys: [],
+} });
+const deployed = (ended: DriveReport["deploys"][number]["ended"]): DriveResult => ({ report: { rules: [], deploys: [{ namespace: "shop", ended }] } });
+const headShipped = { data: { lane: asked.lane, ask: { kind: "head", repositoryId: 42, branch: "main" } } };
+
+it("queues the plan signed beside a rule as an ordinary signed drive, once, and ships the branch only after that plan landed", async () => {
+  const { sent } = await drive(handOff(true), handedOut());
+  const ships = [{ repositoryId: 42, branch: "main" }];
+  expect(sent.map((event) => event.data)).toEqual([{ organizationId: "org", key: "signed:one:plan", lane: "org:signed:one", ask: { kind: "signed", ...plan, ships } }]);
+  // A run that repeats the send repeats the ID, and Inngest drops the second.
+  expect((await drive(handOff(true), handedOut())).sent[0]?.id).toBe(sent[0]?.id);
+  expect(sent[0]?.id).not.toBe(handOff(true).id);
+
+  const queued = sent[0] as Requested;
+  expect((await drive(queued, deployed({ status: "unchanged" }))).sent).toMatchObject([headShipped]);
+  expect((await drive(queued, deployed({ status: "refused", message: "no" }))).sent).toEqual([]);
+});
+
+it("queues the plan also when no Server took the rule or the hand-out failed, with no branch to ship, and fails the run that failed", async () => {
+  const alone = [{ data: { ask: { kind: "signed", ...plan } } }];
+  const missed = await drive(handOff(true), handedOut([]));
+  expect(missed.sent).toMatchObject(alone);
+  expect(missed.sent[0]?.data.ask).not.toHaveProperty("ships");
+
+  const failed = await drive(handOff(true), new Error("rules[0] isn't a rule"));
+  expect(failed.sent).toMatchObject(alone);
+  expect(failed.sent[0]?.data.ask).not.toHaveProperty("ships");
+  expect(failed.error).toMatchObject({ message: "rules[0] isn't a rule" });
+});
+
+it("ships a rule's branch straight away when no plan came with it, once a Server holds the rule", async () => {
+  expect((await drive(handOff(false), handedOut())).sent).toMatchObject([headShipped]);
+  expect((await drive(handOff(false), handedOut([]))).sent).toEqual([]);
 });

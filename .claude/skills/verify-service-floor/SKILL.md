@@ -9,12 +9,13 @@ covers:
   - core/crates/ployz-decide/src/service_floor.rs: admit, admits, keys_stand, raise, Raise, Signature
   - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::admitted_by
   - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by, put_created, set_rotation_from
-  - core/crates/ployzd-core/src/docker/version_ledger.rs: made, went_in, recall, catch_up
+  - core/crates/ployzd-core/src/docker/service_versions.rs: rewrite
+  - core/crates/ployzd-core/src/docker/version_ledger.rs: made, applied, went_in, recall, catch_up
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs: AdmittedBy, AdmittedSpec, AdmittedSpec::still_holds, KeptSelected, Standing, Standing::admits, approved_versions, versions_admit, operator_start_refusal, full_access, Checked::start_checked
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog, ConsumptionLog::raise_floors, ConsumptionLog::admit_versions, floor_key
   - core/crates/ployzd-core/src/machine/local_machine/container.rs
   - core/crates/ployzd-core/src/machine/local_machine/forget.rs: forget_versions
-  - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: without_replaced
+  - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: without_replaced, apply_versions, kept_with
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
   - core/crates/ployzd-core/src/mesh_peer.rs: peer_version_memories
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: rule_deploy_admitted, rule_floor, issued_floor
@@ -45,7 +46,7 @@ A check holds to the floor it read. A forget acknowledged between a passing read
 
 ## A replaced version
 
-The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores every order of up to four Deploys of three versions on two Servers, one at a time as the lease holds them, each finishing, dying partway or failing and putting the old copies back, with a person removing copies in between. Each check reads both Servers' ledgers and calls `ployz_decide::replaced_version::replaced`. Its properties:
+The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores every order of up to four Deploys of three versions on two Servers, one at a time as the lease holds them, each finishing, dying partway or failing and putting the old copies back, with a person removing copies in between, and a version changing a copy without making one, as a new limit does. Each check reads both Servers' ledgers and calls `ployz_decide::replaced_version::replaced`. Its properties:
 
 - No Server makes a copy under a version a finished Deploy of another replaced.
 - A version with a copy on any Server still makes copies on both.
@@ -53,7 +54,7 @@ The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores e
 - A version whose Deploy failed can be deployed again.
 - The version that went In last still makes copies, even from none.
 
-`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, counting a creation or the time a copy went In as the takeover, or not counting a Restore as a run. Out of scope: clocks that differ between Servers, and a Server that is gone or runs an earlier release and so remembers nothing.
+`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, counting a creation or the time a copy went In as the takeover, not counting a Restore as a run, not recording a version that made no copy, counting it again each time it is sent, or ending it while the copy it changed is still there. Out of scope: clocks that differ between Servers, and a Server that is gone or runs an earlier release and so remembers nothing.
 
 ## Run it
 
