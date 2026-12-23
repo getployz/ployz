@@ -1,5 +1,6 @@
 import type { JsonValue, Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { Schema } from "effect";
+import { bytesText } from "#/lib/size";
 import { configText } from "#/modules/live-cluster/settings-values";
 
 const FIELD_NAMES = {
@@ -36,7 +37,7 @@ type SpecValue = RequestedServiceSpec[keyof RequestedServiceSpec] | RequestedSer
 const shownFile = (content: ReadonlyArray<number> | null) => {
   if (content === null) return "unset";
   if (content.length === 0) return "empty";
-  return configText(content) ?? `${content.length} bytes that aren't text`;
+  return configText(content) ?? `a file of ${bytesText(content.length)} that isn't text`;
 };
 
 const UNSET = new Set(["null", "[]", "{}"]);
