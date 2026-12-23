@@ -282,7 +282,9 @@ pub enum Error {
     TrashIntoRefused(ployz_core::authority::AuthorityRefusal),
     /// Device enforcement refused an Operator's delete of a Volume that has no Trash without a
     /// person's approval of that copy on this Server.
-    #[error("This Server deletes a volume that skips the Trash only with your approval: {0}")]
+    #[error(
+        "This Server deletes a volume that skips the Trash only from an approved device or over SSH: {0}"
+    )]
     VolumeDeleteRefused(ployz_core::authority::AuthorityRefusal),
     #[error("{}", removal_refusal(.0))]
     RemovalRefused(ployz_core::authority::AuthorityRefusal),

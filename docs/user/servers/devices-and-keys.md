@@ -176,25 +176,22 @@ the key's Ployz Cloud token: revoke it under **Organization → Tokens**.
 
 ## What needs an approved device
 
-Each server checks these itself, whoever asks:
+Each server checks these itself:
 
 - **Deploys.** A server runs a service only from a spec an approved device or your passkey signed,
   or under an [automatic deploy rule](../builds/overview.md). See
   [Deploy from an approved device](../deploy/deployments.md#deploy-from-the-cli).
 - **Builds.** A server runs a build only when an approved device started it or a rule covers it.
-  See [How builds work](../builds/overview.md).
 - **Joins.** See [Approve a join](add-a-server.md#approve-a-join).
 - **`exec`, `service port-forward`, and approving or removing devices.** These need a direct
   connection from an approved device, or SSH to the server. Whoever can SSH into one server as root
   can approve a device on all of them.
-- **An exact release.** Ployz Cloud can only follow `stable` or `beta`, and never downgrades. See
-  [Upgrade your servers](upgrade-servers.md#upgrade-your-servers).
-- **Deleting a volume that skips the Trash.** A
-  [volume a server kept](../services/services.md#delete-the-volumes-a-server-kept) is gone for good
-  once deleted, so it takes an approved device or SSH.
+- **An exact release.** Ployz Cloud can only
+  [follow `stable` or `beta`](upgrade-servers.md#upgrade-your-servers), and never downgrades.
+- **Deleting a [volume a server kept](../services/services.md#delete-the-volumes-a-server-kept).**
+  It takes an approved device or SSH.
 - **Removing or forgetting a server.** It takes an approved device, SSH, or your passkey for that
   one removal. A CI or agent key approves none.
 
-These need no signature, only the yes they already ask for: restarting, stopping and starting a
-service, and upgrading servers along your release channel. For agents, see
-[Permissions](../account/permissions.md).
+Restarting, stopping or starting a service and upgrading along your release channel need no
+signature. For agents, see [Permissions](../account/permissions.md).

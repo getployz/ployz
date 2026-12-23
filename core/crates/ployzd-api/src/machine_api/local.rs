@@ -1706,9 +1706,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::VolumeDeleteRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,
             &error,
-            &Gate::new(ployz_core::VOLUME_DELETE_APPROVAL_CAPABILITY).next(
-                "ployz server volumes prune from an approved device for a kept volume, or docker volume rm on the Server",
-            ),
+            &Gate::new(ployz_core::VOLUME_DELETE_APPROVAL_CAPABILITY).next("ployz login"),
         )),
         LocalMachineError::RemovalRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,
