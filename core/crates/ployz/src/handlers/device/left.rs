@@ -1,11 +1,12 @@
-use ployz_core::SealingPublicKey;
+use clap::ArgMatches;
 use ployz_core::authority::{KeyChange, KeyRef, KeyStep, Signed};
+use ployz_core::{DeviceKey, RpcErrorCode, SealingPublicKey};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::super::Error;
 use super::super::key::members::Bundle;
+use super::super::{Error, config_path, leaf_matches};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::cloud::login::LoginError;
@@ -77,7 +78,76 @@ pub(super) fn show(removals: &Removals) {
     }
 }
 
+/// One line per key in `signable`, named as `device ls` names it.
+fn key_lines<'a>(
+    signable: impl IntoIterator<Item = (&'a str, &'a [KeyRef])>,
+    own: DeviceKey,
+) -> Vec<String> {
+    let named = |key: &KeyRef| match key {
+        KeyRef::Signing { key } if *key == own => {
+            format!("device {} (this computer)", key.check_code())
+        }
+        KeyRef::Signing { key } => format!("device {}", key.code()),
+        KeyRef::Passkey { key } => format!("passkey {}", key.check_code()),
+        KeyRef::Client { .. } => format!("key {}", key.code()),
+    };
+    signable
+        .into_iter()
+        .flat_map(|(email, keys)| {
+            keys.iter()
+                .map(move |key| format!("{email}: {}", named(key)))
+        })
+        .collect()
+}
+
+/// Show every key about to be removed, and ask. Ployz Cloud says whose keys these are, so the
+/// person reads them before this computer signs.
+fn confirm(root: &ArgMatches, signable: &[Signable], own: DeviceKey) -> Result<(), Error> {
+    let lines = key_lines(
+        signable
+            .iter()
+            .map(|left| (left.email.as_str(), left.keys.as_slice())),
+        own,
+    );
+    for line in &lines {
+        ui::note(line);
+    }
+    let leaf = leaf_matches(root);
+    if signable
+        .iter()
+        .any(|left| left.keys.contains(&KeyRef::Signing { key: own }))
+    {
+        super::warn_own(&crate::device::key::path(&config_path(leaf)?));
+    }
+    if leaf.get_flag("yes") {
+        return Ok(());
+    }
+    let what = match lines.len() {
+        1 => "this key".to_owned(),
+        count => format!("these {count} keys"),
+    };
+    ui::confirm(
+        &format!("Remove {what} from every server?"),
+        |why| {
+            Error::detailed(
+                RpcErrorCode::ConfirmationRequired,
+                format!("Removing {what} needs your yes, and {why}. Nothing removed."),
+                json!({ "keys": lines }),
+            )
+            .hint(crate::cli::Rerun::again(root).switch("yes"))
+        },
+        "Nothing removed.",
+    )
+}
+
+struct Signable {
+    user_id: String,
+    email: String,
+    keys: Vec<KeyRef>,
+}
+
 pub(super) async fn remove(
+    root: &ArgMatches,
     credential: &Credential,
     signing: &DeviceSigning,
     out: ui::Answer,
@@ -93,9 +163,16 @@ pub(super) async fn remove(
         .removals
         .iter()
         .filter(|removal| !removal.keys.is_empty())
-        .map(|removal| (removal.user_id.clone(), removal.keys.clone()))
+        .map(|removal| Signable {
+            user_id: removal.user_id.clone(),
+            email: removal.email.clone(),
+            keys: removal.keys.clone(),
+        })
         .collect::<Vec<_>>();
-    for (user_id, keys) in signable {
+    if !signable.is_empty() {
+        confirm(root, &signable, signing.device_key())?;
+    }
+    for Signable { user_id, keys, .. } in signable {
         let changes = keys
             .into_iter()
             .map(|key| KeyChange::Remove { key })

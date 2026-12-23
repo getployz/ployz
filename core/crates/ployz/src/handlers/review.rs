@@ -142,7 +142,9 @@ pub(super) fn diff(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         });
         Ok(out.fanout("diff", &answer, &gaps, || {
             ui::rows(&table);
-            if let Some(conflict) = landed.conflicts.first() {
+            if let Some(conflict) =
+                (landed.conflicts.iter()).find(|conflict| conflict.kind != ConflictKind::Unread)
+            {
                 ui::hint(&Hint::Next(format!("ployz discard {}", conflict.service)));
             }
         })?)

@@ -337,6 +337,12 @@ impl RuntimeView {
             .map(|((_, key), _)| key.as_str())
     }
 
+    /// Whether a row of `kind` exists that never decoded here, so nothing is known of it.
+    #[must_use]
+    pub fn unknown(&self, kind: RowKind) -> bool {
+        (self.slots.iter()).any(|((slot_kind, _), slot)| *slot_kind == kind && slot.row.is_none())
+    }
+
     /// The Machines whose replicated record decodes now. One whose record has since
     /// stopped decoding is left out, though its last good row stays in [`Self::machines`].
     pub fn decoded_machines(&self) -> impl Iterator<Item = &MachineRow> {
