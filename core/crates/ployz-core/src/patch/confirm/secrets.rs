@@ -105,8 +105,7 @@ impl Opened {
     }
 
     /// The lines naming what this opens and whose it is. A value of the Service's own makes
-    /// none, unless the Service starts with it: nothing tells a value sealed for a new
-    /// identity from one sealed for a Service the Servers no longer list.
+    /// none, unless the Service starts with it.
     pub(super) fn lines(
         &self,
         service: &LineService,

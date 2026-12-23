@@ -108,8 +108,8 @@ pub enum SignedLine {
         shared: bool,
         keys: Vec<String>,
     },
-    /// The Service had no Sealed values and starts with these, under an identity no Server
-    /// lists: fresh ones, or a removed Service's. Nothing here tells which.
+    /// The Service had no Sealed values and starts with these, sealed under an identity no
+    /// listed Service has.
     Saved {
         service: LineService,
         keys: Vec<String>,
