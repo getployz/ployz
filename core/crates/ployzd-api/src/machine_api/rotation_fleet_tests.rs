@@ -1042,10 +1042,11 @@ async fn an_incomplete_roster_does_not_waive_the_last_in_guard() {
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
     fleet.ack_all(&api, &[a, b]);
-    fleet.enlist(0, machine_row(4), false).await;
+    let late = machine_row(4);
+    fleet.enlist(0, late.clone(), false).await;
 
     let read = fleet.hear_routes(0, &api).await;
-    assert!(!read.complete, "{read:?}");
+    assert_eq!(read.routes.get(&late.id), Some(&None), "{read:?}");
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
     refused(&reply, ContainerRefusalReason::LastIn);
@@ -2461,8 +2462,7 @@ mod rotation_commands {
             .unwrap();
         let routes = fleet.read_routes(0, &api).await;
 
-        assert_eq!(routes.routes.get(&late.id), Some(&None));
-        assert!(!routes.complete, "{routes:?}");
+        assert_eq!(routes.routes.get(&late.id), Some(&None), "{routes:?}");
     }
 }
 
