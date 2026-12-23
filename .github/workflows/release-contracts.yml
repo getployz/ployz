@@ -26,7 +26,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
 
 env:
   # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.

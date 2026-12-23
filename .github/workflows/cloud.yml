@@ -39,33 +39,32 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
+  actions: read
 
 defaults:
   run:
     working-directory: dashboard
-
-env:
-  # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
-  # Missing credentials (including fork PRs) select the GitHub-cache fallback.
-  KACHE_WRITER: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
-  KACHE_GITHUB_WRITES: merge_group,schedule
-  KACHE_S3_BUCKET: >-
-    ${{ ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
-        ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
-        vars.KACHE_S3_BUCKET || '' }}
-  KACHE_S3_REGION: ${{ vars.KACHE_S3_REGION || 'auto' }}
-  KACHE_S3_ENDPOINT: ${{ vars.KACHE_S3_ENDPOINT }}
-  KACHE_S3_ACCESS_KEY_ID: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID }}
-  KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
-  # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
-  KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
 
 jobs:
   sdk:
     name: SDK
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
+      # Missing credentials (including fork PRs) select the GitHub-cache fallback.
+      KACHE_WRITER: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+      KACHE_GITHUB_WRITES: merge_group,schedule
+      KACHE_S3_BUCKET: >-
+        ${{ ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
+            ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
+            vars.KACHE_S3_BUCKET || '' }}
+      KACHE_S3_REGION: ${{ vars.KACHE_S3_REGION || 'auto' }}
+      KACHE_S3_ENDPOINT: ${{ vars.KACHE_S3_ENDPOINT }}
+      KACHE_S3_ACCESS_KEY_ID: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID }}
+      KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
+      # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
+      KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
     outputs:
       name: ${{ steps.lookup.outputs.name }}
       run-id: ${{ steps.lookup.outputs.run-id }}
@@ -125,10 +124,6 @@ jobs:
       matrix:
         part: ${{ fromJSON(inputs.image-only && '["build"]' || '["build", "1", "2", "3"]') }}
     timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: write
-      packages: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
