@@ -1,20 +1,23 @@
-//! What the Servers' rules deploy: a push to a GitHub rule's branch, built by a rule Server,
-//! and the tags of a registry rule's Services.
+//! Handing the Servers a rule, and what the rules they hold deploy: a push to a GitHub
+//! rule's branch, built by a rule Server, and the tags of a registry rule's Services.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
+use futures_util::future::join_all;
 use ployz_build::remote::{SourceAuthority, SourceBuild};
 use ployz_core::{
     BUILD_REPOSITORY_PREFIX, BUILD_SOURCE_HELD_RULE_CAPABILITY, EnvironmentValues, GithubToken,
-    ListRulesRequest, MachineId, MachineTarget, Namespace, RequestedServiceSpec, RpcError, RuleId,
-    ServiceName,
+    HoldRuleRequest, ListRulesRequest, MachineId, MachineName, MachineTarget, Namespace,
+    RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceName,
     authority::{
         AutoDeployRule, BuildStage, CommitSha, KeptRule, RuleEvidence, RuleProof, Signed,
         rule::RuleEvent,
     },
     error_chain, op,
 };
+use serde::Serialize;
 use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
 
 use super::{DriveDeploy, Ended};
 use crate::cluster::Call;
@@ -26,6 +29,101 @@ pub(super) struct Push {
     pub(super) branch: String,
     pub(super) commit: CommitSha,
     pub(super) reader: Option<GithubToken>,
+}
+
+/// Where one signed rule is held once a drive handed it to every Server it names.
+#[derive(Debug, Serialize, TS)]
+pub struct RuleHandedOut {
+    pub rule: RuleId,
+    pub generation: u64,
+    /// The branch whose pushes it deploys; `None` for a registry rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<RuleBranch>,
+    pub held: BTreeSet<MachineId>,
+    /// Every Server the rule names that doesn't hold it. One that comes back takes it from
+    /// the others.
+    pub missed: Vec<RuleMissed>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct RuleBranch {
+    pub repository_id: u64,
+    pub branch: String,
+}
+
+/// A Server that didn't take a rule that names it.
+#[derive(Debug, Serialize, TS)]
+pub struct RuleMissed {
+    pub machine: MachineId,
+    /// `None` for one the Cluster no longer lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<MachineName>,
+    pub message: String,
+}
+
+/// Hand each of `installs` to every Server it names.
+pub(super) async fn hand_out(
+    client: &mut Client,
+    installs: Vec<RuleInstall>,
+) -> Result<Vec<RuleHandedOut>, RpcError> {
+    let installs = (installs.into_iter())
+        .map(|install| {
+            let body = (install.rule.open())
+                .map_err(|error| RpcError::invalid_argument(error_chain::inline(&error)))?;
+            Ok((install, body))
+        })
+        .collect::<Result<Vec<_>, RpcError>>()?;
+    let names: BTreeMap<MachineId, MachineName> = (client.machines().await)
+        .map_err(crate::connect::rpc_error)?
+        .into_iter()
+        .map(|observed| (observed.machine.id, observed.machine.name))
+        .collect();
+    let mut handed_out = Vec::new();
+    for (install, body) in installs {
+        let answers = join_all(body.machines.iter().map(|&machine| {
+            let (mut client, install) = (client.clone(), install.clone());
+            async move {
+                let target = MachineTarget::from(&machine);
+                let answer = client
+                    .call::<op::HoldRule>(
+                        HoldRuleRequest { install },
+                        Call::converging()
+                            .to(&target)
+                            .budget(crate::connect::target_read_timeout()),
+                    )
+                    .await;
+                (machine, answer)
+            }
+        }))
+        .await;
+        let mut held = BTreeSet::new();
+        let mut missed = Vec::new();
+        for (machine, answer) in answers {
+            match answer {
+                Ok(_) => {
+                    held.insert(machine);
+                }
+                Err(error) => missed.push(RuleMissed {
+                    machine,
+                    name: names.get(&machine).cloned(),
+                    message: error_chain::row(&error),
+                }),
+            }
+        }
+        handed_out.push(RuleHandedOut {
+            rule: body.rule,
+            generation: body.generation,
+            branch: body.source.github().map(|source| RuleBranch {
+                repository_id: source.repository_id,
+                branch: source.branch.clone(),
+            }),
+            held,
+            missed,
+        });
+    }
+    Ok(handed_out)
 }
 
 /// One rule's newest generation the Servers hold, with its Services' specs, and the
@@ -348,7 +446,131 @@ async fn running(client: &mut Client) -> Result<BTreeSet<(Namespace, ServiceName
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use ployz_core::{
+        MachineId, MachineList, MachineObservation, MembershipObservation, Namespace, RpcError,
+        RpcRequestBody, RpcResponse, RuleHeld, RuleId, RuleInstall, SealingPublicKey,
+        authority::{
+            AutoDeployRule, Signed, Signer, SignerKey, Timestamp,
+            rule::{RegistrySource, RuleSource},
+        },
+    };
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::{Drive, drive};
     use super::tag_of;
+    use crate::global_fixtures::machine;
+
+    fn install(machines: Vec<MachineId>) -> RuleInstall {
+        let signer = Signer::from_seed(&[7; 32]);
+        let rule = AutoDeployRule {
+            cluster: SealingPublicKey::from_bytes([9; 32]),
+            rule: RuleId::from_bytes([5; 16]),
+            generation: 3,
+            namespace: Namespace::parse("app").unwrap(),
+            machines,
+            source: RuleSource::Registry(RegistrySource {
+                host: "docker.io".into(),
+                repository: "library/nginx".into(),
+            }),
+            services: Vec::new(),
+            issued_at: Timestamp::now(),
+            ended: false,
+            signer: SignerKey::Device(signer.public().into()),
+            proposal: None,
+            preview: None,
+        };
+        RuleInstall {
+            rule: Signed::sign(&rule, &signer).unwrap(),
+            templates: BTreeMap::new(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rule_goes_to_every_server_it_names_and_each_one_it_missed_is_named_with_why() {
+        let [takes, refuses, silent, other] = [('a', "s1"), ('b', "s2"), ('c', "s3"), ('d', "s4")]
+            .map(|(hex, name)| machine(hex, name));
+        let gone = machine('e', "s5").id;
+        let fleet = [&takes, &refuses, &silent, &other].map(|server| server.id);
+        let listed: Vec<_> = [&takes, &refuses, &silent, &other]
+            .map(|server| MachineObservation::new(server.clone(), MembershipObservation::Up))
+            .into();
+        let (refusing, hanging, unnamed) = (refuses.id, silent.id, other.id);
+        let mut client = crate::connect::test_support::fleet_client(
+            crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+            &fleet,
+            move |target, rpc: tonic::Request<ployz_core::OpaquePayload>| {
+                let machines = listed.clone();
+                async move {
+                    #[expect(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "a rule alone deploys nothing"
+                    )]
+                    let response = match rpc.into_inner().decode_request().unwrap().body {
+                        RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                            enrollment: None,
+                            machines,
+                        }),
+                        RpcRequestBody::HoldRule(_) if target == hanging => {
+                            std::future::pending::<()>().await;
+                            unreachable!("a silent Server never answers")
+                        }
+                        RpcRequestBody::HoldRule(_) if target == refusing => RpcResponse::from(
+                            RpcError::invalid_argument("no trusted key signed it"),
+                        ),
+                        RpcRequestBody::HoldRule(_) if target != unnamed => {
+                            RpcResponse::from(RuleHeld { generation: 3 })
+                        }
+                        other => panic!("unexpected on {target}: {other:?}"),
+                    };
+                    Ok(tonic::Response::new(response.encode().unwrap()))
+                }
+            },
+        )
+        .await;
+
+        let signed = Drive::Signed {
+            namespace: Namespace::parse("app").unwrap(),
+            specs: Vec::new(),
+            versions: Vec::new(),
+            removals: Vec::new(),
+            first_copies: BTreeMap::new(),
+            rules: vec![install(vec![takes.id, refuses.id, silent.id, gone])],
+        };
+        let report = drive(&mut client, signed, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(report.deploys.is_empty());
+        let [handed_out] = &report.rules[..] else {
+            panic!("one rule was brought: {:?}", report.rules);
+        };
+        assert_eq!(handed_out.held, BTreeSet::from([takes.id]));
+        assert_eq!(
+            (handed_out.missed.iter())
+                .map(|missed| (
+                    missed.machine,
+                    missed.name.as_ref().map(ToString::to_string)
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (refuses.id, Some("s2".to_owned())),
+                (silent.id, Some("s3".to_owned())),
+                (gone, None),
+            ]
+        );
+        assert!(
+            handed_out.missed[0]
+                .message
+                .contains("no trusted key signed it")
+        );
+        assert!(
+            handed_out
+                .missed
+                .iter()
+                .all(|missed| !missed.message.is_empty())
+        );
+    }
 
     #[test]
     fn a_tag_is_what_a_pinned_image_was_pinned_from() {

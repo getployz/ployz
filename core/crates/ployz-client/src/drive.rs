@@ -2,7 +2,8 @@
 //! deploys only what a person signed, each change under a Deploy lease on every Server it
 //! touches, and keeps nothing once it returns.
 //!
-//! A signed plan is specs with the versions a person signed for them. A push names a
+//! A signed plan is specs with the versions a person signed for them, and the automatic
+//! deploy rules they signed beside them, each handed to every Server it names. A push names a
 //! commit of a branch: for each rule the Servers hold for that branch, a rule Server builds
 //! the commit from the spec the rule carries. A tag follow deploys, for each Service a
 //! registry rule covers and a Server runs, the digest its tag names now. Every Server checks
@@ -10,7 +11,7 @@
 //! widen one.
 //!
 //! ```text
-//!   Signed ──────────────────────────────────┐
+//!   Signed ─▶ hand out its rules ────────────┐
 //!   Push ───▶ list rules ─▶ a Server builds ─┼─▶ plan ─▶ leases ─▶ confirm ─▶ release
 //!   Follow ─▶ list rules ─▶ pin each tag ────┘
 //! ```
@@ -24,8 +25,8 @@ use std::{
 
 use ployz_core::{
     DeployIntent, DeployOutcome, DockerVolumeName, ExecutionError, GithubToken, MachineId,
-    Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId, ServiceAttempt,
-    ServiceName, ServiceRemovals,
+    Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId, RuleInstall,
+    ServiceAttempt, ServiceName, ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
 };
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,7 @@ use ts_rs::TS;
 use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, Leases};
 use crate::deploy::{Approvals, Approved, RuleProofs, cleanup::fresh_run, pipeline};
+pub use rules::{RuleBranch, RuleHandedOut, RuleMissed};
 
 /// How long a Server keeps this run's lease without a renewal.
 const LEASE_TTL: Duration = Duration::from_secs(30);
@@ -62,6 +64,11 @@ pub enum Drive {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         #[ts(optional, as = "Option<BTreeMap<DockerVolumeName, MachineId>>")]
         first_copies: BTreeMap<DockerVolumeName, MachineId>,
+        /// Automatic deploy rules a person signed, each handed to every Server it names
+        /// before anything deploys. With no spec or removal, nothing else happens.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<RuleInstall>>")]
+        rules: Vec<RuleInstall>,
     },
     Push {
         repository_id: u64,
@@ -79,6 +86,8 @@ pub enum Drive {
 
 #[derive(Debug, Serialize, TS)]
 pub struct DriveReport {
+    /// Where each rule a signed plan brought is held, and every Server it missed.
+    pub rules: Vec<RuleHandedOut>,
     pub deploys: Vec<DriveDeploy>,
 }
 
@@ -118,12 +127,14 @@ impl Ended {
 }
 
 /// # Errors
-/// Returns only when the Servers can't be listed; every later failure is a run's outcome.
+/// Returns only when the Servers can't be listed or a signed plan's rule doesn't parse,
+/// before anything changed; every later failure is a run's outcome.
 pub async fn drive(
     client: &mut Client,
     drive: Drive,
     cancellation: &CancellationToken,
 ) -> Result<DriveReport, RpcError> {
+    let mut handed_out = Vec::new();
     let deploys = match drive {
         Drive::Signed {
             namespace,
@@ -131,7 +142,18 @@ pub async fn drive(
             versions,
             removals,
             first_copies,
+            rules,
         } => {
+            if !rules.is_empty() {
+                // First, so a push that lands during the Deploy builds the new settings.
+                handed_out = rules::hand_out(client, rules).await?;
+                if specs.is_empty() && removals.is_empty() {
+                    return Ok(DriveReport {
+                        rules: handed_out,
+                        deploys: Vec::new(),
+                    });
+                }
+            }
             let approvals = Approvals::signed(versions, RuleProofs::default());
             let ended = deploy(
                 client,
@@ -163,7 +185,10 @@ pub async fn drive(
         }
         Drive::Follow => rules::follow(client, cancellation).await?,
     };
-    Ok(DriveReport { deploys })
+    Ok(DriveReport {
+        rules: handed_out,
+        deploys,
+    })
 }
 
 /// The rules the Servers hold that deploy each push to `branch` of `repository_id`.
