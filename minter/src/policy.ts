@@ -25,7 +25,7 @@ export const PREVIEW_COMMENT_MAX = 2000;
  * How many repositories one minter process gives Cloud code-reading tokens for in an hour, which is how long a token
  * lives. Cloud asks for one when an automatic deploy rule covers a push, or when someone reads a repository from the
  * CLI. A busy customer can reach `alarm`, so it only asks for a look. `refuse` is far past real use, and one
- * installation's is a tenth of everyone's, so one customer can't use up the rest's.
+ * installation's is a tenth of the overall one, so no installation can use up everyone's.
  */
 export const READ_LIMITS = {
   windowMs: 60 * 60_000,
