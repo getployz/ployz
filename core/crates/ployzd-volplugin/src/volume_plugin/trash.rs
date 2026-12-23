@@ -203,7 +203,7 @@ impl fmt::Display for TrashHeld {
 }
 
 impl VolumeStorage {
-    fn now_seconds(&self) -> i64 {
+    pub(super) fn now_seconds(&self) -> i64 {
         i64::try_from((self.now)().as_millis() / 1000).unwrap_or(i64::MAX)
     }
 

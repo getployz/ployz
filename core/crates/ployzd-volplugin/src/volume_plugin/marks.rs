@@ -1,6 +1,7 @@
 use std::fmt;
 
 use ployz_core::SnapshotName;
+use ployz_decide::snapshots::Shrunk;
 
 use super::{PluginError, Result, VolumeStorage};
 
@@ -38,6 +39,9 @@ pub(super) enum Mark {
     /// On a root about to be fenced, and so on its fenced copy: the one Server a Move
     /// fenced it for. A fence for any other Server is refused.
     FencedFor,
+    /// On a root or a slot's `fs`: the bound a shrink lowered it from, and when
+    /// ([`ployz_decide::snapshots::Shrunk`]).
+    Shrunk,
     MirrorRequest,
     MirrorHome,
     MirrorLag,
@@ -65,6 +69,7 @@ impl Mark {
             Self::TrashPin => "ployz:trash-pin",
             Self::TrashRestored => "ployz:trash-restored",
             Self::FencedFor => "ployz:fenced-for",
+            Self::Shrunk => "ployz:shrunk",
             Self::MirrorRequest => "ployz:mirror-request",
             Self::MirrorHome => "ployz:mirror-home",
             Self::MirrorLag => "ployz:mirror-lag",
@@ -143,6 +148,19 @@ impl Marks<'_> {
                 "{} carries an unreadable {} {target:?}: {error}",
                 self.dataset,
                 Mark::Pull
+            ))
+        })
+    }
+
+    pub(super) async fn shrunk(&self) -> Result<Option<Shrunk>> {
+        let Some(shrunk) = self.get(Mark::Shrunk).await? else {
+            return Ok(None);
+        };
+        shrunk.parse().map(Some).map_err(|error| {
+            PluginError::from(format!(
+                "{} carries an unreadable {} {shrunk:?}: {error}",
+                self.dataset,
+                Mark::Shrunk
             ))
         })
     }
