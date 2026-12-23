@@ -833,3 +833,7 @@ fn urls(text: &str) -> Vec<&str> {
 #[cfg(test)]
 #[path = "confirm_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "confirm_every_field_tests.rs"]
+mod every_field_tests;
