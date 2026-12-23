@@ -1,8 +1,9 @@
 import { createCsrfMiddleware, createIsomorphicFn, createMiddleware, createStart } from "@tanstack/react-start";
 import { secretPagesOf } from "./lib/secret-pages";
 import { serverFnFetch } from "./lib/server-fn-fetch";
-import { getRouter } from "./router";
+import { createAppRouter } from "./router";
 import { negotiatePageResponse } from "./server/content-negotiation";
+import { secureHeaders } from "./server/security-headers";
 import { unhandledRequestMiddleware } from "./server/unhandled-request";
 import { installWebShutdown } from "./server/web-shutdown.server";
 
@@ -10,7 +11,18 @@ import { installWebShutdown } from "./server/web-shutdown.server";
 createIsomorphicFn().server(() => installWebShutdown())();
 
 let routerSecretPages: ((pathname: string) => boolean) | undefined;
-const opensSecretPage = (pathname: string): boolean => (routerSecretPages ??= secretPagesOf(getRouter()))(pathname);
+const opensSecretPage = (pathname: string): boolean => (routerSecretPages ??= secretPagesOf(createAppRouter()))(pathname);
+
+/**
+ * Names this response's scripts: the router stamps the nonce on each one it renders, and the policy runs no other.
+ * Outermost, so error answers carry the headers too.
+ */
+const securityHeadersMiddleware = createMiddleware().server(async ({ next }) => {
+  const cspNonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  const result = await next({ context: { cspNonce } });
+  secureHeaders(result.response.headers, cspNonce);
+  return result;
+});
 
 const negotiationMiddleware = createMiddleware().server(async ({ request, next, handlerType }) => {
   const result = await next();
@@ -20,6 +32,7 @@ const negotiationMiddleware = createMiddleware().server(async ({ request, next, 
 
 export const startInstance = createStart(() => ({
   requestMiddleware: [
+    securityHeadersMiddleware,
     unhandledRequestMiddleware(opensSecretPage),
     createCsrfMiddleware({ filter: (ctx) => ctx.handlerType === "serverFn" }),
     negotiationMiddleware,

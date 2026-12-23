@@ -70,7 +70,7 @@ export function unhandledRequestResponse(
   return Response.json({ ...error, requestId }, { status, headers });
 }
 
-/** The outermost request middleware, so a throw from any later middleware or route handler lands here. */
+/** Wraps every later middleware and route handler, so what they throw lands here. */
 export const unhandledRequestMiddleware = (opensSecretPage: OpensSecretPage) =>
   createMiddleware().server(async ({ request, next, handlerType }) => {
     try {

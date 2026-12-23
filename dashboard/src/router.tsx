@@ -8,6 +8,7 @@ import {
   useHydrated,
   useRouterState,
 } from "@tanstack/react-router";
+import { getGlobalStartContext } from "@tanstack/react-start";
 import { routeTree } from "#/routeTree.gen";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import { routerWithDbClient } from "@tanstack/react-router-with-db";
@@ -49,7 +50,10 @@ function AppPending() {
   );
 }
 
-export function getRouter() {
+/** The router Start renders a request with, under the nonce its Content-Security-Policy names. */
+export const getRouter = () => createAppRouter(getGlobalStartContext()?.cspNonce);
+
+export function createAppRouter(cspNonce?: string) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -61,6 +65,7 @@ export function getRouter() {
   const dbClient = getDbClient(queryClient);
   const router = createTanStackRouter({
     routeTree,
+    ssr: { nonce: cspNonce },
     context: { queryClient, dbClient },
     defaultNotFoundComponent: ({ data }) => <NotFoundPage data={data} />,
     defaultErrorComponent: ErrorPage,

@@ -2,7 +2,7 @@ import { DrizzleQueryError } from "drizzle-orm";
 import { formatWithOptions } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { secretPagesOf } from "#/lib/secret-pages";
-import { getRouter } from "#/router";
+import { createAppRouter } from "#/router";
 import { startInstance } from "#/start";
 import { unhandledRequestResponse } from "#/server/unhandled-request";
 
@@ -34,12 +34,13 @@ function logged() {
   return lines;
 }
 
-const opensSecretPage = secretPagesOf(getRouter());
+const opensSecretPage = secretPagesOf(createAppRouter());
 
-const firstMiddleware = async () => {
-  const [first] = (await startInstance.getOptions()).requestMiddleware ?? [];
-  if (first === undefined) throw new Error("start has no request middleware");
-  return first;
+const outerMiddleware = async () => {
+  const [headers, errors] = (await startInstance.getOptions()).requestMiddleware ?? [];
+  const [setHeaders, catchErrors] = [headers?.options.server, errors?.options.server];
+  if (setHeaders === undefined || catchErrors === undefined) throw new Error("start has no outer request middleware");
+  return { setHeaders, catchErrors };
 };
 
 const failedQuery = () => new DrizzleQueryError('select "id" from "session" where "token" = $1', [FAKE_SESSION_TOKEN]);
@@ -100,16 +101,21 @@ it("answers an API route, a server function and a client that asks for JSON with
   }
 });
 
-it("turns a throw from a later middleware or handler into that answer, but not an aborted request's", async () => {
+it("turns a throw from a later middleware or handler into that answer with the security headers, but not an aborted request's", async () => {
   logged();
-  const run = (await firstMiddleware()).options.server;
-  if (run === undefined) throw new Error("the middleware has no server function");
+  const { setHeaders, catchErrors } = await outerMiddleware();
   const call = (cause: unknown, request = new Request("https://cloud.example.test/", { headers: { accept: BROWSER } })) =>
-    Promise.resolve(run({ request, handlerType: "router", pathname: "/", context: undefined, next: () => Promise.reject(cause) }));
+    Promise.resolve(catchErrors({ request, handlerType: "router", pathname: "/", context: undefined, next: () => Promise.reject(cause) }));
 
   const answered: unknown = await call(failedQuery());
-  expect(answered).toBeInstanceOf(Response);
-  expect(answered instanceof Response && answered.status).toBe(500);
+  if (!(answered instanceof Response)) throw new Error("the throw got no answer");
+  expect(answered.status).toBe(500);
+
+  const request = new Request("https://cloud.example.test/");
+  const outer = { request, handlerType: "router", pathname: "/", context: undefined } as const;
+  await setHeaders({ ...outer, next: vi.fn().mockResolvedValue({ ...outer, response: answered }) });
+  expect(answered.headers.get("content-security-policy")).toMatch(/script-src 'nonce-[^']{22,}'/);
+  expect(answered.headers.get("x-frame-options")).toBe("DENY");
 
   const left = new AbortController();
   left.abort();

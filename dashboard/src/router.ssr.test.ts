@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { attachRouterServerSsrUtils } from "@tanstack/react-router/ssr/server";
 import { createChangeCollection, preloadCollection } from "#/collections/query-collection";
 import type { CollectionRead } from "#/collections/read.contract";
-import { getRouter } from "./router";
+import { createAppRouter } from "./router";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -11,7 +11,7 @@ afterEach(() => {
 
 it("ends a request's collections before the Query integration clears its QueryClient", async () => {
   vi.useFakeTimers();
-  const router = getRouter();
+  const router = createAppRouter();
   const { queryClient } = router.options.context;
   attachRouterServerSsrUtils({ router, manifest: undefined });
   const read = vi.fn(async (): Promise<CollectionRead<{ id: string }>> => ({ full: true, rows: [{ id: "a" }], cursor: "1" }));

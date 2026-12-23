@@ -13,12 +13,12 @@ import {
 } from "@tanstack/react-router";
 import { hydrate } from "@tanstack/react-router/ssr/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { getRouter } from "./router";
+import { createAppRouter } from "./router";
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("hydrates the initial pending UI for nested client-only routes without replacing the server tree", async () => {
-  const appRouter = getRouter();
+  const appRouter = createAppRouter();
   const Pending = appRouter.options.defaultPendingComponent;
   appRouter.options.context.queryClient.clear();
   appRouter.history.destroy();
@@ -98,7 +98,7 @@ it("hydrates the initial pending UI for nested client-only routes without replac
 });
 
 it("starts a page fresh when its params change, but not when a child's do", async () => {
-  const appRouter = getRouter();
+  const appRouter = createAppRouter();
   const remountDeps = appRouter.options.defaultRemountDeps;
   appRouter.history.destroy();
   const mounts: string[] = [];
