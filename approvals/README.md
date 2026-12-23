@@ -55,4 +55,4 @@ Cloud keeps each request under an unguessable ID of 32 hex digits and opens `htt
 
 A deploy request holds `{v, kind: "deploy", cluster, servers, members, patch, pins, first_on}`, and a trust request `{v, kind: "trust", cluster, servers, members, key}`. Leave `birth` out of a new Volume's source, and give the ID of the Server it starts on in `first_on`, by the Volume's name. A Cluster with one Server needs no `first_on`.
 
-The Servers must be able to prove the Cluster's key. The page names one that can't as not answering, so update a Server older than 0.5 first.
+The Servers must run 0.5. A 0.4 Server answers none of the page's requests, so the page says it didn't answer and signs nothing.
