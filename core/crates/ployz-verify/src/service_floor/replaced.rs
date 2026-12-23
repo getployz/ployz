@@ -10,8 +10,10 @@
 //! fails. After that the Deploy retires every other copy, dies and leaves both, or turns
 //! unhealthy and puts the old copies back: written In again when it stopped them first, or
 //! left as they were. A Restore starts a copy and never asks this check. Between Deploys a
-//! person removes copies, as a scale down does. A Deploy that ends while the other Server is
-//! off may leave the copies it retires running Out, for that Server's proxy.
+//! person removes copies, as a scale down does, and a version is applied to a copy that is In
+//! without making one (`version_ledger::applied`), as a new limit is. Anyone may apply one
+//! again at any time, on either Server. A Deploy that ends while the other Server is off may
+//! leave the copies it retires running Out, for that Server's proxy.
 //!
 //! A person signs each version once, before the first Deploy of all or right before its own
 //! first one. The other Server may be off for a whole Deploy: the check then misses its
@@ -19,9 +21,10 @@
 //! that ran a version and saw it replaced. Each step takes longer than a version stays new
 //! (`FRESH_MILLIS`), so a version is new in the Deploy it was signed for alone.
 //!
-//! Left out: a version replaced while it is still new, clocks that differ between Servers
-//! and signers, a Server that is gone or runs an earlier release and so remembers nothing,
-//! and copies no version made, which replace a version as another version's copy does.
+//! Left out: a version that changed a copy while a Server was off, which none records, one
+//! replaced while it is still new, clocks that differ between Servers and signers, a Server
+//! that is gone or runs an earlier release and so remembers nothing, and copies no version
+//! made, which replace a version as another version's copy does.
 
 use std::fmt::Write as _;
 
@@ -33,6 +36,7 @@ use crate::harness::Variant;
 
 const VERSIONS: [usize; 3] = [0, 1, 2];
 const SERVERS: [usize; 2] = [0, 1];
+/// Deploys that make a copy, and those that only change one.
 const MAX_DEPLOYS: u8 = 4;
 
 /// Steps past the model's start.
@@ -49,6 +53,8 @@ struct Ledger {
     copy: Option<Step>,
     /// That copy is Out, and only its removal follows.
     out: bool,
+    /// The version whose copy here this one changed without making one.
+    changed: Option<usize>,
     last_run: Option<Step>,
     in_created_at: Option<Step>,
 }
@@ -68,8 +74,10 @@ struct State {
     ledgers: [[Ledger; 3]; 2],
     run: Option<Run>,
     deploys: u8,
-    /// The versions are alike, so each has its first Deploy after the one before it.
+    /// The versions are alike, so each has its first use after the one before it.
     signed: [Option<Step>; 3],
+    /// Ghost: a Deploy made a copy of it, or it changed one.
+    used: [bool; 3],
     /// Ghost: the Servers that saw a finished Deploy of another version take it over, having
     /// run it or made the copy that did.
     replaced: [[bool; 2]; 3],
@@ -110,9 +118,17 @@ enum Action {
         version: usize,
         server: usize,
     },
+    /// `version` changes the copy `of` made.
+    Apply {
+        version: usize,
+        of: usize,
+        server: usize,
+        alone: bool,
+        signed: Signed,
+    },
 }
 
-/// When a Deploy's version was signed: `Already` is on any Deploy of it but the first.
+/// When a version was signed: `Already` is on any use of it but the first.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Signed {
     Already,
@@ -140,6 +156,14 @@ enum Mutation {
     SilenceWaits,
     /// A version no Server that answers remembers is new however long ago it was signed.
     AgeIgnored,
+    /// A version applied without making a copy leaves no record.
+    AppliedUnrecorded,
+    /// Applying a version a Server remembers counts as another run of it.
+    AppliedAgain,
+    /// A version applied to a copy isn't held by it.
+    AppliedNotHeld,
+    /// A version is applied while a Server that may remember it is off.
+    AppliedInSilence,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -172,7 +196,37 @@ impl State {
     fn held(&self, version: usize) -> bool {
         SERVERS
             .iter()
-            .any(|server| self.row(*server, version).holds())
+            .any(|server| self.row(*server, version).holds() || self.changes(*server, version))
+    }
+
+    /// Whether `version` changed a copy on `server` that may still serve.
+    fn changes(&self, server: usize, version: usize) -> bool {
+        (self.row(server, version).changed).is_some_and(|of| self.row(server, of).holds())
+    }
+
+    /// The versions applied to the copy `of` made on `server`.
+    fn changing(&self, server: usize, of: usize) -> Vec<usize> {
+        VERSIONS
+            .into_iter()
+            .filter(|version| self.row(server, *version).changed == Some(of))
+            .collect()
+    }
+
+    fn sign(&mut self, version: usize, signed: Signed) -> Option<()> {
+        match signed {
+            Signed::Already => {}
+            Signed::BeforeEveryDeploy => *self.signed.get_mut(version)? = Some(0),
+            Signed::JustNow => *self.signed.get_mut(version)? = Some(self.clock),
+        }
+        Some(())
+    }
+
+    fn remove(&mut self, server: usize, version: usize) {
+        let row = self.row_mut(server, version);
+        (row.copy, row.out) = (None, false);
+        for change in self.changing(server, version) {
+            self.row_mut(server, change).changed = None;
+        }
     }
 
     fn ran(&self, version: usize) -> bool {
@@ -212,7 +266,9 @@ impl Replaced {
                 let row = state.row(asked, version);
                 VersionMemory {
                     last_run: row.last_run.map(time),
-                    held: (row.holds() || (row.copy.is_some() && self.has(Mutation::OutHolds)))
+                    held: (row.holds()
+                        || (row.copy.is_some() && self.has(Mutation::OutHolds))
+                        || (state.changes(asked, version) && !self.has(Mutation::AppliedNotHeld)))
                         && !self.has(Mutation::HeldIgnored),
                     overtaken: VERSIONS
                         .into_iter()
@@ -245,6 +301,12 @@ impl Replaced {
         let since = if in_time { Some(now) } else { row.copy };
         row.in_created_at = row.in_created_at.max(since);
         state.serving = Some(version);
+        for change in state.changing(server, version) {
+            let row = state.row_mut(server, change);
+            row.last_run = Some(now);
+            row.in_created_at = row.in_created_at.max(since);
+            state.serving = Some(change);
+        }
     }
 }
 
@@ -265,22 +327,38 @@ impl Model for Replaced {
                         if state.row(server, version).copy.is_some() {
                             actions.push(Action::Remove { version, server });
                         }
-                        if !state.row(server, version).holds()
-                            && state.deploys < MAX_DEPLOYS
-                            && unsigned.is_none_or(|next| version <= next)
+                        if state.deploys == MAX_DEPLOYS
+                            || state.row(server, version).holds()
+                            || unsigned.is_some_and(|next| version > next)
                         {
-                            let signed: &[Signed] = if unsigned == Some(version) {
-                                &[Signed::BeforeEveryDeploy, Signed::JustNow]
-                            } else {
-                                &[Signed::Already]
-                            };
-                            for alone in [false, true] {
-                                actions.extend(signed.iter().map(|signed| Action::Deploy {
-                                    version,
-                                    server,
-                                    alone,
-                                    signed: *signed,
-                                }));
+                            continue;
+                        }
+                        let signed: &[Signed] = if unsigned == Some(version) {
+                            &[Signed::BeforeEveryDeploy, Signed::JustNow]
+                        } else {
+                            &[Signed::Already]
+                        };
+                        for (alone, signed) in [false, true]
+                            .into_iter()
+                            .flat_map(|alone| signed.iter().map(move |signed| (alone, *signed)))
+                        {
+                            actions.push(Action::Deploy {
+                                version,
+                                server,
+                                alone,
+                                signed,
+                            });
+                            for of in VERSIONS {
+                                let made = state.row(server, of);
+                                if made.holds() && made.in_created_at == made.copy {
+                                    actions.push(Action::Apply {
+                                        version,
+                                        of,
+                                        server,
+                                        alone,
+                                        signed,
+                                    });
+                                }
                             }
                         }
                     }
@@ -318,11 +396,7 @@ impl Model for Replaced {
                 signed,
             } => {
                 state.deploys += 1;
-                match signed {
-                    Signed::Already => {}
-                    Signed::BeforeEveryDeploy => *state.signed.get_mut(version)? = Some(0),
-                    Signed::JustNow => *state.signed.get_mut(version)? = Some(state.clock),
-                }
+                state.sign(version, signed)?;
                 let standing = self.standing(&state, version, server, alone);
                 let saw = state.replaced.get_mut(version)?;
                 state.checked = Some(Checked {
@@ -333,6 +407,8 @@ impl Model for Replaced {
                 });
                 if standing == Standing::Stands {
                     *saw = [false; 2];
+                    *state.used.get_mut(version)? = true;
+                    state.remove(server, version);
                     let now = state.clock;
                     let creation_replaces = self.has(Mutation::CreationReplaces);
                     let row = state.row_mut(server, version);
@@ -361,7 +437,7 @@ impl Model for Replaced {
             }
             Action::Fail { stopped_first } => {
                 let run = state.run.take()?;
-                state.row_mut(run.server, run.version).copy = None;
+                state.remove(run.server, run.version);
                 let old = state.others(run);
                 if old.is_empty() || (run.is_in && !stopped_first) {
                     return None;
@@ -376,12 +452,14 @@ impl Model for Replaced {
             Action::Finish { keeps } => {
                 let run = state.run.take()?;
                 for (server, version) in state.others(run) {
-                    let row = state.row_mut(server, version);
-                    row.copy = row.copy.filter(|_| keeps);
-                    row.out = keeps;
+                    if keeps {
+                        state.row_mut(server, version).out = true;
+                    } else {
+                        state.remove(server, version);
+                    }
                 }
                 for version in VERSIONS {
-                    if version != run.version && state.ran(version) && !state.held(version) {
+                    if version != run.version && *state.used.get(version)? && !state.held(version) {
                         for server in SERVERS {
                             if server == run.server || state.row(server, version).last_run.is_some()
                             {
@@ -392,9 +470,34 @@ impl Model for Replaced {
                 }
             }
             Action::Die => state.run = None,
-            Action::Remove { version, server } => {
-                let row = state.row_mut(server, version);
-                (row.copy, row.out) = (None, false);
+            Action::Remove { version, server } => state.remove(server, version),
+            Action::Apply {
+                version,
+                of,
+                server,
+                alone,
+                signed,
+            } => {
+                state.deploys += 1;
+                state.sign(version, signed)?;
+                if alone && !self.has(Mutation::AppliedInSilence) {
+                    return None;
+                }
+                let remembered = SERVERS
+                    .into_iter()
+                    .filter(|asked| *asked == server || !alone)
+                    .any(|asked| last.row(asked, version).last_run.is_some());
+                if remembered && !self.has(Mutation::AppliedAgain) {
+                    return None;
+                }
+                *state.used.get_mut(version)? = true;
+                if !self.has(Mutation::AppliedUnrecorded) {
+                    let now = state.clock;
+                    let row = state.row_mut(server, version);
+                    row.last_run = Some(now);
+                    row.changed = Some(of);
+                    state.serving = Some(version);
+                }
             }
         }
         Some(state)
@@ -514,6 +617,10 @@ mod tests {
             (Mutation::SilenceIsNothing, NO_REPLAY),
             (Mutation::SilenceWaits, SIGNED_LAST),
             (Mutation::AgeIgnored, NO_REPLAY),
+            (Mutation::AppliedUnrecorded, NO_REPLAY),
+            (Mutation::AppliedAgain, NO_REPLAY),
+            (Mutation::AppliedNotHeld, HELD_STAYS),
+            (Mutation::AppliedInSilence, NO_REPLAY),
         ] {
             breaks(
                 Replaced {

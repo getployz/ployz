@@ -72,12 +72,12 @@ pub struct VersionsRecalled {
 /// What one Server remembers of one signed version, on its own clock.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct VersionMemory {
-    /// When a copy of it was last made or went In here.
+    /// When a copy of it was last made or went In here, or it first changed one in place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_run: Option<Timestamp>,
-    /// Whether a copy of it that may serve is here, running or not. One that is Out only waits
-    /// to be removed.
+    /// Whether a copy it made or changed, and that may serve, is here, running or not. One that
+    /// is Out only waits to be removed.
     pub held: bool,
     /// When the newest copy of the Service made under anything else, and that went In here,
     /// was created.
@@ -85,6 +85,18 @@ pub struct VersionMemory {
     #[ts(optional)]
     pub overtaken: Option<Timestamp>,
 }
+
+/// Tell a Server, before a Deploy applies them, of the versions of one Service that change
+/// its copies here without making one, such as a new limit or fewer replicas. No creation
+/// carries those, so nothing else tells the Server they were used.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ApplyVersionsRequest {
+    #[serde(deserialize_with = "crate::authority::version::at_most_presented")]
+    pub versions: Vec<Signed<ServiceVersion>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct VersionsApplied {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ListDeployHistoryRequest {

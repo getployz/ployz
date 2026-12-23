@@ -117,6 +117,23 @@ pub(super) fn keep(
     Ok(())
 }
 
+/// Write `kept` over the row of its digest, in its place in the order.
+pub(super) fn rewrite(
+    transaction: &Transaction<'_>,
+    service_id: ServiceId,
+    kept: &KeptServiceVersion,
+) -> Result<(), Error> {
+    transaction.execute(
+        "UPDATE kept_versions SET kept = ?3 WHERE service_id = ?1 AND digest = ?2",
+        params![
+            service_id.as_str(),
+            kept.digest.to_string(),
+            serde_json::to_string(kept)?
+        ],
+    )?;
+    Ok(())
+}
+
 pub(super) fn versions(
     connection: &Connection,
     service_id: ServiceId,

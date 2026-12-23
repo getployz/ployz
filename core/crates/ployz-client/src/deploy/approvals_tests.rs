@@ -108,6 +108,26 @@ async fn an_edit_carries_the_parentless_version_it_edits() {
     );
 }
 
+#[test]
+fn only_the_versions_no_new_copy_carries_are_told_apart_without_their_parents() {
+    let digest = |mode| {
+        let namespace = ployz_core::Namespace::parse("app").unwrap();
+        PayloadDigest::of(&requested(mode), &namespace).unwrap()
+    };
+    let root = version(digest(ServiceMode::Global));
+    let one = ServiceMode::Replicated {
+        replicas: 1.try_into().unwrap(),
+    };
+    let child = edit(digest(one), Some(digest(ServiceMode::Global)));
+    let approvals = Approvals::signed(vec![child.clone(), root], RuleProofs::default());
+    let api = ployz_core::ServiceName::parse("api").unwrap();
+    assert_eq!(
+        approvals.uncopied(&[].into()),
+        [(api.clone(), vec![child])].into()
+    );
+    assert!(approvals.uncopied(&[&api].into()).is_empty());
+}
+
 #[tokio::test]
 async fn a_creation_of_a_source_s_built_image_carries_the_token_s_versions_and_the_build() {
     use ployz_core::authority::{
