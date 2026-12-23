@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { asTestDouble } from "#/lib/test-double";
 import { GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
 import type { DriveReport } from "@ployz/sdk";
 import { actionsBuilds, ranEverywhere } from "./drive.server";
@@ -17,9 +18,8 @@ describe("who builds a push", () => {
 });
 
 describe("what a Deploy shipped leaves staging", () => {
-  const run = (ended: DriveReport["deploys"][number]["ended"]) => ranEverywhere({ namespace: "shop", ended });
-  const deployed = { status: "deployed", outcome: { type: "success" }, partial: [], unreached: [], left_behind: [] } as unknown as
-    Extract<DriveReport["deploys"][number]["ended"], { status: "deployed" }>;
+  const run = (ended: unknown) => ranEverywhere(asTestDouble<DriveReport["deploys"][number]>()({ namespace: "shop", ended }));
+  const deployed = { status: "deployed", outcome: { type: "success" }, partial: [], unreached: [], left_behind: [] };
 
   it("only once no silent Server may still run an old copy, which would bring the old count back", () => {
     expect(run(deployed)).toBe(true);
