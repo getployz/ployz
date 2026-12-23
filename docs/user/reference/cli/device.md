@@ -84,11 +84,13 @@ ployz device rm [OPTIONS] [code]
 | `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `<code>` | The device's or passkey's code from ployz device ls, or the device's full code. |
 | `--left` | Remove the passkeys and devices of everyone removed from the Organization, on every server. |
+| `-y, --yes` | With --left, remove them without asking. |
 
 ```text
 Examples:
   ployz device rm mmg42klgyq
   ployz device rm --left
+  ployz device rm --left --yes
 ```
 
 See [servers/devices-and-keys.md](../../servers/devices-and-keys.md).

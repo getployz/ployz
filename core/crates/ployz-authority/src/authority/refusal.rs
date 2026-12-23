@@ -202,6 +202,8 @@ pub enum MismatchField {
     HookRun,
     SourceServer,
     KeptAdmission,
+    /// A version another one took over from, with no copy of it left on any Server.
+    Replaced,
     Admission,
     VolumeStart,
     /// A Volume start whose spec doesn't mount the Volume it names.
@@ -312,6 +314,7 @@ impl MismatchField {
             Self::HookRun => "a hook run",
             Self::SourceServer => "the source Server",
             Self::KeptAdmission => "a kept admission",
+            Self::Replaced => "a version that still runs",
             Self::Admission => "an admission",
             Self::VolumeStart => "a Volume start",
             Self::StartedVolume => "the Volume to start on",
@@ -367,6 +370,9 @@ impl MismatchField {
             }
             Self::KeptAdmission => {
                 "This container was made before this server's upgrade, so the server starts it only over its own SSH, or when the deploy that stopped it brings it back. Start it with ployz service start <service> --connect ssh://root@<this server>."
+            }
+            Self::Replaced => {
+                "A newer version of this service replaced this one. Deploy again to approve it again."
             }
             Self::Generation => {
                 "A newer approval of the automatic deploy rule replaced the one this container ran under."
@@ -523,6 +529,7 @@ impl MismatchField {
             | Self::SourceBuild
             | Self::KeptReach
             | Self::KeptKey
+            | Self::Replaced
             | Self::Parent
             | Self::ForgetParent
             | Self::Edit

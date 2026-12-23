@@ -17,8 +17,8 @@ use std::{
 };
 
 use ployz_core::{
-    Hint, MachineFailure, MachineId, MachineName, MachineObservation, MembershipObservation,
-    PartialResult, RpcError,
+    ClusterUnproven, Hint, MachineFailure, MachineId, MachineName, MachineObservation,
+    MembershipObservation, PartialResult, RpcError,
 };
 use serde::{Serialize, ser::SerializeStruct};
 
@@ -551,6 +551,16 @@ impl Gaps {
             .map_or_else(|| machine_id.to_string(), ToString::to_string)
     }
 
+    /// Every Machine that didn't answer, refused or wasn't asked, by name.
+    #[must_use]
+    pub fn listed(&self) -> String {
+        (self.failures.iter().map(|failure| &failure.machine_id))
+            .chain(&self.omitted)
+            .map(|machine| self.name(machine))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// One warning per Machine that didn't answer or refused, by name, with its cause or
     /// next step.
     pub fn warn(&self) {
@@ -611,6 +621,25 @@ impl Gaps {
         missing: &str,
     ) -> (String, Option<Under>) {
         let name = self.name(&failure.machine_id);
+        if let Some(unproven) = failure.error.marked::<ClusterUnproven>() {
+            return if unproven.outdated {
+                (
+                    format!("{name} runs a Ployz too old to prove it's yours; {missing}."),
+                    Some(Under::Next(shell_words::join([
+                        "ployz",
+                        "server",
+                        "upgrade",
+                        "stable",
+                        name.as_str(),
+                    ]))),
+                )
+            } else {
+                (
+                    format!("{name} didn't prove it's yours; {missing}."),
+                    Some(Under::Cause(failure.error.message.clone())),
+                )
+            };
+        }
         if failure.error.is_docker_down() {
             return (
                 format!("Docker isn't running on {name}; {missing}."),
@@ -867,6 +896,51 @@ mod tests {
             gaps.named([(a, &name)])
                 .stopped_answering(&a)
                 .starts_with("machine-a ")
+        );
+    }
+
+    /// A Server that didn't prove it's yours is told apart from one that didn't answer, and
+    /// one too old to prove it gets the command that fixes that.
+    #[test]
+    fn an_unproven_server_says_so_and_an_old_one_names_its_upgrade() {
+        let gaps = |outdated| {
+            Gaps::from_parts(
+                vec![MachineFailure {
+                    machine_id: test_machine('3', "machine-3").id,
+                    error: RpcError::unauthenticated("the answer wasn't signed".to_owned())
+                        .unreached()
+                        .mark(&ClusterUnproven { outdated }),
+                }],
+                Vec::new(),
+            )
+            .named([(
+                MachineId::parse("3".repeat(32)).unwrap(),
+                &MachineName::parse("machine-3").unwrap(),
+            )])
+        };
+        let warned = |outdated| {
+            let gaps = gaps(outdated);
+            let (said, under) = gaps.warning(&gaps.failures[0], "it may still run an old copy");
+            let under = match under {
+                Some(Under::Next(line) | Under::Cause(line)) => line,
+                _ => String::new(),
+            };
+            (said, under)
+        };
+        assert_eq!(
+            warned(true),
+            (
+                "machine-3 runs a Ployz too old to prove it's yours; it may still run an old copy."
+                    .to_owned(),
+                "ployz server upgrade stable machine-3".to_owned()
+            )
+        );
+        assert_eq!(
+            warned(false),
+            (
+                "machine-3 didn't prove it's yours; it may still run an old copy.".to_owned(),
+                "the answer wasn't signed".to_owned()
+            )
         );
     }
 

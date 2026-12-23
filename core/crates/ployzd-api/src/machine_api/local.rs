@@ -382,6 +382,7 @@ impl MachineRpc for MachineService {
             list_bucket_backups,
             break_deploy_lease,
             list_service_versions,
+            recall_versions,
             list_deploy_history,
             hold_rule,
         ],
@@ -2110,7 +2111,9 @@ fn store_error(error: StoreError) -> RpcError {
         | StoreError::GrantHeld(_)
         | StoreError::GrantMoved(_)
         | StoreError::NotGrant(_) => RpcErrorCode::Conflict,
-        StoreError::AlreadyResetting
+        StoreError::SettingsFull
+        | StoreError::RuleEndsFull
+        | StoreError::AlreadyResetting
         | StoreError::AlreadyInitialized
         | StoreError::NotParticipating
         | StoreError::NotResetting

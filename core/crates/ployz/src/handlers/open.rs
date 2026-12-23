@@ -5,7 +5,7 @@ use ployz_core::authority::login::{LoginApproval, LoginNonce, LoginTerms};
 use ployz_core::authority::{Signed, SignerKey, Timestamp};
 use serde::Serialize;
 
-use super::{Error, config_path, leaf_matches, required};
+use super::{Error, config_path, leaf_matches, required, route, runtime};
 use crate::cli::{base, positional, value};
 use crate::device::DeviceSigning;
 
@@ -44,12 +44,17 @@ pub(super) fn open(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
                 "This computer has no device key to sign in with. Run this on an approved device.",
             )
         })?;
-    let servers = super::server::servers(matches)?;
-    let cluster = ployz_core::cluster_sealing_key(servers.iter().map(|observed| &observed.machine))
+    let context = matches.get_one::<String>("context").map(String::as_str);
+    let cluster = runtime()?
+        .block_on(async {
+            let mut client = route::connect_full(matches, context).await?;
+            Ok::<_, Error>(client.confirm_entry().await?)
+        })?
+        .and_then(ployz_core::Sealing::held_key)
         .ok_or_else(|| {
             Error::coded(
                 ployz_core::RpcErrorCode::Unavailable,
-                "The Servers didn't name their Cluster's key, so there's nothing to sign in to yet.",
+                "The Server this CLI reached holds no Sealing Key, so there's nothing to sign in to yet.",
             )
         })?;
     let mut nonce = [0_u8; 16];

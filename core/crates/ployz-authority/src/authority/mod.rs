@@ -109,7 +109,9 @@ pub use trusted_key::{
     Passkey, PasskeyAccount, PasskeyApprover, PasskeyAssertion, PasskeyPublicKey, TrustedKey,
     TrustedKeys, TrustedPasskey,
 };
-pub use version::{Budget, Charged, ServiceVersion, Start, VersionAdmitted, VersionFacts};
+pub use version::{
+    Budget, Charged, ServiceVersion, Start, VersionAdmitted, VersionFacts, VersionId,
+};
 pub use volume_delete::{
     VolumeCopyRef, VolumeDeleteApproval, VolumeDeleteFacts, VolumeDeleteTerms,
 };
