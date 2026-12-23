@@ -508,7 +508,11 @@ fn resolved(spec: &RequestedServiceSpec) -> crate::ResolvedServiceSpec {
 
 /// `spec` as a Server lists its Container, labelled with the origins its mounts expect
 /// unless `legacy`, as a Container from before origins.
-pub(crate) fn listed(spec: &RequestedServiceSpec, running: bool, legacy: bool) -> ContainerObservation {
+pub(crate) fn listed(
+    spec: &RequestedServiceSpec,
+    running: bool,
+    legacy: bool,
+) -> ContainerObservation {
     let resolved_spec = resolved(spec);
     let mut labels = BTreeMap::new();
     if let (false, Some(origins)) = (

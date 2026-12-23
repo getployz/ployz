@@ -10,7 +10,9 @@ const NOW: u64 = 1_793_714_520_000;
 
 fn source(kind: &str, birth: Option<&VolumeBirth>) -> Value {
     let mut source = match kind {
-        "ordinary" => json!({"kind": kind, "name": "data", "driver": {"name": "local", "options": {}}}),
+        "ordinary" => {
+            json!({"kind": kind, "name": "data", "driver": {"name": "local", "options": {}}})
+        }
         _ => json!({"kind": kind, "name": "data", "maximum_bytes": 1024}),
     };
     if let Some(birth) = birth {
@@ -58,7 +60,12 @@ fn review(spec: RequestedServiceSpec, containers: Vec<ContainerObservation>) -> 
 /// new, and each other one reads as data, by the Service that has it.
 #[test]
 fn only_a_volume_this_approval_made_reads_as_new() {
-    let db = |running| vec![seen(service("db", source("provisioned", Some(&birth(9)))), running)];
+    let db = |running| {
+        vec![seen(
+            service("db", source("provisioned", Some(&birth(9)))),
+            running,
+        )]
+    };
     let mut moved = birth(1);
     let origin = VolumeOrigin::expected(
         Some(&birth(9)),
@@ -69,17 +76,77 @@ fn only_a_volume_this_approval_made_reads_as_new() {
         "driver": {"name": "local", "options": {"type": "none", "o": "bind", "device": "/etc"}}});
     let external = |name: &str| json!({"kind": "external", "name": name});
     let cases: [(&str, Value, Vec<ContainerObservation>, Option<&str>, bool); 11] = [
-        ("no birth", source("provisioned", None), Vec::new(), None, false),
-        ("no birth, Docker's", source("ordinary", None), Vec::new(), None, false),
+        (
+            "no birth",
+            source("provisioned", None),
+            Vec::new(),
+            None,
+            false,
+        ),
+        (
+            "no birth, Docker's",
+            source("ordinary", None),
+            Vec::new(),
+            None,
+            false,
+        ),
         ("host files", hidden, Vec::new(), None, true),
-        ("db's birth", source("provisioned", Some(&birth(9))), db(true), Some("that db uses now"), false),
-        ("db's, stopped", source("provisioned", Some(&birth(9))), db(false), Some("that a container of db mounts"), false),
-        ("a birth nobody holds", source("provisioned", Some(&birth(2))), db(true), Some("no server lists a container using"), false),
-        ("a move of db's", source("provisioned", Some(&moved)), db(true), Some("a move of the data db mounts"), false),
-        ("from before births", source("provisioned", None), vec![seen(service("db", source("provisioned", None)), true)], Some("that db uses now"), false),
-        ("external", external("app_data"), db(true), Some("that db in app uses now"), true),
-        ("external, unused", external("elsewhere"), db(true), Some("data from outside this Service"), true),
-        ("bind", json!({"kind": "bind", "machine_path": "/etc"}), Vec::new(), None, true),
+        (
+            "db's birth",
+            source("provisioned", Some(&birth(9))),
+            db(true),
+            Some("that db uses now"),
+            false,
+        ),
+        (
+            "db's, stopped",
+            source("provisioned", Some(&birth(9))),
+            db(false),
+            Some("that a container of db mounts"),
+            false,
+        ),
+        (
+            "a birth nobody holds",
+            source("provisioned", Some(&birth(2))),
+            db(true),
+            Some("no server lists a container using"),
+            false,
+        ),
+        (
+            "a move of db's",
+            source("provisioned", Some(&moved)),
+            db(true),
+            Some("a move of the data db mounts"),
+            false,
+        ),
+        (
+            "from before births",
+            source("provisioned", None),
+            vec![seen(service("db", source("provisioned", None)), true)],
+            Some("that db uses now"),
+            false,
+        ),
+        (
+            "external",
+            external("app_data"),
+            db(true),
+            Some("that db uses now, in app"),
+            true,
+        ),
+        (
+            "external, unused",
+            external("elsewhere"),
+            db(true),
+            Some("data from outside this Service"),
+            true,
+        ),
+        (
+            "bind",
+            json!({"kind": "bind", "machine_path": "/etc"}),
+            Vec::new(),
+            None,
+            true,
+        ),
     ];
     for (name, source, containers, data, reaches_host) in cases {
         let bind = name == "bind";
@@ -99,7 +166,7 @@ fn only_a_volume_this_approval_made_reads_as_new() {
 /// A preview's births derive from its Namespace, so one minted here may name data that exists.
 #[test]
 fn a_previews_volume_is_never_called_new() {
-    let namespace = Namespace::parse("app--pr-7").unwrap();
+    let namespace = Namespace::parse("pv-0123456789abcdef-01234567-89abcdef").unwrap();
     assert!(PreviewNamespace::of(&namespace).is_some());
     let asked = PatchVolumesAsked {
         namespace,

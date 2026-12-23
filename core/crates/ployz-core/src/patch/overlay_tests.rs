@@ -82,9 +82,12 @@ fn an_edit_sent_as_json_keeps_the_volume_the_service_runs_on() {
         db["mounts"] = json!([{"volume": "data", "target": "/data"}]);
         let mut db: RequestedServiceSpec = serde_json::from_value(db).unwrap();
         db.mount_graph = db.mount_graph.scope_to_namespace(&namespace()).unwrap();
-        let overlay = overlay(&bump(), &base(&[running(id('a'), &db)]));
+        let installed = base(&[running(id('a'), &db)]);
+        let overlay = overlay(&bump(), &installed);
         let sent = serde_json::to_value(only(&overlay)).unwrap();
         let sent: RequestedServiceSpec = serde_json::from_value(sent["spec"].clone()).unwrap();
+        let read = patch_to(namespace(), std::slice::from_ref(&sent), &installed);
+        assert_eq!(read, Ok(bump()), "an approver reads the edit alone");
         let mounts = sent.mount_graph.scope_to_namespace(&namespace()).unwrap();
         assert_eq!(
             mounts.volume_graph().volumes()[0]
@@ -326,9 +329,16 @@ fn a_field_two_copies_hold_apart_has_no_one_value_to_change_from() {
     other.container.image = NEW_PIN.into();
     let installed = base(&[running(id('a'), &web()), running(id('a'), &other)]);
     let mut signed = web();
-    signed.container.image = NEW_PIN.replace("sha256:", "sha256:0").chars().take(NEW_PIN.len()).collect();
+    signed.container.image = NEW_PIN
+        .replace("sha256:", "sha256:0")
+        .chars()
+        .take(NEW_PIN.len())
+        .collect();
     assert_eq!(
         patch_to(namespace(), &[signed], &installed),
-        Err(Unshown::Apart { service: name("web"), field: Field::Image })
+        Err(Unshown::Apart {
+            service: name("web"),
+            field: Field::Image
+        })
     );
 }

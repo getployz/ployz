@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Serialize, Serializer};
 use ts_rs::TS;
 
-use super::{Edit, Field, Patch, ServiceChange, edits_to};
+use super::{Edit, Field, Patch, ServiceChange, edits_between};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
     DeployIntent, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
@@ -106,9 +106,12 @@ fn as_declared<S: Serializer>(
     spec: &RequestedServiceSpec,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let mut spec = spec.clone();
+    unscoped(spec.clone()).serialize(serializer)
+}
+
+fn unscoped(mut spec: RequestedServiceSpec) -> RequestedServiceSpec {
     spec.mount_graph.unscope();
-    spec.serialize(serializer)
+    spec
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -152,7 +155,9 @@ pub enum ConflictKind {
 pub enum Unshown {
     #[error("{0} changes a setting no Patch carries, so it can't be shown. Nothing signed.")]
     Uncarried(ServiceName),
-    #[error("{service}'s copies run a different {field} each, so what changes can't be shown. Nothing signed.")]
+    #[error(
+        "{service}'s copies run a different {field} each, so what changes can't be shown. Nothing signed."
+    )]
     Apart { service: ServiceName, field: Field },
 }
 
@@ -177,7 +182,8 @@ pub fn patch_to(
         for (id, installed) in named {
             let mut edits = BTreeMap::<Field, Edit>::new();
             for running in &installed.specs {
-                for edit in edits_to(running, spec)
+                let runs = unscoped(running.to_requested());
+                for edit in edits_between(&runs, &unscoped(spec.clone()))
                     .map_err(|_| Unshown::Uncarried(spec.name.clone()))?
                 {
                     let field = edit.field();

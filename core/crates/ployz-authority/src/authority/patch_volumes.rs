@@ -117,9 +117,8 @@ fn unborn(
     specs: &[RequestedServiceSpec],
     containers: &[ContainerObservation],
 ) -> PlannedVolumes {
-    let declared = |physical: &DockerVolumeName| {
-        (containers.iter()).any(|seen| uses(seen, physical))
-    };
+    let declared =
+        |physical: &DockerVolumeName| (containers.iter()).any(|seen| uses(seen, physical));
     (specs.iter())
         .flat_map(|spec| spec.volume_graph().volumes())
         .filter(|volume| volume.source.birth().is_none())
@@ -177,17 +176,20 @@ fn described(
         .collect()
 }
 
-/// `data from outside Ployz, that db in shop--staging uses now`.
+/// `data from outside this Service, that db uses now, in shop--staging`.
 fn outside(physical: &DockerVolumeName, containers: &[ContainerObservation]) -> String {
     let holders = || containers.iter().filter(|seen| uses(seen, physical));
     let holder = holders()
         .find(|seen| is_running(&seen.runtime))
         .or_else(|| holders().next());
     let seen = holder.map_or_else(Shown::default, |seen| {
-        let service = format!("{} in {}", seen.resolved_spec.name, seen.namespace);
-        witness(&service, is_running(&seen.runtime))
+        witness(seen.resolved_spec.name.as_str(), is_running(&seen.runtime))
+            .and_words(", in ")
+            .and_text(seen.namespace.as_str())
     });
-    Shown::words("data from outside this Service").and(seen).to_string()
+    Shown::words("data from outside this Service")
+        .and(seen)
+        .to_string()
 }
 
 #[cfg(test)]
