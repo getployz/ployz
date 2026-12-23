@@ -421,6 +421,14 @@ impl ServiceMountGraph {
         }
     }
 
+    /// Puts every managed Volume back under the name its spec declares, the only form a
+    /// declaration can travel in: its wire carries no scope.
+    pub fn unscope(&mut self) {
+        for volume in &mut self.volumes.volumes {
+            volume.source.unscope();
+        }
+    }
+
     /// These mounts with `birth` asked for each managed Volume that carries none, by the
     /// name it is declared under. Every alias of one Volume gets the same answer, so
     /// aliases stay compatible.

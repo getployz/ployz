@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use ts_rs::TS;
 
 use super::{Edit, Field, Patch, ServiceChange, edits_to};
@@ -94,9 +94,21 @@ pub struct Overlay {
 pub struct Target {
     /// `None` for a new Service, which gets its ID when a Deploy starts it.
     pub service_id: Option<ServiceId>,
+    #[serde(serialize_with = "as_declared")]
     pub spec: RequestedServiceSpec,
     /// Every copy seen already runs `spec`, as after an earlier Deploy of this Patch.
     pub settled: bool,
+}
+
+/// `spec` with its Volumes under the names it declares. A spec landed on a running one holds
+/// the names its Servers gave them, and signing one of those would add the Namespace again.
+fn as_declared<S: Serializer>(
+    spec: &RequestedServiceSpec,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut spec = spec.clone();
+    spec.mount_graph.unscope();
+    spec.serialize(serializer)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]

@@ -61,16 +61,15 @@ copy.
 Each server keeps snapshots of the volumes it writes:
 
 - **Hourly**, when the volume changed in that hour. The last 24 are kept.
-- **Before a deploy** of a service that writes the volume, and before each restart. The last 10
-  are kept.
 - **Before another service starts**, when that service names this one in
   [Snapshot before start](../reference/service-settings.md#snapshot-before-start), such as the
-  database an app migrates. If it fails, the deploy warns and goes on. The last 10 are kept.
+  database an app migrates. If it fails, the deploy warns and goes on. The last 10 are kept, and
+  every one from the last 7 days.
 
-When the server's storage is over 85% full, Ployz deletes every snapshot it may, keeping each
-volume's newest. Over 95%, it takes only the one before a deploy. When a volume's snapshots take more than half its storage
-limit, the hourly ones go first, then those before a deploy, then those before another service
-starts. Snapshots live on the volume's own server, so they are lost with it.
+When a volume's snapshots take more than half its storage limit, the oldest go, hourly ones first.
+If you lower the limit, the old one counts here for 7 more days. When the server's storage is over
+85% full, Ployz deletes every snapshot but each volume's newest and the ones you took yourself.
+Over 95%, it takes no new ones. Snapshots live on the volume's own server, so they are lost with it.
 
 Take one yourself before a risky change with `ployz volume snapshot data`, and list a volume's
 snapshots, newest first, with `ployz volume snapshots data`. Restoring a snapshot isn't available

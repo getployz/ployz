@@ -276,6 +276,31 @@ async fn a_shrink_lowers_the_bound_and_releases_it_to_the_pool() {
     assert_eq!(grown, json!({"Ok": {"bound_bytes": 2 * GIB}}));
 }
 
+/// 700 MB of snapshots fit half of 2 GiB and not half of 1 GiB, so only the share the
+/// larger limit left keeps them once the shrink lands.
+#[tokio::test]
+async fn a_shrink_lets_go_of_no_snapshot_the_larger_limit_had_room_for() {
+    let test = test_dir();
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);
+    set_property(&test, ROOT, "refquota", "2147483648");
+    set_property(&test, ROOT, "referenced", "0");
+    set_property(&test, ROOT, "usedbysnapshots", "700000000");
+    let held = format!(
+        "{ROOT}@hourly-2\t3\t1700000002\n{ROOT}@hourly-1\t2\t1700000001\n{ROOT}@asked-d0-web\t1\t1700000000\n"
+    );
+    let snapshots = test.0.join("props").join(ROOT).join("snapshots");
+    fs::write(&snapshots, &held).unwrap();
+    let take = json!({"name": "data", "snapshot": null, "keep": []});
+
+    let shrunk = post(&socket, "/Volume.Size.Set", shrink(GIB)).await;
+    assert_eq!(shrunk, json!({"Ok": {"bound_bytes": GIB}}));
+    let taken = post(&socket, "/Ployz.Snapshot.Take", take).await;
+    server.abort();
+
+    assert!(taken.get("Ok").is_some(), "{taken}");
+    assert_eq!(fs::read_to_string(&snapshots).unwrap(), held);
+}
+
 #[tokio::test]
 async fn a_shrink_below_the_floor_is_refused_with_the_floor_and_the_bound_held() {
     let test = test_dir();

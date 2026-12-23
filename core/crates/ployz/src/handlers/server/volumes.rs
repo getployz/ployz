@@ -149,8 +149,9 @@ async fn list(
 }
 
 /// This computer's approval of deleting `chosen` on `machine`, which a Server reached through
-/// Ployz Cloud needs. `None` without a device key, or for a Server too old to say which copy
-/// each volume is; the Server then decides whether it serves the delete unsigned.
+/// Ployz Cloud needs. It leaves out a volume whose copy the Server couldn't say, which the
+/// Server then leaves unless it's reached over SSH. `None` without a device key, or when the
+/// Server said no copy, as one too old to does; it then decides whether to delete unsigned.
 async fn approve(
     client: &Client,
     config: &Path,
@@ -160,18 +161,18 @@ async fn approve(
     let Some(signing) = DeviceSigning::load(&crate::device::key::path(config))? else {
         return Ok(None);
     };
-    let copies: Option<Vec<VolumeCopyRef>> = chosen
+    let volumes: Vec<VolumeCopyRef> = chosen
         .iter()
-        .map(|volume| {
+        .filter_map(|volume| {
             Some(VolumeCopyRef {
                 name: volume.name.clone(),
                 incarnation: volume.incarnation.clone()?,
             })
         })
         .collect();
-    let Some(volumes) = copies else {
+    if volumes.is_empty() {
         return Ok(None);
-    };
+    }
     let rows = client.runtime_rows().await?;
     let Some(cluster) = ployz_core::cluster_sealing_key(rows.machines().map(|row| &row.machine))
     else {
