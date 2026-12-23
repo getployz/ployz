@@ -76,8 +76,8 @@ export const driveSkipped = Effect.fn("BranchShip.skipped")(function* (
   const { organizationId, repositoryId, branch, key } = drive;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ services: branchShip.services }).from(branchShip).where(branchOf(drive));
-  // Once no rule covers the branch the Servers list no Service, so the ask's own list says whose result this is.
-  const services = listed.length > 0 ? listed : row?.services ?? [];
+  const servicesAskedFor = row?.services ?? [];
+  const services = listed.length > 0 ? listed : servicesAskedFor;
   if (services.length === 0) return;
   const ended = {
     services, driveKey: key, commit, startedAt: sql`now()`, endedAt: sql`now()`, ends: services.map((service) => ({ ...service, ...end })),

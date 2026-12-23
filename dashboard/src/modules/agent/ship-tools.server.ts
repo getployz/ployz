@@ -79,9 +79,9 @@ const runShip = Effect.fn("ShipTools.ship")(function* (caller: AgentCaller, raw:
   if (!others.every(isSource)) {
     return refuse("conflict", `More than one branch ships ${asked.service}: ${[covering, ...others].map((rule) => rule.source.branch).join(", ")}. A person turns off the rules it doesn't need. Nothing was asked for.`);
   }
-  // A branch ships under every rule for it at once, so the caller must be allowed to deploy to each one's Environment.
   const shipping = rules.filter(isSource);
-  for (const namespace of new Set(shipping.map((rule) => rule.namespace))) {
+  const everyEnvironmentShippedTo = new Set(shipping.map((rule) => rule.namespace));
+  for (const namespace of everyEnvironmentShippedTo) {
     yield* requireAccessById(caller, organizationId, "changes:deploy", landsIn(namespace));
   }
   yield* askForHead(organizationId, { repositoryId: source.repository_id, branch: source.branch }, servicesOf(shipping));
