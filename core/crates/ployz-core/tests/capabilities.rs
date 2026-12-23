@@ -74,6 +74,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "skipped: a Server asks its peers before it makes a copy, and one that doesn't serve the call remembers no version",
     ),
     (
+        "ployz.service.versions.apply.v1",
+        "skipped: a deploy tells each Server of an approval that makes no copy, and one that doesn't serve the call keeps accepting it",
+    ),
+    (
         "ployz.service.deploy-history.v1",
         "refused legibly: nothing reads deploy history yet, and an older daemon refuses the unknown call, naming the capability",
     ),
@@ -260,6 +264,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.volume.trash.approval.v1",
         "gated: Ployz Cloud shows a Server's Trash only where it advertises it, and says to upgrade the Server elsewhere; `ployz volume trash` reaches the Server's own socket as before",
+    ),
+    (
+        "ployz.volume.trash.waits.v1",
+        "falls back: an older daemon destroys every Trash entry after 7 days and says none waits; `ployz status` asks only a Server advertising it",
     ),
     (
         "ployz.volume.delete.approval.v1",

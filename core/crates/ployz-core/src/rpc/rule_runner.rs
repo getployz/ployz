@@ -12,6 +12,7 @@
 use std::{collections::BTreeMap, net::SocketAddr};
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::{
     BuildGrantId, BuildGrantMinted, BuildGrantRepository, ContainerId, ContainerKind,
@@ -82,7 +83,7 @@ pub struct RuleCheckIn {
     pub install: Option<Box<RuleInstall>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RuleInstall {
     pub rule: Signed<AutoDeployRule>,

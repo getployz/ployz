@@ -697,7 +697,7 @@ async fn plain_volume(
 
 /// An Operator deletes a Volume that skips the Trash only with a person's approval of that
 /// copy: none, one of another Volume, and one sent again once the Volume was made anew all
-/// leave it. A Device deletes it unsigned, and a Volume the plugin serves needs no approval.
+/// leave it. A Device deletes it unsigned.
 #[tokio::test]
 async fn an_operators_delete_of_a_volume_with_no_trash_takes_only_an_approval_of_that_copy() {
     let fixture = fixture().await;
@@ -762,20 +762,96 @@ async fn an_operators_delete_of_a_volume_with_no_trash_takes_only_an_approval_of
 
     device.remove_volume(again.name, false, None).await.unwrap();
     assert!(!held("data"));
+}
 
-    fake.volumes.lock().unwrap().insert(
-        "managed".to_owned(),
-        json!({"Name": "managed", "Driver": "ployz", "Mountpoint": dir.0.join("managed")}),
+/// A delete of a Volume the plugin serves always works, and only a person starts its 7 days:
+/// an Operator's with no approval, or one of another copy, leaves the data waiting, while an
+/// approval of that copy and a Device's own call sign the Trash entry that holds it.
+#[tokio::test]
+async fn a_managed_volumes_data_waits_unless_a_person_signed_for_that_copy() {
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("managed-delete-approval");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let fake = crate::docker::test_support::FakeDocker::default();
+    let (runtime, _docker) = crate::docker::test_support::fake_runtime_with(fake.clone()).await;
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    plugin.reply(
+        crate::volume_copy::TRASH_SIGN_ROUTE,
+        json!({"Ok": "a".repeat(26)}),
     );
-    operator
-        .remove_volume(
-            ployz_core::DockerVolumeName::parse("managed").unwrap(),
-            false,
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(!held("managed"));
+    let (served, _server) = plugin.serve(&dir.0);
+    let device = fixture
+        .machine
+        .clone()
+        .with_containers(Some(runtime))
+        .with_plugin(served);
+    let operator = device.clone().at_operator_scope();
+    let name = ployz_core::DockerVolumeName::parse("managed").unwrap();
+    let copy = |guid| ployz_core::VolumeIncarnation::zfs(guid, 0);
+    let approve = |guid| {
+        let body = ployz_core::authority::VolumeDeleteApproval::drafted(
+            ployz_core::authority::VolumeDeleteTerms {
+                cluster: fixture.cluster,
+                machine: device.record().id(),
+                volumes: vec![ployz_core::authority::VolumeCopyRef {
+                    name: name.clone(),
+                    incarnation: copy(guid),
+                }],
+                issued_at: Timestamp::now(),
+                signer: SignerKey::Device(fixture.signer.public().into()),
+            },
+        );
+        Some(Signed::sign(&body, &fixture.signer).unwrap())
+    };
+    for (caller, approval, waits) in [
+        (&operator, None, true),
+        (&operator, approve(8), true),
+        (&operator, approve(7), false),
+        (&device, None, false),
+    ] {
+        for exact in [false, true] {
+            fake.volumes.lock().unwrap().insert(
+                name.to_string(),
+                json!({"Name": name, "Driver": "ployz", "Mountpoint": dir.0.join("managed"),
+                    "Status": {"bound_bytes": 1, "used_bytes": 0, "incarnation": copy(7)}}),
+            );
+            plugin.calls.lock().unwrap().clear();
+            let removed = if exact {
+                caller
+                    .remove_volume_exact(name.clone(), copy(7), false, approval.clone())
+                    .await
+            } else {
+                caller
+                    .remove_volume(name.clone(), false, approval.clone())
+                    .await
+            }
+            .unwrap();
+            assert_eq!(removed.waits, waits);
+            assert!(!fake.volumes.lock().unwrap().contains_key(name.as_str()));
+            let signs: Vec<Value> = (plugin.calls.lock().unwrap().iter())
+                .filter(|(route, _)| route == crate::volume_copy::TRASH_SIGN_ROUTE)
+                .map(|(_, sent)| sent.clone())
+                .collect();
+            let expected = if waits {
+                vec![]
+            } else {
+                vec![json!({"deleted": copy(7)})]
+            };
+            assert_eq!(signs, expected);
+        }
+    }
+
+    plugin.reply(crate::volume_copy::TRASH_SIGN_ROUTE, json!({"Ok": null}));
+    fake.volumes.lock().unwrap().insert(
+        name.to_string(),
+        json!({"Name": name, "Driver": "ployz", "Mountpoint": dir.0.join("managed"),
+            "Status": {"bound_bytes": 1, "used_bytes": 0, "incarnation": copy(7)}}),
+    );
+    let unrecorded = device.remove_volume(name, false, None).await.unwrap();
+    assert!(
+        unrecorded.waits,
+        "a signature no entry took leaves it waiting"
+    );
 }
 
 /// A Kept Volume whose copy can't be read stays and says so, and the approval of the others
@@ -1500,6 +1576,78 @@ async fn a_version_stops_making_copies_once_another_replaced_it() {
         .await
         .unwrap();
     assert_eq!(rolled_back.kept().unwrap().signed, [again]);
+}
+
+/// A version that changes the copies there without making one lasts as long as they do, a
+/// failed Deploy of another included, and ends once a newer one replaces them. Applied again
+/// after that, it stays ended.
+#[tokio::test]
+async fn a_version_that_made_no_copy_ends_with_the_copies_it_changed() {
+    let server = Running::start().await;
+    let (old_spec, old) = server.approve(1, 60_000);
+    let (change_spec, change) = server.approve(2, 30_000);
+    let (new_spec, new) = server.approve(3, 0);
+    let only = std::slice::from_ref(&change);
+    let apply = async || {
+        let request = ployz_core::ApplyVersionsRequest {
+            versions: vec![change.clone()],
+        };
+        server.operator.apply_versions(request).await.unwrap();
+    };
+
+    let admitted = server.admit(&old_spec, &[old]).await.unwrap();
+    let old_copy = server.create(1, &old_spec, admitted.kept()).await;
+    server.bring_in(&old_copy).await;
+    apply().await;
+
+    let admitted = server.admit(&new_spec, &[new]).await.unwrap();
+    let failed = server.create(2, &new_spec, admitted.kept()).await;
+    server.bring_in(&failed).await;
+    server.admit(&change_spec, only).await.unwrap();
+    server.specs().remove(&failed).await.unwrap();
+    server.bring_in(&old_copy).await;
+    server.admit(&change_spec, only).await.unwrap();
+
+    let new_copy = server.create(3, &new_spec, admitted.kept()).await;
+    server.bring_in(&new_copy).await;
+    server.specs().remove(&old_copy).await.unwrap();
+    for _ in 0..2 {
+        let refused = server.admit(&change_spec, only).await;
+        assert_eq!(refused.unwrap_err(), REPLACED);
+        apply().await;
+    }
+}
+
+/// A drain makes the copy again on another Server from what this one kept, under both the
+/// version that made it and the one that changed it. One that would refuse that copy, as a
+/// forget that names a parent does, is never kept.
+#[tokio::test]
+async fn a_version_that_made_no_copy_moves_with_the_copies_it_changed() {
+    let server = Running::start().await;
+    let (spec, first) = server.approve(1, 60_000);
+    let signer = &server.fixture.signer;
+    let change = version(&server.fixture, &spec, signer, Timestamp::now(), false);
+    let mut refused = first.open().unwrap();
+    refused.forget_older = true;
+    refused.parent = Some(refused.digest);
+    let refused = Signed::sign(&refused, signer).unwrap();
+
+    let admitted = server.admit(&spec, &[first]).await.unwrap();
+    let old_copy = server.create(1, &spec, admitted.kept()).await;
+    server.bring_in(&old_copy).await;
+    for version in [change.clone(), refused] {
+        let versions = vec![version];
+        let request = ployz_core::ApplyVersionsRequest { versions };
+        server.operator.apply_versions(request).await.unwrap();
+    }
+
+    let service = resolved(&spec, &app()).service_id;
+    let kept = server.specs().kept_versions(service).await.unwrap();
+    let admitted = server.admit(&spec, &kept[0].signed).await.unwrap();
+    let moved = server.create(2, &spec, admitted.kept()).await;
+    server.bring_in(&moved).await;
+    server.specs().remove(&old_copy).await.unwrap();
+    server.admit(&spec, &[change]).await.unwrap();
 }
 
 /// A copy a rule or Full access made carries no version, and replaces the signed one all

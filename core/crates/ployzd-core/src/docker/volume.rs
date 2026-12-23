@@ -31,6 +31,15 @@ pub enum CreateVolumeReport {
     Unverified { id: DockerVolumeId, error: RpcError },
 }
 
+/// What a delete does with the data of the copy a name designates.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Deletes {
+    /// Docker destroys it at once.
+    ForGood(Designated<VolumeIncarnation>),
+    /// The plugin serves it, so it goes to the Trash.
+    ToTrash(Designated<VolumeIncarnation>),
+}
+
 impl CreateVolumeReport {
     /// Return the verified observation or the created identity and verification failure.
     ///
@@ -551,22 +560,25 @@ impl Volumes {
         }
     }
 
-    /// The copy `name` designates when deleting it destroys its data at once, or `None` when
-    /// it is absent or the plugin serves it, so its data goes to the Trash.
+    /// What deleting `name` does with the data of the copy it designates, or `None` when it is
+    /// absent.
     ///
     /// # Errors
     ///
     /// Returns an error when Docker's inspection fails for any reason but an absent Volume.
-    pub(crate) async fn untrashed(
-        &self,
-        name: &DockerVolumeName,
-    ) -> Result<Option<Designated<VolumeIncarnation>>, Error> {
+    pub(crate) async fn deletes(&self, name: &DockerVolumeName) -> Result<Option<Deletes>, Error> {
         match decode_volume(self.docker.client.inspect_volume(name.as_str()).await) {
-            Ok(volume) if volume.driver == "ployz" => Ok(None),
-            Ok(volume) => Ok(Some(match incarnation(&volume).await {
-                Copy::Known(incarnation) => Designated::Copy(incarnation),
-                Copy::Untold | Copy::Unread(_) => Designated::Unreadable,
-            })),
+            Ok(volume) => {
+                let found = match incarnation(&volume).await {
+                    Copy::Known(incarnation) => Designated::Copy(incarnation),
+                    Copy::Untold | Copy::Unread(_) => Designated::Unreadable,
+                };
+                Ok(Some(if volume.driver == "ployz" {
+                    Deletes::ToTrash(found)
+                } else {
+                    Deletes::ForGood(found)
+                }))
+            }
             Err(error) if volume_not_found(&error) => Ok(None),
             Err(error) => Err(error),
         }

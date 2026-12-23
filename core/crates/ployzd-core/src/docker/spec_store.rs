@@ -13,8 +13,9 @@ use hex::encode as hex_encode;
 use ployz_core::{
     Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun, CopyRotation,
     DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume, Namespace,
-    RecallVersionsRequest, ResolvedServiceSpec, ServiceId, SlotKey, VersionMemory,
-    authority::Timestamp,
+    QualifiedService, RecallVersionsRequest, ResolvedServiceSpec, ServiceId, SlotKey,
+    VersionMemory,
+    authority::{ServiceVersion, Signed, Timestamp, VersionId},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -989,6 +990,40 @@ impl MachineSpecStore {
     ) -> Result<Vec<VersionMemory>, Error> {
         self.run(move |connection| version_ledger::recall(connection, &request))
             .await
+    }
+
+    /// The ID of the Service whose copies are In here under `service`'s name.
+    pub(crate) async fn serving(
+        &self,
+        service: &QualifiedService,
+    ) -> Result<Option<ServiceId>, Error> {
+        let service = service.clone();
+        self.run(move |connection| version_ledger::serving(connection, &service))
+            .await
+    }
+
+    /// Record that `version` changes the copies of `service` In here at `at` without making
+    /// one, and `kept` in place of the row of its digest, unless it ran here before.
+    pub(crate) async fn apply_version(
+        &self,
+        (service, service_id): (QualifiedService, ServiceId),
+        version: &Signed<ServiceVersion>,
+        kept: Option<KeptServiceVersion>,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let version = VersionId::of(version);
+        self.write(move |connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if version_ledger::applied(&transaction, (&service, service_id), &version, at)?
+                && let Some(kept) = &kept
+            {
+                service_versions::rewrite(&transaction, service_id, kept)?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
     }
 
     /// How this Machine's recent creations of `service_id`'s copies ended, newest first.

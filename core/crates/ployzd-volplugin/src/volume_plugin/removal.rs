@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use super::{
     ErrorResponse, HangUp, PluginError, Result, VolumeName, VolumeRequest, VolumeStorage,
-    error_response,
+    error_response, trash::Consent,
 };
 
 impl VolumeStorage {
@@ -62,7 +62,8 @@ impl VolumeStorage {
         let dataset = Self::dataset(&datasets, &pool, name)?
             .expect("the requested dataset was just observed");
         dataset.require_provisioned(name)?;
-        self.discard(&dataset.name, TrashPlace::Root, name).await?;
+        self.discard(&dataset.name, TrashPlace::Root, name, Consent::Unsigned)
+            .await?;
         Ok(())
     }
 
@@ -84,7 +85,7 @@ impl VolumeStorage {
         Ok(Some(volume))
     }
 
-    async fn incarnation(&self, dataset: &str) -> Result<VolumeIncarnation> {
+    pub(super) async fn incarnation(&self, dataset: &str) -> Result<VolumeIncarnation> {
         let guid = self.property(dataset, "guid").await?.unwrap_or_default();
         let guid = guid.parse::<u64>().map_err(|error| {
             PluginError::from(format!(

@@ -31,11 +31,7 @@ pub(in crate::handlers) fn group(command: Command) -> Command {
 }
 
 pub(in crate::handlers) fn list_command(command: Command) -> Command {
-    base(
-        command,
-        "List the deleted Volume data a Server keeps for 7 days",
-    )
-    .arg(server_arg())
+    base(command, "List the deleted Volume data in a Server's Trash").arg(server_arg())
 }
 
 pub(in crate::handlers) fn restore_command(command: Command) -> Command {
@@ -147,7 +143,7 @@ pub(in crate::handlers) fn list(
             Cell::from(copy(entry)),
             Cell::from(size(entry.used_bytes)),
             Cell::from(date(entry.trashed_at)),
-            Cell::from(date(entry.expires_at)),
+            Cell::from(expires(entry)),
         ]);
     }
     // Warned before the result, so `--json` lists them under `warnings`.
@@ -372,7 +368,7 @@ async fn restore_here(
             proven(&first.name, id, server.id, replace.is_some(), &view, &seen).map_err(
                 |refused| {
                     refused.context(format!(
-                        "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more days.",
+                        "Didn't restore {id}. It stays in {}'s Trash as restoring.",
                         server.name
                     ))
                 },
@@ -517,14 +513,16 @@ fn empty_request(root: &ArgMatches, ids: Vec<TrashId>) -> EmptyTrashRequest {
 }
 
 /// What a refused `trash empty` with no IDs offers to run, rebuilt from what it parsed:
-/// the entries it would have deleted, still keeping any a restore pins before the retry
-/// reaches the Server.
+/// the entries it would have deleted. On the Server's own socket it still keeps any a
+/// restore pins before the retry reaches it; through Cloud the approval names exact entries.
 fn empty_retry(root: &ArgMatches, ids: &[TrashId]) -> Rerun {
     let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-    let args: Vec<&str> = ["volume", "trash", "empty", "--keep-restoring"]
-        .into_iter()
-        .chain(ids.iter().map(String::as_str))
-        .collect();
+    let mut args = vec!["volume", "trash", "empty"];
+    match leaf_matches(root).get_one::<String>("server") {
+        Some(server) => args.extend(["--server", server]),
+        None => args.push("--keep-restoring"),
+    }
+    args.extend(ids.iter().map(String::as_str));
     Rerun::then(root, &args).sudo_as_invoked()
 }
 
@@ -533,20 +531,6 @@ pub(in crate::handlers) fn empty(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let named = named(root);
-    if named.is_empty()
-        && let Some(name) = leaf_matches(root).get_one::<String>("server")
-    {
-        let name = shell_words::quote(name);
-        return Err(Error::usage(
-            "Through Ployz Cloud, name the entries to delete. Nothing deleted.",
-        )
-        .hint(Hint::Inspect(format!(
-            "ployz volume trash ls --server {name}"
-        )))
-        .hint(Hint::Next(format!(
-            "ployz volume trash empty --server {name} ID..."
-        ))));
-    }
     let runtime = runtime()?;
     let (server, ids, kept, restoring, shown) = runtime.block_on(async {
         let server = connect(root).await?;
@@ -616,7 +600,7 @@ pub(in crate::handlers) fn empty(
     }
     if let Reach::Cloud(cloud) = &server.reach {
         cloud.signing("Nothing deleted.")?;
-        if crate::ui::unasked().is_none() {
+        if !named.is_empty() && crate::ui::unasked().is_none() {
             confirm_all(&server.name, Rerun::again(root), &shown)?;
         }
     }
@@ -870,7 +854,7 @@ async fn read(server: &Server) -> Result<TrashList, Error> {
             if error.report().code == RpcErrorCode::Unsupported {
                 error.context(format!(
                     "{} runs a Ployz with no Trash, so it deletes Volume data at once. Upgrade \
-                     it to keep deleted data for 7 days.",
+                     it to keep deleted data.",
                     server.name
                 ))
             } else {
@@ -889,6 +873,15 @@ fn copy(entry: &TrashEntry) -> &'static str {
         (TrashPlace::Root, true) => "volume (restoring)",
         (TrashPlace::Slot, _) => "mirror or old copy",
         (TrashPlace::Copy, _) => "mirror's old data",
+    }
+}
+
+/// When `entry` goes for good.
+fn expires(entry: &TrashEntry) -> String {
+    if entry.waits {
+        "when you delete it".to_owned()
+    } else {
+        date(entry.expires_at)
     }
 }
 

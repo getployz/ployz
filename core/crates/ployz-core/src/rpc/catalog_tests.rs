@@ -487,6 +487,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ApplyVersions",
+        "apply_versions",
+        "ployz.service.versions.apply.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ListDeployHistory",
         "list_deploy_history",
         "ployz.service.deploy-history.v1",
@@ -770,6 +778,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.ingress.tunnel.v1", "Cluster"),
     ("ployz.private-access.approval.v1", "Cluster"),
     ("ployz.volume.trash.approval.v1", "Container"),
+    ("ployz.volume.trash.waits.v1", "Container"),
     ("ployz.volume.delete.approval.v1", "Container"),
     ("ployz.container.signed-version.v1", "Always"),
     ("ployz.container.signed-version.proposal.v1", "Always"),

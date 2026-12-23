@@ -439,6 +439,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::FORGET_VERSIONS_CAPABILITY, _) => {
             unary::<op::ForgetVersions>(json!({"versions": [stranger_forget(machine)]}))
         }
+        (ployz_core::APPLY_VERSIONS_CAPABILITY, _) => {
+            unary::<op::ApplyVersions>(json!({"versions": [stranger_forget(machine)]}))
+        }
         (ployz_core::SELECT_ENDPOINT_CAPABILITY, _) => unary::<op::SelectEndpoint>(json!({
             "peer": peer, "endpoint": "192.0.2.9:51820",
         })),

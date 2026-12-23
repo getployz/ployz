@@ -127,6 +127,7 @@ macro_rules! rpc_catalog {
                 BreakDeployLease: (break_deploy_lease, BreakDeployLeaseRequest, DeployLeaseBroken, BREAK_DEPLOY_LEASE_CAPABILITY, "ployz.deploy.lease.break.v1", Container, Full, WantedState),
                 ListServiceVersions: (list_service_versions, ListServiceVersionsRequest, ServiceVersions, LIST_SERVICE_VERSIONS_CAPABILITY, "ployz.service.versions.v1", Container, Operator, Read),
                 RecallVersions: (recall_versions, RecallVersionsRequest, VersionsRecalled, RECALL_VERSIONS_CAPABILITY, "ployz.service.versions.recall.v1", Container, Operator, Read),
+                ApplyVersions: (apply_versions, ApplyVersionsRequest, VersionsApplied, APPLY_VERSIONS_CAPABILITY, "ployz.service.versions.apply.v1", Container, Operator, WantedState),
                 ListDeployHistory: (list_deploy_history, ListDeployHistoryRequest, DeployHistory, LIST_DEPLOY_HISTORY_CAPABILITY, "ployz.service.deploy-history.v1", Container, ReadOnly, Read),
                 ListRules: (list_rules, ListRulesRequest, HeldRules, LIST_RULES_CAPABILITY, "ployz.rule.list.v1", Always, Operator, Read),
                 HoldRule: (hold_rule, HoldRuleRequest, RuleHeld, HOLD_RULE_CAPABILITY, "ployz.rule.hold.v1", Always, Operator, WantedState),
@@ -200,6 +201,8 @@ macro_rules! rpc_catalog {
                 PRIVATE_ACCESS_APPROVAL_CAPABILITY: ("ployz.private-access.approval.v1", Cluster),
                 /// `ListTrash` serves an Operator, and `RestoreTrash` and `EmptyTrash` take a person's approval of the entries they name on this Machine and serve an Operator only with one.
                 TRASH_APPROVAL_CAPABILITY: ("ployz.volume.trash.approval.v1", Container),
+                /// A deleted Volume's own data stays in the Trash until a person deletes or restores it, unless a person signed for its delete. `ListTrash` and a delete's answer say which `waits`.
+                TRASH_WAITS_CAPABILITY: ("ployz.volume.trash.waits.v1", Container),
                 /// `RemoveVolume`, `RemoveVolumeExact` and `RemoveKeptVolumes` take a person's approval of the Volumes they name on this Machine, and delete one that has no Trash for an Operator only with one. `ListKeptVolumes` says which copy each is.
                 VOLUME_DELETE_APPROVAL_CAPABILITY: ("ployz.volume.delete.approval.v1", Container),
                 /// `EnsureContainer` takes signed versions and creates an Operator's Container only when one signs its spec's digest.

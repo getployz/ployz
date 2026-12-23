@@ -308,6 +308,23 @@ export const getCachedGithubRepositoryForOrganization = Effect.fn("Github.getCac
   },
 );
 
+/** A repository the Organization reads through a linked installation, by its GitHub ID. */
+export const findGithubRepositoryByIdForOrganization = Effect.fn("Github.findRepositoryByIdForOrganization")(
+  function* (organizationId: string, repositoryId: number) {
+    const database = yield* Database;
+    const rows = yield* database.drizzle.select({
+      fullName: schemaGithubRepositoryCache.fullName,
+      installationId: schemaGithubRepositoryCache.installationId,
+    })
+      .from(schemaGithubRepositoryCache)
+      .innerJoin(schemaLink, linkedCache(organizationId))
+      .where(eq(schemaGithubRepositoryCache.repositoryId, repositoryId))
+      .orderBy(schemaGithubRepositoryCache.installationId)
+      .limit(1);
+    return rows[0] ?? null;
+  },
+);
+
 /** A repository the Organization reads through a linked installation, by `owner/name` in any case. */
 export const findGithubRepositoryByNameForOrganization = Effect.fn("Github.findRepositoryByNameForOrganization")(
   function* (input: { organizationId: string; fullName: string }) {

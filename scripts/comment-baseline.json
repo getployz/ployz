@@ -434,7 +434,7 @@
 "dashboard/src/modules/drafts/drafts.cli.server.ts": 1,
 "dashboard/src/modules/drafts/live-edits.ts": 1,
 "dashboard/src/modules/driver/drive-deploy.inngest.ts": 1,
-"dashboard/src/modules/driver/drive.server.ts": 4,
+"dashboard/src/modules/driver/drive.server.ts": 3,
 "dashboard/src/modules/github/github-authority.server.ts": 3,
 "dashboard/src/modules/github/github-cli.server.ts": 1,
 "dashboard/src/modules/github/github-connect.server.ts": 3,
