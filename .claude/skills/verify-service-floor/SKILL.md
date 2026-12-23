@@ -45,16 +45,16 @@ A check holds to the floor it read. A forget acknowledged between a passing read
 
 ## A replaced version
 
-The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores every order of up to four Deploys of three versions on two Servers, one at a time as the lease holds them, each finishing, dying partway or failing and putting the old copies back, with a person removing copies in between. Each check reads both Servers' ledgers and calls `ployz_decide::replaced_version::standing`. The other Server may be off for a whole Deploy: its ledger is then missing from the check, and its copies stay. Each version is signed before the first Deploy of all or right before its own first one. The properties:
+The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores every order of up to four Deploys of three versions on two Servers, one at a time as the lease holds them, each finishing, dying partway or failing and putting the old copies back, with a person removing copies in between. Each check reads both Servers' ledgers and calls `ployz_decide::replaced_version::standing`. The other Server may be off for a whole Deploy: its ledger is then missing from the check, its copies stay, and the Deploy may leave the ones it retires elsewhere running Out. Each version is signed before the first Deploy of all or right before its own first one, and each step outlasts the time a version counts as new. The properties:
 
-- No Server makes a copy under a version that it, or a Server it reads, saw a finished Deploy of another replace.
+- No Server makes a copy under a version that any Server, one that is off included, saw a finished Deploy of another replace.
 - A version signed now makes copies while the other Server is off.
-- A version with a copy on any Server still makes copies on both.
+- A version with a copy on any Server that may serve still makes copies on both.
 - A version that never ran is never refused, whenever it was approved.
 - A version whose Deploy failed can be deployed again.
 - The version that went In last still makes copies, even from none.
 
-`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, counting a creation or the time a copy went In as the takeover, not counting a Restore as a run, taking a Server that is off for one that remembers nothing, or waiting for it whatever the approval. Out of scope: clocks that differ between Servers and signers, a version that only a Server that is off ran and saw replaced, and a Server that is gone or runs an earlier release and so remembers nothing.
+`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, taking one that is Out for held, counting a creation or the time a copy went In as the takeover, not counting a Restore as a run, taking a Server that is off for one that remembers nothing, waiting for it whatever the approval, or taking a version nobody who answers remembers for new whatever its age. Out of scope: a version replaced while it still counts as new, clocks that differ between Servers and signers, and a Server that is gone or runs an earlier release and so remembers nothing.
 
 ## Run it
 

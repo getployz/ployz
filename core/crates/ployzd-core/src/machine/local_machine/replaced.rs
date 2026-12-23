@@ -2,7 +2,7 @@
 
 use ployz_core::{
     Namespace, RecallVersionsRequest, ResolvedServiceSpec,
-    authority::{AuthorityRefusal, version::VersionAdmitted},
+    authority::{AuthorityRefusal, Timestamp, version::VersionAdmitted},
 };
 use ployz_decide::replaced_version::{Standing, standing};
 
@@ -55,13 +55,14 @@ impl LocalMachine {
         }
         request.versions = versions;
         let peers = self.peer_version_memories(&request).await?;
+        let now = Timestamp::now();
         let mut left_out = Vec::new();
         let mut waits = false;
         for (at, (version, (signed_at, here))) in request.versions.into_iter().zip(open).enumerate()
         {
             let there = peers.rows.iter().filter_map(|peer| peer.get(at));
             let memories = there.copied().chain([here]);
-            match standing(signed_at, memories, peers.silent.is_empty()) {
+            match standing((signed_at, now), memories, peers.silent.is_empty()) {
                 Standing::Stands => continue,
                 Standing::Replaced => {}
                 Standing::Unknown => waits = true,

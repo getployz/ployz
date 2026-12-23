@@ -402,6 +402,14 @@ mod tests {
             assert!(memories.iter().all(|memory| memory.overtaken.is_none()));
         }
 
+        let store = MachineSpecStore::open(path.clone()).await.unwrap();
+        store
+            .test_turned(&copy, &ployz_core::CopyRotation::Out)
+            .await;
+        let held = recalled(&store).await.iter().any(|memory| memory.held);
+        assert!(!held, "a copy that is Out is only waiting to be removed");
+        drop(store);
+
         as_an_earlier_release(&format!("DELETE FROM containers WHERE id = '{copy}'"));
         let store = MachineSpecStore::open(path).await.unwrap();
         let newest = store
@@ -413,7 +421,8 @@ mod tests {
             .into_iter()
             .map(|memory| {
                 use ployz_decide::replaced_version::{Standing, standing};
-                standing(Timestamp::now(), [memory], true) == Standing::Replaced
+                let now = Timestamp::now();
+                standing((now, now), [memory], true) == Standing::Replaced
             })
             .collect();
         assert_eq!(replaced, [true, true]);

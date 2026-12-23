@@ -76,7 +76,8 @@ pub struct VersionMemory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_run: Option<Timestamp>,
-    /// Whether a copy of it is here, running or not.
+    /// Whether a copy of it that may serve is here, running or not. One that is Out only waits
+    /// to be removed.
     pub held: bool,
     /// When the newest copy of the Service made under anything else, and that went In here,
     /// was created.

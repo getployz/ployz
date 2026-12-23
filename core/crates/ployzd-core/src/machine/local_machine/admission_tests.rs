@@ -1503,7 +1503,8 @@ async fn a_version_stops_making_copies_once_another_replaced_it() {
 }
 
 /// While a Server doesn't answer, an approval from before the last takeover waits for it, as
-/// it may have run and been replaced there. A newer one doesn't, nor one that runs here.
+/// it may have run and been replaced there, and so does an old one nobody else remembers. A
+/// new one doesn't, nor one that runs here.
 #[tokio::test]
 async fn a_silent_server_holds_back_an_old_approval_and_no_new_one() {
     let mut server = Running::start().await;
@@ -1516,10 +1517,11 @@ async fn a_silent_server_holds_back_an_old_approval_and_no_new_one() {
 
     let off: ployz_core::MachineName = "off".parse().unwrap();
     let silent = off.clone();
-    server.operator = (server.operator).with_peer_containers_for_test(Arc::new(move || {
+    let peers: super::super::PeerInventory = Arc::new(move || {
         let silent = vec![silent.clone()];
         Box::pin(async move { Ok((Vec::new(), silent)) })
-    }));
+    });
+    server.operator = (server.operator).with_peer_containers_for_test(peers.clone());
     let waits = server
         .operator
         .admit_spec(
@@ -1530,10 +1532,22 @@ async fn a_silent_server_holds_back_an_old_approval_and_no_new_one() {
         )
         .await;
     assert!(
-        matches!(&waits, Err(Error::ServersSilent(silent)) if *silent == [off]),
+        matches!(&waits, Err(Error::ServersSilent(silent)) if *silent == [off.clone()]),
         "{waits:?}"
     );
     server.admit(&new_spec, new).await.unwrap();
+
+    let mut elsewhere = Running::start().await;
+    let (unknown_spec, unknown) = elsewhere.approve(3, 60 * 60_000);
+    elsewhere.operator = elsewhere.operator.with_peer_containers_for_test(peers);
+    let waits = elsewhere
+        .operator
+        .admit_spec(&want(&unknown_spec), None, &[unknown], Admit::Record)
+        .await;
+    assert!(
+        matches!(&waits, Err(Error::ServersSilent(silent)) if *silent == [off]),
+        "{waits:?}"
+    );
 
     let soon = Timestamp::from_millis(Timestamp::now().as_millis() + 1_000).unwrap();
     let again = version(
