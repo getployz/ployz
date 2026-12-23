@@ -61,7 +61,7 @@ const Changes = ({ patch }: { patch: Parameters<typeof summarizePatch>[0] }) => 
   return <>{services.map(({ key, service, id, changes }) => (
     <span key={key} className="block">
       <span className="font-mono">{service}</span>{id === null ? null : <span className="font-mono text-muted-foreground"> {id.slice(0, 8)}</span>}
-      {changes.map(({ field, from, to }) => <span key={field} className="block">{field}: <span className="font-mono">{from}</span> to <span className="font-mono">{to}</span></span>)}
+      {changes.map(({ field, from, to }) => <span key={field} className="block">{field}: <span className="font-mono whitespace-pre-wrap">{from}</span> to <span className="font-mono whitespace-pre-wrap">{to}</span></span>)}
     </span>
   ))}</>;
 };

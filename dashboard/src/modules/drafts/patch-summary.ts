@@ -49,13 +49,12 @@ const shown = (value: EditValue | SpecValue | undefined) => {
   if (value === null || value === undefined) return "unset";
   if (isText(value)) return value;
   const json = JSON.stringify(value, lessUnset);
-  if (json === undefined) return "unset";
+  if (json === undefined || UNSET.has(json)) return "unset";
   return SEALED.test(json) ? "a secret" : json;
 };
 
 /** A setting that says nothing: a new Service leaves it as every Service starts. */
-const isBlank = (value: SpecValue) =>
-  value === null || value === undefined || value === false || JSON.stringify(value) === "[]" || JSON.stringify(value) === "{}";
+const isBlank = (value: SpecValue) => value === false || shown(value) === "unset";
 
 /**
  * Every setting of a new Service a person would sign: what it opens and runs as, its secrets as only that. Nothing

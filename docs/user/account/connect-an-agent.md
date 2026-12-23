@@ -50,9 +50,8 @@ only the history in Ployz Cloud. `ployz key rm <KEY>` stops it at once.
 ## Why the agent calls a tool
 
 Every tool takes an `intent`: a short sentence on the goal the call serves, such as "Check why the
-web service is down". A call without one is refused with "Say why you are calling this tool.
-Send `intent`, a short sentence on the goal this call serves." The agent sees that and tries again
-with a reason. The tool never sees the `intent`, and it is not part of the call's inputs.
+web service is down". A call without one is refused, and the agent tries again with a reason.
+The tool never sees the `intent`.
 
 Ployz keeps the reason, the tool's name, how long it took and whether it worked, so the team can
 see what agents are trying to do and where they get stuck. It never keeps what you or the agent
@@ -71,13 +70,14 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 
 ## Review what the agent proposes
 
-The agent never stages or deploys. It proposes changes to an environment's services, and you get
-a link to review them. It waits under **Drafts → Proposals**: **Stage** adds it to the
-environment's draft, where you deploy it with your passkey like your own changes, and **Drop**
-discards it. See
-[Deploy your changes](../deploy/deployments.md).
+The agent never stages or deploys. It can propose a new service or a change to any setting, and
+you get a link to review it. The proposal waits under **Drafts → Proposals**: **Stage** adds it
+to the environment's draft, where you [deploy it](../deploy/deployments.md) with your passkey
+like your own changes, and **Drop** discards it.
 
-A proposal holds plain values only. For a secret, the agent asks you to set it yourself.
+A proposal never holds a secret or a volume. The agent asks you to set the secret under the
+service's **Variables**, and to add a service that keeps data with
+[its volume](../services/volumes.md) yourself. To roll back, use **History**.
 
 ## Disconnect
 
