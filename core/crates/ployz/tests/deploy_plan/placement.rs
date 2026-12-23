@@ -5272,7 +5272,14 @@ impl Fleet {
                 containers.retain(|copy| copy.container_id != *container_id);
                 return;
             }
-            other => panic!("a scale takes no such step: {other:?}"),
+            DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => {
+                panic!("a scale takes no such step: {operation:?}")
+            }
         };
         let latest = containers.iter().map(|copy| copy.copy_gen()).max().unwrap();
         containers.retain(|copy| Some(copy.container_id) != gone);
