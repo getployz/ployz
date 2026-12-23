@@ -424,7 +424,20 @@ fn a_change_whose_count_is_not_yet_serving_deploys_again() {
             true,
             false,
         ),
-        ("a Server is away", &patch, vec![up(&three)], false, true),
+        (
+            "short with a Server away",
+            &patch,
+            vec![up(&three)],
+            false,
+            false,
+        ),
+        (
+            "full with a Server away",
+            &patch,
+            vec![up(&three); 3],
+            false,
+            true,
+        ),
         (
             "a person stopped it",
             &patch,

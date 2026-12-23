@@ -46,11 +46,12 @@ struct Running {
 
 impl Installed {
     /// Whether every copy seen runs `spec`, as the planner judges it, and says its count, and
-    /// as many as it asks for serve. A Server that didn't answer may run the ones missing.
-    fn runs(&self, spec: &RequestedServiceSpec, complete: bool) -> bool {
+    /// as many as it asks for serve. A Deploy that lands while a Server is away puts them all on
+    /// the others.
+    fn runs(&self, spec: &RequestedServiceSpec) -> bool {
         let enough = match (self.running, &spec.mode) {
             (None, _) => false,
-            (Some(running), ServiceMode::Replicated { replicas }) if complete && running.up => {
+            (Some(running), ServiceMode::Replicated { replicas }) if running.up => {
                 running.serving >= replicas.get() as usize
             }
             (Some(_), _) => true,
@@ -297,7 +298,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             }
             continue;
         }
-        overlay.settle(Some(*id), (installed, base.complete), landed);
+        overlay.settle(Some(*id), installed, landed);
     }
     for draft in patch.new_services() {
         // A Deploy can't retire a name and start it again in one plan.
@@ -326,11 +327,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
                 let pins: Vec<&String> = (installed.specs.iter())
                     .map(|spec| &spec.container.image)
                     .collect();
-                overlay.settle(
-                    Some(*id),
-                    (installed, base.complete),
-                    with_pins(landed, &pins),
-                );
+                overlay.settle(Some(*id), installed, with_pins(landed, &pins));
             }
             held => overlay.conflicts.push(Conflict {
                 service: draft.name.clone(),
@@ -353,7 +350,7 @@ impl Overlay {
     fn settle(
         &mut self,
         id: Option<ServiceId>,
-        (installed, complete): (&Installed, bool),
+        installed: &Installed,
         landed: Vec<RequestedServiceSpec>,
     ) {
         let mut distinct: Vec<RequestedServiceSpec> = Vec::new();
@@ -366,7 +363,7 @@ impl Overlay {
         match landed.as_slice() {
             [spec] => self.targets.push(Target {
                 service_id: id,
-                settled: installed.runs(spec, complete),
+                settled: installed.runs(spec),
                 spec: spec.clone(),
             }),
             versions => self.conflicts.push(Conflict {
