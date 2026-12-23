@@ -13,7 +13,10 @@ createIsomorphicFn().server(() => installWebShutdown())();
 let routerSecretPages: ((pathname: string) => boolean) | undefined;
 const opensSecretPage = (pathname: string): boolean => (routerSecretPages ??= secretPagesOf(createAppRouter()))(pathname);
 
-/** Names this response's scripts: the router stamps the nonce on each one it renders, and the policy runs no other. */
+/**
+ * Names this response's scripts: the router stamps the nonce on each one it renders, and the policy runs no other.
+ * Outermost, so error answers carry the headers too.
+ */
 const securityHeadersMiddleware = createMiddleware().server(async ({ next }) => {
   const cspNonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const result = await next({ context: { cspNonce } });
@@ -29,7 +32,6 @@ const negotiationMiddleware = createMiddleware().server(async ({ request, next, 
 
 export const startInstance = createStart(() => ({
   requestMiddleware: [
-    // Outermost, so error answers carry the headers too.
     securityHeadersMiddleware,
     unhandledRequestMiddleware(opensSecretPage),
     createCsrfMiddleware({ filter: (ctx) => ctx.handlerType === "serverFn" }),

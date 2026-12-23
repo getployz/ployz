@@ -297,6 +297,8 @@ once you run a newer image again.
 - **Keep Ployz Cloud upgraded.** When your servers run a newer release than your Ployz Cloud,
   **Add server** refuses. Upgrade Ployz Cloud, or add the server with `ployz server add` from an
   up-to-date CLI.
+- **Turn off anything in your proxy that adds scripts to pages.** The dashboard runs only its own, so
+  an added one, like Cloudflare Rocket Loader, is blocked or stops the page from loading.
 - **Rate-limit requests in your proxy.** Ployz Cloud limits only sign-in and sign-up attempts
   per address, including failed `ployz` sign-ins: 20 a minute and 100 an hour. On a public
   instance, set a per-address limit on `/api/` and `/auth/` in your proxy or tunnel. Leave out `/api/github/webhook`, since GitHub doesn't resend a rejected

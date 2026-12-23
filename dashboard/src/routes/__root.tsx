@@ -23,6 +23,10 @@ import geistLatin from "@fontsource-variable/geist/files/geist-latin-wght-normal
 import type { QueryClient } from "@tanstack/react-query";
 import type { DbClient } from "@tanstack/react-db";
 import { useEffect } from "react";
+
+/** Zod, inside Better Auth, probes for `new Function`, which our Content-Security-Policy refuses and reports on every page. */
+const stopZodEvalProbe = "globalThis.__zod_globalConfig={jitless:true}";
+
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
   dbClient: DbClient;
@@ -100,8 +104,7 @@ function RootDocument({
       suppressHydrationWarning
     >
       <head>
-        {/* Zod, inside Better Auth, probes for `new Function`, which our Content-Security-Policy refuses and reports on every page. */}
-        <ScriptOnce>{"globalThis.__zod_globalConfig={jitless:true}"}</ScriptOnce>
+        <ScriptOnce>{stopZodEvalProbe}</ScriptOnce>
         <HeadContent />
       </head>
       <body className="font-sans antialiased [overflow-wrap:anywhere]">
