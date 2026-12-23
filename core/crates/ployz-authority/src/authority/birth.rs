@@ -1145,7 +1145,11 @@ impl<'a> Holders<'a> {
     fn names(&self) -> Shown {
         let mut names = Shown::default();
         for (index, service) in self.services.iter().enumerate() {
-            let gap = if index == 0 { "" } else { " and " };
+            let gap = match index {
+                0 => "",
+                last if last + 1 == self.services.len() => " and ",
+                _ => ", ",
+            };
             names = names.and_words(gap).and_text(service);
         }
         names
