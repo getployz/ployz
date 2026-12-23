@@ -30,15 +30,22 @@ defaults:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
           persist-credentials: false
-      - run: |
-          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+      - name: Resolve the commit every later job works on
+        id: commit
+        run: |
+          [ "$GITHUB_REF" = "refs/tags/$RELEASE_TAG" ] || { echo "::error::run this workflow from the tag $RELEASE_TAG, not $GITHUB_REF"; exit 1; }
+          sha=$(git rev-parse HEAD)
+          [ "$sha" = "$RELEASE_SHA" ] || { echo "::error::$RELEASE_TAG is $sha, not $RELEASE_SHA"; exit 1; }
           bash scripts/check-release-tag.sh "$RELEASE_TAG"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       # A Server with no IPv4 route pulls the daemon's ghcr.io pins through ployz.sh, so a
       # release ships only once each pulls from both.
       - name: Check the daemon's pinned images pull from ghcr.io and ployz.sh
@@ -50,6 +57,7 @@ jobs:
     with:
       goreleaser-args: release --clean --skip=publish
       release-tag: ${{ inputs.tag || github.ref_name }}
+      commit: ${{ needs.tag.outputs.sha }}
 
   cloud:
     needs: [tag]
@@ -60,6 +68,7 @@ jobs:
       packages: write
     with:
       release-tag: ${{ inputs.tag || github.ref_name }}
+      commit: ${{ needs.tag.outputs.sha }}
 
   # Only this job sees the signing key. The release environment admits v* tags, so a
   # workflow_dispatch must run from the tag (gh workflow run release.yml --ref vX.Y.Z).
@@ -72,7 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ needs.tag.outputs.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -96,7 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ needs.tag.outputs.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
