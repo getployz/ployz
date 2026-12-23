@@ -722,7 +722,7 @@ impl LocalMachine {
         Ok(admitted.map(|_| ()))
     }
 
-    async fn versions_admit(
+    pub(super) async fn versions_admit(
         &self,
         (namespace, creation, built): (&Namespace, Creation<'_>, Option<&SourceBuilt>),
         service: &QualifiedService,

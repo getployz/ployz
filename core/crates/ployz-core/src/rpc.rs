@@ -569,6 +569,7 @@ define_responses! {
     DeployLeaseBroken(DeployLeaseBroken) => "deploy_lease_broken";
     ServiceVersions(ServiceVersions) => "service_versions";
     VersionsRecalled(VersionsRecalled) => "versions_recalled";
+    VersionsApplied(VersionsApplied) => "versions_applied";
     DeployHistory(DeployHistory) => "deploy_history";
     HeldRules(HeldRules) => "held_rules";
     RuleHeld(RuleHeld) => "rule_held";

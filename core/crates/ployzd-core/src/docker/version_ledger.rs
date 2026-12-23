@@ -1,10 +1,10 @@
 //! The `machine.db` tables behind [`ployz_decide::replaced_version`]: which signed versions
-//! made each copy here, when each version last ran, and which copies went In. The runs
-//! outlive their copies and are never pruned: one short row per approval that ran.
+//! made or changed each copy here, when each version last ran, and which copies went In. The
+//! runs outlive their copies and are never pruned: one short row per approval that ran.
 
 use ployz_core::{
-    ContainerKind, KeptServiceVersion, Namespace, RecallVersionsRequest, ResolvedServiceSpec,
-    VersionMemory,
+    ContainerKind, CopyRotation, KeptServiceVersion, Namespace, QualifiedService,
+    RecallVersionsRequest, ResolvedServiceSpec, ServiceId, VersionMemory,
     authority::{PayloadDigest, ServiceVersion, Signed, Timestamp, VersionId},
 };
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
@@ -125,6 +125,67 @@ pub(super) fn went_in(transaction: &Transaction<'_>, id: &str, at: Timestamp) ->
         )?;
     }
     Ok(())
+}
+
+/// The ID of the Service whose copies are In here under `service`'s name.
+pub(super) fn serving(
+    connection: &Connection,
+    service: &QualifiedService,
+) -> Result<Option<ServiceId>, Error> {
+    let id: Option<String> = connection
+        .query_row(
+            "SELECT service_id FROM copy_versions JOIN rotations USING (id) \
+             WHERE namespace = ?1 AND name = ?2 AND rotation = ?3 LIMIT 1",
+            params![
+                service.namespace.as_str(),
+                service.name.as_str(),
+                serde_json::to_string(&CopyRotation::In)?
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(id.and_then(|id| ServiceId::parse(id).ok()))
+}
+
+/// Record that `version` changes the copies of `service` In here at `at` without making
+/// one: it runs in each from now on, beside the version that made it. False when it ran
+/// here before, which changes nothing, or no copy is In here.
+pub(super) fn applied(
+    transaction: &Transaction<'_>,
+    (service, service_id): (&QualifiedService, ServiceId),
+    version: &VersionId,
+    at: Timestamp,
+) -> Result<bool, Error> {
+    let (namespace, name) = (service.namespace.as_str(), service.name.as_str());
+    let version = version.to_string();
+    let ran_before: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM version_runs WHERE version = ?1)",
+        [&version],
+        |row| row.get(0),
+    )?;
+    if ran_before {
+        return Ok(false);
+    }
+    let copies = transaction.execute(
+        "UPDATE copy_versions SET versions = json_insert(versions, '$[#]', ?1) \
+         WHERE namespace = ?2 AND name = ?3 \
+         AND id IN (SELECT id FROM rotations WHERE rotation = ?4)",
+        params![
+            version,
+            namespace,
+            name,
+            serde_json::to_string(&CopyRotation::In)?
+        ],
+    )?;
+    if copies > 0 {
+        ran(
+            transaction,
+            (namespace, name, service_id.as_str()),
+            &version,
+            at,
+        )?;
+    }
+    Ok(copies > 0)
 }
 
 /// What this Machine remembers of each version `request` names, in its order. The Service's

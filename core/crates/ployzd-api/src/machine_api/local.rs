@@ -383,6 +383,7 @@ impl MachineRpc for MachineService {
             break_deploy_lease,
             list_service_versions,
             recall_versions,
+            apply_versions,
             list_deploy_history,
             hold_rule,
             find_rule_copy,
