@@ -1,4 +1,4 @@
-import type { DriveReport } from "@ployz/sdk";
+import type { DriveReport, MachineId } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
@@ -43,11 +43,12 @@ it("ships a branch's newest commit once a Server holds its signed rule, in the b
   const signed = driveRequested.create({
     organizationId: "org", key: "signed:one", lane: "org:signed:one", ask: { kind: "signed", namespace: "shop", specs: [], versions: [], rules: [{}] },
   });
-  const report = (held: string[], deploys: DriveReport["deploys"] = []): DriveResult => ({ report: {
-    rules: [{ rule: "r1", generation: 1, branch: { repository_id: 42, branch: "main" }, held, missed: [{ machine: "m2", name: "web-2", message: "didn't answer" }] }], deploys,
+  const [m1, m2] = ["m1" as MachineId, "m2" as MachineId];
+  const report = (held: MachineId[], deploys: DriveReport["deploys"] = []): DriveResult => ({ report: {
+    rules: [{ rule: "r1", generation: 1, branch: { repository_id: 42, branch: "main" }, held, missed: [{ machine: m2, name: "web-2", message: "didn't answer" }] }], deploys,
   } });
   // One Server missed it: the ones that hold it still ship.
-  expect((await drive(signed, report(["m1"]))).sent).toMatchObject([{ data: { lane: asked.lane, ask: { kind: "head", repositoryId: 42, branch: "main" } } }]);
+  expect((await drive(signed, report([m1]))).sent).toMatchObject([{ data: { lane: asked.lane, ask: { kind: "head", repositoryId: 42, branch: "main" } } }]);
   expect((await drive(signed, report([]))).sent).toEqual([]);
-  expect((await drive(signed, report(["m1"], [{ namespace: "shop", ended: { status: "refused", message: "no" } }]))).sent).toEqual([]);
+  expect((await drive(signed, report([m1], [{ namespace: "shop", ended: { status: "refused", message: "no" } }]))).sent).toEqual([]);
 });

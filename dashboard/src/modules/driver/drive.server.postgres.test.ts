@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Drive } from "@ployz/sdk";
+import type { Drive, JsonValue } from "@ployz/sdk";
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
@@ -26,7 +26,7 @@ it("reads a pushed repository's code only for an Organization whose rule covers 
     for (const [organizationId, login] of [[shop, "ada"], [lab, "mallory"], [idle, "ada"]] as const) {
       await harness.runEffect(linkGithubInstallation({ organizationId, installationId: 7, connectedByUserId: null, connectedGithubLogin: login }));
     }
-    const github = fakeGithubApiBy((request) => {
+    const github = fakeGithubApiBy((request): JsonValue | undefined => {
       if (request.path === `/repositories/${REPOSITORY}/collaborators/ada/permission`) return { permission: "admin" };
       return request.path.startsWith("/repos/acme/web/git/ref/") ? { ref: "refs/heads/main", object: { type: "commit", sha: HEAD } } : undefined;
     });
