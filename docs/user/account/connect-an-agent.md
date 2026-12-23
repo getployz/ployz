@@ -34,7 +34,10 @@ pick it.
 
 The agent reads your servers live: which servers you have, what each service runs, and a
 service's latest logs, with every variable value scrubbed. It also reads the log and metric
-history Ployz Cloud keeps. It can't change anything on your servers.
+history Ployz Cloud keeps.
+
+The agent can also [restart, stop and start](../services/services.md#restart-stop-or-open-a-shell)
+a service, as you could. It can't change anything else on your servers.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
 you run the command under **Organization → Agents** on an

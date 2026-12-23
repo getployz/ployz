@@ -8,7 +8,7 @@ import { Badge } from "#/components/ui/badge";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { cn } from "#/lib/utils";
 import { sourceLine } from "#/modules/drafts/staged-source";
-import { type CanvasService, volumeName } from "../environment-model";
+import { type CanvasService, copiesState, volumeName } from "../environment-model";
 
 type ServiceNode = Node<{ service: CanvasService }, "liveService">;
 type VolumeNode = Node<{ volume: DockerVolume; server: string }, "liveVolume">;
@@ -17,20 +17,7 @@ const COLUMN = 300;
 const ROW = 180;
 const PER_ROW = 4;
 
-/** How a Service's copies are doing, in words and one state colour. */
-export type CopiesState = { readonly words: string; readonly tone: "success" | "warning" | "destructive" | "info" | "muted" };
-
-export function copiesState(service: CanvasService): CopiesState {
-  if (service.isNew) return { words: "Not deployed", tone: "muted" };
-  const running = service.copies.filter((copy) => copy.state === "running");
-  const unhealthy = running.filter((copy) => copy.health === "unhealthy" || copy.health === "failing");
-  if (running.length === 0) return { words: "Not running", tone: "destructive" };
-  if (unhealthy.length > 0) return { words: `${unhealthy.length} unhealthy`, tone: "warning" };
-  if (running.length < service.copies.length) return { words: `${running.length} of ${service.copies.length} running`, tone: "warning" };
-  return { words: running.length === 1 ? "Running" : `${running.length} running`, tone: "success" };
-}
-
-const TONES = { success: "bg-success", warning: "bg-warning", destructive: "bg-destructive", info: "bg-info", muted: "bg-muted-foreground" } as const;
+export const TONES = { success: "bg-success", warning: "bg-warning", destructive: "bg-destructive", info: "bg-info", muted: "bg-muted-foreground" } as const;
 
 function LiveServiceNode({ data: { service } }: NodeProps<ServiceNode>) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });

@@ -11,6 +11,7 @@ import { asRecord, asString, projectJsonValue } from "#/lib/json";
 import type { JsonObject } from "#/db/tables";
 import { type CallOrigin, errorTypeOf, FEEDBACK_TYPES, recordAgentCall, reporterOf, SENTIMENTS, sessionIdOf, type WhatHappened } from "#/modules/agent/agent-calls.server";
 import { DRAFT_TOOLS } from "#/modules/drafts/draft-tools.server";
+import { CONTROL_TOOLS } from "#/modules/agent/control-tools.server";
 import { READ_TOOLS } from "#/modules/agent/remote-reads.server";
 import { grantClaimsOf, oauthCaller } from "#/modules/identity/caller.server";
 import { ORGANIZATION_TOKEN_PREFIX } from "#/modules/identity/organization-token.server";
@@ -62,7 +63,8 @@ type RemoteServices =
   | Effect.Services<ReturnType<typeof runAgentCall>>
   | Effect.Services<ReturnType<typeof oauthCaller>>
   | Effect.Services<ReturnType<(typeof DRAFT_TOOLS)[number]["run"]>>
-  | Effect.Services<ReturnType<(typeof READ_TOOLS)[number]["run"]>>;
+  | Effect.Services<ReturnType<(typeof READ_TOOLS)[number]["run"]>>
+  | Effect.Services<ReturnType<(typeof CONTROL_TOOLS)[number]["run"]>>;
 
 /**
  * What every result's `structuredContent` holds, as `text` and `resultOf` write it; an answer's own fields stay open.
@@ -108,8 +110,8 @@ const unkeyed = (tool: string, fields: JsonObject) => {
 const SERVER_VERSION = "1.0.0";
 
 const REMOTE_TOOLS = AGENT_TOOLS.filter((tool) => tool.readOnly);
-/** Remote MCP's own tools: Cluster reads through the visitor key, and drafts. */
-const OWN_TOOLS = [...READ_TOOLS, ...DRAFT_TOOLS];
+/** Remote MCP's own tools: Cluster reads through the visitor key, drafts, and restarting, stopping and starting Services. */
+const OWN_TOOLS = [...READ_TOOLS, ...DRAFT_TOOLS, ...CONTROL_TOOLS];
 
 const FEEDBACK_TOOL = "send_feedback";
 const FEEDBACK_SCHEMA: JsonObject = {
@@ -210,7 +212,7 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       description: tool.description,
       inputSchema: fromJsonSchema<JsonObject>(tool.inputSchema, toolValidates),
       outputSchema: fromJsonSchema<JsonObject>(RESULT, toolValidates),
-      annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, idempotentHint: tool.readOnly, openWorldHint: false },
+      annotations: { readOnlyHint: tool.readOnly, destructiveHint: tool.destructive ?? false, idempotentHint: tool.idempotent ?? tool.readOnly, openWorldHint: false },
     }, async (args) => {
       const startedAt = new Date();
       const outcome = await run(tool.run(caller, asRecord(args) ?? {}, appUrl));

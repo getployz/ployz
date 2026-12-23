@@ -68,7 +68,8 @@ lists only the volumes it keeps from then on. To find the older ones, run
 
 ## Restart, stop or open a shell
 
-Restart, stop and start a service from the CLI:
+Restart, stop and start a service from its environment's page, from the CLI, or by asking a
+[connected agent](../account/connect-an-agent.md#what-it-can-do). None of them needs your passkey:
 
 - **Restart** goes one container at a time, across every server, so the others keep serving.
   If a container doesn't come back, the restart stops there and leaves the rest untouched, and
@@ -84,7 +85,7 @@ Restart, stop and start a service from the CLI:
 - Start and restart only send requests to containers a deploy put in service. A container a
   failed deploy left behind runs but gets no requests. The command names it, and exits 3.
 
-The CLI does all four:
+From the CLI:
 
 ```sh
 ployz service restart web          # stop, then start, with the same settings

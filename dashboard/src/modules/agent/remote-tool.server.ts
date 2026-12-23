@@ -3,7 +3,7 @@ import { Effect, Schema, SchemaIssue } from "effect";
 import type { JsonObject } from "#/db/tables";
 import type { AgentCaller } from "#/modules/identity/actor";
 import { NO_VISITOR_KEY, VISITOR_REFUSED } from "#/modules/agent/call-cloud.server";
-import { Forbidden, Validation } from "#/server/public-error";
+import { Conflict, Forbidden, NotFound, Unavailable, Validation } from "#/server/public-error";
 
 /** What a Remote MCP tool of Cloud's own answers, in the shape every tool's result takes. */
 export type Outcome = { readonly ok: true; readonly value: JsonObject } | { readonly ok: false; readonly refusal: { readonly code: string; readonly message: string; readonly details?: JsonObject } };
@@ -27,6 +27,10 @@ export type RemoteTool<R> = {
   readonly description: string;
   readonly inputSchema: JsonObject;
   readonly readOnly: boolean;
+  /** Whether it can take something down; no when left out. */
+  readonly destructive?: boolean;
+  /** Whether doing it twice is the same as once; as `readOnly` says when left out. */
+  readonly idempotent?: boolean;
   readonly run: (caller: AgentCaller, input: JsonObject, appUrl: URL) => Effect.Effect<Outcome, never, R>;
 };
 
@@ -45,10 +49,14 @@ export const decodeInput = <S extends Schema.Decoder<unknown>>(schema: S, input:
     }),
   );
 
-/** A tool's answer when it fails: a refusal's own words, or nothing of an internal failure. */
-export const settle = <E, R>(effect: Effect.Effect<Outcome, E, R>) => effect.pipe(
-  Effect.catchIf((error) => error instanceof Validation, (error) => Effect.succeed(refuse("invalid_argument", error.message))),
-  Effect.catchIf((error) => error instanceof Forbidden, (error) => Effect.succeed(refuse("forbidden", error.message))),
-  Effect.catch(() => Effect.succeed(refuse("unavailable", "Cloud couldn't answer this. Try again."))),
-);
+const refusalFor = (error: unknown): Outcome => {
+  if (error instanceof Validation) return refuse("invalid_argument", error.message);
+  if (error instanceof Forbidden) return refuse("forbidden", error.message);
+  if (error instanceof NotFound && error.userFacing === true) return refuse("not_found", error.message);
+  if (error instanceof Conflict && error.userFacing === true) return refuse("conflict", error.message);
+  if (error instanceof Unavailable && error.userFacing === true) return refuse("unavailable", error.message);
+  return refuse("unavailable", "Cloud couldn't answer this. Try again.");
+};
 
+/** A tool's answer when it fails: a refusal's own words, or nothing of an internal failure. */
+export const settle = <E, R>(effect: Effect.Effect<Outcome, E, R>) => effect.pipe(Effect.catch((error) => Effect.succeed(refusalFor(error))));

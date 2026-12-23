@@ -14,13 +14,13 @@ import { cn } from "#/lib/utils";
 import type { StagedSource } from "#/modules/drafts/staged-source";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { portsAction } from "../domain-login";
-import { type CanvasService, landEdits, stagedValue, stagedVars } from "../environment-model";
+import { type CanvasService, copiesState, landEdits, stagedValue, stagedVars } from "../environment-model";
 import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
 import { serviceVersionsQuery } from "../live-cluster.queries";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { ConfigFilesSection } from "./config-files-section";
 import { DomainsSection } from "./domains-section";
-import { copiesState } from "./environment-canvas";
+import { InspectorControls } from "./service-controls";
 import { DeployField, HealthcheckField, LimitsField, RegionField, StopsField } from "./service-settings";
 
 type Params = { organizationSlug: string; projectSlug: string; environmentSlug: string };
@@ -93,11 +93,12 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold">Copies</h3>
             <p className="text-sm">{state.words}</p>
+            <InspectorControls organizationSlug={params.organizationSlug} namespace={namespace} name={service.name} />
             <ul className="flex flex-col gap-1 text-sm">
               {service.copies.map((copy, index) => (
                 <li key={index} className="flex justify-between gap-2">
                   <span>{copy.machine}</span>
-                  <span className="text-muted-foreground">{copy.state}{copy.health !== null && copy.health !== "not_configured" ? `, ${copy.health}` : ""}</span>
+                  <span className="text-muted-foreground">{copy.stopped ? "stopped" : copy.state}{copy.health !== null && copy.health !== "not_configured" ? `, ${copy.health}` : ""}</span>
                 </li>
               ))}
             </ul>
