@@ -164,7 +164,12 @@ fn described(
             };
             let data = match volume.source.kind() {
                 RawVolumeSource::External { name } => Some(outside(name, containers)),
-                _ => (views().find(|view| view.confirm)).map(|view| view.data.clone()),
+                RawVolumeSource::Ordinary { .. }
+                | RawVolumeSource::Provisioned { .. }
+                | RawVolumeSource::Bind { .. }
+                | RawVolumeSource::Tmpfs { .. } => {
+                    (views().find(|view| view.confirm)).map(|view| view.data.clone())
+                }
             };
             let described = PatchVolume {
                 fresh: data.is_none() && views().any(|view| view.fresh),
