@@ -1,6 +1,7 @@
 import {
   HeadContent,
   Outlet,
+  ScriptOnce,
   Scripts,
   createRootRouteWithContext,
 } from "@tanstack/react-router";
@@ -99,6 +100,8 @@ function RootDocument({
       suppressHydrationWarning
     >
       <head>
+        {/* Zod, inside Better Auth, probes for `new Function`, which our Content-Security-Policy refuses and reports on every page. */}
+        <ScriptOnce>{"globalThis.__zod_globalConfig={jitless:true}"}</ScriptOnce>
         <HeadContent />
       </head>
       <body className="font-sans antialiased [overflow-wrap:anywhere]">
