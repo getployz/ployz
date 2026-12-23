@@ -780,6 +780,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.ingress.login.v1", "Always"),
     ("ployz.service.command-modes.v1", "Always"),
     ("ployz.build.source.held-rule.v1", "Always"),
+    ("ployz.rule.hold.end.v1", "Always"),
 ];
 
 #[test]

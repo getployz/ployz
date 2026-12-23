@@ -722,6 +722,90 @@ async fn an_ended_rule_deploys_nothing() {
     );
 }
 
+/// The end reaches this Server only as a rule it holds, as it does from another Server:
+/// nothing deployed under it, so no mark rose.
+#[tokio::test]
+async fn a_held_end_refuses_the_older_live_rule_and_leaves_its_copies_standing() {
+    let fixture = fixture().await;
+    let live = fixture.deploy_rule(3);
+    let claim = fixture.built(&live, fixture.attest());
+    let proof = fixture.proof(&live, &claim, token_for(&claim, "live"));
+    let hold = |rule: &ployz_core::authority::AutoDeployRule| {
+        fixture.machine.hold_rule(ployz_core::HoldRuleRequest {
+            install: ployz_core::RuleInstall {
+                rule: Signed::sign(rule, &fixture.signer).unwrap(),
+                templates: [(ServiceName::parse("web").unwrap(), requested(&spec()))].into(),
+            },
+        })
+    };
+    let deploy = |key: &'static str, proof: RuleProof| {
+        let fixture = &fixture;
+        async move {
+            let want = want("service_container", key, &spec());
+            fixture
+                .machine
+                .admit_rule_deploy(
+                    &want,
+                    &proof,
+                    (&github(commit()), &NoRegistry),
+                    now(),
+                    &mut Budget::default(),
+                    Admit::Record,
+                )
+                .await
+        }
+    };
+    hold(&live).await.unwrap();
+    let by = deploy("k1", proof.clone()).await.unwrap().by;
+
+    let mut end = live.clone();
+    end.generation = 4;
+    end.ended = true;
+    assert_eq!(hold(&end).await.unwrap().generation, 4);
+    assert!(
+        hold(&live).await.is_err(),
+        "the older live rule is held again"
+    );
+    assert_eq!(
+        refused(deploy("k2", proof.clone()).await.map(drop)),
+        "an ended rule"
+    );
+    let signed = Signed::sign(&live, &fixture.signer).unwrap();
+    let web = ServiceName::parse("web").unwrap();
+    assert_eq!(
+        build_refused(
+            fixture
+                .machine
+                .check_rule_build(
+                    (&signed, &CommitAuthority::Head),
+                    &live.namespace,
+                    (&web, commit()),
+                    now(),
+                )
+                .await
+        ),
+        "an ended rule"
+    );
+    assert_eq!(
+        fixture
+            .machine
+            .standing()
+            .admits(&by, Error::ApprovalRecord)
+            .await
+            .unwrap(),
+        Ok(()),
+        "a copy the rule made before its end still starts"
+    );
+
+    let mut again = live.clone();
+    again.generation = 5;
+    hold(&again).await.unwrap();
+    assert_eq!(refused(deploy("k3", proof).await.map(drop)), "a generation");
+    let claim = fixture.built(&again, fixture.attest());
+    let proof = fixture.proof(&again, &claim, token_for(&claim, "again"));
+    deploy("k4", proof).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_changed_setting_is_refused_as_the_payload() {
     let fixture = fixture().await;
