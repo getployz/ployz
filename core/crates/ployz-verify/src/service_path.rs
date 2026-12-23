@@ -13,7 +13,7 @@
 //! (removal or key replacement reusing Remote's ID) discards the path
 //! result, the scan and Remote's copies, both seen and carried, and a late probe or scan for
 //! the old binding is dropped. A lost result leaves Remote with no measurement under the same
-//! binding. The proxy acks a pass's routes only when Remote is Current, and any new
+//! binding. The proxy acks a pass's routes only when `Route::confirms` allows it, and any new
 //! observation makes that ack obsolete, as `Serving::run` does.
 //!
 //! Out of scope: more than one remote Machine or copy; Held, Pending or stopped copies; DNS
@@ -52,8 +52,7 @@ pub(crate) const UNMEASURED_YIELDS: &str =
     "while Local serves, a Remote with no path result is dialed nowhere";
 pub(crate) const LAST_ROUTE_STAYS: &str =
     "with Local withdrawn, a carried Remote whose path did not fail is still dialed";
-pub(crate) const NO_STALE_ACK: &str =
-    "an ack stands only for routes read from a complete scan and a round trip since";
+pub(crate) const NO_STALE_ACK: &str = "an ack stands only for routes read from a complete scan and a round trip since, or without a Remote that gives no reply";
 
 /// A change to the code the controls propose. Each must break a property.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -68,6 +67,8 @@ pub(crate) enum Mutation {
     CarryAcrossBinding,
     /// A Remote with no path result is dialed like a measured one.
     UnmeasuredServes,
+    /// The proxy acks a pass however it read Remote.
+    AcksUnproven,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
@@ -304,7 +305,8 @@ impl ServicePath {
         state.excluded |= decided == Route::Unreachable;
         state.routed = routes;
         state.routed_binding = state.binding;
-        state.ack = (decided == Route::Current).then_some(routes);
+        let confirms = decided.confirms() || self.proposes(Mutation::AcksUnproven);
+        state.ack = confirms.then_some(routes);
     }
 }
 
@@ -468,13 +470,12 @@ impl Model for ServicePath {
             }),
             Property::always(NO_STALE_ACK, |_, state: &State| {
                 state.ack.is_none_or(|acked| {
-                    state.complete
-                        && state.path == Some(true)
-                        && acked
-                            == Copies {
-                                local: state.local,
-                                remote: true,
-                            }
+                    acked.local == state.local
+                        && match state.path {
+                            Some(true) => state.complete && acked.remote,
+                            Some(false) => !(acked.local && acked.remote),
+                            None => false,
+                        }
                 })
             }),
         ];
@@ -582,7 +583,15 @@ pub(crate) const COVERAGE: &[Coverage<ServicePath>] = &[
         name: "the proxy acks both copies",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.ack.is_some(),
+        reached: |_, state| state.ack.is_some_and(|acked| acked.local && acked.remote),
+    },
+    Coverage {
+        name: "the proxy acks Local while Remote gives no reply",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            state.path == Some(false) && state.ack.is_some_and(|acked| acked.local && !acked.remote)
+        },
     },
 ];
 
@@ -678,6 +687,11 @@ mod tests {
     fn a_stale_scan_starts_no_route() {
         breaks_on_pass(Mutation::FreshOnStale, NO_UNPROVEN_ROUTE);
         breaks_on_pass(Mutation::FreshOnStale, NO_STALE_ACK);
+    }
+
+    #[test]
+    fn an_unproven_pass_is_never_acked() {
+        breaks_on_pass(Mutation::AcksUnproven, NO_STALE_ACK);
     }
 
     #[test]

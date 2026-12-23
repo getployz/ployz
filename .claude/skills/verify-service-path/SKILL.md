@@ -2,7 +2,7 @@
 name: verify-service-path
 description: Model-check when a Server's proxy routes and dials a copy on another Machine, and when its ack stands. Use when a change touches route in ployz-decide's owner.rs, ployz-core's service.rs, service/reach.rs or service/serving.rs, or ployzd-core's serving.rs.
 covers:
-  - core/crates/ployz-decide/src/owner.rs: Route, route
+  - core/crates/ployz-decide/src/owner.rs: Route, Route::confirms, route
   - core/crates/ployz-core/src/service/reach.rs: Reach, bind, keep, update_down, update_unmeasured, pass
   - core/crates/ployz-core/src/service.rs: service_containers
   - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view
@@ -27,9 +27,9 @@ Properties, each about the last pass except `NO_STALE_ACK`, which holds in every
 | `LOCAL_SERVES`: every pass routes and dials Local while it serves | the local copy drops out of its own proxy |
 | `UNMEASURED_YIELDS`: while Local serves, an unmeasured Remote is dialed nowhere | traffic goes to an unprobed path ahead of a healthy local copy |
 | `LAST_ROUTE_STAYS`: with Local withdrawn, a carried Remote whose path did not fail is still dialed | the Service goes dark while its last copy works |
-| `NO_STALE_ACK`: an ack stands only for routes from a complete scan and a round trip since | a Deploy advances on routes the proxy never proved |
+| `NO_STALE_ACK`: an ack stands only for routes from a complete scan and a round trip since, or, while Local serves, without a Remote that gives no reply | a Deploy advances on routes the proxy never proved |
 
-Eleven `COVERAGE` rows show the branches are reached, among them a one-way failure taking Remote out while control answers, a lost result keeping Remote carried but undialed, an unmeasured Remote as the last route, routing again under a new binding, and an ack.
+Twelve `COVERAGE` rows show the branches are reached, among them a one-way failure taking Remote out while control answers, a lost result keeping Remote carried but undialed, an unmeasured Remote as the last route, routing again under a new binding, an ack of both copies, and an ack of Local while Remote gives no reply.
 
 ## Run it
 
@@ -37,13 +37,14 @@ Eleven `COVERAGE` rows show the branches are reached, among them a one-way failu
 cd core && cargo nextest run -p ployz-verify --all-features --config 'profile.dev.package.ployz-core.opt-level=3' -E 'test(/^service_path::/)'
 ```
 
-Green is all six tests passing. `shipped_holds_every_property` explores the whole space (1,260,512 states, about 30 seconds with ployz-core at opt-level 3) and checks every property and coverage row. The other five each apply one `Mutation` and expect the shortest path that breaks a property to end on a pass:
+Green is all seven tests passing. `shipped_holds_every_property` explores the whole space (1,260,512 states, about 30 seconds with ployz-core at opt-level 3) and checks every property and coverage row. The other six each apply one `Mutation` and expect the shortest path that breaks a property to end on a pass:
 
 - `control_never_stands_in_for_the_path`: `ControlAsPath` breaks `NO_UNPROVEN_ROUTE`.
 - `unknown_is_never_down`: `UnknownAsDown` breaks `CARRIED_STAYS`.
 - `a_stale_scan_starts_no_route`: `FreshOnStale` breaks `NO_UNPROVEN_ROUTE` and `NO_STALE_ACK`.
 - `a_binding_change_withdraws_the_carried_copy`: `CarryAcrossBinding` breaks `NO_UNPROVEN_ROUTE`.
 - `an_unmeasured_remote_yields_to_local`: `UnmeasuredServes` breaks `UNMEASURED_YIELDS`.
+- `an_unproven_pass_is_never_acked`: `AcksUnproven` breaks `NO_STALE_ACK`.
 
 ## Read a counterexample
 

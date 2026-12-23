@@ -265,10 +265,9 @@ impl Serving {
         let mut missing = BTreeSet::new();
         let mut pending = BTreeSet::new();
         let mut unmeasured = BTreeSet::new();
-        let mut complete = machines.incomplete_ids.is_empty()
-            && machines
-                .get(&own.id)
-                .is_some_and(|machine| machine.accepts_ingress == local.accepts_ingress);
+        let mut complete = machines
+            .get(&own.id)
+            .is_some_and(|machine| machine.accepts_ingress == local.accepts_ingress);
         if let Some(view) = view {
             let collisions = view.collisions(record);
             complete &= collisions.is_empty();
@@ -280,7 +279,9 @@ impl Serving {
                 } else {
                     view.heard.service_paths.get(&machine.id).copied()
                 };
-                match owner::route(known && (!here || Some(rows) == inspected), path) {
+                let route = owner::route(known && (!here || Some(rows) == inspected), path);
+                complete &= route.confirms();
+                match route {
                     Route::Current => {}
                     Route::Stale => {
                         pending.insert(machine.id);
@@ -307,7 +308,10 @@ impl Serving {
             pending.extend(machines.observations.iter().map(|m| m.id));
             complete = false;
         }
-        complete &= missing.is_empty() && pending.is_empty();
+        complete &= machines
+            .incomplete_ids
+            .iter()
+            .all(|id| missing.contains(id));
         reach.bind(record.assignments().iter().map(Member::from));
         reach.update_down(missing);
         reach.update_unmeasured(unmeasured);

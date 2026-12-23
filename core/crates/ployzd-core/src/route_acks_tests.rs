@@ -22,6 +22,16 @@ fn an_unknown_or_disabled_proxy_must_answer_for_itself() {
 }
 
 #[test]
+fn a_server_whose_profile_expired_is_listed_and_still_has_to_answer() {
+    let off = ApprovingCluster::new(1).admitting;
+    let view = ViewedMachines::new(vec![off.clone()], vec![off.id]);
+    let ackers = required_ackers(&view).ackers;
+
+    assert!(ackers.complete());
+    assert_eq!(ackers.unacked(|_| false), vec![off.name.to_string()]);
+}
+
+#[test]
 fn empty_or_disputed_membership_cannot_authorize_cleanup() {
     let mut view = ViewedMachines::new(Vec::new(), Vec::new());
     let absent = required_ackers(&view);
