@@ -74,8 +74,12 @@ function runtimeSealing(runtime: MachineRuntime & { sealing?: Sealing | null }) 
  * (as in the runtime's `hostname_owners`, a pre-deploy hook keeps its spec's ports but serves nothing).
  */
 function containerForBrowser(container: ContainerObservation) {
+  const everRouted = container.kind === "service_container" && container.namespace !== "ployz-system";
+  const unrouted = everRouted && container.rotation != null && container.rotation !== "in";
   const runtime = container.runtime.state === "running"
-    ? { state: container.runtime.state, health: container.runtime.health }
+    ? unrouted
+      ? { state: container.runtime.state, health: container.runtime.health, unrouted: true as const }
+      : { state: container.runtime.state, health: container.runtime.health }
     : container.runtime.state === "exited" && container.stopped === true
     ? { state: container.runtime.state, code: container.runtime.code, stopped: true as const }
     : container.runtime.state === "exited"

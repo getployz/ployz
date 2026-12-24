@@ -21,8 +21,7 @@ directly, while **Remote MCP** reads through Ployz Cloud; see
 2. The app opens Ployz in your browser. Sign in if you aren't already.
 3. Check that you recognize **Returns to**, where your approval goes, and **From**, the domain that
    serves the app's connection details, when the page shows it. An app can pick any name.
-4. Pick the **Organization** the agent works in and click **Allow**. The one you're working in now
-   is picked to start with.
+4. Pick the **Organization** the agent works in and click **Allow**.
 
 <!-- screenshot: the Connect an agent to Ployz page with the Organization picker -->
 
@@ -34,9 +33,9 @@ The agent reads your servers live: which servers you have, what each service run
 service's latest logs, with every variable value scrubbed. It also reads the log and metric
 history Ployz Cloud keeps.
 
-It can ship the newest commit of a service once you signed an
-[automatic deploy rule](../builds/overview.md) for its branch, and say how that went. It can't
-change anything else.
+It can [restart, stop and start](../services/services.md#restart-stop-or-open-a-shell) a service.
+Once you signed an [automatic deploy rule](../builds/overview.md) for a service's branch, it can
+ship that branch's newest commit and say how that went. Anything else it can only propose.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
 you run the command under **Organization → Agents** on an
@@ -72,8 +71,8 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 
 ## Review what the agent proposes
 
-The agent never stages or deploys. It can propose a new service or a change to any setting, and
-you get a link to review it. The proposal waits under **Drafts → Proposals**: **Stage** adds it
+The agent can propose a new service or a change to any setting, but it can't stage or deploy the
+change. You get a link to review it. The proposal waits under **Drafts → Proposals**: **Stage** adds it
 to the environment's draft, where you [deploy it](../deploy/deployments.md) with your passkey
 like your own changes, and **Drop** discards it.
 
@@ -92,7 +91,7 @@ Any active sign-out or session revoke disconnects your agents that no remaining 
 connected. That includes logging out of Ployz Cloud, clicking **Sign out** on a browser under
 **Security**, and signing a computer's CLI out with `ployz logout` or under **Security**. So signing out of the browser you connected an agent from disconnects
 that agent, even if you connected the same app from another browser too. Leaving the organization
-disconnects your agents in it. The next time the agent needs Ployz, it asks you to connect again.
+disconnects your agents in it.
 
 A lapse disconnects nothing. When your browser's sign-in runs out on its own, an agent keeps working
 without you opening the dashboard, as long as it uses Ployz at least once every 30 days.

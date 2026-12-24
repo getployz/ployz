@@ -41,6 +41,7 @@ fn a_services_copies_include_its_hook_containers_marked_as_hooks() {
         container: container_id(hex),
         state: ContainerState::Running,
         hook,
+        routed: false,
     };
     assert_eq!(copies, [copy('1', false), copy('2', true)]);
 }
@@ -67,6 +68,19 @@ fn a_copy_its_server_stopped_reads_stopped_and_one_that_exited_alone_reads_exite
     }
     assert!(!crashed.stopped);
     assert!(stopped.stopped);
+}
+
+#[test]
+fn a_running_copy_a_restart_left_out_of_service_reads_unrouted() {
+    let server = machine('a', "alpha");
+    let at = |rotation| {
+        let mut copy = running_on(&server, '1');
+        copy.try_update(|parts| parts.rotation = Some(rotation))
+            .unwrap();
+        report(&copy, &server.name).unrouted
+    };
+    assert!(at(CopyRotation::Held(run())));
+    assert!(!at(CopyRotation::In));
 }
 
 #[test]

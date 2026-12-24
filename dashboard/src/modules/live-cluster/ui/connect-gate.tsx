@@ -10,12 +10,16 @@ import { useLiveCluster } from "../live-cluster-provider";
  * What shows in place of a page that reads the Servers until this visit connects. Each visit asks the person's passkey
  * again: the key it approves lives in this page's memory for {@link VISIT_MS}.
  */
-export function ConnectGate({ children }: { children: ReactNode }) {
+export function ConnectGate({ locked, children }: {
+  /** What this page can show from Cloud alone, under the ask to connect. */
+  locked?: ReactNode;
+  children: ReactNode;
+}) {
   const { state, connect, organizationSlug } = useLiveCluster();
   if (state.kind === "open") return children;
   return (
-    <div className="flex h-full items-center justify-center p-6">
-      <Empty>
+    <div className="flex h-full flex-col items-center gap-6 overflow-y-auto p-6">
+      <Empty className="my-auto flex-none">
         <EmptyHeader>
           <EmptyMedia variant="icon"><ServerIcon /></EmptyMedia>
           <EmptyTitle>{state.kind === "no_servers" ? "No servers yet" : "Connect to your servers"}</EmptyTitle>
@@ -35,6 +39,7 @@ export function ConnectGate({ children }: { children: ReactNode }) {
           </EmptyContent>
         )}
       </Empty>
+      {state.kind === "no_servers" ? null : locked}
     </div>
   );
 }

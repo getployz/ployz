@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
 import { browserTerms, environmentStaging, handOffDeploy, pinTags, trustBrowserKey } from "#/modules/live-cluster/live-cluster.server";
+import { controlService } from "#/modules/live-cluster/service-control.server";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 
 const Namespace = Schema.String.check(Schema.isMaxLength(200));
@@ -40,3 +41,13 @@ export const handOffDeployServerFn = createServerFn({ method: "POST" })
     shipped: JsonText,
   })))
   .handler(({ context, data }) => runActor(context, handOffDeploy(context.actor, data)));
+
+export const controlServiceServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({
+    ...OrganizationSlugInput.fields,
+    namespace: Namespace,
+    service: Schema.NonEmptyString.check(Schema.isMaxLength(63)),
+    action: Schema.Literals(["restart", "stop", "start"]),
+  })))
+  .handler(({ context, data }) => runActor(context, controlService(context.actor, data)));

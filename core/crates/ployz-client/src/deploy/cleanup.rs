@@ -24,6 +24,10 @@ pub const ACK_POLL: Duration = Duration::from_millis(50);
 pub const ROUTE_WITHIN: Duration = Duration::from_secs(5);
 const LAST_IN_BACKOFF: Duration = Duration::from_secs(1);
 const LAST_IN_BACKOFF_CAP: Duration = Duration::from_secs(16);
+/// How long a restart that withdrew its copy waits for a Deploy's lease to end before it
+/// gives up on bringing the copy back.
+const LEASE_WAIT: Duration = Duration::from_secs(30 * 60);
+const LEASE_POLL: Duration = Duration::from_secs(1);
 
 #[must_use]
 pub fn budget(left: Duration) -> u32 {
@@ -1041,6 +1045,8 @@ pub async fn gone<C: CopyLifecycle>(
 #[derive(Clone, Debug, PartialEq)]
 pub enum UserStarted {
     In,
+    /// In, but not every proxy confirmed in time that it routes to the copy.
+    Unlisted(Unconfirmed),
     /// Started outside rotation; its health is the caller's to wait for.
     Running,
     NotIn(Option<HealthVerdict>),
@@ -1280,6 +1286,54 @@ async fn start_observed<C: CopyLifecycle>(
     started(&copy, bring_in(client, &copy, run, None).await?)
 }
 
+fn deploy_lease_held(error: &RpcError) -> bool {
+    error
+        .details
+        .get("reason")
+        .and_then(serde_json::Value::as_str)
+        == Some(ployz_core::DEPLOY_LEASE_HELD)
+}
+
+/// Waits before the caller asks again for what a Deploy's lease refused. False when `answer`
+/// is final: anything but that refusal, or `deadline` passed or the caller cancelled.
+async fn lease_delays<T: Sync>(
+    answer: &Result<T, RpcError>,
+    deadline: Instant,
+    cancellation: &CancellationToken,
+) -> bool {
+    if !answer.as_ref().is_err_and(deploy_lease_held) {
+        return false;
+    }
+    tokio::select! {
+        biased;
+        () = cancellation.cancelled() => false,
+        () = tokio::time::sleep_until(deadline) => false,
+        () = tokio::time::sleep(LEASE_POLL) => true,
+    }
+}
+
+/// `started`, once every proxy routes to `copy` again, so a caller that restarts a
+/// Service's copies in turn never withdraws the next one while a proxy still has only that
+/// one. As in a Deploy, a proxy that stays silent after the others confirmed is passed over.
+async fn listed_again<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    started: UserStarted,
+    cancellation: &CancellationToken,
+) -> UserStarted {
+    if started != UserStarted::In {
+        return started;
+    }
+    match wait_listed(client, copy, cancellation).await {
+        Ok(Waited::Done | Waited::Gapped(_) | Waited::Cancelled) => started,
+        Ok(Waited::TimedOut(unconfirmed)) => UserStarted::Unlisted(unconfirmed),
+        Err(_) => UserStarted::Unlisted(Unconfirmed::default()),
+    }
+}
+
+/// Restarts a copy and waits until every proxy routes to it again. Once it has withdrawn the
+/// copy, a Deploy's lease only delays it: it waits the lease out, then finishes. The copy
+/// comes back In only from the Held this restart wrote, so one the Deploy replaced stays out.
 pub async fn user_restart<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
@@ -1296,10 +1350,11 @@ pub async fn user_restart<C: CopyLifecycle>(
     let run = match (routable(&observed), &copy.rotation) {
         (true, CopyRotation::Out) => return Err(deploy_again(&copy)),
         (true, CopyRotation::Held(run)) => {
-            return started(
+            let started = started(
                 &copy,
                 bring_in(client, &copy, Some(run.clone()), None).await?,
-            );
+            )?;
+            return Ok(listed_again(client, &copy, started, cancellation).await);
         }
         (true, CopyRotation::In) => fresh_run(),
         (false, _) | (true, CopyRotation::Pending) => {
@@ -1310,9 +1365,16 @@ pub async fn user_restart<C: CopyLifecycle>(
         rotation: CopyRotation::Held(run.clone()),
         ..copy.clone()
     };
-    let stopped = match hold(client, &copy, run.clone(), None, cancellation).await {
+    let withdrawn = hold(client, &copy, run.clone(), None, cancellation).await;
+    let deadline = Instant::now() + LEASE_WAIT;
+    let stopped = match withdrawn {
         Ok(rotated) => match rotated.failure() {
-            Ok(()) => stopped(client, &held, stop).await,
+            Ok(()) => loop {
+                let answer = stopped(client, &held, stop.clone()).await;
+                if !lease_delays(&answer, deadline, cancellation).await {
+                    break answer;
+                }
+            },
             // Answered before the Machine acted, so there is nothing to put back.
             Err(RotationFailure::Refused(refusal)) => return Err(refusal.into_error()),
             Err(failure) => Err(left_unrouted(
@@ -1320,7 +1382,7 @@ pub async fn user_restart<C: CopyLifecycle>(
                 failure,
             )),
         },
-        Err(error) if error.code.as_str() == ployz_core::FORBIDDEN_CODE => {
+        Err(error) if refused_unasked(&error) => {
             let message = with_reason(
                 format_args!("Container {} was not restarted", copy.container_id),
                 &error.message,
@@ -1336,15 +1398,38 @@ pub async fn user_restart<C: CopyLifecycle>(
             Err(error.with_message(message))
         }
     };
-    let brought = bring_in(client, &held, Some(run), None).await;
-    if let Err(error) = stopped {
-        return Err(say_restored(
-            error,
-            &brought,
-            "It is left Held and not routed.",
-        ));
+    let brought = loop {
+        let answer = bring_in(client, &held, Some(run.clone()), None).await;
+        if !lease_delays(&answer, deadline, cancellation).await {
+            break answer;
+        }
+    };
+    if let Ok(BroughtIn::Refused(refusal)) = &brought
+        && refusal.reason == ContainerRefusalReason::NotFound
+    {
+        return Err(RpcError::conflict(format!(
+            "Container {} was replaced or removed while it restarted.",
+            copy.container_id
+        )));
     }
-    started(&held, brought?)
+    let unanswered = brought.as_ref().is_err_and(RpcError::target_unanswered);
+    let left = format!(
+        "It {} no requests until you start or deploy {}.",
+        if unanswered { "may get" } else { "gets" },
+        copy.service.name
+    );
+    if let Err(error) = stopped {
+        return Err(say_restored(error, &brought, &left));
+    }
+    let brought = brought.map_err(|error| {
+        let message = with_reason(
+            format_args!("Container {} was not started again", copy.container_id),
+            &error.message,
+        );
+        error.with_message(then_sentence(&message, &left))
+    })?;
+    let started = started(&held, brought)?;
+    Ok(listed_again(client, &held, started, cancellation).await)
 }
 
 pub async fn user_remove<C: CopyLifecycle>(
@@ -1520,7 +1605,7 @@ async fn not_stopped<C: CopyLifecycle>(
         format_args!("Container {} was not stopped", copy.container_id),
         &error.message,
     );
-    if error.code.as_str() == ployz_core::FORBIDDEN_CODE {
+    if refused_unasked(&error) {
         return error;
     }
     let held = Copy {
@@ -1529,6 +1614,11 @@ async fn not_stopped<C: CopyLifecycle>(
     };
     let brought = bring_in(client, &held, Some(run), None).await;
     say_restored(error, &brought, "It is left running and Held.")
+}
+
+/// A Hold refused before the Machine acted, so its copy is as it was.
+fn refused_unasked(error: &RpcError) -> bool {
+    error.code.as_str() == ployz_core::FORBIDDEN_CODE || deploy_lease_held(error)
 }
 
 /// Ends a failed user command with whether its copy is back In or what it was left as.
