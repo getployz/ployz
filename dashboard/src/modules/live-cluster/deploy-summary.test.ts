@@ -1,7 +1,7 @@
-import type { Patch, PatchEdit, PortPublication, RequestedServiceSpec, ServiceId, SignedLine } from "@ployz/sdk";
+import type { Patch, PatchEdit, PortPublication, RequestedServiceSpec, RowKind, RowOp, ServiceId, SignedLine } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { secretWarnings, silentServers, summarizeDeploy } from "./deploy-summary";
+import { lastKnown, secretWarnings, silentServers, summarizeDeploy } from "./deploy-summary";
 
 // SAFETY: 32 lowercase hex digits, a ServiceId as Servers mint one.
 const WEB = "1".repeat(32) as ServiceId;
@@ -127,10 +127,26 @@ describe("a Deploy's warnings", () => {
   });
 });
 
-it("says a silent Server only when it holds, or may hold, a Service this Deploy changes", () => {
-  const patch = editing();
-  const silent = (held: ReadonlySet<string> | null) => silentServers(patch, [{ name: "machine-2", held }]);
-  expect(silent(new Set([WEB]))).toBe("machine-2 didn't answer, so web won't change there.");
-  expect(silent(new Set(["2".repeat(32)]))).toBeNull();
-  expect(silent(null)).toBe("machine-2 didn't answer. If web runs there, it won't change.");
+describe("a Deploy's line on a silent Server", () => {
+  const silent = { id: "b".repeat(32), name: "machine-2" };
+  const line = (...rows: RowOp[]) => silentServers(editing(), lastKnown([rows], [silent]));
+  const machine = asTestDouble<RowOp>()({ op: "put", kind: "machine", row: { machine: { id: silent.id } } });
+  const copy = (service_id: string) => asTestDouble<RowOp>()({ op: "put", kind: "container", row: { container_id: "c1", machine_id: silent.id, resolved_spec: { service_id } } });
+  const undecoded = (kind: RowKind, key: string): RowOp => ({ op: "incomplete", kind, key });
+  const unsure = "machine-2 didn't answer. If web runs there, it won't change.";
+  const holds = "machine-2 didn't answer, so web won't change there.";
+
+  it("says it only when that Server last held a Service this Deploy changes", () => {
+    expect(line(machine, copy(WEB))).toBe(holds);
+    expect(line(machine, copy("2".repeat(32)))).toBeNull();
+    expect(line(machine)).toBeNull();
+  });
+
+  it("takes the last row read for a Server that went silent, and says it may when no row was ever read", () => {
+    expect(line(machine, undecoded("machine", silent.id), copy(WEB), undecoded("container", "c1"))).toBe(holds);
+    expect(line(machine, undecoded("container", "c2"))).toBe(unsure);
+    expect(line(machine, undecoded("machine", silent.id))).toBe(unsure);
+    expect(line()).toBe(unsure);
+    expect(silentServers(editing(), lastKnown([], [silent]))).toBe(unsure);
+  });
 });

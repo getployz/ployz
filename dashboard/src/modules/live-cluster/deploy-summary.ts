@@ -2,7 +2,7 @@
  * A Deploy as a person reads it in two seconds: one line per Service naming every kind of change, and a sentence for
  * each secret of another Service it hands over. The signed lines themselves are under Details.
  */
-import type { ContainerResources, Patch, PatchEdit, PatchReplicas, PortPublication, RequestedServiceSpec, ServiceContainerSpec, SignedLine } from "@ployz/sdk";
+import type { ContainerResources, Patch, PatchEdit, PatchReplicas, PortPublication, RequestedServiceSpec, RowKind, RowOp, ServiceContainerSpec, SignedLine } from "@ployz/sdk";
 import { FIELD_NAMES, holdsSecret, type Piece, plain } from "#/modules/drafts/patch-summary";
 
 type Words = ReadonlyArray<Piece>;
@@ -193,6 +193,24 @@ export function secretWarnings(patch: Patch, lines: ReadonlyArray<SignedLine>, s
 
 /** A silent Server and the Service IDs of the copies it last told the others it holds, or null when none of them knows. */
 export type LastKnown = { readonly name: string; readonly held: ReadonlySet<string> | null };
+
+/** What each of `silent` last held by `records`, the rows each Server that answers keeps of every Server. */
+export function lastKnown(records: ReadonlyArray<ReadonlyArray<RowOp>>, silent: ReadonlyArray<{ readonly id: string; readonly name: string }>): LastKnown[] {
+  const known = records.flatMap((rows) => {
+    const puts = rows.flatMap((op) => op.op === "put" ? [op] : []);
+    const copies = puts.flatMap((op) => op.kind === "container" ? [op.row] : []);
+    const undecoded = (kind: RowKind) => rows.flatMap((op) => op.op === "incomplete" && op.kind === kind ? [op.key] : []);
+    // An undecoded row beside the one it last read is only stale. Alone, it may be any Service's copy.
+    if (undecoded("container").some((key) => !copies.some(({ container_id }) => container_id === key))) return [];
+    const servers = puts.flatMap((op) => op.kind === "machine" ? [op.row.machine.id] : []).filter((id) => !undecoded("machine").includes(id));
+    return [{ copies, servers: new Set<string>([...servers, ...copies.map(({ machine_id }) => machine_id)]) }];
+  });
+  return silent.map(({ id, name }) => {
+    const knowing = known.filter(({ servers }) => servers.has(id));
+    const held = knowing.flatMap(({ copies }) => copies.flatMap((copy) => copy.machine_id === id ? [copy.resolved_spec.service_id] : []));
+    return { name, held: knowing.length === 0 ? null : new Set<string>(held) };
+  });
+}
 
 /** The one line on Servers that didn't answer and hold, or may hold, a copy of a Service `patch` changes. */
 export function silentServers(patch: Patch, silent: ReadonlyArray<LastKnown>): string | null {

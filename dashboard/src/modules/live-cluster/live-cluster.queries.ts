@@ -1,8 +1,8 @@
 /** @data-source runtime: read by this browser straight from each Server over the relay once the visit connects, never from Cloud; an open canvas reads its Namespace again every 5 seconds and the Projects page every 15, a Service's kept versions and deploy history are read when its inspector or the History page opens, and what a silent Server last held when a Deploy's review opens */
 import { queryOptions, skipToken } from "@tanstack/react-query";
-import type { ResolvedServiceSpec, RuntimeChange, Signed } from "@ployz/sdk";
-import type { LastKnown } from "./deploy-summary";
-import { ANSWER_MS, ask, type Fleet, readNamespace, readNamespaces, type ServerLink, within } from "./live-cluster";
+import type { ResolvedServiceSpec, RowOp, RuntimeChange, Signed } from "@ployz/sdk";
+import { lastKnown } from "./deploy-summary";
+import { ANSWER_MS, ask, type Fleet, readNamespace, readNamespaces, within } from "./live-cluster";
 
 const READ_EVERY_MS = 5_000;
 
@@ -85,21 +85,15 @@ export const clusterNameQuery = (fleet: Fleet | null) => queryOptions({
   staleTime: READ_EVERY_MS * 3,
 });
 
-/** Each copy the Servers told `server` of, a silent one's too, as it last reported them; and every Server they list. */
-async function readRecord(server: Fleet["reached"][number]) {
-  const [servers, copies] = [new Set<string>(), new Array<{ server: string; service: string }>()];
+/** The rows `server` keeps of every Server, a silent one's as it last reported them, or null when it can't say. */
+async function readRows(server: Fleet["reached"][number]) {
   const done = new AbortController();
   const read = async () => {
+    const rows: RowOp[] = [];
     // SAFETY: the daemon answers `runtime_changes` with this frame, as its catalog entry names.
     for await (const frame of server.machine.stream("runtime_changes", {}, { signal: done.signal }) as AsyncIterable<RuntimeChange>) {
-      if (frame.t === "ready") return { servers, copies };
-      if (frame.t !== "rows") continue;
-      for (const op of frame.ops) {
-        if (op.op === "incomplete" && op.kind === "container") return null;
-        if (op.op !== "put") continue;
-        if (op.kind === "machine") servers.add(op.row.machine.id);
-        if (op.kind === "container") copies.push({ server: op.row.machine_id, service: op.row.resolved_spec.service_id });
-      }
+      if (frame.t === "ready") return rows;
+      if (frame.t === "rows") rows.push(...frame.ops);
     }
     return null;
   };
@@ -112,18 +106,11 @@ async function readRecord(server: Fleet["reached"][number]) {
   }
 }
 
-/** What each of `silent` last held, by the record any Server that answers has of it. */
-async function readLastKnown(fleet: Fleet, silent: ReadonlyArray<ServerLink>) {
-  const records = (await Promise.all(fleet.reached.filter((server) => !silent.includes(server)).map(readRecord))).filter((record) => record !== null);
-  return silent.map(({ id, name }): LastKnown => {
-    const held = new Set(records.flatMap(({ copies }) => copies.flatMap((copy) => copy.server === id ? [copy.service] : [])));
-    return { name, held: held.size > 0 || records.some(({ servers }) => servers.has(id)) ? held : null };
-  });
-}
-
 export const lastKnownQuery = (fleet: Fleet | null, silent: ReadonlyArray<string>) => queryOptions({
   queryKey: ["live-last-known", silent, fleet] as const,
-  queryFn: fleet === null || silent.length === 0 ? skipToken
-    : () => readLastKnown(fleet, fleet.servers.filter(({ name }) => silent.includes(name))),
+  queryFn: fleet === null || silent.length === 0 ? skipToken : async () => {
+    const records = await Promise.all(fleet.reached.map(readRows));
+    return lastKnown(records.filter((rows) => rows !== null), fleet.servers.filter(({ name }) => silent.includes(name)));
+  },
   staleTime: READ_EVERY_MS,
 });
