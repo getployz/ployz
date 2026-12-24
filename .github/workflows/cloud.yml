@@ -70,7 +70,7 @@ jobs:
       name: ${{ steps.lookup.outputs.name }}
       run-id: ${{ steps.lookup.outputs.run-id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
       - name: Find an earlier build of these sources
@@ -88,7 +88,7 @@ jobs:
           if [ -n "$RELEASE_TAG" ]; then sed -i 's/^run-id=.*/run-id=/' "$RUNNER_TEMP/lookup.out"; fi
           if [ -z "$RELEASE_TAG" ] && [ "$PUBLISH" != true ] && grep -qx 'run-id=' "$RUNNER_TEMP/lookup.out"; then sed -i 's/^name=.*/&-pr-dev/' "$RUNNER_TEMP/lookup.out"; fi
           cat "$RUNNER_TEMP/lookup.out" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.lookup.outputs.run-id == ''
         with:
           node-version: 22
@@ -97,7 +97,7 @@ jobs:
         with:
           cache-key: cloud-sdk-${{ (inputs.release-tag != '' || inputs.publish) && 'release' || 'dev' }}
           remote-cache: ${{ inputs.release-tag == '' }}
-      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: steps.lookup.outputs.run-id == ''
         with:
           tool: wasm-bindgen@0.2.127
@@ -106,7 +106,7 @@ jobs:
         env:
           PLOYZ_SDK_PROFILE: ${{ (inputs.release-tag != '' || inputs.publish) && 'release' || 'dev' }}
         run: bash scripts/pr-check.sh sdk
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.lookup.outputs.run-id == ''
         with:
           name: ${{ steps.lookup.outputs.name }}
@@ -126,13 +126,13 @@ jobs:
         part: ${{ fromJSON(inputs.image-only && '["build"]' || '["build", "1", "2", "3"]') }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
       - uses: ./.github/actions/setup-cloud
         with:
           package-cache: ${{ inputs.release-tag == '' }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.sdk.outputs.name }}
           run-id: ${{ needs.sdk.outputs.run-id || github.run_id }}
@@ -156,7 +156,7 @@ jobs:
         env:
           PLOYZ_TEST_ENV_FILE: .env.test
         run: pnpm test --shard=${{ matrix.part }}/3 --reporter=default --reporter=github-actions --reporter=junit --outputFile.junit=test-results/junit.xml
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.part != 'build'
         with:
           name: cloud-test-results-${{ matrix.part }}
@@ -198,7 +198,7 @@ jobs:
         run: |
           set -o pipefail
           docker save ployz-cloud:ci | zstd -T0 -3 > "$RUNNER_TEMP/ployz-cloud.tar.zst"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.part == 'build' && (inputs.release-tag != '' || inputs.publish)
         with:
           name: ployz-cloud-image
@@ -220,7 +220,7 @@ jobs:
       actions: read
       packages: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Download the tested image
