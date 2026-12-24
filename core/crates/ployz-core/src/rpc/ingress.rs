@@ -145,6 +145,10 @@ pub struct LiveRoutesRead {
     /// The Machine list replicated in full, so each answer names every listed Machine.
     #[serde(default)]
     pub complete: bool,
+    /// The Machines that keep the observer's own proxy from confirming any route. Empty
+    /// from a daemon that doesn't say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_up_by: Vec<MachineId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -163,6 +167,8 @@ pub struct RoutesRead {
     pub complete: bool,
     /// As [`RouteAnswer::token`]; `None` for a read no observer answered.
     pub token: Option<RouteToken>,
+    /// As [`LiveRoutesRead::held_up_by`].
+    pub held_up_by: Vec<MachineId>,
 }
 
 impl LiveRoutesRead {
@@ -173,6 +179,7 @@ impl LiveRoutesRead {
             routes: answer.routes.clone(),
             complete: self.complete,
             token: Some(answer.token),
+            held_up_by: self.held_up_by.clone(),
         })
     }
 }

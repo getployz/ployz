@@ -274,12 +274,11 @@ impl Serving {
             for machine in &machines.observations {
                 let (rows, known) = view.containers(machine);
                 let here = machine.id == own.id;
-                let path = if here {
-                    Some(true)
+                let route = if here {
+                    owner::route(known && Some(rows) == inspected, Some(true))
                 } else {
-                    view.heard.service_paths.get(&machine.id).copied()
+                    view.route(machine)
                 };
-                let route = owner::route(known && (!here || Some(rows) == inspected), path);
                 complete &= route.confirms();
                 match route {
                     Route::Current => {}

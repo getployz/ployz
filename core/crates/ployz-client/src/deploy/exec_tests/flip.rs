@@ -2241,39 +2241,44 @@ async fn a_new_copy_no_proxy_confirms_names_the_machines_that_did_not_confirm() 
     let (machine, lagging) = (machine('1'), machine('2'));
     let new = container('a');
     let plan = vec![run(&machine, spec(None, None, None), true)];
-    let client = Scripted {
-        acks: BTreeMap::from([(machine, Ack::Never), (lagging, Ack::Never)]),
-        ..Scripted::new(vec![created(
-            Call::Run(machine, ContainerKind::ServiceContainer),
-            &new,
-        )])
-    };
+    let unconfirmed = "proxy on machine-1, machine-2 did not confirm";
+    let held_up = format!("{unconfirmed}: Ployz isn't answering on machine-2");
+    for (held_up_by, message) in [(vec![], unconfirmed), (vec![lagging], held_up.as_str())] {
+        let client = Scripted {
+            acks: BTreeMap::from([(machine, Ack::Never), (lagging, Ack::Never)]),
+            held_up_by,
+            ..Scripted::new(vec![created(
+                Call::Run(machine, ContainerKind::ServiceContainer),
+                &new,
+            )])
+        };
 
-    let (outcome, _) = execute_reported(
-        &plan,
-        &[machine, lagging],
-        &client,
-        &CancellationToken::new(),
-    )
-    .await;
+        let (outcome, _) = execute_reported(
+            &plan,
+            &[machine, lagging],
+            &client,
+            &CancellationToken::new(),
+        )
+        .await;
 
-    assert!(
-        matches!(
-            &outcome,
-            DeployOutcome::Failed {
-                failed: FailedOperation::Operation {
-                    error: ExecutionError::Machine {
-                        action: MachineAction::ReadRoutes,
-                        error,
+        assert!(
+            matches!(
+                &outcome,
+                DeployOutcome::Failed {
+                    failed: FailedOperation::Operation {
+                        error: ExecutionError::Machine {
+                            action: MachineAction::ReadRoutes,
+                            error,
+                        },
+                        ..
                     },
                     ..
-                },
-                ..
-            } if error.message == "proxy on machine-1, machine-2 did not confirm"
-        ),
-        "{outcome:?}"
-    );
-    client.assert_done();
+                } if error.message == message
+            ),
+            "{outcome:?}"
+        );
+        client.assert_done();
+    }
 }
 
 /// An Up Server the entry couldn't dial, such as one whose daemon is stopped, keeps
@@ -6345,7 +6350,7 @@ fn a_listed_proxy_that_did_not_answer_keeps_the_proxy_wait() {
             (silent, None),
         ]),
         complete: true,
-        token: None,
+        ..ployz_core::RoutesRead::default()
     };
 
     assert!(

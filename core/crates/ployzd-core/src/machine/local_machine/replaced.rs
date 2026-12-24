@@ -64,10 +64,12 @@ impl LocalMachine {
         let now = Timestamp::now();
         let mut left_out = Vec::new();
         let mut waits = false;
+        let mut never_ran = true;
         for (at, (version, (signed_at, here))) in request.versions.into_iter().zip(open).enumerate()
         {
             let there = peers.rows.iter().filter_map(|peer| peer.get(at));
-            let memories = there.copied().chain([here]);
+            let memories: Vec<_> = there.copied().chain([here]).collect();
+            never_ran &= memories.iter().all(|memory| memory.last_run.is_none());
             match standing((signed_at, now), memories, peers.silent.is_empty()) {
                 Standing::Stands => continue,
                 Standing::Replaced => {}
@@ -76,7 +78,11 @@ impl LocalMachine {
             left_out.push(version);
         }
         if waits && left_out.len() == asked {
-            return Err(Error::ServersSilent(peers.silent));
+            return Err(if never_ran {
+                Error::ApprovalWaits(peers.silent)
+            } else {
+                Error::ServersSilent(peers.silent)
+            });
         }
         Ok(approved.without_replaced(&left_out))
     }

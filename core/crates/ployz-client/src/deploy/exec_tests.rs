@@ -314,6 +314,8 @@ struct Scripted {
     suspect: BTreeMap<MachineId, &'static str>,
     route_reads: Mutex<BTreeMap<MachineId, usize>>,
     down: BTreeSet<MachineId>,
+    /// The Machines a route read says hold up its observer's proxy.
+    held_up_by: Vec<MachineId>,
     /// An In ask on this copy leaves it where it is and answers this verdict.
     unhealthy_in: BTreeMap<ContainerId, HealthVerdict>,
     /// An In ask on this copy lands, but its reply never arrives.
@@ -416,6 +418,7 @@ impl Scripted {
             suspect: BTreeMap::new(),
             route_reads: Mutex::new(BTreeMap::new()),
             down: BTreeSet::new(),
+            held_up_by: Vec::new(),
             unhealthy_in: BTreeMap::new(),
             unanswered_in: BTreeSet::new(),
             unanswered_out: BTreeSet::new(),
@@ -547,7 +550,7 @@ impl Scripted {
                 .filter(|(applied, _)| self.moves().contains(applied))
                 .map(|(_, machine)| *machine),
         );
-        Ok(live_routes(questions, !self.incomplete, |service| {
+        let read = live_routes(questions, !self.incomplete, |service| {
             let mut routes = if lags {
                 self.before(service)
             } else {
@@ -559,7 +562,11 @@ impl Scripted {
                 }
             }
             routes
-        }))
+        });
+        Ok(LiveRoutesRead {
+            held_up_by: self.held_up_by.clone(),
+            ..read
+        })
     }
 
     /// Every proxy already routes the In copies of `service`, as it would

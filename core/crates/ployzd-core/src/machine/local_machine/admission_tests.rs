@@ -1611,7 +1611,7 @@ async fn a_silent_server_holds_back_an_old_approval_and_no_new_one() {
         )
         .await;
     assert!(
-        matches!(&waits, Err(Error::ServersSilent(silent)) if *silent == [off.clone()]),
+        matches!(&waits, Err(Error::ApprovalWaits(silent)) if *silent == [off.clone()]),
         "{waits:?}"
     );
     server.admit(&new_spec, new).await.unwrap();
@@ -1624,7 +1624,7 @@ async fn a_silent_server_holds_back_an_old_approval_and_no_new_one() {
         .admit_spec(&want(&unknown_spec), None, &[unknown], Admit::Record)
         .await;
     assert!(
-        matches!(&waits, Err(Error::ServersSilent(silent)) if *silent == [off.clone()]),
+        matches!(&waits, Err(Error::ApprovalWaits(silent)) if *silent == [off.clone()]),
         "{waits:?}"
     );
 

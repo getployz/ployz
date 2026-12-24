@@ -895,6 +895,7 @@ impl PublishedAcks {
                 .collect(),
             complete: self.mutated(Mutation::TrustsIncomplete) || ackers.complete(),
             token: None,
+            held_up_by: Vec::new(),
         }
     }
 

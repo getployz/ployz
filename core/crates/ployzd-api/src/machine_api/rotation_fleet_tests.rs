@@ -150,7 +150,9 @@ impl Fleet {
             .iter()
             .map(|row| (row.id, row.name.clone()))
             .collect();
-        let machines = MachineView::fixed(ViewedMachines::new(members.clone(), Vec::new()));
+        let machines = MachineView::fixed(
+            ViewedMachines::new(members.clone(), Vec::new()).heard_for_test(&[]),
+        );
         let mut nodes = Vec::new();
         let device = ployz_core::DeviceKey::from(
             ployz_core::authority::Signer::from_seed(&[7; 32]).public(),
@@ -258,6 +260,15 @@ impl Fleet {
     fn power_off(&self, index: usize) {
         self.silence(index);
         self.off.lock().unwrap().insert(self.id(index));
+    }
+
+    /// `index` no longer hears `silent`'s Ployz, whose Server still answers pings or doesn't.
+    fn unheard(&mut self, index: usize, silent: usize, answers_pings: bool) {
+        let members = self.nodes.iter().map(|node| node.row.clone()).collect();
+        let view = ViewedMachines::new(members, Vec::new())
+            .heard_for_test(&[(self.id(silent), answers_pings)]);
+        let reader = &mut self.nodes[index].service;
+        *reader = reader.clone().with_machines(MachineView::fixed(view));
     }
 
     fn node(&self, index: usize) -> &Node {
@@ -1210,6 +1221,56 @@ async fn a_server_that_is_off_holds_back_no_copy_and_vouches_for_none() {
         message.contains(&format!("{off} didn't answer")),
         "{message}"
     );
+}
+
+/// Ployz stopped or frozen on a Server that still answers pings keeps every proxy from
+/// confirming a new route, so a copy started for one would only be left serving.
+#[tokio::test]
+async fn a_silent_ployz_on_a_server_that_answers_pings_refuses_a_routed_copy_before_it_starts() {
+    let mut fleet = Fleet::with_servers(3).await;
+    let new = |key, spec| ContainerWant::Running {
+        container: RunTarget::New(new_copy(key, spec, 1)),
+        rotation: RunRotation::Pending,
+        run: None,
+    };
+    let unrouted = ResolvedServiceSpec {
+        ports: Vec::new(),
+        ..spec("worker")
+    };
+    let silent = fleet.node(2).row.name.clone();
+    fleet.unheard(0, 2, true);
+
+    let node = fleet.node(0);
+    let wanted = new("routed", spec("api"));
+    let check = op::CheckContainer::into_request(EnsureContainerRequest {
+        deploy_lease: None,
+        want: wanted.clone(),
+        rule: None,
+        versions: Vec::new(),
+    });
+    let checked = node
+        .service
+        .check_container(Request::new(check.encode().unwrap()))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap();
+    for reply in [checked, ensure_answer(node, wanted.clone()).await] {
+        let RpcResponseBody::Error(error) = &reply.body else {
+            panic!("expected a refusal, got {reply:?}");
+        };
+        assert_eq!(error.code, RpcErrorCode::Unavailable);
+        assert!(
+            (error.message).contains(&format!("Ployz isn't answering on {silent}")),
+            "{error:?}"
+        );
+    }
+    assert!(!(node.requests().iter()).any(|(_, path)| path.contains("/containers/create")));
+    present(&ensure(node, new("unrouted", unrouted)).await);
+
+    fleet.unheard(0, 2, false);
+    present(&ensure(fleet.node(0), wanted).await);
 }
 
 // Lane 10.

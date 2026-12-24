@@ -2335,6 +2335,7 @@ impl LocalMachine {
         let containers = self.docker()?;
         let record = self.record();
         let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
+        self.require_confirmable_routes(spec).await?;
         // Before its Volumes are ensured, so a refused preview leaves nothing here.
         ployz_core::authority::admit_preview(
             &machine.id,

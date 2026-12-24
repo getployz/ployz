@@ -7,9 +7,9 @@ use std::{
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use ployz_core::{
     ContainerObservation, DockerVolume, ListContainersRequest, MACHINE_API_PORT, Machine,
-    MachineId, authority::Member,
+    MachineId, MachineName, authority::Member,
 };
-use ployz_decide::owner::{self, Read};
+use ployz_decide::owner::{self, Read, Route};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -102,6 +102,25 @@ impl ViewedMachines {
             machine,
             self.generation(machine, |read| read.containers),
         )
+    }
+
+    /// What a pass makes of another Machine's copies.
+    pub(crate) fn route(&self, machine: &Machine) -> Route {
+        let path = self.heard.service_paths.get(&machine.id).copied();
+        owner::route(self.containers(machine).1, path)
+    }
+
+    /// The other Machines that keep this one's proxy from confirming any route.
+    pub(crate) fn holding_up(
+        &self,
+        record: &crate::machine::LocalMachineRecord,
+    ) -> Vec<(MachineId, MachineName)> {
+        Self::reproject(record, Some(self))
+            .observations
+            .into_iter()
+            .filter(|machine| machine.id != record.id() && !self.route(machine).confirms())
+            .map(|machine| (machine.id, machine.name))
+            .collect()
     }
 
     pub(crate) fn volumes(&self, machine: &Machine) -> (&[DockerVolume], bool) {
@@ -313,8 +332,23 @@ pub(super) async fn run(
     moved.send_replace(());
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ViewedMachines {
+    /// Every Server read and answering pings, except each in `silent`: its containers are
+    /// unread, and its pings answer or don't as given.
+    #[must_use]
+    pub fn heard_for_test(mut self, silent: &[(MachineId, bool)]) -> Self {
+        for machine in self.observations.clone() {
+            let ping = silent.iter().find(|(id, _)| *id == machine.id);
+            if ping.is_none() {
+                self.inspect_for_test(&machine, Some(Vec::new()));
+            }
+            let answers = ping.is_none_or(|(_, answers)| *answers);
+            self.heard.service_paths.insert(machine.id, answers);
+        }
+        self
+    }
+
     pub(crate) fn inspect_for_test(
         &mut self,
         machine: &Machine,
@@ -337,6 +371,7 @@ impl ViewedMachines {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn announce_for_test(
         &mut self,
         machine: &Machine,

@@ -1011,7 +1011,18 @@ impl MachineRpc for MachineService {
             )
             .await
         {
-            Ok(_) => respond(ployz_core::ContainerAdmitted {}),
+            Ok(_) => {
+                // A stop-first deploy asks this before it takes the old copy out.
+                if let ployz_core::ContainerWant::Running {
+                    container: ployz_core::RunTarget::New(new),
+                    ..
+                } = &request.want
+                    && let Err(error) = local.require_confirmable_routes(&new.resolved_spec).await
+                {
+                    return local_error(error);
+                }
+                respond(ployz_core::ContainerAdmitted {})
+            }
             Err(error) => local_error(error),
         }
     }
@@ -1271,6 +1282,9 @@ impl MachineRpc for MachineService {
         respond(LiveRoutesRead {
             answers,
             complete: membership.ackers.complete(),
+            held_up_by: (self.local.holding_up_routes().into_iter())
+                .map(|(id, _)| id)
+                .collect(),
         })
     }
 
@@ -1812,7 +1826,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::Unavailable(reason) => Ok(RpcError::unavailable(reason)),
         LocalMachineError::DirectoryUnavailable
         | LocalMachineError::ClusterNetworkPending
-        | LocalMachineError::ServersSilent(_) => {
+        | LocalMachineError::ServersSilent(_)
+        | LocalMachineError::ApprovalWaits(_)
+        | LocalMachineError::RoutesHeldUp(_) => {
             Ok(RpcError::unavailable(error.to_string()))
         }
         // A lagging Server gets the declaration on its next members offer, so the caller

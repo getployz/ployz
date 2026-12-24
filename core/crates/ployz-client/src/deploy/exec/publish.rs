@@ -709,6 +709,7 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     (!routing.is_empty()).then(|| cleanup::Unconfirmed {
         machines: routing.clone(),
         unanswered: routing,
+        held_up_by: Vec::new(),
     })
 }
 
