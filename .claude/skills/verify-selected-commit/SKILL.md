@@ -6,7 +6,7 @@ covers:
   - core/crates/ployz-authority/src/authority/scope.rs: Ask
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys::covers
   - core/crates/ployz-decide/src/branch_head.rs: newest, place, ahead, read_now
-  - core/crates/ployz-decide/src/replaced_version.rs: replaced
+  - core/crates/ployz-decide/src/replaced_version.rs: replaced, repeats
   - core/crates/ployz-decide/src/rule_mark.rs: Mark, Mark::supersedes, Mark::rises_to, Mark::admits
   - core/crates/ployz-decide/src/service_floor.rs: admits
   - core/crates/ployz/src/handlers/build/rule.rs: build_service, cache_scope
@@ -103,10 +103,12 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `EachReadIsABuild` | One name for a commit however often it is read as the head | `ROLLBACK_STANDS` |
 | `SameBuildWhenBack` | A new name once the branch left the commit and came back | `NEWEST_SHIPS` |
 | `RepeatNamesNothing` | The build a repeated copy names, so a drained push looks replaced by its own copy | `NEWEST_SHIPS` |
-| `RepeatIsNewer` | When the copy it repeats was made, so moving the old copy after a push failed holds that push up | `NEWEST_SHIPS`, with two Services |
+| `RepeatIsNewer` | When the copy it repeats was made, so moving the old copy after a push failed holds that push up | `NEWEST_SHIPS`, with a push that fails |
+| `SignedRepeatIsNewer` | The same, for a copy of a person's signed version | `NEWEST_SHIPS`, with a push that fails |
+| `RivalIgnored` | The question whether anything else serves too, so a rollback caught halfway and signed again never ends the push | `ROLLBACK_STANDS` |
 | `ServicesShareABuild` | The Service in a build's name, so web and api answer for each other | `ROLLBACK_STANDS` and `NEWEST_SHIPS`, with two Services |
 
-`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled that Service back. Once in each run, a drain moves a build's copy, or a lost one is made again. The two-Service run keeps both Servers answering and moves the branch once. Its module doc lists what the model leaves out.
+`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled that Service back. Once in each run with one Service, a drain moves the copy of a build or of a signed version, or a lost one is made again, and a person's deploy may stop halfway and be sent again. The two-Service run keeps both Servers answering and moves the branch once. Its module doc lists what the model leaves out.
 
 ## Read a counterexample
 
@@ -122,4 +124,4 @@ Not covered: a copy that was made and never ran, which `verify-rule-end` holds t
 
 ## Keep the model in step
 
-When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` and `stands` for `Standing::admits`, `admit_repeat` for `repeated` and `find_rule_copy`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `Newest::admits` for `newest_commit`, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
+When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` and `stands` for `Standing::admits`, `admit_repeat` for `repeated` and `find_rule_copy`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `Newest::admits` for `newest_commit`, `Newest::made` for `repeats_serving` and `put_created`, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.

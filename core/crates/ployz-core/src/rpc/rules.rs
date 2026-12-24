@@ -8,7 +8,7 @@ use ts_rs::TS;
 
 use crate::{
     Namespace, RuleInstall, ServiceId, ServiceName,
-    authority::{Approver, PayloadDigest, RuleId, Timestamp, VersionId},
+    authority::{Approver, PayloadDigest, RuleId, Timestamp},
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -60,14 +60,6 @@ pub struct RuleAdmission {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub picked: Option<SignedBy>,
-    /// The build of the branch's newest commit it runs. A Server too old to know it leaves it out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub build: Option<VersionId>,
-    /// When the first of the copies that repeat each other was made.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub made_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

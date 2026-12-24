@@ -314,7 +314,12 @@ mod tests {
                 spec,
                 &by,
                 None,
-                (&app(), ContainerKind::ServiceContainer, Some(&kept(spec))),
+                (
+                    &app(),
+                    ContainerKind::ServiceContainer,
+                    Some(&kept(spec)),
+                    &Default::default(),
+                ),
             )
             .await
             .unwrap();

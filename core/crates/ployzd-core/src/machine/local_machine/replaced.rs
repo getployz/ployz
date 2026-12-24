@@ -10,7 +10,7 @@ use ployz_core::{
         version::{self, MAX_CHECKED, VersionAdmitted},
     },
 };
-use ployz_decide::replaced_version::replaced;
+use ployz_decide::replaced_version::{Repeated, repeats, replaced};
 
 use super::{Error, LocalMachine, admission::Admit};
 
@@ -66,6 +66,38 @@ impl LocalMachine {
             .map(|(_, (version, _))| version)
             .collect();
         Ok(approved.without_replaced(&gone))
+    }
+
+    /// What a new copy of `spec` repeats of the copies already serving on every Server. One
+    /// that doesn't answer, or is too old to say, names none.
+    ///
+    /// # Errors
+    /// Returns when this Machine's own record can't be read.
+    pub(super) async fn repeats_serving(
+        &self,
+        namespace: &Namespace,
+        spec: &ResolvedServiceSpec,
+    ) -> Result<Repeated, Error> {
+        let (Ok(docker), Some(digest)) = (self.docker(), crate::docker::runs(namespace, spec))
+        else {
+            return Ok(Repeated::default());
+        };
+        let request = RecallVersionsRequest {
+            namespace: namespace.clone(),
+            service: spec.name.clone(),
+            service_id: spec.service_id,
+            versions: Vec::new(),
+            rule: None,
+        };
+        let here = docker.specs().serving_copies(request.clone()).await;
+        let mut serving = here.map_err(crate::docker::Error::from)?;
+        match self.peers_recall(&request, &[]).await {
+            Ok(peers) => serving.extend(peers.answers.into_iter().flat_map(|peer| peer.serving)),
+            Err(error) => {
+                tracing::debug!(%error, "could not ask the other Servers what serves");
+            }
+        }
+        Ok(repeats(digest, &serving))
     }
 
     /// Record the first use of each of `request`'s versions, which changes the copies In here

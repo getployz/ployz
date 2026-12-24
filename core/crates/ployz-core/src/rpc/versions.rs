@@ -77,6 +77,27 @@ pub struct VersionsRecalled {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub branch: Option<BranchRecalled>,
+    /// One per copy of the Service that is In or Held here. A Server too old to say leaves
+    /// it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServingCopy>>")]
+    pub serving: Vec<ServingCopy>,
+}
+
+/// What one serving copy runs, whoever approved it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServingCopy {
+    /// `None` when its spec doesn't say exactly what it runs, or its Server never recorded
+    /// when it was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest: Option<PayloadDigest>,
+    /// When the first of the copies that repeat each other was made.
+    pub since: Timestamp,
+    /// The signed versions and the rule's build it runs under.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<VersionId>>")]
+    pub versions: Vec<VersionId>,
 }
 
 /// What one Server remembers of the branch a rule deploys.

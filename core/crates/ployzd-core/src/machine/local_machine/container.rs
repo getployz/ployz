@@ -1148,8 +1148,8 @@ impl LocalMachine {
         })
     }
 
-    /// What this Machine remembers of the versions another Server is about to run, and of
-    /// the branch of the rule that builds them.
+    /// What this Machine remembers of the versions another Server is about to run, of the
+    /// branch of the rule that builds them, and what serves here now.
     ///
     /// # Errors
     ///
@@ -1166,9 +1166,11 @@ impl LocalMachine {
             }),
             None => None,
         };
+        let serving = specs.serving_copies(request.clone()).await;
         Ok(VersionsRecalled {
             versions: (specs.recall_versions(request).await).map_err(crate::docker::Error::from)?,
             branch,
+            serving: serving.map_err(crate::docker::Error::from)?,
         })
     }
 

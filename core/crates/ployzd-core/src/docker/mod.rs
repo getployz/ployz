@@ -100,6 +100,7 @@ pub use service_versions::{KeptVersion, outcome_of};
 pub use spec_store::{Error as SpecStoreError, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
+pub(crate) use version_ledger::runs;
 
 #[cfg(test)]
 use create::{docker_healthcheck, docker_mounts, docker_ports, docker_resources};

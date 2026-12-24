@@ -375,7 +375,6 @@ impl LocalMachine {
             issued_at: rule.issued_at,
             selected: None,
             build: None,
-            repeats: None,
         };
         let facts = RuleFacts {
             cluster,

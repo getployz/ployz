@@ -268,7 +268,9 @@ impl LocalMachine {
         let mut recalled = PeersRecalled::default();
         for (peer, answer) in join_all(asks).await {
             match answer {
-                Ok(Ok(Some(answer))) if answer.branch.is_some() => recalled.answers.push(answer),
+                Ok(Ok(Some(answer))) if answer.branch.is_some() || request.rule.is_none() => {
+                    recalled.answers.push(answer)
+                }
                 Ok(Ok(_)) => recalled.too_old = true,
                 Ok(Err(error)) => {
                     tracing::debug!(%peer, error = %ployz_core::error_chain::inline(&error), "could not ask a peer what it remembers");
@@ -616,6 +618,7 @@ mod inventory_tests {
                 Some(answers) => reply(VersionsRecalled {
                     versions: vec![VersionMemory::default(); answers],
                     branch: None,
+                    serving: Vec::new(),
                 }),
                 None => Err(Status::unavailable("starting")),
             }

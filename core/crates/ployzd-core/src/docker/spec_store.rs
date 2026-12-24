@@ -13,10 +13,11 @@ use hex::encode as hex_encode;
 use ployz_core::{
     Admission, BranchHead, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun,
     CopyRotation, DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume,
-    Namespace, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec, ServiceId, SlotKey,
-    VersionMemory,
+    Namespace, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec, ServiceId,
+    ServingCopy, SlotKey, VersionMemory,
     authority::{RuleId, ServiceVersion, Signed, Timestamp, VersionId},
 };
+use ployz_decide::replaced_version::Repeated;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -917,7 +918,8 @@ impl MachineSpecStore {
     /// Write the spec of a Container a create just made, recording in the same write that
     /// it takes `replaced`'s place when `replaced` is In or Held then: a copy that went Out
     /// or was removed meanwhile takes no record, and a copy another Container already took
-    /// keeps its one replacement. The record goes when the replaced copy does.
+    /// keeps its one replacement. The record goes when the replaced copy does. It runs
+    /// under every version it `repeated`, beside its own.
     pub(super) async fn put_created(
         &self,
         container_id: &ContainerId,
@@ -925,12 +927,17 @@ impl MachineSpecStore {
         spec: &ResolvedServiceSpec,
         admitted_by: &crate::machine::AdmittedBy,
         replaced: Option<&ContainerId>,
-        (namespace, kind, kept): (&Namespace, ContainerKind, Option<&KeptVersion>),
+        (namespace, kind, kept, repeated): (
+            &Namespace,
+            ContainerKind,
+            Option<&KeptVersion>,
+            &Repeated,
+        ),
     ) -> Result<(), Error> {
         let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
         let replaced = replaced.map(ContainerId::to_string);
         let (namespace, spec, kept) = (namespace.clone(), spec.clone(), kept.cloned());
-        let (built, repeats) = (admitted_by.rule_build(), admitted_by.repeats());
+        let (built, repeated) = (admitted_by.rule_build(), repeated.clone());
         self
             .write(move |connection| {
                 let transaction =
@@ -940,16 +947,21 @@ impl MachineSpecStore {
                     service_versions::keep(&transaction, &namespace, &spec, kept)?;
                 }
                 if kind == ContainerKind::ServiceContainer {
-                    let versions = match kept {
+                    let mut versions = match kept {
                         Some(kept) => version_ledger::signing(kept.digest, &kept.signed),
                         None => built.into_iter().collect(),
                     };
+                    for version in repeated.versions {
+                        if !versions.contains(&version) {
+                            versions.push(version);
+                        }
+                    }
                     version_ledger::made(
                         &transaction,
                         &row.id,
                         (&namespace, &spec),
                         &versions,
-                        (Timestamp::now(), repeats),
+                        (Timestamp::now(), repeated.since),
                     )?;
                 }
                 if let Some(replaced) = replaced {
@@ -994,10 +1006,12 @@ impl MachineSpecStore {
             .await
     }
 
-    /// When the copy `id` was made, or the first of the copies it repeats.
-    pub(crate) async fn made_at(&self, id: &ContainerId) -> Result<Option<Timestamp>, Error> {
-        let id = id.to_string();
-        self.run(move |connection| version_ledger::made_at(connection, &id))
+    /// Each copy of the Service `request` names that is In or Held here.
+    pub(crate) async fn serving_copies(
+        &self,
+        request: RecallVersionsRequest,
+    ) -> Result<Vec<ServingCopy>, Error> {
+        self.run(move |connection| version_ledger::serving_copies(connection, &request))
             .await
     }
 
