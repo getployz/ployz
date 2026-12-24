@@ -101,7 +101,7 @@ export const clusterRead = <A, E, R>(read: Effect.Effect<A, E, R>): Effect.Effec
   });
 
 /** `self` run to its end in a fiber of its own, uninterrupted, while its caller waits for it only `duration`: None past it. */
-const finishedAloneWithin = (duration: Duration.Input) => <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+export const finishedAloneWithin = (duration: Duration.Input) => <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.gen(function* () {
   const running = yield* Effect.forkDetach(Effect.uninterruptible(self));
   return yield* Fiber.join(running).pipe(Effect.timeoutOption(duration));
 });

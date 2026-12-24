@@ -13,6 +13,22 @@ use crate::deploy::cleanup::{self, HandedBack, ServiceStarted, UserStarted};
 struct Recording {
     fake: Scripted,
     wants: Mutex<Vec<ContainerWant>>,
+    lease: Option<Lease>,
+    /// Once a copy comes In, this proxy keeps routing none for this many reads.
+    behind: Mutex<Option<(MachineId, usize)>>,
+}
+
+/// A Deploy's lease that lands as the want numbered `from` is sent and, once `refusals`
+/// wants were refused, ends as `then` leaves the copies.
+struct Lease {
+    from: usize,
+    refusals: Mutex<usize>,
+    then: fn(&Scripted),
+}
+
+fn lease_held() -> RpcError {
+    RpcError::conflict("A Deploy holds this Environment on this Server.")
+        .with_details(serde_json::json!({ "reason": ployz_core::DEPLOY_LEASE_HELD }))
 }
 
 impl Recording {
@@ -20,6 +36,8 @@ impl Recording {
         Self {
             fake,
             wants: Mutex::new(Vec::new()),
+            lease: None,
+            behind: Mutex::new(None),
         }
     }
 
@@ -76,7 +94,21 @@ impl CopyLifecycle for Recording {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
-        self.wants.lock().unwrap().push(want.clone());
+        let sent = {
+            let mut wants = self.wants.lock().unwrap();
+            wants.push(want.clone());
+            wants.len()
+        };
+        if let Some(lease) = self.lease.as_ref().filter(|lease| sent > lease.from) {
+            let mut refusals = lease.refusals.lock().unwrap();
+            if *refusals > 0 {
+                *refusals -= 1;
+                if *refusals == 0 {
+                    (lease.then)(&self.fake);
+                }
+                return Err(lease_held());
+            }
+        }
         self.fake.ensure_unsettled(machine_id, want).await
     }
 
@@ -105,9 +137,24 @@ impl CopyLifecycle for Recording {
         questions: &[ployz_core::RouteQuestion],
         within: std::time::Duration,
     ) -> Result<ployz_core::LiveRoutesRead, RpcError> {
-        self.fake
+        let mut read = self
+            .fake
             .read_live_routes(observer, questions, within)
-            .await
+            .await?;
+        let came_in = matches!(
+            self.wants.lock().unwrap().last(),
+            Some(ContainerWant::Running { .. })
+        );
+        if let Some((proxy, reads)) = self.behind.lock().unwrap().as_mut()
+            && came_in
+            && *reads > 0
+        {
+            *reads -= 1;
+            for answer in &mut read.answers {
+                answer.routes.insert(*proxy, Some(BTreeMap::new()));
+            }
+        }
+        Ok(read)
     }
 }
 
@@ -1333,4 +1380,115 @@ async fn a_restore_that_fails_starts_nothing_and_says_the_copy_was_not_brought_b
     );
     assert!(ran.wants.is_empty(), "{:?}", ran.wants);
     assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
+}
+
+fn restarting(steps: Vec<Step>) -> Recording {
+    Recording::of(Scripted::new(steps).with_copy(&machine('a'), &container('1'), CopyRotation::In))
+}
+
+/// A Service's copies restart in turn, so a restart that ended while another Server's proxy
+/// still routed none of this copy would let the next one leave with that proxy's last route.
+#[tokio::test(start_paused = true)]
+async fn a_restart_ends_only_once_every_proxy_routes_the_copy_again() {
+    let steps = || vec![inspected(), copy_call(Call::Stop), copy_call(Call::Restart)];
+    for (reads, ends) in [
+        (40, UserStarted::In),
+        // Silent past the others: passed over, as a Deploy does, well before the full wait.
+        (usize::MAX, UserStarted::In),
+    ] {
+        let mut recording = restarting(steps());
+        recording.behind = Mutex::new(Some((machine('b'), reads)));
+        let begun = tokio::time::Instant::now();
+        let answer = cleanup::user_restart(
+            &recording,
+            &machine('a'),
+            &container('1'),
+            StopOptions {
+                signal: None,
+                grace_period_seconds: None,
+            },
+            &CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(answer.unwrap(), ends);
+        let left = recording.behind.lock().unwrap().unwrap().1;
+        if reads == usize::MAX {
+            assert!(begun.elapsed() >= cleanup::STRAGGLER_WAIT);
+            assert!(begun.elapsed() < cleanup::ACK_WAIT);
+        } else {
+            assert_eq!(
+                left, 0,
+                "the restart ended before the proxy routed the copy"
+            );
+        }
+    }
+}
+
+/// A Deploy's lease can land between any two of a restart's calls. The copy is already out
+/// of service, so the restart waits the lease out and finishes.
+#[tokio::test(start_paused = true)]
+async fn a_restart_a_deploy_interrupts_finishes_once_its_lease_ends() {
+    for from in [1, 2] {
+        let mut recording = restarting(vec![
+            inspected(),
+            copy_call(Call::Stop),
+            copy_call(Call::Restart),
+        ]);
+        recording.lease = Some(Lease {
+            from,
+            refusals: Mutex::new(90),
+            then: |_| {},
+        });
+        let ran = run_command(Command::Restart, recording).await;
+        assert_eq!(ran.answer.unwrap(), Some(UserStarted::In), "from {from}");
+        assert_eq!(ran.rotation, Some(CopyRotation::In), "from {from}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_never_puts_back_a_copy_the_deploy_took_out() {
+    let mut recording = restarting(vec![inspected(), copy_call(Call::Stop)]);
+    recording.lease = Some(Lease {
+        from: 2,
+        refusals: Mutex::new(5),
+        then: |fake| {
+            fake.record(container('1'), |copy| copy.rotation = CopyRotation::Out);
+        },
+    });
+    let ran = run_command(Command::Restart, recording).await;
+    ran.answer.unwrap_err();
+    assert_eq!(ran.rotation, Some(CopyRotation::Out));
+}
+
+/// A lease that never ends leaves the copy down, and the answer says so and what to run. One
+/// held from the start refuses the withdrawal, so the copy still serves.
+#[tokio::test(start_paused = true)]
+async fn a_restart_a_lease_outlasts_says_whether_the_copy_is_down() {
+    let lease = |from| {
+        Some(Lease {
+            from,
+            refusals: Mutex::new(usize::MAX),
+            then: |_| {},
+        })
+    };
+    let mut recording = restarting(vec![inspected(), copy_call(Call::Stop)]);
+    recording.lease = lease(2);
+    let ran = run_command(Command::Restart, recording).await;
+    let error = ran.answer.unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("gets no requests until you start or deploy api"),
+        "{error:?}"
+    );
+
+    for command in [Command::Restart, Command::Stop] {
+        let mut recording = restarting(vec![inspected()]);
+        recording.lease = lease(0);
+        let ran = run_command(command, recording).await;
+        let error = ran.answer.unwrap_err();
+        assert!(!error.message.contains("Held"), "{command:?}: {error:?}");
+        assert_eq!(ran.rotation, Some(CopyRotation::In), "{command:?}");
+        assert_eq!(ran.wants.len(), 1, "{command:?}");
+    }
 }

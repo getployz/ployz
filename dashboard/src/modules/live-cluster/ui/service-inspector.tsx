@@ -14,13 +14,13 @@ import { cn } from "#/lib/utils";
 import type { StagedSource } from "#/modules/drafts/staged-source";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { portsAction } from "../domain-login";
-import { type CanvasService, landEdits, stagedValue, stagedVars } from "../environment-model";
+import { type CanvasService, copiesState, landEdits, stagedValue, stagedVars } from "../environment-model";
 import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
 import { serviceVersionsQuery } from "../live-cluster.queries";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { ConfigFilesSection } from "./config-files-section";
 import { DomainsSection } from "./domains-section";
-import { copiesState } from "./environment-canvas";
+import { InspectorControls } from "./service-controls";
 import { DeployField, HealthcheckField, LimitsField, RegionField, StopsField } from "./service-settings";
 
 type Params = { organizationSlug: string; projectSlug: string; environmentSlug: string };
@@ -78,6 +78,21 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
       <div className="flex flex-col gap-6 overflow-y-auto p-4">
         {stage.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(stage.error, "That change wasn't staged.")}</p> : null}
         {service.mixed ? <p className="text-sm text-warning">Its copies run different specs. Deploy one version to all of them before editing it here.</p> : null}
+        {service.isNew ? null : (
+          <section className="flex flex-col gap-2">
+            <h3 className="text-sm font-semibold">Copies</h3>
+            <p className="text-sm">{state.words}</p>
+            <InspectorControls organizationSlug={params.organizationSlug} namespace={namespace} name={service.name} />
+            <ul className="flex flex-col gap-1 text-sm">
+              {service.copies.map((copy, index) => (
+                <li key={index} className="flex justify-between gap-2">
+                  <span>{copy.machine}</span>
+                  <span className="text-muted-foreground">{copy.stopped ? "stopped" : copy.unrouted ? "running, gets no requests" : copy.state}{copy.health !== null && copy.health !== "not_configured" ? `, ${copy.health}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {service.source !== null ? <SourceSection source={service.source} /> : <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />}
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
@@ -89,20 +104,6 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
         <StopsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <DeployField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <RegionField service={service} regions={regions} disabled={service.mixed || stage.isPending} onStage={edit} />
-        {service.isNew ? null : (
-          <section className="flex flex-col gap-2">
-            <h3 className="text-sm font-semibold">Copies</h3>
-            <p className="text-sm">{state.words}</p>
-            <ul className="flex flex-col gap-1 text-sm">
-              {service.copies.map((copy, index) => (
-                <li key={index} className="flex justify-between gap-2">
-                  <span>{copy.machine}</span>
-                  <span className="text-muted-foreground">{copy.state}{copy.health !== null && copy.health !== "not_configured" ? `, ${copy.health}` : ""}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
         {service.id === null ? null : <Versions serviceId={service.id} />}
         <section className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold">Staged changes</h3>

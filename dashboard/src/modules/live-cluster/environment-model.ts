@@ -8,9 +8,30 @@ import type { LiveNamespace } from "./live-cluster";
 
 export type Copy = {
   readonly machine: string;
-  readonly state: ContainerObservation["runtime"]["state"];
+  readonly state: string;
   readonly health: string | null;
+  /** Its Server stopped it on request, so having exited is no crash. */
+  readonly stopped: boolean;
+  /** It runs, but gets no requests. */
+  readonly unrouted: boolean;
 };
+
+/** How a Service's copies are doing, in words and one state colour. */
+export type CopiesState = { readonly words: string; readonly tone: "success" | "warning" | "destructive" | "info" | "muted" };
+
+export function copiesState({ isNew, copies }: { readonly isNew: boolean; readonly copies: ReadonlyArray<Pick<Copy, "state" | "health" | "stopped" | "unrouted">> }): CopiesState {
+  if (isNew) return { words: "Not deployed", tone: "muted" };
+  const running = copies.filter((copy) => copy.state === "running");
+  const unhealthy = running.filter((copy) => copy.health === "unhealthy" || copy.health === "failing");
+  if (copies.length > 0 && copies.every((copy) => copy.stopped)) return { words: "Stopped", tone: "muted" };
+  if (running.length === 0) return { words: "Not running", tone: "destructive" };
+  const unrouted = running.filter((copy) => copy.unrouted).length;
+  if (unrouted === running.length) return { words: "Running, gets no requests", tone: "destructive" };
+  if (unhealthy.length > 0) return { words: `${unhealthy.length} unhealthy`, tone: "warning" };
+  if (unrouted > 0) return { words: `${running.length - unrouted} of ${copies.length} get requests`, tone: "warning" };
+  if (running.length < copies.length) return { words: `${running.length} of ${copies.length} running`, tone: "warning" };
+  return { words: running.length === 1 ? "Running" : `${running.length} running`, tone: "success" };
+}
 
 export type CanvasService = {
   /** The Service ID, or `new:NAME` for a Service staged to start. */
@@ -49,7 +70,7 @@ export function canvasServices(live: LiveNamespace, patch: Patch, serverName: (i
       id: service.id,
       name: service.name,
       spec: current,
-      copies: service.copies.map((copy) => ({ machine: serverName(copy.machine_id), state: copy.runtime.state, health: healthOf(copy) })),
+      copies: service.copies.map((copy) => ({ machine: serverName(copy.machine_id), state: copy.runtime.state, health: healthOf(copy), stopped: copy.runtime.state === "exited" && copy.stopped === true, unrouted: copy.runtime.state === "running" && copy.rotation != null && copy.rotation !== "in" })),
       source: null,
       edits: change !== undefined && "edit" in change ? change.edit.edits : [],
       removing: change !== undefined && "remove" in change,

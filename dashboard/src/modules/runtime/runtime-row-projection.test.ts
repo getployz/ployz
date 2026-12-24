@@ -22,6 +22,18 @@ describe("rowOpsForBrowser", () => {
     expect(sent).not.toContain('"environment"');
   });
 
+  it("marks a running copy its proxies send nothing to, and never one whose Server doesn't say", () => {
+    const unrouted = (over: Partial<ReturnType<typeof containerFixture>>) => {
+      const [op] = rowOpsForBrowser([{ op: "put", kind: "container", row: { ...containerFixture("machine-a", "ctr-1"), ...over } }], derived);
+      return op?.op === "put" && op.kind === "container" ? op.row.runtime?.unrouted ?? false : "not a container put";
+    };
+    const runtime = { state: "running", health: "healthy" } as const;
+    expect(unrouted({ runtime, rotation: { held: "run-1" } })).toBe(true);
+    expect(unrouted({ runtime, rotation: "in" })).toBe(false);
+    expect(unrouted({ runtime, rotation: undefined })).toBe(false);
+    expect(unrouted({ runtime, rotation: { held: "run-1" }, namespace: "ployz-system" })).toBe(false);
+  });
+
   it("sends an plain Docker Volume as a delete, so its labels and paths stay on the Server", () => {
     const volume = volumeFixture("machine-a", "pgdata");
     expect(rowOpsForBrowser([{ op: "put", kind: "volume", row: volume }], derived)).toEqual([{ op: "del", kind: "volume", key: "machine-a/pgdata" }]);

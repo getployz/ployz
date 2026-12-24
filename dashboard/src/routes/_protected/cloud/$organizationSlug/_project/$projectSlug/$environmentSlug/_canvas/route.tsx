@@ -6,6 +6,7 @@ import { stagingQueryOptions } from "#/modules/live-cluster/staging.queries";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { toErrorMessage } from "#/lib/error-message";
 import { LiveEnvironment } from "#/modules/live-cluster/ui/live-environment";
+import { EnvironmentServices } from "#/modules/live-cluster/ui/service-controls";
 import { ConnectGate } from "#/modules/live-cluster/ui/connect-gate";
 
 export const Route = createFileRoute(
@@ -20,13 +21,13 @@ export const Route = createFileRoute(
 });
 
 function CanvasLayout() {
-  const { environmentSlug } = Route.useParams();
+  const { organizationSlug, environmentSlug } = Route.useParams();
   const { namespace } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   return (
     <div className="h-full overflow-hidden">
       {/* The canvas fills the page and the top bar's crumbs name it, so its h1 is for screen readers. */}
       <h1 className="sr-only">{environmentSlug}</h1>
-      <ConnectGate>
+      <ConnectGate locked={<EnvironmentServices organizationSlug={organizationSlug} namespace={namespace} />}>
         <LiveEnvironment namespace={namespace}>
           <Outlet />
         </LiveEnvironment>
