@@ -155,8 +155,8 @@ computer's device key; a person still runs `ployz deploy` for a deploy that remo
 ### Keep an agent from signing for you
 
 Agent logins aren't available in this release, so an agent can't get a login of its own.
-The sure way is [Remote MCP](../account/connect-an-agent.md): it reads your servers and proposes
-changes a person deploys, and holds no key that signs. Local `ployz mcp` without `--deploys allow`
+The sure way is [Remote MCP](../account/connect-an-agent.md): it holds no key that signs, so
+a person deploys what it proposes. Local `ployz mcp` without `--deploys allow`
 keeps a well-behaved agent to staging, but an agent with a shell on this computer can still run
 `ployz deploy` with your device key.
 

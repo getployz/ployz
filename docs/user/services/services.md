@@ -74,8 +74,8 @@ Restart, stop and start a service in its environment, from the CLI, or through a
 - **Restart** goes one container at a time, across every server, and each gets requests
   again before the next one stops. If a deploy starts meanwhile, the restart finishes after it.
   If a container doesn't come back, the restart stops there and says why.
-- **Stop** asks first: every server stops sending the service requests, then every container
-  stops with the service's [stop signal and grace period](../reference/service-settings.md#stop-signal), until you
+- **Stop** asks first in the dashboard. Every server stops sending it requests, then all containers
+  stop with the service's [stop signal and grace period](../reference/service-settings.md#stop-signal), until you
   start or deploy the service. `--signal` and `-t` override them once. The containers stay on
   your servers. Stop waits up to five minutes for a server that can't confirm, then goes ahead.
 - **Start** starts the same containers again and sends them requests once they're healthy. A

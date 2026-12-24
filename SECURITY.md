@@ -9,6 +9,8 @@
 
 We fix security issues in the latest 0.4 release and ship the fix as a new release. Upgrade to get it.
 
+The rules below describe 0.4. Unreleased `main` has no 15-minute dashboard session, so each signature takes the passkey itself, and no Protected environments.
+
 ## Reporting a vulnerability
 
 1. **Don't** disclose it publicly, and don't open a public issue or pull request.
@@ -30,7 +32,7 @@ Think of it as three zones:
 
 1. **On your Servers: trusted.** Anyone logged into one of your Servers (root, or a user in its `ployz` group), and any computer you've approved with `ployz device approve`, can do anything across the whole cluster: deploy, read every secret and Volume. We don't try to protect your cluster from people you've let onto it.
 2. **Your apps: boxed in.** Your containers run what you deployed. They can talk to your other apps in the same Organization, but they must not get out onto the Server, reach Ployz's own API, or touch another Organization.
-3. **Everything outside: not trusted.** The internet, Ployz Cloud itself, other Organizations, and any token or agent that isn't on an approved computer. A CI or agent key is trusted only to roll out a new image, variables and start command of something a person already signed, inside the environments it was given. Volumes, data loss, domains, ports, registry logins and anything else need a person. **None of these can get your Servers to run anything without a trusted signature: your passkey, an approved computer, an automatic deploy rule you signed, or root on the Server itself.** That's the main promise.
+3. **Everything outside: not trusted.** The internet, Ployz Cloud itself, other Organizations, and any token or agent that isn't on an approved computer. A CI or agent key is trusted only to roll out a new image, variables and start command of something a person already signed, inside the environments it was given. Volumes, data loss, domains, ports, registry logins and anything else need a person. The promise above is about this zone.
 
 Rule of thumb: **outside getting in is a bug we want to hear about. Inside doing inside things is how it works.**
 
@@ -43,7 +45,7 @@ How serious a report is depends on which of these lines it crosses.
 - **Organization owner or admin**: full control of the Organization in Cloud (members, keys, permission rules, Protected environments). Signing anything onto your Servers still needs their passkey or an approved computer.
 - **Member**: what the Organization's permission rules allow. In a Protected environment, their deploys wait for an owner or admin.
 - **Tokens, CI keys and agent keys**: what their rules allow. On your Servers they can only roll out a new image, variables and start command of something a person already signed, inside the environments they were given, and they can't change mounts, domains, ports or registry logins, or delete Services, Volumes or data.
-- **Remote agents** (the MCP connector, the dashboard's agent panel): no signing power, so they propose and a person approves. An agent running your CLI on an approved computer is you.
+- **Remote agents** (the MCP connector, the dashboard's agent panel): no signing power. They restart, stop and start what you deployed, and drain or upgrade a Server, without asking. A new version waits for a person to deploy it, and so does anything destructive unless you set it to **Allow**. An agent running your CLI on an approved computer is you.
 - **Your repository, Dockerfile and build recipe**: Ployz builds and runs what they say. Anyone who can change them is trusted for the deploys that use them.
 
 ## In scope

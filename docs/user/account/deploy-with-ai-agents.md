@@ -11,7 +11,7 @@ changes for you to review.
 | --- | --- |
 | **You**, in the CLI or the dashboard | Goes out once you approve it. |
 | An agent through **Local MCP** (`ployz mcp`) | Signed in to Ployz Cloud, proposes. Without Cloud, stages, and with `--deploys allow` deploys too, signed by your computer's key. |
-| An agent through **Remote MCP** (`https://ployz.dev/mcp`), such as claude.ai or ChatGPT | Proposes; you deploy. Ships a branch whose [rule](../builds/overview.md) you signed. |
+| An agent through **Remote MCP** (`https://ployz.dev/mcp`), such as claude.ai or ChatGPT | Proposes; you deploy. |
 
 A deploy that removes a service, and any change staged in Ployz Cloud, always waits for a person
 at a terminal or in the dashboard.
@@ -35,4 +35,4 @@ changes. See
 ## Why Remote MCP needs you
 
 Your servers only run what a key you hold signed: your passkey or computer's device key.
-Ployz Cloud holds neither, so Remote MCP only restarts, or ships under your rule.
+Ployz Cloud holds neither, so on its own Remote MCP only restarts, stops or starts what you deployed.

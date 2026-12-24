@@ -35,13 +35,6 @@ folder linked to an Environment, it shows that Environment unless you add `--pro
 
 Activity is in Ployz Cloud, so `ployz events` needs you signed in with `ployz login`.
 
-## Ask an agent
-
-The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read Activity through
-`deployment_list` with `activity`: `environment` for one Environment's rows, or one service's with
-`service`, and `organization` for the whole Organization's, server rows included. Each answer ends with the call that
-reads older rows.
-
 ## Who sees what
 
 Reading Activity takes the **metrics** read permission, which every member has. A token held to

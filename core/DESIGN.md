@@ -25,10 +25,8 @@ is a client courtesy with ordinary deprecation. The Observe Store is
 disposable and outside the promise.
 
 **The unpublished 0.5 trial.** Only fresh Clusters participate. The 0.3 promise
-stays on 0.4 and earlier. On `main`, the trial removes Cloud's Config Store
-and the 15-minute dashboard session first, before their replacements land.
-Until they do, `ployz deploy` and Cloud Deploys are offline on `main`; direct
-Server commands keep working. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
+stays on 0.4 and earlier. On `main`, Cloud has no Config Store and
+no 15-minute dashboard session. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
 major 2. Each line serves only its own service, including bidirectional streams.
 Requests and responses with an envelope must also carry that line's major.
 Cloud enrollment uses identity protocol 2. Cloud rejects other protocol
@@ -269,7 +267,10 @@ were unreachable?
 **Bet.** Cloud is optional and hosts no Config Store. Clusters deploy, run and
 tail live logs without it. Servers hold what they run and its signed history.
 Cloud keeps optional observe history Machines send it, a patch inbox, Remote
-MCP over a ReadOnly key, and one thin stateless driver. That driver runs only
+MCP, and one thin stateless driver. Remote MCP reads Servers over a ReadOnly key.
+With Cloud's own key it only reads the deploy rules Servers hold, restarts, stops or
+starts copies that exist, as the dashboard does, and asks the driver to ship under a
+signed rule. That driver runs only
 plans a user signed, and Server-built pushes and registry tags that a rule a
 user signed covers. It uses the same Machine RPC seam as SSH and the same
 Deploy leases as any operator. Its rows are bookkeeping, never runtime truth. A verb lives in
@@ -286,7 +287,7 @@ operation whose correctness needs Cloud, a Machine shipping a Sealed value it
 knows unmasked, Cloud trusting a sender's labels to say which Organization a record belongs to.
 Desired state a Cluster deploys from held in Cloud, a Cloud key that signs or
 widens a change no user signed, a patch from the inbox applied without a
-user's signature, a Cloud-held key above ReadOnly for Remote MCP.
+user's signature, Remote MCP doing more than that with a key above ReadOnly.
 
 **Test.** If Cloud vanished mid-operation, is every Machine still correct, and
 can every client still deploy? Could someone who took over Cloud get a Sealed

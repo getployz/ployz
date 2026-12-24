@@ -34,8 +34,8 @@ service's latest logs, with every variable value scrubbed. It also reads the log
 history Ployz Cloud keeps.
 
 It can [restart, stop and start](../services/services.md#restart-stop-or-open-a-shell) a service.
-Once you signed an [automatic deploy rule](../builds/overview.md) for a service's branch, it can
-ship that branch's newest commit and say how that went. Anything else it can only propose.
+Shipping a branch's newest commit takes an [automatic deploy rule](../builds/overview.md), which
+nothing in this release signs. Anything else it can only propose.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
 you run the command under **Organization → Agents** on an

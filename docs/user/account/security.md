@@ -103,7 +103,7 @@ out. To sign out the computer you're on, run `ployz logout`.
 
 The agents you [connected](connect-an-agent.md) to Ployz Cloud that can still use it, newest first,
 each with the organization you picked and when you allowed it. With none, it says **No agents
-connected**. An agent holds no key that signs, so it only proposes changes for you to deploy.
+connected**. An agent holds no key that signs, so what it proposes waits for you to deploy.
 
 To disconnect an agent, click **Disconnect** on its row. It stops at once, and the row goes away.
 

@@ -7,14 +7,14 @@ One rule decides who says yes in Ployz:
 
 - **Your own deploys are your yes.** You read what your passkey or device key signs, then
   approve it.
-- **An agent's changes wait for a person.** An agent in the dashboard or through Remote MCP only
-  proposes changes. One through Local MCP stages them; without Ployz Cloud, and started with
+- **An agent's changes wait for a person.** An agent through Remote MCP only proposes
+  changes. One through Local MCP stages them; without Ployz Cloud, and started with
   `ployz mcp --deploys allow`, it deploys them too, except a deploy that removes a service.
 - **Some things only a person does:** keys and device approvals, inviting members, billing,
   GitHub connections, emptying Trash and permanent deletes. An agent that asks for one is
   refused.
-- **Interruptions just run.** Draining or upgrading a server, and stopping or restarting a
-  service, never ask.
+- **Interruptions just run:** draining or upgrading a server, stopping or restarting a
+  service. The dashboard confirms an outage.
 
 Your role and your token still decide what you can do at all. What your agents can deploy without
 you is under [Deploy with AI agents](deploy-with-ai-agents.md).
