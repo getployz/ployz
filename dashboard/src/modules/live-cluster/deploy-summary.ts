@@ -74,8 +74,7 @@ const MOUNTS = "where its config files go";
 function editChanges(edits: ReadonlyArray<PatchEdit>): Words[] {
   const variables = edits.flatMap((edit) => "var" in edit ? [{ name: edit.var.key, gone: edit.var.to === null }] : []);
   const files = edits.flatMap((edit) => "config" in edit ? [{ name: edit.config.name, gone: edit.config.to === null }] : []);
-  // A Service's first secret brings its identity along. One of another Service gets a warning of its own.
-  const bringsIdentity = edits.some((edit) => "var" in edit && holdsSecret(edit.var.to));
+  const firstSecretBringsIt = edits.some((edit) => "var" in edit && holdsSecret(edit.var.to));
   return [
     ...edits.flatMap((edit): Words[] => {
       if ("var" in edit || "config" in edit) return [];
@@ -83,7 +82,7 @@ function editChanges(edits: ReadonlyArray<PatchEdit>): Words[] {
       if ("replicas" in edit) return [[copies(edit.replicas.to)]];
       if ("ports" in edit) return portChanges(edit.ports.from, edit.ports.to);
       if ("resources" in edit) return [[resources(edit.resources.from, edit.resources.to)]];
-      if ("sealed_identity" in edit) return bringsIdentity ? [] : [[said(IDENTITY)]];
+      if ("sealed_identity" in edit) return firstSecretBringsIt ? [] : [[said(IDENTITY)]];
       if ("config_mounts" in edit) return [[said(MOUNTS)]];
       const [field = "setting"] = Object.keys(edit);
       return [[said(Object.entries(FIELD_NAMES).find(([name]) => name === field)?.[1] ?? field.replaceAll("_", " "))]];
@@ -95,6 +94,9 @@ function editChanges(edits: ReadonlyArray<PatchEdit>): Words[] {
 
 type SpecField = Exclude<keyof RequestedServiceSpec | keyof ServiceContainerSpec, "name" | "container" | "image">;
 
+const namedByItsVolume = () => [];
+const namedByItsFile = () => [];
+
 /** What each setting of a new Service says in its summary, by the first part of the signed field's path. */
 const NEW_FIELDS = {
   mode: (spec) => [[copies(spec)]],
@@ -105,10 +107,9 @@ const NEW_FIELDS = {
   ports: (spec) => portChanges([], spec.ports),
   volumes: ({ volumes }) => volumes.map(({ source }) => source.kind === "bind"
     ? [said("the server's "), value(source.machine_path)] : source.kind === "tmpfs" ? [said("temporary storage")] : [said("volume "), value(source.name)]),
-  // Each is the mount of a volume named beside it.
-  mounts: () => [],
+  mounts: namedByItsVolume,
   configs: ({ configs }) => counted("config file", configs.map(({ name }) => ({ name, gone: false }))),
-  config_mounts: () => [],
+  config_mounts: namedByItsFile,
   environment: ({ container }) => counted("variable", Object.keys(container.environment).map((name) => ({ name, gone: false }))),
   sealed_identity: ({ container }) => Object.values(container.environment).some(holdsSecret) ? [] : [[said(IDENTITY)]],
   resources: ({ container }) => [[resources(null, container.resources)]],
@@ -166,7 +167,7 @@ const secretNames = (keys: ReadonlyArray<string>, otherwise: string): Words =>
 
 /** Each secret of another Service a change hands over, in one sentence. `silent` names the Servers that didn't answer. */
 export function secretWarnings(patch: Patch, lines: ReadonlyArray<SignedLine>, silent: ReadonlyArray<string>): Words[] {
-  const starting = new Set((patch.new ?? []).map(({ name }) => name));
+  const startsInThisDeploy = (owner: string) => (patch.new ?? []).some(({ name }) => name === owner);
   const sentences = lines.flatMap((line): Words[] => {
     const reads = (...rest: ReadonlyArray<Piece>): Words[] => [[said(`${line.service.name} will be able to read `), ...rest]];
     switch (line.kind) {
@@ -176,8 +177,7 @@ export function secretWarnings(patch: Patch, lines: ReadonlyArray<SignedLine>, s
       case "opens":
         return reads(said(`${line.owner}'s `), ...secretNames(line.keys, "secrets"), said("."));
       case "reads":
-        // Both start in this deploy, as a template's do: no secret here is older than it.
-        return starting.has(line.owner) ? [] : reads(said(`${line.owner}'s `), ...secretNames(line.keys, `${line.keys.length} secrets`), said("."));
+        return startsInThisDeploy(line.owner) ? [] : reads(said(`${line.owner}'s `), ...secretNames(line.keys, `${line.keys.length} secrets`), said("."));
       case "shares":
         return reads(said(`${line.holder}'s `), ...secretNames(line.keys, `${line.keys.length} secrets`), said("."));
       case "foreign":
@@ -200,8 +200,8 @@ export function lastKnown(records: ReadonlyArray<ReadonlyArray<RowOp>>, silent: 
     const puts = rows.flatMap((op) => op.op === "put" ? [op] : []);
     const copies = puts.flatMap((op) => op.kind === "container" ? [op.row] : []);
     const undecoded = (kind: RowKind) => rows.flatMap((op) => op.op === "incomplete" && op.kind === kind ? [op.key] : []);
-    // An undecoded row beside the one it last read is only stale. Alone, it may be any Service's copy.
-    if (undecoded("container").some((key) => !copies.some(({ container_id }) => container_id === key))) return [];
+    const neverRead = undecoded("container").filter((key) => !copies.some(({ container_id }) => container_id === key));
+    if (neverRead.length > 0) return [];
     const servers = puts.flatMap((op) => op.kind === "machine" ? [op.row.machine.id] : []).filter((id) => !undecoded("machine").includes(id));
     return [{ copies, servers: new Set<string>([...servers, ...copies.map(({ machine_id }) => machine_id)]) }];
   });
