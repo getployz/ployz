@@ -23,6 +23,8 @@ export type Staging = {
   readonly revision: number;
   readonly updatedAt: string | null;
   readonly author: DraftAuthor | null;
+  /** Why the last Deploy left what it tried to ship staged, while some of that still is. */
+  readonly problem: string | null;
 };
 
 export type Proposal = {
@@ -129,10 +131,15 @@ export const authorOf = (caller: Caller): DraftAuthor =>
     ? { kind: "agent", userId: caller.userId, client: caller.credential.kind === "oauth" ? caller.credential.client : caller.agent?.name ?? null }
     : { kind: "person", userId: caller.userId };
 
+const changesIn = (patch: Patch) => Object.keys(patch.services ?? {}).length + (patch.new ?? []).length;
+
+const problemOf = ({ patch, unshipped }: typeof draftPatch.$inferSelect) =>
+  unshipped !== null && changesIn(dropShipped(patch, unshipped.patch, unshipped.patch)) < changesIn(patch) ? unshipped.why : null;
+
 const stagingOf = (namespace: string, row: typeof draftPatch.$inferSelect | undefined): Staging =>
   row === undefined
-    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null }
-    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author };
+    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null, problem: null }
+    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author, problem: problemOf(row) };
 
 const ofOrganization = (organizationId: string, namespace: string) =>
   and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.namespace, namespace));
@@ -206,6 +213,14 @@ export const dropShippedStaging = Effect.fn("Drafts.dropShipped")(function* (org
     const saved = yield* saveStaging(organizationId, namespace, left, current.revision, current.author ?? { kind: "import" });
     if (saved.saved) return;
   }
+});
+
+/** Keep why a Deploy left `shipped` staged, or forget it with `why` null, as one tries again. */
+export const noteUnshipped = Effect.fn("Drafts.noteUnshipped")(function* (organizationId: string, namespace: string, shipped: string, why: string | null) {
+  const { drizzle } = yield* Database;
+  const sent = yield* Effect.option(parsePatch(shipped, namespace));
+  yield* drizzle.update(draftPatch).set({ unshipped: why === null || sent._tag === "None" ? null : { patch: sent.value, why } })
+    .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging")));
 });
 
 /** Stage a new Service `name` that builds from `source`. */

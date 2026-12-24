@@ -1,23 +1,29 @@
 import type { Patch, PatchConflict } from "@ployz/sdk";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { placeOf } from "@ployz/sdk/config";
 import { Schema } from "effect";
-import { useEffect, useState } from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
+import { pieces } from "#/modules/drafts/patch-change";
 import { approve } from "#/modules/passkeys/passkey-approval";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { firstCopiesOf, pinSpecs, prepare, signVersions } from "../deploy-plan";
+import { secretWarnings, type ServiceSummary, silentServers, summarizeDeploy } from "../deploy-summary";
 import { stagedCount } from "../environment-model";
 import type { LiveNamespace } from "../live-cluster";
 import { handOffDeployServerFn, pinTagsServerFn } from "../live-cluster.functions";
+import { lastKnownQuery } from "../live-cluster.queries";
 import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
+import { stagingQueryOptions } from "../staging.queries";
 import { ConfigContents } from "./config-contents";
-import { SignedLines } from "./signed-lines";
+import { SignedLines, Warning } from "./signed-lines";
 
 /** An Environment as a person names it, `project/environment`, or its Namespace when it is no Project's. */
 const placeName = (namespace: string) => {
@@ -49,7 +55,7 @@ export function conflictWords(conflict: PatchConflict): string {
 
 /** The bottom bar: what is staged in the inbox, Discard, and the one Deploy that signs it. */
 export function DeployBar({ namespace, live }: { namespace: string; live: LiveNamespace | undefined }) {
-  const { patch, stage } = useStaging(namespace);
+  const { patch, problem, stage } = useStaging(namespace);
   const [open, setOpen] = useState(false);
   const count = stagedCount(patch);
   if (count === 0) return null;
@@ -58,12 +64,26 @@ export function DeployBar({ namespace, live }: { namespace: string; live: LiveNa
     ...(patch.new ?? []).map((spec) => ({ drop_new: { name: spec.name } })),
   ]);
   return (
-    <div className="pointer-events-auto absolute bottom-4 left-4 z-10 flex w-fit items-center gap-3 rounded-lg border bg-background px-4 py-2 shadow-md">
-      <span className="text-sm"><span className="font-medium text-changed-deep">Staged</span> {count === 1 ? "1 change" : `${count} changes`}</span>
-      <Button variant="outline" size="sm" disabled={stage.isPending} onClick={discard}>Discard</Button>
-      <Button variant="intent" size="sm" disabled={live === undefined} onClick={() => setOpen(true)}>Deploy</Button>
+    <div className="pointer-events-auto absolute bottom-4 left-4 z-10 flex w-fit max-w-[min(32rem,calc(100%-2rem))] flex-col gap-2 rounded-lg border bg-background px-4 py-2 shadow-md">
+      {problem === null ? null : <p role="alert" className="max-h-40 overflow-y-auto text-sm wrap-anywhere text-destructive">{problem}</p>}
+      <div className="flex items-center gap-3">
+        <span className="text-sm"><span className="font-medium text-changed-deep">Staged</span> {count === 1 ? "1 change" : `${count} changes`}</span>
+        <Button variant="outline" size="sm" disabled={stage.isPending} onClick={discard}>Discard</Button>
+        <Button variant="intent" size="sm" disabled={live === undefined} onClick={() => setOpen(true)}>Deploy</Button>
+      </div>
       {open && live !== undefined ? <DeployDialog namespace={namespace} live={live} onClose={() => setOpen(false)} /> : null}
     </div>
+  );
+}
+
+function ServiceLine({ service, removed, changes }: Omit<ServiceSummary, "key">) {
+  return (
+    <li className="wrap-anywhere">
+      <span className="font-medium">{service}</span>:{" "}
+      <span className={removed ? "text-destructive" : undefined}>
+        {changes.map((words, index) => <Fragment key={index}>{index === 0 ? null : ", "}{pieces(words)}</Fragment>)}
+      </span>
+    </li>
   );
 }
 
@@ -98,6 +118,9 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
     if (prepared.kind === "ready") pin();
   }, [prepared.kind, pin]);
   const pinned = prepared.kind === "ready" && pins.data !== undefined ? pinSpecs(prepared.specs, pins.data) : null;
+  const silent = live.unanswered.map(({ name }) => name);
+  const lastKnown = useQuery(lastKnownQuery(fleet, silent));
+  const affected = lastKnown.data === undefined ? null : silentServers(shown, lastKnown.data);
   const deploy = useMutation({
     mutationFn: async () => {
       if (prepared.kind !== "ready" || pinned === null || !pinned.ok) return;
@@ -115,16 +138,16 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
     onSuccess: () => {
       toast.success("Deploying. It finishes even if you close this tab.");
       void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
+      void queryClient.invalidateQueries({ queryKey: stagingQueryOptions(organizationSlug, namespace).queryKey });
       onClose();
     },
   });
 
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Deploy {placeName(namespace)}</DialogTitle>
-          <DialogDescription>Your passkey signs exactly this.</DialogDescription>
         </DialogHeader>
         <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto">
           {prepared.kind === "nothing" ? <p className="text-sm text-muted-foreground">Your servers already run everything staged.</p> : null}
@@ -139,41 +162,54 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
             </div>
           ) : null}
           {prepared.kind === "ready" ? <>
-            {!live.complete ? <p className="text-sm text-warning">{live.unanswered.map((server) => server.name).join(", ")} didn't answer. This review leaves out what runs there.</p> : null}
-            <SignedLines lines={prepared.lines} />
-            <ConfigContents files={prepared.files} />
-            {Object.keys(firstCopies).length > 0 ? (
-              <div className="flex flex-col gap-1">
-                <p className="text-sm font-medium">New volumes</p>
-                <p className="text-sm text-muted-foreground">Each starts on the server its signed birth names. The deploy stops if any server holds a copy already or doesn't answer.</p>
-                <ul className="flex flex-col gap-0.5 text-sm">
-                  {Object.entries(firstCopies).map(([volume, server]) => (
-                    <li key={volume} className="min-w-0 break-all"><span className="font-mono text-xs">{volume}</span> on <span className="font-medium">{serverName(server)}</span></li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
+            <ul className="flex flex-col gap-2 text-sm" aria-label="Changes">
+              {summarizeDeploy(shown, prepared.lines).map(({ key, ...service }) => <ServiceLine key={key} {...service} />)}
+            </ul>
+            {secretWarnings(shown, prepared.lines, silent).map((words, index) => <Warning key={index}>{pieces(words)}</Warning>)}
+            {affected === null ? null : <p className="text-sm text-warning">{affected}</p>}
             {pins.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(pins.error, "Couldn't read each image's digest.")}</p> : null}
             {pinned !== null && !pinned.ok ? <p role="alert" className="text-sm text-destructive">{pinned.why}</p> : null}
-            {pinned?.ok && pinned.specs.length > 0 ? (
-              <div className="flex flex-col gap-1">
-                <p className="text-sm font-medium">Images it runs</p>
-                {pinned.pins.length > 0 ? <p className="text-sm text-muted-foreground">Ployz Cloud read each tag's digest from its registry.</p> : null}
-                <ul className="flex flex-col gap-0.5 text-sm">
-                  {pinned.specs.map((spec) => (
-                    <li key={spec.name} className="min-w-0 break-all"><span className="font-medium">{spec.name}</span> <span className="font-mono text-xs">{spec.container.image}</span></li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
+            <Collapsible>
+              <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group self-start" />}>
+                <ChevronRightIcon data-icon="inline-start" className="group-data-panel-open:rotate-90" />Details
+              </CollapsibleTrigger>
+              <CollapsibleContent className="flex flex-col gap-4 pt-2">
+                <p className="text-sm text-muted-foreground">Your passkey signs exactly this.</p>
+                {!live.complete ? <p className="text-sm text-warning">{silent.join(", ")} didn't answer. This review leaves out what runs there.</p> : null}
+                <SignedLines lines={prepared.lines} />
+                <ConfigContents files={prepared.files} />
+                {Object.keys(firstCopies).length > 0 ? (
+                  <div className="flex flex-col gap-1">
+                    <p className="text-sm font-medium">New volumes</p>
+                    <p className="text-sm text-muted-foreground">Each starts on the server its signed birth names. The deploy stops if any server holds a copy already or doesn't answer.</p>
+                    <ul className="flex flex-col gap-0.5 text-sm">
+                      {Object.entries(firstCopies).map(([volume, server]) => (
+                        <li key={volume} className="min-w-0 break-all"><span className="font-mono text-xs">{volume}</span> on <span className="font-medium">{serverName(server)}</span></li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {pinned?.ok && pinned.specs.length > 0 ? (
+                  <div className="flex flex-col gap-1">
+                    <p className="text-sm font-medium">Images it runs</p>
+                    {pinned.pins.length > 0 ? <p className="text-sm text-muted-foreground">Ployz Cloud read each tag's digest from its registry.</p> : null}
+                    <ul className="flex flex-col gap-0.5 text-sm">
+                      {pinned.specs.map((spec) => (
+                        <li key={spec.name} className="min-w-0 break-all"><span className="font-medium">{spec.name}</span> <span className="font-mono text-xs">{spec.container.image}</span></li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </CollapsibleContent>
+            </Collapsible>
           </> : null}
           {deploy.isError ? <ProblemAlert problem={problemOf(deploy.error, (error) => toErrorMessage(error, "The deploy didn't start."))} organizationSlug={organizationSlug} from="deploy" /> : null}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={prepared.kind !== "ready" || pinned === null || !pinned.ok || deploy.isPending} onClick={() => deploy.mutate()}>
-            {deploy.isPending || (prepared.kind === "ready" && pins.isPending) ? <Spinner data-icon="inline-start" /> : null}
-            Sign and deploy
+          <Button disabled={prepared.kind !== "ready" || pinned === null || !pinned.ok || deploy.isPending || lastKnown.isLoading} onClick={() => deploy.mutate()}>
+            {deploy.isPending || (prepared.kind === "ready" && (pins.isPending || lastKnown.isLoading)) ? <Spinner data-icon="inline-start" /> : null}
+            Deploy
           </Button>
         </DialogFooter>
       </DialogContent>

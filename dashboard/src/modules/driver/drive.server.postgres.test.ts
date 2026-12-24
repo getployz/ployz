@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
-import type { Drive, JsonValue } from "@ployz/sdk";
+import type { Drive, DriveReport, JsonValue, Patch, ServiceId } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
 import { expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
+import { readStaging, saveStaging } from "#/modules/drafts/drafts.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi, GithubReadLimited } from "#/modules/github/github-observation.api";
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
@@ -15,7 +16,7 @@ import { fakeGithubApiBy, fakeGithubAuthority } from "#/test/fake-github";
 import { machineId } from "#/test/ids";
 import { startPostgresTestHarness } from "#/test/postgres";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
-import { handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
+import { closeLostPlan, handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
 import type { driveRequested } from "./driver.events";
 
 const REPOSITORY = 42;
@@ -179,4 +180,51 @@ it("says why a signed plan can't run, and logs a rule many Servers missed in one
     log.mockRestore();
     await harness.stop();
   }
+});
+
+it("keeps why a signed Deploy left its changes staged until one is tried again, ships, or the change is discarded", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const [shop, ada] = [randomUUID(), randomUUID()];
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    await harness.pool.query("insert into \"user\"(id,name,email) values($1,'Ada','ada@example.com')", [ada]);
+    await harness.pool.query("insert into member(user_id,organization_id,role) values($1,$2,'owner')", [ada, shop]);
+    // SAFETY: 32 lowercase hex digits, a ServiceId as Servers mint one.
+    const web = "1".repeat(32) as ServiceId;
+    const staged: Patch = { namespace: "shop", services: { [web]: { edit: { name: "web", edits: [{ image: { from: "nginx:1.27", to: "nginx:1.29" } }] } } } };
+    const ask = { kind: "signed", namespace: "shop", specs: [{}], versions: [], shipped: JSON.stringify(staged) } as const;
+    const problem = async () => (await harness.runEffect(readStaging(shop, "shop"))).problem;
+    const drive = (ended: DriveReport["deploys"][number]["ended"]) => harness.runEffect(runDrive(shop, ask, "k").pipe(
+      Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
+      Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
+      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
+        open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
+          drive: () => Effect.succeed({ rules: [], deploys: [asTestDouble<DriveReport["deploys"][number]>()({ namespace: "shop", ended })] } as unknown as DriveReport),
+        }) }),
+      })),
+    ));
+    const deployed = (outcome: "success" | "partial_failure", rest: object) => ({ status: "deployed", outcome: { type: outcome }, partial: [], unreached: [], ...rest }) as unknown as DriveReport["deploys"][number]["ended"];
+    const refused = { status: "refused", message: "machine-2 can't be reached." } as DriveReport["deploys"][number]["ended"];
+    await harness.runEffect(saveStaging(shop, "shop", staged, 0, { kind: "person", userId: ada }));
+
+    await drive(refused);
+    expect(await problem()).toContain("machine-2 can't be reached.");
+    await harness.runEffect(handOffSignedPlan({ userId: ada }, { organizationId: shop, key: "k".repeat(16), namespace: "shop", specs: [{}], versions: [], shipped: ask.shipped })
+      .pipe(Effect.provideService(InngestClient, asTestDouble<Inngest>()({ send: vi.fn().mockResolvedValue({ ids: [] }) }))));
+    expect(await problem()).toBeNull();
+
+    await drive(deployed("partial_failure", { stopped_by: "web's new copy never became healthy." }));
+    expect(await problem()).toContain("never became healthy");
+    await drive(deployed("success", { unreached: [machineId("a".repeat(32))] }));
+    expect(await problem()).toContain("didn't answer");
+    await harness.runEffect(closeLostPlan(shop, ask));
+    expect(await problem()).toContain("may or may not be live");
+
+    // Another change, staged once the refused one was discarded, is not the refused one.
+    await harness.runEffect(saveStaging(shop, "shop", { namespace: "shop", services: { ["2".repeat(32)]: { remove: { name: "old" } } } }, 1, { kind: "person", userId: ada }));
+    expect(await problem()).toBeNull();
+    await harness.runEffect(saveStaging(shop, "shop", staged, 2, { kind: "person", userId: ada }));
+    await drive(deployed("success", {}));
+    expect(await harness.runEffect(readStaging(shop, "shop"))).toMatchObject({ patch: { namespace: "shop" }, problem: null });
+  } finally { await harness.stop(); }
 });

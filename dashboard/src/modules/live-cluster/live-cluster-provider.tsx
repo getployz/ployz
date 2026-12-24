@@ -116,5 +116,5 @@ export function useStaging(namespace: string) {
     onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
   });
   const patch: Patch = staging.data?.patch ?? { namespace };
-  return { staging, patch, sources: staging.data?.sources, stage, stageFromGithub };
+  return { staging, patch, sources: staging.data?.sources, problem: staging.data?.problem ?? null, stage, stageFromGithub };
 }

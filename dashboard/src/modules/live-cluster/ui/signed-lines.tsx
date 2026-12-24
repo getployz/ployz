@@ -80,7 +80,7 @@ function Keys({ keys }: { keys: ReadonlyArray<string> }) {
   return <span className="font-mono text-xs">{keys.join(", ")}</span>;
 }
 
-function Warning({ children }: { children: ReactNode }) {
+export function Warning({ children }: { children: ReactNode }) {
   return (
     <span className="flex items-start gap-1.5 text-warning">
       <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
