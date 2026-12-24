@@ -15,11 +15,11 @@ use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
 };
 use ployz_core::first_key::LineKey;
-use ployz_core::patch::{Base, Edit, Patch, PatchError, overlay, refuse_dropped};
+use ployz_core::patch::{Base, Edit, LastRan, Patch, PatchError, overlay, refuse_dropped};
 use ployz_core::{
-    DeviceCode, DeviceKey, EnvironmentName, JoinedServer, MachineSubnet, Namespace,
+    DeviceCode, DeviceKey, EnvironmentName, JoinedServer, MachineId, MachineSubnet, Namespace,
     PlatformPurpose, ProjectName, Region, RegistryAuth, RequestedServiceSpec, ResolvedServiceSpec,
-    SealedIdentity, SealingPublicKey, ServiceId, ServiceName,
+    RuntimeChange, RuntimeRows, SealedIdentity, SealingPublicKey, ServiceId, ServiceName,
 };
 use wasm_bindgen::prelude::*;
 
@@ -682,17 +682,47 @@ pub fn passkey_check_code(key: &str) -> Result<String, JsError> {
 }
 
 /// Land a Patch on the specs of every copy the Servers that answered run in its Namespace,
-/// as `ployz deploy` does. `complete` says every Server answered.
+/// as `ployz deploy` does. `complete` says every Server answered, and `last_ran` is what one
+/// that didn't last ran, from [`last_ran`], or `null`.
 ///
 /// # Errors
 /// Rejects a Patch this release can't read in full, and specs that aren't specs.
 #[wasm_bindgen]
-pub fn overlay_patch(patch: &str, installed: &str, complete: bool) -> Result<String, JsError> {
+pub fn overlay_patch(
+    patch: &str,
+    installed: &str,
+    complete: bool,
+    last_ran: &str,
+) -> Result<String, JsError> {
     let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
     let installed: Vec<ResolvedServiceSpec> =
         serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
-    let landed = overlay(&patch, &Base::of(&installed, complete));
+    let last_ran: Option<LastRan> =
+        serde_json::from_str(last_ran).map_err(|error| JsError::new(&error.to_string()))?;
+    let landed = overlay(&patch, &Base::of(&installed, complete).last_ran(last_ran));
     serde_json::to_string(&landed).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// What the Servers `silent` last ran, by the `runtime_changes` messages of one that answered,
+/// up to its `ready`: `null` when it can't tell.
+///
+/// # Errors
+/// Rejects messages that aren't a snapshot, Server IDs that aren't IDs and a malformed Namespace.
+#[wasm_bindgen]
+pub fn last_ran(changes: &str, silent: &str, namespace: &str) -> Result<String, JsError> {
+    let changes: Vec<RuntimeChange> =
+        serde_json::from_str(changes).map_err(|error| JsError::new(&error.to_string()))?;
+    let silent: std::collections::BTreeSet<MachineId> =
+        serde_json::from_str(silent).map_err(|error| JsError::new(&error.to_string()))?;
+    let namespace =
+        Namespace::parse(namespace).map_err(|error| JsError::new(&error.to_string()))?;
+    let mut rows = RuntimeRows::new();
+    for change in changes {
+        rows.apply(change)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+    }
+    let last_ran = LastRan::read(rows.view(), &silent, &namespace);
+    serde_json::to_string(&last_ran).map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// One change a person makes to a staged Patch.
@@ -794,6 +824,12 @@ mod tests {
                     &text("/patch"),
                     &text("/installed"),
                     input.pointer("/complete").unwrap().as_bool().unwrap(),
+                    &input.get("last_ran").unwrap_or_default().to_string(),
+                ),
+                "last_ran" => super::last_ran(
+                    &text("/changes"),
+                    &text("/silent"),
+                    input.pointer("/namespace").unwrap().as_str().unwrap(),
                 ),
                 "stage_patch" => super::stage_patch(&text("/patch"), &text("/action")),
                 "patch_fragment" => super::patch_fragment(&input.to_string()),

@@ -80,4 +80,28 @@ describe("prepare", () => {
     expect(prepared.kind === "ready" ? prepared.lines : prepared).toContainEqual(
       { kind: "reads", service: { state: "running", name: "web", id: "a".repeat(12) }, owner: "db", keys: ["DB_PASSWORD"] });
   });
+
+  it("deploys a new Service past a silent Server, unless the rows an answering one holds show its name there", async () => {
+    const [entry, silent] = ["1".repeat(32), "2".repeat(32)] as const;
+    const ran = {
+      ...copy("b", "api", "running"), container_id: "c".repeat(64), display_name: "api", created_at_unix_nanos: 1, machine_id: silent,
+      runtime: { state: "running", health: "not_configured" }, effective_healthcheck: null, address: null, labels: {},
+    };
+    const reads = (frames: ReadonlyArray<object>) => {
+      const machine = {
+        call: async (command: string) => command === "list_containers" ? { containers: [] } : {},
+        stream: async function* () { yield* frames; },
+        close: async () => {},
+      } as Machine;
+      return readNamespace(new Fleet([
+        { id: entry, name: "one", region: null, machine, problem: null },
+        { id: silent, name: "two", region: null, machine: null, problem: "It didn't answer." },
+      ], null), "shop--prod");
+    };
+    const known = [{ t: "snapshot", entry }, { t: "rows", at: "", ops: [{ op: "put", kind: "container", row: ran }] }, { t: "ready" }];
+    const drafting = (name: string): Patch => ({ namespace: "shop--prod", new: [{ ...spec("nginx:1.29"), name }] });
+    expect(prepare(drafting("web"), await reads(known), []).kind).toBe("ready");
+    expect(prepare(drafting("api"), await reads(known), [])).toMatchObject({ kind: "conflicts", conflicts: [{ kind: { conflict: "unread" } }] });
+    expect(prepare(drafting("web"), await reads(known.slice(0, 1)), []).kind).toBe("conflicts");
+  });
 });

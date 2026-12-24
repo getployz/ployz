@@ -88,6 +88,8 @@ delays them about 3 seconds.
 To bring services back:
 
 1. Deploy. Services that don't use a volume on the offline server start on your other servers.
+   A new service starts there too, unless the offline server last ran one with its name or
+   domain: then the deploy names the server and starts nothing until it's back.
    A service whose volume is on the offline server isn't started: the deploy reports it, and
    every service that depends on it, as not attempted, naming the server. This works from **Deploy** in the dashboard or `ployz deploy`. To deploy only
    some services, name them:

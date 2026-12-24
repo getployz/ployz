@@ -1605,6 +1605,43 @@ fn replicas_recorded_under_two_service_ids_refuse_the_deploy() {
     );
 }
 
+/// The refusal above names both IDs and says to remove one: that takes only the one named.
+#[test]
+fn removing_one_of_two_services_with_one_name_keeps_the_other() {
+    use ployz_core::patch::{Base, Patch, overlay};
+    let web = replicated("web", 1);
+    let copies = [
+        container('b', '1', &web, &service_id('b')),
+        container('c', '2', &web, &service_id('c')),
+    ];
+    let mut patch = Patch::empty(copies[0].namespace.clone());
+    patch.remove(service_id('b'), web.name);
+    let base = Base::of(copies.iter().map(|copy| &copy.resolved_spec), true);
+    let intent = overlay(&patch, &base)
+        .intent(
+            &base,
+            &BTreeSet::new(),
+            copies[0].namespace.clone(),
+            PlanOptions::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let plan = preview_deploy(
+        &intent,
+        &DeploySnapshot {
+            machines: vec![machine('1', "first"), machine('2', "second")],
+            containers: copies.to_vec(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let removed: Vec<_> = (operations(&plan).iter())
+        .filter_map(DeployOperation::container_id)
+        .collect();
+    assert_eq!(removed, [container_id('b')]);
+}
+
 #[test]
 fn clearing_a_region_keeps_the_running_container() {
     let db = replicated("db", 1);

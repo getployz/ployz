@@ -1,4 +1,4 @@
-import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
+import type { EnvValue, Patch, PatchEdit, PatchLastRan, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -33,8 +33,11 @@ export function placeOf(namespace: string): Place;
 /** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
 export function environmentId(namespace: string): string;
 
-/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
-export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): PatchOverlay;
+/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered, and `lastRan` is what the ones that didn't last ran, or null when nobody knows: a new Service deploys past them unless one ran its name or a hostname of it. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
+export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, lastRan?: PatchLastRan | null): PatchOverlay;
+
+/** What the Servers `silent` last ran, by the `runtime_changes` frames of one that answered, up to its `ready`; null when it can't tell. */
+export function lastRan(changes: ReadonlyArray<unknown>, silent: ReadonlyArray<string>, namespace: string): PatchLastRan | null;
 
 /** `patch` with one change staged. A second edit of a field keeps the first one's `from`, and an edit back to it unstages the field. */
 export function stagePatch(

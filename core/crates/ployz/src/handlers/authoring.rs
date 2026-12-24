@@ -536,7 +536,9 @@ fn unread_refusal(landed: &Overlay, gaps: &Gaps) -> Option<Error> {
         )
     };
     if outdated.is_empty() {
-        gaps.warn_that(&format!("it may already run {services}"));
+        gaps.warn_that(&format!(
+            "it may already run {services} or serve the same domain"
+        ));
         return Some(refused(format!(
             "{services} can't deploy until {} can be checked. Nothing was deployed.",
             gaps.listed()

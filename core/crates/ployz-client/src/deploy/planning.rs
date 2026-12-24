@@ -1389,7 +1389,7 @@ fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<Se
         Vec::new()
     };
     for service in &services {
-        if intent.options.removals.contains(&service.identity.name)
+        if (intent.options.removals).take(&service.service_id, &service.identity.name)
             && !retiring.contains(&service.key())
         {
             retiring.push(service.key());

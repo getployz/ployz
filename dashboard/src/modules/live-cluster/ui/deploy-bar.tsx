@@ -29,7 +29,7 @@ const isVarField = Schema.is(Schema.Struct({ var: Schema.Struct({ key: Schema.St
 const isConfigField = Schema.is(Schema.Struct({ config: Schema.Struct({ name: Schema.String }) }));
 
 /** Why a staged change can't deploy, as `ployz diff` words it. */
-export function conflictWords(conflict: PatchConflict): string {
+export function conflictWords(conflict: PatchConflict, unanswered: string): string {
   switch (conflict.kind.conflict) {
     case "moved": {
       const { field } = conflict.kind;
@@ -39,7 +39,7 @@ export function conflictWords(conflict: PatchConflict): string {
     }
     case "mixed": return `Its copies run ${conflict.kind.versions} different specs.`;
     case "gone": return "No server runs it any longer.";
-    case "unread": return "A server that may run it didn't answer.";
+    case "unread": return `can't deploy until ${unanswered} answers: it may already run there or share a domain with a service there.`;
     case "taken": return "A running service already has this name.";
     case "update_only": return "Its update settings deploy only with a change that starts a new copy.";
     case "invalid_configs": return `Its config files and mounts don't agree: ${conflict.kind.why}`;
@@ -86,6 +86,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
   // What the dialog shows is what it signs and what leaves staging: later edits wait for the next Deploy.
   const [shown] = useState(() => only ?? patch);
   const [prepared] = useState(() => prepare(shown, live, sealed));
+  const unanswered = live.unanswered.map((server) => server.name).join(", ");
   const running = new Set(live.installed.map((spec) => spec.name));
   const firstCopies = prepared.kind === "ready" ? firstCopiesOf(namespace, prepared.specs, running) : {};
   const serverName = (id: string) => fleet?.servers.find((server) => server.id === id)?.name ?? id;
@@ -133,13 +134,13 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
               <p className="text-sm text-destructive">Nothing can deploy until each of these is resolved.</p>
               <ul className="flex flex-col gap-1 text-sm">
                 {prepared.conflicts.map((conflict, index) => (
-                  <li key={index}><span className="font-medium">{conflict.service}</span> {conflictWords(conflict)}</li>
+                  <li key={index}><span className="font-medium">{conflict.service}</span> {conflictWords(conflict, unanswered)}</li>
                 ))}
               </ul>
             </div>
           ) : null}
           {prepared.kind === "ready" ? <>
-            {!live.complete ? <p className="text-sm text-warning">{live.unanswered.map((server) => server.name).join(", ")} didn't answer. This review leaves out what runs there.</p> : null}
+            {!live.complete ? <p className="text-sm text-warning">{unanswered} didn't answer. This review leaves out what runs there.</p> : null}
             <SignedLines lines={prepared.lines} />
             <ConfigContents files={prepared.files} />
             {Object.keys(firstCopies).length > 0 ? (
