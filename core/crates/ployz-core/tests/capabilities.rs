@@ -90,6 +90,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: an older daemon refuses the unknown call, naming the capability, and holds no rule",
     ),
     (
+        "ployz.rule.copy.v1",
+        "skipped: a Server asks its peers before it refuses an unsigned copy, and one that doesn't serve the call vouches for none, so the copy needs a signature as before",
+    ),
+    (
         "ployz.rule.hold.end.v1",
         "refused legibly: an older daemon refuses to hold an ended rule and keeps the live one, so whoever turns a rule off names that Server to upgrade",
     ),

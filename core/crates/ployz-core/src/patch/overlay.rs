@@ -17,6 +17,9 @@ use crate::{
 #[derive(Clone, Debug, Default)]
 pub struct Base {
     services: BTreeMap<ServiceId, Installed>,
+    /// The distinct specs a Service's stopped copies keep beside its running ones. No Patch
+    /// lands on them, but the secrets in them still open.
+    stopped: BTreeMap<ServiceId, Vec<ResolvedServiceSpec>>,
     /// Whether every Server answered. Otherwise a Service seen nowhere may run on one that
     /// didn't.
     complete: bool,
@@ -55,7 +58,30 @@ impl Base {
                 installed.specs.push(spec.clone());
             }
         }
-        Self { services, complete }
+        Self {
+            services,
+            stopped: BTreeMap::new(),
+            complete,
+        }
+    }
+
+    /// `self`, with the specs of copies that stopped while another copy of their Service runs.
+    #[must_use]
+    pub fn beside<'a>(
+        mut self,
+        stopped: impl IntoIterator<Item = &'a ResolvedServiceSpec>,
+    ) -> Self {
+        for spec in stopped {
+            let specs = self.stopped.entry(spec.service_id).or_default();
+            if !specs.contains(spec) {
+                specs.push(spec.clone());
+            }
+        }
+        self
+    }
+
+    pub(super) fn stopped(&self, id: &ServiceId) -> &[ResolvedServiceSpec] {
+        self.stopped.get(id).map_or(&[], Vec::as_slice)
     }
 
     fn named(&self, name: &ServiceName) -> Vec<(ServiceId, &Installed)> {
@@ -348,7 +374,7 @@ impl Overlay {
 
 /// Whether `running` is `draft` as a Deploy started it: the same spec, its image the
 /// draft's tag pinned to a digest.
-fn same_draft(draft: &RequestedServiceSpec, running: &ResolvedServiceSpec) -> bool {
+pub(super) fn same_draft(draft: &RequestedServiceSpec, running: &ResolvedServiceSpec) -> bool {
     let mut pinned = draft.clone();
     if pins_tag(&draft.container.image, &running.container.image) {
         pinned.container.image.clone_from(&running.container.image);

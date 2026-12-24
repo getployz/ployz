@@ -375,7 +375,10 @@ impl MismatchField {
                 "A newer version of this service replaced this one. Deploy again to approve it again."
             }
             Self::Generation => {
-                "A newer approval of the automatic deploy rule replaced the one this container ran under."
+                "A newer approval of the automatic deploy rule replaced this container's before it first ran. Deploy again."
+            }
+            Self::EndedRule => {
+                "Automatic deploys were turned off before this container first ran. Deploy again."
             }
             Self::SigningTime => {
                 "This deploy was signed more than 10 minutes ahead of this server's clock. Check the clock of the device that signed it, and this server's."
@@ -420,7 +423,6 @@ impl MismatchField {
             | Self::SelectedCommit
             | Self::Policy
             | Self::Rule
-            | Self::EndedRule
             | Self::Machine
             | Self::ClaimRunnerEnvironment
             | Self::ClaimJobWorkflowRef

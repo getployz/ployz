@@ -6,14 +6,19 @@ use std::{
 };
 
 use crate::machine::{LocalMachine, LocalMachineError as Error};
-use futures_util::future::{join_all, try_join_all};
+use futures_util::{
+    StreamExt as _,
+    future::{join_all, try_join_all},
+    stream::FuturesUnordered,
+};
 use ployz_core::{
     BranchHead, CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation,
-    DockerVolume, DockerVolumeName, InspectContainerRequest, InspectVolumeCopyRequest,
-    ListContainersRequest, ListVolumesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
-    Machine, MachineId, MachineName, MachineRpcClient, ManagementAddress, PoolRead,
-    QualifiedService, RecallVersionsRequest, RequestedServiceSpec, ResolvedServiceSpec, SpecChange,
-    VersionMemory, VersionsRecalled, VolumeCopy, VolumeCopyView, compare_specs, op,
+    DockerVolume, DockerVolumeName, FindRuleCopyRequest, InspectContainerRequest,
+    InspectVolumeCopyRequest, ListContainersRequest, ListVolumesRequest, MACHINE_API_PORT,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineId, MachineName, MachineRpcClient,
+    ManagementAddress, PoolRead, QualifiedService, RecallVersionsRequest, RequestedServiceSpec,
+    ResolvedServiceSpec, RuleAdmission, SpecChange, VersionMemory, VersionsRecalled, VolumeCopy,
+    VolumeCopyView, compare_specs, op,
 };
 use tonic::transport::{Channel, Endpoint};
 
@@ -113,6 +118,19 @@ impl PeersRecalled {
         let theirs = self.answers.iter().filter_map(|answer| answer.branch?.head);
         theirs.chain(own).collect()
     }
+}
+
+async fn rule_copy_on(
+    mut client: MachineRpcClient<Channel>,
+    request: FindRuleCopyRequest,
+) -> Result<Option<RuleAdmission>, PeerError> {
+    Ok(client
+        .find_rule_copy(op::FindRuleCopy::into_request(request).encode()?)
+        .await?
+        .into_inner()
+        .decode_response()?
+        .decode::<op::FindRuleCopy>()?
+        .admitted)
 }
 
 /// `None` from a daemon that doesn't serve the call.
@@ -261,6 +279,41 @@ impl LocalMachine {
         }
         self.check_inventory_record(&record)?;
         Ok(recalled)
+    }
+
+    /// The first answer from a peer that runs the version `request` names under a rule. A
+    /// peer that is away, or from before the call, vouches for none.
+    pub(crate) async fn peer_rule_copy(
+        &self,
+        request: &FindRuleCopyRequest,
+    ) -> Option<RuleAdmission> {
+        let record = self.record();
+        let mut asks: FuturesUnordered<_> = record
+            .assignments()
+            .iter()
+            .filter(|peer| peer.id != record.id())
+            .map(|peer| async move {
+                let client = owner_client(peer).ok()?;
+                let asked = rule_copy_on(client, request.clone());
+                match crate::progress::remote(tokio::time::timeout(INVENTORY_WAIT, asked)).await {
+                    Ok(Ok(admitted)) => admitted,
+                    Ok(Err(error)) => {
+                        tracing::debug!(peer = %peer.id, error = %ployz_core::error_chain::inline(&error), "could not ask a peer for a rule's copy");
+                        None
+                    }
+                    Err(_) => {
+                        tracing::debug!(peer = %peer.id, "timed out asking a peer for a rule's copy");
+                        None
+                    }
+                }
+            })
+            .collect();
+        while let Some(admitted) = asks.next().await {
+            if admitted.is_some() {
+                return admitted;
+            }
+        }
+        None
     }
 
     // Docker can omit a mirror slot or a writer that has not registered yet.

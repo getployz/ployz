@@ -10,6 +10,7 @@ type RunTrigger = Parameters<PloyzInngest["createFunction"]>[0]["triggers"];
 type RunConcurrency = Parameters<PloyzInngest["createFunction"]>[0]["concurrency"];
 type RunRetries = Parameters<PloyzInngest["createFunction"]>[0]["retries"];
 type RunCancelOn = Parameters<PloyzInngest["createFunction"]>[0]["cancelOn"];
+type RunTimeouts = Parameters<PloyzInngest["createFunction"]>[0]["timeouts"];
 
 export type RunEnd = "failure" | "cancellation";
 
@@ -29,6 +30,7 @@ export function attemptRunLifecycle<Result, Triggering = never>(workflow: {
     readonly triggers: RunTrigger;
     readonly concurrency?: RunConcurrency;
     readonly cancelOn?: RunCancelOn;
+    readonly timeouts?: RunTimeouts;
     readonly handler: (
       ctx: { event: { data: unknown }; step: PloyzStepTools; runId: string; attempt: number },
       runEffect: EffectRunner,
@@ -53,6 +55,7 @@ export function attemptRunLifecycle<Result, Triggering = never>(workflow: {
         triggers: run.triggers,
         concurrency: run.concurrency,
         cancelOn: run.cancelOn,
+        timeouts: run.timeouts,
         onFailure: async ({ event, error }) => {
           // `inngest/function.failed` names the failed run.
           const failed = decodeFailedRun(event);

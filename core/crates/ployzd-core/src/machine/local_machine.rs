@@ -119,6 +119,7 @@ mod private_access;
 mod register;
 mod replaced;
 mod reserved;
+mod rule_copy;
 mod settings;
 pub(crate) use admission::KeptSelected;
 pub use admission::{Admit, AdmittedBy, AdmittedSpec};

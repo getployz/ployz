@@ -7,7 +7,7 @@ import {
   createProcessGithubInstallationRepositoriesReceived,
 } from "#/modules/github/inngest-sync/webhook";
 import { createEnsureClusterSealingKey } from "#/modules/sealing/sealing-backfill.inngest";
-import { createDriveDeploy, createScheduleRegistryFollow } from "#/modules/driver/drive-deploy.inngest";
+import { createCancelDriveDeploy, createDriveDeploy, createScheduleRegistryFollow } from "#/modules/driver/drive-deploy.inngest";
 import {
   createScheduleClusterDomainSync,
   createSyncClusterDomain,
@@ -38,6 +38,7 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createSyncGithubRepositories(inngest),
     createScheduleGithubRepositorySync(inngest),
     createDriveDeploy(inngest),
+    createCancelDriveDeploy(inngest),
     createScheduleRegistryFollow(inngest),
     createRetireServerAccess(inngest),
     createPruneOrganizationChangeLog(inngest),

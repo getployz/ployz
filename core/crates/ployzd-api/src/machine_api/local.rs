@@ -386,6 +386,7 @@ impl MachineRpc for MachineService {
             apply_versions,
             list_deploy_history,
             hold_rule,
+            find_rule_copy,
         ],
         sync: [
             prove_cluster,

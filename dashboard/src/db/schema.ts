@@ -25,3 +25,4 @@ export * from "#/server/rate-limit.tables";
 export * from "#/modules/inngest/outbox.tables";
 export * from "#/collections/change-log/tables";
 export * from "#/modules/drafts/tables";
+export * from "#/modules/driver/tables";

@@ -2632,7 +2632,7 @@ fn redacted(now: ContainerNow) -> ContainerNow {
 
 /// Whether Docker created the Container but never ran it. A one-shot hook in any
 /// other state has already run, or is running, its command.
-fn never_started(observed: &ContainerObservation) -> bool {
+pub(super) fn never_started(observed: &ContainerObservation) -> bool {
     matches!(observed.runtime, ContainerRuntimeObservation::Created)
 }
 
