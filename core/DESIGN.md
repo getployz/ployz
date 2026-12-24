@@ -268,8 +268,9 @@ were unreachable?
 tail live logs without it. Servers hold what they run and its signed history.
 Cloud keeps optional observe history Machines send it, a patch inbox, Remote
 MCP, and one thin stateless driver. Remote MCP reads Servers over a ReadOnly key.
-With Cloud's own key it only restarts, stops or starts copies that exist, as the
-dashboard does, and asks the driver to ship under a signed rule. That driver runs only
+With Cloud's own key it only reads the deploy rules Servers hold, restarts, stops or
+starts copies that exist, as the dashboard does, and asks the driver to ship under a
+signed rule. That driver runs only
 plans a user signed, and Server-built pushes and registry tags that a rule a
 user signed covers. It uses the same Machine RPC seam as SSH and the same
 Deploy leases as any operator. Its rows are bookkeeping, never runtime truth. A verb lives in

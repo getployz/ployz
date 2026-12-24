@@ -45,7 +45,7 @@ How serious a report is depends on which of these lines it crosses.
 - **Organization owner or admin**: full control of the Organization in Cloud (members, keys, permission rules, Protected environments). Signing anything onto your Servers still needs their passkey or an approved computer.
 - **Member**: what the Organization's permission rules allow. In a Protected environment, their deploys wait for an owner or admin.
 - **Tokens, CI keys and agent keys**: what their rules allow. On your Servers they can only roll out a new image, variables and start command of something a person already signed, inside the environments they were given, and they can't change mounts, domains, ports or registry logins, or delete Services, Volumes or data.
-- **Remote agents** (the MCP connector, the dashboard's agent panel): no signing power. They can restart, stop and start what you deployed; a person approves any other change they propose. An agent running your CLI on an approved computer is you.
+- **Remote agents** (the MCP connector, the dashboard's agent panel): no signing power. They restart, stop and start what you deployed, and drain or upgrade a Server, without asking. A new version waits for a person to deploy it, and so does anything destructive unless you set it to **Allow**. An agent running your CLI on an approved computer is you.
 - **Your repository, Dockerfile and build recipe**: Ployz builds and runs what they say. Anyone who can change them is trusted for the deploys that use them.
 
 ## In scope
