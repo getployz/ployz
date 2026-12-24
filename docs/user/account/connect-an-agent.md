@@ -21,8 +21,7 @@ directly, while **Remote MCP** reads through Ployz Cloud; see
 2. The app opens Ployz in your browser. Sign in if you aren't already.
 3. Check that you recognize **Returns to**, where your approval goes, and **From**, the domain that
    serves the app's connection details, when the page shows it. An app can pick any name.
-4. Pick the **Organization** the agent works in and click **Allow**. The one you're working in now
-   is picked to start with.
+4. Pick the **Organization** the agent works in and click **Allow**.
 
 <!-- screenshot: the Connect an agent to Ployz page with the Organization picker -->
 
@@ -92,7 +91,7 @@ Any active sign-out or session revoke disconnects your agents that no remaining 
 connected. That includes logging out of Ployz Cloud, clicking **Sign out** on a browser under
 **Security**, and signing a computer's CLI out with `ployz logout` or under **Security**. So signing out of the browser you connected an agent from disconnects
 that agent, even if you connected the same app from another browser too. Leaving the organization
-disconnects your agents in it. The next time the agent needs Ployz, it asks you to connect again.
+disconnects your agents in it.
 
 A lapse disconnects nothing. When your browser's sign-in runs out on its own, an agent keeps working
 without you opening the dashboard, as long as it uses Ployz at least once every 30 days.
