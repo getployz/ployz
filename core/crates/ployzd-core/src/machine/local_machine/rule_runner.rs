@@ -211,7 +211,7 @@ impl LocalMachine {
             )
             .await
             .map_err(Error::RuleHeadUnread)?;
-        if head != claims.sha {
+        if head.commit != claims.sha {
             return Err(Error::RuleGrantRefused(AuthorityRefusal::Mismatch {
                 field: MismatchField::Commit,
             }));

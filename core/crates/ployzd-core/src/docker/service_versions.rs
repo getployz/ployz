@@ -314,7 +314,12 @@ mod tests {
                 spec,
                 &by,
                 None,
-                (&app(), ContainerKind::ServiceContainer, Some(&kept(spec))),
+                (
+                    &app(),
+                    ContainerKind::ServiceContainer,
+                    Some(&kept(spec)),
+                    &Default::default(),
+                ),
             )
             .await
             .unwrap();
@@ -396,6 +401,7 @@ mod tests {
                         .iter()
                         .map(|kept| VersionId::of(kept.signed.first().unwrap()))
                         .collect(),
+                    rule: None,
                 })
                 .await
                 .unwrap()

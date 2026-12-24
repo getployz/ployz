@@ -11,12 +11,13 @@ use std::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use hex::encode as hex_encode;
 use ployz_core::{
-    Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun, CopyRotation,
-    DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume, Namespace,
-    QualifiedService, RecallVersionsRequest, ResolvedServiceSpec, ServiceId, SlotKey,
-    VersionMemory,
-    authority::{ServiceVersion, Signed, Timestamp, VersionId},
+    Admission, BranchHead, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun,
+    CopyRotation, DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume,
+    Namespace, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec, ServiceId,
+    ServingCopy, SlotKey, VersionMemory,
+    authority::{RuleId, ServiceVersion, Signed, Timestamp, VersionId},
 };
+use ployz_decide::replaced_version::Repeated;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -24,7 +25,7 @@ use thiserror::Error;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 use super::service_versions::{self, KeptVersion};
-use super::version_ledger;
+use super::{branch_heads, version_ledger};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS containers (
@@ -917,7 +918,8 @@ impl MachineSpecStore {
     /// Write the spec of a Container a create just made, recording in the same write that
     /// it takes `replaced`'s place when `replaced` is In or Held then: a copy that went Out
     /// or was removed meanwhile takes no record, and a copy another Container already took
-    /// keeps its one replacement. The record goes when the replaced copy does.
+    /// keeps its one replacement. The record goes when the replaced copy does. It runs
+    /// under every version it `repeated`, beside its own.
     pub(super) async fn put_created(
         &self,
         container_id: &ContainerId,
@@ -925,11 +927,17 @@ impl MachineSpecStore {
         spec: &ResolvedServiceSpec,
         admitted_by: &crate::machine::AdmittedBy,
         replaced: Option<&ContainerId>,
-        (namespace, kind, kept): (&Namespace, ContainerKind, Option<&KeptVersion>),
+        (namespace, kind, kept, repeated): (
+            &Namespace,
+            ContainerKind,
+            Option<&KeptVersion>,
+            &Repeated,
+        ),
     ) -> Result<(), Error> {
         let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
         let replaced = replaced.map(ContainerId::to_string);
         let (namespace, spec, kept) = (namespace.clone(), spec.clone(), kept.cloned());
+        let (built, repeated) = (admitted_by.rule_build(), repeated.clone());
         self
             .write(move |connection| {
                 let transaction =
@@ -939,15 +947,21 @@ impl MachineSpecStore {
                     service_versions::keep(&transaction, &namespace, &spec, kept)?;
                 }
                 if kind == ContainerKind::ServiceContainer {
-                    let versions = kept.map_or_else(Vec::new, |kept| {
-                        version_ledger::signing(kept.digest, &kept.signed)
-                    });
+                    let mut versions = match kept {
+                        Some(kept) => version_ledger::signing(kept.digest, &kept.signed),
+                        None => built.into_iter().collect(),
+                    };
+                    for version in repeated.versions {
+                        if !versions.contains(&version) {
+                            versions.push(version);
+                        }
+                    }
                     version_ledger::made(
                         &transaction,
                         &row.id,
                         (&namespace, &spec),
                         &versions,
-                        Timestamp::now(),
+                        (Timestamp::now(), repeated.since),
                     )?;
                 }
                 if let Some(replaced) = replaced {
@@ -990,6 +1004,37 @@ impl MachineSpecStore {
     ) -> Result<Vec<VersionMemory>, Error> {
         self.run(move |connection| version_ledger::recall(connection, &request))
             .await
+    }
+
+    /// Each copy of the Service `request` names that is In or Held here.
+    pub(crate) async fn serving_copies(
+        &self,
+        request: RecallVersionsRequest,
+    ) -> Result<Vec<ServingCopy>, Error> {
+        self.run(move |connection| version_ledger::serving_copies(connection, &request))
+            .await
+    }
+
+    /// The newest commit this Machine knows `rule`'s branch to have pointed at.
+    pub(crate) async fn branch_head(&self, rule: RuleId) -> Result<Option<BranchHead>, Error> {
+        self.run(move |connection| branch_heads::head(connection, rule))
+            .await
+    }
+
+    /// Fold `head` into what this Machine knows of `rule`'s branch.
+    pub(crate) async fn keep_branch_head(
+        &self,
+        rule: RuleId,
+        head: BranchHead,
+    ) -> Result<(), Error> {
+        self.write(move |connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            branch_heads::keep(&transaction, rule, head)?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
     }
 
     /// The ID of the Service whose copies are In here under `service`'s name.
@@ -1601,6 +1646,7 @@ fn initialize(path: &Path) -> Result<Connection, Error> {
     connection.execute_batch(KEY_NAMED_SERVICES)?;
     connection.execute_batch(service_versions::SCHEMA)?;
     connection.execute_batch(version_ledger::SCHEMA)?;
+    connection.execute_batch(branch_heads::SCHEMA)?;
     version_ledger::catch_up(&mut connection)?;
     Ok(connection)
 }

@@ -14,6 +14,8 @@
 //! without making one (`version_ledger::applied`), as a new limit is. Anyone may apply one
 //! again at any time, on either Server. A Deploy that ends while the other Server is off may
 //! leave the copies it retires running Out, for that Server's proxy.
+//! A copy of the one version that serves, as a drain makes, takes over from nothing
+//! (`ployz_decide::replaced_version::repeats`).
 //!
 //! A person signs each version once, before the first Deploy of all or right before its own
 //! first one. The other Server may be off for a whole Deploy: the check then misses its
@@ -28,7 +30,10 @@
 
 use std::fmt::Write as _;
 
-use ployz_core::{VersionMemory, authority::Timestamp};
+use ployz_core::{
+    ServingCopy, VersionMemory,
+    authority::{PayloadDigest, Timestamp},
+};
 use ployz_decide::replaced_version::{self, FRESH_MILLIS, Standing};
 use stateright::{Model, Property};
 
@@ -49,8 +54,10 @@ fn time(step: Step) -> Timestamp {
 /// One Server's row of one version.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct Ledger {
-    /// When the copy here was created, while there is one.
+    /// When the copy here was created, or the first of those it repeats, while there is one.
     copy: Option<Step>,
+    /// That copy went In.
+    is_in: bool,
     /// That copy is Out, and only its removal follows.
     out: bool,
     /// The version whose copy here this one changed without making one.
@@ -66,6 +73,8 @@ struct Run {
     is_in: bool,
     /// The other Server is off.
     alone: bool,
+    /// It makes another copy of what already serves alone.
+    repeats: bool,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
@@ -164,6 +173,8 @@ enum Mutation {
     AppliedNotHeld,
     /// A version is applied while a Server that may remember it is off.
     AppliedInSilence,
+    /// Another copy of what already serves alone counts as made now.
+    RepeatIsNewer,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -223,7 +234,7 @@ impl State {
 
     fn remove(&mut self, server: usize, version: usize) {
         let row = self.row_mut(server, version);
-        (row.copy, row.out) = (None, false);
+        (row.copy, row.is_in, row.out) = (None, false, false);
         for change in self.changing(server, version) {
             self.row_mut(server, change).changed = None;
         }
@@ -290,11 +301,33 @@ impl Replaced {
         }
     }
 
+    /// When a copy of `version` made now counts as made.
+    fn since(self, state: &State, version: usize, asked: &[usize]) -> Option<Step> {
+        let digest = |version| {
+            PayloadDigest::from_bytes([u8::try_from(version).expect("a small number"); 32])
+        };
+        let serving: Vec<_> = asked
+            .iter()
+            .flat_map(|&server| VERSIONS.map(|version| (version, state.row(server, version))))
+            .filter(|(_, row)| row.is_in && row.holds())
+            .filter_map(|(version, row)| {
+                Some(ServingCopy {
+                    digest: Some(digest(version)),
+                    since: time(row.copy?),
+                    versions: Vec::new(),
+                })
+            })
+            .collect();
+        let since = replaced_version::repeats(digest(version), &serving).since?;
+        (0..=state.clock).find(|step| time(*step) == since)
+    }
+
     fn go_in(self, state: &mut State, server: usize, version: usize, back: bool) {
         let now = state.clock;
         let skips_run = back && self.has(Mutation::RestoreIsNoRun);
         let in_time = self.has(Mutation::InTimeReplaces);
         let row = state.row_mut(server, version);
+        row.is_in = true;
         if !skips_run {
             row.last_run = Some(now);
         }
@@ -350,7 +383,7 @@ impl Model for Replaced {
                             });
                             for of in VERSIONS {
                                 let made = state.row(server, of);
-                                if made.holds() && made.in_created_at == made.copy {
+                                if made.holds() && made.is_in {
                                     actions.push(Action::Apply {
                                         version,
                                         of,
@@ -410,20 +443,30 @@ impl Model for Replaced {
                     *state.used.get_mut(version)? = true;
                     state.remove(server, version);
                     let now = state.clock;
+                    let asked = if alone {
+                        vec![server]
+                    } else {
+                        SERVERS.to_vec()
+                    };
+                    let since = self.since(last, version, &asked);
+                    let as_new = self.has(Mutation::RepeatIsNewer);
                     let creation_replaces = self.has(Mutation::CreationReplaces);
                     let row = state.row_mut(server, version);
-                    row.copy = Some(now);
+                    row.copy = Some(if as_new { now } else { since.unwrap_or(now) });
                     row.out = false;
                     row.last_run = Some(now);
                     if creation_replaces {
                         row.in_created_at = Some(now);
                     }
-                    state.failed = None;
+                    if since.is_none() {
+                        state.failed = None;
+                    }
                     state.run = Some(Run {
                         version,
                         server,
                         is_in: false,
                         alone,
+                        repeats: since.is_some(),
                     });
                 }
             }
@@ -459,7 +502,11 @@ impl Model for Replaced {
                     }
                 }
                 for version in VERSIONS {
-                    if version != run.version && *state.used.get(version)? && !state.held(version) {
+                    if !run.repeats
+                        && version != run.version
+                        && *state.used.get(version)?
+                        && !state.held(version)
+                    {
                         for server in SERVERS {
                             if server == run.server || state.row(server, version).last_run.is_some()
                             {
@@ -621,6 +668,7 @@ mod tests {
             (Mutation::AppliedAgain, NO_REPLAY),
             (Mutation::AppliedNotHeld, HELD_STAYS),
             (Mutation::AppliedInSilence, NO_REPLAY),
+            (Mutation::RepeatIsNewer, FAILED_AGAIN),
         ] {
             breaks(
                 Replaced {

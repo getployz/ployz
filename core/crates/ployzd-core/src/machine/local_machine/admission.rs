@@ -6,10 +6,11 @@ use ployz_core::{
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, PayloadDigest, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
-        VerifiedBuild, VersionFacts, deploy::Creation, version,
+        VerifiedBuild, VersionFacts, VersionId, deploy::Creation, version,
     },
 };
 use ployz_decide::{
+    replaced_version::Repeated,
     rule_mark::Mark,
     service_floor::{self, Refused, Signature},
 };
@@ -48,6 +49,10 @@ pub enum AdmittedBy {
         issued_at: Timestamp,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         selected: Option<KeptSelected>,
+        /// The build of the branch's newest commit it runs, as this Machine's memory of
+        /// versions names it. `None` while a Server from before that memory is in the Cluster.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<VersionId>,
     },
     /// This Server's own socket, or the daemon itself, at the time it asked.
     Local {
@@ -73,6 +78,14 @@ impl AdmittedBy {
                 ployz_core::Admission::Signed
             }
             Self::Legacy => ployz_core::Admission::Free,
+        }
+    }
+
+    /// The build of a branch's newest commit it runs, where a rule admitted one.
+    pub(crate) const fn rule_build(&self) -> Option<VersionId> {
+        match self {
+            Self::Rule { build, .. } => *build,
+            Self::Keys { .. } | Self::Local { .. } | Self::Legacy => None,
         }
     }
 
@@ -319,6 +332,8 @@ pub struct AdmittedSpec {
     /// Whether it is another copy of a version its rule already ran, so the create doesn't
     /// need that rule to stand still.
     repeats: bool,
+    /// What it repeats of the copies already serving, whoever approved them.
+    repeated: Repeated,
 }
 
 impl std::fmt::Debug for AdmittedSpec {
@@ -360,6 +375,7 @@ impl AdmittedSpec {
             pin: None,
             kept: None,
             repeats: false,
+            repeated: Repeated::default(),
         })
     }
 
@@ -401,6 +417,10 @@ impl AdmittedSpec {
     /// The signed versions that admitted the spec, which its create keeps.
     pub(crate) fn kept(&self) -> Option<&KeptVersion> {
         self.kept.as_ref()
+    }
+
+    pub(crate) const fn repeated(&self) -> &Repeated {
+        &self.repeated
     }
 
     /// Whether the admission covers opening `value`: a version's signers covered the
@@ -488,6 +508,7 @@ impl AdmittedSpec {
             pin: None,
             kept: None,
             repeats: false,
+            repeated: Repeated::default(),
         }
     }
 
@@ -512,6 +533,7 @@ impl AdmittedSpec {
             pin: None,
             kept: None,
             repeats: false,
+            repeated: Repeated::default(),
         }
     }
 }
@@ -536,6 +558,28 @@ impl LocalMachine {
     /// written, and [`Error::DockerUnavailable`] or [`Error::Docker`] when a Container to
     /// start cannot be read.
     pub async fn admit_spec(
+        &self,
+        want: &ContainerWant,
+        rule: Option<&RuleProof>,
+        versions: &[Signed<ServiceVersion>],
+        admit: Admit,
+    ) -> Result<Option<AdmittedSpec>, Error> {
+        let mut admitted = Box::pin(self.approved_spec(want, rule, versions, admit)).await?;
+        if admit == Admit::Record
+            && let Some(admitted) = &mut admitted
+            && let ContainerWant::Running {
+                container: RunTarget::New(new),
+                ..
+            } = want
+            && new.slot.kind == ContainerKind::ServiceContainer
+        {
+            admitted.repeated =
+                (self.repeats_serving(&new.slot.namespace, &new.resolved_spec)).await?;
+        }
+        Ok(admitted)
+    }
+
+    async fn approved_spec(
         &self,
         want: &ContainerWant,
         rule: Option<&RuleProof>,
@@ -577,11 +621,13 @@ impl LocalMachine {
                 pin,
                 kept,
                 repeats: false,
+                repeated: Repeated::default(),
             }))
         };
         // One budget for every signature this attempt opens, whichever proof carries it.
         let mut budget = Budget::default();
         let mut unapproved = None;
+        let mut unruled = None;
         // Docker makes the spec's own Service, so its floor is the one a later start reads.
         let service =
             QualifiedService::new(new.slot.namespace.clone(), new.resolved_spec.name.clone());
@@ -626,7 +672,9 @@ impl LocalMachine {
                         None,
                     );
                 }
-                Err(Error::RuleDeployRefused(_)) if matches!(scope, Scope::Full(_)) => {}
+                Err(error @ Error::RuleDeployRefused(_)) if matches!(scope, Scope::Full(_)) => {
+                    unruled = Some(error);
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -646,9 +694,11 @@ impl LocalMachine {
             ContainerKind::PreDeployHook => None,
         };
         let Some(by) = repeated else {
-            return Err(refused(
-                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
-            ));
+            return Err(match (unapproved, unruled) {
+                (Some(refusal), _) => refused(refusal),
+                (None, Some(error)) => error,
+                (None, None) => refused(AuthorityRefusal::NeedsSignature),
+            });
         };
         self.standing()
             .admits(&by, Error::ApprovalRecord)

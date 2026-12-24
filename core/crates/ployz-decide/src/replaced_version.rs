@@ -10,11 +10,17 @@
 //! makes its copies. An older one waits: the silent Server may be where it ran, or where
 //! another replaced it, and the others remember nothing of either. Only a version's first
 //! copy needs this, since the copy then holds it.
+//!
+//! A copy of what already serves alone takes over from nothing, whether a drain moved it, a
+//! lost one was made again or a person sent it again. So it counts as made when the copy it
+//! repeats was. While anything else serves too, as when a Deploy stopped halfway, the same
+//! copy finishes a takeover, and counts as made now. Either way it runs under every version
+//! of the copies it repeats.
 
 use ployz_core::{
-    VersionMemory,
+    ServingCopy, VersionMemory,
     authority::{
-        Timestamp,
+        PayloadDigest, Timestamp, VersionId,
         validity::{CLOCK_SKEW_MILLIS, MAX_LIFETIME_MILLIS},
     },
 };
@@ -63,11 +69,39 @@ pub fn standing(
     }
 }
 
+/// What a new copy takes from the copies already serving that run the same thing.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Repeated {
+    /// When the first of them was made, if nothing else serves. `None` counts as made now.
+    pub since: Option<Timestamp>,
+    pub versions: Vec<VersionId>,
+}
+
+/// What a new copy of `digest` repeats of the copies `serving`.
+#[must_use]
+pub fn repeats(digest: PayloadDigest, serving: &[ServingCopy]) -> Repeated {
+    let same = || (serving.iter()).filter(|copy| copy.digest == Some(digest));
+    let mut versions = Vec::new();
+    for version in same().flat_map(|copy| &copy.versions) {
+        if !versions.contains(version) {
+            versions.push(*version);
+        }
+    }
+    let alone = same().count() == serving.len();
+    Repeated {
+        since: same().map(|copy| copy.since).max().filter(|_| alone),
+        versions,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use ployz_core::{VersionMemory, authority::Timestamp};
+    use ployz_core::{
+        ServingCopy, VersionMemory,
+        authority::{PayloadDigest, Timestamp, VersionId},
+    };
 
-    use super::{FRESH_MILLIS, Standing, standing};
+    use super::{FRESH_MILLIS, Repeated, Standing, repeats, standing};
 
     const SIGNED_AT: u64 = 3;
 
@@ -161,6 +195,47 @@ mod tests {
                     "{why}, all answered: {all_answered}, at {now:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_copy_takes_over_from_nothing_only_when_it_repeats_what_serves_alone() {
+        let digest = |byte| PayloadDigest::from_bytes([byte; 32]);
+        let version = |byte| VersionId::from_bytes([byte; 32]);
+        let at = |millis| Timestamp::from_millis(millis).unwrap();
+        let copy = |of: Option<u8>, since, versions: &[u8]| ServingCopy {
+            digest: of.map(digest),
+            since: at(since),
+            versions: versions.iter().copied().map(version).collect(),
+        };
+        let repeated = |since: Option<u64>, versions: &[u8]| Repeated {
+            since: since.map(at),
+            versions: versions.iter().copied().map(version).collect(),
+        };
+        for (why, serving, expected) in [
+            ("nothing serves", vec![], repeated(None, &[])),
+            (
+                "it serves on two Servers",
+                vec![copy(Some(1), 4, &[7]), copy(Some(1), 5, &[7, 8])],
+                repeated(Some(5), &[7, 8]),
+            ),
+            (
+                "made with nothing signed",
+                vec![copy(Some(1), 4, &[])],
+                repeated(Some(4), &[]),
+            ),
+            (
+                "a rollback caught halfway",
+                vec![copy(Some(1), 5, &[7]), copy(Some(2), 4, &[8])],
+                repeated(None, &[7]),
+            ),
+            (
+                "beside a copy nobody can name",
+                vec![copy(Some(1), 5, &[7]), copy(None, 4, &[])],
+                repeated(None, &[7]),
+            ),
+        ] {
+            assert_eq!(repeats(digest(1), &serving), expected, "{why}");
         }
     }
 }
