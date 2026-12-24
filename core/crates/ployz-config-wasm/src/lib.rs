@@ -695,13 +695,40 @@ pub fn overlay_patch(
     complete: bool,
     copies: &str,
 ) -> Result<String, JsError> {
+    let (patch, base) = observed(patch, installed, complete, copies)?;
+    serde_json::to_string(&overlay(&patch, &base)).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The part of the Patch in `patch` the Servers already run, as [`already_runs`] judges it.
+///
+/// # Errors
+/// Rejects malformed input.
+///
+/// [`already_runs`]: ployz_core::patch::already_runs
+#[wasm_bindgen]
+pub fn already_runs(
+    patch: &str,
+    installed: &str,
+    complete: bool,
+    copies: &str,
+) -> Result<String, JsError> {
+    let (patch, base) = observed(patch, installed, complete, copies)?;
+    Ok(ployz_core::patch::already_runs(&patch, &base).to_json())
+}
+
+fn observed(
+    patch: &str,
+    installed: &str,
+    complete: bool,
+    copies: &str,
+) -> Result<(Patch, Base), JsError> {
     let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
     let installed: Vec<ResolvedServiceSpec> =
         serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
     let copies: Vec<ployz_core::ContainerObservation> =
         serde_json::from_str(copies).map_err(|error| JsError::new(&error.to_string()))?;
-    let landed = overlay(&patch, &Base::of(&installed, complete).observing(&copies));
-    serde_json::to_string(&landed).map_err(|error| JsError::new(&error.to_string()))
+    let base = Base::of(&installed, complete).observing(&copies);
+    Ok((patch, base))
 }
 
 /// One change a person makes to a staged Patch.
@@ -726,6 +753,11 @@ enum PatchAction {
     DropNew {
         name: ServiceName,
     },
+    /// Take out what the page saw already running, before what a person stages next: an edit
+    /// back to the old value would otherwise cancel one that already ran.
+    Ran {
+        patch: serde_json::Value,
+    },
 }
 
 /// The Patch with one change staged.
@@ -748,7 +780,10 @@ pub fn stage_patch(patch: &str, action: &str) -> Result<String, JsError> {
         PatchAction::PutNew { spec } => {
             refuse_dropped(raw.pointer("/put_new/spec").unwrap_or(&null), spec).map_err(refused)?;
         }
-        PatchAction::Remove { .. } | PatchAction::Unstage { .. } | PatchAction::DropNew { .. } => {}
+        PatchAction::Remove { .. }
+        | PatchAction::Unstage { .. }
+        | PatchAction::DropNew { .. }
+        | PatchAction::Ran { .. } => {}
     }
     match action {
         PatchAction::Stage {
@@ -760,6 +795,10 @@ pub fn stage_patch(patch: &str, action: &str) -> Result<String, JsError> {
         PatchAction::Unstage { service_id } => patch.unstage(&service_id),
         PatchAction::PutNew { spec } => patch.put_new(*spec),
         PatchAction::DropNew { name } => patch.drop_new(&name),
+        PatchAction::Ran { patch: ran } => {
+            let ran = Patch::from_json(&ran.to_string()).map_err(refused)?;
+            ployz_core::patch::drop_shipped(&mut patch, &ran, &ran);
+        }
     }
     Ok(patch.to_json())
 }

@@ -294,6 +294,40 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
     Ok(Observed::of(machines, live))
 }
 
+/// The part of `staged` the Servers already run, whoever deployed it: what its staging can
+/// drop. Read under a Deploy lease on every Server, since a rollout can still discard copies
+/// that serve already. Nothing while another run deploys or a Server doesn't answer.
+///
+/// # Errors
+/// Returns when the Servers can't be listed.
+pub async fn already_runs(client: &mut Client, staged: &Patch) -> Result<Patch, RpcError> {
+    let namespace = staged.namespace();
+    let nothing = Patch::empty(namespace.clone());
+    let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
+    let ask = LeaseAsk {
+        environment: namespace.clone(),
+        holder_run: fresh_run(),
+        ttl: LEASE_TTL,
+        patience: Duration::ZERO,
+    };
+    let every = (machines.iter())
+        .map(|machine| machine.machine.id)
+        .collect();
+    let Ok(leases) = Leases::acquire(client, &ask, &every).await else {
+        return Ok(nothing);
+    };
+    let live = read_live(client).await;
+    let leased = leases.unreached().is_empty();
+    let held = leases.release(client).await;
+    if !leased || held.values().any(|held| *held == Held::Partial) {
+        return Ok(nothing);
+    }
+    Ok(ployz_core::patch::already_runs(
+        staged,
+        &live?.base(namespace),
+    ))
+}
+
 /// The Services of `live` with some copies running, but fewer than the newest one asks for.
 pub(crate) fn short(
     live: &LiveServices<RpcError>,

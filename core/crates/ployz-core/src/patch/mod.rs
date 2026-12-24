@@ -370,7 +370,7 @@ pub struct Unreachable;
 /// The edits that make `from`, a spec the Servers run, into `to`, such as a version they
 /// kept, each from what `from` holds: a rollback staged as an ordinary change. A version
 /// signs no replica count and keeps the one it first ran with, so the count that runs now
-/// stays, unless `to` runs in other regions.
+/// stays, unless `to` splits it over other regions.
 ///
 /// # Errors
 /// [`Unreachable`] when `to` differs from `from` in a way no edit carries.
@@ -383,8 +383,12 @@ pub fn edits_to(
     let replicated = |spec: &RequestedServiceSpec| {
         matches!(spec.mode, ServiceMode::Replicated { .. }) && spec.rows.is_empty()
     };
-    if replicated(&from) && replicated(&to) && from.regions.keys().eq(to.regions.keys()) {
-        Replicas::of(&from).put(&mut to);
+    if replicated(&from) && replicated(&to) {
+        if from.regions.keys().eq(to.regions.keys()) {
+            Replicas::of(&from).put(&mut to);
+        } else if to.regions.is_empty() {
+            to.mode = from.mode.clone();
+        }
     }
     edits_between(&from, &to)
 }
@@ -940,11 +944,21 @@ impl Patch {
 #[path = "patch_tests.rs"]
 mod tests;
 
-/// Take out of `patch`, staging as it is now, each change `staged` held that `shipped`
-/// deployed, unless someone staged more on that Service since.
+/// Take out of `patch`, staging as it is now, each change `staged` held of a Service that
+/// `shipped` deployed, unless someone staged that field again since.
 pub fn drop_shipped(patch: &mut Patch, staged: &Patch, shipped: &Patch) {
     for (id, change) in staged.services() {
-        if shipped.services().contains_key(id) && patch.services().get(id) == Some(change) {
+        if !shipped.services().contains_key(id) {
+            continue;
+        }
+        if let (ServiceChange::Edit { edits: went, .. }, Some(ServiceChange::Edit { edits, .. })) =
+            (change, patch.services.get_mut(id))
+        {
+            edits.retain(|edit| !went.contains(edit));
+            if edits.is_empty() {
+                patch.unstage(id);
+            }
+        } else if patch.services().get(id) == Some(change) {
             patch.unstage(id);
         }
     }

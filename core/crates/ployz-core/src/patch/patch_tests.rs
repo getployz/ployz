@@ -450,6 +450,18 @@ fn a_rollback_lands_the_kept_spec_at_the_running_count_or_refuses() {
     assert_eq!(landed.mode, now.mode);
     landed.mode = kept.mode.clone();
     assert_eq!(landed, kept);
+    let mut spread = running.clone();
+    spread.regions = [("fsn", 2), ("hel", 1)]
+        .map(|(region, count)| {
+            (
+                crate::Region::parse(region).unwrap(),
+                count.try_into().unwrap(),
+            )
+        })
+        .into();
+    let mut landed = spread.to_requested();
+    super::land_edits(&super::edits_to(&spread, &kept).unwrap(), &mut landed);
+    assert_eq!((landed.mode, landed.regions.len()), (now.mode, 0));
     let mut privileged = kept.clone();
     privileged.container.privileged = true;
     assert_eq!(

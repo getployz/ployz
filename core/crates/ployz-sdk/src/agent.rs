@@ -4,6 +4,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use ployz_agent_tools as tools;
 use ployz_agent_tools::{Answer, CloudQuery};
+use ployz_core::patch::Patch;
 use ployz_core::{ContainerId, MachineId, Namespace, ServiceName};
 
 use crate::Client;
@@ -166,6 +167,23 @@ impl Client {
             .await
             .map_err(rpc_to_napi)?;
         to_json(&installed)
+    }
+
+    /// The part of `staged` the Servers already run, whoever deployed it, which can leave
+    /// staging. Empty while a Deploy runs in its Namespace or a Server doesn't answer.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed Patch, or the session's error.
+    #[napi(ts_return_type = "Promise<Patch>")]
+    pub async fn already_runs(
+        &self,
+        #[napi(ts_arg_type = "Patch")] staged: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let staged = Patch::from_json(&staged.to_string()).map_err(invalid_argument)?;
+        let done = ployz_client::sdk::agent::already_runs(&self.inner, &staged)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&done)
     }
 
     /// Stop Container `container` on `machine`.

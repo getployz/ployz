@@ -48,21 +48,36 @@ struct Running {
 }
 
 impl Installed {
-    /// Whether every copy seen runs `spec`, as the planner judges it, and says its count, and
-    /// as many as it asks for serve. A Deploy that lands while a Server is away puts them all on
-    /// the others.
-    fn runs(&self, spec: &RequestedServiceSpec) -> bool {
-        let enough = match (self.running, &spec.mode) {
+    /// Whether as many copies serve as `mode` asks for. A Deploy that lands while a Server is
+    /// away puts them all on the others.
+    fn serves(&self, mode: &ServiceMode) -> bool {
+        match (self.running, mode) {
             (None, _) => false,
             (Some(running), ServiceMode::Replicated { replicas }) if running.up => {
-                running.serving >= replicas.get() as usize
+                running.serving == replicas.get() as usize
             }
             (Some(_), _) => true,
-        };
-        enough
+        }
+    }
+
+    /// Whether every copy seen runs `spec`, as the planner judges it, and says its count, and
+    /// as many as it asks for serve.
+    fn runs(&self, spec: &RequestedServiceSpec) -> bool {
+        self.serves(&spec.mode)
             && !self.recounted
             && (self.specs.iter()).all(|running| {
                 running.mode == spec.mode && compare_specs(running, spec) == SpecChange::UpToDate
+            })
+    }
+
+    /// Whether every copy already holds what `edit` sets.
+    fn holds(&self, edit: &Edit) -> bool {
+        (self.specs.first()).is_some_and(|newest| self.serves(&newest.mode))
+            && !(self.recounted && matches!(edit, Edit::Replicas(_)))
+            && (self.specs.iter()).all(|running| {
+                let running = running.to_requested();
+                let mut landed = running.clone();
+                edit.land(&mut landed).is_ok() && landed == running
             })
     }
 }
@@ -368,6 +383,38 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
         .sort_by(|left, right| left.spec.name.cmp(&right.spec.name));
     overlay.removals.sort();
     overlay
+}
+
+/// The part of `patch` the Servers already run, whoever deployed it: each edit every copy
+/// holds, each new Service that runs as drafted, and each removal of a Service that runs
+/// nowhere. Nothing while a Server is unread, since it may run something else.
+#[must_use]
+pub fn already_runs(patch: &Patch, base: &Base) -> Patch {
+    let mut done = Patch::empty(patch.namespace().clone());
+    if !base.complete {
+        return done;
+    }
+    for (id, change) in patch.services() {
+        match (change, base.services.get(id)) {
+            (ServiceChange::Remove { name }, None) => done.remove(*id, name.clone()),
+            (ServiceChange::Edit { name, edits }, Some(installed)) if installed.name == *name => {
+                for edit in edits.iter().filter(|edit| installed.holds(edit)) {
+                    done.stage(*id, name.clone(), edit.clone());
+                }
+            }
+            (ServiceChange::Remove { .. }, Some(_)) | (ServiceChange::Edit { .. }, _) => {}
+        }
+    }
+    for draft in patch.new_services() {
+        if let [(_, installed)] = base.named(&draft.name).as_slice()
+            && !installed.recounted
+            && installed.serves(&draft.mode)
+            && installed.specs.iter().all(|spec| same_draft(draft, spec))
+        {
+            done.put_new(draft.clone());
+        }
+    }
+    done
 }
 
 impl Overlay {

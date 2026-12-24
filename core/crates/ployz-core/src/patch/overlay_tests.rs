@@ -446,6 +446,13 @@ fn a_change_whose_count_is_not_yet_serving_deploys_again() {
             true,
         ),
         (
+            "one too many serves, as while a scale down removes it",
+            &patch,
+            vec![up(&three); 4],
+            true,
+            false,
+        ),
+        (
             "a region is short",
             &to_regions,
             vec![up(&spread); 2],
@@ -476,6 +483,124 @@ fn a_change_whose_count_is_not_yet_serving_deploys_again() {
     }
     let unobserved = Base::of([&three], true);
     assert!(!only(&overlay(&patch, &unobserved)).settled);
+}
+
+/// Someone else may have deployed it: staging only holds what differs from what runs.
+#[test]
+fn staging_drops_only_what_every_copy_already_runs() {
+    let new_image = image(OLD, "nginx:1.29-alpine");
+    let app_toml = Edit::Config {
+        name: "app.toml".into(),
+        from: None,
+        to: Some(b"port = 80".to_vec()),
+    };
+    let one = copies(web(), 1);
+    let two = copies(web(), 2);
+    let mut pinned = one.clone();
+    pinned.container.image = NEW_PIN.into();
+    let mut configured = one.clone();
+    let staged = edited(vec![app_toml.clone()]);
+    let ServiceChange::Edit { edits, .. } = &staged.services()[&id('a')] else {
+        panic!("an edit");
+    };
+    let _ = super::super::land_edits(edits, &mut configured);
+    let full = |spec: &RequestedServiceSpec, count| vec![running(id('a'), spec); count];
+    for (why, edits, specs, complete, left) in [
+        ("it runs", vec![scale(1, 2)], full(&two, 2), true, vec![]),
+        (
+            "a Server didn't answer",
+            vec![scale(1, 2)],
+            full(&two, 2),
+            false,
+            vec![scale(1, 2)],
+        ),
+        (
+            "one of two serves",
+            vec![scale(1, 2)],
+            full(&two, 1),
+            true,
+            vec![scale(1, 2)],
+        ),
+        (
+            "a kept copy says the old count",
+            vec![scale(1, 2)],
+            vec![running(id('a'), &two), running(id('a'), &one)],
+            true,
+            vec![scale(1, 2)],
+        ),
+        (
+            "the count runs and the image doesn't",
+            vec![scale(1, 2), new_image.clone()],
+            full(&two, 2),
+            true,
+            vec![new_image.clone()],
+        ),
+        (
+            "one copy runs the old image",
+            vec![new_image.clone()],
+            vec![
+                running(id('a'), &copies(pinned.clone(), 2)),
+                running(id('a'), &two),
+            ],
+            true,
+            vec![new_image.clone()],
+        ),
+        (
+            "the tag runs, pinned",
+            vec![new_image.clone()],
+            full(&pinned, 1),
+            true,
+            vec![],
+        ),
+        (
+            "a third value runs",
+            vec![scale(1, 2)],
+            full(&copies(web(), 3), 3),
+            true,
+            vec![scale(1, 2)],
+        ),
+        (
+            "a config file runs",
+            vec![app_toml.clone()],
+            full(&configured, 1),
+            true,
+            vec![],
+        ),
+        (
+            "a config file doesn't",
+            vec![app_toml.clone()],
+            full(&one, 1),
+            true,
+            vec![app_toml.clone()],
+        ),
+    ] {
+        let copies: Vec<_> = (specs.iter())
+            .map(|spec| copy(spec, serving(), Some(CopyRotation::In)))
+            .collect();
+        let base = Base::of(&specs, complete).observing(&copies);
+        let mut staging = edited(edits);
+        let done = already_runs(&staging, &base);
+        super::super::drop_shipped(&mut staging, &done, &done);
+        assert_eq!(staging, edited(left), "{why}");
+    }
+
+    let mut staging = Patch::empty(namespace());
+    staging.remove(id('a'), name("web"));
+    staging.remove(id('b'), name("cron"));
+    staging.put_new(web());
+    let mut other = web();
+    other.name = name("api");
+    staging.put_new(other);
+    let done = already_runs(
+        &staging,
+        &base(&[running(id('a'), &web()), running(id('a'), &web())]),
+    );
+    super::super::drop_shipped(&mut staging, &done, &done);
+    assert!(staging.services().keys().eq([&id('a')]), "cron is gone");
+    assert!(
+        (staging.new_services().iter()).all(|draft| draft.name == name("api")),
+        "web runs as drafted"
+    );
 }
 
 #[test]
