@@ -1,9 +1,12 @@
+import { Effect, Option, Schema } from "effect";
 import { NonRetriableError } from "inngest";
 import type { PloyzInngest, PloyzStepTools } from "#/modules/inngest/client";
 import { requiredEventData } from "#/modules/inngest/define-event";
+import { attemptRunLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
-import { allLanded, type BranchToShip, heldBranches, listFollowedOrganizationIds, runDrive } from "./drive.server";
-import { branchLane, type DriveAsk, driveRequested } from "./driver.events";
+import { closeLostDrive } from "./branch-ship.server";
+import { allLanded, heldBranches, listFollowedOrganizationIds, runDrive } from "./drive.server";
+import { type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
 const FOLLOW_EVERY_MINUTES = 5;
@@ -26,7 +29,7 @@ async function shipHeads(step: DriveStep, asked: Asked, branches: readonly Branc
  * missed Servers.
  */
 async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk, { kind: "signed_rules" }>, runEffect: EffectRunner) {
-  const handingOut = step.run("hand-out-rules", () => runEffect(runDrive(asked.organizationId, ask)));
+  const handingOut = step.run("hand-out-rules", () => runEffect(runDrive(asked.organizationId, ask, asked.key)));
   const [handedOut] = await Promise.allSettled([handingOut]);
   const ships = handedOut.status === "fulfilled" && "report" in handedOut.value ? heldBranches(handedOut.value.report) : [];
   if (ask.plan === undefined) await shipHeads(step, asked, ships);
@@ -45,7 +48,7 @@ export async function executeDriveDeploy({ event, step }: { event: { data: unkno
   const asked = requiredEventData(driveRequested)(event);
   if (asked.ask.kind === "signed_rules") return handOutRules(step, asked, asked.ask, runEffect);
   // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.
-  const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, asked.ask)));
+  const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, asked.ask, asked.key)));
   if ("waitSeconds" in result) {
     await step.sleep("wait-for-read-limit", result.waitSeconds * 1000);
     await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
@@ -55,20 +58,26 @@ export async function executeDriveDeploy({ event, step }: { event: { data: unkno
 }
 
 /**
- * The one job that deploys for Cloud. It holds no state of its own: it opens the Organization's Servers and runs one
- * drive under their Deploy leases.
+ * The one job that deploys for Cloud: it opens the Organization's Servers and runs one drive under their Deploy leases.
+ * It needs no state to do so; a branch's row only says how its last drive went, and a run that is lost closes it.
  */
-export const createDriveDeploy = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>
-  inngest.createFunction(
-    {
-      id: "drive-deploy",
-      retries: 2,
-      triggers: [{ event: driveRequested.eventType }],
-      concurrency: [{ key: "event.data.organizationId", limit: 4 }, { key: "event.data.lane", limit: 1 }],
-      timeouts: { finish: "2h" },
-    },
-    async ({ event, step }) => executeDriveDeploy({ event, step }, runEffect),
-  );
+export const { createRun: createDriveDeploy, createCancel: createCancelDriveDeploy } = attemptRunLifecycle({
+  run: {
+    id: "drive-deploy",
+    retries: 2,
+    triggers: [{ event: driveRequested.eventType }],
+    concurrency: [{ key: "event.data.organizationId", limit: 4 }, { key: "event.data.lane", limit: 1 }],
+    timeouts: { finish: `${DRIVE_LIMIT_HOURS}h` },
+    handler: ({ event, step }, runEffect) => executeDriveDeploy({ event, step }, runEffect),
+  },
+  cancelId: "cancel-drive-deploy",
+  triggeringEvent: Schema.Struct({ data: driveRequested.schema }),
+  triggeringOnFailure: true,
+  closeRun: (_runId, end, triggering) => Option.match(triggering, {
+    onNone: () => Effect.succeed(0),
+    onSome: ({ data }) => closeLostDrive(data.organizationId, data.key, data.ask, end),
+  }),
+});
 
 export async function executeScheduleRegistryFollow(
   { step, now }: { step: Pick<PloyzStepTools, "run" | "sendEvent">; now: Date },

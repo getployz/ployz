@@ -13,6 +13,7 @@ import { type CallOrigin, errorTypeOf, FEEDBACK_TYPES, recordAgentCall, reporter
 import { DRAFT_TOOLS } from "#/modules/drafts/draft-tools.server";
 import { CONTROL_TOOLS } from "#/modules/agent/control-tools.server";
 import { READ_TOOLS } from "#/modules/agent/remote-reads.server";
+import { SHIP_TOOLS } from "#/modules/agent/ship-tools.server";
 import { grantClaimsOf, oauthCaller } from "#/modules/identity/caller.server";
 import { ORGANIZATION_TOKEN_PREFIX } from "#/modules/identity/organization-token.server";
 import { REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/request-key";
@@ -64,6 +65,7 @@ type RemoteServices =
   | Effect.Services<ReturnType<typeof oauthCaller>>
   | Effect.Services<ReturnType<(typeof DRAFT_TOOLS)[number]["run"]>>
   | Effect.Services<ReturnType<(typeof READ_TOOLS)[number]["run"]>>
+  | Effect.Services<ReturnType<(typeof SHIP_TOOLS)[number]["run"]>>
   | Effect.Services<ReturnType<(typeof CONTROL_TOOLS)[number]["run"]>>;
 
 /**
@@ -110,8 +112,8 @@ const unkeyed = (tool: string, fields: JsonObject) => {
 const SERVER_VERSION = "1.0.0";
 
 const REMOTE_TOOLS = AGENT_TOOLS.filter((tool) => tool.readOnly);
-/** Remote MCP's own tools: Cluster reads through the visitor key, drafts, and restarting, stopping and starting Services. */
-const OWN_TOOLS = [...READ_TOOLS, ...DRAFT_TOOLS, ...CONTROL_TOOLS];
+/** Remote MCP's own tools: Cluster reads through the visitor key, drafts, shipping new code, and restarting, stopping and starting Services. */
+const OWN_TOOLS = [...READ_TOOLS, ...DRAFT_TOOLS, ...SHIP_TOOLS, ...CONTROL_TOOLS];
 
 const FEEDBACK_TOOL = "send_feedback";
 const FEEDBACK_SCHEMA: JsonObject = {

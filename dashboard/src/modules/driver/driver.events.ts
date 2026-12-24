@@ -3,6 +3,10 @@ import { githubBranchNameSchema, githubExactShaSchema, githubIdSchema, githubNon
 import { defineEvent } from "#/modules/inngest/define-event";
 
 const branchToShip = Schema.Struct({ repositoryId: githubIdSchema, branch: githubBranchNameSchema });
+export type BranchToShip = typeof branchToShip.Type;
+
+/** How long one drive's run may take before Inngest cancels it. */
+export const DRIVE_LIMIT_HOURS = 2;
 
 const signedPlan = {
   namespace: githubNonEmptyStringSchema,

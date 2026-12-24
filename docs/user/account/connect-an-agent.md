@@ -3,8 +3,8 @@ title: Connect an agent to Ployz Cloud
 description: Give claude.ai, ChatGPT or another MCP app the Ployz tools through Remote MCP, with no CLI or token to install.
 ---
 
-A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools straight from Ployz Cloud through **Remote MCP**. You add one link,
-sign in once in your browser, and pick the organization the agent works in.
+A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools through **Remote MCP**. You add one link,
+sign in once in your browser, and pick the agent's organization.
 
 On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
@@ -26,8 +26,7 @@ directly, while **Remote MCP** reads through Ployz Cloud; see
 
 <!-- screenshot: the Connect an agent to Ployz page with the Organization picker -->
 
-The agent now acts as you there. To use another organization, connect again and
-pick it.
+The agent now acts as you there. To use another, connect again and pick it.
 
 ## What it can do
 
@@ -35,8 +34,9 @@ The agent reads your servers live: which servers you have, what each service run
 service's latest logs, with every variable value scrubbed. It also reads the log and metric
 history Ployz Cloud keeps.
 
-It can [restart, stop and start](../services/services.md#restart-stop-or-open-a-shell) services as
-you can, and nothing else.
+It can [restart, stop and start](../services/services.md#restart-stop-or-open-a-shell) a service.
+Once you signed an [automatic deploy rule](../builds/overview.md) for a service's branch, it can
+ship that branch's newest commit and say how that went. Anything else it can only propose.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
 you run the command under **Organization → Agents** on an
@@ -72,8 +72,8 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 
 ## Review what the agent proposes
 
-The agent never stages or deploys. It can propose a new service or a change to any setting, and
-you get a link to review it. The proposal waits under **Drafts → Proposals**: **Stage** adds it
+The agent can propose a new service or a change to any setting, but it can't stage or deploy the
+change. You get a link to review it. The proposal waits under **Drafts → Proposals**: **Stage** adds it
 to the environment's draft, where you [deploy it](../deploy/deployments.md) with your passkey
 like your own changes, and **Drop** discards it.
 
