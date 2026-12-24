@@ -4,8 +4,29 @@ filter = """
 binary_id(ployz::integration) & (
   test(=cloud_init::recovery::back_up_with_a_dropped_echo_retries_then_exits_without_a_code)
   | test(=cloud_init::recovery::back_up_with_a_hanging_echo_retries_then_exits_without_a_code)
+  | test(=cloud_init::recovery::a_start_over_rerun_cloud_answers_with_the_abandoned_key_founds_nothing)
+  | test(=cloud_init::recovery::a_start_over_rerun_cloud_answers_with_an_unknown_key_founds_nothing)
+  | test(=cloud_init::recovery::a_start_over_rerun_after_cloud_kept_the_new_key_finishes_and_asks_for_a_rotate)
+  | test(=cloud_init::recovery::a_start_over_rerun_whose_token_cloud_spent_points_at_a_rotate)
 )
-| binary_id(ployzd-api)
-  & test(=machine_api::local::authorization_tests::admission_golden::every_case_is_answered_as_it_was_by_every_caller_in_every_state)
+| binary_id(ployzd-core) & (
+  test(=observe::ship::crash::tests::a_full_outbox_drops_its_oldest_entry_and_counts_it_across_a_restart)
+  | test(=observe::ship::crash::tests::queuing_a_crash_cloud_took_again_drops_no_newer_crash)
+  | test(=machine::waypost::tests::settings::a_signed_end_lands_on_every_server_when_the_settings_history_is_full)
+)
+| binary_id(ployzd-api) & test(/::admission_golden::/)
 """
 priority = 100
+
+# Each starts hundreds of Machines. Two at once on a 4-core runner make one time out.
+[test-groups]
+every-coverage-case = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = """
+binary_id(ployzd-api) & (
+  test(/::admission_golden::/)
+  | test(=machine_api::local::authorization_tests::every_case_gets_its_expected_answer_from_an_enforcing_machine)
+)
+"""
+test-group = "every-coverage-case"
