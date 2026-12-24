@@ -131,9 +131,12 @@ function signedDrive(ask: SignedAsk | RulesAsk): Drive {
   return drive as Drive;
 }
 
-/** Whether a Deploy ran every step and held each Server's lease throughout, so what it shipped can leave staging. */
-const ranEverywhere = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
-  || (run.ended.status === "deployed" && run.ended.outcome.type === "success" && run.ended.partial.length === 0 && run.ended.unreached.length === 0);
+/**
+ * Whether a Deploy ran every step, held each Server's lease throughout and left no silent Server on an old copy, so what
+ * it shipped can leave staging. The rule `ployz deploy` drops its staging by.
+ */
+export const ranEverywhere = ({ ended }: DriveReport["deploys"][number]) => ended.status !== "refused" && ended.left_behind.length === 0
+  && (ended.status === "unchanged" || (ended.outcome.type === "success" && ended.partial.length === 0 && ended.unreached.length === 0));
 
 const SILENT = "The last deploy ran, but a server didn't answer and may still run the version before.";
 const LOST = "Ployz Cloud lost the last deploy before it ended, so these changes may or may not be live.";
@@ -171,10 +174,11 @@ const MISSED_LOGGED = 5;
 function endedOf(run: DriveReport["deploys"][number]) {
   const where = { namespace: run.namespace, rule: run.rule ?? null };
   switch (run.ended.status) {
-    case "unchanged": return { ...where, status: run.ended.status };
+    case "unchanged": return { ...where, status: run.ended.status, leftBehind: run.ended.left_behind };
     case "refused": return { ...where, status: run.ended.status, message: run.ended.message };
     case "deployed": return {
       ...where, status: run.ended.status, outcome: run.ended.outcome.type, partial: run.ended.partial, unreached: run.ended.unreached,
+      leftBehind: run.ended.left_behind,
     };
   }
 }

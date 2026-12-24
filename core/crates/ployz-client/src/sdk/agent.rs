@@ -11,6 +11,7 @@ use ployz_agent_tools::{
     CloudQuery, Freshness, LogsQuery, ServerLogsQuery, ServerName, ServerRef, Source, Timestamp,
 };
 use ployz_core::authority::HeldContainer;
+use ployz_core::patch::Patch;
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation, CopyRotation,
     EnvironmentValues, HealthObservation, HealthVerdict, LiveServices, MachineId,
@@ -475,6 +476,17 @@ pub async fn installed(
     let mut client = session.client()?;
     session
         .until_closed(async { crate::patch::installed(&mut client, namespace).await })
+        .await
+}
+
+/// The part of `staged` the Servers already run: [`crate::patch::already_runs`].
+///
+/// # Errors
+/// Returns the session's error when it is closed or the Servers cannot be listed.
+pub async fn already_runs(session: &Session, staged: &Patch) -> Result<Patch, RpcError> {
+    let mut client = session.client()?;
+    session
+        .until_closed(async { crate::patch::already_runs(&mut client, staged).await })
         .await
 }
 

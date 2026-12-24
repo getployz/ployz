@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { eq } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
-import { readStaging, parseNamespace } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, readStaging, parseNamespace } from "#/modules/drafts/drafts.server";
 import { handOffSignedPlan } from "#/modules/driver/drive.server";
 import type { Actor } from "#/modules/identity/actor";
 import { organizationMachine } from "#/modules/machines/tables";
@@ -9,6 +9,7 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { landsIn } from "#/modules/policy/decide";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
+import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { Ployz, pinImageDigests } from "#/modules/runtime/ployz.server";
 import { publicRegistries, registryHost } from "./registry-host.server";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
@@ -77,6 +78,22 @@ export const environmentStaging = Effect.fn("LiveCluster.staging")(function* (ac
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "project:read");
   return yield* readStaging(organization.id, namespace);
 });
+
+/**
+ * Take what the Servers already run out of the Environment's staging, whoever deployed it, and answer what is left. Cloud
+ * reads the Servers itself, after the staging it judges, so an edit staged since then stays.
+ */
+export const dropRanStaging = Effect.fn("LiveCluster.dropRan")(function* (actor: Actor, input: Org & { readonly namespace: string }) {
+  const namespace = yield* parseNamespace(input.namespace);
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "changes:stage", landsIn(namespace));
+  const staged = yield* readStaging(organization.id, namespace);
+  const opened = yield* (yield* OrganizationRuntime).open(organization.id);
+  if (opened.status !== "connected") return staged;
+  const ran = yield* Effect.option(opened.connected.alreadyRuns(staged.patch));
+  if (Option.isNone(ran)) return staged;
+  yield* dropShippedStaging(organization.id, namespace, JSON.stringify(ran.value));
+  return yield* readStaging(organization.id, namespace);
+}, Effect.scoped);
 
 /**
  * The digest each tag runs as now, read from its registry. Cloud picks it, so the browser checks each is its tag by

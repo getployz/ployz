@@ -10,7 +10,7 @@ use ployz_core::authority::MismatchField;
 use std::future::Future;
 
 use ployz_core::{
-    BuildGrantId, GithubToken, RuleGrant, SealedRecord,
+    BranchHead, BuildGrantId, GithubToken, RuleGrant, SealedRecord,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, BuildStage, ChargedAuthority,
         CommitAuthority, CommitSha, GithubClaims, PolicyDigest, RecipientKey, RuleBodyDigest,
@@ -45,13 +45,13 @@ pub trait Github: Sync {
         now: Timestamp,
     ) -> impl Future<Output = Result<GithubClaims, ProofRefusal>> + Send;
 
-    /// The commit `branch` of repository `repository_id` points at now.
+    /// The commit `branch` of repository `repository_id` points at now, on GitHub's clock.
     fn head(
         &self,
         repository_id: u64,
         branch: &str,
         reader: Option<&GithubToken>,
-    ) -> impl Future<Output = Result<CommitSha, HeadError>> + Send;
+    ) -> impl Future<Output = Result<BranchHead, HeadError>> + Send;
 }
 
 /// GitHub itself: its issuer's keys over TLS, and `api.github.com`.
@@ -121,7 +121,7 @@ impl Github for GithubOnline {
         repository_id: u64,
         branch: &str,
         reader: Option<&GithubToken>,
-    ) -> Result<CommitSha, HeadError> {
+    ) -> Result<BranchHead, HeadError> {
         self.api
             .branch_head(repository_id, branch, reader_token(reader).as_ref())
             .await
@@ -175,13 +175,13 @@ impl Github for FixedGithub {
         _repository_id: u64,
         branch: &str,
         _reader: Option<&GithubToken>,
-    ) -> Result<CommitSha, HeadError> {
+    ) -> Result<BranchHead, HeadError> {
         if branch.is_empty() {
             return Err(HeadError::Branch {
                 branch: branch.to_owned(),
             });
         }
-        Ok(self.head)
+        Ok(ployz_decide::branch_head::read(self.head, Timestamp::now()))
     }
 }
 
@@ -333,7 +333,7 @@ impl LocalMachine {
                     )
                     .await
                     .map_err(Error::RuleHeadUnread)?;
-                if head != grant.commit {
+                if head.commit != grant.commit {
                     return Err(refused(MismatchField::Commit));
                 }
             }

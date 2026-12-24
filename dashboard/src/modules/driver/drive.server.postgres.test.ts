@@ -206,7 +206,7 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     ));
     type Deployed = Extract<Run["ended"], { status: "deployed" }>;
     const deployed = (type: Deployed["outcome"]["type"], rest: Partial<Deployed> = {}) =>
-      asTestDouble<Deployed>()({ status: "deployed", outcome: asTestDouble<Deployed["outcome"]>()({ type }), partial: [], unreached: [], ...rest });
+      asTestDouble<Deployed>()({ status: "deployed", outcome: asTestDouble<Deployed["outcome"]>()({ type }), partial: [], unreached: [], left_behind: [], ...rest });
     const refused = asTestDouble<Extract<Run["ended"], { status: "refused" }>>()({ status: "refused", message: "machine-2 can't be reached." });
     await harness.runEffect(saveStaging(shop, "shop", staged, 0, { kind: "person", userId: ada }));
 

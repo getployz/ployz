@@ -96,8 +96,8 @@ pub enum GroupRole {
         /// Flip the Service's pointer once its steps complete.
         publish: bool,
     },
-    /// The removals of the old copies a Service's rollout replaced, run once
-    /// that Service is published.
+    /// The changes to the copies a Service's rollout keeps and the removals of
+    /// those it replaced, run once that Service is published.
     Removals(ServiceName),
     /// The namespace's removals, run after each of these Services.
     Tail(Vec<ServiceName>),

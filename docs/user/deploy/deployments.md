@@ -31,9 +31,9 @@ agent or a link offers: **Stage** takes one into the draft. An agent never stage
    secrets. **Details** has everything your passkey signs.
 3. Approve with your passkey. Each deploy asks once.
 
-Your servers then run it, and it finishes even if you close the tab: Ployz Cloud carries out the
-rollout, only with what you signed. A change staged after you opened the review waits for the next
-deploy. If a deploy is refused or stops, its changes stay staged and the bottom bar says why.
+Your servers then run it, even if you close the tab: Ployz Cloud does only what you signed. A
+change leaves the draft once every server that needs it runs it, whoever deployed it. If a deploy is
+refused or stops, its changes stay staged and the bottom bar says why.
 
 ### What a deploy ships
 

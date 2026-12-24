@@ -7,7 +7,10 @@
 
 use std::{fmt, time::Duration};
 
-use ployz_core::authority::CommitSha;
+use ployz_core::{
+    BranchHead,
+    authority::{CommitSha, Timestamp},
+};
 use reqwest::{StatusCode, header};
 use serde::Deserialize;
 use thiserror::Error;
@@ -105,28 +108,28 @@ impl GithubApi {
         Self { client, base }
     }
 
-    /// The commit `branch` of repository `repository_id` points at now, read with
-    /// `credential`, or with none for a public repository.
+    /// The commit `branch` of repository `repository_id` points at now, at the time GitHub
+    /// says it answered, read with `credential`, or with none for a public repository.
     ///
     /// # Errors
     /// Returns [`HeadError::Unreadable`] when GitHub answers 404 or 401,
     /// [`HeadError::Branch`] for a name git does not allow, [`HeadError::Unavailable`]
     /// when GitHub does not answer within 10 seconds, [`HeadError::Status`] for another
     /// status such as a rate limit, and [`HeadError::Malformed`] for an answer about
-    /// another ref or not a commit.
+    /// another ref, not a commit, or without its time.
     pub async fn branch_head(
         &self,
         repository_id: u64,
         branch: &str,
         credential: Option<&GithubToken>,
-    ) -> Result<CommitSha, HeadError> {
+    ) -> Result<BranchHead, HeadError> {
         let url = self.ref_url(repository_id, branch)?;
-        let bytes = self.get(url, branch, credential).await?;
+        let (bytes, at) = self.get(url, branch, credential).await?;
         let head: GitRef = serde_json::from_slice(&bytes).map_err(|_| HeadError::Malformed)?;
         if head.name != format!("refs/heads/{branch}") || head.object.kind != "commit" {
             return Err(HeadError::Malformed);
         }
-        Ok(head.object.sha)
+        Ok(ployz_decide::branch_head::read(head.object.sha, at))
     }
 
     async fn get(
@@ -134,7 +137,7 @@ impl GithubApi {
         url: Url,
         branch: &str,
         credential: Option<&GithubToken>,
-    ) -> Result<bytes::Bytes, HeadError> {
+    ) -> Result<(bytes::Bytes, Timestamp), HeadError> {
         let mut request = self
             .client
             .get(url)
@@ -153,7 +156,9 @@ impl GithubApi {
             }
             status => return Err(HeadError::Status { status }),
         }
-        response.bytes().await.map_err(HeadError::Unavailable)
+        let at = answered_at(response.headers()).ok_or(HeadError::Malformed)?;
+        let bytes = response.bytes().await.map_err(HeadError::Unavailable)?;
+        Ok((bytes, at))
     }
 
     fn ref_url(&self, repository_id: u64, branch: &str) -> Result<Url, HeadError> {
@@ -172,6 +177,12 @@ impl GithubApi {
             .extend(segments);
         Ok(url)
     }
+}
+
+fn answered_at(headers: &header::HeaderMap) -> Option<Timestamp> {
+    let date = headers.get(header::DATE)?.to_str().ok()?;
+    let date = chrono::DateTime::parse_from_rfc2822(date).ok()?;
+    Timestamp::from_millis(date.timestamp_millis().try_into().ok()?).ok()
 }
 
 pub(super) fn branch_segments(branch: &str) -> Result<Vec<&str>, HeadError> {

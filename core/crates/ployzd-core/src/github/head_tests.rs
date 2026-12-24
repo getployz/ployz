@@ -105,7 +105,8 @@ async fn a_credential_that_reads_the_repository_reads_its_head() {
         assert_eq!(
             api.branch_head(REPOSITORY, branch, Some(&reader))
                 .await
-                .unwrap(),
+                .unwrap()
+                .commit,
             CommitSha::parse(HEAD).unwrap(),
             "{branch}"
         );

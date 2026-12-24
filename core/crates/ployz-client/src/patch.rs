@@ -15,8 +15,8 @@ use ployz_core::patch::{Base, Conflict, Overlay, Patch, Target, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
     DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
-    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen, MachineId,
-    MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
+    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen, LiveServices,
+    MachineId, MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
     SealingPublicKey, ServiceContainer, ServiceId, ServiceMode, ServiceName,
 };
 use serde::Serialize;
@@ -135,6 +135,9 @@ pub struct Unread {
     pub failures: Vec<ployz_core::MachineFailure<RpcError>>,
     /// The Servers that weren't asked, as one that is down isn't.
     pub omitted: Vec<MachineId>,
+    /// The Services the read shows some copies of, but fewer than they ask for: the rest may
+    /// run on a Server it is missing.
+    pub short: BTreeSet<(Namespace, ServiceId, ServiceName)>,
 }
 
 impl Unread {
@@ -145,7 +148,8 @@ impl Unread {
 
     /// The part of this that may still run a copy of a Service `touches` accepts, by the
     /// record each Server last shared with the entry. Every Server counts while no record
-    /// can be read.
+    /// can be read, and when such a Service is short: a Server that went away soon after it
+    /// got a copy may not have shared it.
     pub async fn running(
         mut self,
         client: &Client,
@@ -156,7 +160,7 @@ impl Unread {
             return self;
         }
         if let Rows::Read(view) = read_rows(client).await {
-            let clear = clear(&view, namespace, touches);
+            let clear = clear(&view, &self.short, namespace, touches);
             self.failures
                 .retain(|failure| !clear.contains(&failure.machine_id));
             self.omitted.retain(|machine| !clear.contains(machine));
@@ -169,10 +173,13 @@ impl Unread {
 /// shows nothing of isn't one: an entry that restarted has no record of a Server that is down.
 fn clear(
     view: &ployz_core::RuntimeView,
+    short: &BTreeSet<(Namespace, ServiceId, ServiceName)>,
     namespace: &Namespace,
     touches: impl Fn(&ServiceId, &ServiceName) -> bool,
 ) -> BTreeSet<MachineId> {
-    if view.unknown(ployz_core::RowKind::Container) {
+    if view.unknown(ployz_core::RowKind::Container)
+        || (short.iter()).any(|(of, id, name)| of == namespace && touches(id, name))
+    {
         return BTreeSet::new();
     }
     let mut clear: BTreeSet<MachineId> = (view.decoded_machines())
@@ -198,6 +205,9 @@ pub struct Observed {
     /// The Servers that didn't answer.
     pub omitted: Vec<MachineId>,
     specs: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
+    /// Every copy, a stopped one too.
+    copies: BTreeMap<Namespace, Vec<ContainerObservation>>,
+    short: BTreeSet<(Namespace, ServiceId, ServiceName)>,
     /// The specs of copies that stopped while another copy of their Service runs.
     stopped: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
     /// The specs of replaced copies that still run beside the newest version.
@@ -206,16 +216,20 @@ pub struct Observed {
 }
 
 impl Observed {
-    fn of(machines: Vec<MachineObservation>, live: ployz_core::LiveServices<RpcError>) -> Self {
+    fn of(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Self {
         let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
         let mut stopped = BTreeMap::<Namespace, Vec<_>>::new();
+        let mut seen = BTreeMap::<Namespace, Vec<_>>::new();
         let mut beside = BTreeMap::<Namespace, Vec<_>>::new();
         let mut replaced = BTreeMap::<Namespace, BTreeSet<_>>::new();
         for service in live.services() {
             let namespace = &service.identity.namespace;
-            let copies: Vec<_> = (service.containers.iter())
+            let mut copies: Vec<_> = (service.containers.iter())
                 .map(ServiceContainer::as_observation)
                 .collect();
+            copies.sort_by_key(|copy| newest_first(copy));
+            (seen.entry(namespace.clone()).or_default())
+                .extend(copies.iter().map(|copy| (*copy).clone()));
             if runs_a_replaced_copy(&copies) {
                 (replaced.entry(namespace.clone()).or_default()).insert(service.service_id);
             }
@@ -236,6 +250,8 @@ impl Observed {
         }
         Self {
             machines,
+            short: short(&live),
+            copies: seen,
             failures: live.containers.failures,
             omitted: live.containers.omissions,
             specs,
@@ -258,6 +274,7 @@ impl Observed {
             self.specs.get(namespace).into_iter().flatten(),
             self.complete(),
         )
+        .observing(self.copies.get(namespace).into_iter().flatten())
         .beside(self.stopped.get(namespace).into_iter().flatten())
         .running_beside(self.beside.get(namespace).into_iter().flatten())
     }
@@ -278,6 +295,7 @@ impl Observed {
         Unread {
             failures: self.failures.clone(),
             omitted: self.omitted.clone(),
+            short: self.short.clone(),
         }
     }
 }
@@ -293,6 +311,68 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         .await
         .map_err(crate::connect::rpc_error)?;
     Ok(Observed::of(machines, live))
+}
+
+/// The part of `staged` the Servers already run, whoever deployed it: what its staging can
+/// drop. Read under a Deploy lease on every Server, since a rollout can still discard copies
+/// that serve already. Nothing while another run deploys or a Server doesn't answer.
+///
+/// # Errors
+/// Returns when the Servers can't be listed.
+pub async fn already_runs(client: &mut Client, staged: &Patch) -> Result<Patch, RpcError> {
+    let namespace = staged.namespace();
+    let nothing = Patch::empty(namespace.clone());
+    let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
+    let ask = LeaseAsk {
+        environment: namespace.clone(),
+        holder_run: fresh_run(),
+        ttl: LEASE_TTL,
+        patience: Duration::ZERO,
+    };
+    let every = (machines.iter())
+        .map(|machine| machine.machine.id)
+        .collect();
+    let Ok(leases) = Leases::acquire(client, &ask, &every).await else {
+        return Ok(nothing);
+    };
+    let live = read_live(client).await;
+    let leased = leases.unreached().is_empty();
+    let held = leases.release(client).await;
+    if !leased || held.values().any(|held| *held == Held::Partial) {
+        return Ok(nothing);
+    }
+    Ok(ployz_core::patch::already_runs(
+        staged,
+        &live?.base(namespace),
+    ))
+}
+
+/// The Services of `live` with some copies running, but fewer than the newest one asks for.
+pub(crate) fn short(
+    live: &LiveServices<RpcError>,
+) -> BTreeSet<(Namespace, ServiceId, ServiceName)> {
+    (live.services().iter())
+        .filter_map(|service| {
+            let running: Vec<_> = (service.containers.iter())
+                .map(ServiceContainer::as_observation)
+                .filter(|copy| crate::deploy::is_active_runtime(&copy.runtime))
+                .collect();
+            let newest = &(running.iter().min_by_key(|copy| newest_first(copy))?).resolved_spec;
+            let ServiceMode::Replicated { replicas } = newest.mode else {
+                return None;
+            };
+            (running.len() < replicas.get() as usize).then(|| {
+                let namespace = service.identity.namespace.clone();
+                (namespace, service.service_id, newest.name.clone())
+            })
+        })
+        .collect()
+}
+
+/// Orders a Service's copies newest first, one out of routing after every routed one.
+fn newest_first(copy: &ContainerObservation) -> impl Ord + use<> {
+    let routed = copy.rotation == Some(CopyRotation::In);
+    std::cmp::Reverse((routed, copy.copy_gen(), copy.created_at_unix_nanos))
 }
 
 /// The copies whose specs say what their Service is now. A copy that stopped for good keeps
@@ -347,8 +427,8 @@ fn whole<'a>(running: &[&'a ContainerObservation]) -> Option<&'a ResolvedService
     whole.then_some(spec)
 }
 
-/// The specs a Namespace's copies run, Sealed values as their ciphertext: what a Patch
-/// lands on.
+/// The specs a Namespace's copies run, newest copy first and Sealed values as their
+/// ciphertext: what a Patch lands on.
 #[derive(Clone, Debug, Serialize)]
 pub struct Installed {
     pub specs: Vec<ResolvedServiceSpec>,

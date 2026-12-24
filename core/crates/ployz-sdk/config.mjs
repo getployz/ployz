@@ -1,4 +1,4 @@
-import { config_request, drop_shipped, edits_to, volume_birth, overlay_patch, patch_fragment, patch_from_fragment, sealed_digest, signed_lines, staged_files, stage_patch } from '#wasm';
+import { already_runs, config_request, drop_shipped, edits_to, volume_birth, overlay_patch, patch_fragment, patch_from_fragment, sealed_digest, signed_lines, staged_files, stage_patch } from '#wasm';
 
 const request = input => JSON.parse(config_request(JSON.stringify(input)));
 export const parseServiceSetting = (field, value) => request({ operation: 'parse_setting', value: { field, value } });
@@ -12,7 +12,8 @@ export const templateTokens = text => request({ operation: 'template_tokens', te
 export const namespaceForPlace = (project, environment) => request({ operation: 'namespace_for_place', project, environment });
 export const placeOf = namespace => request({ operation: 'place_of', namespace });
 export const environmentId = namespace => request({ operation: 'environment_id', namespace });
-export const overlayPatch = (patch, installed, complete) => JSON.parse(overlay_patch(JSON.stringify(patch), JSON.stringify(installed), complete));
+export const overlayPatch = (patch, installed, complete, copies) => JSON.parse(overlay_patch(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify(copies)));
+export const alreadyRuns = (patch, installed, complete, copies) => JSON.parse(already_runs(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify(copies)));
 export const stagePatch = (patch, action) => JSON.parse(stage_patch(JSON.stringify(patch), JSON.stringify(action)));
 export const patchFragment = patch => patch_fragment(JSON.stringify(patch));
 export const patchFromFragment = fragment => JSON.parse(patch_from_fragment(fragment));

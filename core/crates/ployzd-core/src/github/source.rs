@@ -119,7 +119,7 @@ impl GithubApi {
             compare
                 .path_segments_mut()
                 .expect("the API URL has a path")
-                .extend(["compare", &format!("{head}...{commit}")]);
+                .extend(["compare", &format!("{}...{commit}", head.commit)]);
             if let Some(bytes) = self.read(compare, commit, credential).await? {
                 let comparison: Comparison =
                     serde_json::from_slice(&bytes).map_err(|_| SourceError::Malformed)?;

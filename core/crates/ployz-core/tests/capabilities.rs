@@ -306,6 +306,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: the planner keeps a Container under a new placement only on a Machine advertising it, and replaces the Container on any other",
     ),
     (
+        "ployz.container.replicas.update.v1",
+        "gated: the planner records a new replica count on a Container it keeps only on a Machine advertising it, and leaves the old count on any other",
+    ),
+    (
         "ployz.serving.routes.live.v1",
         "refused legibly: a Deploy, Drain or status that reads routes through a daemon lacking it fails, naming that Server's refusal",
     ),

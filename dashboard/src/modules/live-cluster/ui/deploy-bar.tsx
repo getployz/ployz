@@ -48,6 +48,7 @@ export function conflictWords(conflict: PatchConflict): string {
     case "unread": return "A server that may run it didn't answer.";
     case "taken": return "A running service already has this name.";
     case "update_only": return "Its update settings deploy only with a change that starts a new copy.";
+    case "one_writer": return `Its volume ${conflict.kind.volume} takes one writer, so it runs one replica. Set its replicas to 1.`;
     case "invalid_configs": return `Its config files and mounts don't agree: ${conflict.kind.why}`;
     case "renamed": return `The servers run it under this name, but the change was staged for ${conflict.kind.staged}. Discard it and stage it again.`;
   }
@@ -150,7 +151,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
           <DialogTitle>Deploy {placeName(namespace)}</DialogTitle>
         </DialogHeader>
         <div className="-m-1 flex max-h-[60vh] flex-col gap-4 overflow-y-auto p-1">
-          {prepared.kind === "nothing" ? <p className="text-sm text-muted-foreground">Your servers already run everything staged.</p> : null}
+          {prepared.kind === "nothing" ? <p className="text-sm text-muted-foreground">Every server that answered already runs this.</p> : null}
           {prepared.kind === "conflicts" ? (
             <div role="alert" className="flex flex-col gap-2">
               <p className="text-sm text-destructive">Nothing can deploy until each of these is resolved.</p>

@@ -3,13 +3,15 @@
  * this visit's key with their passkey, which every visit asks again: the key lives in this page's memory only.
  */
 import type { Patch } from "@ployz/sdk";
+import { dropShipped } from "@ployz/sdk/config";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { stageDraftEditServerFn, stageGithubServiceServerFn } from "#/modules/drafts/drafts.functions";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { browserTermsServerFn, trustBrowserKeyServerFn } from "./live-cluster.functions";
 import { liveNamespaceQuery, liveNamespacesQuery } from "./live-cluster.queries";
-import { stagingQueryOptions } from "./staging.queries";
+import { ranStagingQueryOptions, stagingQueryOptions } from "./staging.queries";
+import { ranOf } from "./deploy-plan";
 import { approveVisit, type Fleet, openFleet } from "./live-cluster";
 import { toErrorMessage } from "#/lib/error-message";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
@@ -97,24 +99,38 @@ export function useLiveNamespaces() {
 /** A new Service as a person picks it from GitHub. */
 export type GithubPick = Omit<Parameters<typeof stageGithubServiceServerFn>[0]["data"], "organizationSlug" | "namespace">;
 
-/** The Environment's staged changes in Cloud's inbox, the ones `ployz diff` reads, and a way to stage another edit. */
+/**
+ * What is staged in Cloud's inbox and doesn't run yet, and a way to stage another edit. A staged change every Server
+ * already runs, whoever deployed it, is left out here and dropped from the inbox.
+ */
 export function useStaging(namespace: string) {
   const { organizationSlug } = useLiveCluster();
   const queryClient = useQueryClient();
+  const live = useLiveNamespace(namespace).data;
   const options = stagingQueryOptions(organizationSlug, namespace);
   const staging = useQuery(options);
+  const { patch, ran } = useMemo(() => {
+    const staged: Patch = staging.data?.patch ?? { namespace };
+    const ran = live === undefined ? null : ranOf(staged, live);
+    return { patch: ran === null ? staged : dropShipped(staged, ran, ran), ran };
+  }, [staging.data, live, namespace]);
+  const left = useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran)).data;
+  const { queryKey } = options;
+  useEffect(() => {
+    if (left !== undefined) queryClient.setQueryData(queryKey, (held) => held !== undefined && held.revision > left.revision ? held : left);
+  }, [left, queryClient, queryKey]);
   const stage = useMutation({
     /** Actions, or how to make them from the staging that stands when the edit is sent. */
     mutationFn: async (actions: ReadonlyArray<StageAction> | { fromLatest: (latest: Patch) => ReadonlyArray<StageAction> }) => {
       const sent = "fromLatest" in actions ? actions.fromLatest((await queryClient.fetchQuery({ ...options, staleTime: 0 })).patch) : actions;
-      return stageDraftEditServerFn({ data: { organizationSlug, namespace, actions: JSON.stringify(sent) } });
+      const all = ran === null ? sent : [{ ran: { patch: ran } }, ...sent];
+      return stageDraftEditServerFn({ data: { organizationSlug, namespace, actions: JSON.stringify(all) } });
     },
-    onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
+    onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
   });
   const stageFromGithub = useMutation({
     mutationFn: (pick: GithubPick) => stageGithubServiceServerFn({ data: { organizationSlug, namespace, ...pick } }),
-    onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
+    onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
   });
-  const patch: Patch = staging.data?.patch ?? { namespace };
   return { staging, patch, sources: staging.data?.sources, problem: staging.data?.problem ?? null, stage, stageFromGithub };
 }

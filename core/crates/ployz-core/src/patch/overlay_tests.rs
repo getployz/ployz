@@ -3,6 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::patch::Edit;
 use crate::patch::tests::{OLD, id, image, name, namespace, sealed, spec, text, var};
+use crate::{ContainerObservation, ContainerRuntimeObservation, CopyRotation, HealthObservation};
 use crate::{PruneScope, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceId};
 
 const NEW_PIN: &str =
@@ -27,8 +28,49 @@ fn edited(edits: Vec<Edit>) -> Patch {
     patch
 }
 
+/// A Cluster whose every copy serves.
 fn base(specs: &[ResolvedServiceSpec]) -> Base {
-    Base::of(specs, true)
+    let copies: Vec<_> = specs
+        .iter()
+        .map(|spec| copy(spec, serving(), None))
+        .collect();
+    Base::of(specs, true).observing(&copies)
+}
+
+fn serving() -> ContainerRuntimeObservation {
+    ContainerRuntimeObservation::Running {
+        health: HealthObservation::Healthy,
+    }
+}
+
+fn copy(
+    spec: &ResolvedServiceSpec,
+    runtime: ContainerRuntimeObservation,
+    rotation: Option<CopyRotation>,
+) -> ContainerObservation {
+    crate::ContainerObservationParts {
+        rotation,
+        r#gen: None,
+        container_id: crate::ContainerId::parse("c".repeat(64)).unwrap(),
+        display_name: "web".into(),
+        created_at_unix_nanos: 0,
+        machine_id: crate::MachineId::parse("1".repeat(32)).unwrap(),
+        namespace: namespace(),
+        kind: crate::ContainerKind::ServiceContainer,
+        runtime,
+        effective_healthcheck: None,
+        resolved_spec: spec.clone(),
+        address: None,
+        labels: Default::default(),
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+        handed_off: None,
+    }
+    .try_into()
+    .unwrap()
 }
 
 fn bump() -> Patch {
@@ -125,7 +167,7 @@ fn landing_on_its_own_result_settles_every_target() {
     let first = overlay(&bump(), &base(&[running(id('a'), &web())]));
     let mut deployed = only(&first).spec.clone();
     deployed.container.image = NEW_PIN.into();
-    let again = overlay(&bump(), &base(&[running(id('a'), &deployed)]));
+    let again = overlay(&bump(), &base(&vec![running(id('a'), &deployed); 2]));
     assert_eq!(kinds(&again), Vec::<&ConflictKind>::new());
     assert_eq!(only(&again).spec, deployed);
     assert!(only(&again).settled);
@@ -184,7 +226,7 @@ fn a_new_service_starts_once_and_then_settles_on_its_pin() {
     assert_eq!(only(&fresh).service_id, None);
 
     let started = spec("worker", NEW_PIN);
-    let again = overlay(&patch, &base(&[running(id('d'), &started)]));
+    let again = overlay(&patch, &base(&vec![running(id('d'), &started); 2]));
     assert_eq!(kinds(&again), Vec::<&ConflictKind>::new());
     assert_eq!(only(&again).service_id, Some(id('d')));
     assert_eq!(only(&again).spec, started);
@@ -306,4 +348,333 @@ fn a_change_naming_another_service_than_the_one_its_id_runs_is_a_conflict() {
     let landed = overlay(&removed, &running);
     assert!(landed.removals.is_empty(), "{landed:?}");
     assert_eq!(kinds(&landed).len(), 1);
+}
+
+fn copies(mut spec: RequestedServiceSpec, count: u32) -> RequestedServiceSpec {
+    spec.mode = crate::ServiceMode::Replicated {
+        replicas: count.try_into().unwrap(),
+    };
+    spec
+}
+
+fn scale(from: u32, to: u32) -> Edit {
+    let count = |count| crate::patch::Replicas::of(&copies(web(), count));
+    Edit::Replicas(crate::patch::Change {
+        from: count(from),
+        to: count(to),
+    })
+}
+
+/// A Server on an older release leaves the copies a scale kept on the old count.
+#[test]
+fn copies_that_differ_only_in_count_are_one_service_at_the_newest_count() {
+    let scaled = [
+        running(id('a'), &copies(web(), 2)),
+        running(id('a'), &copies(web(), 1)),
+    ];
+    for (edits, count, settled) in [
+        (vec![scale(2, 1)], 1, false),
+        (vec![scale(1, 2)], 2, false),
+        (vec![var("LOG_LEVEL", None, text("debug"))], 2, false),
+    ] {
+        let overlay = overlay(&edited(edits), &base(&scaled));
+        assert_eq!(kinds(&overlay), Vec::<&ConflictKind>::new());
+        assert_eq!(only(&overlay).spec.mode, copies(web(), count).mode);
+        assert_eq!(only(&overlay).settled, settled);
+    }
+}
+
+#[test]
+fn a_change_of_count_alone_deploys_until_every_copy_says_it() {
+    let one = running(id('a'), &copies(web(), 1));
+    let two = running(id('a'), &copies(web(), 2));
+    let patch = edited(vec![scale(1, 2)]);
+    assert!(!only(&overlay(&patch, &base(&[one]))).settled);
+    assert!(only(&overlay(&patch, &base(&[two.clone(), two]))).settled);
+}
+
+/// A scale records its count on the copy it keeps before the new ones start, so when they fail
+/// the copies say a count that doesn't run.
+#[test]
+fn a_change_whose_count_is_not_yet_serving_deploys_again() {
+    let patch = edited(vec![scale(1, 3)]);
+    let three = running(id('a'), &copies(web(), 3));
+    let mut spread = copies(web(), 3);
+    spread.regions = [("fsn", 2), ("hel", 1)]
+        .map(|(region, count)| {
+            (
+                crate::Region::parse(region).unwrap(),
+                std::num::NonZeroU32::new(count).unwrap(),
+            )
+        })
+        .into();
+    let to_regions = edited(vec![Edit::Replicas(crate::patch::Change {
+        from: crate::patch::Replicas::of(&copies(web(), 1)),
+        to: crate::patch::Replicas::of(&spread),
+    })]);
+    let spread = running(id('a'), &spread);
+    let mut everywhere = web();
+    everywhere.mode = crate::ServiceMode::Global;
+    let to_global = edited(vec![Edit::Replicas(crate::patch::Change {
+        from: crate::patch::Replicas::of(&copies(web(), 1)),
+        to: crate::patch::Replicas::of(&everywhere),
+    })]);
+    let everywhere = running(id('a'), &everywhere);
+    let up = |spec: &ResolvedServiceSpec| copy(spec, serving(), Some(CopyRotation::In));
+    let exited = |spec: &ResolvedServiceSpec| {
+        copy(spec, ContainerRuntimeObservation::Exited { code: 1 }, None)
+    };
+    let pending = copy(&three, serving(), Some(CopyRotation::Pending));
+    for (why, patch, copies, complete, settled) in [
+        ("all serve", &patch, vec![up(&three); 3], true, true),
+        ("one of three serves", &patch, vec![up(&three)], true, false),
+        (
+            "two crashed",
+            &patch,
+            vec![up(&three), exited(&three), exited(&three)],
+            true,
+            false,
+        ),
+        (
+            "one takes no traffic yet",
+            &patch,
+            vec![up(&three), up(&three), pending],
+            true,
+            false,
+        ),
+        (
+            "short with a Server away",
+            &patch,
+            vec![up(&three)],
+            false,
+            false,
+        ),
+        (
+            "full with a Server away",
+            &patch,
+            vec![up(&three); 3],
+            false,
+            true,
+        ),
+        (
+            "a person stopped it",
+            &patch,
+            vec![exited(&three)],
+            true,
+            true,
+        ),
+        (
+            "one too many serves, as while a scale down removes it",
+            &patch,
+            vec![up(&three); 4],
+            true,
+            false,
+        ),
+        (
+            "a region is short",
+            &to_regions,
+            vec![up(&spread); 2],
+            true,
+            false,
+        ),
+        (
+            "every region is full",
+            &to_regions,
+            vec![up(&spread); 3],
+            true,
+            true,
+        ),
+        (
+            "on every Server",
+            &to_global,
+            vec![up(&everywhere)],
+            true,
+            true,
+        ),
+    ] {
+        let specs: Vec<_> = copies
+            .iter()
+            .map(|copy| copy.resolved_spec.clone())
+            .collect();
+        let base = Base::of(&specs, complete).observing(&copies);
+        assert_eq!(only(&overlay(patch, &base)).settled, settled, "{why}");
+    }
+    let unobserved = Base::of([&three], true);
+    assert!(!only(&overlay(&patch, &unobserved)).settled);
+}
+
+/// Someone else may have deployed it: staging only holds what differs from what runs.
+#[test]
+fn staging_drops_only_what_every_copy_already_runs() {
+    let new_image = image(OLD, "nginx:1.29-alpine");
+    let app_toml = Edit::Config {
+        name: "app.toml".into(),
+        from: None,
+        to: Some(b"port = 80".to_vec()),
+    };
+    let one = copies(web(), 1);
+    let two = copies(web(), 2);
+    let mut pinned = one.clone();
+    pinned.container.image = NEW_PIN.into();
+    let mut configured = one.clone();
+    let staged = edited(vec![app_toml.clone()]);
+    let ServiceChange::Edit { edits, .. } = &staged.services()[&id('a')] else {
+        panic!("an edit");
+    };
+    let _ = super::super::land_edits(edits, &mut configured);
+    let full = |spec: &RequestedServiceSpec, count| vec![running(id('a'), spec); count];
+    for (why, edits, specs, complete, left) in [
+        ("it runs", vec![scale(1, 2)], full(&two, 2), true, vec![]),
+        (
+            "a Server didn't answer",
+            vec![scale(1, 2)],
+            full(&two, 2),
+            false,
+            vec![scale(1, 2)],
+        ),
+        (
+            "one of two serves",
+            vec![scale(1, 2)],
+            full(&two, 1),
+            true,
+            vec![scale(1, 2)],
+        ),
+        (
+            "a kept copy says the old count",
+            vec![scale(1, 2)],
+            vec![running(id('a'), &two), running(id('a'), &one)],
+            true,
+            vec![scale(1, 2)],
+        ),
+        (
+            "the count runs and the image doesn't",
+            vec![scale(1, 2), new_image.clone()],
+            full(&two, 2),
+            true,
+            vec![new_image.clone()],
+        ),
+        (
+            "one copy runs the old image",
+            vec![new_image.clone()],
+            vec![
+                running(id('a'), &copies(pinned.clone(), 2)),
+                running(id('a'), &two),
+            ],
+            true,
+            vec![new_image.clone()],
+        ),
+        (
+            "the tag runs, pinned",
+            vec![new_image],
+            full(&pinned, 1),
+            true,
+            vec![],
+        ),
+        (
+            "a third value runs",
+            vec![scale(1, 2)],
+            full(&copies(web(), 3), 3),
+            true,
+            vec![scale(1, 2)],
+        ),
+        (
+            "a config file runs",
+            vec![app_toml.clone()],
+            full(&configured, 1),
+            true,
+            vec![],
+        ),
+        (
+            "a config file doesn't",
+            vec![app_toml.clone()],
+            full(&one, 1),
+            true,
+            vec![app_toml],
+        ),
+    ] {
+        let copies: Vec<_> = (specs.iter())
+            .map(|spec| copy(spec, serving(), Some(CopyRotation::In)))
+            .collect();
+        let base = Base::of(&specs, complete).observing(&copies);
+        let mut staging = edited(edits);
+        let done = already_runs(&staging, &base);
+        super::super::drop_shipped(&mut staging, &done, &done);
+        assert_eq!(staging, edited(left), "{why}");
+    }
+
+    let mut staging = Patch::empty(namespace());
+    staging.remove(id('a'), name("web"));
+    staging.remove(id('b'), name("cron"));
+    staging.put_new(web());
+    let mut other = web();
+    other.name = name("api");
+    staging.put_new(other);
+    let done = already_runs(
+        &staging,
+        &base(&[running(id('a'), &web()), running(id('a'), &web())]),
+    );
+    super::super::drop_shipped(&mut staging, &done, &done);
+    assert!(staging.services().keys().eq([&id('a')]), "cron is gone");
+    assert!(
+        (staging.new_services().iter()).all(|draft| draft.name == name("api")),
+        "web runs as drafted"
+    );
+}
+
+#[test]
+fn a_change_that_adds_a_copy_on_a_size_limited_volume_is_refused() {
+    let mounting = |kind: &str, shared: bool, count: u32| {
+        let mut db = serde_json::to_value(copies(web(), count)).unwrap();
+        db["volumes"] = json!([{"reference": "data", "source": {
+            "kind": kind, "name": "data", "maximum_bytes": 1024, "driver": {"name": "local", "options": {}}, "labels": {},
+        }}]);
+        db["mounts"] = json!([{"volume": "data", "target": "/data"}]);
+        let mut db: RequestedServiceSpec = serde_json::from_value(db).unwrap();
+        if shared {
+            db.container.shared_writes = db
+                .volume_graph()
+                .volumes()
+                .iter()
+                .map(|volume| volume.reference.clone())
+                .collect();
+        }
+        db.mount_graph = db.mount_graph.scope_to_namespace(&namespace()).unwrap();
+        db
+    };
+    let refused = [&ConflictKind::OneWriter {
+        volume: "data".into(),
+    }];
+    let debug = || var("LOG_LEVEL", None, text("debug"));
+    let limited = |count| mounting("provisioned", false, count);
+    for (why, runs, copies, edit, expected) in [
+        ("scaled up", limited(1), 1, scale(1, 2), true),
+        ("scaled up again", limited(2), 2, scale(2, 3), true),
+        ("scaled down", limited(2), 1, scale(2, 1), false),
+        ("already runs both", limited(2), 2, debug(), false),
+        ("one of both is down", limited(2), 1, debug(), false),
+        (
+            "shared",
+            mounting("provisioned", true, 1),
+            1,
+            scale(1, 2),
+            false,
+        ),
+        (
+            "no size limit",
+            mounting("ordinary", false, 1),
+            1,
+            scale(1, 2),
+            false,
+        ),
+    ] {
+        let overlay = overlay(
+            &edited(vec![edit]),
+            &base(&vec![running(id('a'), &runs); copies]),
+        );
+        assert_eq!(kinds(&overlay) == refused, expected, "{why}: {overlay:?}");
+        assert_eq!(overlay.targets.is_empty(), expected, "{why}");
+    }
+    let mut patch = Patch::empty(namespace());
+    patch.put_new(mounting("provisioned", false, 2));
+    assert_eq!(kinds(&overlay(&patch, &base(&[]))), refused);
 }

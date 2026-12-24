@@ -88,7 +88,7 @@ const drive = ({ data }: Asked, deploy: () => Effect.Effect<Ended>) => harness.r
   Effect.provideService(OrganizationRuntime, servers(deploy)),
 ));
 const deployed = (type: "success" | "failed", services: Record<string, string>, more: Partial<Extract<Ended, { status: "deployed" }>> = {}) => asTestDouble<Ended>()({
-  status: "deployed", partial: [], unreached: [], ...more,
+  status: "deployed", partial: [], unreached: [], left_behind: [], ...more,
   outcome: { type, completed: [], services: Object.entries(services).map(([service, result]) => ({ service, result })) },
 } as Partial<Ended>);
 
@@ -115,7 +115,7 @@ it("joins the ask that waits, and lets one more wait behind a build that already
   expect(asked()).toHaveLength(2);
   const time = expect.stringMatching(/^\d{4}-\d\d-\d\dT/);
   expect(await call("service_ship_status")).toMatchObject({ state: "waiting", at: time, last: { state: "live", commit: HEAD, at: time } });
-  await drive(lastAsk(), () => Effect.succeed({ status: "unchanged" }));
+  await drive(lastAsk(), () => Effect.succeed({ status: "unchanged", left_behind: [] }));
   expect(await call("service_ship_status")).toMatchObject({ state: "unchanged", commit: HEAD });
 });
 
