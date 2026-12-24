@@ -26,10 +26,10 @@ agent or a link offers: **Stage** takes one into the draft. An agent never stage
 
 ## Deploy your changes
 
-1. In the bottom bar, click **Deploy**.
-2. Read what changes, a line per service, and any warning that one will be able to read another's
-   secrets. **Details** has everything your passkey signs.
-3. Approve with your passkey. Each deploy asks once.
+1. To see what changes, click **Details** in the bottom bar. Open a service's line for everything
+   your passkey signs.
+2. Click **Deploy** and approve with your passkey. If something needs a look, such as a conflict or
+   a service that will be able to read another's secrets, **Deploy** opens **Details** first.
 
 Your servers then run it, even if you close the tab: Ployz Cloud does only what you signed. A
 change leaves the draft once every server that needs it runs it, whoever deployed it. If a deploy is

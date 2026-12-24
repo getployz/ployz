@@ -1,7 +1,7 @@
-/** @data-source remote: an Environment's staged changes in Cloud's draft_patch inbox, the ones `ployz diff` reads; streamed by the canvas loader, stale after 5 seconds and polled every 10 because the CLI and agents stage there too, and replaced by each edit's saved answer */
+/** @data-source remote: an Environment's staged changes in Cloud's draft_patch inbox, the ones `ployz diff` reads; streamed by the canvas loader, stale after 5 seconds and polled every 10 because the CLI and agents stage there too, and replaced by each edit's saved answer; and the digest each staged tag names now, read from its registry when a person reaches for Deploy and used for 10 seconds */
 import type { Patch } from "@ployz/sdk";
 import { queryOptions } from "@tanstack/react-query";
-import { dropRanStagingServerFn, environmentStagingServerFn } from "./live-cluster.functions";
+import { dropRanStagingServerFn, environmentStagingServerFn, pinTagsServerFn } from "./live-cluster.functions";
 
 export function stagingQueryOptions(organizationSlug: string, namespace: string) {
   return queryOptions({
@@ -21,5 +21,13 @@ export function ranStagingQueryOptions(organizationSlug: string, namespace: stri
     staleTime: 0,
     retry: false,
     refetchInterval: 10_000,
+  });
+}
+
+export function tagPinsQueryOptions(organizationSlug: string, tags: ReadonlyArray<string>) {
+  return queryOptions({
+    queryKey: ["tag-pins", organizationSlug, tags] as const,
+    queryFn: () => tags.length === 0 ? [] : pinTagsServerFn({ data: { organizationSlug, tags: [...tags] } }),
+    staleTime: 10_000,
   });
 }

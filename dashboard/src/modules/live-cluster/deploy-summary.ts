@@ -1,12 +1,19 @@
 /**
  * A Deploy as a person reads it in two seconds: one line per Service naming every kind of change, and a sentence for
- * each secret of another Service it hands over. The signed lines themselves are under Details.
+ * each secret of another Service it hands over.
  */
 import type { ContainerResources, Patch, PatchEdit, PatchReplicas, PortPublication, RequestedServiceSpec, RowKind, RowOp, ServiceContainerSpec, SignedLine } from "@ployz/sdk";
 import { FIELD_NAMES, holdsSecret, type Piece, plain } from "#/modules/drafts/patch-summary";
 
 type Words = ReadonlyArray<Piece>;
-export type ServiceSummary = { readonly key: string; readonly service: string; readonly removed: boolean; readonly changes: ReadonlyArray<Words> };
+export type ServiceSummary = {
+  readonly key: string;
+  readonly service: string;
+  readonly removed: boolean;
+  readonly changes: ReadonlyArray<Words>;
+  /** Each line signed for it. */
+  readonly lines: ReadonlyArray<SignedLine>;
+};
 
 const said = (text: string): Piece => ({ kind: "said", text });
 const value = (text: string): Piece => ({ kind: "text", text: plain(text) });
@@ -165,25 +172,13 @@ function signed(line: FieldLine): Signed {
 /** Whether `line` unsets its value. A value can read "-" too, so the edit decides when it is found. */
 const unset = ({ field, to }: FieldLine, { keeps, unsets }: Staged) => unsets.has(field) || (to === "-" && !keeps.has(field));
 
-const hiddenAddress = ({ hidden_host, to }: FieldLine) => hidden_host === undefined ? ""
-  : hidden_host === "secret" && to.includes("(host: ") ? " (its address may be hidden)" : " (its address is hidden)";
+const named = (kind: string, lines: ReadonlyArray<Signed>, staged: Staged): Words[] =>
+  counted(kind, lines.map(({ part, line }) => ({ name: part, gone: !staged.isNew && unset(line, staged) })));
 
-/** Each named thing a running Service's lines change, with one that hides an address apart from the count. */
-function namedChanges(kind: string, lines: ReadonlyArray<Signed>, staged: Staged): Words[] {
-  const [hides, plainly] = [lines.filter(({ line }) => hiddenAddress(line) !== ""), lines.filter(({ line }) => hiddenAddress(line) === "")];
-  return [
-    ...counted(kind, plainly.map(({ part, line }) => ({ name: part, gone: unset(line, staged) }))),
-    ...hides.map(({ part, line }) => [said(`${kind} `), value(part), said(hiddenAddress(line))]),
-  ];
-}
-
-/** The variables signed. Only a running Service's had an address that a secret can hide. */
-function variables(lines: ReadonlyArray<Signed>, staged: Staged): Words[] {
-  return staged.isNew ? counted("variable", lines.map(({ part }) => ({ name: part, gone: false }))) : namedChanges("variable", lines, staged);
-}
+const variables: Phrases = (lines, staged) => named("variable", lines, staged);
 
 function configFiles(lines: ReadonlyArray<Signed>, staged: Staged): Words[] {
-  if (!staged.isNew) return namedChanges("config file", lines, staged);
+  if (!staged.isNew) return named("config file", lines, staged);
   const files = new Set(lines.map(({ part }) => part.split(".", 1)[0] ?? part));
   return counted("config file", [...files].map((index) => ({ name: staged.configs[Number(index)]?.name ?? index, gone: false })));
 }
@@ -275,8 +270,7 @@ function changesIn(lines: ReadonlyArray<SignedLine>, staged: Staged): Words[] {
     const words: string | Phrases | undefined = isSetting(setting) ? SETTINGS[setting] : undefined;
     if (words === undefined) return [ownName(setting)];
     if (words instanceof Function) return words(of, staged, settings);
-    const hides = staged.isNew ? "" : of.map(({ line }) => hiddenAddress(line)).find((note) => note !== "") ?? "";
-    return [[said(words + hides)]];
+    return [[said(words)]];
   });
   return [...new Map(changes.map((words) => [JSON.stringify(words), words])).values()];
 }
@@ -287,13 +281,13 @@ function changesIn(lines: ReadonlyArray<SignedLine>, staged: Staged): Words[] {
  */
 export function summarizeDeploy(patch: Patch, lines: ReadonlyArray<SignedLine>): ServiceSummary[] {
   const running = Object.entries(patch.services ?? {}).map(([key, change]): ServiceSummary => {
-    if ("remove" in change) return { key, service: change.remove.name, removed: true, changes: [[said("removed")]] };
     const own = lines.filter(({ service }) => service.state !== "new" && key.startsWith(service.id));
-    return { key, service: change.edit.name, removed: false, changes: changesIn(own, ofEdits(change.edit.edits)) };
+    if ("remove" in change) return { key, service: change.remove.name, removed: true, changes: [[said("removed")]], lines: own };
+    return { key, service: change.edit.name, removed: false, changes: changesIn(own, ofEdits(change.edit.edits)), lines: own };
   });
   const added = (patch.new ?? []).map((spec): ServiceSummary => {
     const own = lines.filter(({ service }) => service.state === "new" && service.name === spec.name);
-    return { key: `new:${spec.name}`, service: spec.name, removed: false, changes: [[said("new")], ...changesIn(own, ofNew(spec))] };
+    return { key: `new:${spec.name}`, service: spec.name, removed: false, changes: [[said("new")], ...changesIn(own, ofNew(spec))], lines: own };
   });
   return [...running, ...added];
 }
@@ -302,13 +296,22 @@ const SOME = 2;
 const secretNames = (keys: ReadonlyArray<string>, otherwise: string): Words =>
   keys.length === 0 || keys.length > SOME ? [said(otherwise)] : keys.flatMap((key, index) => [...(index === 0 ? [] : [said(" and ")]), value(key)]);
 
-/** Each secret of another Service a change hands over, in one sentence. `silent` names the Servers that didn't answer. */
+/** The setting of a running Service whose new value hides which address it reaches. */
+function hiddenAddress(line: FieldLine): Words[] {
+  if (line.hidden_host === undefined || line.service.state === "new") return [];
+  const { setting, part } = signed(line);
+  const hides = line.hidden_host === "secret" && line.to.includes("(host: ") ? " may hide its address." : " hides its address.";
+  return [[said(`${line.service.name}'s `), ...(part === "" ? ownName(setting) : [value(part)]), said(hides)]];
+}
+
+/** Each secret of another Service a change hands over, and each address a secret hides, in one sentence. `silent` names the Servers that didn't answer. */
 export function secretWarnings(patch: Patch, lines: ReadonlyArray<SignedLine>, silent: ReadonlyArray<string>): Words[] {
   const startsInThisDeploy = (owner: string) => (patch.new ?? []).some(({ name }) => name === owner);
   const sentences = lines.flatMap((line): Words[] => {
     const reads = (...rest: ReadonlyArray<Piece>): Words[] => [[said(`${line.service.name} will be able to read `), ...rest]];
     switch (line.kind) {
       case "field":
+        return hiddenAddress(line);
       case "removed":
         return [];
       case "opens":

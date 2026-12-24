@@ -94,14 +94,6 @@ describe("a Deploy's line for a running Service", () => {
     expect(ports([host(5432, "127.0.0.1")], [host(5432, "10.0.0.5"), host(5432, "127.0.0.1"), host(80)])).toEqual(["web: port 5432 settings, port 80"]);
   });
 
-  it("says a variable whose address a secret hides, beside a count of the rest", () => {
-    const variable = (key: string, to: Extract<PatchEdit, { var: unknown }>["var"]["to"]): PatchEdit => ({ var: { key, from: "https://api.shop.com/x", to } });
-    const hides = "(its address is hidden)";
-    expect(lineOf(editing(variable("URL", { template: ["https://", SECRET, "/x"] })))).toEqual([`web: variable URL ${hides}`]);
-    expect(lineOf(editing(variable("A", "1"), variable("B", "2"), variable("URL", SECRET)))).toEqual([`web: 2 variables, variable URL ${hides}`]);
-    expect(lineOf(editing(variable("URL", { template: ["postgres://u:", SECRET, "@db/x"] })))).toEqual(["web: variable URL (its address may be hidden)"]);
-  });
-
   it("says a count the copies disagree on, which no edit holds", () => {
     const running = (replicas: number) => asTestDouble<ResolvedServiceSpec>()({
       name: "web", service_id: WEB, mode: { mode: "replicated", replicas }, container: { image: "nginx:1.27", pull_policy: "missing", restart: { name: "unless-stopped" } },
@@ -165,6 +157,14 @@ describe("a Deploy's warnings", () => {
   it("says nothing of a secret that starts in the same Deploy, as a template's do", () => {
     const patch = { namespace: "shop--production", new: [asTestDouble<RequestedServiceSpec>()({ name: "db" })] };
     expect(warned({ kind: "reads", service: { state: "new", name: "web" }, owner: "db", keys }, [], patch)).toEqual([]);
+  });
+
+  it("says a variable whose address a secret hides, though the Service's line counts it", () => {
+    const variable = (key: string, to: Extract<PatchEdit, { var: unknown }>["var"]["to"]): PatchEdit => ({ var: { key, from: "https://api.shop.com/x", to } });
+    const hidden = (...changes: PatchEdit[]) => secretWarnings(editing(...changes), signedFor(editing(...changes)).filter(({ kind }) => kind === "field"), []).map(read);
+    expect(hidden(variable("URL", { template: ["https://", SECRET, "/x"] }))).toEqual(["web's URL hides its address."]);
+    expect(hidden(variable("A", "1"), variable("URL", SECRET))).toEqual(["web's URL hides its address."]);
+    expect(hidden(variable("URL", { template: ["postgres://u:", SECRET, "@db/x"] }))).toEqual(["web's URL may hide its address."]);
   });
 
   it("counts more secrets than a person reads at a glance", () => {
