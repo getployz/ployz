@@ -64,8 +64,8 @@ from each line the same way (see [Good to know](#good-to-know)). It works live a
 
 ## Ask an agent
 
-The [Ployz agent](../account/agent-sidebar.md) and [Remote MCP](../account/connect-an-agent.md)
-read a service's newest lines from each server through the `logs` tool, every variable value
+[Remote MCP](../account/connect-an-agent.md)
+reads a service's newest lines from each server through the `logs` tool, every variable value
 scrubbed. Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
 
 ## Logs sent to Ployz Cloud

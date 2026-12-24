@@ -87,7 +87,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 ## More
 
 - [Production checklist](production-checklist.md): before you move real users
-- [The Ployz agent](account/agent-sidebar.md): ask the dashboard's agent to look around or deploy, and deploy what it staged
+- [The Ployz agent](account/agent-sidebar.md): ask the dashboard's agent how Ployz works, or about uptime, analytics and members
 - [Connect an agent to Ployz Cloud](account/connect-an-agent.md): add Ployz to claude.ai, ChatGPT or another MCP app through Remote MCP
 - [CLI and coding agents](cli/overview.md): install the CLI, set up your coding agent, MCP tools, tokens for CI
 - [CLI reference](reference/cli/ployz.md): every command and flag
