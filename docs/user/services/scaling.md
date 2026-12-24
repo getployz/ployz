@@ -105,10 +105,14 @@ To bring services back:
    list doesn't arrive: only the services with a volume on it aren't attempted, where before the
    whole deploy failed. Any service fails before it changes anything when the deploy
    can't read which replicas that server runs.
+   If Ployz is stopped or frozen on a server that is still on, or
+   [large packets to it are dropped](../troubleshooting/servers.md#large-packets-to-a-server-are-dropped),
+   no server can confirm new routes. A service with a domain then fails before any new replica
+   starts, as in `Ployz isn't answering on web-3`. Run `sudo systemctl restart ployz` there, or turn
+   that server off, and deploy again.
+
    A server the others still count as online is skipped the same way when it doesn't answer
-   within 10 seconds: Ployz is stopped or frozen there, it is overloaded, or
-   [large packets to it are dropped](../troubleshooting/servers.md#large-packets-to-a-server-are-dropped).
-   A server that answers within 10 seconds, however slowly, is deployed as usual. A skipped
+   within 10 seconds. One that answers in time, however slowly, is deployed as usual. A skipped
    server's replicas start on your other servers. Each service whose replicas moved says so on its
    row, as in `switched 1/1; web-3 skipped, copies started on web-1, any copy on web-3 still answers`,
    and `--json` lists a `moved_off` warning naming the service, the skipped server and where its
@@ -121,7 +125,6 @@ To bring services back:
    requests, except to one with no new replica beside it on its server. The deploy names each one
    by the CONTAINER ID column of `docker ps` on that server, and exits 3, like
    `my-app--production/web copy 3f9c1e2a7b04 left running on web-1, no longer serving (proxy on web-3 did not confirm). The next deploy removes it.`
-   Another deploy while Ployz is still stopped there leaves them running and names them again.
    Once web-3 answers, `ployz deploy` removes them, even with nothing new to ship.
 2. When the server comes back, its replicas start again. Within a few minutes it takes each
    replica the deploy in step 1 replaced out of traffic, but the replica keeps running until your

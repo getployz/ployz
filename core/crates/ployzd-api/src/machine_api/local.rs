@@ -1012,7 +1012,6 @@ impl MachineRpc for MachineService {
             .await
         {
             Ok(_) => {
-                // A stop-first deploy asks this before it takes the old copy out.
                 if let ployz_core::ContainerWant::Running {
                     container: ployz_core::RunTarget::New(new),
                     ..

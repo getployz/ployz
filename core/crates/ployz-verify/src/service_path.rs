@@ -148,7 +148,6 @@ pub(crate) struct Deploy {
     waiting: bool,
     /// Versions failed deploys left serving since the proxy could last confirm one.
     left: u8,
-    // Branches taken, for coverage.
     failed: bool,
     refused: bool,
 }
