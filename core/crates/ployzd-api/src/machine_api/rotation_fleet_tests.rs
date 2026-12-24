@@ -840,16 +840,34 @@ fn gone(container: ContainerId) -> ContainerWant {
         .unwrap()
 }
 
-/// `want` sent to `node` over the wire, answered or refused.
-async fn ensure_answer(node: &Node, want: ContainerWant) -> RpcResponse {
-    let request = op::EnsureContainer::into_request(EnsureContainerRequest {
+fn ensure_request(want: ContainerWant) -> ployz_core::RpcRequest {
+    op::EnsureContainer::into_request(EnsureContainerRequest {
         deploy_lease: None,
         want,
         rule: None,
         versions: Vec::new(),
+    })
+}
+
+async fn deploy_history(node: &Node, spec: &ResolvedServiceSpec) -> ployz_core::DeployHistory {
+    let request = op::ListDeployHistory::into_request(ployz_core::ListDeployHistoryRequest {
+        service_id: spec.service_id,
     });
     node.service
-        .ensure_container(Request::new(request.encode().unwrap()))
+        .list_deploy_history(Request::new(request.encode().unwrap()))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap()
+        .decode::<op::ListDeployHistory>()
+        .unwrap()
+}
+
+/// `want` sent to `node` over the wire, answered or refused.
+async fn ensure_answer(node: &Node, want: ContainerWant) -> RpcResponse {
+    node.service
+        .ensure_container(Request::new(ensure_request(want).encode().unwrap()))
         .answered()
         .await
         .unwrap()
@@ -1224,7 +1242,9 @@ async fn a_server_that_is_off_holds_back_no_copy_and_vouches_for_none() {
 }
 
 /// Ployz stopped or frozen on a Server that still answers pings keeps every proxy from
-/// confirming a new route, so a copy started for one would only be left serving.
+/// confirming a new route, so a copy started for one would only be left serving. The refusal
+/// and its retries leave the Service's deploy history as it was, and a caller admission
+/// refuses anyway isn't told which Server is silent.
 #[tokio::test]
 async fn a_silent_ployz_on_a_server_that_answers_pings_refuses_a_routed_copy_before_it_starts() {
     let mut fleet = Fleet::with_servers(3).await;
@@ -1238,6 +1258,17 @@ async fn a_silent_ployz_on_a_server_that_answers_pings_refuses_a_routed_copy_bef
         ..spec("worker")
     };
     let silent = fleet.node(2).row.name.clone();
+    for key in ["first", "second"] {
+        present(&ensure(fleet.node(0), new(key, spec("api"))).await);
+    }
+    let shipped = deploy_history(fleet.node(0), &spec("api")).await;
+    assert_eq!(shipped.deploys.len(), 2);
+    let creates = |node: &Node| {
+        (node.requests().iter())
+            .filter(|(_, path)| path.contains("/containers/create"))
+            .count()
+    };
+    let created = creates(fleet.node(0));
     fleet.unheard(0, 2, true);
 
     let node = fleet.node(0);
@@ -1256,7 +1287,11 @@ async fn a_silent_ployz_on_a_server_that_answers_pings_refuses_a_routed_copy_bef
         .into_inner()
         .decode_response()
         .unwrap();
-    for reply in [checked, ensure_answer(node, wanted.clone()).await] {
+    let mut replies = vec![checked];
+    for _ in 0..3 {
+        replies.push(ensure_answer(node, wanted.clone()).await);
+    }
+    for reply in replies {
         let RpcResponseBody::Error(error) = &reply.body else {
             panic!("expected a refusal, got {reply:?}");
         };
@@ -1266,7 +1301,16 @@ async fn a_silent_ployz_on_a_server_that_answers_pings_refuses_a_routed_copy_bef
             "{error:?}"
         );
     }
-    assert!(!(node.requests().iter()).any(|(_, path)| path.contains("/containers/create")));
+    assert_eq!(creates(node), created);
+    assert_eq!(deploy_history(node, &spec("api")).await, shipped);
+
+    let mut stranger = Request::new(ensure_request(wanted.clone()).encode().unwrap());
+    (stranger.metadata_mut()).insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
+    let Err(refusal) = node.service.ensure_container(stranger).answered().await else {
+        panic!("expected admission to refuse a caller nothing signed for");
+    };
+    assert_eq!(refusal.code(), tonic::Code::PermissionDenied);
+    assert!(!refusal.message().contains(silent.as_str()), "{refusal:?}");
     present(&ensure(node, new("unrouted", unrouted)).await);
 
     fleet.unheard(0, 2, false);

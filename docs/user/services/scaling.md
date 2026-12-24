@@ -111,7 +111,7 @@ To bring services back:
    starts, as in `Ployz isn't answering on web-3`. Run `sudo systemctl restart ployz` there, or turn
    that server off, and deploy again.
 
-   A server the others still count as online is skipped the same way when it doesn't answer
+   A service without a domain skips an online server the same way when it doesn't answer
    within 10 seconds. One that answers in time, however slowly, is deployed as usual. A skipped
    server's replicas start on your other servers. Each service whose replicas moved says so on its
    row, as in `switched 1/1; web-3 skipped, copies started on web-1, any copy on web-3 still answers`,

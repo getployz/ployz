@@ -1415,12 +1415,7 @@ impl MachineService {
     ) -> Answer {
         let creation = Creation::of(&request.want);
         let admitted = match local
-            .admit_spec(
-                &request.want,
-                request.rule.as_deref(),
-                &request.versions,
-                ployzd_core::machine::Admit::Record,
-            )
+            .admit_ensure(&request.want, request.rule.as_deref(), &request.versions)
             .await
         {
             Ok(admitted) => admitted,

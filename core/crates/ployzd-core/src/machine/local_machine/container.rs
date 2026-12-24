@@ -14,7 +14,9 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use tracing::Instrument as _;
 
-use ployz_core::authority::{Signed, VolumeDeleteApproval, version::MAX_PRESENTED};
+use ployz_core::authority::{
+    RuleProof, ServiceVersion, Signed, VolumeDeleteApproval, version::MAX_PRESENTED,
+};
 use ployz_core::{
     AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
     ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
@@ -35,7 +37,7 @@ use ployz_core::{
 
 use super::super::ingress::{admit_door, admit_router, admit_unreserved};
 use super::{
-    AdmittedSpec, Error, LocalMachine, Scope, SwitchGuard,
+    Admit, AdmittedSpec, Error, LocalMachine, Scope, SwitchGuard,
     turns::{Installed, ServiceTurn},
 };
 use crate::docker::{
@@ -1459,6 +1461,43 @@ impl LocalMachine {
         .await
     }
 
+    /// Admit `want` before it is carried out, and refuse a new copy no proxy here could
+    /// confirm. That refusal comes before admission records anything, and only to a caller
+    /// admission would let through, since it names the silent Servers.
+    ///
+    /// # Errors
+    /// As [`Self::admit_spec`] and [`Self::require_confirmable_routes`].
+    pub async fn admit_ensure(
+        &self,
+        want: &ContainerWant,
+        rule: Option<&RuleProof>,
+        versions: &[Signed<ServiceVersion>],
+    ) -> Result<Option<AdmittedSpec>, Error> {
+        if let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = want
+            && new.resolved_spec.publishes_hostname()
+            && !self.holding_up_routes().is_empty()
+            && let Ok(Some(checked)) =
+                Box::pin(self.admit_spec(want, rule, versions, Admit::CheckWithoutPull)).await
+        {
+            let now = self
+                .container_now(&ContainerLocator::Key(new.slot.clone()))
+                .await?;
+            let step = plan_container(
+                want.clone(),
+                &now,
+                &self.record().phase(),
+                checked.admission(),
+            );
+            if let ContainerStep::CreateAndStart(new) = step {
+                self.require_confirmable_routes(&new.resolved_spec).await?;
+            }
+        }
+        self.admit_spec(want, rule, versions, Admit::Record).await
+    }
+
     /// Make one Container match `want` and answer with what is then observed.
     ///
     /// A Leave stops and removes every copy itself, and this call answers exactly
@@ -2335,7 +2374,6 @@ impl LocalMachine {
         let containers = self.docker()?;
         let record = self.record();
         let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
-        self.require_confirmable_routes(spec).await?;
         // Before its Volumes are ensured, so a refused preview leaves nothing here.
         ployz_core::authority::admit_preview(
             &machine.id,

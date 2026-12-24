@@ -84,8 +84,8 @@ and says why. When several services stopped partway, it names each one.
 ## When a server is cut off during a deploy
 
 For a service with a domain, Ployz takes the last serving replica out of traffic once every server
-has loaded the new routes. While a server doesn't answer, visitors to your other servers get the
-new version. The old replicas keep running, since the cut-off server may still use them. Once it's
+has loaded the new routes. While one is cut off, visitors to your other servers get the new
+version. The old replicas keep running, since the cut-off server may still use them. Once it's
 back, run `ployz deploy`.
 
 Ployz waits up to five minutes, then keeps the new replicas, exits 3 and names each old one it
