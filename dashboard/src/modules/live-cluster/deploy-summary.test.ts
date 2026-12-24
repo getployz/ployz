@@ -13,9 +13,10 @@ const lineOf = (patch: Patch, lines: ReadonlyArray<SignedLine> = []) =>
   summarizeDeploy(patch, lines).map(({ service, changes }) => `${service}: ${changes.map(read).join(", ")}`);
 const editing = (...edits: PatchEdit[]): Patch => ({ namespace: "shop--production", services: { [WEB]: { edit: { name: "web", edits } } } });
 
-const domain = (hostname: string, container_port = 80): PortPublication => ({ mode: "ingress", hostname, load_balancer_port: 443, container_port, http_protocol: "http1" }) as unknown as PortPublication;
-const loggedIn = (hostname: string) => ({ ...domain(hostname), mode: "ingress_login", login: {} }) as unknown as PortPublication;
-const host = (published_port: number) => ({ mode: "host", bind: "all", published_port, container_port: 80, transport_protocol: "tcp" }) as unknown as PortPublication;
+const port = asTestDouble<PortPublication>();
+const domain = (hostname: string, container_port = 80) => port({ mode: "ingress", hostname, load_balancer_port: 443, container_port });
+const loggedIn = (hostname: string) => port({ mode: "ingress_login", hostname, load_balancer_port: 443, container_port: 80 });
+const host = (published_port: number) => port({ mode: "host", published_port, container_port: 80, transport_protocol: "tcp" });
 const NO_LIMITS = { cpu_nanos: null, memory_bytes: null, memory_reservation_bytes: null, shared_memory_bytes: null, devices: [], device_reservations: [], ulimits: {} };
 
 type Kind = PatchEdit extends infer Edit ? Edit extends unknown ? keyof Edit : never : never;
@@ -69,9 +70,9 @@ describe("a Deploy's line for a running Service", () => {
   });
 
   it("says a device apart from a memory limit", () => {
-    const devices = [{ host_path: "/dev/sda", container_path: "/dev/sda", permissions: "rwm" }];
-    const to = asTestDouble<Extract<PatchEdit, { resources: unknown }>["resources"]["to"]>()({ ...NO_LIMITS, devices } as never);
-    expect(lineOf(editing({ resources: { from: NO_LIMITS as never, to } }))).toEqual(["web: access to the server's devices"]);
+    const devices = [{ machine_path: "/dev/sda", container_path: "/dev/sda", cgroup_permissions: "rwm" }];
+    const to = { ...NO_LIMITS, devices };
+    expect(lineOf(editing({ resources: { from: NO_LIMITS, to } }))).toEqual(["web: access to the server's devices"]);
   });
 
   it("names a removed Service", () => {
@@ -80,11 +81,15 @@ describe("a Deploy's line for a running Service", () => {
 });
 
 it("names each setting a new Service signs, one no version of this page knows too", () => {
-  const spec = {
+  const volume = asTestDouble<RequestedServiceSpec["volumes"][number]>();
+  const spec = asTestDouble<RequestedServiceSpec>()({
     name: "db", mode: { mode: "replicated", replicas: 1 }, ports: [host(5432)],
-    volumes: [{ reference: "data", source: { kind: "provisioned", name: "db-data" } }, { reference: "socket", source: { kind: "bind", machine_path: "/var/run/docker.sock" } }],
-    container: { image: `postgres:17@${DIGEST}`, environment: { TOKEN: SECRET, MODE: "a" }, privileged: true },
-  } as unknown as RequestedServiceSpec;
+    volumes: [
+      volume({ source: { kind: "provisioned", name: "db-data", maximum_bytes: 1, labels: {} } }),
+      volume({ source: { kind: "bind", machine_path: "/var/run/docker.sock", create_machine_path: false, propagation: null, recursive: null } }),
+    ],
+    container: asTestDouble<RequestedServiceSpec["container"]>()({ image: `postgres:17@${DIGEST}`, environment: { TOKEN: SECRET, MODE: "a" }, privileged: true }),
+  });
   const signed = ["container.image", "container.command", "container.environment.TOKEN", "container.environment.MODE", "container.sealed_identity", "container.privileged", "volumes", "mounts", "ports", "warp_drive"]
     .map((field): SignedLine => ({ kind: "field", service: { state: "new", name: "db" }, field, to: "x" }));
   expect(lineOf({ namespace: "shop--production", new: [spec] }, signed)).toEqual([

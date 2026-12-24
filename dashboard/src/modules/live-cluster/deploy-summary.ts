@@ -191,11 +191,11 @@ export function secretWarnings(patch: Patch, lines: ReadonlyArray<SignedLine>, s
   return [...new Map(sentences.map((words) => [JSON.stringify(words), words])).values()];
 }
 
-/** What a silent Server last told the others it holds: the Service IDs of its copies, or null when none of them knows. */
-export type LastKnown = ReadonlySet<string> | null;
+/** A silent Server and the Service IDs of the copies it last told the others it holds, or null when none of them knows. */
+export type LastKnown = { readonly name: string; readonly held: ReadonlySet<string> | null };
 
 /** The one line on Servers that didn't answer and hold, or may hold, a copy of a Service `patch` changes. */
-export function silentServers(patch: Patch, silent: ReadonlyArray<{ readonly name: string; readonly held: LastKnown }>): string | null {
+export function silentServers(patch: Patch, silent: ReadonlyArray<LastKnown>): string | null {
   const changed = Object.entries(patch.services ?? {}).map(([id, change]) => ({ id, name: "remove" in change ? change.remove.name : change.edit.name }));
   const affected = silent.flatMap(({ name, held }) => {
     const services = changed.filter(({ id }) => held === null || held.has(id));

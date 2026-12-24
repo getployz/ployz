@@ -194,17 +194,20 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     const staged: Patch = { namespace: "shop", services: { [web]: { edit: { name: "web", edits: [{ image: { from: "nginx:1.27", to: "nginx:1.29" } }] } } } };
     const ask = { kind: "signed", namespace: "shop", specs: [{}], versions: [], shipped: JSON.stringify(staged) } as const;
     const problem = async () => (await harness.runEffect(readStaging(shop, "shop"))).problem;
-    const drive = (ended: DriveReport["deploys"][number]["ended"]) => harness.runEffect(runDrive(shop, ask, "k").pipe(
+    type Run = DriveReport["deploys"][number];
+    const drive = (ended: Run["ended"]) => harness.runEffect(runDrive(shop, ask, "k").pipe(
       Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
       Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
       Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-          drive: () => Effect.succeed({ rules: [], deploys: [asTestDouble<DriveReport["deploys"][number]>()({ namespace: "shop", ended })] } as unknown as DriveReport),
+          drive: () => Effect.succeed({ rules: [], deploys: [asTestDouble<Run>()({ ended })] }),
         }) }),
       })),
     ));
-    const deployed = (outcome: "success" | "partial_failure", rest: object) => ({ status: "deployed", outcome: { type: outcome }, partial: [], unreached: [], ...rest }) as unknown as DriveReport["deploys"][number]["ended"];
-    const refused = { status: "refused", message: "machine-2 can't be reached." } as DriveReport["deploys"][number]["ended"];
+    type Deployed = Extract<Run["ended"], { status: "deployed" }>;
+    const deployed = (type: Deployed["outcome"]["type"], rest: Partial<Deployed> = {}) =>
+      asTestDouble<Deployed>()({ status: "deployed", outcome: asTestDouble<Deployed["outcome"]>()({ type }), partial: [], unreached: [], ...rest });
+    const refused = asTestDouble<Extract<Run["ended"], { status: "refused" }>>()({ status: "refused", message: "machine-2 can't be reached." });
     await harness.runEffect(saveStaging(shop, "shop", staged, 0, { kind: "person", userId: ada }));
 
     await drive(refused);
@@ -213,7 +216,7 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
       .pipe(Effect.provideService(InngestClient, asTestDouble<Inngest>()({ send: vi.fn().mockResolvedValue({ ids: [] }) }))));
     expect(await problem()).toBeNull();
 
-    await drive(deployed("partial_failure", { stopped_by: "web's new copy never became healthy." }));
+    await drive(deployed("failed", { stopped_by: "web's new copy never became healthy." }));
     expect(await problem()).toContain("never became healthy");
     await drive(deployed("success", { unreached: [machineId("a".repeat(32))] }));
     expect(await problem()).toContain("didn't answer");
@@ -224,7 +227,7 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     await harness.runEffect(saveStaging(shop, "shop", { namespace: "shop", services: { ["2".repeat(32)]: { remove: { name: "old" } } } }, 1, { kind: "person", userId: ada }));
     expect(await problem()).toBeNull();
     await harness.runEffect(saveStaging(shop, "shop", staged, 2, { kind: "person", userId: ada }));
-    await drive(deployed("success", {}));
+    await drive(deployed("success"));
     expect(await harness.runEffect(readStaging(shop, "shop"))).toMatchObject({ patch: { namespace: "shop" }, problem: null });
   } finally { await harness.stop(); }
 });

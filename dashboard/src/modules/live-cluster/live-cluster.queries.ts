@@ -115,7 +115,7 @@ async function readRecord(server: Fleet["reached"][number]) {
 /** What each of `silent` last held, by the record any Server that answers has of it. */
 async function readLastKnown(fleet: Fleet, silent: ReadonlyArray<ServerLink>) {
   const records = (await Promise.all(fleet.reached.filter((server) => !silent.includes(server)).map(readRecord))).filter((record) => record !== null);
-  return silent.map(({ id, name }): { name: string; held: LastKnown } => {
+  return silent.map(({ id, name }): LastKnown => {
     const held = new Set(records.flatMap(({ copies }) => copies.flatMap((copy) => copy.server === id ? [copy.service] : [])));
     return { name, held: held.size > 0 || records.some(({ servers }) => servers.has(id)) ? held : null };
   });

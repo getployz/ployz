@@ -149,7 +149,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
         <DialogHeader>
           <DialogTitle>Deploy {placeName(namespace)}</DialogTitle>
         </DialogHeader>
-        <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto">
+        <div className="-mx-1 flex max-h-[60vh] flex-col gap-4 overflow-y-auto px-1">
           {prepared.kind === "nothing" ? <p className="text-sm text-muted-foreground">Your servers already run everything staged.</p> : null}
           {prepared.kind === "conflicts" ? (
             <div role="alert" className="flex flex-col gap-2">
