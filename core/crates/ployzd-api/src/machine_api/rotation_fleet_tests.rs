@@ -89,6 +89,8 @@ struct Fleet {
     dir: PathBuf,
     /// Machines whose daemons do not answer a peer inspect.
     silent: Arc<Mutex<BTreeSet<MachineId>>>,
+    /// Servers that answer nothing.
+    off: Arc<Mutex<BTreeSet<MachineId>>>,
     /// The next peer inspect of a copy on this Machine waits on the gate.
     held: HeldInspect,
 }
@@ -104,6 +106,7 @@ impl Fleet {
         let inventory = InventoryGate::default();
         let runtimes = Arc::new(Mutex::new(BTreeMap::<MachineId, ContainerRuntime>::new()));
         let silent = Arc::new(Mutex::new(BTreeSet::new()));
+        let off = Arc::new(Mutex::new(BTreeSet::new()));
         let held = HeldInspect::default();
         let peers: ployzd_core::machine::PeerInspect = {
             let (runtimes, silent, held) = (
@@ -143,7 +146,13 @@ impl Fleet {
             })
             .collect();
         let members: Vec<_> = stores.iter().map(|(_, row)| row.clone()).collect();
-        let machines = MachineView::fixed(ViewedMachines::new(members.clone(), Vec::new()));
+        let names: BTreeMap<_, _> = members
+            .iter()
+            .map(|row| (row.id, row.name.clone()))
+            .collect();
+        let machines = MachineView::fixed(
+            ViewedMachines::new(members.clone(), Vec::new()).heard_for_test(&[]),
+        );
         let mut nodes = Vec::new();
         let device = ployz_core::DeviceKey::from(
             ployz_core::authority::Signer::from_seed(&[7; 32]).public(),
@@ -167,6 +176,7 @@ impl Fleet {
             let readers = Arc::clone(&runtimes);
             let here = row.id;
             let gate = inventory.clone();
+            let (off, names) = (Arc::clone(&off), names.clone());
             service.local = service
                 .local
                 .with_zpool("true")
@@ -174,10 +184,12 @@ impl Fleet {
                 .with_peer_containers_for_test(Arc::new(move || {
                     let runtimes = readers.lock().unwrap().clone();
                     let gate = gate.clone();
+                    let off = off.lock().unwrap().clone();
+                    let silent = off.iter().map(|id| names[id].clone()).collect();
                     Box::pin(async move {
                         let mut rows = Vec::new();
                         for (id, runtime) in runtimes {
-                            if id != here {
+                            if id != here && !off.contains(&id) {
                                 let mut observed = runtime.lifecycle().list_managed(&id).await?;
                                 observed
                                     .iter_mut()
@@ -186,7 +198,7 @@ impl Fleet {
                             }
                         }
                         gate.answered().await;
-                        Ok(rows)
+                        Ok((rows, silent))
                     })
                 }));
             runtimes.lock().unwrap().insert(row.id, runtime.clone());
@@ -226,6 +238,7 @@ impl Fleet {
             inventory,
             dir,
             silent,
+            off,
             held,
         }
     }
@@ -242,6 +255,20 @@ impl Fleet {
     /// `index`'s daemon stops answering its peers' inspects.
     fn silence(&self, index: usize) {
         self.silent.lock().unwrap().insert(self.id(index));
+    }
+
+    fn power_off(&self, index: usize) {
+        self.silence(index);
+        self.off.lock().unwrap().insert(self.id(index));
+    }
+
+    /// `index` no longer hears `silent`'s Ployz, whose Server still answers pings or doesn't.
+    fn unheard(&mut self, index: usize, silent: usize, answers_pings: bool) {
+        let members = self.nodes.iter().map(|node| node.row.clone()).collect();
+        let view = ViewedMachines::new(members, Vec::new())
+            .heard_for_test(&[(self.id(silent), answers_pings)]);
+        let reader = &mut self.nodes[index].service;
+        *reader = reader.clone().with_machines(MachineView::fixed(view));
     }
 
     fn node(&self, index: usize) -> &Node {
@@ -813,16 +840,34 @@ fn gone(container: ContainerId) -> ContainerWant {
         .unwrap()
 }
 
-/// `want` sent to `node` over the wire, answered or refused.
-async fn ensure_answer(node: &Node, want: ContainerWant) -> RpcResponse {
-    let request = op::EnsureContainer::into_request(EnsureContainerRequest {
+fn ensure_request(want: ContainerWant) -> ployz_core::RpcRequest {
+    op::EnsureContainer::into_request(EnsureContainerRequest {
         deploy_lease: None,
         want,
         rule: None,
         versions: Vec::new(),
+    })
+}
+
+async fn deploy_history(node: &Node, spec: &ResolvedServiceSpec) -> ployz_core::DeployHistory {
+    let request = op::ListDeployHistory::into_request(ployz_core::ListDeployHistoryRequest {
+        service_id: spec.service_id,
     });
     node.service
-        .ensure_container(Request::new(request.encode().unwrap()))
+        .list_deploy_history(Request::new(request.encode().unwrap()))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap()
+        .decode::<op::ListDeployHistory>()
+        .unwrap()
+}
+
+/// `want` sent to `node` over the wire, answered or refused.
+async fn ensure_answer(node: &Node, want: ContainerWant) -> RpcResponse {
+    node.service
+        .ensure_container(Request::new(ensure_request(want).encode().unwrap()))
         .answered()
         .await
         .unwrap()
@@ -1017,6 +1062,36 @@ async fn a_listed_proxy_that_never_answers_does_not_waive_the_last_in_guard() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
+/// A Server that answers nothing holds back no Out beside a new copy on this Machine, since
+/// its proxy hears of both together. It still does when it answers, or when the new copy is
+/// on another Machine.
+#[tokio::test]
+async fn a_server_that_is_off_holds_back_no_out_beside_a_new_copy() {
+    for (on, off, leaves) in [(0, true, true), (0, false, false), (1, true, false)] {
+        let fleet = Fleet::start().await;
+        let api = service("api");
+        let old = fleet.routed(0, "old", "api", 1).await;
+        let new = fleet.routed(on, "new", "api", 2).await;
+        fleet.ack(0, &api, &[old, new]);
+        fleet.ack(1, &api, &[old, new]);
+        fleet.ack(2, &api, &[old]);
+        if off {
+            fleet.power_off(2);
+        }
+
+        let node = fleet.node(0);
+        let reply = ensure(node, out(old, false, Some(CopyRotation::In))).await;
+        if leaves {
+            ensured(&reply);
+            assert_eq!(node.rotation(old).await, CopyRotation::Out);
+            assert!(node.running(old), "machine-3's proxy may still dial it");
+        } else {
+            refused(&reply, ContainerRefusalReason::LastIn);
+            assert_eq!(node.rotation(old).await, CopyRotation::In);
+        }
+    }
+}
+
 /// Every proxy this Machine can name acked, but its roster lists a Machine it has no
 /// profile for, so it can't know every proxy that must confirm.
 #[tokio::test]
@@ -1026,10 +1101,11 @@ async fn an_incomplete_roster_does_not_waive_the_last_in_guard() {
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
     fleet.ack_all(&api, &[a, b]);
-    fleet.enlist(0, machine_row(4), false).await;
+    let late = machine_row(4);
+    fleet.enlist(0, late.clone(), false).await;
 
     let read = fleet.hear_routes(0, &api).await;
-    assert!(!read.complete, "{read:?}");
+    assert_eq!(read.routes.get(&late.id), Some(&None), "{read:?}");
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
     refused(&reply, ContainerRefusalReason::LastIn);
@@ -1141,6 +1217,104 @@ async fn older_copy_and_stale_expect() {
     let stale = ensure(fleet.node(1), out(newer, true, Some(CopyRotation::Pending))).await;
     refused(&stale, ContainerRefusalReason::RotationMismatch);
     assert_eq!(fleet.node(1).rotation(newer).await, CopyRotation::In);
+}
+
+/// A Server that is off runs nothing, so what it last ran neither holds back a copy here
+/// nor lets the last answering one go.
+#[tokio::test]
+async fn a_server_that_is_off_holds_back_no_copy_and_vouches_for_none() {
+    let fleet = Fleet::start().await;
+    fleet.routed_as(2, "off", redeployed("api"), 3).await;
+    fleet.power_off(2);
+    let node = fleet.node(0);
+    let copy = fleet.pending(0, "new", "api", 2).await;
+
+    let reply = ensure(node, into(copy, None, Some(CopyRotation::Pending))).await;
+    assert_eq!(rotation_of(&reply), CopyRotation::In, "{reply:?}");
+
+    let last = ensure(node, out(copy, false, Some(CopyRotation::In))).await;
+    let message = refused(&last, ContainerRefusalReason::LastIn);
+    let off = &fleet.node(2).row.name;
+    assert!(
+        message.contains(&format!("{off} didn't answer")),
+        "{message}"
+    );
+}
+
+/// Ployz stopped or frozen on a Server that still answers pings keeps every proxy from
+/// confirming a new route, so a copy started for one would only be left serving. The refusal
+/// and its retries leave the Service's deploy history as it was, and a caller admission
+/// refuses anyway isn't told which Server is silent.
+#[tokio::test]
+async fn a_silent_ployz_on_a_server_that_answers_pings_refuses_a_routed_copy_before_it_starts() {
+    let mut fleet = Fleet::with_servers(3).await;
+    let new = |key, spec| ContainerWant::Running {
+        container: RunTarget::New(new_copy(key, spec, 1)),
+        rotation: RunRotation::Pending,
+        run: None,
+    };
+    let unrouted = ResolvedServiceSpec {
+        ports: Vec::new(),
+        ..spec("worker")
+    };
+    let silent = fleet.node(2).row.name.clone();
+    for key in ["first", "second"] {
+        present(&ensure(fleet.node(0), new(key, spec("api"))).await);
+    }
+    let shipped = deploy_history(fleet.node(0), &spec("api")).await;
+    assert_eq!(shipped.deploys.len(), 2);
+    let creates = |node: &Node| {
+        (node.requests().iter())
+            .filter(|(_, path)| path.contains("/containers/create"))
+            .count()
+    };
+    let created = creates(fleet.node(0));
+    fleet.unheard(0, 2, true);
+
+    let node = fleet.node(0);
+    let wanted = new("routed", spec("api"));
+    let check = op::CheckContainer::into_request(EnsureContainerRequest {
+        deploy_lease: None,
+        want: wanted.clone(),
+        rule: None,
+        versions: Vec::new(),
+    });
+    let checked = node
+        .service
+        .check_container(Request::new(check.encode().unwrap()))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap();
+    let mut replies = vec![checked];
+    for _ in 0..3 {
+        replies.push(ensure_answer(node, wanted.clone()).await);
+    }
+    for reply in replies {
+        let RpcResponseBody::Error(error) = &reply.body else {
+            panic!("expected a refusal, got {reply:?}");
+        };
+        assert_eq!(error.code, RpcErrorCode::Unavailable);
+        assert!(
+            (error.message).contains(&format!("Ployz isn't answering on {silent}")),
+            "{error:?}"
+        );
+    }
+    assert_eq!(creates(node), created);
+    assert_eq!(deploy_history(node, &spec("api")).await, shipped);
+
+    let mut stranger = Request::new(ensure_request(wanted.clone()).encode().unwrap());
+    (stranger.metadata_mut()).insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
+    let Err(refusal) = node.service.ensure_container(stranger).answered().await else {
+        panic!("expected admission to refuse a caller nothing signed for");
+    };
+    assert_eq!(refusal.code(), tonic::Code::PermissionDenied);
+    assert!(!refusal.message().contains(silent.as_str()), "{refusal:?}");
+    present(&ensure(node, new("unrouted", unrouted)).await);
+
+    fleet.unheard(0, 2, false);
+    present(&ensure(fleet.node(0), wanted).await);
 }
 
 // Lane 10.
@@ -2423,8 +2597,7 @@ mod rotation_commands {
             .unwrap();
         let routes = fleet.read_routes(0, &api).await;
 
-        assert_eq!(routes.routes.get(&late.id), Some(&None));
-        assert!(!routes.complete, "{routes:?}");
+        assert_eq!(routes.routes.get(&late.id), Some(&None), "{routes:?}");
     }
 }
 

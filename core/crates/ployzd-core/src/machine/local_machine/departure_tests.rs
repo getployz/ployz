@@ -285,6 +285,14 @@ fn fresh_data(first_on: Option<MachineId>) -> ployz_core::VolumeSource {
 }
 
 fn born_data(first_on: Option<MachineId>, restored: bool) -> ployz_core::VolumeSource {
+    data_from(None, first_on, restored)
+}
+
+fn data_from(
+    adopts: Option<MachineId>,
+    first_on: Option<MachineId>,
+    restored: bool,
+) -> ployz_core::VolumeSource {
     ployz_core::RawVolumeSource::Provisioned {
         name: "data".parse().unwrap(),
         maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
@@ -296,7 +304,7 @@ fn born_data(first_on: Option<MachineId>, restored: bool) -> ployz_core::VolumeS
             name: "data".into(),
             made_at: ployz_core::authority::Timestamp::now(),
             nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
-            adopts: None,
+            adopts,
             first_on,
             restored,
         }),
@@ -412,10 +420,26 @@ async fn only_the_first_server_can_make_the_exclusive_root() {
 }
 
 #[tokio::test]
-async fn an_unobserved_peer_cannot_be_assumed_to_hold_no_copy() {
+async fn a_silent_peer_holds_back_every_mount_but_the_writer_s() {
+    let writer = json!({"kind": "root", "readonly": false, "newest": null});
+    let adopted = |here| data_from(Some(here), None, false);
+    let legacy = |_| provisioned_source("data", 1_073_741_824);
+    silent_peer_mount("a first copy", |_| fresh_data(None), json!(null), false).await;
+    silent_peer_mount("an unstamped root", adopted, writer.clone(), false).await;
+    silent_peer_mount("the writer", legacy, writer, true).await;
+}
+
+/// Prepares `source` on a Server that holds `copy` while its one peer doesn't answer.
+async fn silent_peer_mount(
+    case: &str,
+    source: impl FnOnce(MachineId) -> ployz_core::VolumeSource,
+    copy: serde_json::Value,
+    mounts: bool,
+) {
     let test = harness(true).await;
     let remote = LocalMachineStore::open(test.data_dir.join("peer")).unwrap();
     let peer = crate::machine::test_support::ApprovingCluster::new(1).assigned(remote.record());
+    let name = peer.name.clone();
     test.local
         .owner()
         .mutate(move |store| {
@@ -424,20 +448,28 @@ async fn an_unobserved_peer_cannot_be_assumed_to_hold_no_copy() {
         })
         .await
         .unwrap();
-    test.plugin.reply("Volume.Inspect", inspection(json!(null)));
+    test.plugin.reply("Volume.Inspect", inspection(copy));
     test.plugin
         .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
-    let spec = spec_with_sources(vec![fresh_data(None)]);
+    let spec = spec_with_sources(vec![source(test.local.record().id())]);
     let result = test
         .local
         .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
         .await;
-    assert!(matches!(result, Err(Error::Unavailable(_))), "{result:?}");
-    assert!(
-        !test
-            .plugin
+    match result {
+        Ok(_) => assert!(mounts, "{case} mounted"),
+        Err(Error::ServersSilent(silent)) => {
+            assert!(!mounts, "{case} waited for {silent:?}");
+            assert_eq!(silent, [name], "{case}");
+        }
+        Err(error) => panic!("{case}: {error:?}"),
+    }
+    assert_eq!(
+        test.plugin
             .routes_called()
-            .contains(&"Storage.Prepare".to_owned())
+            .contains(&"Storage.Prepare".to_owned()),
+        mounts,
+        "{case}"
     );
 }
 

@@ -4,6 +4,7 @@ use std::{
 };
 
 use super::support::*;
+use ployz_core::CopyRotation;
 use ployz_core::{MachineStorageObservation, Region, RegionWait};
 #[test]
 fn new_replicated_service_runs_the_requested_count_across_available_machines() {
@@ -295,6 +296,48 @@ fn replicated_plan_removes_containers_beyond_the_requested_count() {
             && anonymous_volumes.replaced_by().is_none()
             && [container_id('b'), container_id('c')].contains(removed)
     ));
+}
+
+/// A Service only being tidied keeps its copies where they are, though a Server that came
+/// back would take one now, and removes nothing while too few serve.
+#[test]
+fn a_tidied_service_loses_its_leftovers_and_gains_no_copy() {
+    let requested = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(2).unwrap(),
+    });
+    let copy = |hex, spec: &RequestedServiceSpec, rotation| {
+        let mut copy = container(hex, '1', spec, &service_id('a'));
+        copy.try_update(|parts| parts.rotation = Some(rotation))
+            .unwrap();
+        copy
+    };
+    let mut old = requested.clone();
+    old.container.image = "ghcr.io/getployz/api:old".into();
+    let planned = |second| {
+        let snapshot = DeploySnapshot {
+            machines: vec![machine('1', "first"), machine('2', "back")],
+            containers: vec![
+                copy('b', &requested, CopyRotation::In),
+                copy('c', &requested, second),
+                copy('d', &old, CopyRotation::Out),
+            ],
+            capacity: capacity([('1', 4), ('2', 4)]),
+            ..Default::default()
+        };
+        let options = PlanOptions {
+            tidied: BTreeSet::from([requested.name.clone()]),
+            ..PlanOptions::default()
+        };
+        operations(&plan_deploy([&requested], &snapshot, options).unwrap())
+    };
+
+    let tidied = planned(CopyRotation::In);
+    assert!(
+        matches!(tidied.as_slice(), [DeployOperation::RemoveContainer { container_id: old, .. }]
+            if *old == container_id('d')),
+        "{tidied:?}"
+    );
+    assert_eq!(planned(CopyRotation::Pending), []);
 }
 
 /// A copy on Server `1` of `spec`, which that Server reports was replaced by `by`.

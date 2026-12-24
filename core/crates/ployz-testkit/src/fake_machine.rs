@@ -151,7 +151,11 @@ pub fn live_routes(
                 .collect(),
         })
         .collect();
-    LiveRoutesRead { answers, complete }
+    LiveRoutesRead {
+        answers,
+        complete,
+        ..LiveRoutesRead::default()
+    }
 }
 
 /// Serves a [`FakeMachine`] as the Machine API.

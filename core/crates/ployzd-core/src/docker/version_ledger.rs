@@ -189,14 +189,16 @@ pub(super) fn applied(
 }
 
 /// What this Machine remembers of each version `request` names, in its order. The Service's
-/// other versions count under its name or its ID, so a rename keeps them.
+/// other versions count under its name or its ID, so a rename keeps them. A copy that is Out
+/// holds no version: only its removal follows, however long a silent Server delays that.
 pub(super) fn recall(
     connection: &Connection,
     request: &RecallVersionsRequest,
 ) -> Result<Vec<VersionMemory>, Error> {
     let mut memory = connection.prepare(
         "SELECT (SELECT MAX(last_run) FROM version_runs WHERE version = ?1), \
-         EXISTS (SELECT 1 FROM copy_versions, json_each(copy_versions.versions) AS made WHERE made.value = ?1), \
+         EXISTS (SELECT 1 FROM copy_versions, json_each(copy_versions.versions) AS made WHERE made.value = ?1 \
+          AND copy_versions.id NOT IN (SELECT id FROM rotations WHERE rotation = '\"out\"')), \
          (SELECT MAX(in_created_at) FROM version_runs WHERE version != ?1 AND namespace = ?2 \
           AND (name = ?3 OR service_id = ?4 \
                OR service_id IN (SELECT service_id FROM version_runs WHERE version = ?1)))",
@@ -321,6 +323,7 @@ impl super::spec_store::MachineSpecStore {
         self.test_rotated(id, &ployz_core::CopyRotation::In).await;
     }
 
+    /// Write copy `id`'s rotation as its turn does.
     pub(crate) async fn test_rotated(
         &self,
         id: &ployz_core::ContainerId,

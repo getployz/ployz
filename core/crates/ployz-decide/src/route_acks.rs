@@ -35,6 +35,24 @@ impl Ackers {
             .copied()
     }
 
+    /// [`Self::unacked`] for one old copy's Out beside a new copy: the proxies that hold it
+    /// back. One on a Server in `silent`, which answers nothing, holds back none when both
+    /// copies are on one Machine, `beside`. That proxy hears the Out and the new copy in one
+    /// scan of that Machine, so it never has neither, and the old copy keeps running for it
+    /// until then. Its own Machine's proxy answers, so one proxy at least has confirmed.
+    pub fn holding_back(
+        &self,
+        acked: impl Fn(&MachineId) -> bool,
+        beside: bool,
+        silent: &[MachineName],
+    ) -> Vec<String> {
+        let mut unacked = self.unacked(acked);
+        if beside {
+            unacked.retain(|proxy| !silent.iter().any(|name| name.as_str() == proxy));
+        }
+        unacked
+    }
+
     /// Each listed proxy `acked` doesn't accept, by name. An unread list is never empty here.
     pub fn unacked(&self, acked: impl Fn(&MachineId) -> bool) -> Vec<String> {
         let unacked_names = |machines: &BTreeMap<MachineId, MachineName>| {
