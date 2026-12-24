@@ -930,7 +930,7 @@ impl MachineSpecStore {
         let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
         let replaced = replaced.map(ContainerId::to_string);
         let (namespace, spec, kept) = (namespace.clone(), spec.clone(), kept.cloned());
-        let built = admitted_by.rule_build();
+        let (built, repeats) = (admitted_by.rule_build(), admitted_by.repeats());
         self
             .write(move |connection| {
                 let transaction =
@@ -949,7 +949,7 @@ impl MachineSpecStore {
                         &row.id,
                         (&namespace, &spec),
                         &versions,
-                        Timestamp::now(),
+                        (Timestamp::now(), repeats),
                     )?;
                 }
                 if let Some(replaced) = replaced {
@@ -991,6 +991,13 @@ impl MachineSpecStore {
         request: RecallVersionsRequest,
     ) -> Result<Vec<VersionMemory>, Error> {
         self.run(move |connection| version_ledger::recall(connection, &request))
+            .await
+    }
+
+    /// When the copy `id` was made, or the first of the copies it repeats.
+    pub(crate) async fn made_at(&self, id: &ContainerId) -> Result<Option<Timestamp>, Error> {
+        let id = id.to_string();
+        self.run(move |connection| version_ledger::made_at(connection, &id))
             .await
     }
 

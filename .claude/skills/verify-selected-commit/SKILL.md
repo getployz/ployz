@@ -102,9 +102,11 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `ReplacedIgnored` | The question whether a later copy took over | `ROLLBACK_STANDS` |
 | `EachReadIsABuild` | One name for a commit however often it is read as the head | `ROLLBACK_STANDS` |
 | `SameBuildWhenBack` | A new name once the branch left the commit and came back | `NEWEST_SHIPS` |
+| `RepeatNamesNothing` | The build a repeated copy names, so a drained push looks replaced by its own copy | `NEWEST_SHIPS` |
+| `RepeatIsNewer` | When the copy it repeats was made, so moving the old copy after a push failed holds that push up | `NEWEST_SHIPS`, with two Services |
 | `ServicesShareABuild` | The Service in a build's name, so web and api answer for each other | `ROLLBACK_STANDS` and `NEWEST_SHIPS`, with two Services |
 
-`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled that Service back. The two-Service run keeps both Servers answering and moves the branch once. Its module doc lists what the model leaves out.
+`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled that Service back. Once in each run, a drain moves a build's copy, or a lost one is made again. The two-Service run keeps both Servers answering and moves the branch once. Its module doc lists what the model leaves out.
 
 ## Read a counterexample
 

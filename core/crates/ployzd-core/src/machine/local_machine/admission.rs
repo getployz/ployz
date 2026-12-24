@@ -52,6 +52,10 @@ pub enum AdmittedBy {
         /// versions names it. `None` while a Server from before that memory is in the Cluster.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         build: Option<VersionId>,
+        /// When the copy it repeats was made, on a copy made with nothing signed. It takes
+        /// over from nothing newer than that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repeats: Option<Timestamp>,
     },
     /// This Server's own socket, or the daemon itself, at the time it asked.
     Local {
@@ -84,6 +88,14 @@ impl AdmittedBy {
     pub(crate) const fn rule_build(&self) -> Option<VersionId> {
         match self {
             Self::Rule { build, .. } => *build,
+            Self::Keys { .. } | Self::Local { .. } | Self::Legacy => None,
+        }
+    }
+
+    /// When the copy it repeats was made, where a rule admitted one.
+    pub(crate) const fn repeats(&self) -> Option<Timestamp> {
+        match self {
+            Self::Rule { repeats, .. } => *repeats,
             Self::Keys { .. } | Self::Local { .. } | Self::Legacy => None,
         }
     }

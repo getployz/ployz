@@ -58,7 +58,8 @@ impl LocalMachine {
                 signer: picked.signer.into(),
                 issued_at: picked.at,
             }),
-            build: None,
+            build: admitted.build,
+            repeats: admitted.made_at,
         }))
     }
 
@@ -90,6 +91,7 @@ impl LocalMachine {
                 generation,
                 issued_at,
                 selected,
+                build,
                 ..
             }) = docker.lifecycle().admitted_by(id).await?
             else {
@@ -108,6 +110,8 @@ impl LocalMachine {
             {
                 continue;
             }
+            let made_at = docker.specs().made_at(id).await;
+            let made_at = made_at.map_err(crate::docker::Error::from)?;
             let signed_by = |signer: KeptKey, at| SignedBy {
                 signer: signer.approver(),
                 at,
@@ -118,6 +122,8 @@ impl LocalMachine {
                     generation,
                     by: signed_by(signer, issued_at),
                     picked: selected.map(|picked| signed_by(picked.signer, picked.issued_at)),
+                    build,
+                    made_at,
                 }),
             });
         }

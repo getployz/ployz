@@ -51,20 +51,21 @@ fn timestamp(millis: Option<i64>) -> Option<Timestamp> {
     Timestamp::from_millis(u64::try_from(millis?).ok()?).ok()
 }
 
-/// Record the copy `id` of `spec`'s Service, made at `at` under `versions`.
+/// Record the copy `id` of `spec`'s Service, made at `at` under `versions`. One that repeats
+/// a copy made earlier runs from `at`, and takes over from nothing newer than that copy did.
 pub(super) fn made(
     transaction: &Transaction<'_>,
     id: &str,
     (namespace, spec): (&Namespace, &ResolvedServiceSpec),
     versions: &[VersionId],
-    at: Timestamp,
+    (at, repeats): (Timestamp, Option<Timestamp>),
 ) -> Result<(), Error> {
     let (namespace, name) = (namespace.as_str(), spec.name.as_str());
     let service_id = spec.service_id.as_str();
     transaction.execute(
         "INSERT OR REPLACE INTO copy_versions (id, namespace, name, service_id, versions, created_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![id, namespace, name, service_id, serde_json::to_string(versions)?, millis(at)],
+        params![id, namespace, name, service_id, serde_json::to_string(versions)?, millis(repeats.unwrap_or(at))],
     )?;
     for version in versions {
         ran(
@@ -75,6 +76,17 @@ pub(super) fn made(
         )?;
     }
     Ok(())
+}
+
+pub(super) fn made_at(connection: &Connection, id: &str) -> Result<Option<Timestamp>, Error> {
+    let at = connection
+        .query_row(
+            "SELECT created_at FROM copy_versions WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(timestamp(at))
 }
 
 fn ran(
@@ -285,7 +297,13 @@ pub(super) fn catch_up(connection: &mut Connection) -> Result<(), Error> {
             continue;
         };
         let versions = signing(kept.digest, &kept.signed);
-        made(&transaction, id, (namespace, spec), &versions, kept.kept_at)?;
+        made(
+            &transaction,
+            id,
+            (namespace, spec),
+            &versions,
+            (kept.kept_at, None),
+        )?;
     }
     transaction.commit()?;
     Ok(())

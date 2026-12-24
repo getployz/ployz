@@ -755,6 +755,9 @@ impl Running {
             .clone()
             .with_containers(Some(runtime))
             .at_operator_scope();
+        let head = ployz_decide::branch_head::read(commit(), Timestamp::now());
+        let rule = fixture.deploy_rule(3);
+        operator.saw_head(&rule, head).await.unwrap();
         Self {
             fixture,
             operator,
@@ -775,14 +778,18 @@ impl Running {
             .await
         {
             Ok(admitted) => Ok(admitted.expect("a creation")),
-            Err(Error::DeployRefused(refusal)) => Err(refusal),
+            Err(
+                Error::DeployRefused(refusal)
+                | Error::RuleDeployRefused(RuleDeployRefusal::Rule(refusal)),
+            ) => Err(refusal),
             Err(error) => panic!("{error}"),
         }
     }
 
-    /// The copy of `spec()` in slot `key`, made and started under `proof`.
-    async fn copy(&self, key: &str, proof: &RuleProof) -> ployz_core::ContainerId {
-        let admitted = self.admit(key, &spec(), Some(proof)).await.unwrap();
+    /// The copy of `spec()` in slot `key`, made and started under `proof`, or with nothing
+    /// signed.
+    async fn copy(&self, key: &str, proof: Option<&RuleProof>) -> ployz_core::ContainerId {
+        let admitted = self.admit(key, &spec(), proof).await.unwrap();
         let want = want("service_container", key, &spec());
         let ContainerWant::Running {
             container: RunTarget::New(new),
@@ -819,6 +826,14 @@ impl Running {
         copy["State"] = json!({"Status": status, "Running": status == "running"});
     }
 
+    /// GitHub names `head` the branch's newest commit, a second after the last one it named.
+    async fn moves_to(&self, rule: &ployz_core::authority::AutoDeployRule, head: CommitSha) {
+        let specs = self.operator.docker().unwrap().specs();
+        let last = specs.branch_head(rule.rule).await.unwrap().unwrap();
+        let read = ployz_decide::branch_head::read(head, last.at.plus(1000));
+        self.operator.saw_head(rule, read).await.unwrap();
+    }
+
     async fn start_refusal(&self, id: &ployz_core::ContainerId) -> Option<AuthorityRefusal> {
         self.operator
             .operator_start_refusal(self.operator.docker().unwrap(), id, None)
@@ -841,13 +856,13 @@ async fn a_rule_signed_again_stops_only_what_it_never_ran() {
         .await;
     let proof = Fixture::offline(&online, verified);
 
-    let ran = server.copy("k1", &proof).await;
+    let ran = server.copy("k1", Some(&proof)).await;
     server.rotate(&ran, &ployz_core::CopyRotation::In).await;
     server
         .docker
         .refuse_next_start
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    let never_ran = server.copy("k2", &proof).await;
+    let never_ran = server.copy("k2", Some(&proof)).await;
     let pulling = server.admit("k3", &spec(), Some(&proof)).await.unwrap();
     assert_eq!(
         pulling.still_holds(Error::ApprovalRecord).await.unwrap(),
@@ -938,6 +953,68 @@ async fn a_rule_signed_again_stops_only_what_it_never_ran() {
         .unwrap();
     assert!(server.start_refusal(&ran).await.is_some());
     assert!(server.admit("k8", &spec(), None).await.is_err());
+}
+
+/// A drain, or a lost replica made again, repeats a copy with nothing signed. The repeat
+/// counts as the push it repeats: that push can be sent again once the copy fails, and not
+/// after a person rolled it back. Nor does repeating what ran before a push hold the push up.
+#[tokio::test]
+async fn a_repeated_copy_counts_as_the_one_it_repeats() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Then {
+        Fails,
+        RolledBack,
+        /// The push fails first, and the copy it was to replace is the one repeated.
+        OlderRepeated,
+    }
+    for then in [Then::Fails, Then::RolledBack, Then::OlderRepeated] {
+        let server = Running::start().await;
+        let fixture = &server.fixture;
+        let rule = fixture.deploy_rule(3);
+        let claim = fixture.built(&rule, fixture.attest());
+        let online = fixture.proof(&rule, &claim, token_for(&claim, "push"));
+        let verified = fixture
+            .issued(want("service_container", "k0", &spec()), &online)
+            .await;
+        let push = Fixture::offline(&online, verified);
+        let docker = server.operator.docker().unwrap();
+        let specs = docker.specs();
+
+        let first = server.copy("k1", Some(&push)).await;
+        server.rotate(&first, &ployz_core::CopyRotation::In).await;
+        let ran = docker.lifecycle().admitted_by(&first).await.unwrap();
+        if then == Then::OlderRepeated {
+            server.moves_to(&rule, moved()).await;
+            server.moves_to(&rule, commit()).await;
+            let failed = server.copy("k2", Some(&push)).await;
+            specs.remove(&failed).await.unwrap();
+        }
+        let repeated = server.copy("k3", None).await;
+        server
+            .rotate(&repeated, &ployz_core::CopyRotation::In)
+            .await;
+        let by = docker.lifecycle().admitted_by(&repeated).await.unwrap();
+        assert!(ran.as_ref().unwrap().rule_build().is_some());
+        assert_eq!(
+            by.unwrap().rule_build(),
+            ran.unwrap().rule_build(),
+            "a Server that only ran the repeat remembers the push while the first is off"
+        );
+        specs.remove(&first).await.unwrap();
+        if then == Then::RolledBack {
+            let spec = docker.observation().spec(&repeated).await.unwrap();
+            let app = Namespace::parse("app").unwrap();
+            let signed = specs.test_made(9, (&app, &spec.unwrap()), None).await;
+            specs.test_went_in(&signed).await;
+        }
+        specs.remove(&repeated).await.unwrap();
+
+        let again = server.admit("k4", &spec(), Some(&push)).await;
+        let expected = (then == Then::RolledBack).then_some(AuthorityRefusal::Mismatch {
+            field: MismatchField::Replaced,
+        });
+        assert_eq!(again.err(), expected, "{then:?}");
+    }
 }
 
 /// GitHub that answers the read at `at` only once `release` fires, telling `reached` it
