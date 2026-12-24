@@ -641,6 +641,87 @@ async fn a_first_copy_is_refused_when_a_server_that_could_hold_it_lists_nothing(
     assert_eq!(fake.count("release"), fake.count("acquire"));
 }
 
+/// A Service whose running copy dropped a secret its stopped copy still holds, and another
+/// Service given that secret.
+#[test]
+fn a_secret_only_a_stopped_copy_holds_is_still_named_as_its_service_s() {
+    let namespace = Namespace::parse("app").unwrap();
+    let owner = uuid::Uuid::from_u128(2);
+    let identity = |service| ployz_core::SealedIdentity {
+        organization: "standalone".into(),
+        environment: namespace.environment_id(),
+        service,
+    };
+    let password = ployz_core::SealedValue {
+        sealed: ployz_core::Ciphertext::from_bytes(vec![7; 64]),
+        scope: ployz_core::SealedScope::Service(owner),
+        key: "DB_PASSWORD".into(),
+    };
+    let spec = |id, name: &str| {
+        let mut spec = requested(ServiceMode::Global);
+        spec.name = ServiceName::parse(name).unwrap();
+        spec.to_resolved(service_id(id), ResolvedUpdateConfig::default())
+            .unwrap()
+    };
+    let mut held = spec('b', "db");
+    held.container.sealed_identity = Some(identity(owner));
+    held.container.environment.insert(
+        "DB_PASSWORD".into(),
+        ployz_core::EnvValue::Sealed(password.clone()),
+    );
+    let on = crate::global_fixtures::machine('1', "one");
+    let copy = |hex, spec: &ployz_core::ResolvedServiceSpec, stopped: bool| {
+        let mut copy = crate::global_fixtures::running_on(&on, hex);
+        copy.try_update(|parts| {
+            parts.resolved_spec = spec.clone();
+            if stopped {
+                parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+            }
+        })
+        .unwrap();
+        copy
+    };
+    let live = super::Observed::of(
+        Vec::new(),
+        ployz_core::derive_live_services(ployz_core::PartialResult {
+            successes: vec![ployz_core::MachineSuccess {
+                machine_id: on.id,
+                value: vec![
+                    copy('1', &spec('a', "web"), false),
+                    copy('2', &spec('b', "db"), false),
+                    copy('3', &held, true),
+                ],
+            }],
+            failures: Vec::new(),
+            omissions: Vec::new(),
+        }),
+    );
+    let mut patch = Patch::empty(namespace.clone());
+    patch.stage(
+        service_id('a'),
+        ServiceName::parse("web").unwrap(),
+        Edit::Var {
+            key: "URL".into(),
+            from: None,
+            to: Some(ployz_core::EnvValue::Template(ployz_core::Template {
+                template: vec![ployz_core::EnvPart::Sealed(password)],
+            })),
+        },
+    );
+    let said: Vec<String> =
+        ployz_core::patch::confirm::signed_lines(&patch, &live.base(&namespace), &BTreeSet::new())
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+    assert!(
+        (said.iter()).any(|line| line.ends_with("reads db's secrets: DB_PASSWORD")),
+        "{said:?}"
+    );
+    // The Patch itself still lands on what runs.
+    let base = live.base(&namespace);
+    assert!((base.services()).all(|(_, _, specs)| specs.len() == 1));
+}
+
 /// Which images say what a Service is now, and whether it runs a replaced copy beside them,
 /// from each routed copy's `(Server, image, gen)`, an image ending in `?` not routed yet and
 /// one ending in `!` out of rotation.
@@ -769,4 +850,85 @@ fn a_version_that_serves_whole_is_what_its_service_is_beside_the_old_copies_kept
         let expected: BTreeSet<String> = expected.iter().map(ToString::to_string).collect();
         assert_eq!(images(mode.clone(), copies), (expected, replaced), "{why}");
     }
+}
+
+/// A replaced copy that never held db's password still runs beside the newest, which does. Each
+/// deploy that keeps the password gives it to a Service one running copy of which couldn't open it.
+#[test]
+fn a_replaced_copy_that_still_runs_counts_as_running_for_what_a_deploy_opens() {
+    let namespace = Namespace::parse("app").unwrap();
+    let identity = |service: u128| ployz_core::SealedIdentity {
+        organization: "standalone".into(),
+        environment: namespace.environment_id(),
+        service: uuid::Uuid::from_u128(service),
+    };
+    let password = ployz_core::EnvValue::Template(ployz_core::Template {
+        template: vec![ployz_core::EnvPart::Sealed(ployz_core::SealedValue {
+            sealed: ployz_core::Ciphertext::from_bytes(vec![7; 64]),
+            scope: ployz_core::SealedScope::Service(uuid::Uuid::from_u128(2)),
+            key: "DB_PASSWORD".into(),
+        })],
+    });
+    let one = ServiceMode::Replicated {
+        replicas: 1.try_into().unwrap(),
+    };
+    let spec = |id, name: &str, service, holds: bool| {
+        let mut spec = requested(one.clone());
+        spec.name = ServiceName::parse(name).unwrap();
+        spec.container.sealed_identity = Some(identity(service));
+        if holds {
+            (spec.container.environment).insert("URL".into(), password.clone());
+        }
+        spec.to_resolved(service_id(id), ResolvedUpdateConfig::default())
+            .unwrap()
+    };
+    let on = crate::global_fixtures::machine('1', "one");
+    let copy = |hex, spec: &ployz_core::ResolvedServiceSpec, made| {
+        let mut copy = running_on(&on, hex);
+        copy.try_update(|parts| {
+            parts.resolved_spec = spec.clone();
+            parts.rotation = Some(CopyRotation::In);
+            parts.r#gen = Some(Gen::new(made));
+        })
+        .unwrap();
+        copy
+    };
+    let said = |older: bool| {
+        let mut value = vec![
+            copy('2', &spec('a', "web", 1, true), 2),
+            copy('3', &spec('b', "db", 2, false), 1),
+        ];
+        if older {
+            value.push(copy('1', &spec('a', "web", 1, false), 1));
+        }
+        let live = super::Observed::of(
+            Vec::new(),
+            ployz_core::derive_live_services(ployz_core::PartialResult {
+                successes: vec![ployz_core::MachineSuccess {
+                    machine_id: on.id,
+                    value,
+                }],
+                failures: Vec::new(),
+                omissions: Vec::new(),
+            }),
+        );
+        let mut patch = Patch::empty(namespace.clone());
+        patch.stage(
+            service_id('a'),
+            ServiceName::parse("web").unwrap(),
+            Edit::Var {
+                key: "LOG_LEVEL".into(),
+                from: None,
+                to: Some(ployz_core::EnvValue::Text("debug".into())),
+            },
+        );
+        ployz_core::patch::confirm::signed_lines(&patch, &live.base(&namespace), &BTreeSet::new())
+            .iter()
+            .any(|line| {
+                line.to_string()
+                    .ends_with("reads db's secrets: DB_PASSWORD")
+            })
+    };
+    assert!(said(true), "the older copy couldn't open it");
+    assert!(!said(false), "every running copy opened it already");
 }

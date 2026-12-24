@@ -1367,17 +1367,13 @@ impl Session {
         crate::drive::drive(&mut client, drive, &self.inner.cancel).await
     }
 
-    /// The rules the Servers hold that deploy each push to `branch` of `repository_id`.
+    /// The rules the Servers hold that deploy each push to a branch.
     ///
     /// # Errors
     /// Returns when the session is closed or no Server lists its rules.
-    pub async fn pushed_by(
-        &self,
-        repository_id: u64,
-        branch: &str,
-    ) -> Result<Vec<ployz_core::RuleId>, RpcError> {
+    pub async fn push_rules(&self) -> Result<Vec<crate::drive::PushRule>, RpcError> {
         let mut client = self.client()?;
-        crate::drive::pushed_by(&mut client, repository_id, branch).await
+        crate::drive::push_rules(&mut client).await
     }
 
     /// Drain `machine` within `scope`: turn its services role off, retire its chosen

@@ -203,6 +203,10 @@ export type LiveNamespace = {
   readonly services: ReadonlyArray<LiveService>;
   /** The specs a Patch lands on, Sealed values as ciphertext, as `ployz deploy` reads them. */
   readonly installed: ReadonlyArray<ResolvedServiceSpec>;
+  /** The specs of copies that stopped while another copy of their Service runs: a review names whose secrets a change opens, and theirs still open. */
+  readonly stopped: ReadonlyArray<ResolvedServiceSpec>;
+  /** The specs of replaced copies that still run beside the newest version: a review counts them as running. */
+  readonly replaced: ReadonlyArray<ResolvedServiceSpec>;
   readonly volumes: ReadonlyArray<DockerVolume>;
   /** Whether every Server answered: otherwise a Service seen nowhere may run on one that didn't. */
   readonly complete: boolean;
@@ -249,6 +253,13 @@ export function installedOf(copies: ReadonlyArray<ContainerObservation>): Resolv
   });
 }
 
+/** The specs {@link installedOf} leaves out: of copies that stopped, and of replaced ones that still run. */
+export function besideOf(copies: ReadonlyArray<ContainerObservation>, installed: ReadonlyArray<ResolvedServiceSpec>) {
+  const beside = copies.filter((copy) => copy.kind === "service_container" && !installed.includes(copy.resolved_spec));
+  const specs = (active: boolean) => beside.filter((copy) => ACTIVE.has(copy.runtime.state) === active).map((copy) => copy.resolved_spec);
+  return { stopped: specs(false), replaced: specs(true) };
+}
+
 /** What every Server this browser reached runs in `namespace`, read from each one directly. */
 export async function readNamespace(fleet: Fleet, namespace: string): Promise<LiveNamespace> {
   type Answer =
@@ -275,11 +286,13 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
     service.copies.push(copy);
     services.set(id, service);
   }
+  const installed = installedOf(copies);
   const unanswered = answers.flatMap((answer) => "problem" in answer ? [{ name: answer.server.name, problem: answer.problem }] : []);
   return {
     namespace,
     services: [...services.values()].sort((left, right) => left.name.localeCompare(right.name)),
-    installed: installedOf(copies),
+    installed,
+    ...besideOf(copies, installed),
     volumes: answers.flatMap((answer) => "volumes" in answer ? answer.volumes : [])
       .filter((volume) => volume.labels["ployz.namespace"] === namespace),
     complete: unanswered.length === 0,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContainerObservation } from "@ployz/sdk";
-import { installedOf, proves } from "./live-cluster";
+import { besideOf, installedOf, proves } from "./live-cluster";
 
 /** A real 32-byte X25519 public key, standing in for the Cluster's Sealing key. */
 const CLUSTER = "3p7bfXt9wbTTW2HC7OQ1Nhm6ahdqYXLnXHLfjXaQHC8=";
@@ -34,5 +34,15 @@ describe("installedOf", () => {
     ["both, while the new copy isn't routed", [copy("1", "a", 1, 1), copy("1", "b", 2, 1, "pending")], ["a", "b"]],
   ])("reads %s", (_, copies, images) => {
     expect(installedOf(copies).map((spec) => spec.container.image)).toEqual(images);
+  });
+});
+
+describe("besideOf", () => {
+  it("counts a replaced copy that still runs as running, and a stopped one as stopped", () => {
+    const stopped = { ...copy("1", "old", 0, 1), runtime: { state: "exited", code: 0 } } as ContainerObservation;
+    const copies = [copy("1", "a", 1, 1), copy("1", "b", 2, 1), stopped];
+    const images = (specs: ReadonlyArray<{ container: { image: string } }>) => specs.map((spec) => spec.container.image);
+    const { stopped: gone, replaced } = besideOf(copies, installedOf(copies));
+    expect([images(gone), images(replaced)]).toEqual([["old"], ["a"]]);
   });
 });

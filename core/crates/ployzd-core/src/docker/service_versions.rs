@@ -421,7 +421,7 @@ mod tests {
 
         let store = MachineSpecStore::open(path.clone()).await.unwrap();
         store
-            .test_turned(&copy, &ployz_core::CopyRotation::Out)
+            .test_rotated(&copy, &ployz_core::CopyRotation::Out)
             .await;
         let held = recalled(&store).await.iter().any(|memory| memory.held);
         assert!(!held, "a copy that is Out is only waiting to be removed");

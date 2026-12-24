@@ -320,11 +320,11 @@ impl super::spec_store::MachineSpecStore {
 
     /// Write copy `id` In as its rotation turn does.
     pub(crate) async fn test_went_in(&self, id: &ployz_core::ContainerId) {
-        self.test_turned(id, &ployz_core::CopyRotation::In).await;
+        self.test_rotated(id, &ployz_core::CopyRotation::In).await;
     }
 
     /// Write copy `id`'s rotation as its turn does.
-    pub(crate) async fn test_turned(
+    pub(crate) async fn test_rotated(
         &self,
         id: &ployz_core::ContainerId,
         to: &ployz_core::CopyRotation,

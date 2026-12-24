@@ -41,8 +41,8 @@ pub(in crate::handlers) fn drain(
             let drained = crate::cluster::visible_machine(&target, &servers)?
                 .machine
                 .id;
-            // A Server that could take a moved copy checks each kept version, so a version
-            // its keys or the Service's floor refuse now stops the drain here.
+            // A Server that could take a moved copy checks each one, so a version its keys
+            // or the Service's floor refuse now stops the drain here.
             let probe = servers
                 .iter()
                 .find(|server| {
@@ -58,10 +58,9 @@ pub(in crate::handlers) fn drain(
             let mut unsigned: Vec<QualifiedService> = Vec::new();
             for (service, spec) in &moving {
                 if !unsigned.contains(service)
-                    && kept
+                    && !kept
                         .admitted(&service.namespace, spec, probe.as_ref())
                         .await
-                        .is_none()
                 {
                     unsigned.push(service.clone());
                 }
@@ -173,11 +172,11 @@ fn signs_moves(client: &crate::connect::Client, device: bool) -> bool {
 }
 
 /// The refusal, before anything is turned off, for moves the caller can't sign and no Server
-/// keeps a version of that a Server would still take.
+/// would take.
 fn unsigned_moves(server: &str, services: &[QualifiedService]) -> Error {
     let named: Vec<String> = services.iter().map(ToString::to_string).collect();
     Error::from(RpcError::conflict(format!(
-        "{} can't move off {server}: no Server keeps a signed version of what runs there that your Servers still accept. Drain it from an approved Device.",
+        "{} can't move off {server}: your Servers don't accept another copy of what runs there without a signature. Drain it from an approved Device.",
         named.join(", ")
     )))
 }

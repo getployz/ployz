@@ -198,10 +198,53 @@ pub struct Observed {
     /// The Servers that didn't answer.
     pub omitted: Vec<MachineId>,
     specs: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
+    /// The specs of copies that stopped while another copy of their Service runs.
+    stopped: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
+    /// The specs of replaced copies that still run beside the newest version.
+    beside: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
     replaced: BTreeMap<Namespace, BTreeSet<ServiceId>>,
 }
 
 impl Observed {
+    fn of(machines: Vec<MachineObservation>, live: ployz_core::LiveServices<RpcError>) -> Self {
+        let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
+        let mut stopped = BTreeMap::<Namespace, Vec<_>>::new();
+        let mut beside = BTreeMap::<Namespace, Vec<_>>::new();
+        let mut replaced = BTreeMap::<Namespace, BTreeSet<_>>::new();
+        for service in live.services() {
+            let namespace = &service.identity.namespace;
+            let copies: Vec<_> = (service.containers.iter())
+                .map(ServiceContainer::as_observation)
+                .collect();
+            if runs_a_replaced_copy(&copies) {
+                (replaced.entry(namespace.clone()).or_default()).insert(service.service_id);
+            }
+            let now: Vec<_> = current(copies.clone())
+                .map(|copy| copy.resolved_spec.clone())
+                .collect();
+            for copy in copies {
+                if now.contains(&copy.resolved_spec) {
+                    continue;
+                }
+                let into = match crate::deploy::is_active_runtime(&copy.runtime) {
+                    true => &mut beside,
+                    false => &mut stopped,
+                };
+                (into.entry(namespace.clone()).or_default()).push(copy.resolved_spec.clone());
+            }
+            specs.entry(namespace.clone()).or_default().extend(now);
+        }
+        Self {
+            machines,
+            failures: live.containers.failures,
+            omitted: live.containers.omissions,
+            specs,
+            stopped,
+            beside,
+            replaced,
+        }
+    }
+
     /// The Services of `namespace` that still run a replaced copy beside the newest version.
     #[must_use]
     pub fn replaced(&self, namespace: &Namespace) -> BTreeSet<ServiceId> {
@@ -215,6 +258,8 @@ impl Observed {
             self.specs.get(namespace).into_iter().flatten(),
             self.complete(),
         )
+        .beside(self.stopped.get(namespace).into_iter().flatten())
+        .running_beside(self.beside.get(namespace).into_iter().flatten())
     }
 
     /// Every Namespace a Server that answered runs a Service in.
@@ -247,30 +292,7 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         .live_services_from(&machines, EnvironmentValues::Included)
         .await
         .map_err(crate::connect::rpc_error)?;
-    let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
-    let mut replaced = BTreeMap::<Namespace, BTreeSet<_>>::new();
-    for service in live.services() {
-        let copies: Vec<_> = (service.containers.iter())
-            .map(ServiceContainer::as_observation)
-            .collect();
-        if runs_a_replaced_copy(&copies) {
-            replaced
-                .entry(service.identity.namespace.clone())
-                .or_default()
-                .insert(service.service_id);
-        }
-        specs
-            .entry(service.identity.namespace.clone())
-            .or_default()
-            .extend(current(copies).map(|copy| copy.resolved_spec.clone()));
-    }
-    Ok(Observed {
-        machines,
-        failures: live.containers.failures,
-        omitted: live.containers.omissions,
-        specs,
-        replaced,
-    })
+    Ok(Observed::of(machines, live))
 }
 
 /// The copies whose specs say what their Service is now. A copy that stopped for good keeps

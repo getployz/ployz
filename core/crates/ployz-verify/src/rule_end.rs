@@ -1,9 +1,15 @@
-//! One Machine's mark of an automatic deploy rule (`ConsumptionLog::mark_rule`,
-//! `consume_rule_proof` and the kept admission's recheck in admission.rs), as a refresh and
-//! a Revoke signed at one generation, and Approve again after them, reach it in any order,
-//! each up to twice. The Revoke and Approve again may also arrive as rules the Machine only
-//! holds (`LocalMachine::hold_rule`, or another Server's), which raise no mark and which
-//! `LocalMachine::mark_rule` checks before the mark.
+//! One Machine's mark of an automatic deploy rule (`ConsumptionLog::mark_rule` and
+//! `consume_rule_proof`), as a refresh and a Revoke signed at one generation, and Approve
+//! again after them, reach it in any order, each up to twice. The Revoke and Approve again
+//! may also arrive as rules the Machine only holds (`LocalMachine::hold_rule`, or another
+//! Server's), which raise no mark and which `LocalMachine::mark_rule` checks before the mark.
+//!
+//! A refresh let through leaves one copy: admitted while its image pulls, then created
+//! (`AdmittedSpec::still_holds`), then started (`LocalMachine::operator_start_refusal`), then
+//! started again whenever it stops. `Standing::rule_live` decides the first two; a copy that
+//! ran asks nothing of its rule. A run may hold that copy out of rotation, and it may stop
+//! In or Held. Cloud asks for more of it with nothing signed, which
+//! `LocalMachine::find_rule_copy` answers.
 
 use ployz_decide::rule_mark::Mark;
 use stateright::{Model, Property};
@@ -44,6 +50,17 @@ impl Body {
 struct RuleEnd {
     generations_only: bool,
     held_unchecked: bool,
+    first_start_unchecked: bool,
+    restart_reads_mark: bool,
+    repeats_held: bool,
+    repeats_stopped: bool,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Copy {
+    Pulling,
+    Created,
+    Ran { held: bool, running: bool },
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
@@ -54,11 +71,14 @@ struct State {
     revokes: u8,
     approvals: u8,
     revoked: bool,
-    mark_revoked: bool,
-    refresh_container_runs: bool,
+    copy: Option<Copy>,
     refresh_after_revoke: bool,
-    container_stood_after_revoke: bool,
+    first_ran_superseded: bool,
+    restart_refused: bool,
+    restarted_after_revoke: bool,
     approved_again: bool,
+    repeated_unserved: bool,
+    repeated_after_revoke: bool,
 }
 
 impl State {
@@ -68,6 +88,11 @@ impl State {
             Body::Revoke => self.revokes,
             Body::ApproveAgain => self.approvals,
         }
+    }
+
+    /// Whether a person's newer answer reached this Machine, marked or only held.
+    fn superseded(&self) -> bool {
+        self.revoked || self.approvals > 0
     }
 
     fn send(&mut self, body: Body) -> &mut u8 {
@@ -83,7 +108,13 @@ impl State {
 enum Action {
     Arrive(Body),
     Hold(Body),
-    Recheck,
+    Create,
+    Start,
+    Restart,
+    Stop,
+    HoldCopy,
+    Route,
+    Repeat,
 }
 
 impl RuleEnd {
@@ -110,6 +141,15 @@ impl RuleEnd {
             mark.admits(generation)
         }
     }
+
+    /// `Standing::rule_live` for the refresh's generation.
+    fn live(self, state: &State) -> bool {
+        let refresh = Body::Refresh.mark();
+        (self.held_unchecked || state.held.is_none_or(|held| !held.supersedes(refresh)))
+            && state
+                .mark
+                .is_some_and(|mark| self.admits(mark, refresh.generation))
+    }
 }
 
 impl Model for RuleEnd {
@@ -129,8 +169,23 @@ impl Model for RuleEnd {
                 }
             }
         }
-        if state.refresh_container_runs {
-            actions.push(Action::Recheck);
+        match state.copy {
+            None => {}
+            Some(Copy::Pulling) => actions.push(Action::Create),
+            Some(Copy::Created) => actions.push(Action::Start),
+            Some(Copy::Ran { held, running }) => {
+                actions.push(Action::Repeat);
+                actions.push(if running {
+                    Action::Stop
+                } else {
+                    Action::Restart
+                });
+                if !held {
+                    actions.push(Action::HoldCopy);
+                } else if running {
+                    actions.push(Action::Route);
+                }
+            }
         }
     }
 
@@ -155,12 +210,9 @@ impl Model for RuleEnd {
                     next.mark = Some(proposed);
                 }
                 match body {
-                    Body::Revoke => {
-                        next.revoked = true;
-                        next.mark_revoked = true;
-                    }
+                    Body::Revoke => next.revoked = true,
                     Body::Refresh => {
-                        next.refresh_container_runs = true;
+                        next.copy = next.copy.or(Some(Copy::Pulling));
                         next.refresh_after_revoke |= state.revoked;
                     }
                     Body::ApproveAgain => next.approved_again |= state.revoked,
@@ -177,12 +229,44 @@ impl Model for RuleEnd {
                     next.revoked |= body == Body::Revoke;
                 }
             }
-            Action::Recheck => {
-                let stands = state
-                    .mark
-                    .is_some_and(|mark| self.admits(mark, Body::Refresh.mark().generation));
-                next.refresh_container_runs = stands;
-                next.container_stood_after_revoke |= stands && state.mark_revoked;
+            Action::Create => next.copy = self.live(state).then_some(Copy::Created),
+            Action::Start => {
+                if self.first_start_unchecked || self.live(state) {
+                    next.copy = Some(Copy::Ran {
+                        held: false,
+                        running: true,
+                    });
+                    next.first_ran_superseded |= state.superseded();
+                }
+            }
+            Action::Restart => {
+                if self.restart_reads_mark && !self.live(state) {
+                    next.restart_refused = true;
+                } else {
+                    if let Some(Copy::Ran { running, .. }) = &mut next.copy {
+                        *running = true;
+                    }
+                    next.restarted_after_revoke |= state.mark.is_some_and(|mark| mark.ended);
+                }
+            }
+            Action::Stop => {
+                if let Some(Copy::Ran { running, .. }) = &mut next.copy {
+                    *running = false;
+                }
+            }
+            Action::HoldCopy | Action::Route => {
+                if let Some(Copy::Ran { held, .. }) = &mut next.copy {
+                    *held = action == Action::HoldCopy;
+                }
+            }
+            Action::Repeat => {
+                if let Some(Copy::Ran { held, running }) = state.copy
+                    && (self.repeats_held || !held)
+                    && (self.repeats_stopped || running)
+                {
+                    next.repeated_unserved |= held || !running;
+                    next.repeated_after_revoke |= state.revoked;
+                }
             }
         }
         Some(next)
@@ -193,19 +277,26 @@ impl Model for RuleEnd {
             Property::always("no refresh deploys after the revoke", |_, state: &State| {
                 !state.refresh_after_revoke
             }),
-            Property::always(
-                "no Container under the refresh stands after the revoke reaches the mark",
-                |_, state: &State| !state.container_stood_after_revoke,
-            ),
+            Property::always(FIRST_RUN_IS_LIVE, |_, state: &State| {
+                !state.first_ran_superseded
+            }),
+            Property::always(RAN_KEEPS_STARTING, |_, state: &State| {
+                !state.restart_refused
+            }),
+            Property::always(ONLY_SERVED_REPEATS, |_, state: &State| {
+                !state.repeated_unserved
+            }),
             Property::sometimes(
                 "the refresh deploys before the revoke",
-                |_, state: &State| state.refresh_container_runs && !state.revoked,
+                |_, state: &State| matches!(state.copy, Some(Copy::Ran { .. })) && !state.revoked,
             ),
             Property::sometimes(
-                "a copy made before a held revoke still stands",
-                |_, state: &State| {
-                    state.refresh_container_runs && state.revoked && !state.mark_revoked
-                },
+                "a copy that serves gets another after the revoke",
+                |_, state: &State| state.repeated_after_revoke,
+            ),
+            Property::sometimes(
+                "a copy that ran starts again after the revoke reached the mark",
+                |_, state: &State| state.restarted_after_revoke,
             ),
             Property::sometimes(
                 "approve again deploys after the revoke",
@@ -214,6 +305,12 @@ impl Model for RuleEnd {
         ]
     }
 }
+
+const FIRST_RUN_IS_LIVE: &str =
+    "no copy runs for the first time once a revoke or a newer approval is here";
+const RAN_KEEPS_STARTING: &str = "a copy that ran starts again whatever became of its rule";
+const ONLY_SERVED_REPEATS: &str =
+    "with nothing signed, only a copy running in rotation gets another";
 
 impl Narrated for RuleEnd {
     fn story(&self, path: &[(State, Option<Action>)]) -> String {
@@ -227,8 +324,20 @@ impl Narrated for RuleEnd {
                     Action::Hold(body) => {
                         format!("{body:?} is held at mark {:?}", state.mark)
                     }
-                    Action::Recheck => {
-                        format!("recheck the refresh's Container at mark {:?}", state.mark)
+                    Action::Create => format!(
+                        "create the refresh's copy at mark {:?}, holding {:?}",
+                        state.mark, state.held
+                    ),
+                    Action::Start => format!(
+                        "start it for the first time at mark {:?}, holding {:?}",
+                        state.mark, state.held
+                    ),
+                    Action::Restart => format!("start it again at mark {:?}", state.mark),
+                    Action::Stop => "it stops".to_owned(),
+                    Action::HoldCopy => "a run holds it".to_owned(),
+                    Action::Route => "its run puts it back In".to_owned(),
+                    Action::Repeat => {
+                        format!("Cloud asks for another of {:?}, nothing signed", state.copy)
                     }
                 })
             })
@@ -256,10 +365,45 @@ mod tests {
             ..RuleEnd::default()
         };
         breaks(old, "no refresh deploys after the revoke");
+        breaks(old, FIRST_RUN_IS_LIVE);
+    }
+
+    #[test]
+    fn a_copy_that_never_ran_waits_on_its_rule() {
         breaks(
-            old,
-            "no Container under the refresh stands after the revoke reaches the mark",
+            RuleEnd {
+                first_start_unchecked: true,
+                ..RuleEnd::default()
+            },
+            FIRST_RUN_IS_LIVE,
         );
+    }
+
+    #[test]
+    fn a_restart_that_reads_the_mark_loses_a_copy_that_ran() {
+        breaks(
+            RuleEnd {
+                restart_reads_mark: true,
+                ..RuleEnd::default()
+            },
+            RAN_KEEPS_STARTING,
+        );
+    }
+
+    #[test]
+    fn a_copy_held_or_stopped_makes_no_other() {
+        for broken in [
+            RuleEnd {
+                repeats_held: true,
+                ..RuleEnd::default()
+            },
+            RuleEnd {
+                repeats_stopped: true,
+                ..RuleEnd::default()
+            },
+        ] {
+            breaks(broken, ONLY_SERVED_REPEATS);
+        }
     }
 
     #[test]
