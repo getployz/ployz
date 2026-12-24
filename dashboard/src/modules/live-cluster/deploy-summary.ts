@@ -11,6 +11,12 @@ export type ServiceSummary = { readonly key: string; readonly service: string; r
 const said = (text: string): Piece => ({ kind: "said", text });
 const value = (text: string): Piece => ({ kind: "text", text: plain(text) });
 
+function grouped<Item>(items: ReadonlyArray<Item>, nameOf: (item: Item) => string) {
+  const groups = new Map<string, Item[]>();
+  for (const item of items) groups.set(nameOf(item), [...groups.get(nameOf(item)) ?? [], item]);
+  return groups;
+}
+
 const listed = (names: ReadonlyArray<string>) => new Intl.ListFormat("en").format(names);
 
 /** `image` without its digest: its name, and its tag or what stands for one. */
@@ -49,76 +55,190 @@ const portName = (port: PortPublication): Words => {
   return [said("domain "), value(`${port.hostname}${outside}`)];
 };
 
+const behindLogin = (ports: ReadonlyArray<PortPublication>) => ports.every(({ mode }) => mode === "ingress_login");
+
+const openToAll = (port: PortPublication) => port.mode === "host" && (port.bind.kind === "all"
+  || (port.bind.kind === "address" ? ["0.0.0.0", "::"].includes(port.bind.address) : port.bind.prefix.endsWith("/0")));
+
+/** Each port that comes, goes or changes, by the name a person reads: one number on two addresses is one name. */
 function portChanges(from: ReadonlyArray<PortPublication>, to: ReadonlyArray<PortPublication>): Words[] {
-  const byName = (ports: ReadonlyArray<PortPublication>) => new Map(ports.map((port) => [JSON.stringify(portName(port)), port]));
+  const byName = (ports: ReadonlyArray<PortPublication>) => grouped(ports, (port) => JSON.stringify(portName(port)));
   const [was, now] = [byName(from), byName(to)];
-  const added = [...now].flatMap(([name, port]): Words[] => {
-    const before = was.get(name);
-    if (JSON.stringify(before) === JSON.stringify(port)) return [];
-    const login = port.mode === "ingress_login" ? " behind a login" : before?.mode === "ingress_login" ? " without its login" : "";
-    const inside = before !== undefined && before.container_port !== port.container_port ? ` to port ${port.container_port}` : "";
-    return [[...portName(port), said(login + inside || (before === undefined ? "" : " settings"))]];
-  });
-  const removed = [...was].flatMap(([name, port]): Words[] => now.has(name) ? [] : [[...portName(port), said(" removed")]]);
-  return added.length + removed.length > 0 ? [...added, ...removed] : [[said("ports")]];
+  const changes = [
+    ...[...now].flatMap(([name, ports]): Words[] => {
+      const before = was.get(name);
+      const [port] = ports;
+      if (port === undefined || JSON.stringify(before) === JSON.stringify(ports)) return [];
+      if (before === undefined) return [[...portName(port), said(behindLogin(ports) ? " behind a login" : "")]];
+      const login = behindLogin(before) === behindLogin(ports) ? "" : behindLogin(ports) ? " behind a login" : " without its login";
+      const inside = ports.length === 1 && before.some(({ container_port }) => container_port !== port.container_port) ? ` to port ${port.container_port}` : "";
+      const open = ports.some(openToAll) && !before.some(openToAll) ? " open to every address" : "";
+      return [[...portName(port), said(login + inside + open || " settings")]];
+    }),
+    ...[...was].flatMap(([name, [port]]): Words[] => port === undefined || now.has(name) ? [] : [[...portName(port), said(" removed")]]),
+  ];
+  return changes.length > 0 ? changes : [[said("ports")]];
 }
 
-const reachesDevices = ({ devices, device_reservations }: ContainerResources) => JSON.stringify([devices, device_reservations]);
-const resources = (from: ContainerResources | null, to: ContainerResources) =>
-  said(reachesDevices(to) === (from === null ? "[[],[]]" : reachesDevices(from)) ? "resource limits" : "access to the server's devices");
+/** Each thing of the server's a Service can use. A reservation is one whole. */
+const deviceGrants = ({ devices, device_reservations }: ContainerResources) => new Set([
+  ...devices.flatMap(({ machine_path, cgroup_permissions }) => [...cgroup_permissions].map((permission) => `${permission} ${machine_path}`)),
+  ...device_reservations.map((reservation) => JSON.stringify(reservation)),
+]);
 
+const DEVICES = "access to the server's devices";
+
+function deviceChange(from: ContainerResources | null, to: ContainerResources): string {
+  const [was, now] = [from === null ? new Set<string>() : deviceGrants(from), deviceGrants(to)];
+  if (now.size === 0) return `${DEVICES} removed`;
+  if (was.size === 0) return DEVICES;
+  const [given, taken] = [[...now].some((grant) => !was.has(grant)), [...was].some((grant) => !now.has(grant))];
+  return given === taken ? `different ${DEVICES}` : `${given ? "more" : "less"} ${DEVICES}`;
+}
+
+const LIMITS = ["cpu_nanos", "memory_bytes", "memory_reservation_bytes", "shared_memory_bytes", "ulimits"];
 const IDENTITY = "whose secrets it reads";
 const MOUNTS = "where its config files go";
 
-/** Each kind of change `edits` holds, in a person's words. */
-function editChanges(edits: ReadonlyArray<PatchEdit>): Words[] {
-  const variables = edits.flatMap((edit) => "var" in edit ? [{ name: edit.var.key, gone: edit.var.to === null }] : []);
-  const files = edits.flatMap((edit) => "config" in edit ? [{ name: edit.config.name, gone: edit.config.to === null }] : []);
-  const firstSecretBringsIt = edits.some((edit) => "var" in edit && holdsSecret(edit.var.to));
+type FieldLine = Extract<SignedLine, { kind: "field" }>;
+/** A signed line's setting by the spec's name for it, and the part of it that differs. */
+type Signed = { readonly setting: string; readonly part: string; readonly line: FieldLine };
+
+/** What the Patch says of one Service, to word its signed lines better than their text alone does. */
+type Staged = {
+  readonly isNew: boolean;
+  readonly image?: { readonly from: string | null; readonly to: string };
+  readonly replicas?: PatchReplicas;
+  readonly ports?: { readonly from: ReadonlyArray<PortPublication>; readonly to: ReadonlyArray<PortPublication> };
+  readonly resources?: { readonly from: ContainerResources | null; readonly to: ContainerResources };
+  readonly volumes: RequestedServiceSpec["volumes"];
+  readonly configs: RequestedServiceSpec["configs"];
+  /** Whether it had no identity and gets a secret, which brings its own. */
+  readonly firstSecret: () => boolean;
+  /** The signed field of each variable and config file an edit sets, and of each it unsets. */
+  readonly keeps: ReadonlySet<string>;
+  readonly unsets: ReadonlySet<string>;
+};
+
+const NOTHING_NAMED = { volumes: [], configs: [], keeps: new Set<string>(), unsets: new Set<string>() };
+
+function ofEdits(edits: ReadonlyArray<PatchEdit>): Staged {
+  const named = edits.flatMap((edit) => {
+    if ("var" in edit) return [{ field: `env.${edit.var.key}`, kept: edit.var.to !== null }];
+    return "config" in edit ? [{ field: `configs.${edit.config.name}`, kept: edit.config.to !== null }] : [];
+  });
+  const identity = edits.flatMap((edit) => "sealed_identity" in edit ? [edit.sealed_identity] : []);
+  return edits.reduce<Staged>((staged, edit) => {
+    if ("image" in edit) return { ...staged, image: edit.image };
+    if ("replicas" in edit) return { ...staged, replicas: edit.replicas.to };
+    if ("ports" in edit) return { ...staged, ports: edit.ports };
+    return "resources" in edit ? { ...staged, resources: edit.resources } : staged;
+  }, {
+    ...NOTHING_NAMED,
+    isNew: false,
+    firstSecret: () => identity.some(({ from }) => from === null) && edits.some((edit) => "var" in edit && holdsSecret(edit.var.to)),
+    keeps: new Set(named.flatMap(({ field, kept }) => kept ? [field] : [])),
+    unsets: new Set(named.flatMap(({ field, kept }) => kept ? [] : [field])),
+  });
+}
+
+const ofNew = (spec: RequestedServiceSpec): Staged => ({
+  ...NOTHING_NAMED,
+  isNew: true,
+  image: { from: null, to: spec.container.image },
+  replicas: spec,
+  ports: { from: [], to: spec.ports },
+  resources: { from: null, to: spec.container.resources },
+  volumes: spec.volumes,
+  configs: spec.configs,
+  firstSecret: () => Object.values(spec.container.environment).some(holdsSecret),
+});
+
+/** The setting at `field`: an edit's line names it as `ployz diff` does, a new Service's by its path in the spec. */
+function signed(line: FieldLine): Signed {
+  const path = line.field.replace(/^container\./u, "");
+  const shown = Object.entries(FIELD_NAMES).find(([, name]) => path === name || path.startsWith(`${name}.`));
+  const [setting, name] = shown ?? [path.split(".", 1)[0] ?? path, path.split(".", 1)[0] ?? path];
+  return { setting, part: path.slice(name.length + 1), line };
+}
+
+/** Whether `line` unsets its value. A value can read "-" too, so the edit decides when it is found. */
+const unset = ({ field, to }: FieldLine, { keeps, unsets }: Staged) => unsets.has(field) || (to === "-" && !keeps.has(field));
+
+const hiddenAddress = ({ hidden_host, to }: FieldLine) => hidden_host === undefined ? ""
+  : hidden_host === "secret" && to.includes("(host: ") ? " (its address may be hidden)" : " (its address is hidden)";
+
+/** Each named thing a running Service's lines change, with one that hides an address apart from the count. */
+function namedChanges(kind: string, lines: ReadonlyArray<Signed>, staged: Staged): Words[] {
+  const [hides, plainly] = [lines.filter(({ line }) => hiddenAddress(line) !== ""), lines.filter(({ line }) => hiddenAddress(line) === "")];
   return [
-    ...edits.flatMap((edit): Words[] => {
-      if ("var" in edit || "config" in edit) return [];
-      if ("image" in edit) return [imageChange(edit.image.from, edit.image.to)];
-      if ("replicas" in edit) return [[copies(edit.replicas.to)]];
-      if ("ports" in edit) return portChanges(edit.ports.from, edit.ports.to);
-      if ("resources" in edit) return [[resources(edit.resources.from, edit.resources.to)]];
-      if ("sealed_identity" in edit) return firstSecretBringsIt ? [] : [[said(IDENTITY)]];
-      if ("config_mounts" in edit) return [[said(MOUNTS)]];
-      const [field = "setting"] = Object.keys(edit);
-      return [[said(Object.entries(FIELD_NAMES).find(([name]) => name === field)?.[1] ?? field.replaceAll("_", " "))]];
-    }),
-    ...counted("variable", variables),
-    ...counted("config file", files),
+    ...counted(kind, plainly.map(({ part, line }) => ({ name: part, gone: unset(line, staged) }))),
+    ...hides.map(({ part, line }) => [said(`${kind} `), value(part), said(hiddenAddress(line))]),
   ];
 }
 
-type SpecField = Exclude<keyof RequestedServiceSpec | keyof ServiceContainerSpec, "name" | "container" | "image">;
+/** The variables signed. Only a running Service's had an address that a secret can hide. */
+function variables(lines: ReadonlyArray<Signed>, staged: Staged): Words[] {
+  return staged.isNew ? counted("variable", lines.map(({ part }) => ({ name: part, gone: false }))) : namedChanges("variable", lines, staged);
+}
 
-const namedByItsVolume = () => [];
-const namedByItsFile = () => [];
+function configFiles(lines: ReadonlyArray<Signed>, staged: Staged): Words[] {
+  if (!staged.isNew) return namedChanges("config file", lines, staged);
+  const files = new Set(lines.map(({ part }) => part.split(".", 1)[0] ?? part));
+  return counted("config file", [...files].map((index) => ({ name: staged.configs[Number(index)]?.name ?? index, gone: false })));
+}
 
-/** What each setting of a new Service says in its summary, by the first part of the signed field's path. */
-const NEW_FIELDS = {
-  mode: (spec) => [[copies(spec)]],
-  regions: (spec) => [[copies(spec)]],
-  rows: (spec) => [[copies(spec)]],
+/** The count signed: what is staged, or the one for copies that disagree on it, which no edit holds. */
+function replicaChanges(lines: ReadonlyArray<Signed>, { replicas }: Staged): Words[] {
+  if (replicas !== undefined) return [[copies(replicas)]];
+  const count = lines.find(({ part }) => part === "mode.replicas")?.line.to;
+  if (count === undefined) return [[said("copies")]];
+  const split = lines.some(({ part }) => /^(?:regions|rows)\./u.test(part));
+  return [[said(`${count} ${count === "1" ? "copy" : "copies"}${split ? ", split by region" : ""}`)]];
+}
+
+function resourceChanges(lines: ReadonlyArray<Signed>, { resources }: Staged): Words[] {
+  const parts = new Set(lines.map(({ part }) => part.split(".", 1)[0] ?? part));
+  return [...parts].map((part) => {
+    if (LIMITS.includes(part)) return [said("resource limits")];
+    if (part !== "devices" && part !== "device_reservations") return [said(part.replaceAll("_", " "))];
+    return [said(resources === undefined ? DEVICES : deviceChange(resources.from, resources.to))];
+  });
+}
+
+const volumeNames = ({ volumes }: Staged): Words[] => volumes.map(({ source }) => source.kind === "bind"
+  ? [said("the server's "), value(source.machine_path)] : source.kind === "tmpfs" ? [said("temporary storage")] : [said("volume "), value(source.name)]);
+
+type EditKind = PatchEdit extends infer Edit ? Edit extends unknown ? keyof Edit : never : never;
+type SpecField = Exclude<keyof RequestedServiceSpec | keyof ServiceContainerSpec, "name" | "container">;
+type Setting = SpecField | Exclude<EditKind, "var" | "config"> | "env";
+type Phrases = (lines: ReadonlyArray<Signed>, staged: Staged, settings: ReadonlySet<string>) => ReadonlyArray<Words>;
+
+/** What each setting says in its Service's line. A setting missing here says its own name. */
+const SETTINGS = {
+  image: (_lines, { image }) => [image === undefined ? [said("image")] : image.from === null ? [value(imageName(image.to))] : imageChange(image.from, image.to)],
+  mode: replicaChanges,
+  regions: replicaChanges,
+  rows: replicaChanges,
+  replicas: replicaChanges,
   placement: "placement",
   preferences: "placement",
-  ports: (spec) => portChanges([], spec.ports),
-  volumes: ({ volumes }) => volumes.map(({ source }) => source.kind === "bind"
-    ? [said("the server's "), value(source.machine_path)] : source.kind === "tmpfs" ? [said("temporary storage")] : [said("volume "), value(source.name)]),
-  mounts: namedByItsVolume,
-  configs: ({ configs }) => counted("config file", configs.map(({ name }) => ({ name, gone: false }))),
-  config_mounts: namedByItsFile,
-  environment: ({ container }) => counted("variable", Object.keys(container.environment).map((name) => ({ name, gone: false }))),
-  sealed_identity: ({ container }) => Object.values(container.environment).some(holdsSecret) ? [] : [[said(IDENTITY)]],
-  resources: ({ container }) => [[resources(null, container.resources)]],
+  ports: (_lines, { ports }) => ports === undefined ? [[said("ports")]] : portChanges(ports.from, ports.to),
+  volumes: (_lines, staged) => volumeNames(staged),
+  mounts: (_lines, _staged, settings) => settings.has("volumes") ? [] : [[said("where its volumes go")]],
+  configs: configFiles,
+  config_mounts: (_lines, { isNew }, settings) => isNew && settings.has("configs") ? [] : [[said(MOUNTS)]],
+  env: variables,
+  environment: variables,
+  sealed_identity: (_lines, { firstSecret }, settings) => (settings.has("env") || settings.has("environment")) && firstSecret() ? [] : [[said(IDENTITY)]],
+  resources: resourceChanges,
   pre_deploy: FIELD_NAMES.pre_deploy,
   update: FIELD_NAMES.update,
   command: FIELD_NAMES.command,
   entrypoint: FIELD_NAMES.entrypoint,
   healthcheck: FIELD_NAMES.healthcheck,
   restart: FIELD_NAMES.restart,
+  stop_timeout: FIELD_NAMES.stop_timeout,
   stop_timeout_secs: FIELD_NAMES.stop_timeout,
   stop_signal: FIELD_NAMES.stop_signal,
   privileged: "full control of its server",
@@ -137,29 +257,46 @@ const NEW_FIELDS = {
   working_directory: "working directory",
   tty: "terminal",
   open_stdin: "terminal",
-} satisfies Record<SpecField, string | ((spec: RequestedServiceSpec) => ReadonlyArray<Words>)>;
+} satisfies Record<Setting, string | Phrases>;
 
-const isSpecField = (field: string): field is SpecField => Object.hasOwn(NEW_FIELDS, field);
+const isSetting = (setting: string): setting is Setting => Object.hasOwn(SETTINGS, setting);
+const ownName = (setting: string): Words => [said(setting.replaceAll("_", " "))];
 
-function newChanges(spec: RequestedServiceSpec, lines: ReadonlyArray<SignedLine>): Words[] {
-  const fields = new Set(lines.flatMap((line) => line.kind === "field" && line.service.state === "new" && line.service.name === spec.name
-    ? [line.field.replace(/^container\./u, "").split(".")[0] ?? line.field] : []));
-  fields.delete("image");
-  const changes = [...fields].flatMap((field): ReadonlyArray<Words> => {
-    const words = isSpecField(field) ? NEW_FIELDS[field] : field.replaceAll("_", " ");
-    return words instanceof Function ? words(spec) : [[said(words)]];
+/** Settings a running Service's line counts, last in it. */
+const COUNTED = ["env", "configs"];
+
+/** Each kind of change `lines` sign for one Service, in a person's words. */
+function changesIn(lines: ReadonlyArray<SignedLine>, staged: Staged): Words[] {
+  const bySetting = grouped(lines.flatMap((line) => line.kind === "field" ? [signed(line)] : []), ({ setting }) => setting);
+  const settings = new Set(bySetting.keys());
+  const ordered = [...bySetting].sort(([left], [right]) => staged.isNew
+    ? Number(right === "image") - Number(left === "image") : COUNTED.indexOf(left) - COUNTED.indexOf(right));
+  const changes = ordered.flatMap(([setting, of]): ReadonlyArray<Words> => {
+    const words: string | Phrases | undefined = isSetting(setting) ? SETTINGS[setting] : undefined;
+    if (words === undefined) return [ownName(setting)];
+    if (words instanceof Function) return words(of, staged, settings);
+    const hides = staged.isNew ? "" : of.map(({ line }) => hiddenAddress(line)).find((note) => note !== "") ?? "";
+    return [[said(words + hides)]];
   });
-  const distinct = new Map(changes.map((words) => [JSON.stringify(words), words]));
-  return [[said("new")], [value(imageName(spec.container.image))], ...distinct.values()];
+  return [...new Map(changes.map((words) => [JSON.stringify(words), words])).values()];
 }
 
-/** One line for each Service `patch` changes. `lines` are what the passkey signs for it. */
-export const summarizeDeploy = (patch: Patch, lines: ReadonlyArray<SignedLine>): ServiceSummary[] => [
-  ...Object.entries(patch.services ?? {}).map(([key, change]) => "remove" in change
-    ? { key, service: change.remove.name, removed: true, changes: [[said("removed")]] }
-    : { key, service: change.edit.name, removed: false, changes: editChanges(change.edit.edits) }),
-  ...(patch.new ?? []).map((spec) => ({ key: `new:${spec.name}`, service: spec.name, removed: false, changes: newChanges(spec, lines) })),
-];
+/**
+ * One line for each Service `patch` changes, from `lines`, what the passkey signs for it. The Patch only picks nicer
+ * words, so a line it holds no edit for, or that no one has named here, still says something.
+ */
+export function summarizeDeploy(patch: Patch, lines: ReadonlyArray<SignedLine>): ServiceSummary[] {
+  const running = Object.entries(patch.services ?? {}).map(([key, change]): ServiceSummary => {
+    if ("remove" in change) return { key, service: change.remove.name, removed: true, changes: [[said("removed")]] };
+    const own = lines.filter(({ service }) => service.state !== "new" && key.startsWith(service.id));
+    return { key, service: change.edit.name, removed: false, changes: changesIn(own, ofEdits(change.edit.edits)) };
+  });
+  const added = (patch.new ?? []).map((spec): ServiceSummary => {
+    const own = lines.filter(({ service }) => service.state === "new" && service.name === spec.name);
+    return { key: `new:${spec.name}`, service: spec.name, removed: false, changes: [[said("new")], ...changesIn(own, ofNew(spec))] };
+  });
+  return [...running, ...added];
+}
 
 const SOME = 2;
 const secretNames = (keys: ReadonlyArray<string>, otherwise: string): Words =>

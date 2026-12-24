@@ -131,10 +131,14 @@ export const authorOf = (caller: Caller): DraftAuthor =>
     ? { kind: "agent", userId: caller.userId, client: caller.credential.kind === "oauth" ? caller.credential.client : caller.agent?.name ?? null }
     : { kind: "person", userId: caller.userId };
 
-const changesIn = (patch: Patch) => Object.keys(patch.services ?? {}).length + (patch.new ?? []).length;
+const NOTHING: Patch = { namespace: "nothing" };
+
+/** Whether `patch` still stages an edit or a removal `sent` tried to ship, or a new Service by a name it did. */
+const stillStages = (patch: Patch, sent: Patch) =>
+  alreadyAdded(sent, patch) !== null || JSON.stringify(dropShipped(patch, sent, sent)) !== JSON.stringify(dropShipped(patch, NOTHING, NOTHING));
 
 const problemOf = ({ patch, unshipped }: typeof draftPatch.$inferSelect) =>
-  unshipped !== null && changesIn(dropShipped(patch, unshipped.patch, unshipped.patch)) < changesIn(patch) ? unshipped.why : null;
+  unshipped !== null && stillStages(patch, unshipped.patch) ? unshipped.why : null;
 
 const stagingOf = (namespace: string, row: typeof draftPatch.$inferSelect | undefined): Staging =>
   row === undefined
@@ -149,6 +153,13 @@ export const readStaging = Effect.fn("Drafts.readStaging")(function* (organizati
   const [row] = yield* drizzle.select().from(draftPatch)
     .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"))).limit(1);
   return stagingOf(namespace, row);
+});
+
+/** Drop the reason `row` holds once none of its changes are staged, so staging one again starts clean. One noted since stays. */
+const forgetReasonIn = Effect.fn("Drafts.forgetReason")(function* ({ id, revision, unshipped }: typeof draftPatch.$inferSelect) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.update(draftPatch).set({ unshipped: null })
+    .where(and(eq(draftPatch.id, id), eq(draftPatch.revision, revision), sql`${draftPatch.unshipped} = ${JSON.stringify(unshipped)}::jsonb`));
 });
 
 /**
@@ -169,7 +180,10 @@ export const saveStaging = Effect.fn("Drafts.saveStaging")(function* (
       .set({ patch, author, sources, revision: sql`${draftPatch.revision} + 1`, updatedAt: sql`now()` })
       .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"), eq(draftPatch.revision, revision)))
       .returning();
-  if (row !== undefined) return { saved: true, staging: stagingOf(namespace, row) } satisfies Saved;
+  if (row !== undefined) {
+    if (row.unshipped !== null && problemOf(row) === null) yield* forgetReasonIn(row);
+    return { saved: true, staging: stagingOf(namespace, row) } satisfies Saved;
+  }
   return { saved: false, current: yield* readStaging(organizationId, namespace) } satisfies Saved;
 });
 
@@ -215,12 +229,25 @@ export const dropShippedStaging = Effect.fn("Drafts.dropShipped")(function* (org
   }
 });
 
-/** Keep why a Deploy left `shipped` staged, or forget it with `why` null, as one tries again. */
-export const noteUnshipped = Effect.fn("Drafts.noteUnshipped")(function* (organizationId: string, namespace: string, shipped: string, why: string | null) {
+/** Keep why a Deploy left `shipped` staged. One whose changes left staging while it ran keeps nothing. */
+export const noteUnshipped = Effect.fn("Drafts.noteUnshipped")(function* (organizationId: string, namespace: string, shipped: string, why: string) {
   const { drizzle } = yield* Database;
   const sent = yield* Effect.option(parsePatch(shipped, namespace));
-  yield* drizzle.update(draftPatch).set({ unshipped: why === null || sent._tag === "None" ? null : { patch: sent.value, why } })
-    .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging")));
+  if (sent._tag === "None") return;
+  for (let attempt = 1; attempt <= EDIT_ATTEMPTS; attempt += 1) {
+    const { patch, revision } = yield* readStaging(organizationId, namespace);
+    if (!stillStages(patch, sent.value)) return;
+    const noted = yield* drizzle.update(draftPatch).set({ unshipped: { patch: sent.value, why } })
+      .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"), eq(draftPatch.revision, revision)))
+      .returning({ id: draftPatch.id });
+    if (noted.length > 0) return;
+  }
+});
+
+/** Forget why the last Deploy left its changes staged, as they are tried again. */
+export const forgetUnshipped = Effect.fn("Drafts.forgetUnshipped")(function* (organizationId: string, namespace: string) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.update(draftPatch).set({ unshipped: null }).where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging")));
 });
 
 /** Stage a new Service `name` that builds from `source`. */

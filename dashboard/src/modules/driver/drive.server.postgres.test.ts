@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
 import { expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { readStaging, saveStaging } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, readStaging, saveStaging } from "#/modules/drafts/drafts.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi, GithubReadLimited } from "#/modules/github/github-observation.api";
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
@@ -195,15 +195,14 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     const ask = { kind: "signed", namespace: "shop", specs: [{}], versions: [], shipped: JSON.stringify(staged) } as const;
     const problem = async () => (await harness.runEffect(readStaging(shop, "shop"))).problem;
     type Run = DriveReport["deploys"][number];
-    const drive = (ended: Run["ended"]) => harness.runEffect(runDrive(shop, ask, "k").pipe(
+    const answering = (drive: ConnectedRuntimeClient["drive"]) => harness.runEffect(runDrive(shop, ask, "k").pipe(
       Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
       Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
       Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
-        open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-          drive: () => Effect.succeed({ rules: [], deploys: [asTestDouble<Run>()({ ended })] }),
-        }) }),
+        open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ drive }) }),
       })),
     ));
+    const drive = (ended: Run["ended"]) => answering(() => Effect.succeed({ rules: [], deploys: [asTestDouble<Run>()({ ended })] }));
     type Deployed = Extract<Run["ended"], { status: "deployed" }>;
     const deployed = (type: Deployed["outcome"]["type"], rest: Partial<Deployed> = {}) =>
       asTestDouble<Deployed>()({ status: "deployed", outcome: asTestDouble<Deployed["outcome"]>()({ type }), partial: [], unreached: [], left_behind: [], ...rest });
@@ -225,10 +224,40 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     await harness.runEffect(closeLostPlan(shop, ask));
     expect(await problem()).toContain("may or may not be live");
 
-    // Another change, staged once the refused one was discarded, is not the refused one.
-    await harness.runEffect(saveStaging(shop, "shop", { namespace: "shop", services: { ["2".repeat(32)]: { remove: { name: "old" } } } }, 1, { kind: "person", userId: ada }));
+    // The run ended without failing, so nothing calls it lost over the real reason.
+    await answering(() => Effect.fail(new PloyzProviderError({ operation: "drive", cause: { code: "invalid_argument", message: "specs[0]: missing field `name`" } })));
+    expect(await problem()).toBe("The last deploy was refused: specs[0]: missing field `name`");
+
+    type Failed = Extract<Deployed["outcome"], { type: "failed" }>["failed"]["error"];
+    const stopped = async (error: Failed, stopped_by: string) => {
+      await drive(deployed("failed", { stopped_by, outcome: asTestDouble<Deployed["outcome"]>()({ type: "failed", failed: { type: "operation", error } }) }));
+      return problem();
+    };
+    const docker = { code: "internal", message: "image pull failed", details: null, cause: ["Docker responded with status code 500: toomanyrequests"] };
+    expect(await stopped({ type: "machine", action: "PullImage", error: docker }, "web: pull image failed: image pull failed: Docker responded with status code 500: toomanyrequests"))
+      .toBe("The last deploy stopped: Couldn't pull web's image.");
+    expect(await stopped({ type: "machine", action: "CreateContainer", error: { ...docker, message: "container create failed" } }, "web: create Container failed: container create failed: Docker responded with status code 500"))
+      .toBe("The last deploy stopped: web: container create failed");
+    expect(await stopped(asTestDouble<Failed>()({ type: "health", failure: { type: "runtime", observation: { state: "restarting" } } }), "web: container c failed health monitoring: restarting"))
+      .toBe("The last deploy stopped: web didn't start: it keeps restarting. Check its logs.");
+
+    // One more edit on the Service leaves the refused one staged. Discarding it, or shipping it any other way, is for good.
+    let revision = 1;
+    const save = async (patch: Patch) => { await harness.runEffect(saveStaging(shop, "shop", patch, revision, { kind: "person", userId: ada })); revision += 1; };
+    const image = { image: { from: "nginx:1.27", to: "nginx:1.29" } };
+    await save({ namespace: "shop", services: { [web]: { edit: { name: "web", edits: [image, { var: { key: "A", from: null, to: "b" } }] } } } });
+    expect(await problem()).not.toBeNull();
+    await save({ namespace: "shop", services: { ["2".repeat(32)]: { remove: { name: "old" } } } });
     expect(await problem()).toBeNull();
-    await harness.runEffect(saveStaging(shop, "shop", staged, 2, { kind: "person", userId: ada }));
+    await save(staged);
+    expect(await problem()).toBeNull();
+    await drive(refused);
+    await harness.runEffect(dropShippedStaging(shop, "shop", ask.shipped));
+    revision += 1;
+    // A run that ends after its change left staging says nothing of it later either.
+    await drive(refused);
+    await save(staged);
+    expect(await problem()).toBeNull();
     await drive(deployed("success"));
     expect(await harness.runEffect(readStaging(shop, "shop"))).toMatchObject({ patch: { namespace: "shop" }, problem: null });
   } finally { await harness.stop(); }

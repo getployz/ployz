@@ -1,4 +1,5 @@
-import type { Patch, PatchEdit, PortPublication, RequestedServiceSpec, RowKind, RowOp, ServiceId, SignedLine } from "@ployz/sdk";
+import type { Patch, PatchEdit, PortPublication, RequestedServiceSpec, ResolvedServiceSpec, RowKind, RowOp, ServiceId, SignedLine } from "@ployz/sdk";
+import { signedLines } from "@ployz/sdk/config";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { lastKnown, secretWarnings, silentServers, summarizeDeploy } from "./deploy-summary";
@@ -6,17 +7,21 @@ import { lastKnown, secretWarnings, silentServers, summarizeDeploy } from "./dep
 // SAFETY: 32 lowercase hex digits, a ServiceId as Servers mint one.
 const WEB = "1".repeat(32) as ServiceId;
 const DIGEST = `sha256:${"a".repeat(64)}`;
-const SECRET = { sealed: btoa("x".repeat(64)), scope: { service: "db" }, key: "TOKEN" } as const;
+const SECRET = { sealed: btoa("x".repeat(64)), scope: { service: "00000000-0000-4000-8000-000000000002" }, key: "TOKEN" } as const;
 
 const read = (words: ReadonlyArray<{ readonly kind: string; readonly text?: string }>) => words.map(({ text }) => text).join("");
-const lineOf = (patch: Patch, lines: ReadonlyArray<SignedLine> = []) =>
+const signedFor = (patch: Patch, installed: ResolvedServiceSpec[] = []) => signedLines(patch, installed, true, []);
+const lineOf = (patch: Patch, lines: ReadonlyArray<SignedLine> = signedFor(patch)) =>
   summarizeDeploy(patch, lines).map(({ service, changes }) => `${service}: ${changes.map(read).join(", ")}`);
 const editing = (...edits: PatchEdit[]): Patch => ({ namespace: "shop--production", services: { [WEB]: { edit: { name: "web", edits } } } });
 
 const port = asTestDouble<PortPublication>();
-const domain = (hostname: string, container_port = 80) => port({ mode: "ingress", hostname, load_balancer_port: 443, container_port });
-const loggedIn = (hostname: string) => port({ mode: "ingress_login", hostname, load_balancer_port: 443, container_port: 80 });
-const host = (published_port: number) => port({ mode: "host", published_port, container_port: 80, transport_protocol: "tcp" });
+const domain = (hostname: string, container_port = 80) => port({ mode: "ingress", hostname, load_balancer_port: 443, container_port, http_protocol: "http" });
+const loggedIn = (hostname: string) => port({ mode: "ingress_login", hostname, load_balancer_port: 443, container_port: 80, http_protocol: "http", login: {} });
+const host = (published_port: number, address?: string) => port({
+  mode: "host", bind: address === undefined ? { kind: "all" } : { kind: "address", address }, published_port, container_port: 80, transport_protocol: "tcp",
+});
+const IDENTITY = { organization: "o", environment: "00000000-0000-4000-8000-000000000001", service: "00000000-0000-4000-8000-000000000002" };
 const NO_LIMITS = { cpu_nanos: null, memory_bytes: null, memory_reservation_bytes: null, shared_memory_bytes: null, devices: [], device_reservations: [], ulimits: {} };
 
 type Kind = PatchEdit extends infer Edit ? Edit extends unknown ? keyof Edit : never : never;
@@ -26,19 +31,19 @@ const EDITS = {
   command: [{ from: [], to: ["serve"] }, "start command"],
   entrypoint: [{ from: [], to: ["/run"] }, "entrypoint"],
   var: [{ key: "MODE", from: null, to: "debug" }, "variable MODE"],
-  sealed_identity: [{ from: null, to: null }, "whose secrets it reads"],
-  healthcheck: [{ from: null, to: null }, "healthcheck"],
+  sealed_identity: [{ from: null, to: IDENTITY }, "whose secrets it reads"],
+  healthcheck: [{ from: null, to: { state: "disabled" } }, "healthcheck"],
   resources: [{ from: NO_LIMITS, to: { ...NO_LIMITS, memory_bytes: 1 } }, "resource limits"],
-  restart: [{ from: "no", to: "always" }, "restart policy"],
+  restart: [{ from: { name: "no" }, to: { name: "always" } }, "restart policy"],
   stop_timeout: [{ from: null, to: 5 }, "stop timeout"],
   stop_signal: [{ from: null, to: "SIGINT" }, "stop signal"],
   replicas: [{ from: { mode: { mode: "replicated", replicas: 1 } }, to: { mode: { mode: "replicated", replicas: 3 } } }, "3 copies"],
-  placement: [{ from: {}, to: {} }, "placement"],
+  placement: [{ from: { constraints: [] }, to: { constraints: ["node.labels.disk==fast"] } }, "placement"],
   ports: [{ from: [], to: [domain("shop.example.com")] }, "domain shop.example.com"],
-  pre_deploy: [{ from: null, to: null }, "pre-deploy command"],
-  update: [{ from: {}, to: {} }, "update order"],
+  pre_deploy: [{ from: null, to: { command: ["migrate"], environment: {} } }, "pre-deploy command"],
+  update: [{ from: { order: "start_first" }, to: { order: "stop_first" } }, "update order"],
   config: [{ name: "app.toml", from: null, to: [1] }, "config file app.toml"],
-  config_mounts: [{ from: [], to: [] }, "where its config files go"],
+  config_mounts: [{ from: [], to: [{ config_name: "app.toml", target: "/etc/app.toml" }] }, "where its config files go"],
 } satisfies Record<Kind, readonly [unknown, string]>;
 const edits = Object.entries(EDITS).map(([kind, [change]]) => ({ [kind]: change }) as PatchEdit);
 
@@ -69,10 +74,49 @@ describe("a Deploy's line for a running Service", () => {
     expect(lineOf(editing({ image: { from: `app:main@${DIGEST}`, to: `app:main@sha256:${"b".repeat(64)}` } }))).toEqual(["web: app main, another build"]);
   });
 
-  it("says a device apart from a memory limit", () => {
-    const devices = [{ machine_path: "/dev/sda", container_path: "/dev/sda", cgroup_permissions: "rwm" }];
-    const to = { ...NO_LIMITS, devices };
-    expect(lineOf(editing({ resources: { from: NO_LIMITS, to } }))).toEqual(["web: access to the server's devices"]);
+  it("tells a device given from one taken away, and both from a memory limit", () => {
+    const device = (path: string, cgroup_permissions = "rwm") => ({ machine_path: path, container_path: path, cgroup_permissions });
+    const resources = (from: ReturnType<typeof device>[], to: ReturnType<typeof device>[], memory_bytes: number | null = null) =>
+      lineOf(editing({ resources: { from: { ...NO_LIMITS, devices: from }, to: { ...NO_LIMITS, devices: to, memory_bytes } } }));
+    const [sda, sdb] = [device("/dev/sda"), device("/dev/sdb")];
+    expect(resources([], [sda])).toEqual(["web: access to the server's devices"]);
+    expect(resources([sda], [])).toEqual(["web: access to the server's devices removed"]);
+    expect(resources([sda], [sda, sdb])).toEqual(["web: more access to the server's devices"]);
+    expect(resources([sda], [device("/dev/sda", "r")])).toEqual(["web: less access to the server's devices"]);
+    expect(resources([sda], [sdb])).toEqual(["web: different access to the server's devices"]);
+    expect(resources([], [sda], 64_000_000)).toEqual(["web: access to the server's devices, resource limits"]);
+  });
+
+  it("says a port that opens to every address, and each of two that share a number", () => {
+    const ports = (from: PortPublication[], to: PortPublication[]) => lineOf(editing({ ports: { from, to } }));
+    expect(ports([host(5432, "127.0.0.1")], [host(5432)])).toEqual(["web: port 5432 open to every address"]);
+    expect(ports([host(5432)], [host(5432, "127.0.0.1")])).toEqual(["web: port 5432 settings"]);
+    expect(ports([host(5432, "127.0.0.1")], [host(5432, "10.0.0.5"), host(5432, "127.0.0.1"), host(80)])).toEqual(["web: port 5432 settings, port 80"]);
+  });
+
+  it("says a variable whose address a secret hides, beside a count of the rest", () => {
+    const variable = (key: string, to: Extract<PatchEdit, { var: unknown }>["var"]["to"]): PatchEdit => ({ var: { key, from: "https://api.shop.com/x", to } });
+    const hides = "(its address is hidden)";
+    expect(lineOf(editing(variable("URL", { template: ["https://", SECRET, "/x"] })))).toEqual([`web: variable URL ${hides}`]);
+    expect(lineOf(editing(variable("A", "1"), variable("B", "2"), variable("URL", SECRET)))).toEqual([`web: 2 variables, variable URL ${hides}`]);
+    expect(lineOf(editing(variable("URL", { template: ["postgres://u:", SECRET, "@db/x"] })))).toEqual(["web: variable URL (its address may be hidden)"]);
+  });
+
+  it("says a count the copies disagree on, which no edit holds", () => {
+    const running = (replicas: number) => asTestDouble<ResolvedServiceSpec>()({
+      name: "web", service_id: WEB, mode: { mode: "replicated", replicas }, container: { image: "nginx:1.27", pull_policy: "missing", restart: { name: "unless-stopped" } },
+    });
+    const patch = editing({ image: { from: "nginx:1.27", to: "nginx:1.29" } });
+    expect(lineOf(patch, signedFor(patch, [running(4), running(2)]))).toEqual(["web: nginx 1.27 → 1.29, 4 copies"]);
+  });
+
+  it("says something for every line it signs, on its own", () => {
+    const unknown: SignedLine = { kind: "field", service: { state: "running", name: "web", id: WEB.slice(0, 12) }, field: "warp drive.speed", from: "-", to: "9" };
+    expect(lineOf(editing(), [unknown])).toEqual(["web: warp drive"]);
+    const patch = editing(...edits);
+    const lines = signedFor(patch).filter(({ kind }) => kind === "field");
+    expect(lines.length).toBeGreaterThanOrEqual(edits.length);
+    for (const line of lines) expect(lineOf(patch, [line]), JSON.stringify(line)).not.toEqual(["web: "]);
   });
 
   it("names a removed Service", () => {
@@ -95,6 +139,7 @@ it("names each setting a new Service signs, one no version of this page knows to
   expect(lineOf({ namespace: "shop--production", new: [spec] }, signed)).toEqual([
     "db: new, postgres 17, start command, 2 variables, full control of its server, volume db-data, the server's /var/run/docker.sock, port 5432, warp drive",
   ]);
+  for (const line of signed) expect(lineOf({ namespace: "shop--production", new: [spec] }, [line]), JSON.stringify(line)).not.toEqual(["db: new"]);
 });
 
 describe("a Deploy's warnings", () => {

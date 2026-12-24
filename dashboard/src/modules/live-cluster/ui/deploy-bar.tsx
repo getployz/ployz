@@ -175,7 +175,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
                 <ChevronRightIcon data-icon="inline-start" className="group-data-panel-open:rotate-90" />Details
               </CollapsibleTrigger>
               <CollapsibleContent className="flex flex-col gap-4 pt-2">
-                <p className="text-sm text-muted-foreground">Your passkey signs exactly this.</p>
+                {prepared.specs.length > 0 ? <p className="text-sm text-muted-foreground">Your passkey signs exactly this.</p> : null}
                 {!live.complete ? <p className="text-sm text-warning">{silent.join(", ")} didn't answer. This review leaves out what runs there.</p> : null}
                 <SignedLines lines={prepared.lines} />
                 <ConfigContents files={prepared.files} />
