@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { browserTerms, environmentStaging, handOffDeploy, pinTags, trustBrowserKey } from "#/modules/live-cluster/live-cluster.server";
+import { browserTerms, dropRanStaging, environmentStaging, handOffDeploy, pinTags, trustBrowserKey } from "#/modules/live-cluster/live-cluster.server";
 import { controlService } from "#/modules/live-cluster/service-control.server";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 
@@ -21,6 +21,11 @@ export const environmentStagingServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, namespace: Namespace })))
   .handler(({ context, data }) => runActor(context, environmentStaging(context.actor, data)));
+
+export const dropRanStagingServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, namespace: Namespace })))
+  .handler(({ context, data }) => runActor(context, dropRanStaging(context.actor, data)));
 
 export const pinTagsServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)

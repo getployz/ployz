@@ -180,7 +180,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         UPDATE_CONTAINER_PLACEMENT_CAPABILITY,
         Bound(
-            "residual: rewrites a recorded placement to any this Machine satisfies, or clears it, so a later approved Drain may place outside the region; nothing starts or stops at the call",
+            "residual: rewrites a recorded placement to any this Machine satisfies, or clears it, so a later approved Drain may place outside the region, and rewrites a recorded replica count, which no signature covers; nothing starts or stops at the call",
         ),
     ),
     (

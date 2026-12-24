@@ -25,9 +25,10 @@ use std::{
 };
 
 use ployz_core::{
-    DeployIntent, DeployOutcome, DockerVolumeName, ExecutionError, FailedOperation, GithubToken,
-    MachineId, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId,
-    RuleInstall, ServiceAttempt, ServiceName, ServiceRemovals,
+    DeployIntent, DeployOutcome, DockerVolumeName, EnvironmentValues, ExecutionError,
+    FailedOperation, GithubToken, MachineId, MachineObservation, Namespace, PlanOptions,
+    PruneScope, RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceAttempt, ServiceName,
+    ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
 };
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,7 @@ use ts_rs::TS;
 use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, Leases};
 use crate::deploy::{Approvals, Approved, RuleProofs, cleanup::fresh_run, pipeline};
+use crate::patch::Unread;
 pub use rules::{PushRule, RuleBranch, RuleHandedOut, RuleMissed};
 
 /// How long a Server keeps this run's lease without a renewal.
@@ -103,8 +105,11 @@ pub struct DriveDeploy {
 #[derive(Debug, Serialize, TS)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Ended {
-    /// The Servers already run what it would deploy.
-    Unchanged,
+    /// The Servers that answered already run what it would deploy.
+    Unchanged {
+        /// Servers that didn't answer and may still run an old copy of what it deploys.
+        left_behind: BTreeSet<MachineId>,
+    },
     Deployed {
         outcome: Box<DeployOutcome<ExecutionError>>,
         /// Servers where another run's steps may have run inside this one: its lease
@@ -112,6 +117,8 @@ pub enum Ended {
         partial: BTreeSet<MachineId>,
         /// Servers the plan touched that didn't answer the lease request.
         unreached: BTreeSet<MachineId>,
+        /// Servers that didn't answer and may still run an old copy of what it deployed.
+        left_behind: BTreeSet<MachineId>,
         /// What stopped it, in words; `None` when every step completed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -233,6 +240,9 @@ async fn deploy(
     approvals: Approvals,
     cancellation: &CancellationToken,
 ) -> Ended {
+    let changed: BTreeSet<ServiceName> = (specs.iter().map(|spec| spec.name.clone()))
+        .chain(removals.iter().cloned())
+        .collect();
     let options = PlanOptions {
         selected: (specs.iter().map(|spec| &spec.name))
             .chain(&removals)
@@ -256,12 +266,17 @@ async fn deploy(
     let mut leased = BTreeSet::new();
     for _ in 0..PLAN_ATTEMPTS {
         let mut every = BTreeSet::new();
+        let mut unread = Unread::default();
         let planned = match client.machines().await {
             Ok(machines) => {
                 every = machines.iter().map(|machine| machine.machine.id).collect();
-                pipeline::plan_namespace(client, &intent, machines)
-                    .await
-                    .map_err(|error| error.to_string())
+                let asking = client.clone();
+                let (missing, planned) = tokio::join!(
+                    silent(&asking, &machines),
+                    pipeline::plan_namespace(client, &intent, machines.clone()),
+                );
+                unread = missing;
+                planned.map_err(|error| error.to_string())
             }
             Err(error) => Err(ployz_core::error_chain::row(&error)),
         };
@@ -274,7 +289,9 @@ async fn deploy(
         };
         if plan.preview().noop() {
             release(client, leases).await;
-            return Ended::Unchanged;
+            return Ended::Unchanged {
+                left_behind: left_behind(client, unread, namespace, &changed).await,
+            };
         }
         if (plan.preview().volumes_to_create.iter())
             .any(|volume| volume.first_copy.is_some() && !first_copies.contains_key(&volume.name))
@@ -327,15 +344,47 @@ async fn deploy(
             .filter(|(_, held)| *held == Held::Partial)
             .map(|(machine, _)| machine)
             .collect();
+        let left_behind = left_behind(client, unread, namespace, &changed).await;
         return Ended::Deployed {
             stopped_by: stopped_by(&outcome),
             outcome: Box::new(outcome),
             partial,
             unreached,
+            left_behind,
         };
     }
     release(client, leases).await;
     Ended::refused("The Servers this deploy touches kept changing while it took their leases.")
+}
+
+/// The Servers of `machines` that don't list what they run. A plan may ask only those it touches.
+async fn silent(client: &Client, machines: &[MachineObservation]) -> Unread {
+    match (client.live_services_from(machines, EnvironmentValues::Redacted)).await {
+        Ok(live) => Unread {
+            short: crate::patch::short(&live),
+            failures: live.containers.failures,
+            omitted: live.containers.omissions,
+        },
+        Err(_) => Unread {
+            short: BTreeSet::new(),
+            failures: Vec::new(),
+            omitted: machines.iter().map(|machine| machine.machine.id).collect(),
+        },
+    }
+}
+
+/// The Servers of `unread` that may still run a copy of a Service in `changed`, as
+/// `ployz deploy` judges them.
+async fn left_behind(
+    client: &Client,
+    unread: Unread,
+    namespace: &Namespace,
+    changed: &BTreeSet<ServiceName>,
+) -> BTreeSet<MachineId> {
+    let left = (unread.running(client, namespace, |_, name| changed.contains(name))).await;
+    (left.failures.into_iter().map(|failure| failure.machine_id))
+        .chain(left.omitted)
+        .collect()
 }
 
 /// Refuse a first copy unless every Server in `every` is leased and listed its copies under

@@ -649,7 +649,9 @@ fn rollout_removal(operation: &DeployOperation) -> bool {
 }
 
 /// The steps of the operations in `range`, and apart from them, when
-/// `split_removals`, the rollout removals that wait for the Service's flip.
+/// `split_removals`, what waits for the Service's flip: the rollout removals, and before them
+/// each kept copy's change when new copies start. A rollout that fails discards its new copies,
+/// and a kept copy that already said their count would bring them back in a later Deploy.
 fn stages(
     operations: &[DeployOperation],
     range: std::ops::Range<usize>,
@@ -662,6 +664,7 @@ fn stages(
             .take(range.end)
             .skip(range.start)
     };
+    let starting = indexed().any(|(_, operation)| creates_container(operation));
     let rolling = indexed().any(|(_, operation)| {
         operation
             .spec()
@@ -695,7 +698,8 @@ fn stages(
     };
     let mut removals = Vec::new();
     for (index, operation) in indexed() {
-        if split_removals && rollout_removal(operation) {
+        let updates = TaskKind::of(operation) == TaskKind::Update;
+        if split_removals && (rollout_removal(operation) || (starting && updates)) {
             removals.push(Stage::Serial(index));
         } else if creates_container(operation) {
             starts.push(index);

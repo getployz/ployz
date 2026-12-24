@@ -92,6 +92,7 @@ const ON_DEMAND_READS = {
   passkeyCopySetupQueryOptions: "read by the passkey list once it shows, and by the key holders banner while only Servers hold the key; the Keep a copy offer appears once it lands",
   keyHoldersQueryOptions: "read by every Organization page's banner, which shows only once it lands and says only Servers hold the key",
   logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
+  ranStagingQueryOptions: "read only once the browser sees a staged change already running, which no loader can know",
   runningServersQueryOptions: "read only once Cloud can't reach the Cluster; Forget stays hidden until it lands",
   clusterFoundedQueryOptions: "read only while this tab holds a Cloudflare token for the first Server, which runs the tunnel setup once it founds",
   githubFileSearchQueryOptions: "searches as the user types",

@@ -1,4 +1,4 @@
-import type { EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
+import type { ContainerObservation, EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -33,10 +33,13 @@ export function placeOf(namespace: string): Place;
 /** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
 export function environmentId(namespace: string): string;
 
-/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
-export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): PatchOverlay;
+/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. `copies` are the copies `installed` came from, stopped ones too: a target is settled only once enough of them serve, and never without them. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
+export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>): PatchOverlay;
 
-/** `patch` with one change staged. A second edit of a field keeps the first one's `from`, and an edit back to it unstages the field. */
+/** The part of `patch` the Servers already run, whoever deployed it, from the same read {@link overlayPatch} takes: what can leave staging. Empty while a Server is unread. */
+export function alreadyRuns(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>): Patch;
+
+/** `patch` with one change staged. A second edit of a field keeps the first one's `from`, and an edit back to it unstages the field. `ran` takes out what {@link alreadyRuns} answered. */
 export function stagePatch(
   patch: Patch,
   action:
@@ -44,7 +47,8 @@ export function stagePatch(
     | { remove: { service_id: string; name: string } }
     | { unstage: { service_id: string } }
     | { put_new: { spec: RequestedServiceSpec } }
-    | { drop_new: { name: string } },
+    | { drop_new: { name: string } }
+    | { ran: { patch: Patch } },
 ): Patch;
 
 /** `patch` as a link's fragment. */
@@ -62,7 +66,7 @@ export function stagedFiles(patch: Patch, installed: ReadonlyArray<ResolvedServi
 /** The digest {@link signedLines} knows a Sealed value this browser sealed by. */
 export function sealedDigest(value: EnvValue): string;
 
-/** `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed; a Service someone staged more on since keeps its changes. */
+/** `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed; a field someone staged again since keeps its change. */
 export function dropShipped(patch: Patch, staged: Patch, shipped: Patch): Patch;
 
 /** A new Managed Volume's birth, which the Service spec that mounts it signs: first written on `first_on`, its nonce this browser's 16 random bytes, as `ployz service add --volume` mints one. */

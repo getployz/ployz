@@ -138,7 +138,7 @@ To bring services back:
 
 ## Good to know
 
-- **A service with a volume runs one replica**, on the volume's server.
+- **A size-limited volume takes one replica**: a deploy refuses more.
 - **Nothing scales on its own.** There's no autoscaling: you choose the number of replicas.
 - **Update your own A records.** If your custom domain's root points at your servers with A
   records, change them when you add or lose a server that takes web traffic. Generated
