@@ -792,7 +792,12 @@ impl Lifecycle {
                 spec,
                 creating.admitted.by(),
                 replaced.as_ref(),
-                (namespace, kind, creating.admitted.kept()),
+                (
+                    namespace,
+                    kind,
+                    creating.admitted.kept(),
+                    creating.admitted.repeated(),
+                ),
             )
             .await
         {

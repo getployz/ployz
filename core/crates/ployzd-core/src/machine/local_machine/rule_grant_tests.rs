@@ -430,7 +430,7 @@ impl Github for ForgetDuringWait<'_> {
         repository_id: u64,
         branch: &str,
         reader: Option<&GithubToken>,
-    ) -> Result<CommitSha, HeadError> {
+    ) -> Result<ployz_core::BranchHead, HeadError> {
         let forget = ployz_core::authority::version::Forget {
             service: ployz_core::QualifiedService::parse("app/web").unwrap(),
             signed_at: now(),
@@ -1206,7 +1206,7 @@ impl Github for KeyRemovedDuringWait<'_> {
         repository_id: u64,
         branch: &str,
         reader: Option<&GithubToken>,
-    ) -> Result<CommitSha, HeadError> {
+    ) -> Result<ployz_core::BranchHead, HeadError> {
         self.github.head(repository_id, branch, reader).await
     }
 }

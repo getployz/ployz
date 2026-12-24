@@ -1,6 +1,7 @@
 import type { ContainerObservation, EnvValue, Patch, RequestedServiceSpec, ServiceId } from "@ployz/sdk";
 import type { Machine } from "@ployz/sdk/browser";
 import { environmentId } from "@ployz/sdk/config";
+import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { describe, expect, it } from "vitest";
 import { firstCopiesOf, pinSpecs, prepare } from "./deploy-plan";
 import { Fleet, readNamespace } from "./live-cluster";
@@ -54,8 +55,9 @@ describe("firstCopiesOf", () => {
 describe("prepare", () => {
   const OWNER = "00000000-0000-4000-8000-000000000002";
   const password = { sealed: btoa("x".repeat(64)), scope: { service: OWNER }, key: "DB_PASSWORD" };
-  const copy = (id: string, name: string, state: string, held: Readonly<Record<string, EnvValue>> = {}) => ({
-    namespace: "shop--prod", kind: "service_container", runtime: { state },
+  const copy = (id: string, name: string, state: "running" | "exited", held: Readonly<Record<string, EnvValue>> = {}) => ({
+    ...containerFixture("1".repeat(32), id.repeat(64)), namespace: "shop--prod",
+    runtime: state === "running" ? { state, health: "not_configured" } : { state, code: 0 },
     resolved_spec: {
       ...spec("postgres:17"), service_id: id.repeat(32), name,
       container: {

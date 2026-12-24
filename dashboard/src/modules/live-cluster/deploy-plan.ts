@@ -5,7 +5,7 @@
  * that tag by digest, and the person reads the whole reference.
  */
 import type { Patch, PatchConflict, RequestedServiceSpec, SignedLine, Signed, StagedFile } from "@ployz/sdk";
-import { overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
+import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
 import type { LiveNamespace } from "./live-cluster";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
@@ -33,9 +33,17 @@ export type Prepared =
     readonly tags: ReadonlyArray<string>;
   };
 
+const copiesOf = (live: LiveNamespace) => live.services.flatMap((service) => service.copies);
+
+/** The part of `staged` every Server already runs, or null when none of it does. */
+export function ranOf(staged: Patch, live: LiveNamespace): Patch | null {
+  const ran = alreadyRuns(staged, live.installed, live.complete, copiesOf(live));
+  return ran.services === undefined && ran.new === undefined ? null : ran;
+}
+
 /** `staged` landed on what this browser read, or why it can't deploy yet. */
 export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>): Prepared {
-  const landed = overlayPatch(staged, live.installed, live.complete, live.lastRan);
+  const landed = overlayPatch(staged, live.installed, live.complete, copiesOf(live), live.lastRan);
   if (landed.conflicts.length > 0) return { kind: "conflicts", conflicts: landed.conflicts };
   const specs = landed.targets.filter((target) => !target.settled).map((target) => target.spec);
   if (specs.length === 0 && landed.removals.length === 0) return { kind: "nothing" };

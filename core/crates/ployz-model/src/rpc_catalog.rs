@@ -232,6 +232,8 @@ macro_rules! rpc_catalog {
                 CONTAINER_REPLACES_CAPABILITY: ("ployz.container.replaces.v1", Container),
                 /// A Service spec may carry replica rows ([`RequestedServiceSpec::rows`](crate::RequestedServiceSpec::rows)), which the Machine reads and signs over.
                 PLACEMENT_ROWS_CAPABILITY: ("ployz.placement.rows.v1", Container),
+                /// `UpdateContainerPlacement` records a changed replica count too, so every copy a scale keeps says the Service's new count.
+                UPDATE_CONTAINER_REPLICAS_CAPABILITY: ("ployz.container.replicas.update.v1", Container),
                 /// A new TCP connection to a removed Container's bridge address gets a reset until the daemon hands that address to a new Container, which clears it first. A release that doesn't advertise this never clears one.
                 RETIRED_FENCE_CAPABILITY: ("ployz.container.retired-fence.v1", Always),
                 /// The Ingress Proxy reads a Service's `ingress_login` publications and serves those domains behind Ployz login.

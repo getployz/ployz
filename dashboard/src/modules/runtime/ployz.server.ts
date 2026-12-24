@@ -44,6 +44,7 @@ import type {
   MachineUpgradeAttempt,
   MachineUpgradeAttemptId,
   ObservedDataLoss,
+  Patch,
   PendingJoins,
   PublishCertificateMaterialRequest,
   PushRule,
@@ -205,6 +206,8 @@ export interface PloyzSession {
   readonly observeNamespace: (namespace: string) => Effect.Effect<NamespaceContainers, PloyzSdkError>;
   /** The specs `namespace`'s copies run, Sealed values as ciphertext, and whether every Server answered. */
   readonly installedSpecs: (namespace: string) => Effect.Effect<InstalledSpecs, PloyzSdkError>;
+  /** The part of `staged` the Servers already run, whoever deployed it: none while a Deploy runs there or a Server is silent. */
+  readonly alreadyRuns: (staged: Patch) => Effect.Effect<Patch, PloyzSdkError>;
   /** Every copy of every Volume the Cluster's Servers hold, read over this session. */
   readonly observeCopies: () => Effect.Effect<CopyObservation, PloyzSdkError>;
   readonly stopContainer: (machine: string, container: string) => Effect.Effect<void, PloyzSdkError>;
@@ -494,6 +497,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     observeService: (namespace, service) => sdkPromise("observe service", () => client.observeService(namespace, service)),
     observeNamespace: (namespace) => sdkPromise("observe namespace", () => client.observeNamespace(namespace)),
     installedSpecs: (namespace) => sdkPromise("read installed specs", () => client.installedSpecs(namespace)),
+    alreadyRuns: (staged) => sdkPromise("read what already runs", () => client.alreadyRuns(staged)),
     observeCopies: () => sdkPromise("observe copies", () => client.observeCopies()),
     stopContainer: (machine, container) => sdkPromise("stop container", () => client.stopContainer(machine, container)),
     startContainer: (machine, container) => sdkPromise("start container", () => client.startContainer(machine, container)),

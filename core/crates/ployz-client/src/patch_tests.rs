@@ -140,6 +140,7 @@ impl Fleet for Fake {
         super::Unread {
             failures: Vec::new(),
             omitted: self.down.iter().copied().collect(),
+            short: BTreeSet::new(),
         }
     }
 
@@ -430,13 +431,14 @@ fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
         kind: known.kind(),
         key: known.key(),
     };
-    let clear = |ops, namespace: &str, service: Option<&str>| {
+    let clear_of = |short: &BTreeSet<_>, ops, namespace: &str, service: Option<&str>| {
         let namespace = Namespace::parse(namespace).unwrap();
-        super::clear(&read(ops), &namespace, |_, name| {
+        super::clear(&read(ops), short, &namespace, |_, name| {
             service.is_none_or(|service| name.as_str() == service)
         })
         .contains(&machine('2'))
     };
+    let clear = |ops, namespace: &str, service| clear_of(&BTreeSet::new(), ops, namespace, service);
     // A Server whose daemon stopped keeps its last rows, each marked incomplete.
     for ops in [
         vec![RowOp::Put(known.clone()), RowOp::Put(row.clone())],
@@ -465,7 +467,32 @@ fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
         "app",
         Some("web")
     ));
-    assert!(clear(vec![RowOp::Put(known)], "app", Some("api")));
+    assert!(clear(vec![RowOp::Put(known.clone())], "app", Some("api")));
+    // Its record can lag behind a copy it just got, which the Service is short of elsewhere.
+    let answers = crate::global_fixtures::machine('1', "machine-1");
+    let short_of = |asked| {
+        let mut copy = crate::global_fixtures::running_on(&answers, 'd');
+        copy.try_update(|parts| {
+            parts.resolved_spec = crate::global_fixtures::replicated_copy(asked).1;
+        })
+        .unwrap();
+        super::short(&ployz_core::derive_live_services(
+            ployz_core::PartialResult {
+                successes: vec![ployz_core::MachineSuccess {
+                    machine_id: answers.id,
+                    value: vec![copy],
+                }],
+                failures: Vec::new(),
+                omissions: vec![machine('2')],
+            },
+        ))
+    };
+    assert!(short_of(1).is_empty());
+    let short = short_of(2);
+    let record = vec![RowOp::Put(known)];
+    assert!(!clear_of(&short, record.clone(), "app", Some("api")));
+    assert!(clear_of(&short, record.clone(), "app", Some("web")));
+    assert!(clear_of(&short, record, "shop", Some("api")));
 }
 
 /// A new Service goes live while a Server is silent, unless that Server last ran its name or

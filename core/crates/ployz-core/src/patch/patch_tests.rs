@@ -424,15 +424,19 @@ fn config_files_and_mounts_land_together_and_must_agree_after() {
 }
 
 /// A rollback is the edits from what runs to the kept spec: they land to exactly that spec,
-/// and a difference no edit carries refuses it rather than signing a half rollback.
+/// at the replica count that runs now, and a difference no edit carries refuses it rather than
+/// signing a half rollback.
 #[test]
-fn a_rollback_lands_exactly_the_kept_spec_or_refuses() {
+fn a_rollback_lands_the_kept_spec_at_the_running_count_or_refuses() {
     let mut kept = config_spec(&[("app.toml", "port = 80")], &["app.toml"]);
     kept.container
         .environment
         .insert("LOG_LEVEL".into(), EnvValue::Text("info".into()));
     let mut now = config_spec(&[("app.toml", "port = 81")], &[]);
     now.container.image = "nginx:1.30-alpine".into();
+    now.mode = ServiceMode::Replicated {
+        replicas: 3.try_into().unwrap(),
+    };
     now.container
         .environment
         .insert("DEBUG".into(), EnvValue::Text("1".into()));
@@ -443,7 +447,21 @@ fn a_rollback_lands_exactly_the_kept_spec_or_refuses() {
     let mut landed = running.to_requested();
     let result = super::land_edits(&edits, &mut landed);
     assert!(result.moved.is_empty() && result.invalid_configs.is_none());
+    assert_eq!(landed.mode, now.mode);
+    landed.mode = kept.mode.clone();
     assert_eq!(landed, kept);
+    let mut spread = running.clone();
+    spread.regions = [("fsn", 2), ("hel", 1)]
+        .map(|(region, count)| {
+            (
+                crate::Region::parse(region).unwrap(),
+                count.try_into().unwrap(),
+            )
+        })
+        .into();
+    let mut landed = spread.to_requested();
+    super::land_edits(&super::edits_to(&spread, &kept).unwrap(), &mut landed);
+    assert_eq!((landed.mode, landed.regions.len()), (now.mode, 0));
     let mut privileged = kept.clone();
     privileged.container.privileged = true;
     assert_eq!(

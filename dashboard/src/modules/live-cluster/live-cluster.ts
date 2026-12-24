@@ -250,10 +250,17 @@ export function installedOf(copies: ReadonlyArray<ContainerObservation>): Resolv
     const running = group.filter((copy) => ACTIVE.has(copy.runtime.state));
     const newest = whole(running);
     return (running.length > 0 ? running : group)
+      .sort(newestFirst)
       .map((copy) => copy.resolved_spec)
       .filter((spec) => newest === undefined || JSON.stringify(spec) === newest);
   });
 }
+
+/** Newest copy first, one out of routing after every routed one. */
+const newestFirst = (left: ContainerObservation, right: ContainerObservation) =>
+  Number(right.rotation === "in") - Number(left.rotation === "in")
+  || (right.gen ?? 1) - (left.gen ?? 1)
+  || right.created_at_unix_nanos - left.created_at_unix_nanos;
 
 /** The specs {@link installedOf} leaves out: of copies that stopped, and of replaced ones that still run. */
 export function besideOf(copies: ReadonlyArray<ContainerObservation>, installed: ReadonlyArray<ResolvedServiceSpec>) {

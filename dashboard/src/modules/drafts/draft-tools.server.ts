@@ -103,7 +103,7 @@ const runPropose = Effect.fn("DraftTools.propose")(function* (caller: AgentCalle
   if (patchIsEmpty(patch)) return refuse("invalid_argument", "The servers already run all of this. Nothing was proposed.");
   const staged = alreadyAdded(patch, (yield* readStaging(caller.organization.id, namespace)).patch);
   if (staged !== null) return refuse("invalid_argument", `${staged} is already staged as a new Service, waiting for a person to deploy it. Nothing was proposed.`);
-  const { conflicts } = overlayPatch(patch, installed.specs, installed.complete, installed.last_ran);
+  const { conflicts } = overlayPatch(patch, installed.specs, installed.complete, [], installed.last_ran);
   const { proposal } = yield* propose(caller.organization.id, { patch, title, author: authorOf(caller) });
   return {
     ok: true,

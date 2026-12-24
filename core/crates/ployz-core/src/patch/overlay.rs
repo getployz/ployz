@@ -9,9 +9,10 @@ use ts_rs::TS;
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    ContainerKind, DeployIntent, IngressHost, MachineId, Namespace, PlanOptions, PruneScope,
-    RequestedServiceSpec, ResolvedServiceSpec, RuntimeView, ServiceAttempt, ServiceId, ServiceName,
-    ServiceRemovals, SpecChange, compare_specs, explicit_ingress_hosts,
+    ContainerKind, ContainerObservation, DeployIntent, IngressHost, MachineId, Namespace,
+    PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec, RuntimeView,
+    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, SpecChange,
+    compare_specs, explicit_ingress_hosts,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -76,19 +77,63 @@ impl LastRan {
 #[derive(Clone, Debug)]
 struct Installed {
     name: ServiceName,
+    /// The distinct specs its copies run, each with the Service's one replica count.
     specs: Vec<ResolvedServiceSpec>,
+    copies: usize,
+    /// Whether a copy still says another count, as one a scale kept on a Server that can't
+    /// record the new one does.
+    recounted: bool,
+    /// How its copies run, once [`Base::observing`] read them.
+    running: Option<Running>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Running {
+    /// The copies that take traffic, which are the ones the planner counts as replicas.
+    serving: usize,
+    /// Whether any copy is up. None is for a Service a person stopped.
+    up: bool,
 }
 
 impl Installed {
-    /// Whether every copy seen runs `spec`, as the planner judges it.
+    /// Whether as many copies serve as `mode` asks for. A Deploy that lands while a Server is
+    /// away puts them all on the others.
+    fn serves(&self, mode: &ServiceMode) -> bool {
+        match (self.running, mode) {
+            (None, _) => false,
+            (Some(running), ServiceMode::Replicated { replicas }) if running.up => {
+                running.serving == replicas.get() as usize
+            }
+            (Some(_), _) => true,
+        }
+    }
+
+    /// Whether every copy seen runs `spec`, as the planner judges it, and says its count, and
+    /// as many as it asks for serve.
     fn runs(&self, spec: &RequestedServiceSpec) -> bool {
-        (self.specs.iter()).all(|running| compare_specs(running, spec) == SpecChange::UpToDate)
+        self.serves(&spec.mode)
+            && !self.recounted
+            && (self.specs.iter()).all(|running| {
+                running.mode == spec.mode && compare_specs(running, spec) == SpecChange::UpToDate
+            })
+    }
+
+    /// Whether every copy already holds what `edit` sets.
+    fn holds(&self, edit: &Edit) -> bool {
+        (self.specs.first()).is_some_and(|newest| self.serves(&newest.mode))
+            && !(self.recounted && matches!(edit, Edit::Replicas(_)))
+            && (self.specs.iter()).all(|running| {
+                let running = running.to_requested();
+                let mut landed = running.clone();
+                edit.land(&mut landed).is_ok() && landed == running
+            })
     }
 }
 
 impl Base {
-    /// The Namespace's Services from the specs of its copies, grouped by Service ID. A
-    /// group takes the name of its first spec.
+    /// The Namespace's Services from the spec of each copy, newest first, grouped by Service
+    /// ID. A group takes the name and the replica count of its first spec: a scale leaves the
+    /// copies it keeps on the old count where their Server can't record the new one.
     #[must_use]
     pub fn of<'a>(
         specs: impl IntoIterator<Item = &'a ResolvedServiceSpec>,
@@ -101,9 +146,26 @@ impl Base {
                 .or_insert_with(|| Installed {
                     name: spec.name.clone(),
                     specs: Vec::new(),
+                    copies: 0,
+                    recounted: false,
+                    running: None,
                 });
-            if !installed.specs.contains(spec) {
-                installed.specs.push(spec.clone());
+            installed.copies += 1;
+            let mut spec = spec.clone();
+            if let Some(newest) = installed.specs.first()
+                && matches!(newest.mode, ServiceMode::Replicated { .. })
+                && matches!(spec.mode, ServiceMode::Replicated { .. })
+            {
+                let counted = (&newest.mode, &newest.regions, &newest.rows);
+                if counted != (&spec.mode, &spec.regions, &spec.rows) {
+                    installed.recounted = true;
+                    spec.mode = newest.mode.clone();
+                    spec.regions.clone_from(&newest.regions);
+                    spec.rows.clone_from(&newest.rows);
+                }
+            }
+            if !installed.specs.contains(&spec) {
+                installed.specs.push(spec);
             }
         }
         Self {
@@ -144,6 +206,33 @@ impl Base {
 
     pub(super) fn stopped(&self, id: &ServiceId) -> &[ResolvedServiceSpec] {
         self.stopped.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The same Services with how many of `copies` serve each. Without it no target is settled.
+    #[must_use]
+    pub fn observing<'a>(
+        mut self,
+        copies: impl IntoIterator<Item = &'a ContainerObservation>,
+    ) -> Self {
+        for copy in copies {
+            if let Some(installed) = self.services.get_mut(&copy.resolved_spec.service_id) {
+                let running = installed.running.get_or_insert_default();
+                running.serving += usize::from(copy.serves());
+                running.up |= !copy.runtime.at_rest();
+            }
+        }
+        self
+    }
+
+    /// The Service's count when its copies disagree on it: the newest copy's, which a Deploy
+    /// that edits none runs.
+    #[must_use]
+    pub(super) fn disputed_count(&self, id: &ServiceId) -> Option<super::Replicas> {
+        let installed = self
+            .services
+            .get(id)
+            .filter(|installed| installed.recounted)?;
+        (installed.specs.first()).map(|newest| super::Replicas::of(&newest.to_requested()))
     }
 
     /// `self`, with the specs of replaced copies that still run beside the newest version.
@@ -213,7 +302,8 @@ pub struct Target {
     pub service_id: Option<ServiceId>,
     #[serde(serialize_with = "as_declared")]
     pub spec: RequestedServiceSpec,
-    /// Every copy seen already runs `spec`, as after an earlier Deploy of this Patch.
+    /// Every copy seen already runs `spec` and enough of them serve, as after an earlier
+    /// Deploy of this Patch.
     pub settled: bool,
 }
 
@@ -259,13 +349,17 @@ pub enum ConflictKind {
     /// The change names the Service `staged`, but the Servers run another Service under
     /// its ID: it would land on a Service its reader never saw named.
     Renamed { staged: ServiceName },
+    /// The Service would run more than one copy on `volume`, which takes one writer, so no
+    /// Server would start the second.
+    OneWriter { volume: String },
     /// Once every edit landed, the Service's config files and mounts don't agree: a mount
     /// names a file it doesn't have, or two files share a name.
     InvalidConfigs { why: String },
 }
 
 /// Land `patch` on `base`. Deterministic: the same Patch on the same specs always gives the
-/// same Overlay, and an Overlay's own result as the base gives every target settled.
+/// same Overlay, and an Overlay's own result as the base, once its copies serve, gives every
+/// target settled.
 #[must_use]
 pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
     let mut overlay = Overlay::default();
@@ -374,11 +468,44 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             }),
         }
     }
+    overlay.refuse_second_writers(base);
     overlay
         .targets
         .sort_by(|left, right| left.spec.name.cmp(&right.spec.name));
     overlay.removals.sort();
     overlay
+}
+
+/// The part of `patch` the Servers already run, whoever deployed it: each edit every copy
+/// holds, each new Service that runs as drafted, and each removal of a Service that runs
+/// nowhere. Nothing while a Server is unread, since it may run something else.
+#[must_use]
+pub fn already_runs(patch: &Patch, base: &Base) -> Patch {
+    let mut done = Patch::empty(patch.namespace().clone());
+    if !base.complete {
+        return done;
+    }
+    for (id, change) in patch.services() {
+        match (change, base.services.get(id)) {
+            (ServiceChange::Remove { name }, None) => done.remove(*id, name.clone()),
+            (ServiceChange::Edit { name, edits }, Some(installed)) if installed.name == *name => {
+                for edit in edits.iter().filter(|edit| installed.holds(edit)) {
+                    done.stage(*id, name.clone(), edit.clone());
+                }
+            }
+            (ServiceChange::Remove { .. }, Some(_)) | (ServiceChange::Edit { .. }, _) => {}
+        }
+    }
+    for draft in patch.new_services() {
+        if let [(_, installed)] = base.named(&draft.name).as_slice()
+            && !installed.recounted
+            && installed.serves(&draft.mode)
+            && installed.specs.iter().all(|spec| same_draft(draft, spec))
+        {
+            done.put_new(draft.clone());
+        }
+    }
+    done
 }
 
 impl Overlay {
@@ -411,6 +538,46 @@ impl Overlay {
                 },
             }),
         }
+    }
+
+    /// Refuse each target that adds a copy beside the one writer its size-limited Volume takes.
+    /// One that already has that many, as copies on Servers that each hold the Volume, still
+    /// deploys.
+    fn refuse_second_writers(&mut self, base: &Base) {
+        self.targets.retain(|target| {
+            let ServiceMode::Replicated { replicas } = target.spec.mode else {
+                return true;
+            };
+            let running = target.service_id.and_then(|id| base.services.get(&id));
+            let runs = running.map_or(1, |installed| match installed.specs.first() {
+                Some(ResolvedServiceSpec {
+                    mode: ServiceMode::Replicated { replicas },
+                    ..
+                }) => installed.copies.max(replicas.get() as usize),
+                _ => installed.copies,
+            });
+            let mut spec = target.spec.clone();
+            spec.mount_graph.unscope();
+            let volume = (spec.volume_graph().mounted_provisioned_volumes())
+                .find(|volume| !spec.container.shared_writes.contains(&volume.reference))
+                .and_then(|volume| volume.source.docker_volume_name());
+            let Some(volume) = volume.filter(|_| replicas.get() as usize > runs.max(1)) else {
+                return true;
+            };
+            self.conflicts.push(Conflict {
+                service: target.spec.name.clone(),
+                service_id: target.service_id,
+                kind: ConflictKind::OneWriter {
+                    volume: volume.to_string(),
+                },
+            });
+            false
+        });
+    }
+
+    #[must_use]
+    pub fn is_noop(&self) -> bool {
+        self.targets.is_empty() && self.removals.is_empty()
     }
 
     /// The Deploy of this Overlay on `base`: its targets and removals alone, never a prune
@@ -478,7 +645,7 @@ pub(super) fn same_draft(draft: &RequestedServiceSpec, running: &ResolvedService
     if pins_tag(&draft.container.image, &running.container.image) {
         pinned.container.image.clone_from(&running.container.image);
     }
-    compare_specs(running, &pinned) == SpecChange::UpToDate
+    running.mode == pinned.mode && compare_specs(running, &pinned) == SpecChange::UpToDate
 }
 
 /// `landed` with each tag image set to the pin a running spec holds of that tag, when the

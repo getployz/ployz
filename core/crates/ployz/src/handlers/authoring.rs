@@ -5,7 +5,9 @@
 use clap::ArgMatches;
 use ployz_client::patch::Observed;
 use ployz_client::staging::{Inbox, PatchFiles, Staging};
-use ployz_core::patch::{Base, ConflictKind, Edit, Field, Overlay, Patch, ServiceChange};
+use ployz_core::patch::{
+    Base, ConflictKind, Edit, Field, Overlay, Patch, ServiceChange, already_runs,
+};
 use ployz_core::{
     ClusterUnproven, EnvValue, Hint, Namespace, RequestedServiceSpec, RpcErrorCode, SealedIdentity,
     SealingPublicKey, ServiceId, ServiceName,
@@ -210,6 +212,18 @@ impl Authoring {
         )?;
         let new = !live.namespaces().any(|running| *running == namespace)
             && !drafts.iter().any(|draft| *draft.namespace() == namespace);
+        if let Some(staged) = drafts.iter().find(|draft| *draft.namespace() == namespace)
+            && !staging.proposes()
+            && !already_runs(staged, &live.base(&namespace)).is_empty()
+        {
+            let done = ployz_client::patch::already_runs(&mut client, staged).await?;
+            staging
+                .update(&namespace, |current| {
+                    ployz_core::patch::drop_shipped(current, &done, &done);
+                    Ok::<_, Error>(())
+                })
+                .await?;
+        }
         Ok(Self {
             client,
             config,

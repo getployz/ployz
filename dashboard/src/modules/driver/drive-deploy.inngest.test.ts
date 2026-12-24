@@ -65,7 +65,7 @@ it("queues the plan signed beside a rule as an ordinary signed drive, once, and 
   expect(sent[0]?.id).not.toBe(handOff(true).id);
 
   const queued = sent[0] as Requested;
-  expect((await drive(queued, deployed({ status: "unchanged" }))).sent).toMatchObject([headShipped]);
+  expect((await drive(queued, deployed({ status: "unchanged", left_behind: [] }))).sent).toMatchObject([headShipped]);
   expect((await drive(queued, deployed({ status: "refused", message: "no" }))).sent).toEqual([]);
 });
 

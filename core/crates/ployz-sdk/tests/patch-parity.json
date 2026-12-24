@@ -1092,5 +1092,99 @@
       }
     },
     "name": "fragment"
+  },
+  {
+    "call": "stage_patch",
+    "expected": {
+      "namespace": "shop--production",
+      "services": {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+          "edit": {
+            "edits": [
+              {
+                "var": {
+                  "from": null,
+                  "key": "LOG_LEVEL",
+                  "to": "debug"
+                }
+              },
+              {
+                "var": {
+                  "from": null,
+                  "key": "TOKEN",
+                  "to": {
+                    "key": "TOKEN",
+                    "scope": "shared",
+                    "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                  }
+                }
+              }
+            ],
+            "name": "web"
+          }
+        }
+      }
+    },
+    "input": {
+      "action": {
+        "ran": {
+          "patch": {
+            "namespace": "shop--production",
+            "services": {
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                "edit": {
+                  "edits": [
+                    {
+                      "image": {
+                        "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "to": "nginx:1.29-alpine"
+                      }
+                    }
+                  ],
+                  "name": "web"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "namespace": "shop--production",
+        "services": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "edit": {
+              "edits": [
+                {
+                  "image": {
+                    "from": "nginx:1.28-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "to": "nginx:1.29-alpine"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "LOG_LEVEL",
+                    "to": "debug"
+                  }
+                },
+                {
+                  "var": {
+                    "from": null,
+                    "key": "TOKEN",
+                    "to": {
+                      "key": "TOKEN",
+                      "scope": "shared",
+                      "sealed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                    }
+                  }
+                }
+              ],
+              "name": "web"
+            }
+          }
+        }
+      }
+    },
+    "name": "what already runs"
   }
 ]

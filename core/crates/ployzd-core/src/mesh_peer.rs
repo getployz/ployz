@@ -6,14 +6,19 @@ use std::{
 };
 
 use crate::machine::{LocalMachine, LocalMachineError as Error};
-use futures_util::{StreamExt as _, future::try_join_all, stream::FuturesUnordered};
+use futures_util::{
+    StreamExt as _,
+    future::{join_all, try_join_all},
+    stream::FuturesUnordered,
+};
 use ployz_core::{
-    CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation, DockerVolume,
-    DockerVolumeName, FindRuleCopyRequest, InspectContainerRequest, InspectVolumeCopyRequest,
-    ListContainersRequest, ListVolumesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
-    Machine, MachineId, MachineName, MachineRpcClient, ManagementAddress, PoolRead,
-    QualifiedService, RecallVersionsRequest, RequestedServiceSpec, ResolvedServiceSpec,
-    RuleAdmission, SpecChange, VersionMemory, VolumeCopy, VolumeCopyView, compare_specs, op,
+    BranchHead, CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation,
+    DockerVolume, DockerVolumeName, FindRuleCopyRequest, InspectContainerRequest,
+    InspectVolumeCopyRequest, ListContainersRequest, ListVolumesRequest, MACHINE_API_PORT,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineId, MachineName, MachineRpcClient,
+    ManagementAddress, PoolRead, QualifiedService, RecallVersionsRequest, RequestedServiceSpec,
+    ResolvedServiceSpec, RuleAdmission, SpecChange, VersionMemory, VersionsRecalled, VolumeCopy,
+    VolumeCopyView, compare_specs, op,
 };
 use tonic::transport::{Channel, Endpoint};
 
@@ -126,6 +131,23 @@ pub(crate) async fn volumes_on(
     Ok(inventory.volumes)
 }
 
+/// What the other Servers remember, asked of each on its own.
+#[derive(Debug, Default)]
+pub(crate) struct PeersRecalled {
+    pub(crate) answers: Vec<VersionsRecalled>,
+    pub(crate) silent: Vec<MachineId>,
+    /// A Server from before this memory answered.
+    pub(crate) too_old: bool,
+}
+
+impl PeersRecalled {
+    /// The head each Server that answered knows, with this one's `own`.
+    pub(crate) fn heads(&self, own: Option<BranchHead>) -> Vec<BranchHead> {
+        let theirs = self.answers.iter().filter_map(|answer| answer.branch?.head);
+        theirs.chain(own).collect()
+    }
+}
+
 async fn rule_copy_on(
     mut client: MachineRpcClient<Channel>,
     request: FindRuleCopyRequest,
@@ -141,9 +163,19 @@ async fn rule_copy_on(
 
 /// `None` from a daemon that doesn't serve the call.
 async fn memories_on(
-    mut client: MachineRpcClient<Channel>,
+    client: MachineRpcClient<Channel>,
     request: RecallVersionsRequest,
 ) -> Result<Option<Vec<VersionMemory>>, PeerError> {
+    Ok(recall_on(client, request)
+        .await?
+        .map(|recalled| recalled.versions))
+}
+
+/// `None` from a daemon that doesn't serve the call.
+async fn recall_on(
+    mut client: MachineRpcClient<Channel>,
+    request: RecallVersionsRequest,
+) -> Result<Option<VersionsRecalled>, PeerError> {
     let asked = request.versions.len();
     let answer = client
         .recall_versions(op::RecallVersions::into_request(request).encode()?)
@@ -152,15 +184,14 @@ async fn memories_on(
         Err(status) if status.code() == tonic::Code::Unimplemented => return Ok(None),
         answer => answer?,
     };
-    let memories = answer
+    let recalled = answer
         .into_inner()
         .decode_response()?
-        .decode::<op::RecallVersions>()?
-        .versions;
-    if memories.len() != asked {
+        .decode::<op::RecallVersions>()?;
+    if recalled.versions.len() != asked {
         return Err(PeerError::Inventory);
     }
-    Ok(Some(memories))
+    Ok(Some(recalled))
 }
 
 impl LocalMachine {
@@ -244,6 +275,45 @@ impl LocalMachine {
                 .collect())
         })
         .await
+    }
+
+    /// What each peer outside `skipped` remembers of the versions and the rule `request`
+    /// names. One that doesn't answer is named, not an error.
+    pub(crate) async fn peers_recall(
+        &self,
+        request: &RecallVersionsRequest,
+        skipped: &[MachineId],
+    ) -> Result<PeersRecalled, Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.inventory_for_test.is_some() {
+            return Ok(PeersRecalled::default());
+        }
+        let record = self.inventory_record()?;
+        let asks = record
+            .assignments()
+            .iter()
+            .filter(|peer| peer.id != record.id() && !skipped.contains(&peer.id))
+            .map(|peer| async move {
+                let asked = async { recall_on(owner_client(peer)?, request.clone()).await };
+                let bounded = tokio::time::timeout(INVENTORY_WAIT, asked);
+                (peer.id, crate::progress::remote(bounded).await)
+            });
+        let mut recalled = PeersRecalled::default();
+        for (peer, answer) in join_all(asks).await {
+            match answer {
+                Ok(Ok(Some(answer))) if answer.branch.is_some() || request.rule.is_none() => {
+                    recalled.answers.push(answer)
+                }
+                Ok(Ok(_)) => recalled.too_old = true,
+                Ok(Err(error)) => {
+                    tracing::debug!(%peer, error = %ployz_core::error_chain::inline(&error), "could not ask a peer what it remembers");
+                    recalled.silent.push(peer);
+                }
+                Err(_) => recalled.silent.push(peer),
+            }
+        }
+        self.check_inventory_record(&record)?;
+        Ok(recalled)
     }
 
     /// The first answer from a peer that runs the version `request` names under a rule. A
@@ -593,6 +663,8 @@ mod inventory_tests {
             match self.0 {
                 Some(answers) => reply(VersionsRecalled {
                     versions: vec![VersionMemory::default(); answers],
+                    branch: None,
+                    serving: Vec::new(),
                 }),
                 None => Err(Status::unavailable("starting")),
             }
@@ -606,6 +678,7 @@ mod inventory_tests {
             service: ployz_core::ServiceName::parse("api").unwrap(),
             service_id: ployz_core::ServiceId::parse("a".repeat(32)).unwrap(),
             versions: vec![ployz_core::authority::VersionId::from_bytes([1; 32])],
+            rule: None,
         };
         let (old, _served) = connected(Owner(Vec::new())).await;
         assert_eq!(memories_on(old, request.clone()).await.unwrap(), None);

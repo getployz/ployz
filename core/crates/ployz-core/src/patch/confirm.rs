@@ -259,6 +259,15 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
                 lines.push(field(&service, path, Some(from), to));
             }
         }
+        let recounts = edits.iter().any(|edit| matches!(edit, Edit::Replicas(_)));
+        if let Some(count) = base.disputed_count(id).filter(|_| !recounts) {
+            let shown = changed("replicas", &Value::Null, &json!(count), &secret);
+            lines.extend(
+                (shown.into_iter())
+                    .filter(|(path, ..)| path != "replicas.mode.mode")
+                    .map(|(path, _, to)| field(&service, path, None, to)),
+            );
+        }
         lines.extend(services.opened_by(id, &service));
     }
     for draft in patch.new_services() {
