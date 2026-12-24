@@ -1,4 +1,4 @@
-import type { ContainerObservation, EnvValue, Patch, PatchEdit, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
+import type { ContainerObservation, EnvValue, Patch, PatchEdit, PatchLastRan, PatchOverlay, Place, RequestedServiceSpec, ResolvedServiceSpec, ServiceSettingInput, SignedLine, StagedFile, VolumeBirth } from './generated/payloads';
 export type * from './generated/payloads';
 
 export function parseServiceSetting<Field extends ServiceSettingInput['field']>(field: Field, value: unknown): Extract<ServiceSettingInput, { field: Field }>['value'];
@@ -33,8 +33,11 @@ export function placeOf(namespace: string): Place;
 /** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
 export function environmentId(namespace: string): string;
 
-/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. `copies` are the copies `installed` came from, stopped ones too: a target is settled only once enough of them serve, and never without them. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
-export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>): PatchOverlay;
+/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. `copies` are the copies `installed` came from, stopped ones too: a target is settled only once enough of them serve, and never without them. `lastRan` is what the Servers that didn't answer last ran, or null when nobody knows: a new Service deploys past them unless one ran its name or a hostname of it. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
+export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>, lastRan?: PatchLastRan | null): PatchOverlay;
+
+/** What the Servers `silent` last ran, by the `runtime_changes` frames of one that answered, up to its `ready`; null when it can't tell. */
+export function lastRan(changes: ReadonlyArray<unknown>, silent: ReadonlyArray<string>, namespace: string): PatchLastRan | null;
 
 /** The part of `patch` the Servers already run, whoever deployed it, from the same read {@link overlayPatch} takes: what can leave staging. Empty while a Server is unread. */
 export function alreadyRuns(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>): Patch;

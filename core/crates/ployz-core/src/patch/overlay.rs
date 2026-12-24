@@ -3,15 +3,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    ContainerObservation, DeployIntent, PlanOptions, PruneScope, RequestedServiceSpec,
-    ResolvedServiceSpec, ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals,
-    SpecChange, compare_specs,
+    ContainerKind, ContainerObservation, DeployIntent, IngressHost, MachineId, Namespace,
+    PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec, RuntimeView,
+    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, SpecChange,
+    compare_specs, explicit_ingress_hosts,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -27,6 +28,50 @@ pub struct Base {
     /// Whether every Server answered. Otherwise a Service seen nowhere may run on one that
     /// didn't.
     complete: bool,
+    /// What the ones that didn't answer last ran, when a Server that answered knows.
+    last_ran: Option<LastRan>,
+}
+
+/// What the Servers that didn't answer ran when they last reported, by the rows a Server that
+/// answered holds: all a new Service could clash with there.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[ts(rename = "PatchLastRan")]
+pub struct LastRan {
+    /// The Services of the Patch's Namespace.
+    names: BTreeSet<ServiceName>,
+    /// The hostnames Services of any Namespace publish.
+    hostnames: BTreeSet<IngressHost>,
+}
+
+impl LastRan {
+    /// What `silent` last ran, or `None` when `view` can't vouch for every one of them.
+    #[must_use]
+    pub fn read(
+        view: &RuntimeView,
+        silent: &BTreeSet<MachineId>,
+        namespace: &Namespace,
+    ) -> Option<Self> {
+        if !silent.is_subset(&view.vouched()) {
+            return None;
+        }
+        let mut last = Self::default();
+        for copy in (view.containers())
+            .filter(|copy| silent.contains(&copy.machine_id))
+            .filter(|copy| copy.kind == ContainerKind::ServiceContainer)
+        {
+            let spec = &copy.resolved_spec;
+            if copy.namespace == *namespace {
+                last.names.insert(spec.name.clone());
+            }
+            (last.hostnames).extend(explicit_ingress_hosts(&spec.ports).cloned());
+        }
+        Some(last)
+    }
+
+    fn holds(&self, draft: &RequestedServiceSpec) -> bool {
+        self.names.contains(&draft.name)
+            || explicit_ingress_hosts(&draft.ports).any(|host| self.hostnames.contains(host))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -128,7 +173,20 @@ impl Base {
             stopped: BTreeMap::new(),
             beside: BTreeMap::new(),
             complete,
+            last_ran: None,
         }
+    }
+
+    /// `self`, with what the Servers that didn't answer last ran.
+    #[must_use]
+    pub fn last_ran(mut self, last_ran: Option<LastRan>) -> Self {
+        self.last_ran = last_ran;
+        self
+    }
+
+    /// Whether a Server that didn't answer may hold `draft`'s name or a hostname of it.
+    fn may_clash(&self, draft: &RequestedServiceSpec) -> bool {
+        !self.complete && (self.last_ran.as_ref()).is_none_or(|last| last.holds(draft))
     }
 
     /// `self`, with the specs of copies that stopped while another copy of their Service runs.
@@ -203,6 +261,15 @@ impl Base {
             .collect()
     }
 
+    /// How a removal names Service `id`: by its name, or by its ID while another Service
+    /// holds that name too, as after a Server that was off comes back.
+    fn removal(&self, id: ServiceId, installed: &Installed) -> ServiceName {
+        match self.named(&installed.name).as_slice() {
+            [_] => installed.name.clone(),
+            _ => ServiceName::parse(id.as_str()).expect("32 hex digits are a Service name"),
+        }
+    }
+
     /// Each Service by ID, with its name and the distinct specs its copies run.
     pub fn services(
         &self,
@@ -223,6 +290,7 @@ impl Base {
 #[ts(rename = "PatchOverlay")]
 pub struct Overlay {
     pub targets: Vec<Target>,
+    /// As [`ServiceRemovals`] names them.
     pub removals: Vec<ServiceName>,
     pub conflicts: Vec<Conflict>,
 }
@@ -270,8 +338,8 @@ pub enum ConflictKind {
     Mixed { versions: usize },
     /// No Server runs the Service any longer.
     Gone,
-    /// No Server that answered runs the Service, or the new Service's name, and some
-    /// didn't answer.
+    /// No Server that answered runs the Service, and some didn't answer. A new Service is this
+    /// only when one of those last ran its name or a hostname of it, or nobody knows.
     Unread,
     /// A new Service's name is taken by a running Service with another spec.
     Taken,
@@ -321,7 +389,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
         }
         let edits = match change {
             ServiceChange::Remove { .. } => {
-                overlay.removals.push(installed.name.clone());
+                overlay.removals.push(base.removal(*id, installed));
                 continue;
             }
             ServiceChange::Edit { edits, .. } => edits,
@@ -375,7 +443,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             continue;
         }
         match base.named(&draft.name).as_slice() {
-            [] if !base.complete => overlay.conflicts.push(Conflict {
+            [] if base.may_clash(draft) => overlay.conflicts.push(Conflict {
                 service: draft.name.clone(),
                 service_id: None,
                 kind: ConflictKind::Unread,
@@ -532,12 +600,14 @@ impl Overlay {
         if !self.conflicts.is_empty() {
             return Err(&self.conflicts);
         }
+        let removals = ServiceRemovals::from_names(self.removals.iter().cloned());
         let named: BTreeSet<&ServiceName> = (self.targets.iter())
             .map(|target| &target.spec.name)
             .chain(&self.removals)
             .collect();
         let tidied: BTreeSet<&ServiceName> = (base.services.iter())
             .filter(|(id, installed)| tidied.contains(id) && installed.specs.len() == 1)
+            .filter(|(id, installed)| !removals.take(id, &installed.name))
             .map(|(_, installed)| &installed.name)
             .filter(|name| !named.contains(name))
             .collect();
@@ -550,9 +620,11 @@ impl Overlay {
                 name: (*name).clone(),
             })
             .collect();
-        let unchanged = (base.services.values())
-            .filter(|installed| !named.contains(&installed.name))
-            .filter_map(|installed| match installed.specs.as_slice() {
+        let unchanged = (base.services.iter())
+            .filter(|(id, installed)| {
+                !named.contains(&installed.name) && !removals.take(id, &installed.name)
+            })
+            .filter_map(|(_, installed)| match installed.specs.as_slice() {
                 [spec] => Some(spec.to_requested()),
                 _ => None,
             });
@@ -560,7 +632,7 @@ impl Overlay {
             .map(|target| target.spec.clone())
             .chain(unchanged)
             .collect();
-        options.removals = ServiceRemovals::from_names(self.removals.iter().cloned());
+        options.removals = removals;
         options.prune = PruneScope::Removals;
         Ok(Some(DeployIntent::new(namespace, target, options)))
     }

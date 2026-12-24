@@ -11,7 +11,7 @@ use ployz_core::authority::shown::Shown;
 use ployz_core::authority::{
     CanonicalError, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
 };
-use ployz_core::patch::{Base, Conflict, Overlay, Patch, Target, overlay};
+use ployz_core::patch::{Base, Conflict, LastRan, Overlay, Patch, Target, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
     DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
@@ -170,22 +170,17 @@ impl Unread {
 }
 
 /// The Servers `view` shows running no copy of a Service `touches` accepts. A Server it
-/// shows nothing of isn't one: an entry that restarted has no record of a Server that is down.
+/// can't vouch for isn't one.
 fn clear(
     view: &ployz_core::RuntimeView,
     short: &BTreeSet<(Namespace, ServiceId, ServiceName)>,
     namespace: &Namespace,
     touches: impl Fn(&ServiceId, &ServiceName) -> bool,
 ) -> BTreeSet<MachineId> {
-    if view.unknown(ployz_core::RowKind::Container)
-        || (short.iter()).any(|(of, id, name)| of == namespace && touches(id, name))
-    {
+    if (short.iter()).any(|(of, id, name)| of == namespace && touches(id, name)) {
         return BTreeSet::new();
     }
-    let mut clear: BTreeSet<MachineId> = (view.decoded_machines())
-        .map(|row| row.machine.id)
-        .chain(view.containers().map(|copy| copy.machine_id))
-        .collect();
+    let mut clear = view.vouched();
     for copy in view.containers() {
         if copy.namespace == *namespace
             && touches(&copy.resolved_spec.service_id, &copy.resolved_spec.name)
@@ -213,10 +208,16 @@ pub struct Observed {
     /// The specs of replaced copies that still run beside the newest version.
     beside: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
     replaced: BTreeMap<Namespace, BTreeSet<ServiceId>>,
+    /// The entry's rows, read only when a Server didn't answer.
+    rows: Option<ployz_core::RuntimeView>,
 }
 
 impl Observed {
-    fn of(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Self {
+    fn of(
+        machines: Vec<MachineObservation>,
+        live: LiveServices<RpcError>,
+        rows: Option<ployz_core::RuntimeView>,
+    ) -> Self {
         let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
         let mut stopped = BTreeMap::<Namespace, Vec<_>>::new();
         let mut seen = BTreeMap::<Namespace, Vec<_>>::new();
@@ -258,7 +259,16 @@ impl Observed {
             stopped,
             beside,
             replaced,
+            rows,
         }
+    }
+
+    /// What the Servers that didn't answer last ran, or `None` when the entry can't tell.
+    fn last_ran(&self, namespace: &Namespace) -> Option<LastRan> {
+        let silent = (self.failures.iter().map(|failure| failure.machine_id))
+            .chain(self.omitted.iter().copied())
+            .collect();
+        LastRan::read(self.rows.as_ref()?, &silent, namespace)
     }
 
     /// The Services of `namespace` that still run a replaced copy beside the newest version.
@@ -277,6 +287,7 @@ impl Observed {
         .observing(self.copies.get(namespace).into_iter().flatten())
         .beside(self.stopped.get(namespace).into_iter().flatten())
         .running_beside(self.beside.get(namespace).into_iter().flatten())
+        .last_ran(self.last_ran(namespace))
     }
 
     /// Every Namespace a Server that answered runs a Service in.
@@ -310,7 +321,15 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         .live_services_from(&machines, EnvironmentValues::Included)
         .await
         .map_err(crate::connect::rpc_error)?;
-    Ok(Observed::of(machines, live))
+    let complete = live.containers.failures.is_empty() && live.containers.omissions.is_empty();
+    let rows = match complete {
+        true => None,
+        false => match read_rows(client).await {
+            Rows::Read(view) => Some(view),
+            Rows::Unsupported | Rows::Unread(_) => None,
+        },
+    };
+    Ok(Observed::of(machines, live, rows))
 }
 
 /// The part of `staged` the Servers already run, whoever deployed it: what its staging can
@@ -434,6 +453,8 @@ pub struct Installed {
     pub specs: Vec<ResolvedServiceSpec>,
     /// Whether every Server answered.
     pub complete: bool,
+    /// What the ones that didn't last ran, or `None` when the entry can't tell.
+    pub last_ran: Option<LastRan>,
 }
 
 /// What the Servers run in `namespace`, each copy's spec whole.
@@ -445,6 +466,7 @@ pub async fn installed(client: &mut Client, namespace: &Namespace) -> Result<Ins
     Ok(Installed {
         specs: live.specs.get(namespace).cloned().unwrap_or_default(),
         complete: live.complete(),
+        last_ran: live.last_ran(namespace),
     })
 }
 

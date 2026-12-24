@@ -495,6 +495,86 @@ fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
     assert!(clear_of(&short, record, "shop", Some("api")));
 }
 
+/// A new Service goes live while a Server is silent, unless that Server last ran its name or
+/// its domain, or nobody knows what it ran.
+#[test]
+fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain() {
+    use ployz_core::{HttpProtocol, IngressHost, PortPublication, Row, RowOp, RuntimeChange};
+    let silent = crate::global_fixtures::machine('2', "machine-2");
+    let public = |host: &str| PortPublication::Ingress {
+        hostname: IngressHost::parse(host).unwrap(),
+        load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
+        container_port: std::num::NonZeroU16::new(80).unwrap(),
+        http_protocol: HttpProtocol::Https,
+        login: None,
+    };
+    let mut copy = crate::global_fixtures::running_on(&silent, 'c');
+    copy.try_update(|parts| parts.resolved_spec.ports = vec![public("shop.example.com")])
+        .unwrap();
+    let ran = Row::Container(copy.clone());
+    let unread = RowOp::Incomplete {
+        kind: ran.kind(),
+        key: ran.key(),
+    };
+    let record = vec![RowOp::Put(ran), unread];
+    let ships = |ops: Option<Vec<RowOp>>, namespace: &str, name: &str, host: Option<&str>| {
+        let rows = ops.map(|ops| {
+            let mut rows = ployz_core::RuntimeRows::new();
+            for change in [
+                RuntimeChange::Snapshot {
+                    entry: machine('1'),
+                },
+                RuntimeChange::Rows {
+                    ops,
+                    at: String::new(),
+                },
+                RuntimeChange::Ready,
+            ] {
+                rows.apply(change).unwrap();
+            }
+            rows.view().clone()
+        });
+        let live = super::Observed::of(
+            Vec::new(),
+            ployz_core::derive_live_services(ployz_core::PartialResult {
+                successes: Vec::new(),
+                failures: Vec::new(),
+                omissions: vec![silent.id],
+            }),
+            rows,
+        );
+        let namespace = Namespace::parse(namespace).unwrap();
+        let mut draft = copy.resolved_spec.to_requested();
+        draft.name = ServiceName::parse(name).unwrap();
+        draft.ports = host.map(public).into_iter().collect();
+        let mut patch = Patch::empty(namespace.clone());
+        patch.put_new(draft);
+        let landed = ployz_core::patch::overlay(&patch, &live.base(&namespace));
+        match landed.conflicts.as_slice() {
+            [] => landed.targets.len() == 1,
+            [conflict] => {
+                assert_eq!(conflict.kind, ployz_core::patch::ConflictKind::Unread);
+                false
+            }
+            more => panic!("one draft, one conflict: {more:?}"),
+        }
+    };
+    let known = || Some(record.clone());
+    assert!(ships(known(), "app", "web", None));
+    assert!(ships(known(), "app", "web", Some("new.example.com")));
+    assert!(
+        ships(known(), "shop", "api", None),
+        "names are per Namespace"
+    );
+    assert!(!ships(known(), "app", "api", None));
+    assert!(!ships(known(), "shop", "web", Some("shop.example.com")));
+    assert!(
+        !ships(Some(vec![]), "app", "web", None),
+        "the entry restarted"
+    );
+    assert!(!ships(None, "app", "web", None), "the entry can't be read");
+}
+
 #[tokio::test]
 async fn a_lease_that_lapsed_while_the_run_planned_again_gets_no_step() {
     let mut fake = Fake {
@@ -722,6 +802,7 @@ fn a_secret_only_a_stopped_copy_holds_is_still_named_as_its_service_s() {
             failures: Vec::new(),
             omissions: Vec::new(),
         }),
+        None,
     );
     let mut patch = Patch::empty(namespace.clone());
     patch.stage(
@@ -938,6 +1019,7 @@ fn a_replaced_copy_that_still_runs_counts_as_running_for_what_a_deploy_opens() {
                 failures: Vec::new(),
                 omissions: Vec::new(),
             }),
+            None,
         );
         let mut patch = Patch::empty(namespace.clone());
         patch.stage(
