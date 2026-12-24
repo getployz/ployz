@@ -155,12 +155,14 @@ impl Client {
         to_json(&listed)
     }
 
-    /// The specs `namespace`'s copies run, Sealed values as their ciphertext, and whether
-    /// every Server answered: what a Patch lands on.
+    /// The specs `namespace`'s copies run, Sealed values as their ciphertext, whether every
+    /// Server answered, and what one that didn't last ran: what a Patch lands on.
     ///
     /// # Errors
     /// Returns `invalid_argument` for a malformed Namespace, or the session's error.
-    #[napi(ts_return_type = "Promise<{ specs: ResolvedServiceSpec[]; complete: boolean }>")]
+    #[napi(
+        ts_return_type = "Promise<{ specs: ResolvedServiceSpec[]; complete: boolean; last_ran: PatchLastRan | null }>"
+    )]
     pub async fn installed_specs(&self, namespace: String) -> Result<serde_json::Value> {
         let namespace = Namespace::parse(&namespace).map_err(invalid_argument)?;
         let installed = ployz_client::sdk::agent::installed(&self.inner, &namespace)

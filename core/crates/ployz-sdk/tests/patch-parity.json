@@ -618,6 +618,165 @@
     "name": "unread"
   },
   {
+    "call": "overlay_patch",
+    "expected": {
+      "conflicts": [],
+      "removals": [],
+      "targets": [
+        {
+          "service_id": null,
+          "settled": false,
+          "spec": {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [],
+              "environment": {},
+              "extra_hosts": [],
+              "healthcheck": null,
+              "hostname": null,
+              "image": "busybox:1.37",
+              "init": null,
+              "labels": {},
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_timeout_secs": null,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 2
+            },
+            "mounts": [],
+            "name": "worker",
+            "placement": {
+              "constraints": []
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "update": {
+              "monitor_millis": null,
+              "order": null
+            },
+            "volumes": []
+          }
+        }
+      ]
+    },
+    "input": {
+      "complete": false,
+      "installed": [],
+      "last_ran": {
+        "names": [
+          "web"
+        ],
+        "hostnames": [
+          "shop.example.com"
+        ]
+      },
+      "patch": {
+        "namespace": "shop--production",
+        "new": [
+          {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [],
+              "environment": {},
+              "extra_hosts": [],
+              "healthcheck": null,
+              "hostname": null,
+              "image": "busybox:1.37",
+              "init": null,
+              "labels": {},
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_timeout_secs": null,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 2
+            },
+            "mounts": [],
+            "name": "worker",
+            "placement": {
+              "constraints": []
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "update": {
+              "monitor_millis": null,
+              "order": null
+            },
+            "volumes": []
+          }
+        ]
+      }
+    },
+    "name": "a new Service while a Server is silent"
+  },
+  {
+    "call": "last_ran",
+    "expected": null,
+    "input": {
+      "changes": [
+        {
+          "t": "snapshot",
+          "entry": "11111111111111111111111111111111"
+        },
+        {
+          "t": "ready"
+        }
+      ],
+      "silent": [
+        "22222222222222222222222222222222"
+      ],
+      "namespace": "shop--production"
+    },
+    "name": "a silent Server nobody knows of"
+  },
+  {
     "call": "stage_patch",
     "expected": {
       "namespace": "shop--production",

@@ -15,11 +15,11 @@ use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
 };
 use ployz_core::first_key::LineKey;
-use ployz_core::patch::{Base, Edit, Patch, PatchError, overlay, refuse_dropped};
+use ployz_core::patch::{Base, Edit, LastRan, Patch, PatchError, overlay, refuse_dropped};
 use ployz_core::{
-    DeviceCode, DeviceKey, EnvironmentName, JoinedServer, MachineSubnet, Namespace,
+    DeviceCode, DeviceKey, EnvironmentName, JoinedServer, MachineId, MachineSubnet, Namespace,
     PlatformPurpose, ProjectName, Region, RegistryAuth, RequestedServiceSpec, ResolvedServiceSpec,
-    SealedIdentity, SealingPublicKey, ServiceId, ServiceName,
+    RuntimeChange, RuntimeRows, SealedIdentity, SealingPublicKey, ServiceId, ServiceName,
 };
 use wasm_bindgen::prelude::*;
 
@@ -684,6 +684,7 @@ pub fn passkey_check_code(key: &str) -> Result<String, JsError> {
 /// Land a Patch on the specs of every copy the Servers that answered run in its Namespace,
 /// as `ployz deploy` does. `complete` says every Server answered, and `copies` are the copies
 /// those specs came from, stopped ones too: a target is settled only once enough of them serve.
+/// `last_ran` is what a Server that didn't answer last ran, from [`last_ran`], or `null`.
 ///
 /// # Errors
 /// Rejects a Patch this release can't read in full, specs that aren't specs, and copies that
@@ -694,9 +695,13 @@ pub fn overlay_patch(
     installed: &str,
     complete: bool,
     copies: &str,
+    last_ran: &str,
 ) -> Result<String, JsError> {
     let (patch, base) = observed(patch, installed, complete, copies)?;
-    serde_json::to_string(&overlay(&patch, &base)).map_err(|error| JsError::new(&error.to_string()))
+    let last_ran: Option<LastRan> =
+        serde_json::from_str(last_ran).map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&overlay(&patch, &base.last_ran(last_ran)))
+        .map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// The part of the Patch in `patch` the Servers already run, as [`already_runs`] judges it.
@@ -729,6 +734,28 @@ fn observed(
         serde_json::from_str(copies).map_err(|error| JsError::new(&error.to_string()))?;
     let base = Base::of(&installed, complete).observing(&copies);
     Ok((patch, base))
+}
+
+/// What the Servers `silent` last ran, by the `runtime_changes` messages of one that answered,
+/// up to its `ready`: `null` when it can't tell.
+///
+/// # Errors
+/// Rejects messages that aren't a snapshot, Server IDs that aren't IDs and a malformed Namespace.
+#[wasm_bindgen]
+pub fn last_ran(changes: &str, silent: &str, namespace: &str) -> Result<String, JsError> {
+    let changes: Vec<RuntimeChange> =
+        serde_json::from_str(changes).map_err(|error| JsError::new(&error.to_string()))?;
+    let silent: std::collections::BTreeSet<MachineId> =
+        serde_json::from_str(silent).map_err(|error| JsError::new(&error.to_string()))?;
+    let namespace =
+        Namespace::parse(namespace).map_err(|error| JsError::new(&error.to_string()))?;
+    let mut rows = RuntimeRows::new();
+    for change in changes {
+        rows.apply(change)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+    }
+    let last_ran = LastRan::read(rows.view(), &silent, &namespace);
+    serde_json::to_string(&last_ran).map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// One change a person makes to a staged Patch.
@@ -843,6 +870,12 @@ mod tests {
                     &text("/installed"),
                     input.pointer("/complete").unwrap().as_bool().unwrap(),
                     "[]",
+                    &input.get("last_ran").unwrap_or_default().to_string(),
+                ),
+                "last_ran" => super::last_ran(
+                    &text("/changes"),
+                    &text("/silent"),
+                    input.pointer("/namespace").unwrap().as_str().unwrap(),
                 ),
                 "stage_patch" => super::stage_patch(&text("/patch"), &text("/action")),
                 "patch_fragment" => super::patch_fragment(&input.to_string()),

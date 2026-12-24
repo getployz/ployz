@@ -35,7 +35,7 @@ const isVarField = Schema.is(Schema.Struct({ var: Schema.Struct({ key: Schema.St
 const isConfigField = Schema.is(Schema.Struct({ config: Schema.Struct({ name: Schema.String }) }));
 
 /** Why a staged change can't deploy, as `ployz diff` words it. */
-export function conflictWords(conflict: PatchConflict): string {
+export function conflictWords(conflict: PatchConflict, unanswered: string): string {
   switch (conflict.kind.conflict) {
     case "moved": {
       const { field } = conflict.kind;
@@ -45,7 +45,7 @@ export function conflictWords(conflict: PatchConflict): string {
     }
     case "mixed": return `Its copies run ${conflict.kind.versions} different specs.`;
     case "gone": return "No server runs it any longer.";
-    case "unread": return "A server that may run it didn't answer.";
+    case "unread": return `can't deploy until ${unanswered} answers: it may already run there or share a domain with a service there.`;
     case "taken": return "A running service already has this name.";
     case "update_only": return "Its update settings deploy only with a change that starts a new copy.";
     case "one_writer": return `Its volume ${conflict.kind.volume} takes one writer, so it runs one replica. Set its replicas to 1.`;
@@ -120,6 +120,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
   }, [prepared.kind, pin]);
   const pinned = prepared.kind === "ready" && pins.data !== undefined ? pinSpecs(prepared.specs, pins.data) : null;
   const silent = live.unanswered.map(({ name }) => name);
+  const unanswered = silent.join(", ");
   const lastKnown = useQuery(lastKnownQuery(fleet, silent));
   const affected = lastKnown.data === undefined ? null : silentServers(shown, lastKnown.data);
   const deploy = useMutation({
@@ -157,7 +158,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
               <p className="text-sm text-destructive">Nothing can deploy until each of these is resolved.</p>
               <ul className="flex flex-col gap-1 text-sm">
                 {prepared.conflicts.map((conflict, index) => (
-                  <li key={index}><span className="font-medium">{conflict.service}</span> {conflictWords(conflict)}</li>
+                  <li key={index}><span className="font-medium">{conflict.service}</span> {conflictWords(conflict, unanswered)}</li>
                 ))}
               </ul>
             </div>
@@ -176,7 +177,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
               </CollapsibleTrigger>
               <CollapsibleContent className="flex flex-col gap-4 pt-2">
                 {prepared.specs.length > 0 ? <p className="text-sm text-muted-foreground">Your passkey signs exactly this.</p> : null}
-                {!live.complete ? <p className="text-sm text-warning">{silent.join(", ")} didn't answer. This review leaves out what runs there.</p> : null}
+                {!live.complete ? <p className="text-sm text-warning">{unanswered} didn't answer. This review leaves out what runs there.</p> : null}
                 <SignedLines lines={prepared.lines} />
                 <ConfigContents files={prepared.files} />
                 {Object.keys(firstCopies).length > 0 ? (

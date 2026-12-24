@@ -5,7 +5,7 @@
 //! the CLI alike, so the snapshot cut, the diff after a reconnect and the rule that an
 //! incomplete row is never a delete live in one place.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -354,6 +354,19 @@ impl RuntimeView {
                 Some(Row::Machine(machine)) => Some(machine),
                 Some(Row::Container(_) | Row::Volume(_) | Row::Certificate(_)) | None => None,
             })
+    }
+
+    /// The Servers this view can answer for while they are silent: each whose record decodes
+    /// and each with a copy here, whose last rows stay. An entry that restarted holds nothing
+    /// of a Server that is down. None while a copy that never decoded could be any Service's.
+    #[must_use]
+    pub fn vouched(&self) -> BTreeSet<MachineId> {
+        if self.unknown(RowKind::Container) {
+            return BTreeSet::new();
+        }
+        (self.decoded_machines().map(|row| row.machine.id))
+            .chain(self.containers().map(|copy| copy.machine_id))
+            .collect()
     }
 
     /// The Machines whose replicated record does not decode.

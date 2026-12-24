@@ -10,10 +10,10 @@
  * ```
  */
 import type {
-  ClusterProven, ContainerObservation, DockerVolume, KeyMember, MachineDetails, MachineObservation, ResolvedServiceSpec, Signed,
+  ClusterProven, ContainerObservation, DockerVolume, KeyMember, MachineDetails, MachineObservation, PatchLastRan, ResolvedServiceSpec, Signed,
 } from "@ployz/sdk";
 import type { Machine } from "@ployz/sdk/browser";
-import { parseRegion } from "@ployz/sdk/config";
+import { lastRan, parseRegion } from "@ployz/sdk/config";
 import { Option, Schema } from "effect";
 import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
@@ -210,6 +210,8 @@ export type LiveNamespace = {
   readonly volumes: ReadonlyArray<DockerVolume>;
   /** Whether every Server answered: otherwise a Service seen nowhere may run on one that didn't. */
   readonly complete: boolean;
+  /** What the Servers that didn't answer last ran, or null when the one asked can't tell. */
+  readonly lastRan: PatchLastRan | null;
   readonly unanswered: ReadonlyArray<{ readonly name: string; readonly problem: string }>;
 };
 
@@ -267,6 +269,23 @@ export function besideOf(copies: ReadonlyArray<ContainerObservation>, installed:
   return { stopped: specs(false), replaced: specs(true) };
 }
 
+const isReady = Schema.is(Schema.Struct({ t: Schema.Literal("ready") }));
+
+/** What the Servers `silent` last ran, by the rows `machine` holds of them, or null when it can't tell. */
+async function readLastRan(machine: Machine, silent: ReadonlyArray<string>, namespace: string): Promise<PatchLastRan | null> {
+  const signal = AbortSignal.timeout(ANSWER_MS);
+  const changes: unknown[] = [];
+  try {
+    for await (const change of machine.stream("runtime_changes", { compact_machines: true }, { signal })) {
+      changes.push(change);
+      if (isReady(change)) return lastRan(changes, silent, namespace);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /** What every Server this browser reached runs in `namespace`, read from each one directly. */
 export async function readNamespace(fleet: Fleet, namespace: string): Promise<LiveNamespace> {
   type Answer =
@@ -294,7 +313,8 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
     services.set(id, service);
   }
   const installed = installedOf(copies);
-  const unanswered = answers.flatMap((answer) => "problem" in answer ? [{ name: answer.server.name, problem: answer.problem }] : []);
+  const unanswered = answers.flatMap((answer) => "problem" in answer ? [{ id: answer.server.id, name: answer.server.name, problem: answer.problem }] : []);
+  const entry = answers.find((answer) => "containers" in answer)?.server.machine ?? null;
   return {
     namespace,
     services: [...services.values()].sort((left, right) => left.name.localeCompare(right.name)),
@@ -303,6 +323,7 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
     volumes: answers.flatMap((answer) => "volumes" in answer ? answer.volumes : [])
       .filter((volume) => volume.labels["ployz.namespace"] === namespace),
     complete: unanswered.length === 0,
+    lastRan: unanswered.length === 0 || entry === null ? null : await readLastRan(entry, unanswered.map((server) => server.id), namespace),
     unanswered,
   };
 }

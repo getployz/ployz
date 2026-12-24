@@ -255,8 +255,8 @@ impl PruneScope {
     }
 }
 
-/// Services a targeted Deploy tears down by name. It can name only Services,
-/// never a Volume.
+/// Services a targeted Deploy tears down, each by its name, or by its Service ID when
+/// another Service holds that name too. It can name only Services, never a Volume.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(transparent)]
 #[ts(as = "Vec<ServiceName>")]
@@ -274,6 +274,14 @@ impl ServiceRemovals {
     #[must_use]
     pub fn contains(&self, name: &ServiceName) -> bool {
         self.0.contains(name)
+    }
+
+    /// Whether these take the Service `id` that runs as `name`.
+    #[must_use]
+    pub fn take(&self, id: &ServiceId, name: &ServiceName) -> bool {
+        self.0
+            .iter()
+            .any(|removed| removed == name || removed.as_str() == id.as_str())
     }
 
     #[must_use]
