@@ -361,10 +361,12 @@ async fn deploy(
 async fn silent(client: &Client, machines: &[MachineObservation]) -> Unread {
     match (client.live_services_from(machines, EnvironmentValues::Redacted)).await {
         Ok(live) => Unread {
+            short: crate::patch::short(&live),
             failures: live.containers.failures,
             omitted: live.containers.omissions,
         },
         Err(_) => Unread {
+            short: BTreeSet::new(),
             failures: Vec::new(),
             omitted: machines.iter().map(|machine| machine.machine.id).collect(),
         },

@@ -15,9 +15,9 @@ use ployz_core::patch::{Base, Conflict, Overlay, Patch, Target, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
     DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
-    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, MachineId,
+    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, LiveServices, MachineId,
     MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
-    SealingPublicKey, ServiceContainer, ServiceId, ServiceName,
+    SealingPublicKey, ServiceContainer, ServiceId, ServiceMode, ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -135,6 +135,9 @@ pub struct Unread {
     pub failures: Vec<ployz_core::MachineFailure<RpcError>>,
     /// The Servers that weren't asked, as one that is down isn't.
     pub omitted: Vec<MachineId>,
+    /// The Services the read shows some copies of, but fewer than they ask for: the rest may
+    /// run on a Server it is missing.
+    pub short: BTreeSet<(Namespace, ServiceId, ServiceName)>,
 }
 
 impl Unread {
@@ -145,7 +148,8 @@ impl Unread {
 
     /// The part of this that may still run a copy of a Service `touches` accepts, by the
     /// record each Server last shared with the entry. Every Server counts while no record
-    /// can be read.
+    /// can be read, and when such a Service is short: a Server that went away soon after it
+    /// got a copy may not have shared it.
     pub async fn running(
         mut self,
         client: &Client,
@@ -156,7 +160,7 @@ impl Unread {
             return self;
         }
         if let Rows::Read(view) = read_rows(client).await {
-            let clear = clear(&view, namespace, touches);
+            let clear = clear(&view, &self.short, namespace, touches);
             self.failures
                 .retain(|failure| !clear.contains(&failure.machine_id));
             self.omitted.retain(|machine| !clear.contains(machine));
@@ -169,10 +173,13 @@ impl Unread {
 /// shows nothing of isn't one: an entry that restarted has no record of a Server that is down.
 fn clear(
     view: &ployz_core::RuntimeView,
+    short: &BTreeSet<(Namespace, ServiceId, ServiceName)>,
     namespace: &Namespace,
     touches: impl Fn(&ServiceId, &ServiceName) -> bool,
 ) -> BTreeSet<MachineId> {
-    if view.unknown(ployz_core::RowKind::Container) {
+    if view.unknown(ployz_core::RowKind::Container)
+        || (short.iter()).any(|(of, id, name)| of == namespace && touches(id, name))
+    {
         return BTreeSet::new();
     }
     let mut clear: BTreeSet<MachineId> = (view.decoded_machines())
@@ -200,6 +207,7 @@ pub struct Observed {
     specs: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
     /// Every copy, a stopped one too.
     copies: BTreeMap<Namespace, Vec<ContainerObservation>>,
+    short: BTreeSet<(Namespace, ServiceId, ServiceName)>,
 }
 
 impl Observed {
@@ -229,6 +237,7 @@ impl Observed {
         Unread {
             failures: self.failures.clone(),
             omitted: self.omitted.clone(),
+            short: self.short.clone(),
         }
     }
 }
@@ -271,11 +280,34 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
     }
     Ok(Observed {
         machines,
+        short: short(&live),
         failures: live.containers.failures,
         omitted: live.containers.omissions,
         specs,
         copies: seen,
     })
+}
+
+/// The Services of `live` with some copies running, but fewer than the newest one asks for.
+pub(crate) fn short(
+    live: &LiveServices<RpcError>,
+) -> BTreeSet<(Namespace, ServiceId, ServiceName)> {
+    (live.services().iter())
+        .filter_map(|service| {
+            let running: Vec<_> = (service.containers.iter())
+                .map(ServiceContainer::as_observation)
+                .filter(|copy| crate::deploy::is_active_runtime(&copy.runtime))
+                .collect();
+            let newest = &(running.iter().min_by_key(|copy| newest_first(copy))?).resolved_spec;
+            let ServiceMode::Replicated { replicas } = newest.mode else {
+                return None;
+            };
+            (running.len() < replicas.get() as usize).then(|| {
+                let namespace = service.identity.namespace.clone();
+                (namespace, service.service_id, newest.name.clone())
+            })
+        })
+        .collect()
 }
 
 /// Orders a Service's copies newest first, one out of routing after every routed one.
