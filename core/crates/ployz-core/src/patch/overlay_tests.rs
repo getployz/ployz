@@ -547,7 +547,7 @@ fn staging_drops_only_what_every_copy_already_runs() {
         ),
         (
             "the tag runs, pinned",
-            vec![new_image.clone()],
+            vec![new_image],
             full(&pinned, 1),
             true,
             vec![],
@@ -571,7 +571,7 @@ fn staging_drops_only_what_every_copy_already_runs() {
             vec![app_toml.clone()],
             full(&one, 1),
             true,
-            vec![app_toml.clone()],
+            vec![app_toml],
         ),
     ] {
         let copies: Vec<_> = (specs.iter())

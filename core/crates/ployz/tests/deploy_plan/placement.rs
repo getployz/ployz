@@ -5358,9 +5358,9 @@ fn a_scale_up_that_starts_no_copy_leaves_the_count_that_runs() {
             .take_while(|group| !matches!(group.role, GroupRole::Removals(_)))
             .flat_map(|group| group.steps.iter().flat_map(Stage::tasks));
         for task in before_it_serves {
-            match &operations(&plan)[*task] {
-                DeployOperation::RunContainer { .. } => {}
-                step => fleet.apply(step),
+            let step = &operations(&plan)[*task];
+            if !matches!(step, DeployOperation::RunContainer { .. }) {
+                fleet.apply(step);
             }
         }
         let base = fleet.base();
