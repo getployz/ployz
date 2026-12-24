@@ -47,6 +47,13 @@ jobs:
     timeout-minutes: 5
     outputs:
       jobs: ${{ steps.select.outputs.jobs }}
+      # Merge queue runs hold the cache's write keys, and fork PRs run strangers' code on a paid account, so both
+      # stay on GitHub's runners. Setting the repository variable CI_STOCK_RUNNERS to true moves every job back.
+      # Only jobs that decide how long a run takes use it; uptime and minter finish sooner on GitHub's.
+      runner: >-
+        ${{ vars.CI_STOCK_RUNNERS != 'true' &&
+            (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) &&
+            'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -167,7 +174,7 @@ jobs:
         working-directory: core
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-lint')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -201,7 +208,7 @@ jobs:
         working-directory: core
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.changes.outputs.runner }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -338,6 +345,8 @@ jobs:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'cloud')
     uses: ./.github/workflows/cloud.yml
+    with:
+      runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
       actions: read

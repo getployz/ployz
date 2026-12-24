@@ -19,6 +19,10 @@ on:
         description: The commit to build and publish, when not the run's own
         type: string
         default: ''
+      runner:
+        description: Runner for the SDK, build and test jobs; a run that publishes keeps GitHub's
+        type: string
+        default: ubuntu-24.04
     secrets:
       KACHE_S3_ACCESS_KEY_ID:
         required: false
@@ -49,7 +53,7 @@ defaults:
 jobs:
   sdk:
     name: SDK
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
@@ -119,7 +123,7 @@ jobs:
   check:
     name: ${{ matrix.part == 'build' && 'Build' || format('Test {0}/3', matrix.part) }}
     needs: sdk
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
