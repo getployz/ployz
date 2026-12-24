@@ -16,6 +16,9 @@ import { lastKnownQuery } from "./live-cluster.queries";
 import { stagingKey, useFleet, useLiveCluster, useStaging } from "./live-cluster-provider";
 import { stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
 
+/** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
+const clickStillCounts = () => navigator.userActivation?.isActive !== false;
+
 /** A part of staging to sign alone, and staging's own copy of it. */
 export type Part = { readonly signs: Patch; readonly staged: Patch };
 
@@ -65,8 +68,7 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
       if (cluster === null || cluster === undefined) throw new Error("The server this browser entered by holds no Sealing Key, which a version signs for.");
       const versions = specs.length === 0 ? [] : await signVersions({ cluster, namespace, specs }, (bundle) => approve({
         purpose: "workflow",
-        // Safari prompts only soon after a click, so a slow check asks for another one.
-        card: navigator.userActivation?.isActive === false ? "shown" : "skipped",
+        card: clickStillCounts() ? "skipped" : "shown",
         answer: (sign) => sign(bundle),
       }));
       await handOffDeployServerFn({ data: {
@@ -94,12 +96,12 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
   }, [gone, reset, detailsOpen, navigate, params]);
 
   const problem = deploy.isError ? problemOf(deploy.error, (error) => toErrorMessage(error, "The deploy didn't start.")) : null;
+  const promptClosed = problem?.passkey === "unanswered";
   return {
     detailsOpen: detailsOpen && !gone && staging.data !== undefined,
     pending: deploy.isPending,
     saving,
-    // A browser says no more than "unanswered" for a prompt the person closed.
-    problem: problem?.passkey === "unanswered" ? null : problem,
+    problem: promptClosed ? null : problem,
     review: () => review(part),
     check,
     /** Read the staged tags as a person reaches for Deploy, so the passkey prompt follows the click. */
