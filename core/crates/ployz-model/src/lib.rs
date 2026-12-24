@@ -83,4 +83,3 @@ pub fn http_client() -> reqwest::Client {
     ensure_tls_provider();
     reqwest::Client::new()
 }
-pub const CI_BENCH: u8 = 1;
