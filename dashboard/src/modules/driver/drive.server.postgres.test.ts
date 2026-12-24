@@ -220,6 +220,8 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     expect(await problem()).toContain(`web: container ${"c".repeat(12)} failed health monitoring`);
     await drive(deployed("success", { unreached: [machineId("a".repeat(32))] }));
     expect(await problem()).toContain("didn't answer");
+    await drive(deployed("success", { partial: [machineId("a".repeat(32))] }));
+    expect(await problem()).toContain("Another deploy ran at the same time");
     await harness.runEffect(closeLostPlan(shop, ask));
     expect(await problem()).toContain("may or may not be live");
 
