@@ -32,7 +32,7 @@ pub enum ServiceStatus {
 pub enum Container {
     /// Running and passing its healthcheck, or running without one.
     Serving,
-    /// Running, but it has not passed its healthcheck yet.
+    /// Running, but it has not passed its healthcheck yet, or it gets no requests.
     Running,
     /// Exited with code 0, created, or paused.
     Idle,
@@ -157,6 +157,7 @@ fn watch_of(seen: &ContainersAnswer) -> Watch {
 /// A container as the canvas counts it.
 const fn container(report: &ContainerReport) -> Container {
     match (report.state, report.health, report.exit_code) {
+        (ContainerState::Running, _, _) if report.unrouted => Container::Running,
         (ContainerState::Running, None | Some(Health::Healthy), _) => Container::Serving,
         (ContainerState::Running, Some(Health::Starting | Health::Unhealthy), _) => {
             Container::Running

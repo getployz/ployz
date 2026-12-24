@@ -199,6 +199,11 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
             }],
             "complete": true,
         });
+        LiveRoutesRead => json!({
+            "answers": [],
+            "complete": true,
+            "held_up_by": [OTHER_MACHINE_ID],
+        });
         ReadRoutedAddressesRequest => json!({});
         RoutedAddresses => json!({ "routes": null });
         ReadRoutedCopiesRequest => json!({ "asked": { "default/api": { "copies": [CONTAINER_ID] } } });
@@ -235,8 +240,8 @@ fn a_live_routes_read_from_a_daemon_that_sends_down_still_reads() {
     assert_eq!(
         read,
         LiveRoutesRead {
-            answers: Vec::new(),
             complete: true,
+            ..LiveRoutesRead::default()
         }
     );
 }

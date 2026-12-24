@@ -123,7 +123,7 @@ impl Client {
     /// # Errors
     /// Returns `invalid_argument` for a malformed name, or the session's error.
     #[napi(
-        ts_return_type = "Promise<{ copies: { server: string; machine: string; container: string; state: ContainerState; hook: boolean }[]; unanswered: ServerRef[] }>"
+        ts_return_type = "Promise<{ copies: { server: string; machine: string; container: string; state: ContainerState; hook: boolean; routed: boolean }[]; unanswered: ServerRef[] }>"
     )]
     pub async fn observe_service(
         &self,
@@ -206,6 +206,21 @@ impl Client {
     pub async fn start_container(&self, machine: String, container: String) -> Result<String> {
         let (machine, container) = ids(&machine, &container)?;
         ployz_client::sdk::agent::start_one(&self.inner, machine, container)
+            .await
+            .map(|started| started.as_str().to_owned())
+            .map_err(rpc_to_napi)
+    }
+
+    /// Restart Container `container` on `machine`, then wait until every proxy routes to it
+    /// again. Answers as `startContainer` does, and `unconfirmed` also when a proxy didn't
+    /// confirm in time.
+    ///
+    /// # Errors
+    /// Returns the Machine's refusal, or the transport's error when it did not answer.
+    #[napi(ts_return_type = "Promise<'serving' | 'unconfirmed' | 'unhealthy'>")]
+    pub async fn restart_container(&self, machine: String, container: String) -> Result<String> {
+        let (machine, container) = ids(&machine, &container)?;
+        ployz_client::sdk::agent::restart_one(&self.inner, machine, container)
             .await
             .map(|started| started.as_str().to_owned())
             .map_err(rpc_to_napi)

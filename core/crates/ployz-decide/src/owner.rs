@@ -54,6 +54,18 @@ pub enum Route {
     Unreachable,
 }
 
+impl Route {
+    /// Whether the proxy may confirm the routes of a pass that read a Machine this way. A
+    /// Machine with no reply is out of the route, so what's left is all the proxy sends to.
+    #[must_use]
+    pub const fn confirms(self) -> bool {
+        match self {
+            Self::Current | Self::Unreachable => true,
+            Self::Stale | Self::Unmeasured => false,
+        }
+    }
+}
+
 /// `complete` says the Machine's scan was read whole. `path` is the last round trip on the
 /// service path: `Some(false)` was sent with no reply, `None` has no result yet. Control
 /// and management links never stand in for it.

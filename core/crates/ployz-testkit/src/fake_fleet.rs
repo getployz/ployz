@@ -456,13 +456,14 @@ impl Shared {
             return;
         };
         served.accept.abort();
+        // Before a caller hears of it, so nobody sees the error and still finds the socket.
+        let _ = std::fs::remove_file(&served.path);
         // Tonic owns each accepted connection after the accept loop is gone.
         if let Ok(mut sockets) = served.sockets.lock() {
             for socket in sockets.drain(..) {
                 let _ = socket.shutdown(std::net::Shutdown::Both);
             }
         }
-        let _ = std::fs::remove_file(&served.path);
     }
 
     /// Record `request` for `target`, apply it, then let a matching fault decide the
@@ -1418,6 +1419,7 @@ impl Fleet {
         LiveRoutesRead {
             answers,
             complete: true,
+            ..LiveRoutesRead::default()
         }
     }
 

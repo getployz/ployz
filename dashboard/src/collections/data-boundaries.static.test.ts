@@ -30,6 +30,7 @@ const ROUTE_DATA_MODULE = /(^|[./])route-data$/;
 const SPINNER = /<Spinner\b|Loader2Icon|animate-spin/;
 /** Spinners mean a write is in flight or a runtime process is running, never a read. */
 const SPINNER_FILES = {
+  "modules/live-cluster/ui/service-controls.tsx": "a Service restarting, stopping or starting on its Servers",
   "routes/_protected/cloud/$organizationSlug/_org/-components/key-removals-section.tsx": "a former member's key removal waiting on the passkey prompt and the Servers",
   "routes/_protected/cloud/$organizationSlug/_org/-components/passkeys-section.tsx": "a new passkey being filed",
   "components/ui/spinner.tsx": "the primitive",

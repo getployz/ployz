@@ -2,11 +2,13 @@
 name: verify-service-path
 description: Model-check when a Server's proxy routes and dials a copy on another Machine, and when its ack stands. Use when a change touches route in ployz-decide's owner.rs, ployz-core's service.rs, service/reach.rs or service/serving.rs, or ployzd-core's serving.rs.
 covers:
-  - core/crates/ployz-decide/src/owner.rs: Route, route
+  - core/crates/ployz-decide/src/owner.rs: Route, Route::confirms, route
   - core/crates/ployz-core/src/service/reach.rs: Reach, bind, keep, update_down, update_unmeasured, pass
   - core/crates/ployz-core/src/service.rs: service_containers
   - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view
   - core/crates/ployzd-core/src/serving.rs: Serving, run, apply
+  - core/crates/ployzd-core/src/owners/refresh.rs: ViewedMachines::route, ViewedMachines::holding_up
+  - core/crates/ployzd-core/src/machine/local_machine.rs: holding_up_routes, require_confirmable_routes
 sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
@@ -16,7 +18,9 @@ The model in `core/crates/ployz-verify/src/service_path.rs` runs the daemon's ow
 
 Around the passes, independently: Local's copy is withdrawn and returns; Remote's control link, its daemon and each direction of its service path go up and down; a scan reads whole or partial while control and the daemon answer; the feed marks a scan unread after they stop; a probe is sent, and its result arrives late, or is lost; and Remote's binding changes once (removal or a key replaced under the same ID), which drops its scan, path result and copies.
 
-Properties, each about the last pass except `NO_STALE_ACK`, which holds in every state:
+A second instance (`deploys: true`) adds deploys of Local's Service, over a Local that stays and one binding. A deploy starts its version only when `Route::confirms` allows an ack now, as `require_confirmable_routes` does before a copy is created, and is refused otherwise. One that started finishes on an ack, or gives up while no pass could give one and leaves its version serving. A deploy may be tried again at any point.
+
+Properties, each about the last pass except `NO_STALE_ACK` and `RETRY_ADDS_NONE`, which hold in every state:
 
 | Property | Harm when it breaks |
 | --- | --- |
@@ -27,9 +31,10 @@ Properties, each about the last pass except `NO_STALE_ACK`, which holds in every
 | `LOCAL_SERVES`: every pass routes and dials Local while it serves | the local copy drops out of its own proxy |
 | `UNMEASURED_YIELDS`: while Local serves, an unmeasured Remote is dialed nowhere | traffic goes to an unprobed path ahead of a healthy local copy |
 | `LAST_ROUTE_STAYS`: with Local withdrawn, a carried Remote whose path did not fail is still dialed | the Service goes dark while its last copy works |
-| `NO_STALE_ACK`: an ack stands only for routes from a complete scan and a round trip since | a Deploy advances on routes the proxy never proved |
+| `NO_STALE_ACK`: an ack stands only for routes from a complete scan and a round trip since, or, while Local serves, without a Remote that gives no reply | a Deploy advances on routes the proxy never proved |
+| `RETRY_ADDS_NONE`: while a Remote that answers pings isn't read whole, retried deploys leave no second version serving | each retry adds one more version that answers visitors |
 
-Eleven `COVERAGE` rows show the branches are reached, among them a one-way failure taking Remote out while control answers, a lost result keeping Remote carried but undialed, an unmeasured Remote as the last route, routing again under a new binding, and an ack.
+Fourteen `COVERAGE` rows show the branches are reached, among them a one-way failure taking Remote out while control answers, a lost result keeping Remote carried but undialed, an unmeasured Remote as the last route, routing again under a new binding, an ack of both copies, an ack of Local while Remote gives no reply, a deploy refused after one failed over a silent daemon, and one that finishes once Remote gives no reply.
 
 ## Run it
 
@@ -37,13 +42,15 @@ Eleven `COVERAGE` rows show the branches are reached, among them a one-way failu
 cd core && cargo nextest run -p ployz-verify --all-features --config 'profile.dev.package.ployz-core.opt-level=3' -E 'test(/^service_path::/)'
 ```
 
-Green is all six tests passing. `shipped_holds_every_property` explores the whole space (1,260,512 states, about 30 seconds with ployz-core at opt-level 3) and checks every property and coverage row. The other five each apply one `Mutation` and expect the shortest path that breaks a property to end on a pass:
+Green is all nine tests passing. `shipped_holds_every_property` (1,275,872 states) and `deploys_hold_every_property` (749,280 states) explore their whole spaces and check every property and coverage row, in about 12 seconds together with `--release`. The other seven each apply one `Mutation` and expect the shortest path that breaks a property to end on a pass, or on a deploy giving up:
 
 - `control_never_stands_in_for_the_path`: `ControlAsPath` breaks `NO_UNPROVEN_ROUTE`.
 - `unknown_is_never_down`: `UnknownAsDown` breaks `CARRIED_STAYS`.
 - `a_stale_scan_starts_no_route`: `FreshOnStale` breaks `NO_UNPROVEN_ROUTE` and `NO_STALE_ACK`.
 - `a_binding_change_withdraws_the_carried_copy`: `CarryAcrossBinding` breaks `NO_UNPROVEN_ROUTE`.
 - `an_unmeasured_remote_yields_to_local`: `UnmeasuredServes` breaks `UNMEASURED_YIELDS`.
+- `an_unproven_pass_is_never_acked`: `AcksUnproven` breaks `NO_STALE_ACK`.
+- `a_retry_starts_nothing_the_proxy_cannot_confirm`: `StartsUnconfirmable` breaks `RETRY_ADDS_NONE`.
 
 ## Read a counterexample
 
@@ -55,6 +62,8 @@ Each step prints what is true (local, control, daemon, the path's two directions
 - A change in which Machines `apply` puts in `pending`, `missing` or `unmeasured`: change `pass`'s sets to match.
 - A new way to drop or keep a carried route: add a `Mutation` that takes it out and a test that expects its counterexample.
 
+- A new step that waits on every proxy: call `require_confirmable_routes` before what it can't take back, and give the model that step.
+
 ## Bounds and blind spots
 
 Bounds: one Service, Local and one Remote, one copy each, two bindings.
@@ -64,4 +73,5 @@ Left out:
 - more Remotes or copies; Held, Pending or stopped copies;
 - a pass with no view at all, where `apply` marks every Machine pending and nothing is in view to carry;
 - DNS publication, the Publisher's Caddy load and certificates, and the proxy's own load;
+- a proxy whose own evidence is whole while another Server's isn't, such as a Server cut off from only some of the others: a deploy there can still start a version nobody else confirms;
 - probe timing: a missing reply is a result of `Some(false)`.

@@ -4,17 +4,17 @@ use std::sync::Mutex;
 use ployz_core::authority::Signer;
 use ployz_core::patch::{Base, Change, Edit, Patch};
 use ployz_core::{
-    AcquireDeployLeaseRequest, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
+    AcquireDeployLeaseRequest, CopyRotation, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
-    ExecutionError, MachineId, Namespace, ResolvedUpdateConfig, RpcError, SealingPublicKey,
+    ExecutionError, Gen, MachineId, Namespace, ResolvedUpdateConfig, RpcError, SealingPublicKey,
     ServiceMode, ServiceName,
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Fleet, PatchDeployError, Planned, run};
+use super::{Fleet, PatchDeployError, Planned, current, run};
 use crate::deploy::Approvals;
 use crate::deploy::lease::{Held, LeaseCalls};
-use crate::global_fixtures::{requested, service_id};
+use crate::global_fixtures::{machine as fixture, requested, running_on, service_id};
 use crate::image::PinError;
 
 /// A Cluster that answers each plan with the next Servers in `plans`, and records what the
@@ -256,6 +256,7 @@ async fn deploy_patch(
         &CancellationToken::new(),
         None,
         &super::FirstCopies::new(),
+        &BTreeSet::new(),
     )
     .await
 }
@@ -554,7 +555,12 @@ fn a_run_leases_the_server_a_pre_start_snapshot_is_taken_on() {
     );
     let base = Base::of([&web, &db], true);
     let intent = ployz_core::patch::overlay(&patch, &base)
-        .intent(&base, namespace, ployz_core::PlanOptions::default())
+        .intent(
+            &base,
+            &BTreeSet::new(),
+            namespace,
+            ployz_core::PlanOptions::default(),
+        )
         .unwrap()
         .unwrap();
     let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
@@ -593,6 +599,7 @@ async fn deploy_first_copy(fake: &mut Fake) -> Result<Option<super::Deployed>, P
         &CancellationToken::new(),
         None,
         &first,
+        &BTreeSet::new(),
     )
     .await
 }
@@ -713,4 +720,215 @@ fn a_secret_only_a_stopped_copy_holds_is_still_named_as_its_service_s() {
     // The Patch itself still lands on what runs.
     let base = live.base(&namespace);
     assert!((base.services()).all(|(_, _, specs)| specs.len() == 1));
+}
+
+/// Which images say what a Service is now, and whether it runs a replaced copy beside them,
+/// from each routed copy's `(Server, image, gen)`, an image ending in `?` not routed yet and
+/// one ending in `!` out of rotation.
+fn images(mode: ServiceMode, copies: &[(char, &str, u64)]) -> (BTreeSet<String>, bool) {
+    let copies: Vec<_> = (copies.iter().zip('0'..))
+        .map(|((server, image, made), id)| {
+            let mut copy = running_on(&fixture(*server, "s"), id);
+            copy.try_update(|parts| {
+                let mut spec = requested(mode.clone());
+                spec.container.image = image.trim_end_matches(['?', '!']).into();
+                parts.resolved_spec = spec
+                    .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+                    .unwrap();
+                parts.rotation = match image.chars().last() {
+                    Some('?') => None,
+                    Some('!') => Some(CopyRotation::Out),
+                    _ => Some(CopyRotation::In),
+                };
+                parts.r#gen = Some(Gen::new(*made));
+            })
+            .unwrap();
+            copy
+        })
+        .collect();
+    let copies: Vec<_> = copies.iter().collect();
+    let replaced = super::runs_a_replaced_copy(&copies);
+    let now = (current(copies))
+        .map(|copy| copy.resolved_spec.container.image.clone())
+        .collect();
+    (now, replaced)
+}
+
+#[test]
+fn a_version_that_serves_whole_is_what_its_service_is_beside_the_old_copies_kept() {
+    let three = ServiceMode::Replicated {
+        replicas: 3.try_into().unwrap(),
+    };
+    let one = ServiceMode::Replicated {
+        replicas: 1.try_into().unwrap(),
+    };
+    for (why, mode, copies, expected, replaced) in [
+        (
+            "a Deploy kept old copies for a Server that is off",
+            &three,
+            &[
+                ('1', "a", 1),
+                ('3', "a", 1),
+                ('1', "b", 2),
+                ('1', "b", 2),
+                ('3', "b", 2),
+            ][..],
+            &["b"][..],
+            true,
+        ),
+        (
+            "and the next one replaced only its copies",
+            &one,
+            &[('1', "a", 1), ('1', "c", 3)],
+            &["c"],
+            true,
+        ),
+        (
+            "the Server came back with its old copy",
+            &one,
+            &[('1', "b", 2), ('2', "a", 1)],
+            &["b"],
+            true,
+        ),
+        (
+            "a Deploy stopped partway",
+            &three,
+            &[('1', "b", 2), ('3', "b", 2), ('2', "a", 1)],
+            &["a", "b"],
+            false,
+        ),
+        (
+            "the new copy isn't routed",
+            &one,
+            &[('1', "a", 1), ('1', "b?", 2)],
+            &["a", "b"],
+            false,
+        ),
+        (
+            "two versions are as new",
+            &one,
+            &[('1', "b", 2), ('2', "c", 2)],
+            &["b", "c"],
+            false,
+        ),
+        (
+            "a Server of a Global Service came back and took its old copy out",
+            &ServiceMode::Global,
+            &[('1', "b", 2), ('1', "a!", 1), ('2', "a!", 1)],
+            &["b"],
+            true,
+        ),
+        (
+            "a Server of a Global Service runs only the old one",
+            &ServiceMode::Global,
+            &[('1', "b", 2), ('2', "a", 1)],
+            &["a", "b"],
+            false,
+        ),
+        (
+            "every Server of a Global Service runs the new one",
+            &ServiceMode::Global,
+            &[('1', "b", 2), ('2', "b", 2), ('2', "a", 1)],
+            &["b"],
+            true,
+        ),
+        (
+            "a Deploy kept its own version's older copy out of rotation",
+            &one,
+            &[('1', "a!", 1), ('1', "a", 3)],
+            &["a"],
+            true,
+        ),
+        (
+            "nothing is left over",
+            &one,
+            &[('1', "a", 1)],
+            &["a"],
+            false,
+        ),
+    ] {
+        let expected: BTreeSet<String> = expected.iter().map(ToString::to_string).collect();
+        assert_eq!(images(mode.clone(), copies), (expected, replaced), "{why}");
+    }
+}
+
+/// A replaced copy that never held db's password still runs beside the newest, which does. Each
+/// deploy that keeps the password gives it to a Service one running copy of which couldn't open it.
+#[test]
+fn a_replaced_copy_that_still_runs_counts_as_running_for_what_a_deploy_opens() {
+    let namespace = Namespace::parse("app").unwrap();
+    let identity = |service: u128| ployz_core::SealedIdentity {
+        organization: "standalone".into(),
+        environment: namespace.environment_id(),
+        service: uuid::Uuid::from_u128(service),
+    };
+    let password = ployz_core::EnvValue::Template(ployz_core::Template {
+        template: vec![ployz_core::EnvPart::Sealed(ployz_core::SealedValue {
+            sealed: ployz_core::Ciphertext::from_bytes(vec![7; 64]),
+            scope: ployz_core::SealedScope::Service(uuid::Uuid::from_u128(2)),
+            key: "DB_PASSWORD".into(),
+        })],
+    });
+    let one = ServiceMode::Replicated {
+        replicas: 1.try_into().unwrap(),
+    };
+    let spec = |id, name: &str, service, holds: bool| {
+        let mut spec = requested(one.clone());
+        spec.name = ServiceName::parse(name).unwrap();
+        spec.container.sealed_identity = Some(identity(service));
+        if holds {
+            (spec.container.environment).insert("URL".into(), password.clone());
+        }
+        spec.to_resolved(service_id(id), ResolvedUpdateConfig::default())
+            .unwrap()
+    };
+    let on = crate::global_fixtures::machine('1', "one");
+    let copy = |hex, spec: &ployz_core::ResolvedServiceSpec, made| {
+        let mut copy = running_on(&on, hex);
+        copy.try_update(|parts| {
+            parts.resolved_spec = spec.clone();
+            parts.rotation = Some(CopyRotation::In);
+            parts.r#gen = Some(Gen::new(made));
+        })
+        .unwrap();
+        copy
+    };
+    let said = |older: bool| {
+        let mut value = vec![
+            copy('2', &spec('a', "web", 1, true), 2),
+            copy('3', &spec('b', "db", 2, false), 1),
+        ];
+        if older {
+            value.push(copy('1', &spec('a', "web", 1, false), 1));
+        }
+        let live = super::Observed::of(
+            Vec::new(),
+            ployz_core::derive_live_services(ployz_core::PartialResult {
+                successes: vec![ployz_core::MachineSuccess {
+                    machine_id: on.id,
+                    value,
+                }],
+                failures: Vec::new(),
+                omissions: Vec::new(),
+            }),
+        );
+        let mut patch = Patch::empty(namespace.clone());
+        patch.stage(
+            service_id('a'),
+            ServiceName::parse("web").unwrap(),
+            Edit::Var {
+                key: "LOG_LEVEL".into(),
+                from: None,
+                to: Some(ployz_core::EnvValue::Text("debug".into())),
+            },
+        );
+        ployz_core::patch::confirm::signed_lines(&patch, &live.base(&namespace), &BTreeSet::new())
+            .iter()
+            .any(|line| {
+                line.to_string()
+                    .ends_with("reads db's secrets: DB_PASSWORD")
+            })
+    };
+    assert!(said(true), "the older copy couldn't open it");
+    assert!(!said(false), "every running copy opened it already");
 }

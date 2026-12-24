@@ -12,7 +12,7 @@ use ployz_agent_tools::{
 };
 use ployz_core::authority::HeldContainer;
 use ployz_core::{
-    ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
+    ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation, CopyRotation,
     EnvironmentValues, HealthObservation, HealthVerdict, LiveServices, MachineId,
     MachineObservation, Namespace, Region, RpcError, ServiceName, StopOptions,
 };
@@ -407,6 +407,8 @@ pub struct ServiceCopy {
     pub container: ContainerId,
     pub state: ContainerState,
     pub hook: bool,
+    /// Whether proxies may route to it; its state alone doesn't say.
+    pub routed: bool,
 }
 
 /// Every Container of one Service, and the Servers that did not say, by ID so a rename can't hide one.
@@ -542,6 +544,7 @@ fn copies_of<'a>(
                 container: container.container_id,
                 state: report(container, server).state,
                 hook: container.kind == ContainerKind::PreDeployHook,
+                routed: *container.rotation() == CopyRotation::In,
             })
         })
         .collect()
@@ -605,7 +608,8 @@ pub async fn remove_one(
 pub enum Started {
     /// The Container started and passed its healthcheck, or has none.
     Serving,
-    /// The Container started but its health could not be read.
+    /// The Container started, but its health could not be read or not every proxy confirmed
+    /// that it routes to it.
     Unconfirmed,
     /// The Container started but failed its healthcheck, or did not pass it in time.
     Unhealthy,
@@ -637,28 +641,64 @@ pub async fn start_one(
     let client = session.client()?;
     session
         .until_closed(async {
-            Ok(
-                match cleanup::user_start(&client, &machine, &container).await? {
-                    UserStarted::In => Started::Serving,
-                    UserStarted::NotIn(Some(verdict)) if verdict != HealthVerdict::Healthy => {
-                        Started::Unhealthy
-                    }
-                    UserStarted::NotIn(_) => Started::Unconfirmed,
-                    UserStarted::Running => {
-                        let cancellation = CancellationToken::new();
-                        match client
-                            .wait_until_ready(&machine, &container, &cancellation)
-                            .await
-                        {
-                            Ok(()) => Started::Serving,
-                            Err(HealthWaitError::Health(_)) => Started::Unhealthy,
-                            Err(HealthWaitError::Inspect(_)) => Started::Unconfirmed,
-                        }
-                    }
-                },
-            )
+            let started = cleanup::user_start(&client, &machine, &container).await?;
+            Ok(ended(&client, &machine, &container, started).await)
         })
         .await
+}
+
+/// Restart Container `container` on `machine` as `ployz service restart` does: once no proxy
+/// routes to it, stop it, start it, and wait until every proxy routes to it again. A Deploy
+/// that takes the Environment meanwhile is waited out before the copy comes back.
+///
+/// # Errors
+/// Returns the Machine's refusal, a copy proxies kept routing (left running), a Conflict for
+/// a copy a Deploy replaced or put out of rotation, or the transport's error when it did not
+/// answer.
+pub async fn restart_one(
+    session: &Session,
+    machine: MachineId,
+    container: ContainerId,
+) -> Result<Started, RpcError> {
+    let client = session.client()?;
+    session
+        .until_closed(async {
+            let stop = StopOptions {
+                signal: None,
+                grace_period_seconds: None,
+            };
+            let cancellation = CancellationToken::new();
+            let started =
+                cleanup::user_restart(&client, &machine, &container, stop, &cancellation).await?;
+            Ok(ended(&client, &machine, &container, started).await)
+        })
+        .await
+}
+
+async fn ended(
+    client: &crate::connect::Client,
+    machine: &MachineId,
+    container: &ContainerId,
+    started: UserStarted,
+) -> Started {
+    match started {
+        UserStarted::In => Started::Serving,
+        UserStarted::NotIn(Some(verdict)) if verdict != HealthVerdict::Healthy => {
+            Started::Unhealthy
+        }
+        UserStarted::NotIn(_) | UserStarted::Unlisted(_) => Started::Unconfirmed,
+        UserStarted::Running => {
+            let cancellation = CancellationToken::new();
+            match client
+                .wait_until_ready(machine, container, &cancellation)
+                .await
+            {
+                Ok(()) => Started::Serving,
+                Err(HealthWaitError::Health(_)) => Started::Unhealthy,
+                Err(HealthWaitError::Inspect(_)) => Started::Unconfirmed,
+            }
+        }
+    }
 }
 
 fn report(container: &ContainerObservation, server: &ServerName) -> ContainerReport {
@@ -681,6 +721,13 @@ fn report(container: &ContainerObservation, server: &ServerName) -> ContainerRep
         state,
         exit_code,
         stopped: container.stopped,
+        unrouted: container.runtime.is_running()
+            && container.kind == ContainerKind::ServiceContainer
+            && !container.identity().is_ingress_door()
+            && container
+                .rotation
+                .as_ref()
+                .is_some_and(|at| *at != CopyRotation::In),
         health,
         restarts: container
             .run

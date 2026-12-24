@@ -10,7 +10,7 @@
 //! | User start | Held(run) | In with that run, after healthy. |
 //! | User start | Pending | Running with rotation Pending, wait healthy, then In. |
 //! | User start | Out | Refused: deploy again. |
-//! | User restart | In | Held(fresh run), wait unlisted, `Stopped`, then In with the same run. |
+//! | User restart | In | Held(fresh run), wait unlisted, `Stopped`, then In with the same run, wait listed. |
 //! | User restart | Held(run) | In with its run, which starts a stopped Container. |
 //! | User restart | Pending | `Stopped`, then Running. |
 //! | User restart | Out | Refused: deploy again. |

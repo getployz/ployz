@@ -19,7 +19,8 @@ use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, LastInRefused, MachineId,
-    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, ServiceId, ServiceKey, SlotKey,
+    MachineName, QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, ServiceId,
+    ServiceKey, SlotKey,
 };
 use ployz_decide::handoff::{self, RunEffect};
 use ployz_decide::rotation::{Checked, RotationWant, decide};
@@ -27,7 +28,7 @@ use ployz_decide::rotation::{Checked, RotationWant, decide};
 use super::{AdmittedSpec, Error, LocalMachine, ServiceTurn, not_found_refusal, redacted, refuse};
 use crate::docker::{Handoff, published_spec};
 use crate::live_routes::Heard;
-use crate::mesh_peer::{confirmed_row, supersedes};
+use crate::mesh_peer::{PeerAnswers, confirmed_row, supersedes};
 use crate::route_acks::Membership;
 
 /// A copy not created yet has no id.
@@ -74,12 +75,16 @@ struct RouteReads {
     heard: BTreeMap<QualifiedService, BTreeMap<MachineId, Heard>>,
     membership: Membership,
     named: Vec<ContainerObservation>,
+    /// Servers that didn't say which copies they run.
+    silent: Vec<MachineName>,
 }
 
 /// Read before the turn. Only this copy's rotation and this Machine's copies are
 /// read again under it.
 enum GuardReads {
     None,
+    /// The newer copies In on the Servers that answered. A silent one holds nothing back: off,
+    /// it serves nothing, and each side of a split finishes its own Deploy.
     NewerIn(Vec<(ContainerId, Gen)>),
     LastIn(RouteReads),
     /// The LastIn guard as decided before the turn, with the copy marked.
@@ -559,7 +564,10 @@ impl LocalMachine {
         })
     }
 
-    async fn peer_copies_of(&self, copy: &CopyState) -> Result<Vec<ContainerObservation>, Error> {
+    async fn peer_copies_of(
+        &self,
+        copy: &CopyState,
+    ) -> Result<PeerAnswers<ContainerObservation>, Error> {
         self.peer_service_copies(&copy.service.namespace, copy.service_id)
             .await
     }
@@ -572,8 +580,8 @@ impl LocalMachine {
     ) -> Result<GuardReads, Error> {
         Ok(match want {
             RotationWant::In { run } => {
-                let observed = self.peer_copies_of(copy).await?;
-                GuardReads::NewerIn(self.confirm_newer(copy, run.as_ref(), &observed).await?)
+                let answered = self.peer_copies_of(copy).await?.rows;
+                GuardReads::NewerIn(self.confirm_newer(copy, run.as_ref(), &answered).await?)
             }
             RotationWant::Out { allow_empty: false } => {
                 GuardReads::LastIn(self.routed(copy).await?)
@@ -710,7 +718,8 @@ impl LocalMachine {
         let observed = local
             .into_iter()
             .filter(|row| same_service(copy, row))
-            .chain(remote);
+            .chain(remote.rows);
+        let silent = remote.silent;
         if !copy.spec.publishes_hostname() {
             let named = observed
                 .filter(|candidate| {
@@ -723,6 +732,7 @@ impl LocalMachine {
                 heard: BTreeMap::new(),
                 membership,
                 named,
+                silent,
             });
         }
         let machine_id = self.record().id();
@@ -743,8 +753,13 @@ impl LocalMachine {
                         .insert(candidate.container_id);
                 }
                 let proxies = membership.proxies();
+                let here: BTreeSet<_> = (named.iter())
+                    .filter(|candidate| candidate.machine_id == machine_id)
+                    .map(|candidate| candidate.container_id)
+                    .collect();
                 join_all(by_name.into_iter().map(|(service, candidates)| {
                     let (waits, proxies, ackers) = (&waits, &proxies, &membership.ackers);
+                    let (here, silent) = (&here, &silent);
                     async move {
                         let heard = waits
                             .read_out(
@@ -758,13 +773,13 @@ impl LocalMachine {
                                 },
                                 |heard| {
                                     candidates.iter().any(|candidate| {
-                                        ackers
-                                            .unacked(|proxy| {
-                                                heard.get(proxy).is_some_and(|heard| {
-                                                    heard.routes_in(&service, candidate)
-                                                })
+                                        let acked = |proxy: &MachineId| {
+                                            heard.get(proxy).is_some_and(|heard| {
+                                                heard.routes_in(&service, candidate)
                                             })
-                                            .is_empty()
+                                        };
+                                        let beside = here.contains(candidate);
+                                        ackers.holding_back(acked, beside, silent).is_empty()
                                     })
                                 },
                             )
@@ -782,6 +797,7 @@ impl LocalMachine {
             heard,
             membership,
             named,
+            silent,
         })
     }
 
@@ -792,6 +808,7 @@ impl LocalMachine {
             heard,
             membership,
             named,
+            silent,
         }: RouteReads,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
@@ -815,7 +832,7 @@ impl LocalMachine {
                 {
                     return Err(format!("copy {id} can't serve here"));
                 }
-                return Ok((id, routed_as));
+                return Ok((id, routed_as, true));
             }
             let Some(answer) = self.inspect_peer(sibling.machine_id, id).await else {
                 return Err(format!("couldn't confirm copy {id} with its owner"));
@@ -836,7 +853,7 @@ impl LocalMachine {
             if answer.leaving {
                 return Err(format!("copy {id} is being taken out too"));
             }
-            Ok((id, routed_as))
+            Ok((id, routed_as, false))
         }))
         .await;
         let (siblings, doubts): (Vec<_>, Vec<_>) = asked.into_iter().partition(Result::is_ok);
@@ -844,6 +861,7 @@ impl LocalMachine {
         let doubts = doubts
             .into_iter()
             .filter_map(Result::err)
+            .chain(silent.iter().map(|name| format!("{name} didn't answer")))
             .collect::<Vec<_>>();
         let why = if doubts.is_empty() {
             String::new()
@@ -864,16 +882,17 @@ impl LocalMachine {
         if unpublished {
             return Ok(None);
         }
-        // Each sibling counts once every proxy routes it under the name it serves.
+        // Each sibling counts once no proxy, routing it as it serves, holds this Out back.
         let (routed_as, unacked) = siblings
             .iter()
-            .map(|(sibling, routed_as)| {
+            .map(|(sibling, routed_as, beside)| {
                 let heard = heard.get(routed_as);
-                let unacked = membership.ackers.unacked(|proxy| {
+                let acked = |proxy: &MachineId| {
                     heard
                         .and_then(|heard| heard.get(proxy))
                         .is_some_and(|heard| heard.routes_in(routed_as, sibling))
-                });
+                };
+                let unacked = membership.ackers.holding_back(acked, *beside, &silent);
                 (routed_as.clone(), unacked)
             })
             .min_by_key(|(_, unacked)| unacked.len())
@@ -895,7 +914,7 @@ impl LocalMachine {
             ),
         );
         refusal.last_in = Some(LastInRefused::Routes {
-            siblings: siblings.into_iter().map(|(sibling, _)| sibling).collect(),
+            siblings: (siblings.into_iter().map(|(sibling, ..)| sibling)).collect(),
             service: Some(Box::new(routed_as)),
         });
         Ok(Some(refusal))

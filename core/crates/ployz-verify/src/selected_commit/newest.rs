@@ -401,7 +401,9 @@ impl Newest {
                 .max()
                 .map(time),
         });
-        (self.has(Mutation::ReplacedIgnored) || !replaced_version::replaced(memories))
+        (self.has(Mutation::ReplacedIgnored)
+            || replaced_version::standing((head.since, time(state.clock)), memories, !off)
+                != replaced_version::Standing::Replaced)
             .then_some((head, ran))
     }
 }

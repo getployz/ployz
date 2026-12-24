@@ -36,6 +36,34 @@ pub(crate) enum PeerError {
     Inventory,
 }
 
+impl PeerError {
+    /// The peer gave no answer, as when its Server is off or cut off.
+    fn is_silence(&self) -> bool {
+        match self {
+            Self::Connect(_) => true,
+            Self::Rpc(status) => status.code() == tonic::Code::Unavailable,
+            Self::Codec(_) | Self::Inventory => false,
+        }
+    }
+}
+
+/// What the peers that answered hold, and the Servers that didn't answer.
+pub(crate) struct PeerAnswers<T> {
+    pub(crate) rows: Vec<T>,
+    pub(crate) silent: Vec<MachineName>,
+}
+
+impl<T> PeerAnswers<T> {
+    /// The rows, for a step that is safe only once every Server answered.
+    pub(crate) fn require_every_server(self) -> Result<Vec<T>, Error> {
+        if self.silent.is_empty() {
+            Ok(self.rows)
+        } else {
+            Err(Error::ServersSilent(self.silent))
+        }
+    }
+}
+
 pub(crate) fn proven_copy(view: VolumeCopyView) -> Result<Option<VolumeCopy>, Error> {
     let proven = match view.read {
         Some(PoolRead::Unheld) => view.copy.is_none(),
@@ -173,11 +201,11 @@ impl LocalMachine {
     ) -> Result<Vec<ContainerObservation>, Error> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(read) = &self.inventory_for_test {
-            let mut rows = read().await?;
+            let (mut rows, silent) = read().await?;
             if let Some(service) = service {
                 rows.retain(|row| row.identity() == *service);
             }
-            return Ok(rows);
+            return PeerAnswers { rows, silent }.require_every_server();
         }
         self.peer_inventory(|owner, client| async move {
             let mut rows = containers_on(
@@ -194,20 +222,21 @@ impl LocalMachine {
             }
             Ok(rows)
         })
-        .await
+        .await?
+        .require_every_server()
     }
 
-    /// Every peer's copies of `service_id` in `namespace`, whatever name each routes under.
+    /// The answering peers' copies of `service_id` in `namespace`, whatever name each routes under.
     pub(crate) async fn peer_service_copies(
         &self,
         namespace: &ployz_core::Namespace,
         service_id: ployz_core::ServiceId,
-    ) -> Result<Vec<ContainerObservation>, Error> {
+    ) -> Result<PeerAnswers<ContainerObservation>, Error> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(read) = &self.inventory_for_test {
-            let mut rows = read().await?;
+            let (mut rows, silent) = read().await?;
             rows.retain(|row| row.namespace == *namespace && row.service_id() == service_id);
-            return Ok(rows);
+            return Ok(PeerAnswers { rows, silent });
         }
         self.peer_inventory(|owner, client| async move {
             let mut rows = containers_on(
@@ -225,15 +254,19 @@ impl LocalMachine {
         .await
     }
 
-    /// What each peer remembers of the versions `request` names. A peer from before the
+    /// What each answering peer remembers of the versions `request` names. A peer from before the
     /// ledger remembers nothing.
     pub(crate) async fn peer_version_memories(
         &self,
         request: &RecallVersionsRequest,
-    ) -> Result<Vec<Vec<VersionMemory>>, Error> {
+    ) -> Result<PeerAnswers<Vec<VersionMemory>>, Error> {
         #[cfg(any(test, feature = "test-support"))]
-        if self.inventory_for_test.is_some() {
-            return Ok(Vec::new());
+        if let Some(read) = &self.inventory_for_test {
+            let (_, silent) = read().await?;
+            return Ok(PeerAnswers {
+                rows: Vec::new(),
+                silent,
+            });
         }
         self.peer_inventory(|_, client| async move {
             Ok(memories_on(client, request.clone())
@@ -322,7 +355,7 @@ impl LocalMachine {
     pub(crate) async fn peer_copies(
         &self,
         name: &DockerVolumeName,
-    ) -> Result<Vec<(MachineId, VolumeCopy)>, Error> {
+    ) -> Result<PeerAnswers<(MachineId, VolumeCopy)>, Error> {
         self.peer_inventory(|owner, mut client| async move {
             let request = InspectVolumeCopyRequest {
                 name: name.clone(),
@@ -343,7 +376,7 @@ impl LocalMachine {
     async fn peer_inventory<T, F>(
         &self,
         read: impl Fn(Machine, MachineRpcClient<Channel>) -> F,
-    ) -> Result<Vec<T>, Error>
+    ) -> Result<PeerAnswers<T>, Error>
     where
         F: Future<Output = Result<Vec<T>, PeerError>>,
     {
@@ -362,15 +395,28 @@ impl LocalMachine {
                 INVENTORY_WAIT, read(peer.clone(), client),
             )).await;
             self.check_inventory_record(record)?;
-            result.map_err(|_| Error::Unavailable("peer inventory timed out"))?
-                .map_err(|error| {
+            match result {
+                Ok(Ok(rows)) => Ok(Ok(rows)),
+                Ok(Err(error)) if !error.is_silence() => {
                     tracing::debug!(peer = %peer.id, error = %ployz_core::error_chain::inline(&error), "could not read peer inventory");
-                    Error::Unavailable("could not verify peer inventory")
-                })
+                    Err(Error::Unavailable("could not verify peer inventory"))
+                }
+                Ok(Err(_)) | Err(_) => Ok(Err(peer.name.clone())),
+            }
         });
         let answers = try_join_all(asks).await?;
         self.check_inventory_record(record)?;
-        Ok(answers.into_iter().flatten().collect())
+        let mut heard = PeerAnswers {
+            rows: Vec::new(),
+            silent: Vec::new(),
+        };
+        for answer in answers {
+            match answer {
+                Ok(rows) => heard.rows.extend(rows),
+                Err(name) => heard.silent.push(name),
+            }
+        }
+        Ok(heard)
     }
 }
 

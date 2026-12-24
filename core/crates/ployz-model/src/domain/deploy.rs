@@ -75,6 +75,12 @@ pub struct PlanOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub signed: BTreeSet<ServiceName>,
+    /// The Services that already run what the target asks, of which it only removes the
+    /// copies an earlier Deploy left beside. Nobody signs a version of one, so it starts
+    /// no copy, even where it would place one elsewhere now. Never serialized.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub tidied: BTreeSet<ServiceName>,
     #[serde(skip)]
     #[ts(skip)]
     pub admitted_prune: AdmittedPrune,

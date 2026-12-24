@@ -105,9 +105,13 @@ async fn restart_reports_one_restart_or_the_start_that_failed() {
         if fail {
             assert_eq!(code, 3, "{restarted}");
             assert!(actions.is_empty(), "{restarted}");
-            assert_eq!(
-                restarted["container_failures"][0]["error"]["message"],
-                "no start"
+            let message = restarted["container_failures"][0]["error"]["message"]
+                .as_str()
+                .unwrap();
+            assert!(message.contains("no start"), "{message}");
+            assert!(
+                message.contains("until you start or deploy web"),
+                "{message}"
             );
             assert_eq!(restarted["next"], "ployz ps", "{restarted}");
         } else {

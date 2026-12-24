@@ -10,7 +10,7 @@ use ployz_core::{
 };
 use ployz_decide::{
     branch_head::{Place, ahead, newest, place, read_now},
-    replaced_version::replaced,
+    replaced_version::{Standing, standing},
 };
 use sha2::{Digest as _, Sha256};
 
@@ -135,7 +135,9 @@ impl LocalMachine {
         if !here.iter().any(|memory| memory.held) {
             let there = self.peers_recall(&request, &peers.silent).await?;
             let there = there.answers.into_iter().flat_map(|answer| answer.versions);
-            if replaced(there.chain(here)) {
+            let memories = there.chain(here);
+            if standing((head.since, now), memories, peers.silent.is_empty()) == Standing::Replaced
+            {
                 return refused(MismatchField::Replaced);
             }
         }

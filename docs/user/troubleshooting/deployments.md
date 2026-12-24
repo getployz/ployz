@@ -234,12 +234,12 @@ For every exit code, see [Use ployz in scripts](../cli/overview.md#use-ployz-in-
 `If web-2 restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy.`
 or `my-app--production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.`
 
-A deploy couldn't reach web-2 to retire its old replicas: web-2 was cut off, powered off or had
-Ployz stopped. Its proxy keeps sending requests to the replicas it knew, so visitors can get either
-version, and an old worker keeps taking jobs.
+A deploy couldn't reach web-2 to retire its old replicas, so visitors can get either version, and
+an old worker keeps taking jobs.
 
 1. Wait until every server shows online on the **Servers** page.
 2. Deploy again: `ployz deploy web`.
+3. If it says `web runs more than one version`, name one: `ployz deploy --image web=acme/web:1.4.0`.
 
 See [Old replicas](../deploy/follow-a-deployment.md#when-old-replicas-are-left-running).
 

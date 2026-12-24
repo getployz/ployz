@@ -39,16 +39,36 @@ const serviceOf = (specs: ReadonlyArray<ResolvedServiceSpec>) => {
   };
 };
 
+/** What `service_ls` tells of each container the Servers report. */
+const RanContainers = Schema.Struct({
+  containers: Schema.Array(Schema.Struct({
+    service: Schema.String, server: Schema.String, state: Schema.String, health: Schema.NullOr(Schema.String),
+    stopped: Schema.optional(Schema.Boolean), unrouted: Schema.optional(Schema.Boolean),
+  })),
+});
+
 const runServices = Effect.fn("RemoteReads.services")(function* (caller: AgentCaller, raw: Parameters<typeof decodeInput>[1]) {
   const input = yield* decodeInput(ServicesInput, raw);
   const namespace = yield* parseNamespace(input.namespace);
   yield* requireAccessById(caller, caller.organization.id, "servers:read", landsIn(namespace));
-  const read = yield* visitorRead(caller.organization.id, (session) => session.installedSpecs(namespace));
+  const read = yield* visitorRead(caller.organization.id, (session) => Effect.all({
+    installed: session.installedSpecs(namespace),
+    ran: session.agentAsk({ query: "containers", namespace, service: null }, null, null),
+  }, { concurrency: "unbounded" }));
   if ("refused" in read) return refuse("unavailable", VISITOR_REFUSALS[read.refused]);
-  const installed = read.answer;
+  const { installed, ran } = read.answer;
+  const { containers } = yield* Schema.decodeUnknownEffect(RanContainers)(ran);
   const byService = new Map<string, ResolvedServiceSpec[]>();
   for (const spec of installed.specs) byService.set(spec.service_id, [...byService.get(spec.service_id) ?? [], spec]);
-  const services = [...byService.values()].flatMap((specs) => serviceOf(specs) ?? []);
+  const services = [...byService.values()].flatMap((specs) => {
+    const service = serviceOf(specs);
+    return service === null ? [] : [{
+      ...service,
+      containers: containers.filter((one) => one.service === service.name).map((one) => ({
+        server: one.server, state: one.stopped === true ? "stopped" : one.state, health: one.health, gets_requests: one.state === "running" && one.unrouted !== true,
+      })),
+    }];
+  });
   return { ok: true, value: asRecord(projectJsonValue({ namespace, services, complete: installed.complete })) ?? {} } satisfies Outcome;
 });
 
@@ -68,7 +88,7 @@ export const READ_TOOLS = [
   remoteTool({
     name: "service_ls",
     title: "List an Environment's services",
-    description: "What each Service in an Environment runs on the servers now: its image, start command, replicas and variable names. Values stay on the servers.",
+    description: "What each Service in an Environment runs on the servers now: its image, start command, replicas, variable names, and whether each container runs and gets requests. One that runs but gets no requests needs service_start. Values stay on the servers.",
     inputSchema: { type: "object", additionalProperties: false, properties: { namespace: NAMESPACE }, required: ["namespace"] },
     readOnly: true,
     run: (caller, input) => settle(runServices(caller, input)),

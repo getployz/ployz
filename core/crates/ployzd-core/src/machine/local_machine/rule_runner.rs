@@ -22,7 +22,7 @@ use ployz_core::{
 };
 
 use super::{
-    Admit, AdmittedBy, AdmittedSpec, Error, LocalMachine,
+    AdmittedBy, AdmittedSpec, Error, LocalMachine,
     call::Call,
     consumption::floor_key,
     deploy_lease::{DeployFence, Touches, under},
@@ -510,7 +510,7 @@ impl LocalMachine {
     ///
     /// # Errors
     /// As [`Self::rule_runner_proof`], [`Self::built`], [`Self::rule_fence`],
-    /// [`Self::admit_spec`] and the creation.
+    /// [`Self::admit_ensure`] and the creation.
     pub async fn rule_runner_deploy(
         &self,
         request: RuleRunnerDeploy,
@@ -526,9 +526,7 @@ impl LocalMachine {
         let local = self.clone().at(Call::daemon_for_operator());
         local.refuse_departing()?;
         under(fence, async move {
-            let admitted = local
-                .admit_spec(&request.want, Some(&proof), &[], Admit::Record)
-                .await?;
+            let admitted = local.admit_ensure(&request.want, Some(&proof), &[]).await?;
             let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
             let ensured = Box::pin(local.ensure_container(request.want, admitted)).await?;
             Ok(match ensured {

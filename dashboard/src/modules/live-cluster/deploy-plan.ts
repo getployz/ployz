@@ -41,7 +41,7 @@ export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable
   if (specs.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
   const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !built(image)))];
   return {
-    kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped),
+    kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced),
     files: stagedFiles(staged, live.installed, live.complete), specs, removals: landed.removals, tags };
 }
 

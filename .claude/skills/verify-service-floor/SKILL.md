@@ -5,7 +5,7 @@ covers:
   - core/crates/ployz-authority/src/authority/scope.rs: allows
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys, TrustedKeys::covers_kept
   - core/crates/ployz-authority/src/authority/version.rs: verify_forget
-  - core/crates/ployz-decide/src/replaced_version.rs: replaced, repeats
+  - core/crates/ployz-decide/src/replaced_version.rs: standing, repeats
   - core/crates/ployz-decide/src/service_floor.rs: admit, admits, keys_stand, raise, Raise, Signature
   - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::admitted_by
   - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by, put_created, set_rotation_from
@@ -46,15 +46,16 @@ A check holds to the floor it read. A forget acknowledged between a passing read
 
 ## A replaced version
 
-The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores every order of up to four Deploys of three versions on two Servers, one at a time as the lease holds them, each finishing, dying partway or failing and putting the old copies back, with a person removing copies in between, a version that already serves making another copy as a drain does, and a version changing a copy without making one, as a new limit does. Each check reads both Servers' ledgers and calls `ployz_decide::replaced_version::replaced`. Its properties:
+The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores every order of up to four Deploys of three versions on two Servers, one at a time as the lease holds them, each finishing, dying partway or failing and putting the old copies back, with a person removing copies in between, a version that already serves making another copy as a drain does, and a version changing a copy without making one, as a new limit does. Each check reads both Servers' ledgers and calls `ployz_decide::replaced_version::standing`. The other Server may be off for a whole Deploy: its ledger is then missing from the check, its copies stay, and the Deploy may leave the ones it retires elsewhere running Out. Each version is signed before the first Deploy of all or right before its own first one, and each step outlasts the time a version counts as new. The properties:
 
-- No Server makes a copy under a version a finished Deploy of another replaced.
-- A version with a copy on any Server still makes copies on both.
+- No Server makes a copy under a version that any Server, one that is off included, saw a finished Deploy of another replace.
+- A version signed now makes copies while the other Server is off.
+- A version with a copy on any Server that may serve still makes copies on both.
 - A version that never ran is never refused, whenever it was approved.
 - A version whose Deploy failed can be deployed again.
 - The version that went In last still makes copies, even from none.
 
-`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, counting a creation or the time a copy went In as the takeover, not counting a Restore as a run, not recording a version that made no copy, counting it again each time it is sent, ending it while the copy it changed is still there, or counting another copy of the one version that serves as a takeover. Out of scope: clocks that differ between Servers, and a Server that is gone or runs an earlier release and so remembers nothing.
+`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, taking one that is Out for held, counting a creation or the time a copy went In as the takeover, not counting a Restore as a run, taking a Server that is off for one that remembers nothing, waiting for it whatever the approval, taking a version nobody who answers remembers for new whatever its age, not recording a version that made no copy, counting it again each time it is sent, ending it while the copy it changed is still there, recording it while a Server is off, or counting another copy of the one version that serves as a takeover. Out of scope: a version that changed a copy while a Server was off, which none records, one replaced while it still counts as new, clocks that differ between Servers and signers, and a Server that is gone or runs an earlier release and so remembers nothing.
 
 ## Run it
 

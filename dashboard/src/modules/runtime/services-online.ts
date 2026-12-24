@@ -11,8 +11,8 @@ export function useRuntimeServices(organizationSlug: string) {
   return { runtimeServices, runtimeStatus, unconfirmed };
 }
 
-/** A container serves when it runs and is healthy, has no health check, or passed its check once and is failing it now. */
-export const containerServing = (container: RuntimeServiceRecord["containers"][number]) => container.runtime?.state === "running" &&
+/** A container serves when it gets requests, runs and is healthy, has no health check, or passed its check once and is failing it now. */
+export const containerServing = (container: RuntimeServiceRecord["containers"][number]) => container.runtime?.state === "running" && container.runtime.unrouted !== true &&
   (container.runtime.health === "healthy" || container.runtime.health === "not_configured" || container.runtime.health === "failing");
 
 const serviceOnline = (runtime: Pick<RuntimeServiceRecord, "containers">, unconfirmed: ReadonlySet<string>) =>

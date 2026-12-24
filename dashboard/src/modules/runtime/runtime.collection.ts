@@ -45,6 +45,8 @@ export const runtimeContainerStateSchema = Schema.Struct({
   code: Schema.optionalKey(Schema.Int),
   /** On an exited run its Server stopped on request, so its code is no crash. */
   stopped: Schema.optionalKey(Schema.Literal(true)),
+  /** On a running copy that gets no requests, as after a restart that didn't finish. */
+  unrouted: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /** Direct container evidence, without historical specs or inferred Service state. */
