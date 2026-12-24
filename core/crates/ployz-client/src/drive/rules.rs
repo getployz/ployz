@@ -188,8 +188,11 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
     let mut answered = false;
     for machine in machines {
         let target = MachineTarget::from(&machine.machine.id);
+        let call = Call::read()
+            .to(&target)
+            .budget(crate::connect::target_read_timeout());
         let held = match (client.clone())
-            .call::<op::ListRules>(ListRulesRequest {}, Call::read().to(&target))
+            .call::<op::ListRules>(ListRulesRequest {}, call)
             .await
         {
             Ok(held) => held,
@@ -506,9 +509,9 @@ mod tests {
     };
 
     use ployz_core::{
-        Machine, MachineId, MachineList, MachineObservation, MembershipObservation, Namespace,
-        RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, RuleHeld, RuleId, RuleInstall,
-        SealingPublicKey,
+        HeldRules, Machine, MachineId, MachineList, MachineObservation, MembershipObservation,
+        Namespace, RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, RuleHeld, RuleId,
+        RuleInstall, SealingPublicKey,
         authority::{
             AutoDeployRule, Signed, Signer, SignerKey, Timestamp,
             rule::{RegistrySource, RuleSource},
@@ -545,8 +548,9 @@ mod tests {
         }
     }
 
-    /// A client of a Cluster of `servers`, each answering a rule it is handed with `hold`.
-    async fn cluster<F, Fut>(servers: &[Machine], hold: F) -> Client
+    /// A client of a Cluster of `servers`, each answering with `answer` when it is handed a rule
+    /// or asked for its own.
+    async fn cluster<F, Fut>(servers: &[Machine], answer: F) -> Client
     where
         F: Fn(MachineId) -> Fut + Clone + Send + Sync + 'static,
         Fut: Future<Output = RpcResponse> + Send + 'static,
@@ -558,7 +562,7 @@ mod tests {
             crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
             &servers.iter().map(|server| server.id).collect::<Vec<_>>(),
             move |target, rpc: tonic::Request<ployz_core::OpaquePayload>| {
-                let (machines, hold) = (machines.clone(), hold.clone());
+                let (machines, answer) = (machines.clone(), answer.clone());
                 async move {
                     #[expect(
                         clippy::wildcard_enum_match_arm,
@@ -569,7 +573,9 @@ mod tests {
                             enrollment: None,
                             machines,
                         }),
-                        RpcRequestBody::HoldRule(_) => hold(target).await,
+                        RpcRequestBody::HoldRule(_) | RpcRequestBody::ListRules(_) => {
+                            answer(target).await
+                        }
                         other => panic!("unexpected on {target}: {other:?}"),
                     };
                     Ok(tonic::Response::new(response.encode().unwrap()))
@@ -634,6 +640,27 @@ mod tests {
         assert!(refused.message.contains("no trusted key signed it"));
         assert!(!unanswered.message.is_empty());
         assert_eq!(unlisted.message, "The Cluster doesn't list this Server.");
+    }
+
+    /// An agent's `service_ship` reads the rules while its caller waits, which gives up in a minute.
+    #[tokio::test(start_paused = true)]
+    async fn reading_the_rules_soon_gives_up_on_a_silent_server() {
+        let [answers, silent] = [('a', "s1"), ('b', "s2")].map(|(hex, name)| machine(hex, name));
+        let hanging = silent.id;
+        let mut client = cluster(&[silent, answers.clone()], move |target| async move {
+            if target == hanging {
+                std::future::pending::<()>().await;
+            }
+            RpcResponse::from(HeldRules {
+                rules: vec![install(vec![target])],
+            })
+        })
+        .await;
+
+        let started = tokio::time::Instant::now();
+        let rules = super::listed(&mut client).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
     }
 
     #[tokio::test(start_paused = true)]
