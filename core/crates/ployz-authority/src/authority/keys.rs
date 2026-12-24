@@ -365,7 +365,8 @@ impl<T: Statement> Signed<T> {
 }
 
 /// A signer whose signature on a statement verified, and what vouches for it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
 pub enum Approver {
     /// A Device or grant this Machine trusts, by the Ed25519 key that signed.
     Signing(SigningPublicKey),

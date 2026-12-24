@@ -255,6 +255,30 @@ impl HookPlace {
     }
 }
 
+/// Why a rule `record` holds comes after `mark` of the same rule. Every head counts, as in
+/// [`check_hold`](super::rule_runner::check_hold), so an end outlives its signer's key.
+pub(super) fn superseded_by_held(
+    record: &crate::machine::LocalMachineRecord,
+    rule: ployz_core::authority::RuleId,
+    mark: Mark,
+) -> Option<MismatchField> {
+    let newest = (record.rule_heads(rule).iter())
+        .filter_map(|head| head.body().ok())
+        .filter(|head| {
+            Mark {
+                generation: head.generation,
+                ended: head.ended,
+            }
+            .supersedes(mark)
+        })
+        .max_by_key(|head| (head.generation, head.ended))?;
+    Some(if newest.ended {
+        MismatchField::EndedRule
+    } else {
+        MismatchField::Generation
+    })
+}
+
 impl LocalMachine {
     /// Admit an Operator's new Container on `proof`, at `now`, with the rule's signature
     /// charged to `budget`, and name the rule, its generation and its signer. A build
@@ -631,29 +655,18 @@ impl LocalMachine {
 
     /// Refuse `rule` when this Server holds a newer generation of it, then check and raise
     /// its mark. A rule held here or gossiped here may never have deployed, so no mark rose
-    /// for it. The mark isn't raised on holding one, since that would stop the copies an
-    /// older generation made from starting again. Every head counts, as in
-    /// [`check_hold`](super::rule_runner::check_hold), so an end outlives its signer's key.
+    /// for it.
     pub(super) async fn mark_rule(
         &self,
         rule: &AutoDeployRule,
         admit: Admit,
         refused: impl FnOnce(AuthorityRefusal) -> Error + Send + 'static,
     ) -> Result<(), Error> {
-        let mark = |rule: &AutoDeployRule| Mark {
+        let mark = Mark {
             generation: rule.generation,
             ended: rule.ended,
         };
-        let newest = (self.record().rule_heads(rule.rule).iter())
-            .filter_map(|head| head.body().ok())
-            .filter(|head| mark(head).supersedes(mark(rule)))
-            .max_by_key(|head| (head.generation, head.ended));
-        if let Some(newest) = newest {
-            let field = if newest.ended {
-                MismatchField::EndedRule
-            } else {
-                MismatchField::Generation
-            };
+        if let Some(field) = superseded_by_held(&self.record(), rule.rule, mark) {
             return Err(refused(AuthorityRefusal::Mismatch { field }));
         }
         self.approvals.mark_rule(rule, admit, refused).await
