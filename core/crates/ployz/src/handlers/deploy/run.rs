@@ -1,7 +1,7 @@
 //! Running `ployz deploy`: gather the Patch it ships, sign and roll it out, then drop from
 //! staging what it deployed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use clap::ArgMatches;
 use ployz_client::deploy::lease::Held;
@@ -274,6 +274,8 @@ pub(crate) fn signs_staged(
 
 /// The one place a [`Cleared`] is made, so nothing signs staged changes past the person.
 mod confirm {
+    use ployz_core::patch::confirm::{SignedLine, signed_lines};
+
     use super::*;
 
     /// Show the staged part of what a deploy signs and have a person confirm it, when
@@ -299,8 +301,26 @@ mod confirm {
         }
         let sealed_here = crate::handlers::authoring::sealed_here(&authoring.config);
         let base = authoring.base();
+        authoring
+            .gaps()
+            .warn_that("this review leaves out what runs there");
         for line in signed_lines(from_staging, &base, &sealed_here) {
-            ui::note(line);
+            match line {
+                SignedLine::Saved {
+                    unanswered: true, ..
+                }
+                | SignedLine::Unlisted {
+                    unanswered: true, ..
+                } => ui::warn(line.to_string()),
+                SignedLine::Saved { .. }
+                | SignedLine::Unlisted { .. }
+                | SignedLine::Field { .. }
+                | SignedLine::Removed { .. }
+                | SignedLine::Opens { .. }
+                | SignedLine::Reads { .. }
+                | SignedLine::Foreign { .. }
+                | SignedLine::Shares { .. } => ui::note(line),
+            }
         }
         // A long file's line shows its ends; the person reads every byte it signs here.
         for file in ployz_core::patch::confirm::staged_files(from_staging, &base) {
@@ -341,18 +361,6 @@ mod confirm {
 }
 
 pub(crate) use confirm::{Cleared, person_confirms};
-
-/// One line for everything `patch` makes a deploy sign, as [`ployz_core::patch::confirm::signed_lines`]
-/// words it for the dashboard too.
-pub(crate) fn signed_lines(
-    patch: &Patch,
-    base: &Base,
-    sealed_here: &BTreeSet<String>,
-) -> Vec<String> {
-    (ployz_core::patch::confirm::signed_lines(patch, base, sealed_here).iter())
-        .map(ToString::to_string)
-        .collect()
-}
 
 /// The Patch this deploy ships, and the staged part of it: what is staged (of the named
 /// Services, when it names any), the inline changes, and a newer digest for every tag a
