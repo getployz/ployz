@@ -8,8 +8,13 @@ publish = false
 description = "Model checks of Ployz protocols that tests cannot reach"
 
 [dev-dependencies]
+ployz-dev-features.workspace = true
+ployz-client = { workspace = true, features = ["test-support"] }
+ployz-connect = { workspace = true, features = ["test-support"] }
+ployz-ui = { workspace = true, features = ["test-support"] }
+ployz-build = { workspace = true, features = ["test-support"] }
 ployz = { path = "../ployz" }
-ployz-core.workspace = true
+ployz-core = { workspace = true, features = ["test-keypair"] }
 ployz-decide = { workspace = true, features = ["verify-mutations"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
