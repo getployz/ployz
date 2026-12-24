@@ -162,7 +162,15 @@ function effectDatabase(pool: Pool) {
 
 const makeDatabaseViews = Effect.gen(function* () {
   const config = yield* AppConfig;
-  const pool = yield* acquirePool({ connectionString: config.database.url.href, application_name: "ployz-cloud" });
+  const pool = yield* acquirePool({
+    connectionString: config.database.url.href,
+    application_name: "ployz-cloud",
+    // Reconnecting takes several round trips, so keep idle connections. Keepalive finds the ones that died silently,
+    // and needs its delay set because the OS default is two hours.
+    idleTimeoutMillis: 300_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+  });
   const applicationDatabase = yield* effectDatabase(pool);
   const betterAuthDatabase = drizzle({ client: pool });
 
