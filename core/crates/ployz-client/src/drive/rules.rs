@@ -657,10 +657,9 @@ mod tests {
         })
         .await;
 
-        let started = tokio::time::Instant::now();
-        let rules = super::listed(&mut client).await.unwrap();
-        assert_eq!(rules.len(), 1);
-        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        let soon = std::time::Duration::from_secs(30);
+        let rules = tokio::time::timeout(soon, super::listed(&mut client)).await;
+        assert_eq!(rules.expect("it gave up").unwrap().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]

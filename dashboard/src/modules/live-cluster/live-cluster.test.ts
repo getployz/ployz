@@ -26,7 +26,7 @@ describe("a Service whose copies say different counts, as an older Server leaves
     resolved_spec: { service_id: "a", name: "web", mode: { mode: "replicated", replicas }, container: { image } },
   } as ContainerObservation);
   const drawn = (copies: ContainerObservation[]) => canvasServices({
-    namespace: "shop--production", services: [{ id: "a", name: "web", copies }], installed: installedOf(copies), stopped: [], replaced: [], volumes: [], complete: true, unanswered: [],
+    namespace: "shop--production", services: [{ id: "a", name: "web", copies }], installed: installedOf(copies), stopped: [], replaced: [], volumes: [], complete: true, lastRan: null, unanswered: [],
   }, {} as Parameters<typeof canvasServices>[1], (id) => id)[0];
 
   it("is one Service to edit, at the count its newest routed copy says", () => {
