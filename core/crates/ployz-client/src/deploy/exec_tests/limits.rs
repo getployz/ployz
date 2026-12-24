@@ -201,7 +201,6 @@ async fn a_stop_first_sibling_replace_leaves_the_updated_copy_in() {
         replacement(&second, &old_second, UpdateOrder::StopFirst),
     ];
     let client = Scripted::new(vec![
-        ok(Call::UpdateLimits(first, old_first)),
         observed(Call::Inspect(second, old_second), running()),
         ok(Call::Stop(second, old_second)),
         created(
@@ -209,6 +208,7 @@ async fn a_stop_first_sibling_replace_leaves_the_updated_copy_in() {
             &new_second,
         ),
         observed(Call::Inspect(second, old_second), running()),
+        ok(Call::UpdateLimits(first, old_first)),
         ok(Call::Remove(second, old_second)),
     ])
     .with_copy(&first, &old_first, CopyRotation::In)
@@ -235,7 +235,7 @@ async fn a_stop_first_sibling_replace_leaves_the_updated_copy_in() {
 }
 
 #[tokio::test]
-async fn a_failed_sibling_never_removes_the_updated_copy() {
+async fn a_failed_sibling_leaves_the_kept_copy_as_it_was() {
     let (first, second) = (machine('1'), machine('2'));
     let (old_first, old_second) = (container('a'), container('b'));
     let plan = vec![
@@ -243,7 +243,6 @@ async fn a_failed_sibling_never_removes_the_updated_copy() {
         replacement(&second, &old_second, UpdateOrder::StartFirst),
     ];
     let client = Scripted::new(vec![
-        ok(Call::UpdateLimits(first, old_first)),
         failed(
             Call::Run(second, ContainerKind::ServiceContainer),
             "start failed",

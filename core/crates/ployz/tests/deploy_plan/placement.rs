@@ -5332,6 +5332,43 @@ fn a_scale_holds_through_every_later_deploy() {
     assert_eq!(fleet.copies(), 2, "an image after a scale from 1 to 2");
 }
 
+/// A kept copy that said the new count before its new copies served would bring them back in
+/// the Deploy after a scale that failed and was discarded.
+#[test]
+fn a_scale_up_that_starts_no_copy_leaves_the_count_that_runs() {
+    use ployz::deploy::{GroupRole, Stage};
+    let regions = |counts| by_region(replicated("web", 1), counts);
+    for (was, to) in [
+        (replicated("web", 1), replicated("web", 3)),
+        (regions(&[("fsn", 1)]), regions(&[("fsn", 3)])),
+    ] {
+        let mut fleet = Fleet::new(
+            ['1', '2', '3']
+                .map(|id| records_counts(in_region(machine(id, &format!("n{id}")), "fsn")))
+                .into(),
+            &was,
+        );
+        let intent = DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            [&to],
+            PlanOptions::default(),
+        );
+        let plan = ployz::deploy::plan_deploy(&intent, &fleet.snapshot).unwrap();
+        let before_it_serves = (plan.groups().iter())
+            .take_while(|group| !matches!(group.role, GroupRole::Removals(_)))
+            .flat_map(|group| group.steps.iter().flat_map(Stage::tasks));
+        for task in before_it_serves {
+            match &operations(&plan)[*task] {
+                DeployOperation::RunContainer { .. } => {}
+                step => fleet.apply(step),
+            }
+        }
+        let base = fleet.base();
+        let (_, _, specs) = base.services().next().unwrap();
+        assert_eq!(specs[0].to_requested().mode, was.mode);
+    }
+}
+
 #[test]
 fn a_scale_by_region_holds_through_every_later_deploy() {
     let web = by_region(replicated("web", 1), &[("fsn", 1)]);
