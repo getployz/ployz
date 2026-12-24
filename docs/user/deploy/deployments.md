@@ -27,14 +27,13 @@ agent or a link offers: **Stage** takes one into the draft. An agent never stage
 ## Deploy your changes
 
 1. In the bottom bar, click **Deploy**.
-2. Read what your passkey signs: each change, every config file in full, and each image by the
-   digest Ployz Cloud read from its registry.
+2. Read what changes, a line per service, and any warning that one will be able to read another's
+   secrets. **Details** has everything your passkey signs.
 3. Approve with your passkey. Each deploy asks once.
 
 Your servers then run it, and it finishes even if you close the tab: Ployz Cloud carries out the
 rollout, only with what you signed. A change staged after you opened the review waits for the next
-deploy. If something can't deploy, such as an image whose digest Ployz Cloud couldn't read, the
-review says so and nothing is signed.
+deploy. If a deploy is refused or stops, its changes stay staged and the bottom bar says why.
 
 ### What a deploy ships
 
@@ -44,8 +43,8 @@ runs the image the tag points to now, by its digest. Everything else keeps runni
 
 ## When a deploy removes services
 
-To remove a service, open it and click **Remove web**, then deploy. The review lists it as
-removed, with its copies on every server. Its volumes keep their data.
+To remove a service, open it and click **Remove web**, then deploy. Its volumes keep
+their data.
 
 ## Discard changes
 

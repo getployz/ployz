@@ -216,8 +216,8 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
       .pipe(Effect.provideService(InngestClient, asTestDouble<Inngest>()({ send: vi.fn().mockResolvedValue({ ids: [] }) }))));
     expect(await problem()).toBeNull();
 
-    await drive(deployed("failed", { stopped_by: "web's new copy never became healthy." }));
-    expect(await problem()).toContain("never became healthy");
+    await drive(deployed("failed", { stopped_by: `web: container ${"c".repeat(64)} failed health monitoring` }));
+    expect(await problem()).toContain(`web: container ${"c".repeat(12)} failed health monitoring`);
     await drive(deployed("success", { unreached: [machineId("a".repeat(32))] }));
     expect(await problem()).toContain("didn't answer");
     await harness.runEffect(closeLostPlan(shop, ask));

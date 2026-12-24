@@ -135,16 +135,17 @@ function signedDrive(ask: SignedAsk | RulesAsk): Drive {
 const ranEverywhere = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
   || (run.ended.status === "deployed" && run.ended.outcome.type === "success" && run.ended.partial.length === 0 && run.ended.unreached.length === 0);
 
+const SILENT = "The last deploy ran, but a server didn't answer and may still run the version before.";
+const LOST = "Ployz Cloud lost the last deploy before it ended, so these changes may or may not be live.";
+
 /** Why what a Deploy shipped is still staged, by the first that didn't run everywhere. */
 function unshipped(report: DriveReport) {
   const ended = report.deploys.find((run) => !ranEverywhere(run))?.ended;
   if (ended === undefined || ended.status === "unchanged") return SILENT;
   if (ended.status === "refused") return `The last deploy was refused: ${ended.message}`;
-  if (ended.outcome.type !== "success") return `The last deploy stopped before it finished: ${ended.stopped_by ?? "a server didn't say why."}`;
+  if (ended.outcome.type !== "success") return `The last deploy stopped: ${ended.stopped_by?.replaceAll(/\b([0-9a-f]{12})[0-9a-f]{52}\b/gu, "$1") ?? "a server didn't say why."}`;
   return ended.partial.length > 0 ? "Another deploy ran at the same time as the last one, so these changes may not be live." : SILENT;
 }
-const SILENT = "The last deploy ran, but a server didn't answer and may still run the version before.";
-const LOST = "Ployz Cloud lost the last deploy before it ended, so these changes may or may not be live.";
 
 /** Say a hand-off whose run failed for good or was cancelled left its changes staged. */
 export const closeLostPlan = Effect.fn("Driver.closePlan")(function* (organizationId: string, { namespace, shipped }: SignedAsk) {
