@@ -14,6 +14,7 @@ use ployz_core::{
 use serde_json::{Value, json};
 
 use super::super::{
+    Admit,
     rule_deploy::{Registry, RuleDeployRefusal},
     rule_grant::tests::{
         BUILDER_SHA, COMMIT, Fixture, claim_for, claims, commit, fixture, github, holder, now,
