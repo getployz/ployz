@@ -314,6 +314,8 @@ struct Scripted {
     suspect: BTreeMap<MachineId, &'static str>,
     route_reads: Mutex<BTreeMap<MachineId, usize>>,
     down: BTreeSet<MachineId>,
+    /// The Machines a route read says hold up its observer's proxy.
+    held_up_by: Vec<MachineId>,
     /// An In ask on this copy leaves it where it is and answers this verdict.
     unhealthy_in: BTreeMap<ContainerId, HealthVerdict>,
     /// An In ask on this copy lands, but its reply never arrives.
@@ -416,6 +418,7 @@ impl Scripted {
             suspect: BTreeMap::new(),
             route_reads: Mutex::new(BTreeMap::new()),
             down: BTreeSet::new(),
+            held_up_by: Vec::new(),
             unhealthy_in: BTreeMap::new(),
             unanswered_in: BTreeSet::new(),
             unanswered_out: BTreeSet::new(),
@@ -547,7 +550,7 @@ impl Scripted {
                 .filter(|(applied, _)| self.moves().contains(applied))
                 .map(|(_, machine)| *machine),
         );
-        Ok(live_routes(questions, !self.incomplete, |service| {
+        let read = live_routes(questions, !self.incomplete, |service| {
             let mut routes = if lags {
                 self.before(service)
             } else {
@@ -559,7 +562,11 @@ impl Scripted {
                 }
             }
             routes
-        }))
+        });
+        Ok(LiveRoutesRead {
+            held_up_by: self.held_up_by.clone(),
+            ..read
+        })
     }
 
     /// Every proxy already routes the In copies of `service`, as it would
@@ -946,21 +953,26 @@ impl Scripted {
             && copy.rotation == CopyRotation::In
             && !allow_empty
         {
-            let live: Vec<(ContainerId, QualifiedService)> = siblings()
+            let live: Vec<(ContainerId, QualifiedService, bool)> = siblings()
                 .filter(|(_, sibling)| !self.down.contains(&sibling.machine_id))
-                .map(|(id, sibling)| (*id, sibling.service.clone()))
+                .map(|(id, sibling)| {
+                    let beside = sibling.machine_id == *machine_id;
+                    (*id, sibling.service.clone(), beside)
+                })
                 .collect();
             drop(copies);
-            // Each sibling counts once proxies route it under the name it serves.
-            let acked = live.iter().any(|(sibling, routed_as)| {
+            // Each sibling counts once proxies route it under the name it serves. One beside
+            // the copy needs none on an undialed Server, which answers its owner nothing.
+            let acked = live.iter().any(|(sibling, routed_as, beside)| {
                 let routes = if self.lags(machine_id, false) {
                     self.before(routed_as)
                 } else {
                     self.routes(routed_as, false)
                 };
-                routes
-                    .values()
-                    .all(|route| route.as_ref().is_some_and(|route| route.contains(sibling)))
+                routes.iter().all(|(proxy, route)| {
+                    (*beside && self.undialed.contains_key(proxy))
+                        || route.as_ref().is_some_and(|route| route.contains(sibling))
+                })
             });
             let rowless = self
                 .rowless
@@ -979,10 +991,10 @@ impl Scripted {
                     ployz_core::LastInRefused::SiblingOwners
                 } else {
                     ployz_core::LastInRefused::Routes {
-                        siblings: live.iter().map(|(sibling, _)| *sibling).collect(),
+                        siblings: live.iter().map(|(sibling, ..)| *sibling).collect(),
                         service: live
                             .first()
-                            .map(|(_, routed_as)| Box::new(routed_as.clone())),
+                            .map(|(_, routed_as, _)| Box::new(routed_as.clone())),
                     }
                 });
                 return Decision::Refused(refused);

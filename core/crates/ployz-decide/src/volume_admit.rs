@@ -47,6 +47,18 @@ pub enum InitialRoot {
     Matching,
 }
 
+/// Whether a Server about to mount a Volume with `root` waits for every other Server to say
+/// what it holds. Data this Server already writes under the signed birth has no second
+/// Writer to find: a Move fences its source before another Server writes, and a Restore
+/// begins a new birth. Without it, a Server that is off could be the Writer.
+#[must_use]
+pub const fn needs_every_answer(root: InitialRoot) -> bool {
+    match root {
+        InitialRoot::Missing | InitialRoot::Unstamped => true,
+        InitialRoot::Matching => false,
+    }
+}
+
 /// Which Server a birth lets begin its first Writer, and from what local data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FirstWriter {

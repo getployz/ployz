@@ -29,14 +29,14 @@ pub(super) async fn ack_tick(cancellation: &CancellationToken, since: Option<Ins
 }
 
 /// Each Service whose publish ended with only gap Servers' proxies unconfirmed.
-/// Those proxies may still route any of its old copies, so none is retired.
+/// Those proxies may still route any of its old copies, so none is stopped.
 #[derive(Default)]
 pub(super) struct GappedPublishes(
     std::sync::Mutex<BTreeMap<QualifiedService, cleanup::Unconfirmed>>,
 );
 
 impl GappedPublishes {
-    fn record(&self, service: &QualifiedService, gapped: &cleanup::Unconfirmed) {
+    pub(super) fn record(&self, service: &QualifiedService, gapped: &cleanup::Unconfirmed) {
         self.0
             .lock()
             .expect("gapped lock")
@@ -195,7 +195,7 @@ pub(super) enum Permission {
 pub(super) enum Published {
     Listed,
     /// Listed by every proxy but those on gap Servers, which may still route the
-    /// old copies, so those stay where they are.
+    /// old copies, so those keep running out of rotation.
     Gapped,
     Unconfirmed(cleanup::Unconfirmed),
     DependentServersUnseen(Vec<MachineId>),
@@ -386,20 +386,14 @@ pub(super) async fn publish_group<C: MachineOperations>(
                 // Any copy proxies ever routed, Out ones included, may still be on a gap
                 // Server's proxy. A copy its last routes leave out, such as one an earlier
                 // gapped Deploy started, drains as usual (#3683).
-                if let Some(gapped) = gapped
-                    && copy.drains()
-                    && let Some(routing) =
+                let routing = match gapped {
+                    Some(gapped) if copy.drains() => {
                         gaps_still_routing(client, &copy, gapped.machines.iter().copied()).await
-                {
-                    // The copy stays, so its Service's stopping_old never ends.
-                    drop(progress.step(StepName::StoppingOld, Some(&service.name)));
-                    shared
-                        .report
-                        .leave_running(progress, &copy, Left::NotConfirmed(routing));
-                    continue;
-                }
+                    }
+                    _ => None,
+                };
                 // The owner refuses this Out (LastIn) until its own view lists a new copy.
-                // A gap Server's proxy never does; the copy it routes stays In beside.
+                // A gap Server's proxy never does.
                 if routed && copy.rotation == CopyRotation::In && !listed {
                     let gaps = gapped
                         .iter()
@@ -433,6 +427,12 @@ pub(super) async fn publish_group<C: MachineOperations>(
                         continue;
                     }
                     listed = true;
+                }
+                if let Some(routing) = routing {
+                    // The copy stays, so its Service's stopping_old never ends.
+                    drop(progress.step(StepName::StoppingOld, Some(&service.name)));
+                    leave_for_gaps(client, progress, shared, &copy, routing, cancellation).await;
+                    continue;
                 }
                 checked.outs.push(copy);
             }
@@ -682,10 +682,10 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     copy: &cleanup::Copy,
     gaps: impl IntoIterator<Item = MachineId>,
 ) -> Option<cleanup::Unconfirmed> {
-    if !copy.publishes_hostname {
+    let gaps: BTreeSet<MachineId> = gaps.into_iter().collect();
+    if gaps.is_empty() || !copy.publishes_hostname {
         return None;
     }
-    let gaps: BTreeSet<MachineId> = gaps.into_iter().collect();
     let question = RouteQuestion {
         proxies: gaps.clone(),
         ..asking(&copy.service, &BTreeSet::from([copy.container_id]))
@@ -709,7 +709,26 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     (!routing.is_empty()).then(|| cleanup::Unconfirmed {
         machines: routing.clone(),
         unanswered: routing,
+        held_up_by: Vec::new(),
     })
+}
+
+/// Take a copy the proxies in `routing` may still send visitors to out of rotation and leave
+/// it running for them. Its owner refuses that until a new copy beside it is confirmed by
+/// every other proxy, and the copy then stays In.
+pub(super) async fn leave_for_gaps<C: MachineOperations>(
+    client: &C,
+    progress: &Progress,
+    shared: &Shared<'_>,
+    copy: &cleanup::Copy,
+    routing: cleanup::Unconfirmed,
+    cancellation: &CancellationToken,
+) {
+    let deadline = Instant::now() + cleanup::ROUTE_WITHIN;
+    let sent = cleanup::send_out_retrying_last_in(client, copy, cancellation, deadline).await;
+    shared
+        .report
+        .leave_for_gaps(progress, copy, routing, matches!(sent, Ok(Ok(_))));
 }
 
 pub(super) fn left_unless_done(step: Result<cleanup::Rotated, RpcError>) -> Option<Left> {

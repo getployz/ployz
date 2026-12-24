@@ -29,7 +29,7 @@ struct Service {
     /// The Service an earlier Deploy of this Patch already started of a new one, if any.
     started: Option<ServiceId>,
     name: ServiceName,
-    /// Its running copies, or its stopped ones when none runs.
+    /// Its running copies, replaced ones too, or its stopped ones when none runs.
     running: Vec<RequestedServiceSpec>,
     stopped: Vec<RequestedServiceSpec>,
     /// What the Patch deploys of it.
@@ -90,7 +90,7 @@ pub(super) struct Services<'a> {
 impl<'a> Services<'a> {
     pub(super) fn of(patch: &'a Patch, base: &Base) -> Self {
         let held = base.services().map(|(id, name, specs)| {
-            let running: Vec<_> = (specs.iter())
+            let mut running: Vec<_> = (specs.iter())
                 .map(ResolvedServiceSpec::to_requested)
                 .collect();
             let landed = match patch.services().get(&id) {
@@ -100,6 +100,7 @@ impl<'a> Services<'a> {
                 }),
                 Some(ServiceChange::Remove { .. }) | None => None,
             };
+            running.extend((base.replaced(&id).iter()).map(ResolvedServiceSpec::to_requested));
             Service {
                 id: Some(id),
                 started: None,

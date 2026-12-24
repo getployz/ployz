@@ -1419,6 +1419,7 @@ impl Fleet {
         LiveRoutesRead {
             answers,
             complete: true,
+            ..LiveRoutesRead::default()
         }
     }
 

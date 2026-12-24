@@ -3,14 +3,14 @@
 
 use ployz_core::{
     ApplyVersionsRequest, ContainerKind, KeptServiceVersion, Namespace, QualifiedService,
-    RecallVersionsRequest, ResolvedServiceSpec, ServiceId, VersionMemory, VersionsApplied,
+    RecallVersionsRequest, ResolvedServiceSpec, ServiceId, VersionsApplied,
     authority::{
         AuthorityRefusal, Budget, PayloadDigest, ServiceVersion, Signed, Timestamp, VersionId,
         deploy::Creation,
         version::{self, MAX_CHECKED, VersionAdmitted},
     },
 };
-use ployz_decide::replaced_version::replaced;
+use ployz_decide::replaced_version::{Standing, standing};
 
 use super::{Error, LocalMachine, admission::Admit};
 
@@ -20,8 +20,9 @@ impl LocalMachine {
     /// is unavailable, which makes no copy under any of them.
     ///
     /// # Errors
-    /// The outer error is an unreadable record or a Server that didn't answer. The inner
-    /// one refuses when every version was replaced.
+    /// The outer error is an unreadable record, or a Server that didn't answer when no
+    /// version stands without its answer. The inner one refuses when every version was
+    /// replaced.
     pub(super) async fn without_replaced(
         &self,
         namespace: &Namespace,
@@ -31,46 +32,65 @@ impl LocalMachine {
         let Ok(docker) = self.docker() else {
             return Ok(Ok(approved));
         };
+        let approvals = approved
+            .admitting()
+            .zip(approved.by.iter().map(|by| by.signed_at));
+        let (versions, signed): (Vec<_>, Vec<_>) = approvals.unzip();
+        let asked = versions.len();
         let mut request = RecallVersionsRequest {
             namespace: namespace.clone(),
             service: spec.name.clone(),
             service_id: spec.service_id,
-            versions: approved.admitting().collect(),
+            versions,
         };
         let here = docker
             .specs()
             .recall_versions(request.clone())
             .await
             .map_err(crate::docker::Error::from)?;
-        let (versions, here): (Vec<_>, Vec<VersionMemory>) = request
-            .versions
-            .into_iter()
-            .zip(here)
-            .filter(|(_, memory)| !memory.held)
-            .unzip();
+        let mut versions = Vec::new();
+        let mut open = Vec::new();
+        for ((version, signed_at), memory) in request.versions.into_iter().zip(signed).zip(here) {
+            if !memory.held {
+                versions.push(version);
+                open.push((signed_at, memory));
+            }
+        }
         if versions.is_empty() {
             return Ok(Ok(approved));
         }
         request.versions = versions;
         let peers = self.peer_version_memories(&request).await?;
-        let gone: Vec<_> = request
-            .versions
-            .into_iter()
-            .zip(here)
-            .enumerate()
-            .filter(|(at, (_, here))| {
-                let there = peers.iter().filter_map(|peer| peer.get(*at).copied());
-                replaced(there.chain([*here]))
-            })
-            .map(|(_, (version, _))| version)
-            .collect();
-        Ok(approved.without_replaced(&gone))
+        let now = Timestamp::now();
+        let mut left_out = Vec::new();
+        let mut waits = false;
+        let mut never_ran = true;
+        for (at, (version, (signed_at, here))) in request.versions.into_iter().zip(open).enumerate()
+        {
+            let there = peers.rows.iter().filter_map(|peer| peer.get(at));
+            let memories: Vec<_> = there.copied().chain([here]).collect();
+            never_ran &= memories.iter().all(|memory| memory.last_run.is_none());
+            match standing((signed_at, now), memories, peers.silent.is_empty()) {
+                Standing::Stands => continue,
+                Standing::Replaced => {}
+                Standing::Unknown => waits = true,
+            }
+            left_out.push(version);
+        }
+        if waits && left_out.len() == asked {
+            return Err(if never_ran {
+                Error::ApprovalWaits(peers.silent)
+            } else {
+                Error::ServersSilent(peers.silent)
+            });
+        }
+        Ok(approved.without_replaced(&left_out))
     }
 
     /// Record the first use of each of `request`'s versions, which changes the copies In here
     /// without making one, so it ends as any other once a newer version replaces it. A version
     /// some Server already remembers is left as it is, so sending one again never brings back
-    /// a version that was replaced.
+    /// a version that was replaced. While a Server doesn't answer, none is recorded.
     ///
     /// # Errors
     /// Returns [`Error::DeployRefused`] when no key trusted here signed any of them, and as
@@ -101,7 +121,10 @@ impl LocalMachine {
                 versions: vec![VersionId::of(&version)],
             };
             let peers = self.peer_version_memories(&asked).await?;
-            if (peers.iter().flatten()).any(|memory| memory.last_run.is_some()) {
+            if !peers.silent.is_empty() {
+                return Err(Error::ServersSilent(peers.silent));
+            }
+            if (peers.rows.iter().flatten()).any(|memory| memory.last_run.is_some()) {
                 continue;
             }
             let kept = self

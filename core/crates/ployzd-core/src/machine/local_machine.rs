@@ -73,12 +73,20 @@ pub struct LocalMachine {
 pub type PeerInventory = Arc<
     dyn Fn() -> futures_util::future::BoxFuture<
             'static,
-            Result<Vec<ployz_core::ContainerObservation>, Error>,
+            Result<
+                (
+                    Vec<ployz_core::ContainerObservation>,
+                    Vec<ployz_core::MachineName>,
+                ),
+                Error,
+            >,
         > + Send
         + Sync,
 >;
 
 const PEER_INSPECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Outlasts one read of a peer's containers, so its change never reads as silence.
+const ROUTES_SETTLE: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// How a test answers another Machine's copy in place of the mesh.
 #[cfg(any(test, feature = "test-support"))]
@@ -227,6 +235,23 @@ pub enum Error {
     DeployLeaseHeld,
     #[error("{0}")]
     Unavailable(&'static str),
+    #[error(
+        "Waiting for {}, which isn't answering. Turn it on, or remove it if it's gone, then try again.",
+        .0.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    ServersSilent(Vec<ployz_core::MachineName>),
+    /// As [`Self::ServersSilent`], for a version no Server that answered ever ran. A new
+    /// approval of it stands once its signer's clock passes the last takeover.
+    #[error(
+        "Waiting for {}, which isn't answering. Turn it on, remove it if it's gone, or wait two minutes and deploy again.",
+        .0.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    ApprovalWaits(Vec<ployz_core::MachineName>),
+    #[error(
+        "Ployz isn't answering on {servers}, so no Server can confirm new routes. Run `sudo systemctl restart ployz` there, or turn that Server off, then try again.",
+        servers = .0.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    RoutesHeldUp(Vec<ployz_core::MachineName>),
     #[error("this Server has not received the Cluster network yet")]
     ClusterNetworkPending,
     #[error(transparent)]
@@ -636,6 +661,36 @@ impl LocalMachine {
             .and_then(crate::owners::MachineView::current);
         let projected = crate::owners::ViewedMachines::reproject(&record, view.as_deref());
         Ok(crate::route_acks::required_ackers(&projected))
+    }
+
+    /// The other Servers that keep this one's proxy from confirming any route.
+    #[must_use]
+    pub fn holding_up_routes(&self) -> Vec<(MachineId, ployz_core::MachineName)> {
+        (self.machines.as_ref())
+            .and_then(crate::owners::MachineView::current)
+            .map(|view| view.holding_up(&self.record()))
+            .unwrap_or_default()
+    }
+
+    /// Refuse a step that `spec`'s proxies would have to confirm while this Server's can't:
+    /// the wait after it could only time out. A scan or probe under way gets
+    /// [`ROUTES_SETTLE`] to finish first.
+    pub async fn require_confirmable_routes(
+        &self,
+        spec: &ployz_core::ResolvedServiceSpec,
+    ) -> Result<(), Error> {
+        let Some(machines) = self.machines.as_ref().filter(|_| spec.publishes_hostname()) else {
+            return Ok(());
+        };
+        let mut views = machines.watch();
+        let settled = views.wait_for(|_| self.holding_up_routes().is_empty());
+        let _ = tokio::time::timeout(ROUTES_SETTLE, settled).await;
+        let held_up_by = self.holding_up_routes();
+        if held_up_by.is_empty() {
+            return Ok(());
+        }
+        let names = held_up_by.into_iter().map(|(_, name)| name).collect();
+        Err(Error::RoutesHeldUp(names))
     }
 
     /// `container` as `machine` observes it now, with the environment and Config content
