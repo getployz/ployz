@@ -6,7 +6,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::RuleInstall;
+use crate::{
+    Namespace, RuleInstall, ServiceId, ServiceName,
+    authority::{Approver, PayloadDigest, RuleId, Timestamp},
+};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ListRulesRequest {}
@@ -25,4 +28,42 @@ pub struct HoldRuleRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RuleHeld {
     pub generation: u64,
+}
+
+/// Ask whether an automatic deploy rule started a copy of one version that runs in rotation
+/// on this Server. A Server asks every other one before it makes another copy of that
+/// version with nothing signed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct FindRuleCopyRequest {
+    pub namespace: Namespace,
+    pub service: ServiceName,
+    pub service_id: ServiceId,
+    /// Its image and every setting it signs.
+    pub digest: PayloadDigest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RuleCopyFound {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub admitted: Option<RuleAdmission>,
+}
+
+/// What admitted a copy an automatic deploy rule started. The Server asking checks each
+/// signer against the keys it trusts, and each time against the Service's floor.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RuleAdmission {
+    pub rule: RuleId,
+    pub generation: u64,
+    pub by: SignedBy,
+    /// The person's pick of an older commit, when the copy runs one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub picked: Option<SignedBy>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct SignedBy {
+    pub signer: Approver,
+    pub at: Timestamp,
 }

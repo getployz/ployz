@@ -125,24 +125,28 @@ impl KeptVersions {
         join(rows)
     }
 
-    /// [`Self::of`], when `probe` admits it now: a Server checks the kept signatures
-    /// against the keys it trusts and the Service's floor, as a move's target will, and
-    /// creates nothing. Only that refusal counts; a probe that can't be read, or that
-    /// can't check, leaves the move to find out.
+    /// Whether `probe` admits another copy of `spec` now, under what [`Self::of`] finds: a
+    /// Server checks the kept signatures against the keys it trusts and the Service's floor,
+    /// or that an automatic deploy rule runs the same version, as a move's target will, and
+    /// creates nothing. Only that refusal counts against kept signatures; a probe that can't
+    /// be read, or that can't check, leaves the move to find out.
     pub async fn admitted(
         &self,
         namespace: &Namespace,
         spec: &ResolvedServiceSpec,
         probe: Option<&MachineId>,
-    ) -> Option<KeptServiceVersion> {
-        let kept = self.of(namespace, spec).await?;
+    ) -> bool {
+        let kept = self.of(namespace, spec).await;
+        let signed = kept.is_some();
         let Some(probe) = probe else {
-            return Some(kept);
+            return signed;
         };
+        let (versions, source_built) =
+            kept.map_or_else(Default::default, |kept| (kept.signed, kept.source_built));
         let carried = Carried {
             rule: None,
-            versions: kept.signed.clone(),
-            source_built: kept.source_built.clone(),
+            versions,
+            source_built,
             deploy_lease: None,
         };
         let checked = self
@@ -154,6 +158,7 @@ impl KeptVersions {
             )
             .await;
         match checked {
+            Ok(()) => true,
             Err(error)
                 if error.code == RpcErrorCode::from(FORBIDDEN_CODE)
                     && error
@@ -162,9 +167,9 @@ impl KeptVersions {
                         .and_then(|named| named.as_str())
                         == Some(SIGNED_VERSION_CAPABILITY) =>
             {
-                None
+                false
             }
-            Ok(()) | Err(_) => Some(kept),
+            Err(_) => signed,
         }
     }
 

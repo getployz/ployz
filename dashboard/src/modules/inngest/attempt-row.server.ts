@@ -28,7 +28,11 @@ type StateOf<T extends AttemptTable> = InferSelectModel<T>["state"];
 /** The longest words a row keeps of why it ended; the table's checks refuse more. */
 export const MESSAGE_LIMIT = 1024;
 
-export const within = (text: string) => (text.length > MESSAGE_LIMIT ? `${text.slice(0, MESSAGE_LIMIT - 1)}…` : text);
+/** `text` as a row can keep it: Postgres refuses a NUL and half of a surrogate pair. */
+export const within = (text: string) => {
+  const kept = text.replaceAll("\0", "");
+  return kept.length > MESSAGE_LIMIT ? `${kept.slice(0, MESSAGE_LIMIT - 1).replace(/\p{Surrogate}$/u, "")}…` : kept;
+};
 
 const ACTIVE_STATES = ["pending", "running"] as const;
 

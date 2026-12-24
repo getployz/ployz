@@ -821,7 +821,8 @@ mod tests {
 
 /// What a person reads before their passkey signs `patch` landed on `installed`, as
 /// `ployz deploy` words it: [`ployz_core::patch::confirm::signed_lines`]. `sealed_here` holds
-/// the digest of each Sealed value this browser sealed.
+/// the digest of each Sealed value this browser sealed, and `stopped` the specs of copies that
+/// stopped while another copy of their Service runs.
 ///
 /// # Errors
 /// Rejects a Patch this release can't read in full, and specs that aren't specs.
@@ -831,15 +832,18 @@ pub fn signed_lines(
     installed: &str,
     complete: bool,
     sealed_here: &str,
+    stopped: &str,
 ) -> Result<String, JsError> {
     let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
     let installed: Vec<ResolvedServiceSpec> =
         serde_json::from_str(installed).map_err(|error| JsError::new(&error.to_string()))?;
+    let stopped: Vec<ResolvedServiceSpec> =
+        serde_json::from_str(stopped).map_err(|error| JsError::new(&error.to_string()))?;
     let sealed_here: std::collections::BTreeSet<String> =
         serde_json::from_str(sealed_here).map_err(|error| JsError::new(&error.to_string()))?;
     let lines = ployz_core::patch::confirm::signed_lines(
         &patch,
-        &Base::of(&installed, complete),
+        &Base::of(&installed, complete).beside(&stopped),
         &sealed_here,
     );
     serde_json::to_string(&lines).map_err(|error| JsError::new(&error.to_string()))

@@ -145,7 +145,7 @@ export function DeployDialog({ namespace, live, only, shipped, onClose }: {
             </div>
           ) : null}
           {prepared.kind === "ready" ? <>
-            {!live.complete ? <p className="text-sm text-warning">{live.unanswered.map((server) => server.name).join(", ")} didn't answer. A service there may change too.</p> : null}
+            {!live.complete ? <p className="text-sm text-warning">{live.unanswered.map((server) => server.name).join(", ")} didn't answer. This review leaves out what runs there.</p> : null}
             <SignedLines lines={prepared.lines} />
             <ConfigContents files={prepared.files} />
             {Object.keys(firstCopies).length > 0 ? (

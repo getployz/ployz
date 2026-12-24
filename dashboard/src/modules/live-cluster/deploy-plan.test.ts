@@ -1,6 +1,9 @@
-import type { RequestedServiceSpec } from "@ployz/sdk";
+import type { ContainerObservation, EnvValue, Patch, RequestedServiceSpec, ServiceId } from "@ployz/sdk";
+import type { Machine } from "@ployz/sdk/browser";
+import { environmentId } from "@ployz/sdk/config";
 import { describe, expect, it } from "vitest";
-import { firstCopiesOf, pinSpecs } from "./deploy-plan";
+import { firstCopiesOf, pinSpecs, prepare } from "./deploy-plan";
+import { Fleet, readNamespace } from "./live-cluster";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
@@ -45,5 +48,36 @@ describe("firstCopiesOf", () => {
 
   it("leaves out a running Service's Volumes, whose first copy exists wherever it moved since", () => {
     expect(firstCopiesOf("shop--prod", [mounting("postgres", "postgres-data")], new Set(["postgres"]))).toEqual({});
+  });
+});
+
+describe("prepare", () => {
+  const OWNER = "00000000-0000-4000-8000-000000000002";
+  const password = { sealed: btoa("x".repeat(64)), scope: { service: OWNER }, key: "DB_PASSWORD" };
+  const copy = (id: string, name: string, state: string, held: Readonly<Record<string, EnvValue>> = {}) => ({
+    namespace: "shop--prod", kind: "service_container", runtime: { state },
+    resolved_spec: {
+      ...spec("postgres:17"), service_id: id.repeat(32), name,
+      container: {
+        image: "postgres:17", pull_policy: "missing", environment: held,
+        sealed_identity: { organization: "standalone", environment: environmentId("shop--prod"), service: OWNER },
+      },
+    },
+  }) as ContainerObservation;
+
+  it("names the Service whose secret a change opens, though only a stopped copy still holds it", async () => {
+    const running = copy("b", "db", "running");
+    const web = copy("a", "web", "running");
+    delete running.resolved_spec.container.sealed_identity;
+    delete web.resolved_spec.container.sealed_identity;
+    const containers = [web, running, copy("b", "db", "exited", { DB_PASSWORD: password })];
+    const machine = { call: async (command: string) => command === "list_containers" ? { containers } : {} } as Machine;
+    const live = await readNamespace(new Fleet([{ id: "one", name: "one", region: null, machine, problem: null }], null), "shop--prod");
+    const patch: Patch = { namespace: "shop--prod", services: {
+      ["a".repeat(32) as ServiceId]: { edit: { name: "web", edits: [{ var: { key: "URL", from: null, to: { template: [password] } } }] } },
+    } };
+    const prepared = prepare(patch, live, []);
+    expect(prepared.kind === "ready" ? prepared.lines : prepared).toContainEqual(
+      { kind: "reads", service: { state: "running", name: "web", id: "a".repeat(12) }, owner: "db", keys: ["DB_PASSWORD"] });
   });
 });

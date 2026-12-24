@@ -75,8 +75,8 @@ it back on with `--accepts-services true` or add a server.
 
 `ployz server drain web-1` turns services off for the server, then moves each service to your
 other servers, one at a time. Each new replica runs the same image and serves before the old one
-stops. Pre-deploy commands don't run. Over SSH or a key, it hands on the signed versions your
-servers keep, and moves nothing if none is still valid.
+stops. Pre-deploy commands don't run. Over SSH or a key, it moves only what a trusted key signed or
+an automatic deploy started, even one now off.
 
 A service stays on the server, and the drain says why, when:
 

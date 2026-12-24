@@ -208,9 +208,47 @@ pub struct Observed {
     /// Every copy, a stopped one too.
     copies: BTreeMap<Namespace, Vec<ContainerObservation>>,
     short: BTreeSet<(Namespace, ServiceId, ServiceName)>,
+    /// The specs of copies that stopped while another copy of their Service runs.
+    stopped: BTreeMap<Namespace, Vec<ployz_core::ResolvedServiceSpec>>,
 }
 
 impl Observed {
+    fn of(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Self {
+        let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
+        let mut stopped = BTreeMap::<Namespace, Vec<_>>::new();
+        let mut seen = BTreeMap::<Namespace, Vec<_>>::new();
+        for service in live.services() {
+            seen.entry(service.identity.namespace.clone())
+                .or_default()
+                .extend((service.containers.iter()).map(|copy| copy.as_observation().clone()));
+            // A copy that stopped for good keeps the spec it ran; the running ones say
+            // what the Service is now, unless none runs.
+            let (mut now, mut was): (Vec<&ServiceContainer>, Vec<_>) = (service.containers.iter())
+                .partition(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime));
+            if now.is_empty() {
+                std::mem::swap(&mut now, &mut was);
+            }
+            now.sort_by_key(|copy| newest_first(copy.as_observation()));
+            for (copies, into) in [(now, &mut specs), (was, &mut stopped)] {
+                into.entry(service.identity.namespace.clone())
+                    .or_default()
+                    .extend(
+                        (copies.into_iter())
+                            .map(|copy| copy.as_observation().resolved_spec.clone()),
+                    );
+            }
+        }
+        Self {
+            machines,
+            short: short(&live),
+            copies: seen,
+            failures: live.containers.failures,
+            omitted: live.containers.omissions,
+            specs,
+            stopped,
+        }
+    }
+
     /// What runs in `namespace`: nothing when no Server that answered runs it.
     #[must_use]
     pub fn base(&self, namespace: &Namespace) -> Base {
@@ -219,6 +257,7 @@ impl Observed {
             self.complete(),
         )
         .observing(self.copies.get(namespace).into_iter().flatten())
+        .beside(self.stopped.get(namespace).into_iter().flatten())
     }
 
     /// Every Namespace a Server that answered runs a Service in.
@@ -252,40 +291,7 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
         .live_services_from(&machines, EnvironmentValues::Included)
         .await
         .map_err(crate::connect::rpc_error)?;
-    let mut specs = BTreeMap::<Namespace, Vec<_>>::new();
-    let mut seen = BTreeMap::<Namespace, Vec<_>>::new();
-    for service in live.services() {
-        seen.entry(service.identity.namespace.clone())
-            .or_default()
-            .extend((service.containers.iter()).map(|copy| copy.as_observation().clone()));
-        // A copy that stopped for good keeps the spec it ran; the running ones say
-        // what the Service is now, unless none runs.
-        let running: Vec<&ServiceContainer> = (service.containers.iter())
-            .filter(|copy| crate::deploy::is_active_runtime(&copy.as_observation().runtime))
-            .collect();
-        let mut copies: Vec<&ServiceContainer> = if running.is_empty() {
-            service.containers.iter().collect()
-        } else {
-            running
-        };
-        copies.sort_by_key(|copy| newest_first(copy.as_observation()));
-        specs
-            .entry(service.identity.namespace.clone())
-            .or_default()
-            .extend(
-                copies
-                    .into_iter()
-                    .map(|copy| copy.as_observation().resolved_spec.clone()),
-            );
-    }
-    Ok(Observed {
-        machines,
-        short: short(&live),
-        failures: live.containers.failures,
-        omitted: live.containers.omissions,
-        specs,
-        copies: seen,
-    })
+    Ok(Observed::of(machines, live))
 }
 
 /// The Services of `live` with some copies running, but fewer than the newest one asks for.

@@ -167,7 +167,8 @@ pub(super) fn run_fields_cleared(spec: &RequestedServiceSpec) -> RequestedServic
 /// tmpfs mount, since a named Volume, even one Docker backs with tmpfs, is found by name and
 /// two Servers can hold same-named Volumes with different contents, or when it has any
 /// [`host_reach`] beyond a Volume it only declares.
-pub(super) fn placement_signed(spec: &RequestedServiceSpec) -> bool {
+#[must_use]
+pub fn placement_signed(spec: &RequestedServiceSpec) -> bool {
     spec.volume_graph()
         .mounted_volumes()
         .any(|volume| !matches!(volume.source.kind(), RawVolumeSource::Tmpfs { .. }))
