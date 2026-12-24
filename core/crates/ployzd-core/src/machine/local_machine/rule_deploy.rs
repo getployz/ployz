@@ -374,6 +374,7 @@ impl LocalMachine {
             generation: rule.generation,
             issued_at: rule.issued_at,
             selected: None,
+            build: None,
         };
         let facts = RuleFacts {
             cluster,
@@ -501,7 +502,8 @@ impl LocalMachine {
                             .map_err(|error| {
                                 Error::RuleDeployRefused(RuleDeployRefusal::Head(error))
                             })?;
-                        Some(head)
+                        self.saw_head(&rule, head).await?;
+                        Some(head.commit)
                     }
                 }
             }
@@ -536,9 +538,6 @@ impl LocalMachine {
                 None
             }
         };
-        if let AdmittedBy::Rule { selected: kept, .. } = &mut by {
-            *kept = selected;
-        }
         let facts = RuleFacts { head, ..facts };
         rule.verify_creation(claim, &facts, creation)
             .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
@@ -563,6 +562,28 @@ impl LocalMachine {
             }
             RuleEvidence::Registry => return Err(held(MismatchField::RuleSource)),
         };
+        let newest = if claim.authority == CommitAuthority::Head && rule.preview.is_none() {
+            self.newest_commit(
+                (&proof.rule, rule.rule),
+                (&service, new.resolved_spec.service_id),
+                claim.commit,
+                now,
+                admit,
+            )
+            .await?
+            .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?
+        } else {
+            None
+        };
+        if let AdmittedBy::Rule {
+            selected: picked,
+            build,
+            ..
+        } = &mut by
+        {
+            *picked = selected;
+            *build = newest;
+        }
         let hook = (new.slot.kind == ContainerKind::PreDeployHook).then(|| HookPlace {
             rule: rule.rule,
             preview: rule.preview.as_ref().map(|_| new.slot.namespace.clone()),

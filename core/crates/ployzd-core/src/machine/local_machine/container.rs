@@ -14,19 +14,22 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use tracing::Instrument as _;
 
-use ployz_core::authority::{Signed, VolumeDeleteApproval, version::MAX_PRESENTED};
+use ployz_core::authority::{
+    RuleProof, ServiceVersion, Signed, VolumeDeleteApproval, version::MAX_PRESENTED,
+};
 use ployz_core::{
-    AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
-    ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
-    ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
-    CopyRotation, DeployHistory, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened,
-    ImageIngestReason, ImagePulled, ImagesRemoved, KeptVolumeRemoval, KeptVolumeRemovalOutcome,
-    KeptVolumes, KeptVolumesRemoved, ListDeployHistoryRequest, ListKeptVolumesRequest,
-    ListServiceVersionsRequest, LocalMachinePhase, MachineStorageObservation, Namespace,
-    NewContainer, PeerPullSent, PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest,
-    QualifiedService, RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind,
-    ResolvedServiceSpec, RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions,
-    StopOptions, VersionsRecalled, VolumeRemoved,
+    AnonymousVolumes, AwaitPeerPullSentRequest, BranchRecalled, ContainerId, ContainerKind,
+    ContainerLimitsUpdated, ContainerLocator, ContainerNow, ContainerObservation,
+    ContainerPlacementUpdated, ContainerRefusal, ContainerRefusalReason,
+    ContainerRuntimeObservation, ContainerWant, CopyRotation, DeployHistory, DockerVolumeName,
+    Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason, ImagePulled, ImagesRemoved,
+    KeptVolumeRemoval, KeptVolumeRemovalOutcome, KeptVolumes, KeptVolumesRemoved,
+    ListDeployHistoryRequest, ListKeptVolumesRequest, ListServiceVersionsRequest,
+    LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
+    PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
+    RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec,
+    RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions, StopOptions,
+    VersionsRecalled, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -35,7 +38,7 @@ use ployz_core::{
 
 use super::super::ingress::{admit_door, admit_router, admit_unreserved};
 use super::{
-    AdmittedSpec, Error, LocalMachine, Scope, SwitchGuard,
+    Admit, AdmittedSpec, Error, LocalMachine, Scope, SwitchGuard,
     turns::{Installed, ServiceTurn},
 };
 use crate::docker::{
@@ -171,29 +174,12 @@ impl LocalMachine {
         let assignments = record.assignments();
         if record.phase() != LocalMachinePhase::Participating
             || !assignments.iter().any(|machine| machine.id == record.id())
-            || record.conflicts().next().is_some()
+            || record.unroutable_members().next().is_some()
             || (assignments.len() == 1
                 && record.ever_had_peers()
                 && record.removed_members().is_empty())
         {
             return Err(Error::Unavailable("no undisputed active membership"));
-        }
-        if assignments.len() > 1 {
-            let view = self
-                .machines
-                .as_ref()
-                .and_then(crate::owners::MachineView::current)
-                .ok_or(Error::Unavailable("peer profiles unavailable"))?;
-            if !view.incomplete_ids.is_empty()
-                || !view.conflicts.is_empty()
-                || assignments.iter().any(|member| {
-                    view.get(&member.id).is_none_or(|profile| {
-                        profile.id != member.id || !record.accepts_machine(profile)
-                    })
-                })
-            {
-                return Err(Error::Unavailable("incomplete peer profiles"));
-            }
         }
         Ok(record)
     }
@@ -352,7 +338,9 @@ impl LocalMachine {
         creation: Option<(ployz_core::Admission, &[String])>,
     ) -> Result<(), Error> {
         use ployz_core::{CopyRole, KnownCopy, SwitchError, VolumeCopy};
-        use ployz_decide::volume_admit::{FirstWriter, InitialRoot, first_writer};
+        use ployz_decide::volume_admit::{
+            FirstWriter, InitialRoot, first_writer, needs_every_answer,
+        };
         if held.is_empty() {
             return unread.map_or(Ok(()), Err);
         }
@@ -395,8 +383,21 @@ impl LocalMachine {
             {
                 return Err(Error::Unavailable("local Volume holds a different origin"));
             }
+            let root = match &copy {
+                Some(VolumeCopy::Root { .. }) if adopting => InitialRoot::Unstamped,
+                Some(VolumeCopy::Root {
+                    readonly: false, ..
+                }) if !forgot => InitialRoot::Matching,
+                Some(_) | None => InitialRoot::Missing,
+            };
+            let answers = self.peer_copies(name).await?;
+            let copies = if needs_every_answer(root) {
+                answers.require_every_server()?
+            } else {
+                answers.rows
+            };
             let mut elsewhere = Vec::new();
-            for (owner, other) in self.peer_copies(name).await? {
+            for (owner, other) in copies {
                 let role = match other {
                     VolumeCopy::Root {
                         readonly: false, ..
@@ -1147,7 +1148,8 @@ impl LocalMachine {
         })
     }
 
-    /// What this Machine remembers of the versions another Server is about to run.
+    /// What this Machine remembers of the versions another Server is about to run, of the
+    /// branch of the rule that builds them, and what serves here now.
     ///
     /// # Errors
     ///
@@ -1158,8 +1160,17 @@ impl LocalMachine {
     ) -> Result<VersionsRecalled, Error> {
         request.versions.truncate(MAX_PRESENTED);
         let specs = self.docker()?.specs();
+        let branch = match request.rule {
+            Some(rule) => Some(BranchRecalled {
+                head: (specs.branch_head(rule).await).map_err(crate::docker::Error::from)?,
+            }),
+            None => None,
+        };
+        let serving = specs.serving_copies(request.clone()).await;
         Ok(VersionsRecalled {
             versions: (specs.recall_versions(request).await).map_err(crate::docker::Error::from)?,
+            branch,
+            serving: serving.map_err(crate::docker::Error::from)?,
         })
     }
 
@@ -1459,6 +1470,43 @@ impl LocalMachine {
                 .await?)
         })
         .await
+    }
+
+    /// Admit `want` before it is carried out, and refuse a new copy no proxy here could
+    /// confirm. That refusal comes before admission records anything, and only to a caller
+    /// admission would let through, since it names the silent Servers.
+    ///
+    /// # Errors
+    /// As [`Self::admit_spec`] and [`Self::require_confirmable_routes`].
+    pub async fn admit_ensure(
+        &self,
+        want: &ContainerWant,
+        rule: Option<&RuleProof>,
+        versions: &[Signed<ServiceVersion>],
+    ) -> Result<Option<AdmittedSpec>, Error> {
+        if let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = want
+            && new.resolved_spec.publishes_hostname()
+            && !self.holding_up_routes().is_empty()
+            && let Ok(Some(checked)) =
+                Box::pin(self.admit_spec(want, rule, versions, Admit::CheckWithoutPull)).await
+        {
+            let now = self
+                .container_now(&ContainerLocator::Key(new.slot.clone()))
+                .await?;
+            let step = plan_container(
+                want.clone(),
+                &now,
+                &self.record().phase(),
+                checked.admission(),
+            );
+            if let ContainerStep::CreateAndStart(new) = step {
+                self.require_confirmable_routes(&new.resolved_spec).await?;
+            }
+        }
+        self.admit_spec(want, rule, versions, Admit::Record).await
     }
 
     /// Make one Container match `want` and answer with what is then observed.

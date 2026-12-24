@@ -2241,45 +2241,50 @@ async fn a_new_copy_no_proxy_confirms_names_the_machines_that_did_not_confirm() 
     let (machine, lagging) = (machine('1'), machine('2'));
     let new = container('a');
     let plan = vec![run(&machine, spec(None, None, None), true)];
-    let client = Scripted {
-        acks: BTreeMap::from([(machine, Ack::Never), (lagging, Ack::Never)]),
-        ..Scripted::new(vec![created(
-            Call::Run(machine, ContainerKind::ServiceContainer),
-            &new,
-        )])
-    };
+    let unconfirmed = "proxy on machine-1, machine-2 did not confirm";
+    let held_up = format!("{unconfirmed}: Ployz isn't answering on machine-2");
+    for (held_up_by, message) in [(vec![], unconfirmed), (vec![lagging], held_up.as_str())] {
+        let client = Scripted {
+            acks: BTreeMap::from([(machine, Ack::Never), (lagging, Ack::Never)]),
+            held_up_by,
+            ..Scripted::new(vec![created(
+                Call::Run(machine, ContainerKind::ServiceContainer),
+                &new,
+            )])
+        };
 
-    let (outcome, _) = execute_reported(
-        &plan,
-        &[machine, lagging],
-        &client,
-        &CancellationToken::new(),
-    )
-    .await;
+        let (outcome, _) = execute_reported(
+            &plan,
+            &[machine, lagging],
+            &client,
+            &CancellationToken::new(),
+        )
+        .await;
 
-    assert!(
-        matches!(
-            &outcome,
-            DeployOutcome::Failed {
-                failed: FailedOperation::Operation {
-                    error: ExecutionError::Machine {
-                        action: MachineAction::ReadRoutes,
-                        error,
+        assert!(
+            matches!(
+                &outcome,
+                DeployOutcome::Failed {
+                    failed: FailedOperation::Operation {
+                        error: ExecutionError::Machine {
+                            action: MachineAction::ReadRoutes,
+                            error,
+                        },
+                        ..
                     },
                     ..
-                },
-                ..
-            } if error.message == "proxy on machine-1, machine-2 did not confirm"
-        ),
-        "{outcome:?}"
-    );
-    client.assert_done();
+                } if error.message == message
+            ),
+            "{outcome:?}"
+        );
+        client.assert_done();
+    }
 }
 
 /// An Up Server the entry couldn't dial, such as one whose daemon is stopped, keeps
 /// its proxy serving its last routes, and nothing there writes its ack (#3663).
 #[tokio::test(start_paused = true)]
-async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_the_old_copy() {
+async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_keeps_the_old_copy_running() {
     let (machine, undialed) = (machine('1'), machine('2'));
     let (old, new) = (container('a'), container('b'));
     let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
@@ -2320,13 +2325,16 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
     );
     assert_eq!(
         client.moves(),
-        [Move::To(new, CopyRotation::In)],
-        "the old copy machine-2's proxy may still route stays In"
+        [
+            Move::To(new, CopyRotation::In),
+            Move::To(old, CopyRotation::Out)
+        ],
+        "the old copy keeps running for machine-2's proxy, and the others drop it"
     );
     assert_eq!(
         warnings,
         [
-            left_running(&old, "machine-1", "proxy on machine-2 did not confirm"),
+            left_unrouted(&old, "machine-1", "proxy on machine-2 did not confirm"),
             mixed_after_return("machine-2"),
         ]
     );
@@ -2350,7 +2358,7 @@ async fn a_census_call_that_times_out_makes_its_server_a_gap() {
         ended(&[("api", ServiceResult::Unconfirmed)])
     );
     assert!(
-        warnings.contains(&left_running(
+        warnings.contains(&left_unrouted(
             &container('a'),
             "machine-1",
             "proxy on machine-2 did not confirm"
@@ -2479,7 +2487,14 @@ async fn an_undialed_servers_proxy_keeps_a_surplus_copy_the_rollout_would_remove
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    assert_eq!(client.moves(), [Move::To(new, CopyRotation::In)]);
+    assert_eq!(
+        client.moves(),
+        [
+            Move::To(new, CopyRotation::In),
+            Move::To(replaced, CopyRotation::Out),
+            Move::To(surplus, CopyRotation::Out),
+        ]
+    );
     assert_eq!(
         warnings
             .iter()
@@ -2534,7 +2549,13 @@ async fn an_undialed_servers_proxy_keeps_a_surplus_copy_already_out() {
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    assert_eq!(client.moves(), [Move::To(new, CopyRotation::In)]);
+    assert_eq!(
+        client.moves(),
+        [
+            Move::To(new, CopyRotation::In),
+            Move::To(replaced, CopyRotation::Out)
+        ]
+    );
     client.assert_done();
 }
 
@@ -2595,17 +2616,74 @@ async fn an_undialed_servers_proxy_keeps_a_copy_an_earlier_gapped_deploy_left() 
     );
     assert_eq!(
         client.moves(),
-        [],
-        "the copy machine-2's proxy routes stays In"
+        [Move::To(container('a'), CopyRotation::Out)],
+        "the copy machine-2's proxy routes keeps running"
     );
     assert_eq!(
         warnings,
         [
-            left_running(
+            left_unrouted(
                 &container('a'),
                 "machine-1",
                 "proxy on machine-2 did not confirm"
             ),
+            mixed_after_return("machine-2"),
+        ]
+    );
+    client.assert_done();
+}
+
+/// A Server that has been off for a while is one the plan already counts away, so its proxy
+/// is waited for once, and both copies left for it stay without failing the Deploy.
+#[tokio::test(start_paused = true)]
+async fn a_silent_proxy_the_plan_did_not_name_keeps_every_leftover_out() {
+    let (machine, away) = (machine('1'), machine('2'));
+    let (first, second, newer) = (container('a'), container('c'), container('b'));
+    let plan: Vec<_> = [first, second]
+        .map(|container_id| DeployOperation::RemoveContainer {
+            machine_id: machine,
+            container_id,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        })
+        .into();
+    let client = Scripted {
+        acks: BTreeMap::from([(away, Ack::Never)]),
+        undialed: BTreeMap::from([(away, "machine-2")]),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(machine, first), running()),
+            observed(Call::Inspect(machine, second), running()),
+        ])
+    }
+    .with_copy(&machine, &first, CopyRotation::Out)
+    .with_copy(&machine, &second, CopyRotation::Out)
+    .with_copy_at(&api(), &machine, &newer, CopyRotation::In, Gen::new(2));
+    for left in [first, second] {
+        client.record(left, |copy| copy.in_before = true);
+    }
+    client.record(newer, |copy| copy.in_before = false);
+    let groups = crate::deploy::planning::test_groups(&plan);
+    let began = tokio::time::Instant::now();
+
+    let (outcome, warnings) = reported(
+        &gapped(&plan, groups, &[machine, away], &[]),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(began.elapsed() < cleanup::STRAGGLER_WAIT * 2);
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    let why = "proxy on machine-2 did not confirm";
+    assert_eq!(
+        warnings,
+        [
+            left_unrouted(&first, "machine-1", why),
+            mixed_after_return("machine-2"),
+            left_unrouted(&second, "machine-1", why),
             mixed_after_return("machine-2"),
         ]
     );
@@ -2678,19 +2756,20 @@ async fn an_undialed_servers_proxy_lets_the_copies_it_never_routed_go_at_the_swi
             Move::To(new_other, CopyRotation::In),
             Move::To(newer, CopyRotation::Out),
             Move::To(newer_other, CopyRotation::Out),
+            Move::To(left, CopyRotation::Out),
             Move::Gone(newer),
             Move::Gone(newer_other),
         ],
-        "only the copy machine-2's proxy routes stays In"
+        "only the copy machine-2's proxy routes keeps running"
     );
-    assert_eq!(client.rotation(&left), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&left), Some(CopyRotation::Out));
     assert_eq!(
         warnings
             .iter()
             .filter(|warning| warning.contains(" left running on "))
             .cloned()
             .collect::<Vec<_>>(),
-        [left_running(
+        [left_unrouted(
             &left,
             "machine-1",
             "proxy on machine-2 did not confirm"
@@ -2745,16 +2824,18 @@ async fn a_gapped_publish_removes_the_surplus_though_its_owner_restarts_through_
         client.moves(),
         [
             Move::To(new, CopyRotation::In),
+            Move::To(replaced, CopyRotation::Out),
             Move::To(surplus, CopyRotation::Out),
             Move::Gone(surplus)
         ]
     );
-    assert_eq!(client.rotation(&replaced), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&replaced), Some(CopyRotation::Out));
     client.assert_done();
 }
 
-/// When the undialed proxy routes no In copy, the owner refuses every Out (LastIn).
-/// The gapped run leaves those copies for the next deploy instead of failing.
+/// While the owner still hears the proxy the entry couldn't dial, and it routes no In copy,
+/// the owner refuses every Out (LastIn). The gapped run leaves those copies In for the next
+/// deploy instead of failing.
 #[tokio::test(start_paused = true)]
 async fn a_gapped_publish_leaves_a_surplus_the_owner_refuses_to_take_out() {
     let (machine, undialed) = (machine('1'), machine('2'));
@@ -2775,7 +2856,6 @@ async fn a_gapped_publish_leaves_a_surplus_the_owner_refuses_to_take_out() {
     ];
     let client = Scripted {
         acks: BTreeMap::from([(undialed, Ack::Never)]),
-        undialed: BTreeMap::from([(undialed, "machine-2")]),
         ..Scripted::new(vec![
             created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
             observed(Call::Inspect(machine, replaced), running()),
@@ -5564,7 +5644,7 @@ async fn a_copy_a_gap_proxy_still_routes_keeps_its_group_switching() {
         outcome.services(),
         ended(&[("api", ServiceResult::Unconfirmed)])
     );
-    assert_eq!(client.rotation(&old_first), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&old_first), Some(CopyRotation::Out));
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
     let mut steps = recorded(&mut rx);
@@ -6270,7 +6350,7 @@ fn a_listed_proxy_that_did_not_answer_keeps_the_proxy_wait() {
             (silent, None),
         ]),
         complete: true,
-        token: None,
+        ..ployz_core::RoutesRead::default()
     };
 
     assert!(

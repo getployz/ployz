@@ -181,14 +181,28 @@ pub enum RotationFailure {
 }
 
 impl Unconfirmed {
+    /// Whether every proxy left is one that gave no answer, as on a Server that is off.
+    #[must_use]
+    pub fn only_silent(&self) -> bool {
+        !self.machines.is_empty() && self.machines == self.unanswered
+    }
+
     /// Why a copy these proxies didn't confirm was left, naming each Machine by `name`.
     pub fn left_reason(&self, name: impl Fn(&MachineId) -> String) -> String {
         // Every proxy in the read confirmed, but the read did not name every live Machine.
         if self.machines.is_empty() {
             return "the route set did not name every live Machine".into();
         }
-        let names: Vec<String> = self.machines.iter().map(name).collect();
-        format!("proxy on {} did not confirm", names.join(", "))
+        let named = |machines: &[MachineId]| {
+            let names: Vec<String> = machines.iter().map(&name).collect();
+            names.join(", ")
+        };
+        let mut reason = format!("proxy on {} did not confirm", named(&self.machines));
+        if !self.held_up_by.is_empty() {
+            let servers = named(&self.held_up_by);
+            reason.push_str(&format!(": Ployz isn't answering on {servers}"));
+        }
+        reason
     }
 }
 
@@ -221,6 +235,8 @@ pub struct Unconfirmed {
     pub machines: Vec<MachineId>,
     /// Those whose proxy row never arrived: the only ones that may be away.
     pub unanswered: Vec<MachineId>,
+    /// The Machines every proxy waited on, as [`RoutesRead::held_up_by`].
+    pub held_up_by: Vec<MachineId>,
 }
 
 pub async fn wait_listed<C: CopyLifecycle>(
@@ -424,6 +440,7 @@ async fn wait_routes<C: CopyLifecycle>(
             return Ok(Waited::Gapped(Unconfirmed {
                 machines: away.clone(),
                 unanswered: away,
+                held_up_by: Vec::new(),
             }));
         }
         if Instant::now() >= deadline {
@@ -558,7 +575,10 @@ pub fn still_waiting(
     read: &RoutesRead,
     satisfied: &impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
 ) -> Unconfirmed {
-    let mut waiting = Unconfirmed::default();
+    let mut waiting = Unconfirmed {
+        held_up_by: read.held_up_by.clone(),
+        ..Unconfirmed::default()
+    };
     for unacked in read.unacked(satisfied) {
         waiting.machines.push(unacked.machine());
         if let Unacked::Unanswered(machine) = unacked {

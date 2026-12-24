@@ -57,8 +57,8 @@ export function patchFragment(patch: Patch): string;
 /** The Patch a link's fragment carries. Throws an Error that says the link is damaged. */
 export function patchFromFragment(fragment: string): Patch;
 
-/** What a person reads before their passkey signs `patch` landed on `installed`, every line as `ployz deploy` words it: each field signed, Sealed values only as secrets, each URL's real host, and each secret a change hands to another Service. `sealedHere` holds the {@link sealedDigest} of each value this browser sealed, and `stopped` the specs of copies that stopped while another copy of their Service runs: a line names their Service when a change opens a secret of theirs. */
-export function signedLines(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, sealedHere: Iterable<string>, stopped?: ReadonlyArray<ResolvedServiceSpec>): SignedLine[];
+/** What a person reads before their passkey signs `patch` landed on `installed`, every line as `ployz deploy` words it: each field signed, Sealed values only as secrets, each URL's real host, and each secret a change hands to another Service. `sealedHere` holds the {@link sealedDigest} of each value this browser sealed, and `stopped` the specs of copies that stopped while another copy of their Service runs: a line names their Service when a change opens a secret of theirs. `replaced` holds the specs of older copies that still run beside the newest version. */
+export function signedLines(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, sealedHere: Iterable<string>, stopped?: ReadonlyArray<ResolvedServiceSpec>, replaced?: ReadonlyArray<ResolvedServiceSpec>): SignedLine[];
 
 /** Every config file `patch` writes, whole and escaped, as `ployz deploy` prints it before signing: the lines between a long file's ends. */
 export function stagedFiles(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): StagedFile[];

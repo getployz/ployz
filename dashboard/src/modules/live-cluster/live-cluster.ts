@@ -205,6 +205,8 @@ export type LiveNamespace = {
   readonly installed: ReadonlyArray<ResolvedServiceSpec>;
   /** The specs of copies that stopped while another copy of their Service runs: a review names whose secrets a change opens, and theirs still open. */
   readonly stopped: ReadonlyArray<ResolvedServiceSpec>;
+  /** The specs of replaced copies that still run beside the newest version: a review counts them as running. */
+  readonly replaced: ReadonlyArray<ResolvedServiceSpec>;
   readonly volumes: ReadonlyArray<DockerVolume>;
   /** Whether every Server answered: otherwise a Service seen nowhere may run on one that didn't. */
   readonly complete: boolean;
@@ -213,10 +215,27 @@ export type LiveNamespace = {
 
 const ACTIVE = new Set(["running", "paused", "restarting"]);
 
+/** The spec of a Service's newest copies, when as many as it asks for are routed. */
+function whole(running: ReadonlyArray<ContainerObservation>): string | undefined {
+  const made = (copy: ContainerObservation) => copy.gen ?? 1;
+  const latest = Math.max(...running.map(made));
+  const newest = running.filter((copy) => made(copy) === latest);
+  const [first] = newest;
+  if (first === undefined) return undefined;
+  const spec = JSON.stringify(first.resolved_spec);
+  if (newest.some((copy) => JSON.stringify(copy.resolved_spec) !== spec)) return undefined;
+  const routed = running.filter((copy) => copy.rotation === "in" && JSON.stringify(copy.resolved_spec) === spec);
+  const { mode } = first.resolved_spec;
+  const enough = mode.mode === "replicated"
+    ? routed.length >= mode.replicas
+    : running.every((copy) => copy.rotation === "out" || routed.some((other) => other.machine_id === copy.machine_id));
+  return enough ? spec : undefined;
+}
+
 /**
- * The spec each copy runs: a copy that stopped for good keeps the spec it ran, and the running ones say what the
- * Service is now, unless none runs. The newest comes first: its count is the Service's when a scale left the others on
- * an older one. The same rule as `ployz_client::patch::read_live`.
+ * The specs that say what each Service is now: the running copies', unless none runs, and the newest alone once it
+ * serves whole. A Deploy keeps older copies beside it while a Server is off, and one that was off comes back with its
+ * own. The same rule as `ployz_client::patch::read_live`.
  */
 export function installedOf(copies: ReadonlyArray<ContainerObservation>): ResolvedServiceSpec[] {
   const byService = new Map<string, ContainerObservation[]>();
@@ -227,7 +246,11 @@ export function installedOf(copies: ReadonlyArray<ContainerObservation>): Resolv
   }
   return [...byService.values()].flatMap((group) => {
     const running = group.filter((copy) => ACTIVE.has(copy.runtime.state));
-    return (running.length > 0 ? running : group).sort(newestFirst).map((copy) => copy.resolved_spec);
+    const newest = whole(running);
+    return (running.length > 0 ? running : group)
+      .sort(newestFirst)
+      .map((copy) => copy.resolved_spec)
+      .filter((spec) => newest === undefined || JSON.stringify(spec) === newest);
   });
 }
 
@@ -236,6 +259,13 @@ const newestFirst = (left: ContainerObservation, right: ContainerObservation) =>
   Number(right.rotation === "in") - Number(left.rotation === "in")
   || (right.gen ?? 1) - (left.gen ?? 1)
   || right.created_at_unix_nanos - left.created_at_unix_nanos;
+
+/** The specs {@link installedOf} leaves out: of copies that stopped, and of replaced ones that still run. */
+export function besideOf(copies: ReadonlyArray<ContainerObservation>, installed: ReadonlyArray<ResolvedServiceSpec>) {
+  const beside = copies.filter((copy) => copy.kind === "service_container" && !installed.includes(copy.resolved_spec));
+  const specs = (active: boolean) => beside.filter((copy) => ACTIVE.has(copy.runtime.state) === active).map((copy) => copy.resolved_spec);
+  return { stopped: specs(false), replaced: specs(true) };
+}
 
 /** What every Server this browser reached runs in `namespace`, read from each one directly. */
 export async function readNamespace(fleet: Fleet, namespace: string): Promise<LiveNamespace> {
@@ -269,7 +299,7 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
     namespace,
     services: [...services.values()].sort((left, right) => left.name.localeCompare(right.name)),
     installed,
-stopped: copies.filter((copy) => copy.kind === "service_container").map((copy) => copy.resolved_spec).filter((spec) => !installed.includes(spec)),
+    ...besideOf(copies, installed),
     volumes: answers.flatMap((answer) => "volumes" in answer ? answer.volumes : [])
       .filter((volume) => volume.labels["ployz.namespace"] === namespace),
     complete: unanswered.length === 0,

@@ -27,7 +27,8 @@ impl Membership {
     }
 }
 
-/// No assignment, profile or disabled Ingress proves that a proxy has stopped serving.
+/// No assignment, profile or disabled Ingress proves that a proxy has stopped serving. A
+/// Machine whose profile expired, as when it is off, is still listed under its assigned name.
 #[must_use]
 pub fn required_ackers(machines: &ViewedMachines) -> Membership {
     let named = machines
@@ -35,18 +36,21 @@ pub fn required_ackers(machines: &ViewedMachines) -> Membership {
         .iter()
         .map(|machine| (machine.id, machine.name.clone()))
         .collect::<BTreeMap<_, _>>();
+    let unnamed: Vec<_> = machines
+        .incomplete_ids
+        .iter()
+        .filter(|id| !named.contains_key(id))
+        .copied()
+        .collect();
     let ackers = if named.is_empty()
         || !machines.conflicts.is_empty()
         || named.len() != machines.observations.len()
     {
         Ackers::Unread
-    } else if machines.incomplete_ids.is_empty() {
+    } else if unnamed.is_empty() {
         Ackers::Known(named)
     } else {
-        Ackers::Incomplete {
-            named,
-            unnamed: machines.incomplete_ids.clone(),
-        }
+        Ackers::Incomplete { named, unnamed }
     };
     let addresses = if ackers == Ackers::Unread {
         BTreeMap::new()

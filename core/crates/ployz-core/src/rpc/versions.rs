@@ -10,7 +10,9 @@
 use crate::{
     ContainerId, ContainerRefusalReason, DeploymentLogId, Namespace, ResolvedServiceSpec,
     ServiceId, ServiceName,
-    authority::{PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp, VersionId},
+    authority::{
+        CommitSha, PayloadDigest, RuleId, ServiceVersion, Signed, SourceBuilt, Timestamp, VersionId,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -61,12 +63,64 @@ pub struct RecallVersionsRequest {
     pub service: ServiceName,
     pub service_id: ServiceId,
     pub versions: Vec<VersionId>,
+    /// Also answer the newest commit of this automatic deploy rule's branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rule: Option<RuleId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct VersionsRecalled {
     /// One per version asked, in order.
     pub versions: Vec<VersionMemory>,
+    /// Set when the request named a rule, unless this Server is too old to know its branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<BranchRecalled>,
+    /// One per copy of the Service that is In or Held here. A Server too old to say leaves
+    /// it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServingCopy>>")]
+    pub serving: Vec<ServingCopy>,
+}
+
+/// What one serving copy runs, whoever approved it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServingCopy {
+    /// `None` when its spec doesn't say exactly what it runs, or its Server never recorded
+    /// when it was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest: Option<PayloadDigest>,
+    /// When the first of the copies that repeat each other was made.
+    pub since: Timestamp,
+    /// The signed versions and the rule's build it runs under.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<VersionId>>")]
+    pub versions: Vec<VersionId>,
+}
+
+/// What one Server remembers of the branch a rule deploys.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct BranchRecalled {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub head: Option<BranchHead>,
+}
+
+/// The newest commit a Server knows a branch to have pointed at. Every time is GitHub's own,
+/// from the answer that named the commit, so Servers whose clocks differ compare them.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, TS)]
+pub struct BranchHead {
+    pub commit: CommitSha,
+    /// When it was first read, since the branch last pointed at another commit.
+    pub since: Timestamp,
+    /// When it was last read.
+    pub at: Timestamp,
+    /// When another commit was last read, if one was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub after: Option<Timestamp>,
 }
 
 /// What one Server remembers of one signed version, on its own clock.
@@ -76,7 +130,8 @@ pub struct VersionMemory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_run: Option<Timestamp>,
-    /// Whether a copy it made or changed is here, running or not.
+    /// Whether a copy it made or changed, and that may serve, is here, running or not. One that
+    /// is Out only waits to be removed.
     pub held: bool,
     /// When the newest copy of the Service made under anything else, and that went In here,
     /// was created.

@@ -58,6 +58,7 @@ impl LocalMachine {
                 signer: picked.signer.into(),
                 issued_at: picked.at,
             }),
+            build: None,
         }))
     }
 
@@ -89,6 +90,7 @@ impl LocalMachine {
                 generation,
                 issued_at,
                 selected,
+                ..
             }) = docker.lifecycle().admitted_by(id).await?
             else {
                 continue;

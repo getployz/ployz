@@ -70,7 +70,7 @@
 "core/crates/ployz-client/src/lib.rs": 2,
 "core/crates/ployz-client/src/operator.rs": 12,
 "core/crates/ployz-client/src/operator/input.rs": 1,
-"core/crates/ployz-client/src/patch.rs": 5,
+"core/crates/ployz-client/src/patch.rs": 3,
 "core/crates/ployz-client/src/provisioning.rs": 9,
 "core/crates/ployz-client/src/provisioning/bootstrap.rs": 1,
 "core/crates/ployz-client/src/sdk.rs": 3,

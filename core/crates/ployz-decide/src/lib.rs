@@ -11,6 +11,7 @@
 
 pub mod backup;
 pub mod bound_work;
+pub mod branch_head;
 pub mod bridge;
 pub mod caddy_load;
 pub mod certificate_transfer;

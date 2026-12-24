@@ -1,4 +1,4 @@
-use super::publish::{gaps_still_routing, left_unless_done};
+use super::publish::{gaps_still_routing, leave_for_gaps, left_unless_done};
 use super::report::{Left, left_by};
 use super::start::{Attempt, FailedStart, NewCopy, Row, SlotRun, Unstarted, discard_new, start};
 use super::{
@@ -361,25 +361,16 @@ pub(super) async fn remove_container<C: MachineOperations>(
     // A copy a proxy still routes stays: its step stays open with it.
     let stopping = progress.step(StepName::StoppingOld, Some(&copy.service.name));
     let gapped = copy.drains().then(|| shared.gapped.get(&group)).flatten();
-    if let Some(gapped) = &gapped
-        && let Some(routing) =
-            gaps_still_routing(client, &copy, gapped.machines.iter().copied()).await
-    {
-        shared
-            .report
-            .leave_running(progress, &copy, Left::NotConfirmed(routing));
-        return Ok(Ran::default());
-    }
+    let mut gaps: BTreeSet<MachineId> = (gapped.iter())
+        .flat_map(|gapped| gapped.machines.iter().copied())
+        .collect();
     // A copy an earlier gapped Deploy left may still be routed by a gap Server's
     // proxy, which never acks its drain (#3676).
-    if copy.drains()
-        && matches!(purpose, RemoveContainerPurpose::Rollout)
-        && let Some(gaps) =
-            gaps_still_routing(client, &copy, shared.plan.gaps().iter().copied()).await
-    {
-        shared
-            .report
-            .leave_running(progress, &copy, Left::NotConfirmed(gaps));
+    if copy.drains() && matches!(purpose, RemoveContainerPurpose::Rollout) {
+        gaps.extend(shared.plan.gaps());
+    }
+    if let Some(routing) = gaps_still_routing(client, &copy, gaps).await {
+        leave_for_gaps(client, progress, shared, &copy, routing, cancellation).await;
         return Ok(Ran::default());
     }
     let empty = EmptyPolicy::from(purpose);
@@ -461,6 +452,15 @@ pub(super) async fn remove_container<C: MachineOperations>(
             shared
                 .report
                 .leave_running(progress, &copy, Left::Refused(refusal));
+            Ok(Ran::default())
+        }
+        Ok(Err(RotationFailure::NotConfirmed(silent)))
+            if running
+                && matches!(purpose, RemoveContainerPurpose::Rollout)
+                && silent.only_silent() =>
+        {
+            shared.gapped.record(&group, &silent);
+            shared.report.leave_for_gaps(progress, &copy, silent, true);
             Ok(Ran::default())
         }
         Ok(Err(failure)) => {

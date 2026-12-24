@@ -1581,6 +1581,77 @@ async fn a_version_stops_making_copies_once_another_replaced_it() {
     assert_eq!(rolled_back.kept().unwrap().signed, [again]);
 }
 
+/// While a Server doesn't answer, an approval from before the last takeover waits for it, as
+/// it may have run and been replaced there, and so do an old one nobody else remembers and
+/// one that would make no copy. A new one doesn't, nor one that runs here.
+#[tokio::test]
+async fn a_silent_server_holds_back_an_old_approval_and_no_new_one() {
+    let mut server = Running::start().await;
+    let (old_spec, old) = server.approve(1, 60_000);
+    let (new_spec, new) = server.approve(2, 30_000);
+    let new = std::slice::from_ref(&new);
+    let admitted = server.admit(&new_spec, new).await.unwrap();
+    let copy = server.create(1, &new_spec, admitted.kept()).await;
+    server.bring_in(&copy).await;
+
+    let off: ployz_core::MachineName = "off".parse().unwrap();
+    let silent = off.clone();
+    let peers: super::super::PeerInventory = Arc::new(move || {
+        let silent = vec![silent.clone()];
+        Box::pin(async move { Ok((Vec::new(), silent)) })
+    });
+    server.operator = (server.operator).with_peer_containers_for_test(peers.clone());
+    let waits = server
+        .operator
+        .admit_spec(
+            &want(&old_spec),
+            None,
+            std::slice::from_ref(&old),
+            Admit::Record,
+        )
+        .await;
+    assert!(
+        matches!(&waits, Err(Error::ApprovalWaits(silent)) if *silent == [off.clone()]),
+        "{waits:?}"
+    );
+    server.admit(&new_spec, new).await.unwrap();
+
+    let mut elsewhere = Running::start().await;
+    let (unknown_spec, unknown) = elsewhere.approve(3, 60 * 60_000);
+    elsewhere.operator = elsewhere.operator.with_peer_containers_for_test(peers);
+    let waits = elsewhere
+        .operator
+        .admit_spec(&want(&unknown_spec), None, &[unknown], Admit::Record)
+        .await;
+    assert!(
+        matches!(&waits, Err(Error::ApprovalWaits(silent)) if *silent == [off.clone()]),
+        "{waits:?}"
+    );
+
+    let (_, unknown) = server.approve(4, 30_000);
+    let versions = vec![unknown];
+    let request = ployz_core::ApplyVersionsRequest { versions };
+    let applied = server.operator.apply_versions(request).await;
+    assert!(
+        matches!(&applied, Err(Error::ServersSilent(silent)) if *silent == [off]),
+        "{applied:?}"
+    );
+
+    let soon = Timestamp::from_millis(Timestamp::now().as_millis() + 1_000).unwrap();
+    let again = version(
+        &server.fixture,
+        &old_spec,
+        &server.fixture.signer,
+        soon,
+        false,
+    );
+    let rolled_back = server
+        .admit(&old_spec, &[old, again.clone()])
+        .await
+        .unwrap();
+    assert_eq!(rolled_back.kept().unwrap().signed, [again]);
+}
+
 /// A version that changes the copies there without making one lasts as long as they do, a
 /// failed Deploy of another included, and ends once a newer one replaces them. Applied again
 /// after that, it stays ended.

@@ -13,8 +13,13 @@
 //! (removal or key replacement reusing Remote's ID) discards the path
 //! result, the scan and Remote's copies, both seen and carried, and a late probe or scan for
 //! the old binding is dropped. A lost result leaves Remote with no measurement under the same
-//! binding. The proxy acks a pass's routes only when Remote is Current, and any new
+//! binding. The proxy acks a pass's routes only when `Route::confirms` allows it, and any new
 //! observation makes that ack obsolete, as `Serving::run` does.
+//!
+//! A second instance adds deploys of Local's Service, over a Local that stays and one
+//! binding. A deploy starts a version only when the proxy could confirm it now, and else
+//! is refused. One that started finishes on an ack, or fails while no pass could give one
+//! and leaves its version serving. A deploy may be tried again at any point.
 //!
 //! Out of scope: more than one remote Machine or copy; Held, Pending or stopped copies; DNS
 //! publication and the proxy's own load; timing of probes and timeouts (a missing reply is a
@@ -52,8 +57,8 @@ pub(crate) const UNMEASURED_YIELDS: &str =
     "while Local serves, a Remote with no path result is dialed nowhere";
 pub(crate) const LAST_ROUTE_STAYS: &str =
     "with Local withdrawn, a carried Remote whose path did not fail is still dialed";
-pub(crate) const NO_STALE_ACK: &str =
-    "an ack stands only for routes read from a complete scan and a round trip since";
+pub(crate) const NO_STALE_ACK: &str = "an ack stands only for routes read from a complete scan and a round trip since, or without a Remote that gives no reply";
+pub(crate) const RETRY_ADDS_NONE: &str = "while a Remote that answers pings isn't read whole, retried deploys leave no second version serving";
 
 /// A change to the code the controls propose. Each must break a property.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -68,11 +73,17 @@ pub(crate) enum Mutation {
     CarryAcrossBinding,
     /// A Remote with no path result is dialed like a measured one.
     UnmeasuredServes,
+    /// The proxy acks a pass however it read Remote.
+    AcksUnproven,
+    /// A deploy starts its version whether or not the proxy could confirm it.
+    StartsUnconfirmable,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct ServicePath {
     pub(crate) variant: Variant<Mutation>,
+    /// Deploys run, over a Local that stays and one binding.
+    pub(crate) deploys: bool,
 }
 
 /// Which of the two copies a route lists.
@@ -127,6 +138,18 @@ pub(crate) struct State {
     excluded: bool,
     late: bool,
     lost: bool,
+    deploy: Deploy,
+}
+
+/// What deploys did, all at rest unless the instance runs them.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub(crate) struct Deploy {
+    /// One started its version and waits for the proxy's ack.
+    waiting: bool,
+    /// Versions failed deploys left serving since the proxy could last confirm one.
+    left: u8,
+    failed: bool,
+    refused: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -151,6 +174,12 @@ pub(crate) enum Action {
     Lose,
     Rebind,
     Pass,
+    /// A deploy is tried: it starts its version, or is refused before that.
+    Deploy,
+    /// The started deploy's version is acked.
+    Finish,
+    /// The started deploy gives up on its ack, and its version stays serving.
+    GiveUp,
 }
 
 const LOCAL: u8 = 1;
@@ -241,6 +270,13 @@ fn assignments(binding: u8) -> [Member; 2] {
     })
 }
 
+impl State {
+    /// Whether the evidence held lets a pass give an ack, in the words of the rule.
+    fn confirmable(&self) -> bool {
+        self.path == Some(false) || (self.path == Some(true) && self.complete)
+    }
+}
+
 impl ServicePath {
     fn proposes(&self, mutation: Mutation) -> bool {
         self.variant.proposal() == Some(mutation)
@@ -304,7 +340,8 @@ impl ServicePath {
         state.excluded |= decided == Route::Unreachable;
         state.routed = routes;
         state.routed_binding = state.binding;
-        state.ack = (decided == Route::Current).then_some(routes);
+        let confirms = decided.confirms() || self.proposes(Mutation::AcksUnproven);
+        state.ack = confirms.then_some(routes);
     }
 }
 
@@ -331,19 +368,16 @@ impl Model for ServicePath {
             excluded: false,
             late: false,
             lost: false,
+            deploy: Deploy::default(),
         }]
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
+        if !self.deploys {
+            actions.push(Action::Toggle(Fault::Local));
+        }
         actions.extend(
-            [
-                Fault::Local,
-                Fault::Control,
-                Fault::Daemon,
-                Fault::Forward,
-                Fault::Back,
-            ]
-            .map(Action::Toggle),
+            [Fault::Control, Fault::Daemon, Fault::Forward, Fault::Back].map(Action::Toggle),
         );
         if state.control && state.daemon {
             actions.extend([
@@ -358,8 +392,17 @@ impl Model for ServicePath {
             None => actions.push(Action::Send),
             Some(_) => actions.extend([Action::Deliver, Action::Lose]),
         }
-        if state.binding + 1 < BINDINGS {
+        if !self.deploys && state.binding + 1 < BINDINGS {
             actions.push(Action::Rebind);
+        }
+        if self.deploys && !state.deploy.waiting && state.deploy.left < 2 {
+            actions.push(Action::Deploy);
+        }
+        if state.deploy.waiting && state.ack.is_some() {
+            actions.push(Action::Finish);
+        }
+        if state.deploy.waiting && !state.confirmable() {
+            actions.push(Action::GiveUp);
         }
         actions.push(Action::Pass);
     }
@@ -419,6 +462,23 @@ impl Model for ServicePath {
                 state.ack = None;
             }
             Action::Pass => self.pass(&mut state),
+            Action::Deploy => {
+                if self.decide(&state).confirms() || self.proposes(Mutation::StartsUnconfirmable) {
+                    state.deploy.waiting = true;
+                    state.ack = None;
+                } else {
+                    state.deploy.refused = true;
+                }
+            }
+            Action::Finish => state.deploy.waiting = false,
+            Action::GiveUp => {
+                state.deploy.waiting = false;
+                state.deploy.left += 1;
+                state.deploy.failed = true;
+            }
+        }
+        if state.confirmable() {
+            state.deploy.left = 0;
         }
         Some(state)
     }
@@ -468,15 +528,15 @@ impl Model for ServicePath {
             }),
             Property::always(NO_STALE_ACK, |_, state: &State| {
                 state.ack.is_none_or(|acked| {
-                    state.complete
-                        && state.path == Some(true)
-                        && acked
-                            == Copies {
-                                local: state.local,
-                                remote: true,
-                            }
+                    acked.local == state.local
+                        && match state.path {
+                            Some(true) => state.complete && acked.remote,
+                            Some(false) => !(acked.local && acked.remote),
+                            None => false,
+                        }
                 })
             }),
+            Property::always(RETRY_ADDS_NONE, |_, state: &State| state.deploy.left < 2),
         ];
         properties.extend(sometimes(COVERAGE, self));
         properties
@@ -532,7 +592,7 @@ pub(crate) const COVERAGE: &[Coverage<ServicePath>] = &[
     },
     Coverage {
         name: "with Local withdrawn, an unmeasured Remote is the last route",
-        on: everywhere,
+        on: |model| !model.deploys,
         omit: None,
         reached: |_, state| {
             state.last.is_some_and(|pass| {
@@ -574,7 +634,7 @@ pub(crate) const COVERAGE: &[Coverage<ServicePath>] = &[
     },
     Coverage {
         name: "Remote is routed again under a new binding",
-        on: everywhere,
+        on: |model| !model.deploys,
         omit: None,
         reached: |_, state| state.binding > 0 && state.routed.remote,
     },
@@ -582,7 +642,37 @@ pub(crate) const COVERAGE: &[Coverage<ServicePath>] = &[
         name: "the proxy acks both copies",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.ack.is_some(),
+        reached: |_, state| state.ack.is_some_and(|acked| acked.local && acked.remote),
+    },
+    Coverage {
+        name: "the proxy acks Local while Remote gives no reply",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            state.path == Some(false) && state.ack.is_some_and(|acked| acked.local && !acked.remote)
+        },
+    },
+    Coverage {
+        name: "a deploy is refused after one failed over a silent daemon that answers pings",
+        on: |model| model.deploys,
+        omit: None,
+        reached: |_, state| {
+            state.deploy.left == 1
+                && state.deploy.refused
+                && !state.daemon
+                && state.path == Some(true)
+        },
+    },
+    Coverage {
+        name: "a deploy that follows a failed one finishes once Remote gives no reply",
+        on: |model| model.deploys,
+        omit: None,
+        reached: |_, state| {
+            state.deploy.failed
+                && state.deploy.waiting
+                && state.path == Some(false)
+                && state.ack.is_some()
+        },
     },
 ];
 
@@ -610,6 +700,9 @@ impl Narrated for ServicePath {
                 state.routed,
             );
             let _ = writeln!(story, "  {step:>2}. {truth} | {held} | ack {:?}", state.ack);
+            if self.deploys {
+                let _ = writeln!(story, "      {:?}", state.deploy);
+            }
             if let Some(action) = action {
                 let _ = writeln!(story, "      -> {action:?}");
             }
@@ -632,12 +725,24 @@ mod tests {
     fn broken(mutation: Mutation) -> ServicePath {
         ServicePath {
             variant: Variant::Proposed(mutation),
+            deploys: false,
         }
     }
 
     #[test]
     fn shipped_holds_every_property() {
-        let model = ServicePath::default();
+        holds(ServicePath::default());
+    }
+
+    #[test]
+    fn deploys_hold_every_property() {
+        holds(ServicePath {
+            deploys: true,
+            ..ServicePath::default()
+        });
+    }
+
+    fn holds(model: ServicePath) {
         let checker = check(model.clone());
         println!(
             "service_path: {} states, depth {}",
@@ -678,6 +783,22 @@ mod tests {
     fn a_stale_scan_starts_no_route() {
         breaks_on_pass(Mutation::FreshOnStale, NO_UNPROVEN_ROUTE);
         breaks_on_pass(Mutation::FreshOnStale, NO_STALE_ACK);
+    }
+
+    #[test]
+    fn an_unproven_pass_is_never_acked() {
+        breaks_on_pass(Mutation::AcksUnproven, NO_STALE_ACK);
+    }
+
+    #[test]
+    fn a_retry_starts_nothing_the_proxy_cannot_confirm() {
+        let model = ServicePath {
+            deploys: true,
+            ..broken(Mutation::StartsUnconfirmable)
+        };
+        let path = breaks(model, RETRY_ADDS_NONE);
+        let taken = path.iter().rev().nth(1).and_then(|(_, action)| *action);
+        assert!(took(taken, Action::GiveUp));
     }
 
     #[test]

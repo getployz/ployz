@@ -21,6 +21,9 @@ pub struct Base {
     /// The distinct specs a Service's stopped copies keep beside its running ones. No Patch
     /// lands on them, but the secrets in them still open.
     stopped: BTreeMap<ServiceId, Vec<ResolvedServiceSpec>>,
+    /// The distinct specs a Service's replaced copies still run beside its newest version. No
+    /// Patch lands on them, but what one of them can't open is new to the Service.
+    beside: BTreeMap<ServiceId, Vec<ResolvedServiceSpec>>,
     /// Whether every Server answered. Otherwise a Service seen nowhere may run on one that
     /// didn't.
     complete: bool,
@@ -123,6 +126,7 @@ impl Base {
         Self {
             services,
             stopped: BTreeMap::new(),
+            beside: BTreeMap::new(),
             complete,
         }
     }
@@ -171,6 +175,25 @@ impl Base {
             .get(id)
             .filter(|installed| installed.recounted)?;
         (installed.specs.first()).map(|newest| super::Replicas::of(&newest.to_requested()))
+    }
+
+    /// `self`, with the specs of replaced copies that still run beside the newest version.
+    #[must_use]
+    pub fn running_beside<'a>(
+        mut self,
+        replaced: impl IntoIterator<Item = &'a ResolvedServiceSpec>,
+    ) -> Self {
+        for spec in replaced {
+            let specs = self.beside.entry(spec.service_id).or_default();
+            if !specs.contains(spec) {
+                specs.push(spec.clone());
+            }
+        }
+        self
+    }
+
+    pub(super) fn replaced(&self, id: &ServiceId) -> &[ResolvedServiceSpec] {
+        self.beside.get(id).map_or(&[], Vec::as_slice)
     }
 
     fn named(&self, name: &ServiceName) -> Vec<(ServiceId, &Installed)> {
@@ -495,25 +518,34 @@ impl Overlay {
     /// it changes nothing, since an empty target with nothing selected would retire the
     /// whole Namespace.
     ///
+    /// Of each of those in `tidied`, the Deploy also removes the copies an earlier one left.
+    ///
     /// # Errors
     /// The conflicts, when there are any: no part of a Patch deploys while one stands.
     pub fn intent(
         &self,
         base: &Base,
+        tidied: &BTreeSet<ServiceId>,
         namespace: crate::Namespace,
         mut options: PlanOptions,
     ) -> Result<Option<DeployIntent>, &[Conflict]> {
         if !self.conflicts.is_empty() {
             return Err(&self.conflicts);
         }
-        if self.is_noop() {
-            return Ok(None);
-        }
         let named: BTreeSet<&ServiceName> = (self.targets.iter())
             .map(|target| &target.spec.name)
             .chain(&self.removals)
             .collect();
-        options.selected = (named.iter())
+        let tidied: BTreeSet<&ServiceName> = (base.services.iter())
+            .filter(|(id, installed)| tidied.contains(id) && installed.specs.len() == 1)
+            .map(|(_, installed)| &installed.name)
+            .filter(|name| !named.contains(name))
+            .collect();
+        if named.is_empty() && tidied.is_empty() {
+            return Ok(None);
+        }
+        options.tidied = tidied.iter().map(|name| (*name).clone()).collect();
+        options.selected = (named.union(&tidied))
             .map(|name| ServiceAttempt {
                 name: (*name).clone(),
             })

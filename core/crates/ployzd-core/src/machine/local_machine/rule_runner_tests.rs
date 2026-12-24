@@ -14,6 +14,7 @@ use ployz_core::{
 use serde_json::{Value, json};
 
 use super::super::{
+    Admit,
     rule_deploy::{Registry, RuleDeployRefusal},
     rule_grant::tests::{
         BUILDER_SHA, COMMIT, Fixture, claim_for, claims, commit, fixture, github, holder, now,
@@ -68,7 +69,7 @@ impl Github for Counted {
         repository_id: u64,
         branch: &str,
         reader: Option<&GithubToken>,
-    ) -> Result<CommitSha, HeadError> {
+    ) -> Result<ployz_core::BranchHead, HeadError> {
         self.heads.fetch_add(1, Ordering::SeqCst);
         if self.private && reader.is_none() {
             return Err(HeadError::Unreadable {

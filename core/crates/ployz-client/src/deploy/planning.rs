@@ -2911,6 +2911,10 @@ fn plan_one_service<'snapshot>(
             )
         }
     };
+    if options.tidied.contains(&requested.name) {
+        let removals = placement::tidy(current, requested, options, &mut budget.placement);
+        return Ok((removals, None));
+    }
     let starts = !machines.is_empty();
     let (operations, regions) = if starts {
         let target = |machines| ServiceTarget {
