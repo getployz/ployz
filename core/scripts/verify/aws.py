@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import socket
@@ -50,10 +51,19 @@ NO_CAPACITY = ("InsufficientInstanceCapacity", "SpotMaxPriceTooLow", "Unsupporte
 OVER_QUOTA = ("MaxSpotInstanceCountExceeded", "VcpuLimitExceeded")
 
 
+def profiles():
+    """The profile names in the aws CLI's two files. `aws configure list-profiles` starts the whole CLI to read them."""
+    names = set()
+    for variable, default in [("AWS_CONFIG_FILE", "config"), ("AWS_SHARED_CREDENTIALS_FILE", "credentials")]:
+        path = Path(os.environ.get(variable) or Path.home() / ".aws" / default).expanduser()
+        if path.is_file():
+            names.update(re.findall(r"""^\[\s*(?:profile\s+)?["']?([^\]"']+?)["']?\s*\]""", path.read_text(), re.M))
+    return names
+
+
 def cli(region=REGION):
     """The aws command for the verify account: the ployz-verify profile when this host has one, else ambient credentials."""
-    profiles = subprocess.run(["aws", "configure", "list-profiles"], capture_output=True, text=True).stdout.split()
-    return ["aws", *(["--profile", PROFILE] if PROFILE in profiles else []), "--region", region, "--output", "json"]
+    return ["aws", *(["--profile", PROFILE] if PROFILE in profiles() else []), "--region", region, "--output", "json"]
 
 
 def ec2(*args, commands=None, check=True, region=REGION, **kwargs):
