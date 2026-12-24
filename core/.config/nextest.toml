@@ -1,9 +1,15 @@
-# Start the tests that wait 10s or longer first, so a run never ends waiting on one alone.
+# Start the slowest tests first, so a run never ends waiting on one alone.
 [[profile.default.overrides]]
 filter = """
 binary_id(ployz::integration) & (
   test(=cloud_init::recovery::back_up_with_a_dropped_echo_retries_then_exits_without_a_code)
   | test(=cloud_init::recovery::back_up_with_a_hanging_echo_retries_then_exits_without_a_code)
+)
+| binary_id(ployzd-api) & test(=machine_api::local::authorization_tests::admission_golden::every_case_is_answered_as_it_was_by_every_caller_in_every_state)
+| binary_id(ployzd-core) & (
+  test(=observe::ship::crash::tests::a_full_outbox_drops_its_oldest_entry_and_counts_it_across_a_restart)
+  | test(=observe::ship::crash::tests::queuing_a_crash_cloud_took_again_drops_no_newer_crash)
+  | test(=machine::waypost::tests::settings::a_signed_end_lands_on_every_server_when_the_settings_history_is_full)
 )
 """
 priority = 100
