@@ -191,11 +191,11 @@ jobs:
             exit 1
           fi
 
-  # Each shard builds one group of crates on its own runner and runs half of their tests:
-  # the job is bound by the runner's 4 cores. Groups build without workspace-wide feature
+  # Each job builds one group of crates on its own runner and runs their tests, so no two jobs compile the same
+  # test binary unless a group's tests need two runners. Groups build without workspace-wide feature
   # unification, so a group sees only the features its own crates turn on.
   rust-tests:
-    name: rust-tests (${{ matrix.group }}-${{ matrix.half }})
+    name: rust-tests (${{ matrix.group }}-${{ matrix.part }})
     defaults:
       run:
         working-directory: core
@@ -206,15 +206,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [cli, daemon]
-        half: [1, 2]
         include:
+          - { group: client, part: 1, parts: 1, packages: -p ployz-client }
+          # The CLI's integration tests load the SDK addon.
+          - { group: cli, part: 1, parts: 1, node: true, packages: -p ployz -p ployz-sdk }
+          - { group: daemon, part: 1, parts: 1, packages: -p ployzd-core -p ployzd-volplugin }
+          - { group: api, part: 1, parts: 2, packages: -p ployzd -p ployzd-api }
+          - { group: api, part: 2, parts: 2, packages: -p ployzd -p ployzd-api }
           # Every crate the other groups leave out, so a new crate's tests run here.
-          - group: cli
-            packages: --workspace --exclude ployzd --exclude ployzd-api --exclude ployzd-core --exclude ployzd-volplugin --exclude ployz-verify
+          - group: rest
+            part: 1
+            parts: 1
             node: true
-          - group: daemon
-            packages: -p ployzd -p ployzd-api -p ployzd-core -p ployzd-volplugin
+            packages: >-
+              --workspace --exclude ployz --exclude ployz-sdk --exclude ployz-client --exclude ployz-verify
+              --exclude ployzd --exclude ployzd-api --exclude ployzd-core --exclude ployzd-volplugin
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Some hosted runners have started with too little free disk for the build, kache and the Postgres suites
@@ -229,7 +235,7 @@ jobs:
           df -h /
       - uses: ./.github/actions/setup-rust
         with:
-          # Both halves of a group build the same crates, so they share one cache manifest.
+          # Both parts of a group build the same crates, so they share one cache manifest.
           cache-key: tests-${{ matrix.group }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: matrix.node
@@ -255,26 +261,26 @@ jobs:
           CLAUDECODE: '1'
           # Built above with `eval`; the SDK tests would otherwise rebuild it with other features.
           PLOYZ_SDK_ADDON: ${{ github.workspace }}/core/target/debug/libployz_sdk.so
-        run: cargo nextest run ${{ matrix.packages }} --partition hash:${{ matrix.half }}/2 --all-features --locked --no-fail-fast
+        run: cargo nextest run ${{ matrix.packages }} --partition hash:${{ matrix.part }}/${{ matrix.parts }} --all-features --locked --no-fail-fast
       - name: Check every nextest override still names a test of this group
-        if: matrix.half == 1 && !cancelled()
+        if: matrix.part == 1 && !cancelled()
         run: |
           cargo nextest list ${{ matrix.packages }} --all-features --locked --message-format json > "$RUNNER_TEMP/nextest-list.json"
           python3 ../scripts/nextest-filters.py "$RUNNER_TEMP/nextest-list.json"
       - name: Doc tests with a hostile ambient Ployz context
-        if: matrix.half == 1 && !cancelled()
+        if: matrix.part == 1 && !cancelled()
         env:
           PLOYZ_CONFIG: ${{ runner.temp }}/hostile-ployz-config.yaml
         run: cargo test --doc ${{ matrix.packages }} --all-features --locked
       - name: Check the missing SSH prerequisite
-        if: matrix.group == 'cli' && matrix.half == 1 && !cancelled()
+        if: matrix.group == 'cli' && matrix.part == 1 && !cancelled()
         env:
           PLOYZ_BIN: ${{ github.workspace }}/core/target/debug/ployz
         run: bash scripts/test-missing-ssh-client.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: rust-build-timings-${{ matrix.group }}-${{ matrix.half }}
+          name: rust-build-timings-${{ matrix.group }}-${{ matrix.part }}
           path: core/target/cargo-timings/*.html
           retention-days: 7
           if-no-files-found: ignore
