@@ -165,7 +165,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             &tidying_none,
         );
         let telling = async {
-            let mut told = std::collections::BTreeMap::new();
+            let mut told = std::collections::BTreeSet::new();
             while let Some(event) = events.recv().await {
                 super::deploy::run::tell(&event, &mut told);
             }

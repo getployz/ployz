@@ -196,7 +196,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             &tidying,
         );
         let telling = async {
-            let mut told = BTreeMap::new();
+            let mut told = BTreeSet::new();
             let mut kept = Vec::new();
             while let Some(event) = events.recv().await {
                 tell(&event, &mut told);
@@ -548,23 +548,29 @@ pub(crate) fn signer(config: &std::path::Path, _cleared: &Cleared) -> Result<Sig
 }
 
 /// Say each step as it finishes or fails, once.
-pub(crate) fn tell(event: &DeployEvent, told: &mut BTreeMap<u32, bool>) {
+pub(crate) fn tell(event: &DeployEvent, told: &mut BTreeSet<u32>) {
     let DeployEvent::Progress { rows, .. } = event else {
         return;
     };
     for row in rows {
-        let ended = match &row.status {
-            OperationStatus::Completed => true,
-            OperationStatus::Failed { .. } => false,
-            OperationStatus::Pending
-            | OperationStatus::Running { .. }
-            | OperationStatus::Unexecuted
-            | OperationStatus::Unrecognized => continue,
-        };
-        if told.insert(row.index, ended).is_none() {
-            let word = if ended { "done" } else { "failed" };
-            ui::note(format!("{}: {word}", line(row)));
+        if let Some(ended) = ended(row)
+            && told.insert(row.index)
+        {
+            ui::note(ended);
         }
+    }
+}
+
+/// How `row`'s step ended, with why when it failed; `None` while it hasn't.
+fn ended(row: &OperationRow) -> Option<String> {
+    let step = line(row);
+    match &row.status {
+        OperationStatus::Completed => Some(format!("{step}: done")),
+        OperationStatus::Failed { error } => Some(format!("{step}: {error}")),
+        OperationStatus::Pending
+        | OperationStatus::Running { .. }
+        | OperationStatus::Unexecuted
+        | OperationStatus::Unrecognized => None,
     }
 }
 
@@ -781,7 +787,25 @@ mod tests {
     use ployz_core::patch::{Change, Edit, Patch};
     use ployz_core::{Namespace, ServiceId, ServiceName};
 
-    use super::{Asked, Signs, signs_staged, takes, ui};
+    use super::{Asked, Signs, ended, signs_staged, takes, ui};
+
+    #[test]
+    fn a_failed_step_says_why() {
+        let why = "Ployz isn't answering on machine-2. Run `sudo systemctl restart ployz` there.";
+        let row = serde_json::from_value(serde_json::json!({
+            "index": 0,
+            "machine_id": "1".repeat(32),
+            "machine_name": "machine-1",
+            "service_name": "web",
+            "operation": {"type": "stop_container", "machine_id": "1".repeat(32), "container_id": "c".repeat(64)},
+            "status": {"type": "failed", "error": {
+                "type": "machine", "action": "CreateContainer",
+                "error": {"code": "unavailable", "message": why, "details": null},
+            }},
+        }))
+        .unwrap();
+        assert!(ended(&row).unwrap().contains(why));
+    }
 
     fn staged() -> Patch {
         let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
