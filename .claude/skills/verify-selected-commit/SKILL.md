@@ -6,7 +6,7 @@ covers:
   - core/crates/ployz-authority/src/authority/scope.rs: Ask
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys::covers
   - core/crates/ployz-decide/src/branch_head.rs: newest, place, ahead, read_now
-  - core/crates/ployz-decide/src/replaced_version.rs: replaced, repeats
+  - core/crates/ployz-decide/src/replaced_version.rs: standing, repeats
   - core/crates/ployz-decide/src/rule_mark.rs: Mark, Mark::supersedes, Mark::rises_to, Mark::admits
   - core/crates/ployz-decide/src/service_floor.rs: admits
   - core/crates/ployz/src/handlers/build/rule.rs: build_service, cache_scope
