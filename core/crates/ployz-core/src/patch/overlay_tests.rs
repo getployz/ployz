@@ -712,8 +712,9 @@ fn a_returning_service_keeps_its_id_and_starts_once() {
         overlay(&nothing, &away).is_noop(),
         "nobody said yes to it, so nothing starts"
     );
-    assert!(
-        back(&base(std::slice::from_ref(&lost)), &nothing).is_noop(),
+    assert_eq!(
+        back(&base(std::slice::from_ref(&lost)), &nothing),
+        Overlay::default(),
         "it runs by now"
     );
     let namesake = back(&base(&[running(id('b'), &web())]), &nothing);
