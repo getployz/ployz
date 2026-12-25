@@ -39,10 +39,13 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
     select: ({ search }) => search.details === true,
   }) ?? false;
   const [part, setPart] = useState<Part | null>(null);
+  const [looks, setLooks] = useState(0);
   const saving = useIsMutating({ mutationKey: stagingKey(namespace) }) > 0;
+  const mutationKey = ["deploy", namespace];
+  const pending = useIsMutating({ mutationKey }) > 0;
   const count = stagedCount(patch);
 
-  const review = (of: Part | null) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed);
+  const review = (of: Part | null = part) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed);
 
   const check = async (asked: Review): Promise<Checked> => {
     const { prepared, silent } = asked;
@@ -58,6 +61,7 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
   };
 
   const deploy = useMutation({
+    mutationKey,
     /** `seen` is what Details showed beside `asked`. Without it, Details opens for anything worth a look. */
     mutationFn: async ({ asked, seen }: { asked: Review; seen?: Checked }) => {
       const checked = seen ?? await check(asked);
@@ -78,7 +82,10 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
       return "handed";
     },
     onSuccess: (outcome, { seen }) => {
-      if (outcome === "look") return void openDetails();
+      if (outcome === "look") {
+        setLooks((count) => count + 1);
+        return void openDetails();
+      }
       toast.success("Deploying. It finishes even if you close this tab.");
       void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
       void queryClient.invalidateQueries({ queryKey: stagingQueryOptions(organizationSlug, namespace).queryKey });
@@ -86,6 +93,8 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
     },
   });
   const { mutate, reset } = deploy;
+  /** One Deploy at a time, though a second click lands before the button is drawn disabled. */
+  const deploying = () => queryClient.isMutating({ mutationKey }) > 0;
   const openDetails = () => navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: { details: true }, resetScroll: false });
 
   const gone = staging.data !== undefined && count === 0;
@@ -99,10 +108,13 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
   const promptClosed = problem?.passkey === "unanswered";
   return {
     detailsOpen: detailsOpen && !gone && staging.data !== undefined,
-    pending: deploy.isPending,
+    /** Counts each time Deploy asked for a look, so Details never keeps what it showed before. */
+    looks,
+    pending,
     saving,
     problem: promptClosed ? null : problem,
-    review: () => review(part),
+    review,
+    silent: live?.unanswered.map(({ name }) => name) ?? [],
     check,
     /** Read the staged tags as a person reaches for Deploy, so the passkey prompt follows the click. */
     warm: () => {
@@ -111,11 +123,14 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
       if (prepared?.kind === "ready") void queryClient.prefetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags));
     },
     start: (of: Part | null = null) => {
+      if (deploying()) return;
       const asked = review(of);
       setPart(of);
       if (asked !== null) mutate({ asked });
     },
-    sign: (asked: Review, seen: Checked) => mutate({ asked, seen }),
+    sign: (asked: Review, seen: Checked) => {
+      if (!deploying()) mutate({ asked, seen });
+    },
     openDetails: () => {
       setPart(null);
       reset();

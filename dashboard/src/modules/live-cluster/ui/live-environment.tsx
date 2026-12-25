@@ -40,7 +40,7 @@ export function LiveEnvironment({ namespace, children }: { namespace: string; ch
   }
   return (
     <CanvasInspectorOverlay selection={deploy.detailsOpen ? { key: "details", nodeId: "details" } : undefined} canvas={
-      <div className="canvas-graph">
+      <div className="canvas-graph" inert={deploy.detailsOpen}>
         {!live.data.complete ? (
           <p className="absolute inset-x-0 top-2 z-10 mx-auto w-fit rounded-md border bg-background px-3 py-1 text-sm text-warning">
             {live.data.unanswered.map((server) => `${server.name} didn't answer: ${server.problem}`).join(" ")}
@@ -57,7 +57,7 @@ export function LiveEnvironment({ namespace, children }: { namespace: string; ch
         <DeployBar namespace={namespace} deploy={deploy} />
       </div>
     }>
-      {deploy.detailsOpen ? <DeployDetails namespace={namespace} deploy={deploy} /> : children}
+      {deploy.detailsOpen ? <DeployDetails key={deploy.looks} namespace={namespace} deploy={deploy} /> : children}
     </CanvasInspectorOverlay>
   );
 }

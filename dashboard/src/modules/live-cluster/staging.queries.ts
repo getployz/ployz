@@ -12,11 +12,18 @@ export function stagingQueryOptions(organizationSlug: string, namespace: string)
   });
 }
 
-/** Cloud takes `ran` out of staging `revision`, asked again while a deploy still runs, which may yet undo it. */
+/**
+ * Cloud takes `ran` out of staging `revision`, asked again while a deploy still runs, which may yet undo it. Each answer
+ * is saved as the staging here, once: saved from an effect, it drew the page again without end.
+ */
 export function ranStagingQueryOptions(organizationSlug: string, namespace: string, revision: number, ran: Patch | null) {
   return queryOptions({
     queryKey: ["staging-ran", organizationSlug, namespace, revision, ran] as const,
-    queryFn: () => dropRanStagingServerFn({ data: { organizationSlug, namespace } }),
+    queryFn: async ({ client }) => {
+      const left = await dropRanStagingServerFn({ data: { organizationSlug, namespace } });
+      client.setQueryData(stagingQueryOptions(organizationSlug, namespace).queryKey, (held) => held !== undefined && held.revision > left.revision ? held : left);
+      return left;
+    },
     enabled: ran !== null,
     staleTime: 0,
     retry: false,

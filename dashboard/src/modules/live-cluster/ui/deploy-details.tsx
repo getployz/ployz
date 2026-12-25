@@ -38,11 +38,15 @@ function conflictWords(conflict: PatchConflict, unanswered: string): string {
   }
 }
 
-/** What the next Deploy signs, anything wrong with it first. Staging that changes while it is open waits. */
+/** What the next Deploy signs, anything wrong with it first. Staging that changes while it is open waits; a Server that stops answering doesn't. */
 export function DeployDetails({ namespace, deploy }: { namespace: string; deploy: Deploy }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const [shown] = useState(deploy.review);
+  const [shown, setShown] = useState(() => deploy.review());
   const [checked, setChecked] = useState<Checked | null>(null);
+  if (shown !== null && shown.silent.join() !== deploy.silent.join()) {
+    setShown(deploy.review(shown));
+    setChecked(null);
+  }
   const check = useRef(deploy.check);
   useEffect(() => {
     if (shown === null) return;

@@ -26,7 +26,7 @@ export type FleetState =
 
 type LiveCluster = { readonly organizationSlug: string; readonly state: FleetState; readonly connect: () => void; readonly sealed: Set<string> };
 
-const Context = createContext<LiveCluster | null>(null);
+export const LiveClusterContext = createContext<LiveCluster | null>(null);
 
 export function LiveClusterProvider({ organizationSlug, children }: { organizationSlug: string; children: ReactNode }) {
   const [state, setState] = useState<FleetState>({ kind: "locked" });
@@ -71,11 +71,11 @@ export function LiveClusterProvider({ organizationSlug, children }: { organizati
   useEffect(() => () => void opened.current?.close(), []);
 
   const value = useMemo(() => ({ organizationSlug, state, connect, sealed }), [organizationSlug, state, connect, sealed]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <LiveClusterContext.Provider value={value}>{children}</LiveClusterContext.Provider>;
 }
 
 export function useLiveCluster(): LiveCluster {
-  const value = useContext(Context);
+  const value = useContext(LiveClusterContext);
   if (value === null) throw new Error("useLiveCluster needs a LiveClusterProvider.");
   return value;
 }
@@ -116,11 +116,8 @@ export function useStaging(namespace: string) {
     const ran = live === undefined ? null : ranOf(staged, live);
     return { patch: ran === null ? staged : dropShipped(staged, ran, ran), ran };
   }, [staging.data, live, namespace]);
-  const left = useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran)).data;
+  useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran));
   const { queryKey } = options;
-  useEffect(() => {
-    if (left !== undefined) queryClient.setQueryData(queryKey, (held) => held !== undefined && held.revision > left.revision ? held : left);
-  }, [left, queryClient, queryKey]);
   const stage = useMutation({
     mutationKey: stagingKey(namespace),
     /** Actions, or how to make them from the staging that stands when the edit is sent. */
