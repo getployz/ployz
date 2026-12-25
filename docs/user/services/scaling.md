@@ -89,16 +89,13 @@ delays them about 3 seconds.
 
 To bring services back:
 
-1. Deploy. Services that don't use a volume on the offline server start on your other servers.
-   A new service starts there too, unless the offline server last ran one with its name or
-   domain: then the deploy names the server and starts nothing until it's back.
-   A service whose volume is on the offline server isn't started: the deploy reports it, and
-   every service that depends on it, as not attempted, naming the server. This works from **Deploy** in the dashboard or `ployz deploy`. To deploy only
-   some services, name them:
+1. Run `ployz deploy`, even with nothing staged, or `ployz deploy web worker` for only some
+   services. A service that still has a replica on another server gets its lost ones back there.
 
-   ```sh
-   ployz deploy web worker
-   ```
+   A service that ran only on the offline server, as one with a volume there does, doesn't start
+   elsewhere, and the deploy doesn't name it. Bring that server back, or
+   [add the service again](services.md) under another name and domain, with its variables. Under
+   its old name or domain, the deploy refuses until that server is back.
 
    A server that stopped answering moments ago may not show **Offline** yet. The deploy skips it
    the same way: it names the server, starts nothing there, and exits 3. The new replicas start
