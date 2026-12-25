@@ -424,7 +424,7 @@ pub enum Error {
     LoginNotSaved(crate::docker_image::LoginRefused),
     /// A spec that publishes the domain of a registry this Cluster keeps a login for.
     #[error(
-        "This Cluster keeps a login for {0}, and a registry that runs on Ployz can't have one. Remove the login, then deploy again."
+        "This Cluster keeps a login for {0}, and a registry that runs on Ployz can't have one. Run `ployz registry logout {0}`, then deploy again."
     )]
     DomainKeepsLogin(String),
     /// This Machine holds no Sealing Key, or one that isn't the Cluster's, so it can't
