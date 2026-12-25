@@ -115,12 +115,6 @@ pub(in crate::docker_image) async fn lab(
     });
 
     let dir = tempfile::tempdir().unwrap();
-    let certs = dir.path().join("certs.d");
-    for host in ["reg.acme.test", "127.0.0.1"] {
-        let at = certs.join(format!("{host}:{port}"));
-        std::fs::create_dir_all(&at).unwrap();
-        std::fs::write(at.join("ca.crt"), certificate.cert.pem()).unwrap();
-    }
     let hosts = dir.path().join("hosts");
     std::fs::write(
         &hosts,
@@ -131,7 +125,6 @@ pub(in crate::docker_image) async fn lab(
         route: Route {
             nameservers: vec![nameserver],
             hosts,
-            certs,
         },
         host: format!("reg.acme.test:{port}"),
         _dir: dir,

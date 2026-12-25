@@ -33,7 +33,6 @@ pub(crate) struct Served {
 pub(crate) struct Route {
     nameservers: Vec<SocketAddr>,
     hosts: PathBuf,
-    certs: PathBuf,
 }
 
 impl Route {
@@ -42,7 +41,6 @@ impl Route {
         Self {
             nameservers: lookup::nameservers(Path::new("/etc/resolv.conf")).unwrap_or_default(),
             hosts: PathBuf::from("/etc/hosts"),
-            certs: PathBuf::from("/etc/docker/certs.d"),
         }
     }
 
@@ -58,7 +56,7 @@ impl Route {
             return Ok(());
         }
         let addresses = self.follow(without_port(host), saving).await?;
-        let issuer = self.token_host(host, &addresses).await?;
+        let issuer = Self::token_host(host, &addresses).await?;
         if let Some(issuer) = issuer.filter(|issuer| issuer != without_port(host)) {
             self.follow(&issuer, saving).await?;
         }
@@ -148,25 +146,21 @@ impl Route {
     }
 
     /// The host registry `host` sends Docker to for a token, or `None` when it takes the
-    /// login itself. Asked with no login, at the `addresses` its name led to.
-    async fn token_host(
-        &self,
-        host: &str,
-        addresses: &[IpAddr],
-    ) -> Result<Option<String>, LoginRefused> {
+    /// login itself. Asked at the `addresses` its name led to. The question holds no login and
+    /// the answer can only refuse one, so any certificate will do here: Docker checks it by its
+    /// own rules, self-signed ones included, before it sends a login.
+    async fn token_host(host: &str, addresses: &[IpAddr]) -> Result<Option<String>, LoginRefused> {
         let unanswered = |error| LoginRefused::Unanswered(host.to_owned(), error);
         let odd = |why: &str| unanswered(io::Error::other(why.to_owned()));
         let mut client = ployz_core::http_client_builder()
             .redirect(reqwest::redirect::Policy::none())
+            .danger_accept_invalid_certs(true)
             .timeout(REGISTRY_ANSWER);
         if !addresses.is_empty() {
             let at: Vec<_> = (addresses.iter())
                 .map(|ip| SocketAddr::new(*ip, 0))
                 .collect();
             client = client.resolve_to_addrs(without_port(host), &at);
-        }
-        for root in self.roots(host) {
-            client = client.add_root_certificate(root);
         }
         let answer = client
             .build()
@@ -195,21 +189,6 @@ impl Route {
             return Ok(Some(issuer.trim_end_matches('.').to_owned()));
         }
         Ok(None)
-    }
-
-    /// The certificates Docker trusts for `host` besides the system's.
-    fn roots(&self, host: &str) -> Vec<reqwest::Certificate> {
-        let Ok(entries) = std::fs::read_dir(self.certs.join(host)) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|kind| kind == "crt"))
-            .filter_map(|path| std::fs::read(path).ok())
-            .filter_map(|pem| reqwest::Certificate::from_pem_bundle(&pem).ok())
-            .flatten()
-            .collect()
     }
 }
 
