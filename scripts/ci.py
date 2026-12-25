@@ -41,7 +41,7 @@ def after_merge(paths):
     checks pass. The macOS check runs here too: macOS minutes cost ten times Linux ones, and over two weeks it
     never failed on a PR without another check failing too."""
     cargo_changed = any(
-        path.startswith("core/.cargo/") or (path.startswith("core/") and Path(path).name in {"Cargo.toml", "Cargo.lock"})
+        path.startswith(("core/.cargo/", "core/vendor/")) or (path.startswith("core/") and Path(path).name in {"Cargo.toml", "Cargo.lock"})
         for path in paths
     )
     selected = select_normal(paths) & {"macos-cli"}
