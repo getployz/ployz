@@ -285,8 +285,20 @@ impl Base {
     /// crashing or mid-Deploy would start its copies anew, and one on a bare tag would have
     /// to change image to be signed.
     pub fn placeable(&self) -> impl Iterator<Item = (ServiceId, &ServiceName)> {
+        self.placed_as_run(false)
+    }
+
+    /// The Services left out of [`Self::placeable`] only for a copy that isn't well.
+    pub fn unwell(&self) -> impl Iterator<Item = (ServiceId, &ServiceName)> {
+        self.placed_as_run(true)
+    }
+
+    fn placed_as_run(&self, unwell: bool) -> impl Iterator<Item = (ServiceId, &ServiceName)> {
         (self.services.iter())
-            .filter(|(_, installed)| self.as_it_runs(installed).is_some())
+            .filter(move |(_, installed)| {
+                (installed.running).is_some_and(|running| running.unwell == unwell)
+                    && self.as_it_runs(installed).is_some()
+            })
             .map(|(id, installed)| (*id, &installed.name))
     }
 
@@ -294,11 +306,10 @@ impl Base {
         let [spec] = installed.specs.as_slice() else {
             return None;
         };
-        let well = (installed.running).is_some_and(|running| running.up && !running.unwell);
+        let up = (installed.running).is_some_and(|running| running.up);
         let alone = self.named(&installed.name).len() == 1;
         let requested = spec.to_requested();
-        (well
-            && alone
+        (up && alone
             && content_addressed(&spec.container.image)
             && compare_specs(spec, &requested) == SpecChange::UpToDate)
             .then_some(requested)
@@ -602,13 +613,16 @@ impl Overlay {
     }
 
     /// Also target each Service in `placed` as it runs, unless the Patch names it, so the
-    /// planner decides which Servers its copies belong on now.
-    pub fn place(&mut self, base: &Base, placed: &BTreeSet<ServiceId>) {
+    /// planner decides which Servers its copies belong on now. One that isn't well is left
+    /// out unless `even_unwell`, which is only for asking: deploying it restarts its copies.
+    pub fn place(&mut self, base: &Base, placed: &BTreeSet<ServiceId>, even_unwell: bool) {
         for (id, installed) in &base.services {
             let named = (self.targets.iter()).any(|target| target.spec.name == installed.name)
                 || self.removals.contains(&base.removal(*id, installed));
+            let well = (installed.running).is_some_and(|running| !running.unwell);
             if placed.contains(id)
                 && !named
+                && (well || even_unwell)
                 && let Some(spec) = base.as_it_runs(installed)
             {
                 self.targets.push(Target {

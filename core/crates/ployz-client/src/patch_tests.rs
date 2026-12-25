@@ -679,6 +679,69 @@ fn a_run_leases_the_server_a_pre_start_snapshot_is_taken_on() {
     assert_eq!(planned.touched, BTreeSet::from([edge.id, data.id]));
 }
 
+/// A new pre-deploy container clears the last one, which stays on the Server it ran on.
+#[test]
+fn a_run_leases_the_server_the_last_pre_deploy_container_is_on() {
+    let namespace = Namespace::parse("app").unwrap();
+    let runs = fixture('1', "runs");
+    let mut ran = fixture('2', "ran");
+    ran.accepts_services = false;
+    let mut web = requested(ServiceMode::Global);
+    web.pre_deploy = Some(ployz_core::PreDeployHook {
+        command: vec!["migrate".into()].try_into().unwrap(),
+        environment: Default::default(),
+        privileged: None,
+        timeout_millis: None,
+        user: None,
+    });
+    let web = web
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let mut copy = running_on(&runs, '1');
+    copy.try_update(|parts| parts.resolved_spec = web.clone())
+        .unwrap();
+    let mut hook = running_on(&ran, '2');
+    hook.try_update(|parts| {
+        parts.resolved_spec = web.clone();
+        parts.kind = ployz_core::ContainerKind::PreDeployHook;
+        parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+    })
+    .unwrap();
+    let snapshot = crate::deploy::DeploySnapshot {
+        machines: [&runs, &ran]
+            .map(|machine| {
+                ployz_core::MachineObservation::new(
+                    machine.clone(),
+                    ployz_core::MembershipObservation::Up,
+                )
+            })
+            .into(),
+        containers: vec![copy, hook],
+        ..Default::default()
+    };
+    let mut patch = Patch::empty(namespace.clone());
+    patch.stage(
+        service_id('a'),
+        web.name.clone(),
+        Edit::Image(Change {
+            from: web.container.image.clone(),
+            to: "ghcr.io/getployz/api:2".into(),
+        }),
+    );
+    let base = Base::of([&web], true);
+    let intent = ployz_core::patch::overlay(&patch, &base)
+        .intent(
+            &base,
+            &BTreeSet::new(),
+            namespace,
+            ployz_core::PlanOptions::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
+    assert_eq!(plan.servers(), BTreeSet::from([runs.id, ran.id]));
+}
+
 fn data() -> DockerVolumeName {
     DockerVolumeName::parse("shop--production_data").unwrap()
 }

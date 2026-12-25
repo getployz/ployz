@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clap::ArgMatches;
 use ployz_client::deploy::lease::Held;
-use ployz_client::patch::{Beside, Deployed, Unread, misplaced};
+use ployz_client::patch::{Beside, Deployed, Unread, held_back, misplaced};
 use ployz_core::authority::Signer;
 use ployz_core::authority::deploy::content_addressed;
 use ployz_core::patch::{Base, Change, Edit, Patch, ServiceChange, overlay};
@@ -119,6 +119,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let mut tidied = tidied(&authoring, &asked);
         let placed = placed(&mut authoring, &asked, &patch, &tidied).await;
         tidied.retain(|id, _| !placed.contains(id));
+        name_held_back(&mut authoring, &asked, &patch).await;
         let beside = Beside {
             tidied: tidied.keys().copied().collect(),
             placed,
@@ -298,6 +299,35 @@ async fn placed(
         }
     }
     placed
+}
+
+/// Name each Service this run may touch and `patch` leaves alone that would get a copy on
+/// another Server, but is left as it runs because one of its copies isn't well.
+async fn name_held_back(authoring: &mut Authoring, asked: &Asked, patch: &Patch) {
+    if asked.tags_only {
+        return;
+    }
+    let unwell: Vec<(ServiceId, ServiceName)> = (authoring.base().unwell())
+        .filter(|(id, name)| asked.names(id, name) && !patch.services().contains_key(id))
+        .map(|(id, name)| (id, name.clone()))
+        .collect();
+    for (id, name) in unwell {
+        let namespace = &authoring.namespace;
+        let runs_on = authoring.live.runs_on(namespace, id);
+        let Ok(gains) = held_back(&mut authoring.client, namespace, id, &runs_on).await else {
+            continue;
+        };
+        let servers: Vec<_> = (authoring.live.machines.iter())
+            .filter(|machine| gains.contains(&machine.machine.id))
+            .map(|machine| &machine.machine.name)
+            .collect();
+        if !servers.is_empty() {
+            ui::warn(format!(
+                "{name} gets no replica on {} while another isn't healthy. Check it with ployz logs {name}, then deploy again.",
+                super::super::joined(&servers)
+            ));
+        }
+    }
 }
 
 /// The Services this run may touch that serve more than one version, as after a Deploy that

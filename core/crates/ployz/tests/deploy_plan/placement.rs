@@ -320,6 +320,15 @@ fn an_unchanged_service_is_placed_again_only_when_a_server_should_take_a_copy() 
             "",
             0,
         ),
+        (
+            "a crashing Service everywhere",
+            &global,
+            "123",
+            &crashing,
+            joined(),
+            "",
+            0,
+        ),
         ("an unpinned image", &bare, "12", &healthy, joined(), "", 0),
     ] {
         let copies: Vec<_> = (on.chars().zip('a'..))
@@ -332,11 +341,6 @@ fn an_unchanged_service_is_placed_again_only_when_a_server_should_take_a_copy() 
             .collect();
         let namespace = Namespace::parse("app").unwrap();
         let base = Base::of(copies.iter().map(|copy| &copy.resolved_spec), true).observing(&copies);
-        let mut unchanged = overlay(&Patch::empty(namespace.clone()), &base);
-        unchanged.place(&base, &BTreeSet::from([service_id('a')]));
-        let intent = unchanged
-            .intent(&base, &BTreeSet::new(), namespace, PlanOptions::default())
-            .unwrap();
         let snapshot = DeploySnapshot {
             machines: vec![
                 in_region(machine('1', "first"), "fsn"),
@@ -346,9 +350,22 @@ fn an_unchanged_service_is_placed_again_only_when_a_server_should_take_a_copy() 
             containers: copies,
             ..Default::default()
         };
-        let steps = intent.map_or_else(Vec::new, |intent| {
-            operations(&preview_deploy(&intent, &snapshot).unwrap())
-        });
+        let planned = |even_unwell| {
+            let mut unchanged = overlay(&Patch::empty(namespace.clone()), &base);
+            unchanged.place(&base, &BTreeSet::from([service_id('a')]), even_unwell);
+            unchanged
+                .intent(
+                    &base,
+                    &BTreeSet::new(),
+                    namespace.clone(),
+                    PlanOptions::default(),
+                )
+                .unwrap()
+                .map_or_else(Vec::new, |intent| {
+                    operations(&preview_deploy(&intent, &snapshot).unwrap())
+                })
+        };
+        let steps = planned(false);
         let started: Vec<_> = (steps.iter())
             .filter(|step| matches!(step, DeployOperation::RunContainer { .. }))
             .map(DeployOperation::machine_id)
@@ -363,6 +380,15 @@ fn an_unchanged_service_is_placed_again_only_when_a_server_should_take_a_copy() 
             .count();
         assert_eq!(removed, removes, "{why}");
         assert_eq!(steps.len(), started.len() + removed, "{why}: {steps:?}");
+        // One left out for a copy that isn't well is named only when it would gain a copy.
+        let held_back = base.unwell().next().is_some()
+            && planned(true).iter().any(|step| {
+                matches!(step, DeployOperation::RunContainer { .. })
+                    && !on
+                        .chars()
+                        .any(|server| machine_id(server) == step.machine_id())
+            });
+        assert_eq!(held_back, why == "a crashing Service", "{why}");
     }
 }
 

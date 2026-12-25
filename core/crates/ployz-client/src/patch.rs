@@ -125,6 +125,14 @@ pub struct Beside {
     pub placed: BTreeSet<ServiceId>,
 }
 
+/// Whether a plan places a Service with a copy that isn't well, which restarts its copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Unwell {
+    LeftOut,
+    /// Only to ask the planner, never to deploy.
+    Asked,
+}
+
 /// What a Patch's Deploy did.
 #[derive(Debug)]
 pub struct Deployed {
@@ -285,6 +293,15 @@ impl Observed {
     #[must_use]
     pub fn replaced(&self, namespace: &Namespace) -> BTreeSet<ServiceId> {
         self.replaced.get(namespace).cloned().unwrap_or_default()
+    }
+
+    /// The Servers with a copy of `service`, a stopped one too.
+    #[must_use]
+    pub fn runs_on(&self, namespace: &Namespace, service: ServiceId) -> BTreeSet<MachineId> {
+        (self.copies.get(namespace).into_iter().flatten())
+            .filter(|copy| copy.resolved_spec.service_id == service)
+            .map(|copy| copy.machine_id)
+            .collect()
     }
 
     /// What runs in `namespace`: nothing when no Server that answered runs it.
@@ -677,6 +694,15 @@ pub async fn preview(
     patch: &Patch,
     beside: &Beside,
 ) -> Result<(Overlay, Option<ployz_core::DeployPreview>), PatchDeployError> {
+    previewed(client, patch, beside, Unwell::LeftOut).await
+}
+
+async fn previewed(
+    client: &mut Client,
+    patch: &Patch,
+    beside: &Beside,
+    unwell: Unwell,
+) -> Result<(Overlay, Option<ployz_core::DeployPreview>), PatchDeployError> {
     let mut live = Live {
         client,
         machines: Vec::new(),
@@ -686,7 +712,7 @@ pub async fn preview(
         &mut live,
         patch,
         &FirstCopies::new(),
-        beside,
+        (beside, unwell),
         placement_seed(),
     )
     .await?;
@@ -726,6 +752,31 @@ pub async fn misplaced(
         .collect())
 }
 
+/// The Servers the planner would start a copy of `service` on though none runs there now and
+/// nothing changes it, when it isn't well and so is left as it runs.
+///
+/// # Errors
+/// As [`preview`].
+pub async fn held_back(
+    client: &mut Client,
+    namespace: &Namespace,
+    service: ServiceId,
+    runs_on: &BTreeSet<MachineId>,
+) -> Result<BTreeSet<MachineId>, PatchDeployError> {
+    let beside = Beside {
+        placed: BTreeSet::from([service]),
+        ..Beside::default()
+    };
+    let nothing = Patch::empty(namespace.clone());
+    let (_, preview) = previewed(client, &nothing, &beside, Unwell::Asked).await?;
+    Ok((preview.iter())
+        .flat_map(|preview| &preview.operations)
+        .filter(|row| matches!(row.operation, DeployOperation::RunContainer { .. }))
+        .map(|row| row.machine_id)
+        .filter(|machine| !runs_on.contains(machine))
+        .collect())
+}
+
 /// The Managed Volumes a Deploy may make the first copy of, by name on the Server, each on
 /// the Server its birth names. A Deploy without any refuses every first copy.
 pub type FirstCopies = BTreeMap<DockerVolumeName, MachineId>;
@@ -753,7 +804,14 @@ pub(crate) async fn run<F: Fleet>(
     let mut replans = 0;
     let run_seed = placement_seed();
     let (overlay, planned) = loop {
-        let (overlay, mut planned) = match plan(fleet, patch, first_copies, beside, run_seed).await
+        let (overlay, mut planned) = match plan(
+            fleet,
+            patch,
+            first_copies,
+            (beside, Unwell::LeftOut),
+            run_seed,
+        )
+        .await
         {
             Ok(Some(planned)) => planned,
             Ok(None) => {
@@ -834,7 +892,7 @@ async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
     first_copies: &FirstCopies,
-    beside: &Beside,
+    (beside, unwell): (&Beside, Unwell),
     placement_seed: u64,
 ) -> Result<Option<(Overlay, Planned<F::Plan>)>, PatchDeployError> {
     let namespace = patch.namespace();
@@ -846,7 +904,7 @@ async fn plan<F: Fleet>(
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));
     }
-    overlay.place(&base, &beside.placed);
+    overlay.place(&base, &beside.placed, unwell == Unwell::Asked);
     // A built image has no tag to pin: only its digest ties the signature to content.
     if let Some(target) = (overlay.targets.iter()).find(|target| {
         let image = &target.spec.container.image;
