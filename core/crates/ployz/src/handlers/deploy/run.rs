@@ -273,10 +273,8 @@ async fn placed(
     if asked.tags_only {
         return BTreeSet::new();
     }
-    let among: BTreeMap<ServiceId, ServiceName> = (authoring.base().placeable())
-        .filter(|(id, name)| asked.names(id, name) && !patch.services().contains_key(id))
-        .map(|(id, name)| (id, name.clone()))
-        .collect();
+    let mut among = authoring.live.placeable(&authoring.namespace);
+    among.retain(|id, name| asked.names(id, name) && !patch.services().contains_key(id));
     if among.is_empty() {
         return BTreeSet::new();
     }
