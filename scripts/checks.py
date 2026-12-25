@@ -2,12 +2,11 @@
 """Run independent checks side by side: scripts/checks.py 'cargo clippy -p a' 'cargo nextest run -p a'
 
 Each argument is one shell command, run from the current directory. Its whole output goes to a log, so nothing needs a
-rerun to be read. Exits 1 if any command fails. A run that uses cargo holds one of the machine's build slots
-(core/scripts/artifacts.py slot) for all its commands.
+rerun to be read. Exits 1 if any command fails. The run holds one of the machine's build slots
+(core/scripts/artifacts.py slot) for all its commands, so many runs at once can't overload it.
 """
 import contextlib
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -67,7 +66,7 @@ def main(commands):
     if not commands or commands[0] in ("-h", "--help"):
         print(__doc__)
         return 0 if commands else 2
-    if "PLOYZ_BUILD_SLOT" not in os.environ and any(re.search(r"\bcargo\b", command) for command in commands):
+    if "PLOYZ_BUILD_SLOT" not in os.environ:
         sys.stdout.flush()
         os.execv(sys.executable, [sys.executable, str(ARTIFACTS), "slot", sys.executable, __file__, *commands])
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

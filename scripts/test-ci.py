@@ -266,8 +266,8 @@ class CiTest(unittest.TestCase):
         script = SCRIPT.parent / "checks.py"
         for commands, code in [(["true", "true"], 0), (["seq 500; exit 7", "true"], 1), (["false | cat", "true"], 1)]:
             with self.subTest(commands=commands), tempfile.TemporaryDirectory() as directory:
-                result = subprocess.run([sys.executable, str(script), *commands], env={**os.environ, "TMPDIR": directory},
-                                        capture_output=True, text=True)
+                env = {**os.environ, "TMPDIR": directory, "XDG_CACHE_HOME": directory}
+                result = subprocess.run([sys.executable, str(script), *commands], env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 if "seq" in commands[0]:
                     log = Path(result.stdout.split("log: ", 1)[1].splitlines()[0])
