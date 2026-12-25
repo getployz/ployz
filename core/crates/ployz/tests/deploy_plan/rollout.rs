@@ -738,3 +738,106 @@ fn a_host_port_forces_stop_first_but_keeps_a_chosen_rolling() {
         );
     }
 }
+
+/// Two copies side by side would leave the old Volume writes the new one never sees.
+#[test]
+fn other_data_forces_stop_first_there_and_back_but_a_volume_adopted_in_place_does_not() {
+    let on = |name: &str, nonce: Option<u8>| {
+        let mut spec = requested(ServiceMode::Replicated {
+            replicas: NonZeroU32::new(1).unwrap(),
+        });
+        spec.update.order = Some(UpdateOrder::StartFirst);
+        let source: ployz_core::RawVolumeSource = serde_json::from_value(serde_json::json!({
+            "kind": "provisioned", "name": name, "maximum_bytes": 1024,
+            "birth": nonce.map(|nonce| serde_json::json!({
+                "namespace": "app", "name": name, "made_at": 1, "nonce": format!("{nonce:032x}"),
+            })),
+        }))
+        .unwrap();
+        add_named_volume(&mut spec, "data");
+        let mut volumes = spec.volume_graph().volumes().to_vec();
+        let mounts = spec.volume_graph().mounts().to_vec();
+        volumes.first_mut().unwrap().source = source.admit().unwrap();
+        spec.set_volume_graph(ployz_core::ServiceVolumeGraph::parse(volumes, mounts).unwrap())
+            .unwrap();
+        spec
+    };
+    for (why, from, to, ran) in [
+        (
+            "to a restored volume",
+            on("data", Some(1)),
+            on("data-2", Some(2)),
+            UpdateOrder::StopFirst,
+        ),
+        (
+            "back to the volume it left",
+            on("data-2", Some(2)),
+            on("data", Some(1)),
+            UpdateOrder::StopFirst,
+        ),
+        (
+            "other data under one name",
+            on("data", Some(1)),
+            on("data", Some(2)),
+            UpdateOrder::StopFirst,
+        ),
+        (
+            "a volume from before births",
+            on("data", None),
+            on("data", Some(1)),
+            UpdateOrder::StartFirst,
+        ),
+    ] {
+        let held = |name: &str| {
+            let mut volume = observed_volume(machine_id('1'), name);
+            volume.storage = ployz_core::DockerVolumeStorageObservation::Provisioned {
+                mountpoint: ployz_core::MachinePath::parse("/var/lib/ployz-volumes/v").unwrap(),
+                bound_bytes: std::num::NonZeroU64::new(1024).unwrap(),
+                used_bytes: 0,
+                role: None,
+                slot_role: None,
+            };
+            volume
+        };
+        let mut server = machine('1', "first");
+        server.storage = Some(ployz_core::MachineStorageObservation::Ready);
+        (server.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+        let bound = ployz_core::ProvisionedVolumeMaximumBytes::new(
+            std::num::NonZeroU64::new(1024).unwrap(),
+        );
+        let snapshot = DeploySnapshot {
+            storage_capacity: std::collections::BTreeMap::from([(
+                server.machine.id,
+                Ok(ployz_core::StorageCapacity {
+                    backing: ployz_core::StorageBacking::Fixed {
+                        pool_size_bytes: 10 * ployz_core::STORAGE_GIB,
+                    },
+                    unmanaged_used_bytes: 0,
+                    slot_bound_bytes: 0,
+                    volumes: ["data", "data-2"]
+                        .map(|name| (app_volume(name), bound))
+                        .into(),
+                    copies: Default::default(),
+                }),
+            )]),
+            machines: vec![server],
+            containers: vec![container('b', '1', &from, &service_id('a'))],
+            volume_snapshot: VolumeSnapshot::try_from_observations(vec![
+                held("data"),
+                held("data-2"),
+            ])
+            .unwrap(),
+            ..Default::default()
+        };
+        let plan = plan_deploy([&to], &snapshot, PlanOptions::default()).unwrap();
+        let orders: Vec<_> = (operations(&plan).iter())
+            .filter_map(|operation| {
+                let DeployOperation::ReplaceContainer(replaced) = operation else {
+                    return None;
+                };
+                Some(replaced.spec.update.order)
+            })
+            .collect();
+        assert_eq!(orders, [ran], "{why}: {:?}", plan.operations);
+    }
+}

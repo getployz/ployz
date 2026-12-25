@@ -658,6 +658,7 @@ pub fn setting_of(edit: &Edit) -> String {
         Edit::Var { key, .. } => format!("env.{key}"),
         Edit::Config { name, .. } => format!("configs.{name}"),
         Edit::ConfigMounts(_) => "container.config_mounts".to_owned(),
+        Edit::Volume { target, .. } => format!("volume at {target}"),
         Edit::Image(_)
         | Edit::Command(_)
         | Edit::Entrypoint(_)
@@ -713,6 +714,36 @@ pub fn edit_shown(edit: &Edit, secret: Secret<'_>) -> Vec<Leaf> {
             vec![(setting.clone(), say(from), say(to))]
         }
         Edit::ConfigMounts(change) => pair(json!(change.from), json!(change.to)),
+        Edit::Volume { from, to, .. } => {
+            let mut line = (setting.clone(), volume_shown(from), volume_shown(to));
+            say_changed(&mut line);
+            vec![line]
+        }
+    }
+}
+
+/// A Volume as a person reads it before signing: its name and limit, when its data began or
+/// was restored, and the start of the digest that names its data.
+fn volume_shown(volume: &super::MountedVolume) -> Said {
+    let birth = &volume.birth;
+    let began = match birth.restored {
+        true => "restored",
+        false => "began",
+    };
+    let origin = crate::VolumeOrigin::of(birth).map_or_else(|_| String::new(), |it| it.to_string());
+    let labels = match volume.labels.is_empty() {
+        true => String::new(),
+        false => format!(", labels {}", json!(volume.labels)),
+    };
+    Said {
+        text: format!(
+            "{} ({}, {began} {}, data {}{labels})",
+            volume.name,
+            volume.maximum_bytes,
+            birth.made_at.utc(),
+            origin.get(..12).unwrap_or(&origin),
+        ),
+        ..Said::default()
     }
 }
 

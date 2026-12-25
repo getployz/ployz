@@ -274,6 +274,18 @@ pub(super) async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, Rpc
         .collect())
 }
 
+/// The Services of `namespace` a rule deploys by itself.
+pub(crate) async fn ruled(
+    client: &mut Client,
+    namespace: &Namespace,
+) -> Result<BTreeSet<ServiceName>, RpcError> {
+    Ok((listed(client).await?.into_iter())
+        .filter(|rule| rule.body.namespace == *namespace)
+        .flat_map(|rule| rule.body.services)
+        .map(|service| service.name)
+        .collect())
+}
+
 /// Build and deploy `push` under each rule the Servers hold for its branch.
 pub(super) async fn push(
     client: &mut Client,

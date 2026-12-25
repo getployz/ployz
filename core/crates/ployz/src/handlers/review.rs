@@ -282,6 +282,7 @@ pub(super) fn side(edit: &Edit, secret: Secret<'_>) -> Side {
             json!(to.as_deref().map(config)),
         ),
         Edit::ConfigMounts(change) => pair(json!(change.from), json!(change.to)),
+        Edit::Volume { from, to, .. } => pair(json!(from), json!(to)),
     };
     let setting = confirm::setting_of(edit);
     let shown = confirm::edit_shown(edit, secret);
