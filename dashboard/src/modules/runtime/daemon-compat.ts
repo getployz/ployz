@@ -17,6 +17,8 @@ export const requirements = {
   forget: { capability: "ployz.machine.forget.v1", feature: "Server removal" },
   ensureContainer: { capability: "ployz.container.ensure.v1", feature: "Deploys", plural: true },
   liveRoutes: { capability: "ployz.serving.routes.live.v1", feature: "Deploys", plural: true },
+  registryLogins: { capability: "ployz.registry.login.v1", feature: "Registry logins", plural: true },
+  privateTags: { capability: "ployz.image.resolve.v1", feature: "Private image tags", plural: true },
   runtimeChanges: { capability: "ployz.runtime.changes.v1", feature: "Live runtime" },
 } as const satisfies Record<string, Requirement>;
 

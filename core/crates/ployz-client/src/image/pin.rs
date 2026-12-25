@@ -26,7 +26,7 @@ use crate::{
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a Server may take to answer, which gives its registry ten seconds.
-const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// An image reference that names its content: what the person wrote, then `@sha256:` and
 /// the registry's index digest. Docker pulls the digest and ignores the tag before it.

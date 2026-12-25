@@ -609,6 +609,64 @@ impl Session {
         .await
     }
 
+    /// The registries the entry Machine holds a login for, by host.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the Machine can't keep a login, and transport errors.
+    pub async fn registry_logins(&self) -> Result<Vec<String>, RpcError> {
+        self.require(
+            ployz_core::LIST_REGISTRY_LOGINS_CAPABILITY,
+            op::ListRegistryLogins::PATH,
+        )
+        .await?;
+        let kept = self
+            .unary::<op::ListRegistryLogins>(ployz_core::ListRegistryLoginsRequest {}, Call::read())
+            .await?;
+        Ok(kept.hosts)
+    }
+
+    /// Stop using the login kept for `host`. One nobody saved is already gone.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the entry Machine can't keep a login, its refusal, and
+    /// transport errors.
+    pub async fn remove_registry_login(&self, host: String) -> Result<(), RpcError> {
+        self.require(
+            ployz_core::SET_REGISTRY_LOGIN_CAPABILITY,
+            op::SetRegistryLogin::PATH,
+        )
+        .await?;
+        let request = ployz_core::SetRegistryLoginRequest {
+            change: ployz_core::RegistryLoginChange::Remove(host),
+            not_on_ployz: false,
+        };
+        self.unary::<op::SetRegistryLogin>(request, Call::converging())
+            .await?;
+        Ok(())
+    }
+
+    /// The digest the tag `image` has at its registry, asked by the entry Machine with the
+    /// login the Cluster keeps.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the Machine can't look one up, and transport errors.
+    pub async fn resolve_image(
+        &self,
+        image: String,
+    ) -> Result<ployz_core::ImageResolved, RpcError> {
+        self.require(ployz_core::RESOLVE_IMAGE_CAPABILITY, op::ResolveImage::PATH)
+            .await?;
+        let client = self.client()?;
+        let call = Call::once().within(Deadline::Target(crate::image::SERVER_TIMEOUT));
+        self.until_closed(async {
+            client
+                .call_shared::<op::ResolveImage>(ployz_core::ResolveImageRequest { image }, call)
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
     /// Set `label`'s Management Client slot to a fresh client key and return its Management
     /// Capability. A repeated Set rotates the key; the previous one works until the new one is used.
     ///

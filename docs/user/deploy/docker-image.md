@@ -60,23 +60,21 @@ pulls by digest and leaves your tags alone.
 
 ## Use a private image
 
-Save a login for the registry once, with a read-only token. Every server pulls with it, including
-servers you add later:
+Save a login for the registry once, with a read-only token. Every server pulls with it, new
+ones too:
 
-```sh
-# CLI-only for now
-ployz registry login ghcr.io --username octo
-```
+1. In **Organization**, open **Registry logins** and click **Add login**.
+2. Enter the **Registry**, like `ghcr.io`, **Username** and **Token**, then click **Save**.
 
-Then `ployz deploy` and `ployz update` take a private tag, like `ghcr.io/acme/web:1.4`. In the
-dashboard, name it by digest for now.
+Then deploy a tag, like `ghcr.io/acme/web:1.4`. From the CLI,
+`ployz registry login ghcr.io --username octo` saves it; `ployz registry logout ghcr.io`
+removes it.
 
-The token is sealed on your computer, so Ployz Cloud can't read it. Run the command again to
-replace it. `ployz registry logout ghcr.io` stops using it; running services stay up. Servers keep
-old logins, sealed, so revoke the token too, also after removing a server you don't trust.
+The token is sealed on your computer, so Ployz Cloud can't read it. Save it again to replace it.
+**Remove** stops using it; running services stay up. Servers keep old logins, sealed, so revoke
+the token too, also after removing a server you don't trust.
 
-- **A registry that runs on Ployz** can't have a login. Ployz asks where an unknown one runs;
-  scripts pass `--not-on-ployz`.
+- **A registry that runs on Ployz** can't have a login.
 - **Amazon ECR** isn't supported.
 
 ## Override the start command
