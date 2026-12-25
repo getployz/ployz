@@ -9,7 +9,7 @@ import { EffectDrizzleQueryError } from "drizzle-orm/effect-core";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { SQL } from "drizzle-orm";
 import { PgDialect, type PgTransactionConfig } from "drizzle-orm/pg-core";
-import { Cause, Context, Data, Effect, Exit, Layer, Option, type Scope } from "effect";
+import { Cause, Context, Data, Effect, Layer, Option, type Scope } from "effect";
 import * as Reactivity from "effect/unstable/reactivity/Reactivity";
 import {
   isSqlError,
@@ -79,8 +79,8 @@ export interface DedicatedConnectionService {
 const connectionOptions = (connectionString: string) => ({ connectionString, application_name: "ployz-cloud" });
 
 /**
- * Opens a connection outside the request pool, for a loop that must take no request's connection. A scope that closes on
- * a failure or an interruption destroys the socket at once, so a silent Postgres holds nothing up.
+ * Opens a connection outside the request pool, for a loop that must take no request's connection. When its scope closes,
+ * a connection still opening or still waiting for an answer is destroyed at once, so a silent Postgres holds nothing up.
  */
 export class DedicatedConnection extends Context.Service<DedicatedConnection, DedicatedConnectionService>()(
   "ployz/DedicatedConnection",
@@ -88,25 +88,26 @@ export class DedicatedConnection extends Context.Service<DedicatedConnection, De
 
 export const makeDedicatedConnection = (connectionString: string) => DedicatedConnection.of({
   open: Effect.gen(function* () {
-    const { client } = yield* Effect.acquireRelease(
+    const connection = yield* Effect.acquireRelease(
       Effect.sync(() => {
         const socket = new Socket();
         const client = new Client({ ...connectionOptions(connectionString), stream: () => socket });
         client.on("error", reportIdlePoolError);
-        return { client, socket };
+        return { client, socket, opened: false };
       }),
-      ({ client, socket }, exit) => Effect.sync(() => {
-        if (Exit.isSuccess(exit)) void client.end();
-        else socket.destroy();
+      ({ client, socket, opened }) => Effect.sync(() => {
+        void client.end();
+        if (!opened) socket.destroy();
       }),
     );
-    yield* Effect.tryPromise({ try: () => client.connect(), catch: (cause) => new DatabaseConnectFailure({ cause }) });
+    yield* Effect.tryPromise({ try: () => connection.client.connect(), catch: (cause) => new DatabaseConnectFailure({ cause }) });
+    connection.opened = true;
     const dialect = new PgDialect();
     return {
       execute: <Row extends QueryResultRow>(query: SQL) => Effect.tryPromise({
         try: async () => {
           const { sql: text, params } = dialect.sqlToQuery(query);
-          return (await client.query<Row>(text, params)).rows;
+          return (await connection.client.query<Row>(text, params)).rows;
         },
         catch: (cause) => new DatabaseQueryFailure({ cause }),
       }),
