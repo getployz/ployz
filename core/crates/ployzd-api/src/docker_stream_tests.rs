@@ -1,7 +1,6 @@
 #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
 
 use ployz_core::labels;
-use ployz_core::{ServiceId, ServiceName};
 use std::{sync::Arc, time::Duration};
 
 use ployz_core::{
@@ -10,10 +9,9 @@ use ployz_core::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio_stream::wrappers::TcpListenerStream;
-use tonic::{Request, Status, transport::Server};
+use tonic::{Request, transport::Server};
 
 use crate::machine_api::MachineApi;
-use ployz_core::ResolvedServiceSpec;
 use ployzd_core::docker::{ContainerRuntime, LocalDocker, MachineSpecStore};
 use ployzd_core::test_dir::TestDir;
 
