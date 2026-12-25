@@ -10,7 +10,18 @@ receivers:
             enabled: true
           system.memory.limit:
             enabled: true
+          system.memory.usage:
+            enabled: false
       network:
+        metrics:
+          system.network.connections:
+            enabled: false
+          system.network.dropped:
+            enabled: false
+          system.network.errors:
+            enabled: false
+          system.network.packets:
+            enabled: false
         exclude:
           interfaces: ['^lo$', '^veth', '^docker0$', '^br-', '^ployz$']
           match_type: regexp
@@ -22,6 +33,23 @@ receivers:
       ployz.service.name: ployz.service.name
       ployz.service.id: ployz.service.id
       ployz.service.hook: ployz.service.hook
+    metrics:
+      container.cpu.usage.kernelmode:
+        enabled: false
+      container.cpu.usage.usermode:
+        enabled: false
+      container.cpu.utilization:
+        enabled: false
+      container.memory.file:
+        enabled: false
+      container.memory.percent:
+        enabled: false
+      container.memory.total_cache:
+        enabled: false
+      container.network.io.usage.rx_dropped:
+        enabled: false
+      container.network.io.usage.tx_dropped:
+        enabled: false
   otlp/ployzd:
     protocols:
       http:
@@ -37,6 +65,13 @@ processors:
       metric:
         - 'resource.attributes["ployz.namespace"] == nil'
         - 'resource.attributes["ployz.service.hook"] != nil'
+  # Cloud reads each state summed over every core, never one core alone.
+  transform/cpu:
+    error_mode: ignore
+    metric_statements:
+      - context: metric
+        statements:
+          - aggregate_on_attributes("sum", ["state"]) where metric.name == "system.cpu.time"
   transform/metrics:
     error_mode: ignore
     metric_statements:
@@ -51,7 +86,7 @@ service:
       exporters: [otlp_http]
     metrics:
       receivers: [hostmetrics, otlp/ployzd]
-      processors: [memory_limiter, batch/metrics]
+      processors: [memory_limiter, transform/cpu, batch/metrics]
       exporters: [otlp_http]
     traces:
       receivers: [otlp/ployzd]
