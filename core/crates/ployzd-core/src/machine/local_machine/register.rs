@@ -33,6 +33,13 @@ impl LocalMachine {
     async fn publish_assignment(&self, request: RegisterRequest) -> Result<Registered, Error> {
         let record = self.record();
         admit_joiner(&DoorsDeclared::of(&record), &request)?;
+        if record.ever_kept_a_login()
+            && !claims(&request, ployz_core::SET_REGISTRY_LOGIN_CAPABILITY)
+        {
+            return Err(Error::JoinerCannotReadLogins {
+                joiner: request.name.clone(),
+            });
+        }
         let network = record
             .roster_network()
             .ok_or(Error::ClusterNetworkPending)?;

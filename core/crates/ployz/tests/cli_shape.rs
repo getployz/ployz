@@ -1915,6 +1915,50 @@ fn ingress_use_with_stdin_and(
 }
 
 #[test]
+fn registry_login_takes_its_token_only_from_stdin_or_a_prompt() {
+    let login = |stdin: &[u8]| {
+        let args = [
+            "--json",
+            "registry",
+            "login",
+            "ghcr.io",
+            "--username",
+            "octo",
+            "--password-stdin",
+        ];
+        let output = ingress_use_with_stdin(&args, stdin);
+        let shown = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        (output.status.code(), shown)
+    };
+    let (code, shown) = login(b"\n");
+    assert_eq!(code, Some(2), "{shown}");
+    assert!(shown.contains("stdin holds no token"), "{shown}");
+    let (code, shown) = login(&[b'x'; 5000]);
+    assert_eq!(code, Some(2), "{shown}");
+    assert!(shown.contains("over 4 KiB"), "{shown}");
+    assert!(!shown.contains(&"x".repeat(32)), "{shown}");
+
+    // Nothing to ask in: it says so, and how to pipe the token.
+    let (code, stderr) = run_human(&["registry", "login", "ghcr.io", "--username", "octo"]);
+    assert_eq!(code, Some(4), "{stderr}");
+    assert!(stderr.contains("--password-stdin"), "{stderr}");
+    // Nor anyone to say where a registry Ployz doesn't know runs.
+    let args = ["registry", "login", "ghcr.io.acme.test", "-u", "octo"];
+    let (code, stderr) = run_human(&args);
+    assert_eq!(code, Some(4), "{stderr}");
+    assert!(stderr.contains("--not-on-ployz"), "{stderr}");
+    for args in [
+        &["registry", "login", "ghcr.io", "octo", "ghp_pasted"][..],
+        &["registry", "login", "acme-x7q2.ployz.app", "-u", "octo"],
+        &["registry", "login", "ghcr.io/acme/web", "-u", "octo"],
+        &["registry", "logout", "ghcr"],
+    ] {
+        let (code, stderr) = run_human(args);
+        assert_eq!(code, Some(2), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
 fn private_access_on_reads_its_key_from_stdin_and_off_takes_none() {
     let output = ingress_use_with_stdin(&["private-access", "on", "--auth-key-stdin"], b"\n");
     let stderr = String::from_utf8(output.stderr).unwrap();

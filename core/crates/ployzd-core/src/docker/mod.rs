@@ -647,8 +647,20 @@ impl ContainerRuntime {
         self.observation.sealing()
     }
 
-    /// Pull a registry rule's image by its digest, with `login` when the Service has one,
-    /// as [`crate::docker_image::pull_pinned`] does, and answer the ID it placed.
+    /// Refuse a registry login a person saves that this Machine couldn't pull with.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it doesn't open, or why Docker here mustn't send it.
+    pub(crate) async fn require_usable_login(
+        &self,
+        login: &ployz_core::SealedLogin,
+    ) -> Result<(), Error> {
+        crate::docker_image::require_usable(&self.docker.client, self.sealing(), login).await
+    }
+
+    /// Pull a registry rule's image by its digest, with `credential`, as
+    /// [`crate::docker_image::pull_pinned`] does, and answer the ID it placed.
     ///
     /// # Errors
     ///
@@ -657,16 +669,9 @@ impl ContainerRuntime {
     pub(crate) async fn pull_registry_pin(
         &self,
         pin: &ployz_core::authority::RegistryPin,
-        login: Option<&ployz_core::SealedLogin>,
+        credential: crate::docker_image::Credential<'_>,
     ) -> Result<ployz_core::ImageDigest, crate::docker_image::RegistryPull> {
         let reference = pin.reference();
-        let credential = match login {
-            Some(login) => crate::docker_image::Credential::Sealed {
-                login,
-                sealing: self.sealing(),
-            },
-            None => crate::docker_image::Credential::Auth(None),
-        };
         crate::docker_image::pull_pinned(
             &self.docker.client,
             &self.docker.flights,
@@ -1835,6 +1840,7 @@ impl Error {
     #[must_use]
     pub const fn rpc_code(&self) -> RpcErrorCode {
         match self {
+            Self::RegistryLogin(refused) => refused.rpc_code(),
             Self::ContainerNotFound(_)
             | Self::SpecNotFound(_)
             | Self::LimitsSpecNotFound(_)
@@ -1886,7 +1892,6 @@ impl Error {
             | Self::PeerPull(_)
             | Self::UnregistryNotReady { .. }
             | Self::Sealed(crate::sealed_env::OpenError::KeyMissing)
-            | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_))
             | Self::AdmissionUnavailable(_)
             | Self::AddressFence(_)
             | Self::SlotNameStillCreating(_) => {
@@ -1907,7 +1912,6 @@ impl Error {
             | Self::TunnelOriginNotRunning
             | Self::UnrecognizedNetwork
             | Self::Unsigned
-            | Self::RegistryLogin(_)
             | Self::NotAdmitted
             | Self::Unadmitted(_)
             | Self::PreviewRefused(_)

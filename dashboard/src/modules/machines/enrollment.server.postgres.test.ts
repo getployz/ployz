@@ -4,6 +4,7 @@ import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/
 import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import type { Client, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
 import { approvePasskeyJoin, readPendingJoins } from "./add-server/passkey-join.server";
+import { ENROLLMENT_REFUSALS } from "./enrollment-refusals";
 import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ConfigProvider, Effect, Exit, Layer, ManagedRuntime, Result, Schema } from "effect";
@@ -31,7 +32,6 @@ import {
   hashEnrollmentToken,
   mintCliMachineEnrollment,
   CLUSTER_NOT_FRESH,
-  CANNOT_KEEP_DOORS,
   CLUSTER_UNREACHABLE,
   readMachineEnrollment,
   recordMachineSetupReport,
@@ -633,16 +633,19 @@ describe("organization enrollment coordinator", () => {
     expect(saved.rows[0].assignments[0].request).not.toHaveProperty("capabilities");
   });
 
-  it("tells a joiner whose Ployz can't keep the Cluster's Doors to upgrade it and rerun", async () => {
+  it.each([
+    ["keep the Cluster's Doors", "ployz.cluster.doors.v1", ENROLLMENT_REFUSALS.cannot_keep_doors],
+    ["read its registry logins", "ployz.registry.login.v1", ENROLLMENT_REFUSALS.cannot_read_logins],
+  ])("tells a joiner whose Ployz can't %s to upgrade it and rerun", async (_what, missing, message) => {
     const fake = fakeSession(harness.database);
     const founder = await pendingFounder(fake);
     await fake.coordinator.publish({ ...founder, capability });
     await fake.coordinator.completeFounding(founder);
     fake.connection.beforeRegister = async () => {
-      throw new RpcError({ code: "unsupported", message: "Server node-1 needs a newer Ployz.", details: { target: "node-1", capability: "ployz.cluster.doors.v1" } });
+      throw new RpcError({ code: "unsupported", message: "Server node-1 needs a newer Ployz.", details: { target: "node-1", capability: missing } });
     };
     expect(await fake.coordinator.enroll({ token: await issueToken(), identity: identity(1) })).toMatchObject({
-      failure: { _tag: "Conflict", userFacing: true, message: CANNOT_KEEP_DOORS },
+      failure: { _tag: "Conflict", userFacing: true, message },
     });
   });
 

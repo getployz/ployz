@@ -588,6 +588,8 @@ define_responses! {
     BucketBackups(BucketBackups) => "bucket_backups";
     ClusterNamed(ClusterNamed) => "cluster_named";
     ClusterDoorsDeclared(ClusterDoorsDeclared) => "cluster_doors_declared";
+    RegistryLoginSet(RegistryLoginSet) => "registry_login_set";
+    RegistryLogins(RegistryLogins) => "registry_logins";
     MachineUpdated(MachineUpdated) => "machine_updated";
     MachineUpgradeAttempt(MachineUpgradeAttempt) => "machine_upgrade_attempt";
     SealingKeyHeld(SealingKeyHeld) => "sealing_key_held";

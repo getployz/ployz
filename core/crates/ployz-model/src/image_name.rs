@@ -168,6 +168,109 @@ pub enum RegistryName {
 /// Hosts under these names are Ployz's own, never a customer's registry.
 const PLOYZ_HOSTS: [&str; 3] = ["ployz.app", "ployz.dev", "ployz.sh"];
 
+/// Registries only their own company runs, which sign people in on that company's hosts too.
+/// One belongs here only when no Ployz user could be the one who runs it.
+const HOSTED_REGISTRIES: [&str; 14] = [
+    DOCKER_HUB,
+    "ghcr.io",
+    "quay.io",
+    "registry.gitlab.com",
+    "gcr.io",
+    "pkg.dev",
+    "azurecr.io",
+    "registry.digitalocean.com",
+    "registry.fly.io",
+    "registry.heroku.com",
+    "registry.redhat.io",
+    "docker.cloudsmith.io",
+    "icr.io",
+    "nvcr.io",
+];
+
+/// Whether lowercase `name` is one of `domains` or under one.
+fn is_under(domains: &[&str], name: &str) -> bool {
+    domains.iter().any(|domain| {
+        name.strip_suffix(domain)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
+}
+
+/// Whether `name`, a DNS name in lowercase, is under one of Ployz's own domains, whose
+/// records Ployz Cloud controls.
+#[must_use]
+pub fn is_ployz_host(name: &str) -> bool {
+    is_under(&PLOYZ_HOSTS, name.strip_suffix('.').unwrap_or(name))
+}
+
+/// Whether `host`, as [`registry_host`] names it, is a registry known not to run on Ployz.
+/// Before a login is saved for any other, a person says that it doesn't.
+#[must_use]
+pub fn is_hosted_registry(host: &str) -> bool {
+    is_under(&HOSTED_REGISTRIES, host)
+}
+
+/// `host` without the port it names, if any: `ghcr.io` of `ghcr.io:443`, `[::1]` of `[::1]:5000`.
+#[must_use]
+pub fn without_port(host: &str) -> &str {
+    host.rsplit_once(':').map_or(host, |(name, port)| {
+        if port.bytes().all(|byte| byte.is_ascii_digit()) {
+            name
+        } else {
+            host
+        }
+    })
+}
+
+/// Longest DNS name plus a port.
+const MAX_REGISTRY_HOST: usize = 253 + 6;
+
+/// Why what a person typed names no registry a login can be kept for.
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+pub enum NotARegistry {
+    #[error("{0:?} isn't a registry. Give its host, such as ghcr.io or docker.io")]
+    Unreadable(String),
+    #[error("{0} is Ployz's own, so it takes no registry login")]
+    Ployz(String),
+}
+
+/// The host a login for the registry a person typed is kept under, as [`login_host`] reads
+/// it from an image on that registry. Every name of Docker Hub is [`DOCKER_HUB`].
+///
+/// # Errors
+/// Returns a [`NotARegistry`] for a name no image reference could start with, and for a
+/// host of Ployz's own.
+pub fn registry_host(typed: &str) -> Result<String, NotARegistry> {
+    let unreadable = || NotARegistry::Unreadable(typed.to_owned());
+    let lower = typed.trim().to_lowercase();
+    let host = lower.strip_prefix("https://").unwrap_or(&lower);
+    let host = host.strip_suffix('/').unwrap_or(host);
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if matches!(
+        host,
+        "index.docker.io/v1"
+            | "index.docker.io"
+            | "registry-1.docker.io"
+            | "registry.hub.docker.com"
+            | "hub.docker.com"
+    ) {
+        return Ok(DOCKER_HUB.to_owned());
+    }
+    let image = format!("{host}/image");
+    let port = host.strip_prefix(without_port(host)).unwrap_or_default();
+    if host.len() > MAX_REGISTRY_HOST
+        || (port.strip_prefix(':'))
+            .is_some_and(|port| !port.parse().is_ok_and(|port: u16| port > 0))
+        || image_registry(&image) != Some(host)
+        || !is_image_reference(&image)
+    {
+        return Err(unreadable());
+    }
+    if is_ployz_host(without_port(host)) {
+        return Err(NotARegistry::Ployz(host.to_owned()));
+    }
+    Ok(host.to_owned())
+}
+
 /// `image` as a registry rule reads it, the signer and every Server alike: its host as
 /// [`login_host`] reads it, its repository path, and its digest. A host that is an IP
 /// address, `localhost`, or Ployz's own is refused: a rule names a registry anyone can
@@ -181,21 +284,12 @@ pub fn registry_image(image: &str) -> Result<RegistryImage, RegistryName> {
     if !is_image_reference(image) {
         return Err(RegistryName::Unreadable(image.to_owned()));
     }
-    let name = host.rsplit_once(':').map_or(host, |(name, port)| {
-        if port.bytes().all(|byte| byte.is_ascii_digit()) {
-            name
-        } else {
-            host
-        }
-    });
+    let name = without_port(host);
     let bracketed = name.starts_with('[');
     if bracketed || name == "localhost" || name.parse::<std::net::IpAddr>().is_ok() {
         return Err(RegistryName::Address(host.to_owned()));
     }
-    if PLOYZ_HOSTS
-        .iter()
-        .any(|ployz| name == *ployz || name.ends_with(&format!(".{ployz}")))
-    {
+    if is_ployz_host(name) {
         return Err(RegistryName::Ployz(host.to_owned()));
     }
     let written = image_repository(image);
@@ -587,6 +681,75 @@ mod tests {
 
     // Catches a registry rule that names an address inside the network, or Ployz's own
     // registry, being approved as a public registry.
+    // The host a person types must be the one an image on that registry is looked up by.
+    #[test]
+    fn a_typed_registry_is_the_host_its_images_look_up() {
+        for (typed, host, image) in [
+            ("ghcr.io", "ghcr.io", "ghcr.io/acme/web"),
+            (" GHCR.io ", "ghcr.io", "ghcr.io/acme/web"),
+            ("https://ghcr.io/", "ghcr.io", "ghcr.io/acme/web"),
+            ("ghcr.io.", "ghcr.io", "ghcr.io/acme/web"),
+            (
+                "reg.acme.com:5000",
+                "reg.acme.com:5000",
+                "reg.acme.com:5000/web",
+            ),
+            ("10.0.0.7:5000", "10.0.0.7:5000", "10.0.0.7:5000/web"),
+            ("docker.io", DOCKER_HUB, "acme/web"),
+            ("https://index.docker.io/v1/", DOCKER_HUB, "nginx"),
+            ("registry-1.docker.io", DOCKER_HUB, "docker.io/acme/web"),
+            ("hub.docker.com", DOCKER_HUB, "index.docker.io/acme/web"),
+        ] {
+            assert_eq!(registry_host(typed).as_deref(), Ok(host), "{typed}");
+            assert_eq!(login_host(image).unwrap(), host, "{image}");
+        }
+        for typed in [
+            "",
+            "ghcr",
+            "ghcr.io/acme",
+            "http://ghcr.io",
+            "a b.io",
+            "ghcr.io?x",
+            "ghcr.io:99999",
+            "ghcr.io:0",
+        ] {
+            assert!(
+                matches!(registry_host(typed), Err(NotARegistry::Unreadable(_))),
+                "{typed}"
+            );
+        }
+        for typed in ["ployz.sh", "acme-x7q2.PLOYZ.app.", "acme.ployz.app:443"] {
+            assert!(
+                matches!(registry_host(typed), Err(NotARegistry::Ployz(_))),
+                "{typed}"
+            );
+        }
+        assert!(!is_ployz_host("notployz.app"));
+    }
+
+    // Catches a lookalike of a known registry saved without a person saying who runs it.
+    #[test]
+    fn only_a_known_registry_itself_is_hosted() {
+        for host in [
+            "docker.io",
+            "ghcr.io",
+            "eu.gcr.io",
+            "europe-west1-docker.pkg.dev",
+            "acme.azurecr.io",
+        ] {
+            assert!(is_hosted_registry(host), "{host}");
+        }
+        for host in [
+            "ghcr.io.acme.test",
+            "evilazurecr.io",
+            "ghcr.io:5000",
+            "reg.acme.com",
+            "10.0.0.7:5000",
+        ] {
+            assert!(!is_hosted_registry(host), "{host}");
+        }
+    }
+
     #[test]
     fn a_registry_rule_names_a_public_host_and_its_repository() {
         let digest = format!("sha256:{}", "a".repeat(64));

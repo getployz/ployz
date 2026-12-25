@@ -338,6 +338,14 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: `ployz ingress use`, `server init --ingress-closed` and Cloud founding declare through an online Server that serves it when the entry can't, and warn and set each Server's Doors as before when none can; claims nothing: the snapshot carries no declaration and readers infer the Doors from what runs, and an older Register ignores the joiner's claim",
     ),
     (
+        "ployz.registry.login.v1",
+        "gated: `ployz registry login` checks the entry's contract first, and the entry saves nothing while a listed Server's last report lacks it, naming that Server; once a login was saved, Register refuses a joiner that doesn't claim it",
+    ),
+    (
+        "ployz.registry.list.v1",
+        "refused legibly: `ployz registry ls` names the Server whose daemon lacks it",
+    ),
+    (
         "ployz.private-access.v1",
         "gated: `ployz private-access on` and `off` check each Machine's contract first and name a Server whose daemon lacks it as needing an upgrade, so that Machine runs no router",
     ),

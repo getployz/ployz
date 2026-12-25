@@ -11,8 +11,8 @@ use super::{
     Error, account, backup, build, catalog, cloud, cluster, completion, config, config_item,
     context, deploy, device, docs, domain, env, events, github, github_rule, history, ingress, key,
     link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
-    project_file, project_init, recovery, region, review, server, service, template, trash,
-    unavailable, up, volume,
+    project_file, project_init, recovery, region, registry, review, server, service, template,
+    trash, unavailable, up, volume,
 };
 use crate::ui;
 type Run = ui::Run<Error>;
@@ -712,6 +712,28 @@ pub(crate) const PRIVATE_ACCESS_OFF: Verb = Verb::cloud(
     Run::Result(private_access::off),
 )
 .docs("services/private-networking.md");
+pub(crate) const REGISTRY_LOGIN: Verb = Verb::cloud(
+    "registry login",
+    Never,
+    registry::login_command,
+    Run::Result(registry::login),
+)
+.stdin(&[("--password-stdin", Stdin::Only)])
+.docs("deploy/docker-image.md");
+pub(crate) const REGISTRY_LOGOUT: Verb = Verb::cloud(
+    "registry logout",
+    Never,
+    registry::logout_command,
+    Run::Result(registry::logout),
+)
+.docs("deploy/docker-image.md");
+pub(crate) const REGISTRY_LS: Verb = Verb::cloud(
+    "registry ls",
+    Never,
+    registry::ls_command,
+    Run::Result(registry::ls),
+)
+.docs("reference/cli/registry.md");
 pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud(
     "history restore",
     Never,
@@ -1403,6 +1425,9 @@ pub(crate) const VERBS: &[Verb] = &[
     RECOVERY_ROTATE,
     REGION_LS,
     REGION_RENAME,
+    REGISTRY_LOGIN,
+    REGISTRY_LOGOUT,
+    REGISTRY_LS,
     SCHEMA,
     SERVER_ADD,
     SERVER_BUILD_CACHE_CLEAR,
@@ -1527,6 +1552,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "region",
         command: region::group,
+    },
+    Group {
+        path: "registry",
+        command: registry::group,
     },
     Group {
         path: "server",

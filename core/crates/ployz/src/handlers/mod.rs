@@ -46,6 +46,7 @@ mod project_file;
 mod project_init;
 pub(crate) mod recovery;
 pub(crate) mod region;
+pub(crate) mod registry;
 pub(crate) mod review;
 pub(crate) mod route;
 pub(crate) mod server;

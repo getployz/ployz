@@ -11,6 +11,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 pub mod name;
+pub mod registry;
 #[cfg(test)]
 mod routing_tests;
 

@@ -647,6 +647,22 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "SetRegistryLogin",
+        "set_registry_login",
+        "ployz.registry.login.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
+        "ListRegistryLogins",
+        "list_registry_logins",
+        "ployz.registry.list.v1",
+        "Cluster",
+        "ReadOnly",
+        "Unary",
+    ),
+    (
         "MetricsLive",
         "metrics_live",
         "ployz.metrics.live.v1",

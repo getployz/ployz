@@ -14,7 +14,11 @@ use ployz_core::{
     MembershipObservation, authority::Member,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -53,19 +57,25 @@ struct Announcement {
 
 type Pinned = BTreeMap<String, (iroh::EndpointId, Option<u64>, Option<waypost::Change>)>;
 
-fn read_profile(assigned: &Machine, pinned: &Pinned) -> Option<(Profile, Announcement)> {
-    let (pin, Some(link), change) = pinned.get(assigned.id.as_str())? else {
-        return None;
-    };
+/// The last report of `assigned`, with its subscription while it is connected.
+fn last_report(assigned: &Machine, pinned: &Pinned) -> Option<(Report, Option<u64>)> {
+    let (pin, link, change) = pinned.get(assigned.id.as_str())?;
     if pin.as_bytes() != &assigned.waypost_key.0 {
         return None;
     }
     let change = change.as_ref().filter(|change| !change.deleted)?;
     let report: Report = serde_json::from_str(&change.value).ok()?;
-    (report.member == Member::from(assigned)).then_some((
+    (report.member == Member::from(assigned)).then_some((report, *link))
+}
+
+fn read_profile(assigned: &Machine, pinned: &Pinned) -> Option<(Profile, Announcement)> {
+    let (report, Some(link)) = last_report(assigned, pinned)? else {
+        return None;
+    };
+    Some((
         report.profile,
         Announcement {
-            subscription: Some(*link),
+            subscription: Some(link),
             inspection: report.inspection,
             certificates: bounded(report.certificates).unwrap_or_default(),
         },
@@ -83,6 +93,8 @@ pub struct ViewedMachines {
     containers: BTreeMap<MachineId, Loaded<ContainerObservation>>,
     volumes: BTreeMap<MachineId, Loaded<DockerVolume>>,
     pub(crate) heard: crate::runtime_probe::Heard,
+    /// What each Machine last said it supports since this daemon started, connected or not.
+    capabilities: BTreeMap<MachineId, BTreeSet<String>>,
 }
 
 impl ViewedMachines {
@@ -97,7 +109,21 @@ impl ViewedMachines {
             containers: BTreeMap::new(),
             volumes: BTreeMap::new(),
             heard: Default::default(),
+            capabilities: BTreeMap::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn heard_from(mut self, id: MachineId, capabilities: &[&str]) -> Self {
+        let said = capabilities.iter().map(ToString::to_string).collect();
+        self.capabilities.insert(id, said);
+        self
+    }
+
+    /// Whether `id` last said it supports `capability`, or `None` when this daemon never
+    /// heard from it.
+    pub(crate) fn supports(&self, id: &MachineId, capability: &str) -> Option<bool> {
+        Some(self.capabilities.get(id)?.contains(capability))
     }
 
     #[must_use]
@@ -279,6 +305,12 @@ impl MachineView {
                     Some(profile)
                 });
                 view.announced = announced;
+                view.capabilities = (record.assignments().iter())
+                    .filter_map(|assigned| {
+                        let (report, _) = last_report(assigned, &pinned)?;
+                        Some((assigned.id, report.profile.capabilities().clone()))
+                    })
+                    .collect();
                 if reports.borrow().as_deref() != Some(&view) {
                     reports.send_replace(Some(Arc::new(view)));
                 }
@@ -491,6 +523,8 @@ pub(super) mod tests {
         );
         pinned.get_mut(machine.id.as_str()).unwrap().1 = None;
         assert_eq!(read_profile(&machine, &pinned), None);
+        // Off for now, it still said what its release supports.
+        assert!(last_report(&machine, &pinned).is_some());
         pinned.get_mut(machine.id.as_str()).unwrap().1 = Some(2);
         let mut moved = machine.clone();
         moved.subnet = "10.211.5.0/24".parse().unwrap();

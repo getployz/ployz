@@ -135,7 +135,7 @@ export type RuntimeRowsRead =
 const isRegisterRefusal = Schema.is(Schema.Struct({
   details: Schema.Union([
     Schema.Struct({ reason: Schema.Literals(["join_already_admitted", "member_removed", "identity_conflict"]) }),
-    Schema.Struct({ capability: Schema.Literals(["ployz.machine.join.device-approval.v1", "ployz.cluster.doors.v1"]) }),
+    Schema.Struct({ capability: Schema.Literals(["ployz.machine.join.device-approval.v1", "ployz.cluster.doors.v1", "ployz.registry.login.v1"]) }),
   ]),
 }));
 

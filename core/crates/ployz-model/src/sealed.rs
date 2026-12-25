@@ -67,6 +67,26 @@ impl SealedLogin {
     }
 }
 
+/// A change to the login a Cluster keeps for one registry. A replica stores it as it came,
+/// so its bytes are read by every later release.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RegistryLoginChange {
+    Save(SealedLogin),
+    /// The registry's host, as [`SealedLogin::host`] names it.
+    Remove(String),
+}
+
+impl RegistryLoginChange {
+    #[must_use]
+    pub fn host(&self) -> &str {
+        match self {
+            Self::Save(login) => &login.host,
+            Self::Remove(host) => host,
+        }
+    }
+}
+
 /// HPKE X25519 encapsulated key plus the ChaCha20-Poly1305 tag.
 const MIN_CIPHERTEXT_LEN: usize = 32 + 16;
 

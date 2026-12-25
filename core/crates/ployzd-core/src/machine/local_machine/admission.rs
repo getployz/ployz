@@ -564,6 +564,13 @@ impl LocalMachine {
         versions: &[Signed<ServiceVersion>],
         admit: Admit,
     ) -> Result<Option<AdmittedSpec>, Error> {
+        if let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = want
+        {
+            self.refuse_kept_registry(&new.resolved_spec.ports)?;
+        }
         let mut admitted = Box::pin(self.approved_spec(want, rule, versions, admit)).await?;
         if admit == Admit::Record
             && let Some(admitted) = &mut admitted

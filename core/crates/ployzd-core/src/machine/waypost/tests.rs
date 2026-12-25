@@ -64,6 +64,7 @@ async fn enroll_by(entry: &LocalMachine, path: &Path, subnet: u8, device: u8) ->
         capabilities: vec![
             ployz_core::JOIN_TRUST_CAPABILITY.to_owned(),
             ployz_core::SET_CLUSTER_DOORS_CAPABILITY.to_owned(),
+            ployz_core::SET_REGISTRY_LOGIN_CAPABILITY.to_owned(),
         ],
         first_key: None,
         adding_cli_approves: false,

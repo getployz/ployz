@@ -400,6 +400,33 @@ pub enum Error {
         capability = ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     )]
     JoinerCannotFollowDoors { joiner: MachineName },
+    /// The Cluster has saved a registry login, which this joiner's daemon can't read.
+    #[error("Server {joiner} needs a newer Ployz. It can't read this Cluster's registry logins.")]
+    JoinerCannotReadLogins { joiner: MachineName },
+    #[error(
+        "{} can't read a registry login until upgraded. Nothing was saved.",
+        listed(.0)
+    )]
+    ServersCannotReadLogins(Vec<MachineName>),
+    #[error(
+        "This Server hasn't heard whether {} can read a registry login. Nothing was saved.",
+        listed(.0)
+    )]
+    ServersNotHeard(Vec<MachineName>),
+    #[error(transparent)]
+    NotARegistry(#[from] ployz_core::NotARegistry),
+    /// Nobody said where a registry this release doesn't know runs.
+    #[error(
+        "Ployz Cloud could read a login for a registry that runs on Ployz. Say that {0} and its sign-in don't. Nothing was saved."
+    )]
+    RegistryNotVouched(String),
+    #[error("{0}. Nothing was saved.")]
+    LoginNotSaved(crate::docker_image::LoginRefused),
+    /// A spec that publishes the domain of a registry this Cluster keeps a login for.
+    #[error(
+        "This Cluster keeps a login for {0}, and a registry that runs on Ployz can't have one. Run `ployz registry logout {0}`, then deploy again."
+    )]
+    DomainKeepsLogin(String),
     /// This Machine holds no Sealing Key, or one that isn't the Cluster's, so it can't
     /// hand one to a joiner. The join stays unused for a retry.
     #[error(
@@ -1052,6 +1079,11 @@ pub(super) fn held_key(
         return None;
     }
     SealingKey::observe(owner.data_dir()).and_then(KeyFile::held)
+}
+
+fn listed(servers: &[MachineName]) -> String {
+    let names: Vec<_> = servers.iter().map(MachineName::as_str).collect();
+    format!("Server {}", names.join(", "))
 }
 
 fn removal_refusal(refusal: &ployz_core::authority::AuthorityRefusal) -> String {
