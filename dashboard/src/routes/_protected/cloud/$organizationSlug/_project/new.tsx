@@ -1,7 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { DashboardPage } from "#/components/dashboard-page";
-import { environmentNameProblem } from "#/components/shell/create-environment-dialog";
 import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
 import { Button } from "#/components/ui/button";
 import { Field, FieldError, FieldLabel } from "#/components/ui/field";
@@ -20,14 +19,24 @@ function RouteComponent() {
   const navigate = useNavigate();
   const [project, setProject] = useState("");
   const [shown, setShown] = useState<string | null>(null);
+  const [checking, startChecking] = useTransition();
   const typed = project.trim();
+  const create = async () => {
+    try {
+      const { environmentNameProblem } = await import("#/components/shell/create-environment-dialog");
+      const problem = environmentNameProblem(typed, "production");
+      if (problem !== null) return setShown(problem);
+      void navigate(getDashboardDestination({ kind: "environment", organizationSlug, projectSlug: typed, environmentSlug: "production" }, "architecture"));
+    } catch {
+      setShown("That name couldn't be checked. Reload the page and try again.");
+    }
+  };
   return (
     <DashboardPage width="content" title="New project">
       <form className="flex max-w-md flex-col gap-4" onSubmit={(event) => {
         event.preventDefault();
-        const problem = typed === "" ? "Name it first." : environmentNameProblem(typed, "production");
-        if (problem !== null) return setShown(problem);
-        void navigate(getDashboardDestination({ kind: "environment", organizationSlug, projectSlug: typed, environmentSlug: "production" }, "architecture"));
+        if (typed === "") return setShown("Name it first.");
+        startChecking(create);
       }}>
         <Field data-invalid={shown !== null}>
           <FieldLabel htmlFor="project-name">Name</FieldLabel>
@@ -35,7 +44,7 @@ function RouteComponent() {
             onChange={(event) => { setProject(event.target.value); setShown(null); }} />
           {shown !== null ? <FieldError>{shown}</FieldError> : null}
         </Field>
-        <div><Button type="submit">Create project</Button></div>
+        <div><Button type="submit" disabled={checking}>Create project</Button></div>
       </form>
     </DashboardPage>
   );
