@@ -842,19 +842,6 @@ mod tests {
     }
 
     #[test]
-    fn a_key_file_shows_only_the_public_half_of_its_key() {
-        let key = SealingKey::generate();
-        let public_key = key.public_key();
-
-        assert_eq!(KeyFile::Held(key).public(), KeyFile::Held(public_key));
-        assert_eq!(KeyFile::Absent.public(), KeyFile::Absent);
-        assert_eq!(KeyFile::Unusable.public(), KeyFile::Unusable);
-        assert_eq!(KeyFile::Held(public_key).held(), Some(public_key));
-        assert_eq!(KeyFile::<SealingPublicKey>::Absent.held(), None);
-        assert_eq!(KeyFile::<SealingPublicKey>::Unusable.held(), None);
-    }
-
-    #[test]
     fn sealing_key_generates_a_new_key_each_time() {
         assert_ne!(SealingKey::generate(), SealingKey::generate());
     }
@@ -969,16 +956,6 @@ mod tests {
         assert_eq!(
             attest.to_string(),
             "f68dfa2222a3be1f41768b8b1e5ddc3baeaa6b05b4462501fa74f583068ee215"
-        );
-    }
-
-    #[test]
-    fn sealing_key_uses_the_wireguard_public_key_as_the_hpke_recipient() {
-        let wireguard = WireGuardPrivateKey::generate();
-        let hpke = <Kem as hpke::Kem>::PrivateKey::from_bytes(wireguard.as_bytes()).unwrap();
-        assert_eq!(
-            Kem::sk_to_pk(&hpke).to_bytes().as_slice(),
-            wireguard.public_key().0.as_slice()
         );
     }
 

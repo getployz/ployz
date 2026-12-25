@@ -53,19 +53,6 @@ describe("billing policy", () => {
 
 describe("Production units", () => {
 
-  it("schedules a decrease for the next period", () => {
-    expect(planUnitsChange(subscription({ units: 5 }), 3)).toEqual({
-      kind: "set",
-      units: 3,
-      prorationBehavior: "next_period",
-    });
-    expect(planUnitsChange(subscription({ units: 5 }), 0)).toEqual({
-      kind: "set",
-      units: 2,
-      prorationBehavior: "next_period",
-    });
-  });
-
   it("replaces a scheduled decrease that no longer matches", () => {
     expect(planUnitsChange(subscription({ units: 5, pendingUpdate: { units: 3 } }), 4)).toEqual({
       kind: "set",

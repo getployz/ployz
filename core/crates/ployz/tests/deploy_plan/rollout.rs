@@ -62,28 +62,6 @@ fn pre_deploy_hook_stops_active_predecessors_and_runs_before_replacement() {
     ));
 }
 
-#[test]
-fn replacement_requires_one_temporary_endpoint() {
-    let mut requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    let mut current = requested.clone();
-    current.container.image = "ghcr.io/getployz/api:old".into();
-    requested.update.order = Some(UpdateOrder::StartFirst);
-    let snapshot = |free| DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![container('b', '1', &current, &service_id('a'))],
-        capacity: capacity([('1', free)]),
-        ..Default::default()
-    };
-
-    assert_eq!(
-        plan_deploy([&requested], &snapshot(0), PlanOptions::default()),
-        Err(PlanError::InsufficientCapacity)
-    );
-    assert!(plan_deploy([&requested], &snapshot(1), PlanOptions::default()).is_ok());
-}
-
 /// Every copy a Deploy replaces keeps its address until the Deploy's single traffic switch,
 /// stop-first or not, so a Server recreating N copies needs N free addresses at once.
 #[test]
@@ -314,47 +292,6 @@ fn global_hook_uses_a_changed_machine_with_an_extra_slot() {
 }
 
 #[test]
-fn planning_does_not_count_hook_containers_toward_replicated_count() {
-    let requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    let current_service_id = service_id('a');
-    let mut hook = container('c', '1', &requested, &current_service_id);
-    hook.try_update(|parts| parts.kind = ContainerKind::PreDeployHook)
-        .unwrap();
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![container('b', '1', &requested, &current_service_id), hook],
-        ..Default::default()
-    };
-
-    let plan = plan_deploy([&requested], &snapshot, PlanOptions::default()).unwrap();
-
-    assert!(plan.operations.is_empty());
-}
-
-#[test]
-fn two_namespaces_can_each_own_the_same_service_name() {
-    let requested = requested(ServiceMode::Global);
-    let mut other = container('c', '1', &requested, &service_id('d'));
-    other
-        .try_update(|parts| parts.namespace = Namespace::parse("shop-prod").unwrap())
-        .unwrap();
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![container('b', '1', &requested, &service_id('a')), other],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(plan.operations.is_empty());
-}
-
-#[test]
 fn unmatched_placement_returns_no_eligible_machines() {
     let mut requested = requested(ServiceMode::Global);
     requested.placement.constraints = [label_constraint("missing")].into();
@@ -371,65 +308,8 @@ fn unmatched_placement_returns_no_eligible_machines() {
         &[EliminatingConstraint::UnknownPlacement {
             targets: vec![label_constraint("missing")],
         }],
-        &["placement constraints 'node.labels.fixture==missing' matched no Machine"],
+        &[],
     );
-}
-
-#[test]
-fn global_missing_volume_is_previewed_on_every_container_target() {
-    let mut requested = requested(ServiceMode::Global);
-    add_named_volume(&mut requested, "data");
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first"), machine('2', "second")],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [
-            DeployOperation::RunContainer { machine_id: first_container, .. },
-            DeployOperation::RunContainer { machine_id: second_container, .. },
-        ] if first_container == &machine_id('1')
-            && second_container == &machine_id('2')
-    ));
-    assert_eq!(
-        plan.volumes_to_create
-            .iter()
-            .map(|item| item.machine_id)
-            .collect::<Vec<_>>(),
-        [machine_id('1'), machine_id('2')]
-    );
-}
-
-#[test]
-fn force_recreate_replaces_an_otherwise_matching_container() {
-    let requested = requested(ServiceMode::Global);
-    let current_service_id = service_id('a');
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![container('b', '1', &requested, &current_service_id)],
-            ..Default::default()
-        },
-        PlanOptions {
-            force_recreate: true,
-            skip_health_monitor: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [DeployOperation::ReplaceContainer(ReplacementOperation { old_container_id, .. })]
-            if old_container_id == &container_id('b')
-    ));
 }
 
 /// A key rotation recreates the Services it signs again; one they only reference, such

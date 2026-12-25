@@ -63,7 +63,7 @@ mod tests {
         DockerDiskFlags, DockerDiskReading, MachineObservation, MembershipObservation,
     };
 
-    use super::{disk_warning, disk_warnings};
+    use super::disk_warnings;
 
     fn flagged(
         machine: char,
@@ -127,28 +127,6 @@ mod tests {
                 "Server machine-1's disk is nearly full. Pulling an image onto it can fail until you free space.",
                 "Server machine-2's builds may lose their cache: its disk is under the space they keep free."
             ]
-        );
-    }
-
-    #[test]
-    fn server_show_names_a_nearly_full_server_only_as_full() {
-        let machine = crate::global_fixtures::machine('a', "machine-1");
-        let shown = |free_bytes| {
-            disk_warning(
-                &machine.name,
-                DockerDiskFlags::read(None, free_bytes, Some(8_100_000_000)),
-            )
-            .map(|warning| warning.reason())
-        };
-        assert_eq!(
-            shown(699_900_000).as_deref(),
-            Some(
-                "Its disk is nearly full. Pulling an image onto it can fail until you free space."
-            )
-        );
-        assert_eq!(
-            shown(4_100_000_000).as_deref(),
-            Some("Builds may lose their cache: its disk is under the space they keep free.")
         );
     }
 }

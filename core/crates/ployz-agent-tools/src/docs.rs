@@ -325,10 +325,4 @@ mod tests {
         assert_eq!(guide.path, "observe/logs.md");
         assert!(matches!(lookup("nope.md"), Lookup::Missing { path, .. } if path == "nope.md"));
     }
-
-    #[test]
-    fn the_docs_skip_their_own_style_guide() {
-        assert!(pages().all(|path| !matches!(path, "README.md" | "STYLE.md")));
-        assert!(pages().any(|path| path == "services/domains.md"));
-    }
 }

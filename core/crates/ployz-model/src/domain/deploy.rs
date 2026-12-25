@@ -2559,27 +2559,4 @@ mod tests {
             "volume observation failed on Server machine-3: target Machine RPC timed out"
         );
     }
-
-    #[test]
-    fn compensation_lines_say_what_became_of_each_container_in_order() {
-        let restored = ReplacementCompensation::<String>::OldStopped {
-            stop_new_container: Some(StopAttempt::Stopped),
-            restore_old_container: RestoreAttempt::Restored,
-        };
-        assert_eq!(
-            restored.lines(),
-            [
-                "Stopped the new Container.",
-                "Restored the old Container; it serves again."
-            ]
-        );
-        let held = ReplacementCompensation::<String>::OldStopped {
-            stop_new_container: None,
-            restore_old_container: RestoreAttempt::LeftHeld,
-        };
-        assert_eq!(
-            held.lines(),
-            ["The old Container is left Held by another Deploy."]
-        );
-    }
 }

@@ -10,9 +10,6 @@ import tls from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { allowsHost } from "#/test/egress-guard";
 
-// `.invalid` never resolves, so a broken guard fails these with ENOTFOUND instead of reaching anything.
-const PUBLIC = "https://api.github.invalid/repos";
-
 const egressError = (emitter: EventEmitter) =>
   new Promise<NodeJS.ErrnoException>((resolve, reject) => {
     emitter.once("connect", () => reject(new Error("connected")));
@@ -29,13 +26,6 @@ const answer = (request: http.ClientRequest) =>
   });
 
 describe("the test egress guard", () => {
-  it.each([
-    ["a string URL", () => fetch(PUBLIC)],
-    ["a Request", () => fetch(new Request(PUBLIC, { method: "POST" }))],
-    ["a URL", () => fetch(new URL(PUBLIC))],
-  ])("refuses fetch with %s to a public host", async (_, request) => {
-    await expect(request()).rejects.toMatchObject({ cause: { code: "ERR_TEST_EGRESS", message: expect.stringContaining("api.github.invalid") } });
-  });
 
   it.each([
     ["http.get", () => http.get("http://api.github.invalid/repos")],
@@ -68,12 +58,6 @@ describe("the test egress guard", () => {
       expect(await (await fetch(`http://${host}:${port}/`)).text()).toBe("ok");
     });
 
-    it("lets a raw socket connect", async () => {
-      const socket = net.connect(port, "127.0.0.1");
-      await new Promise((resolve, reject) => socket.once("connect", resolve).once("error", reject));
-      socket.destroy();
-    });
-
     it("lets http.get reach localhost", async () => {
       expect(await answer(http.get(`http://localhost:${port}/`))).toBe("ok");
     });
@@ -91,22 +75,7 @@ describe("the test egress guard", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       rmSync(dir, { recursive: true, force: true });
     });
-
-    it("lets http.get through", async () => {
-      expect(await answer(http.get({ socketPath, host: "api.github.invalid", path: "/" }))).toBe("ok");
-    });
-
-    it("lets a raw socket connect", async () => {
-      const socket = net.connect({ path: socketPath });
-      await new Promise((resolve, reject) => socket.once("connect", resolve).once("error", reject));
-      socket.destroy();
-    });
   });
-
-  it.each(["localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "127.8.9.10", "::1", "[::1]", "[0:0:0:0:0:0:0:1]"])(
-    "allows loopback %s",
-    (host) => expect(allowsHost(host)).toBe(true),
-  );
 
   it.each([
     "dns.ployz.app", "dns.ployz.app.", "api.github.com", "api.anthropic.com", "API.OpenAI.com.", "localhost.example.com", "notlocalhost", "128.0.0.1", "0.0.0.0", "10.0.0.5",

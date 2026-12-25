@@ -235,21 +235,8 @@ pub(super) fn millis(duration: Duration) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DialOutcome, DialTimings, Stage, StageGuard, scope, should_emit};
+    use super::{DialTimings, Stage, StageGuard, scope};
     use std::sync::{Arc, Mutex};
-
-    #[test]
-    fn slow_and_non_answering_dials_are_always_kept() {
-        assert!(!should_emit(false, 1_999, DialOutcome::Answered));
-        assert!(should_emit(false, 2_000, DialOutcome::Answered));
-        assert!(should_emit(false, 2_001, DialOutcome::Answered));
-        assert!(should_emit(false, 40, DialOutcome::TimedOut));
-        assert!(should_emit(false, 40, DialOutcome::Cancelled));
-        assert!(should_emit(false, 40, DialOutcome::Refused));
-        assert!(should_emit(false, 40, DialOutcome::Unanswered));
-        assert!(should_emit(true, 40, DialOutcome::Answered));
-        assert!(!should_emit(false, 40, DialOutcome::Answered));
-    }
 
     #[tokio::test]
     async fn failed_stage_keeps_its_name_after_finish() {

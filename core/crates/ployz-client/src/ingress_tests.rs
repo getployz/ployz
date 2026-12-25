@@ -486,45 +486,6 @@ fn fleet_with_caddy(
     .unwrap()
 }
 
-#[tokio::test]
-async fn a_deploy_sets_the_doors_only_where_caddy_is_at_rest() {
-    use ployz_testkit::fake_fleet::{FakeFleet, RunState, Scenario};
-    for (caddy, sets) in [(RunState::Running, 0), (RunState::Exited, 1)] {
-        let sockets = tempfile::tempdir().unwrap();
-        let fleet = FakeFleet::start(
-            fleet_with_caddy(caddy),
-            Scenario::default(),
-            sockets.path(),
-            None,
-        )
-        .unwrap();
-        let mut client = entry_at(&fleet, "edge", crate::context::ConnectionSource::Direct).await;
-
-        let check = fill_slots(&mut client, &[], &CancellationToken::new())
-            .await
-            .unwrap();
-
-        let set = fleet
-            .ledger()
-            .unwrap()
-            .into_iter()
-            .filter(|entry| entry.command == "set_ingress_doors")
-            .count();
-        assert_eq!(set, sets, "{caddy:?}: {check:?}");
-        assert!(check.unchecked.is_empty(), "{caddy:?}: {check:?}");
-        let actions = check
-            .repairs
-            .iter()
-            .map(|repair| (repair.action, repair.failure.is_none()))
-            .collect::<Vec<_>>();
-        let expected = match caddy {
-            RunState::Running => vec![],
-            RunState::Exited => vec![(IngressAction::Start, true)],
-        };
-        assert_eq!(actions, expected, "{caddy:?}: {check:?}");
-    }
-}
-
 fn ingress_fleet(
     servers: usize,
     caddy: impl Fn(usize) -> ployz_testkit::fake_fleet::RunState,

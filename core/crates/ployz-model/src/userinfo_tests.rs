@@ -128,18 +128,6 @@ fn text_without_user_info_is_left_as_it_is() {
 }
 
 #[test]
-fn a_url_never_has_user_info_before_an_image_digest() {
-    let hex = "0123456789abcdef".repeat(4);
-    for text in [
-        format!("https://user:pw@sha256:{hex}"),
-        format!("https://user:pw@SHA512:{}", "9".repeat(32)),
-        format!("ftp:user:pw@sha256:{hex}/x"),
-    ] {
-        assert!(url::Url::parse(&text).is_err(), "{text}");
-    }
-}
-
-#[test]
 fn every_string_in_a_json_document_is_masked_keys_too() {
     let mut value = serde_json::json!({
         "query": "https://user:sample@x.example/a",

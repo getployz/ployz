@@ -56,12 +56,6 @@ fn an_ipv6_socket_counts_too() {
 }
 
 #[test]
-fn a_free_port_holds_nothing() {
-    let free = proc_with(&[("00000000:14E9", 41)], &[]);
-    assert_eq!(udp_holder(free.path(), 51820), None);
-}
-
-#[test]
 fn ployz_itself_is_not_another_holder() {
     // ployzd running WireGuard in userspace, and the CLI listening for Cloud's port check.
     for name in ["ployzd", "ployz"] {

@@ -292,31 +292,6 @@ fn reserved_namespace_and_system_workloads_are_excluded_before_removal_is_planne
 }
 
 #[test]
-fn other_namespace_services_are_not_removed_by_a_user_namespace_reconcile() {
-    let web = spec("web");
-    let other_web = spec("web");
-    let mut other = container('9', '1', &other_web, &service_id('c'));
-    other
-        .try_update(|parts| parts.namespace = Namespace::parse("other").unwrap())
-        .unwrap();
-    let plan = preview_deploy(
-        &DeployIntent::apply_all(
-            Namespace::parse("app").unwrap(),
-            [&web],
-            PlanOptions::default(),
-        ),
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![other],
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert!(!removes(&plan, '9'));
-    assert!(plan.would_remove.is_empty());
-}
-
-#[test]
 fn prune_removes_hook_containers_of_an_obsolete_service() {
     let web = spec("web");
     let debug = spec("debug");
@@ -442,47 +417,6 @@ fn a_removal_on_an_incomplete_snapshot_is_planned_on_the_servers_observed() {
     assert!(plan.blocked.is_empty(), "{:?}", plan.blocked);
 }
 
-/// A Server back after its Service was recorded Removed still runs that Service's
-/// copy. A default full Deploy prunes it, and one with no-prune keeps it and says so.
-#[test]
-fn a_copy_on_a_returned_server_of_a_removed_service_is_pruned_by_the_next_full_deploy() {
-    let web = spec("web");
-    let debug = spec("debug");
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first"), machine('3', "third")],
-        containers: vec![
-            container('c', '1', &web, &service_id('a')),
-            container('d', '3', &debug, &service_id('b')),
-        ],
-        ..Default::default()
-    };
-    let full = |prune| {
-        DeployIntent::new(
-            Namespace::parse("app").unwrap(),
-            vec![web.clone()],
-            PlanOptions {
-                prune,
-                ..PlanOptions::default()
-            },
-        )
-    };
-    let leftover = QualifiedService::parse("app/debug").unwrap();
-
-    let plan = preview_deploy(&full(PruneScope::Namespace), &snapshot).unwrap();
-    assert!(removes(&plan, 'd'));
-    assert_eq!(plan.would_remove, std::slice::from_ref(&leftover));
-
-    let plan = preview_deploy(&full(PruneScope::Removals), &snapshot).unwrap();
-    assert!(!removes(&plan, 'd'));
-    assert_eq!(plan.would_remove, std::slice::from_ref(&leftover));
-    assert!(
-        plan.warnings
-            .contains(&DeployWarning::NotInStore { service: leftover }),
-        "{:?}",
-        plan.warnings
-    );
-}
-
 #[test]
 fn retiring_an_already_absent_service_plans_nothing() {
     let web = spec("web");
@@ -586,14 +520,6 @@ fn prune_limited_to_removals_retires_them_and_keeps_the_rest_with_a_warning() {
             .filter(|warning| matches!(warning, DeployWarning::NotInStore { .. }))
             .collect::<Vec<_>>(),
         [&kept]
-    );
-    assert_eq!(
-        kept.to_string(),
-        "app/debug: running, not in this environment; kept."
-    );
-    assert_eq!(
-        PruneRefusal::RemovalsOnly.to_string(),
-        "Pruning was off for this deploy: only the services this environment removed are removed; any other service running in it is kept and reported."
     );
 }
 

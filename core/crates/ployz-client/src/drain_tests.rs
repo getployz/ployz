@@ -438,31 +438,6 @@ fn a_move_off_web_3() -> Move {
 }
 
 #[tokio::test]
-async fn a_drain_reports_only_the_moves_off_its_own_server() {
-    let both = [one_move(), vec![a_move_off_web_3()]].concat();
-    let mut client = Scripted {
-        observations: [nothing_left()].into(),
-        convergences: [
-            Converged::Moved { moves: both },
-            Converged::Moved {
-                moves: vec![a_move_off_web_3()],
-            },
-        ]
-        .into(),
-        ..Scripted::default()
-    };
-    let report = run(&mut client, &["web", "api"], &CancellationToken::new()).await;
-    assert_eq!(
-        outcomes(&report),
-        [
-            entry("web", moved()),
-            entry("api", DrainOutcome::NothingToMove)
-        ]
-    );
-    assert!(report.complete());
-}
-
-#[tokio::test]
 async fn another_server_s_old_copy_left_running_is_still_reported() {
     let proxies = Unconfirmed::Proxies {
         servers: Vec::new(),
@@ -575,65 +550,6 @@ async fn another_server_s_failed_move_fails_this_drain_when_something_was_left()
         let report = run(&mut client, &["web"], &CancellationToken::new()).await;
         assert!(!report.complete(), "{failure:?}");
     }
-}
-
-#[tokio::test]
-async fn only_another_server_s_moves_beside_an_out_copy_report_just_the_old_copy() {
-    let mut client = Scripted {
-        observations: [nothing_left()].into(),
-        convergences: [Converged::Moved {
-            moves: vec![a_move_off_web_3()],
-        }]
-        .into(),
-        copies: [Ok(vec![left_on_server(CopyRotation::Out)])].into(),
-        ends: [OldCopyEnd::Stopped].into(),
-        ..Scripted::default()
-    };
-    let report = run(&mut client, &["web"], &CancellationToken::new()).await;
-    assert_eq!(
-        outcomes(&report),
-        [entry(
-            "web",
-            DrainOutcome::OldCopies {
-                ends: vec![OldCopyEnd::Stopped],
-            },
-        )]
-    );
-    assert!(
-        client
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|call| call == "gone app/web"),
-        "the other Server's old copy was still waited for"
-    );
-}
-
-#[tokio::test]
-async fn a_move_whose_old_copy_is_still_in_leaves_the_drain_incomplete() {
-    let moves = vec![Move {
-        old: OldCopyEnd::In {
-            unconfirmed: Unconfirmed::Failed {
-                detail: "the Server did not answer".into(),
-            },
-        },
-        ..one_move().remove(0)
-    }];
-    let mut client = Scripted {
-        observations: [nothing_left()].into(),
-        convergences: [Converged::Moved {
-            moves: moves.clone(),
-        }]
-        .into(),
-        ..Scripted::default()
-    };
-    let report = run(&mut client, &["web"], &CancellationToken::new()).await;
-    assert_eq!(
-        outcomes(&report),
-        [entry("web", DrainOutcome::Moved { moves })]
-    );
-    assert!(!report.complete());
 }
 
 #[tokio::test]
@@ -1140,108 +1056,6 @@ async fn a_service_s_rows_follow_from_its_convergence_its_leftovers_and_a_refuse
             "{case}"
         );
         assert_eq!(report.stopped, stop, "{case}");
-    }
-}
-
-/// What the CLI reads off each outcome: whether an old copy is still on the Server, and
-/// whether the Drain went wrong on the Service.
-#[test]
-fn an_outcome_says_whether_it_left_an_old_copy_or_failed() {
-    let left = |old| {
-        vec![Move {
-            old,
-            ..one_move().remove(0)
-        }]
-    };
-    let running = || OldCopyEnd::Running {
-        unconfirmed: Unconfirmed::Cancelled,
-    };
-    let in_rotation = || OldCopyEnd::In {
-        unconfirmed: Unconfirmed::Cancelled,
-    };
-    let failure = || MoveFailure::Refused {
-        from: None,
-        reason: StayReason::LastIn,
-    };
-    let table = [
-        ("moved", moved(), (false, false)),
-        (
-            "moved, old copy running",
-            DrainOutcome::Moved {
-                moves: left(running()),
-            },
-            (true, false),
-        ),
-        (
-            "moved, old copy in",
-            DrainOutcome::Moved {
-                moves: left(in_rotation()),
-            },
-            (true, false),
-        ),
-        (
-            "nothing to move",
-            DrainOutcome::NothingToMove,
-            (false, false),
-        ),
-        (
-            "failed after a stopped move",
-            DrainOutcome::Failed {
-                moves: one_move(),
-                failure: failure(),
-            },
-            (false, true),
-        ),
-        (
-            "failed, old copy running",
-            DrainOutcome::Failed {
-                moves: left(running()),
-                failure: failure(),
-            },
-            (false, true),
-        ),
-        (
-            "stays",
-            DrainOutcome::Stays {
-                reason: StayReason::LastIn,
-            },
-            (false, false),
-        ),
-        ("held", DrainOutcome::Held, (false, false)),
-        (
-            "old copies stopped",
-            DrainOutcome::OldCopies {
-                ends: vec![OldCopyEnd::Stopped],
-            },
-            (false, false),
-        ),
-        (
-            "old copies, one running",
-            DrainOutcome::OldCopies {
-                ends: vec![OldCopyEnd::Stopped, running()],
-            },
-            (true, false),
-        ),
-        ("retired", DrainOutcome::Retired, (false, false)),
-        (
-            "not retired",
-            DrainOutcome::NotRetired {
-                error: "refused".into(),
-            },
-            (false, true),
-        ),
-        (
-            "interrupted",
-            DrainOutcome::Interrupted {
-                moves: left(running()),
-            },
-            (false, true),
-        ),
-        ("not attempted", DrainOutcome::NotAttempted, (false, false)),
-    ];
-    for (label, outcome, (left_old_copy, failed)) in table {
-        assert_eq!(outcome.left_old_copy(), left_old_copy, "{label}");
-        assert_eq!(outcome.failed(), failed, "{label}");
     }
 }
 

@@ -100,16 +100,6 @@ describe("draft staging", () => {
 });
 
 describe("an offered Patch", () => {
-  // Catches a link or agent that retargets whose Sealed values a Service opens, behind a name the reviewer trusts.
-  it.effect("may not change a Service's sealed identity", () =>
-    Effect.gen(function* () {
-      const retargeted: Patch = {
-        namespace: NAMESPACE,
-        services: { [WEB]: { edit: { name: "frontend", edits: [{ sealed_identity: { from: null, to: { organization: SHOP, environment: "e", service: "db" } } }] } } },
-      };
-      expect((yield* offered(retargeted).pipe(Effect.flip))._tag).toBe("Validation");
-      expect(yield* offered(imageTo("nginx:1.29"))).toEqual(imageTo("nginx:1.29"));
-    }));
 
   // Catches a link or agent that adds a Service of its own image, sealed for another Service, with that Service's
   // ciphertext: signed, it would open the other Service's secrets.

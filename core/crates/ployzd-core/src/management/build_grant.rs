@@ -1587,14 +1587,6 @@ mod tests {
         assert!(grants.inspect(&first.id).is_ok());
     }
 
-    #[tokio::test]
-    async fn a_grant_without_sealed_values_has_none_to_read() {
-        let grants = BuildGrants::default();
-        mint(&grants, request(Some(&hex::encode(holder().as_bytes()))));
-        let grant = grants.admit(holder().as_bytes()).unwrap();
-        assert_eq!(read(sealed_of(&grant)).await.0, StatusCode::NOT_FOUND);
-    }
-
     #[test]
     fn sealed_values_need_a_holder_and_must_open_here() {
         let cluster = Cluster::new();

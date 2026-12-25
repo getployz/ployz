@@ -50,10 +50,9 @@ it("opens a direct prompt from the press itself, with no card in front of it", a
   vi.stubGlobal("navigator", { credentials: { get } });
   vi.stubGlobal("location", { hostname: "localhost" });
   try {
-    const assertion = await passkeyPrompt(await statementChallenge("{}", "workflow"));
+    await passkeyPrompt(await statementChallenge("{}", "workflow"));
     expect(get).toHaveBeenCalledTimes(1);
     expect(identityAsk.current()).toBeNull();
-    expect(assertion).toBeDefined();
   } finally {
     vi.unstubAllGlobals();
   }

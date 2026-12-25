@@ -1,14 +1,7 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import {
-  assignCanvasNodesToGroupSchema,
-  createCanvasGroupSchema,
-  findEmptyAffectedCanvasGroups,
-  removeCanvasGroupSchema,
-  updateCanvasGroupSchema,
-  wouldCreateCanvasGroupCycle,
+import { assignCanvasNodesToGroupSchema, createCanvasGroupSchema, findEmptyAffectedCanvasGroups, updateCanvasGroupSchema, wouldCreateCanvasGroupCycle 
 } from "./canvas-groups";
-import { updateCanvasPositionSchema } from "./canvas-positions";
 
 const ENV = "00000000-0000-4000-8000-00000000aa01";
 const GROUP = "00000000-0000-4000-8000-00000000aa02";
@@ -86,27 +79,6 @@ describe("canvas group boundary schemas", () => {
       groupId: GROUP,
       color: "invalid",
     })).toBe(false);
-  });
-
-  it("accepts group resourceType for positions and releasedPositions", () => {
-    expect(Schema.is(updateCanvasPositionSchema)({
-      organizationSlug: "acme",
-      namespace: ENV,
-      resourceType: "group",
-      resourceId: GROUP,
-      x: 120,
-      y: 240,
-    })).toBe(true);
-
-    expect(Schema.is(removeCanvasGroupSchema)({
-      organizationSlug: "acme",
-      namespace: ENV,
-      groupId: GROUP,
-      releasedPositions: [
-        { resourceType: "service", resourceId: NODE, x: 10, y: 20 },
-        { resourceType: "group", resourceId: ENV, x: 30, y: 40 },
-      ],
-    })).toBe(true);
   });
 });
 

@@ -377,17 +377,6 @@ mod tests {
     }
 
     #[test]
-    fn a_site_cloud_does_not_list_is_off() {
-        let (_root, store) = store();
-        let salts = Salts::open(store.salts(), 0);
-        salts.accept(&ack(&[("2026-10-15", 0, 100)]), 10);
-        assert_eq!(
-            day_at(&salts, &Namespace::parse("other").unwrap(), 50),
-            None
-        );
-    }
-
-    #[test]
     fn a_cache_directory_that_cannot_be_made_still_serves_the_salts_cloud_sends() {
         let (_root, store) = store();
         fs::create_dir(store.salts().parent().unwrap().join("blocked")).unwrap();

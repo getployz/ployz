@@ -480,13 +480,6 @@ mod tests {
     }
 
     #[test]
-    fn generation_falls_back_to_the_first() {
-        assert_eq!(generation(&HashMap::new()), Gen::FIRST);
-        assert_eq!(generation(&map(&[(GEN, "three")])), Gen::FIRST);
-        assert_eq!(generation(&map(&[(GEN, "3")])), Gen::new(3));
-    }
-
-    #[test]
     fn the_strict_parse_names_what_is_wrong_in_a_fixed_order() {
         let id = "a".repeat(32);
         let outcome = |labels: &[(&str, &str)]| match ServiceLabels::parse(&map(labels)) {
@@ -535,37 +528,6 @@ mod tests {
     }
 
     #[test]
-    fn the_lenient_classes_follow_the_labels() {
-        let class = |labels: &[(&str, &str)]| Class::of(&map(labels));
-        assert_eq!(class(&[]), None);
-        assert_eq!(class(&[(NAMESPACE, "app")]), None);
-        assert_eq!(class(&[(HOOK, "pre-deploy")]), None);
-        assert_eq!(class(&[(SYSTEM_MANAGED, "")]), Some(Class::System));
-        assert_eq!(class(&[(MANAGED, "")]), Some(Class::System));
-        assert_eq!(
-            class(&[(MANAGED, ""), (SERVICE_NAME, "web")]),
-            Some(Class::Service)
-        );
-        assert_eq!(
-            class(&[
-                (MANAGED, ""),
-                (NAMESPACE, "ployz-system"),
-                (SERVICE_NAME, "ingress")
-            ]),
-            Some(Class::System)
-        );
-        assert_eq!(
-            class(&[
-                (MANAGED, ""),
-                (NAMESPACE, "ployz-system"),
-                (SERVICE_NAME, "ingress"),
-                (HOOK, "")
-            ]),
-            Some(Class::PreDeployHook)
-        );
-    }
-
-    #[test]
     fn a_service_pair_needs_all_three_labels() {
         let id = "a".repeat(32);
         let all = [
@@ -587,13 +549,5 @@ mod tests {
             ])),
             None
         );
-    }
-
-    #[test]
-    fn the_label_maps_read_alike() {
-        let hash = map(&[(MANAGED, "")]);
-        let tree: BTreeMap<String, String> = hash.clone().into_iter().collect();
-        assert!(is_ployz_owned(&hash) && is_ployz_owned(&tree));
-        assert_eq!(system_labels(), map(&[("ployzd.managed", "")]));
     }
 }

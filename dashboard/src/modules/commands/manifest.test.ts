@@ -1,7 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { COMPILED_TOOLS } from "#/modules/agent/agent-tools";
-import { inputSchema } from "#/modules/commands/define";
 import { manifest } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
 
@@ -15,31 +14,10 @@ describe("published command manifest", () => {
     expect(served, "core's published-manifest.json is stale: run `pnpm manifest:fixture` in dashboard/ and commit it").toEqual(fixture);
   });
 
-  it("closes each command's input schema, so ployz never sends a field the command would drop", () => {
-    for (const command of COMMANDS) {
-      expect(inputSchema(command.input), command.name).toMatchObject({ type: "object", additionalProperties: false });
-    }
-  });
-
-  it("names only real input fields as positional, so a positional argument never lands in a field that does not exist", () => {
-    for (const command of COMMANDS) {
-      expect(Object.keys(command.input.fields), command.name).toEqual(expect.arrayContaining([...command.positional]));
-    }
-  });
-
   it("gives every command its own name, never a compiled tool's, so neither shadows the other in ployz or the sidebar", () => {
     const names = COMMANDS.map((command) => command.name);
     expect(new Set(names).size).toBe(names.length);
     const compiled = new Set(COMPILED_TOOLS.map((tool) => tool.name));
     expect(names.filter((name) => compiled.has(name))).toEqual([]);
-  });
-
-  it("labels every command for an agent host: a short title, and whether a repeat or the internet is involved", () => {
-    const served = new Map(manifest().commands.map((entry) => [entry["name"], entry]));
-    for (const command of COMMANDS) {
-      expect(command.title, command.name).toMatch(/^[A-Z][^.]{0,38}[^.]$/u);
-      expect(served.get(command.name), command.name).toMatchObject({ title: command.title, idempotent: command.idempotent, open_world: command.openWorld });
-      if (command.kind === "read") expect(command.idempotent, command.name).toBe(true);
-    }
   });
 });

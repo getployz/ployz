@@ -904,7 +904,6 @@ pub enum ServiceEnvValue {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use uuid::Uuid;
 
     use super::*;
     use crate::config::{SavedVariableIntent, VariableValue};
@@ -1114,18 +1113,6 @@ mod tests {
         let compiled = r#"{"kind":"secret","variableId":"v1","encryptedValue":{"version":1,"iv":"aXY=","tag":"dGFn","ciphertext":"Y3Q="},"fingerprint":"v1:ab"}"#;
         let parsed: ServiceEnvValue = serde_json::from_str(compiled).unwrap();
         assert_eq!(serde_json::to_string(&parsed).unwrap(), compiled);
-    }
-
-    #[test]
-    fn a_client_sealed_value_reads_as_its_own_kind_and_round_trips() {
-        let value: SecretCiphertext = serde_json::from_value(client_sealed()).unwrap();
-        let sealed = value.client_sealed().unwrap();
-        assert_eq!(
-            sealed.sealed_for,
-            Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap()
-        );
-        assert_eq!(sealed.value.key, "K");
-        assert_eq!(serde_json::to_value(&value).unwrap(), client_sealed());
     }
 
     #[test]

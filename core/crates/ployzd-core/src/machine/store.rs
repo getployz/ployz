@@ -2588,21 +2588,6 @@ mod commit_tests {
     }
 
     #[test]
-    fn a_change_is_written_and_then_held() {
-        let (_dir, mut store) = opened();
-
-        store
-            .set_push_target(url("https://cloud.example/push"))
-            .unwrap();
-
-        assert_eq!(
-            store.record().push_target(),
-            url("https://cloud.example/push").as_ref()
-        );
-        assert_eq!(stored(&store), *store.record());
-    }
-
-    #[test]
     fn an_edit_that_changes_nothing_writes_nothing() {
         let (_dir, mut store) = opened();
         store

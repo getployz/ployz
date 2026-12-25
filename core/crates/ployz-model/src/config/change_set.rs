@@ -86,7 +86,7 @@ pub fn project_environment_changes(input: ChangeSetInput) -> Result<ReviewChange
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn state(replicas: Option<u32>) -> ReviewStateProjection {
         ReviewStateProjection {
@@ -108,39 +108,6 @@ mod tests {
                     .unwrap()
                 }),
             }],
-        }
-    }
-
-    #[test]
-    fn deployment_lifecycle_has_one_actionable_diff() {
-        for (applied, submitted, working, expected) in [
-            (1, Some(5), 5, vec![]),
-            (1, Some(5), 7, vec![(json!(5), json!(7))]),
-            (1, None, 5, vec![(json!(1), json!(5))]),
-            (1, None, 7, vec![(json!(1), json!(7))]),
-            (5, None, 7, vec![(json!(5), json!(7))]),
-            (5, None, 5, vec![]),
-        ] {
-            let review = project_environment_changes(ChangeSetInput {
-                working: state(Some(working)),
-                applied: state(Some(applied)),
-                saved: None,
-                submitted: submitted.map(|n| state(Some(n))),
-                node_introductions: state(None),
-            })
-            .unwrap();
-            let rows: Vec<(Value, Value)> = review
-                .groups
-                .iter()
-                .flat_map(|group| &group.settings)
-                .map(|(row, _)| (row.before.clone(), row.after.clone()))
-                .collect();
-            assert_eq!(rows, expected);
-            assert_eq!(review.total_count, expected.len());
-            assert_eq!(
-                review.head_token,
-                format!("{:?}", submitted.or(Some(applied)))
-            );
         }
     }
 

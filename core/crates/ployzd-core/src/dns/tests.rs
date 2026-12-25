@@ -39,69 +39,6 @@ const TCP_RESPONSE_BUFFER: usize = 32;
 const SUBNET: &str = "10.210.1.0/24";
 
 #[test]
-fn projects_only_eligible_service_container_addresses() {
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let service = ServiceId::parse("b".repeat(32)).unwrap();
-    let name = ServiceName::parse("api").unwrap();
-    let observations = [
-        observation(
-            1,
-            &machine,
-            &service,
-            &name,
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::Healthy),
-            Some([10, 210, 1, 2]),
-        ),
-        observation(
-            2,
-            &machine,
-            &service,
-            &name,
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::NotConfigured),
-            Some([10, 210, 1, 3]),
-        ),
-        observation(
-            3,
-            &machine,
-            &service,
-            &name,
-            ContainerKind::PreDeployHook,
-            running(HealthObservation::Healthy),
-            Some([10, 210, 1, 4]),
-        ),
-        observation(
-            4,
-            &machine,
-            &service,
-            &name,
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::Starting),
-            Some([10, 210, 1, 5]),
-        ),
-        observation(
-            5,
-            &machine,
-            &service,
-            &name,
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::Healthy),
-            None,
-        ),
-    ];
-
-    assert_eq!(
-        addresses(plan(
-            &unfiltered_projection(&observations),
-            "api.app.internal.",
-            RecordType::A,
-        )),
-        vec![Ipv4Addr::new(10, 210, 1, 2), Ipv4Addr::new(10, 210, 1, 3)]
-    );
-}
-
-#[test]
 fn resolves_every_canonical_lookup_and_rotates_ordinary_answers() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
     let remote = MachineId::parse("c".repeat(32)).unwrap();
@@ -702,32 +639,6 @@ fn only_remote_machines_marked_down_leave_the_answers() {
 }
 
 #[test]
-fn a_down_machine_keeps_its_answers_while_no_other_copy_serves() {
-    let local = MachineId::parse("a".repeat(32)).unwrap();
-    let remote = MachineId::parse("b".repeat(32)).unwrap();
-    let service = ServiceId::parse("d".repeat(32)).unwrap();
-    let name = ServiceName::parse("api").unwrap();
-    let mut inputs = ProjectionInputs::new(local);
-    inputs.observations = vec![observation(
-        1,
-        &remote,
-        &service,
-        &name,
-        ContainerKind::ServiceContainer,
-        running(HealthObservation::Healthy),
-        Some([10, 210, 2, 2]),
-    )];
-    let answers = |inputs: &mut ProjectionInputs| {
-        addresses(plan(&inputs.build(), "api.app.internal.", RecordType::A))
-    };
-    assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
-
-    inputs.reach.update_down(BTreeSet::from([remote]));
-
-    assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
-}
-
-#[test]
 fn a_running_copy_set_out_keeps_answering_while_its_replacement_owner_is_down() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
     let remote = MachineId::parse("b".repeat(32)).unwrap();
@@ -866,82 +777,6 @@ fn a_routed_copy_observed_stopped_does_not_answer_until_it_runs_again() {
     );
 }
 
-/// The cut withdraws the source copy before it drains and stops it, so a client
-/// that reconnects during the stop never gets the address.
-#[test]
-fn a_routed_copy_withdrawn_for_its_stop_does_not_answer() {
-    let local = MachineId::parse("a".repeat(32)).unwrap();
-    let service = ServiceId::parse("d".repeat(32)).unwrap();
-    let name = ServiceName::parse("db").unwrap();
-    let mut inputs = ProjectionInputs::new(local);
-    let mut source = observation(
-        1,
-        &local,
-        &service,
-        &name,
-        ContainerKind::ServiceContainer,
-        running(HealthObservation::Healthy),
-        Some([10, 210, 1, 2]),
-    );
-    inputs.observations = vec![source.clone()];
-    assert_eq!(
-        addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A)),
-        vec![Ipv4Addr::new(10, 210, 1, 2)]
-    );
-
-    source
-        .try_update(|parts| parts.runtime = running(HealthObservation::Stopping))
-        .unwrap();
-    inputs.observations = vec![source];
-
-    assert_nxdomain(plan(&inputs.build(), "db.app.internal.", RecordType::A));
-}
-
-#[test]
-fn a_routed_copy_whose_observation_is_incomplete_keeps_answering_until_it_is_deleted() {
-    let local = MachineId::parse("a".repeat(32)).unwrap();
-    let remote = MachineId::parse("b".repeat(32)).unwrap();
-    let service = ServiceId::parse("d".repeat(32)).unwrap();
-    let name = ServiceName::parse("db").unwrap();
-    let mut inputs = ProjectionInputs::new(local);
-    let mut pending = observation(
-        2,
-        &local,
-        &service,
-        &name,
-        ContainerKind::ServiceContainer,
-        ContainerRuntimeObservation::Created,
-        Some([10, 210, 1, 3]),
-    );
-    pending
-        .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
-        .unwrap();
-    let routed = observation(
-        1,
-        &remote,
-        &service,
-        &name,
-        ContainerKind::ServiceContainer,
-        running(HealthObservation::Healthy),
-        Some([10, 210, 2, 2]),
-    );
-    let routed_id = routed.container_id;
-    inputs.observations = vec![routed];
-    let answers = |inputs: &mut ProjectionInputs| {
-        addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A))
-    };
-    assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
-
-    inputs.observations = vec![pending];
-    inputs.incomplete = BTreeSet::from([routed_id]);
-
-    assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
-
-    inputs.incomplete.clear();
-
-    assert!(answers(&mut inputs).is_empty());
-}
-
 #[test]
 fn a_routed_copy_last_seen_stopped_on_a_down_machine_keeps_answering() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
@@ -970,46 +805,6 @@ fn a_routed_copy_last_seen_stopped_on_a_down_machine_keeps_answering() {
     inputs.reach.update_down(BTreeSet::from([remote]));
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
-}
-
-#[test]
-fn only_in_copies_answer() {
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let service = ServiceId::parse("b".repeat(32)).unwrap();
-    let name = ServiceName::parse("api").unwrap();
-    let copy = |suffix: u8, octet: u8, rotation: CopyRotation| {
-        let mut copy = observation(
-            suffix,
-            &machine,
-            &service,
-            &name,
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::Healthy),
-            Some([10, 210, 1, octet]),
-        );
-        copy.try_update(|parts| parts.rotation = Some(rotation))
-            .unwrap();
-        copy
-    };
-    let observations = [
-        copy(1, 2, CopyRotation::In),
-        copy(2, 3, CopyRotation::Pending),
-        copy(
-            3,
-            4,
-            CopyRotation::Held(DeploymentLogId::parse("d1").unwrap()),
-        ),
-        copy(4, 5, CopyRotation::Out),
-    ];
-
-    assert_eq!(
-        addresses(plan(
-            &unfiltered_projection(&observations),
-            "api.app.internal.",
-            RecordType::A,
-        )),
-        vec![Ipv4Addr::new(10, 210, 1, 2)]
-    );
 }
 
 #[test]

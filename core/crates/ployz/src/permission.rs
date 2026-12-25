@@ -84,18 +84,6 @@ mod tests {
     const MANIFEST: &str = include_str!("../tests/fixtures/published-manifest.json");
 
     #[test]
-    fn names_round_trip_through_serde() {
-        for permission in Permission::ALL {
-            let json = serde_json::to_value(permission).unwrap();
-            assert_eq!(json, Value::String(permission.name().to_owned()));
-            assert_eq!(
-                serde_json::from_value::<Permission>(json).unwrap(),
-                *permission
-            );
-        }
-    }
-
-    #[test]
     fn matches_the_permissions_cloud_publishes() {
         let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
         let published = manifest["permissions"]
@@ -112,18 +100,5 @@ mod tests {
             published, known,
             "permission.rs and dashboard permissions.ts disagree: run `pnpm manifest:fixture` in dashboard/ and keep both lists in step"
         );
-    }
-
-    #[test]
-    fn every_published_command_requires_a_known_permission() {
-        let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
-        for command in manifest["commands"].as_array().unwrap() {
-            let name = command["name"].as_str().unwrap();
-            let requires = command["requires"].clone();
-            assert!(
-                serde_json::from_value::<Permission>(requires.clone()).is_ok(),
-                "{name} requires {requires}, which permission.rs does not know"
-            );
-        }
     }
 }

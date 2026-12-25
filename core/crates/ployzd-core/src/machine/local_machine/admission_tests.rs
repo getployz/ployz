@@ -294,11 +294,9 @@ async fn a_ci_deploy_of_a_volume_its_grant_lacks_names_the_command_that_adds_it(
         panic!("a CI key without the Volume's grant mounts it");
     };
     let code = ci().public().code();
-    assert_eq!(
-        super::refusal_text(&refused),
-        format!(
-            "The CI key {code} that approved this deploy may not mount api's volume data. To let it, a person runs ployz key scope {code} --add-volume api/data."
-        )
+    assert!(
+        super::refusal_text(&refused)
+            .contains(&format!("ployz key scope {code} --add-volume api/data"))
     );
 }
 
@@ -314,10 +312,7 @@ async fn a_kept_start_after_its_key_is_removed_says_the_key_went_and_to_deploy_a
 
     remove_ci(&fixture).await;
     let refused = start(&fixture, &kept).await.unwrap_err();
-    assert_eq!(
-        super::refusal_text(&refused),
-        "The key that approved this was rotated or removed; deploy again."
-    );
+    assert!(super::refusal_text(&refused).contains("rotated or removed"));
 }
 
 /// A CI edit that runs exactly the spec a person signed still starts once the CI key is

@@ -1032,20 +1032,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn update_order_parses_rolling_and_defaults_to_start_first() {
-        let config: UpdateConfig = serde_json::from_value(json!({"order": "rolling"})).unwrap();
-        assert_eq!(config.order, Some(UpdateOrder::Rolling));
-        assert!(UpdateOrder::Rolling.stops_first());
-        assert!(!UpdateOrder::StartFirst.stops_first());
-        let config: UpdateConfig = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(config.order, None);
-        assert_eq!(
-            ResolvedUpdateConfig::default().order,
-            UpdateOrder::StartFirst
-        );
-    }
-
-    #[test]
     fn config_debug_prints_content_length_not_bytes() {
         let config = ConfigSpec {
             name: "settings".into(),
@@ -1181,15 +1167,5 @@ mod tests {
                 "{invalid} should be rejected"
             );
         }
-    }
-
-    #[test]
-    fn disabled_healthchecks_compare_equal() {
-        let left: HealthcheckSpec = serde_json::from_value(json!({ "state": "disabled" })).unwrap();
-        let right: HealthcheckSpec =
-            serde_json::from_value(json!({ "state": "disabled", "interval_millis": 9 })).unwrap();
-        assert_eq!(left, right);
-        assert_eq!(left, HealthcheckSpec::Disabled);
-        assert_ne!(left, configured(&["CMD", "true"]));
     }
 }

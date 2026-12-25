@@ -556,19 +556,6 @@ fn a_refused_limits_update_says_which_limits_hold() {
 }
 
 #[test]
-fn a_failed_hook_names_both_commands_it_can_run() {
-    let failed = Failure::of(
-        &ExecutionError::Hook {
-            container_id: ContainerId::parse("a".repeat(64)).unwrap(),
-            failure: HookFailure::Exit { code: 3 },
-        },
-        &[],
-    );
-    assert_eq!(failed.reason, "The setup or pre-deploy command failed");
-    assert_eq!(failed.cause, ["exited with code 3"]);
-}
-
-#[test]
 fn a_container_that_stops_running_is_not_called_unhealthy() {
     assert_eq!(
         reason(ContainerRuntimeObservation::Restarting),

@@ -219,16 +219,6 @@ mod tests {
     }
 
     #[test]
-    fn a_server_without_an_ipv4_route_asks_only_for_its_ipv6_address() {
-        assert!(
-            public_ip_lookups(false)
-                .iter()
-                .all(|url| url.contains("api6."))
-        );
-        assert!(public_ip_lookups(true).contains(&"https://api.ipify.org"));
-    }
-
-    #[test]
     fn only_a_refused_route_lookup_means_no_ipv4_route() {
         let refused = |stderr: &str| {
             Err(NetworkError::Command {

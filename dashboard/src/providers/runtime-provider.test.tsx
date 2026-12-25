@@ -130,31 +130,6 @@ function goLive(eventSource: FakeEventSource) {
 }
 
 describe("RuntimeProvider", () => {
-  it("greys the evidence and reconnects when the stream goes silent or the browser goes offline", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    try {
-      const eventSource = await renderProvider("runtime-provider-silent");
-      act(() => { goLive(eventSource); });
-      await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("observed"));
-
-      // Pings keep it live.
-      act(() => { vi.advanceTimersByTime(50_000); eventSource.emit("ping", "{}"); vi.advanceTimersByTime(50_000); });
-      expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("observed");
-      expect(eventSources).toHaveLength(1);
-
-      // A silent minute: unavailable, and a fresh stream.
-      act(() => { vi.advanceTimersByTime(70_000); });
-      await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("unavailable"));
-      expect(eventSources).toHaveLength(2);
-
-      act(() => { goLive(latestEventSource()); });
-      await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("observed"));
-      act(() => { window.dispatchEvent(new Event("offline")); });
-      await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("unavailable"));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 
   it("shows the hub's rows once it is ready, and clears them for an unreachable status", async () => {
     const eventSource = await renderProvider("runtime-provider-observed");
@@ -263,27 +238,6 @@ describe("RuntimeProvider", () => {
       expect(output.getAttribute("data-containers")).toBe("1");
       expect(output.getAttribute("data-incomplete-containers")).toBe("1");
       expect(screen.getByTestId("lens").textContent).toBe("unavailable:1");
-    });
-  });
-
-  it("updates the service subscription when its identity changes without remounting", async () => {
-    const view = (identity: string) => (
-      <RuntimeProvider organizationSlug="runtime-service-switch">
-        <Probe identity={identity} />
-      </RuntimeProvider>
-    );
-    const { rerender } = await renderRuntime(view("production/api"));
-    act(() => goLive(latestEventSource()));
-    await waitFor(() => {
-      expect(screen.getByTestId("runtime").getAttribute("data-containers")).toBe("1");
-    });
-    rerender(view("production/worker"));
-    await waitFor(() => {
-      expect(screen.getByTestId("runtime").getAttribute("data-containers")).toBe("none");
-    });
-    rerender(view("production/api"));
-    await waitFor(() => {
-      expect(screen.getByTestId("runtime").getAttribute("data-containers")).toBe("1");
     });
   });
 

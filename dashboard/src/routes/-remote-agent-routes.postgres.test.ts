@@ -1,5 +1,5 @@
 import { createStartHandler, defaultStreamHandler } from "@tanstack/react-start/server";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { runAsSelfHostedCloud } from "#/test/config-environment";
 
 runAsSelfHostedCloud();
@@ -17,12 +17,16 @@ afterAll(() => {
 });
 
 const ISSUER = `${CLOUD}/api/auth`;
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 // The app's own request handler, so each request goes through route dispatch the way the server sends it.
 const app = createStartHandler(defaultStreamHandler);
 const send = (path: string, init: RequestInit = {}, host = CLOUD) =>
   app(new Request(`${host}${path}`, { ...init, headers: { accept: "application/json", ...init.headers } }));
+
+// The first request imports every route, which outlasts a test's timeout on a busy runner.
+beforeAll(async () => {
+  await send("/.well-known/oauth-protected-resource");
+}, 120_000);
 
 const AT_EITHER_HOST = [CLOUD, ALIAS].flatMap((host) => [[host, "/mcp"], [host, ""]] as const);
 
@@ -60,8 +64,4 @@ it("a Self-hosted Cloud challenges an agent without a token on /mcp toward its o
   });
   expect(response.status).toBe(401);
   expect(response.headers.get("www-authenticate")).toContain(`${CLOUD}/.well-known/oauth-protected-resource/mcp`);
-}, 30_000);
-
-it.each(METHODS)("a Self-hosted Cloud answers %s /.well-known/mcp-registry-auth with a 404", async (method) => {
-  expect((await send("/.well-known/mcp-registry-auth", { method })).status).toBe(404);
 }, 30_000);

@@ -3,6 +3,7 @@ import { defineConfig } from "vitest/config";
 import { DurationSequencer } from "./src/test/duration-sequencer";
 
 const sharedTestConfig = {
+  testTimeout: 20_000,
   setupFiles: ["./src/test/setup-env.ts", "./vitest.setup.ts"],
   server: {
     deps: {

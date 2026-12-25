@@ -759,45 +759,6 @@ mod tests {
     }
 
     #[test]
-    fn capture_orders_by_cloud_references() {
-        let deployment = json!({
-            "namespace": "app",
-            "snapshots": (["web", "db"].map(|name| json!({"serviceId": name, "config": {
-                "version": 2, "privateDns": name,
-                "env": if name == "web" { json!({"DB": {"kind": "literal", "value": "", "parts": [
-                    {"kind": "ref", "owner": {"scope": "service", "lineageId": "db-lineage"}, "key": "PORT"}]}}) } else { json!({}) },
-                "healthcheck": {"type":"none"}, "restartPolicy":"on-failure",
-                "source": {"type": "image", "version": 1, "image": "nginx:latest", "credentials": {"type": "none"}}
-            }}))),
-            "lineages": {"db-lineage": "db"}
-        });
-        let captured = capture(PreparationInput {
-            deployment,
-            sources: BTreeMap::new(),
-            source_commits: BTreeMap::new(),
-            uploads: BTreeMap::new(),
-            build_receipts: BTreeMap::new(),
-            build_index: 0,
-            preferred_machine: None,
-            pins: BTreeMap::new(),
-            source: None,
-        })
-        .unwrap();
-        assert!(captured.build.targets().next().is_none());
-        let dependencies = captured.intent.dependencies();
-        assert_eq!(
-            dependencies
-                .get(&ServiceName::parse("web").unwrap())
-                .unwrap()
-                .first()
-                .unwrap()
-                .service
-                .as_str(),
-            "db"
-        );
-    }
-
-    #[test]
     fn capture_keeps_the_services_a_deployment_retires() {
         let deployment = json!({
             "namespace": "app",

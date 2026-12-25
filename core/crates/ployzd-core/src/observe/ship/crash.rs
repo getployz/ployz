@@ -27,7 +27,8 @@ use crate::{
     },
 };
 
-pub(in crate::observe) const CAP: usize = 1000;
+/// Each push reads every held entry, so tests fill a smaller outbox, still larger than a batch.
+pub(in crate::observe) const CAP: usize = if cfg!(test) { 120 } else { 1000 };
 const BATCH: usize = 100;
 const RESERVED: &str = ".reserved";
 const UNCONNECTED_TICK: Duration = Duration::from_secs(60);

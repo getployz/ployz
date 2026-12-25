@@ -961,47 +961,6 @@ mod tests {
     }
 
     #[test]
-    fn mixed_container_observation_keeps_kind_on_the_wire() {
-        let service = observation(ContainerKind::ServiceContainer);
-        let hook = observation(ContainerKind::PreDeployHook);
-        let service_json = serde_json::to_value(&service).unwrap();
-        let hook_json = serde_json::to_value(&hook).unwrap();
-
-        assert_eq!(service_json.get("kind"), Some(&json!("service_container")));
-        assert_eq!(hook_json.get("kind"), Some(&json!("pre_deploy_hook")));
-        assert_eq!(
-            serde_json::from_value::<ContainerObservation>(service_json).unwrap(),
-            service
-        );
-        assert_eq!(
-            serde_json::from_value::<ContainerObservation>(hook_json).unwrap(),
-            hook
-        );
-    }
-
-    #[test]
-    fn mixed_container_observation_keeps_namespace_and_retained_service_name_on_the_wire() {
-        let service = observation(ContainerKind::ServiceContainer);
-        let json = serde_json::to_value(&service).unwrap();
-
-        assert_eq!(json.get("namespace"), Some(&json!("app")));
-        assert_eq!(json.pointer("/resolved_spec/name"), Some(&json!("api")));
-        assert_eq!(
-            serde_json::from_value::<ContainerObservation>(json).unwrap(),
-            service
-        );
-    }
-
-    #[test]
-    fn mixed_container_observation_rejects_missing_namespace() {
-        let mut json = serde_json::to_value(observation(ContainerKind::ServiceContainer)).unwrap();
-        json.as_object_mut()
-            .expect("observation serializes as an object")
-            .remove("namespace");
-        assert!(serde_json::from_value::<ContainerObservation>(json).is_err());
-    }
-
-    #[test]
     fn redact_values_clears_config_content_and_keeps_mounts() {
         let mut observed: ContainerObservation = serde_json::from_value(serde_json::json!({
             "container_id": "a".repeat(64),

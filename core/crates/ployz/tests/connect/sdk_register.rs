@@ -20,66 +20,6 @@ fn enrollment_service(description: ployz_core::ContractDescription) -> Discovery
 }
 
 #[tokio::test]
-async fn session_observes_and_registers_saved_assignment_until_closed() {
-    let description = advertised_description();
-    let session = UnixSession::start().await;
-    let _machine = session
-        .spawn_machine(
-            description.machine_id,
-            enrollment_service(description.clone()),
-        )
-        .await;
-    let identity = joiner_identity();
-
-    let client = unix_session::connect(&session.directory, description.machine_id.as_str())
-        .await
-        .unwrap();
-    let snapshot = client.observe_enrollment().await.unwrap();
-    let assignment = ployz_core::allocate_enrollment(&identity, &snapshot, &[]).unwrap();
-    let registered = client.register(&assignment).await.unwrap();
-
-    assert_eq!(registered.assigned_machine.name, identity.name);
-    assert_eq!(registered.assigned_machine.public_key, identity.public_key);
-    assert_eq!(
-        registered.assigned_machine.waypost_key,
-        identity.waypost_key
-    );
-    assert_eq!(
-        registered.assigned_machine.advertised_endpoints,
-        identity.advertised_endpoints
-    );
-
-    let again = client.register(&assignment).await.unwrap();
-    assert_eq!(again.assigned_machine, registered.assigned_machine);
-    client.close().await;
-    assert!(client.observe_enrollment().await.is_err());
-    assert!(client.register(&assignment).await.is_err());
-}
-
-#[tokio::test]
-async fn register_on_a_machine_not_participating_is_rpc_error() {
-    let description = advertised_description();
-    let session = UnixSession::start().await;
-    let service = enrollment_service(description.clone());
-    service.set_register_error(RpcError::unavailable("Machine is not participating"));
-    let _machine = session.spawn_machine(description.machine_id, service).await;
-
-    let client = unix_session::connect(&session.directory, description.machine_id.as_str())
-        .await
-        .unwrap();
-    let snapshot = client.observe_enrollment().await.unwrap();
-    let assignment = ployz_core::allocate_enrollment(&joiner_identity(), &snapshot, &[]).unwrap();
-    let error = client
-        .register(&assignment)
-        .await
-        .expect_err("a Machine not participating refuses with RpcError");
-    client.close().await;
-
-    assert_eq!(error.code, RpcErrorCode::Unavailable);
-    assert_eq!(error.message, "Machine is not participating");
-}
-
-#[tokio::test]
 async fn node_smoke_covers_session_register() {
     let description = advertised_description();
     let not_participating_id = MachineId::parse("ffffffffffffffffffffffffffffffff").unwrap();

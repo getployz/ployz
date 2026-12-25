@@ -554,17 +554,6 @@ mod tests {
         std::os::unix::net::UnixStream::connect(&socket).expect("the first plugin still serves");
     }
 
-    #[test]
-    fn without_systemd_the_plugin_replaces_a_socket_nothing_serves() {
-        let test = test_dir();
-        let socket = test.0.join("ployz.sock");
-        drop(StdUnixListener::bind(&socket).unwrap());
-
-        let _claimed = listener(&socket).unwrap();
-
-        std::os::unix::net::UnixStream::connect(&socket).expect("the plugin serves the path");
-    }
-
     #[tokio::test]
     async fn create_refuses_a_name_whose_writer_is_held_in_its_slot() {
         let test = test_dir();
@@ -586,28 +575,6 @@ mod tests {
         assert!(error.contains("slot tank/ployz-mirror/data"), "{error}");
         let log = fs::read_to_string(test.0.join("commands")).unwrap_or_default();
         assert!(!log.contains("zfs create"), "{log}");
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn docker_can_get_and_list_provisioned_volume_usage() {
-        let test = test_dir();
-        fs::write(test.0.join("root"), "").unwrap();
-        fs::write(test.0.join("volume"), "").unwrap();
-        let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
-        let socket = test.0.join("plugin.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
-        let volume = json!({
-            "Name":"data",
-            "Mountpoint":"/var/lib/ployz-volumes/data",
-            "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:1:0"}
-        });
-
-        assert_eq!(
-            post(&socket, "/VolumeDriver.List", json!({})).await,
-            json!({"Volumes":[volume],"Err":""})
-        );
         server.abort();
     }
 

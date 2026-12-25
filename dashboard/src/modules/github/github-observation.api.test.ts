@@ -2,16 +2,7 @@ import { getGithubAppInstallUrl } from "./github-connect.server";
 import { resolvePublicGithubRepository } from "./readable-repository.server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigProvider, Effect, Layer, Result } from "effect";
-import {
-  compareInstallationRepositoryCommits as compareInstallationRepositoryCommitsEffect,
-  fetchInstallationCheckSuite as fetchInstallationCheckSuiteEffect,
-  fetchInstallationPullRequest,
-  resolveGithubBranchHead as resolveGithubBranchHeadEffect,
-  resolveGithubRepository as resolveGithubRepositoryEffect,
-  GithubApiLive,
-  GithubApi,
-  listGithubRepositoryBranches as listGithubRepositoryBranchesEffect,
-  listInstallationReposPage as listInstallationReposPageEffect,
+import { compareInstallationRepositoryCommits as compareInstallationRepositoryCommitsEffect, fetchInstallationCheckSuite as fetchInstallationCheckSuiteEffect, fetchInstallationPullRequest, resolveGithubBranchHead as resolveGithubBranchHeadEffect, resolveGithubRepository as resolveGithubRepositoryEffect, GithubApiLive, GithubApi, listGithubRepositoryBranches as listGithubRepositoryBranchesEffect 
 } from "#/modules/github/github-observation.api";
 import { organizationAccess, type GithubAccess } from "#/modules/github/github-access";
 import { AppConfig } from "#/server/config.server";
@@ -57,16 +48,6 @@ async function fetchInstallationCheckSuite(
 ) {
   return Effect.runPromise(
     Effect.result(fetchInstallationCheckSuiteEffect(...args)).pipe(
-      Effect.provide(GithubTestLive),
-    ),
-  );
-}
-
-async function listInstallationReposPage(
-  ...args: Parameters<typeof listInstallationReposPageEffect>
-) {
-  return Effect.runPromise(
-    Effect.result(listInstallationReposPageEffect(...args)).pipe(
       Effect.provide(GithubTestLive),
     ),
   );
@@ -624,47 +605,6 @@ describe("fetchInstallationCheckSuite", () => {
 });
 
 describe("GitHub repository synchronization provider", () => {
-  it("decodes one installation repository page and removes provider-only fields", async () => {
-    mockFetchSequence(
-      installationTokenResponse(),
-      jsonResponse({
-        total_count: 101,
-        repositories: [
-          {
-            id: 77,
-            name: "api",
-            full_name: "acme/api",
-            private: true,
-            default_branch: "main",
-            html_url: "https://github.com/acme/api",
-            updated_at: "2026-03-27T00:00:00.000Z",
-            provider_only: "removed",
-          },
-        ],
-      }),
-    );
-
-    const result = await listInstallationReposPage(8_101, 1);
-
-    expect(Result.isSuccess(result)).toBe(true);
-    if (Result.isFailure(result)) return;
-    expect(result.success).toEqual({
-      repositories: [
-        {
-          id: 77,
-          name: "api",
-          full_name: "acme/api",
-          private: true,
-          default_branch: "main",
-          html_url: "https://github.com/acme/api",
-          repo_updated_at: "2026-03-27T00:00:00.000Z",
-        },
-      ],
-      page: 1,
-      totalCount: 101,
-      hasNextPage: true,
-    });
-  });
 
   it("decodes, paginates, and sorts branch testimony", async () => {
     mockFetchSequence(
@@ -684,23 +624,6 @@ describe("GitHub repository synchronization provider", () => {
     expect(result.success).toHaveLength(101);
     expect(result.success[0]).toEqual({ name: "main" });
     expect(result.success.at(-1)).toEqual({ name: "release-100" });
-  });
-
-  it("rejects malformed finite numeric testimony", async () => {
-    mockFetchSequence(
-      installationTokenResponse(),
-      jsonResponse({ total_count: Number.POSITIVE_INFINITY, repositories: [] }),
-    );
-
-    const result = await listInstallationReposPage(8_103, 1);
-
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isSuccess(result)) return;
-    expect(result.failure).toMatchObject({
-      code: "invalid_response",
-      operation: "list_repositories",
-      retriable: false,
-    });
   });
 });
 

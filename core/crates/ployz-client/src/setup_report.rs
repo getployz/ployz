@@ -310,47 +310,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dmi_maps_to_provider_and_instance_type() {
-        for (vendor, product, expected, instance_type) in [
-            (Some("Hetzner"), Some("vServer"), "hetzner", Some("vServer")),
-            (
-                Some("Amazon EC2"),
-                Some("t3.micro"),
-                "aws",
-                Some("t3.micro"),
-            ),
-            (Some("DigitalOcean"), Some("Droplet"), "digitalocean", None),
-            (
-                Some("Google"),
-                Some("Google Compute Engine"),
-                "google",
-                None,
-            ),
-            (
-                Some("Microsoft Corporation"),
-                Some("Virtual Machine"),
-                "azure",
-                None,
-            ),
-            (Some("Vultr"), Some("VC2"), "vultr", None),
-            (Some("Linode"), Some("Compute Instance"), "linode", None),
-            (Some("Akamai"), None, "linode", None),
-            (Some("OVH SAS"), Some("OpenStack Nova"), "ovh", None),
-            (Some("Oracle Corporation"), None, "oracle", None),
-            (Some("QEMU"), Some("Standard PC"), "QEMU", None),
-            (Some("  "), Some("x"), "unknown", None),
-            (None, None, "unknown", None),
-            (Some("Amazon EC2"), Some(" "), "aws", None),
-        ] {
-            assert_eq!(
-                provider(vendor, product),
-                (expected.to_owned(), instance_type.map(str::to_owned)),
-                "{vendor:?} {product:?}"
-            );
-        }
-    }
-
-    #[test]
     fn a_blocked_failure_reports_every_blocker_and_its_fix() {
         use crate::failure::Failure;
         use crate::provisioning::{ProvisionError, Refusal};

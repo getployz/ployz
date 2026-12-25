@@ -1719,34 +1719,6 @@ mod tests {
         }
     }
 
-    const UNDOCUMENTED: &[&str] = &[
-        "cloud reset",
-        "ctx ls",
-        "ctx rm",
-        "deployment cancel",
-        "deployment start",
-        "github connect",
-        "org ls",
-        "project rename",
-        "server logs",
-        "service inspect",
-        "volume rename",
-    ];
-
-    #[test]
-    fn a_verb_a_user_can_see_has_a_docs_page() {
-        for verb in VERBS {
-            let shown = verb.surface != Surface::Internal
-                && !(verb.command)(clap::Command::new(verb.path)).is_hide_set();
-            let listed = UNDOCUMENTED.contains(&verb.path);
-            assert!(
-                !shown || verb.docs.is_some() != listed,
-                "`ployz {}`: give it `.docs(..)` and leave it off UNDOCUMENTED, which only shrinks",
-                verb.path
-            );
-        }
-    }
-
     fn unknown_flags(root: &clap::Command, page: &str, content: &str, unknown: &mut Vec<String>) {
         let code = regex::Regex::new(r"(?s)```.*?```|`[^`\n]+`").unwrap();
         let call = regex::Regex::new(

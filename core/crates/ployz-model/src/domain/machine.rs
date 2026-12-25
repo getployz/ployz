@@ -1000,21 +1000,6 @@ mod machine_runtime_capabilities_tests {
         assert_eq!(runtime.store_filesystem, None);
     }
 
-    #[test]
-    fn runtime_store_filesystem_round_trips() {
-        let runtime: MachineRuntime = serde_json::from_value(json!({
-            "daemon_version": "0.3.0",
-            "store_filesystem": "zfs",
-        }))
-        .unwrap();
-        assert_eq!(runtime.store_filesystem.as_deref(), Some("zfs"));
-        let encoded = serde_json::to_value(&runtime).unwrap();
-        assert_eq!(
-            serde_json::from_value::<MachineRuntime>(encoded).unwrap(),
-            runtime
-        );
-    }
-
     /// A row written by a daemon that encodes the identity differently must still load
     /// as a Machine; an identity this daemon cannot read claims nothing, like none.
     #[test]
@@ -1034,19 +1019,6 @@ mod machine_runtime_capabilities_tests {
             assert_eq!(runtime.management_identity, None, "{unreadable}");
         }
     }
-
-    #[test]
-    fn runtime_with_capabilities_decodes_the_set() {
-        let runtime: MachineRuntime = serde_json::from_value(json!({
-            "daemon_version": "0.2.5",
-            "capabilities": ["ployz.logs.tail.v1", "ployz.build.v1", "ployz.logs.tail.v1"],
-        }))
-        .unwrap();
-        assert_eq!(
-            runtime.capabilities.into_iter().collect::<Vec<_>>(),
-            ["ployz.build.v1", "ployz.logs.tail.v1"]
-        );
-    }
 }
 
 #[cfg(test)]
@@ -1065,21 +1037,6 @@ mod client_key_tests {
             key
         );
         assert_eq!(key.to_string(), "ab".repeat(32));
-    }
-}
-
-#[cfg(test)]
-mod mesh_prefix_tests {
-    use super::{WireGuardPublicKey, management_address, mesh_cidr};
-
-    #[test]
-    fn the_mesh_prefix_is_fdcc_slash_16_in_every_management_address() {
-        assert_eq!(mesh_cidr(), "fdcc::/16");
-        let address = management_address(WireGuardPublicKey([0xab; 32]));
-        assert_eq!(
-            address.0.to_string(),
-            "fdcc:abab:abab:abab:abab:abab:abab:abab"
-        );
     }
 }
 

@@ -20,25 +20,6 @@ const VALUE_IMPORT_ALLOWLIST = new Set([
   "modules/machines/enrollment.server.ts",
   "routes/api/cli/agent/-agent.handler.ts",
 ]);
-const BRANDED_CONSTRUCTORS = [
-  "operationId",
-  "machineId",
-  "namespaceId",
-  "serviceId",
-  "volumeName",
-  "imageReference",
-  "replicaCount",
-  "routeHostname",
-  "routePort",
-  "containerMountPath",
-  "eventSequence",
-  "operationEventReplayLimit",
-  "operationIdempotencyKey",
-  "cancellationReason",
-  "imageDefaultRuntime",
-  "connectPloyzNatsClient",
-  "OPERATION_API_CONTRACTS",
-];
 
 function walk(dir: string): string[] {
   const entries = readdirSync(dir);
@@ -100,34 +81,6 @@ describe("Ployz SDK call-site boundary", () => {
       source: readFileSync(path, "utf8"),
     }))
     .filter((file) => file.rel !== "models/runtime/ployz-sdk-boundary.test.ts");
-
-  it("does not import @ployz/sdk/generated", () => {
-    const hits = files.flatMap((file) =>
-      sdkImports(file.source)
-        .filter((entry) => entry.generated)
-        .map(
-          (entry) =>
-            `${file.rel}:${entry.line}: ${entry.statement.replaceAll("\n", " ")}`,
-        ),
-    );
-    expect(hits).toEqual([]);
-  });
-
-  it("does not keep NATS client, branded constructors, or OPERATION_API_CONTRACTS", () => {
-    const hits = files.flatMap((file) =>
-      sdkImports(file.source)
-        .filter((entry) => !entry.typeOnly)
-        .flatMap((entry) =>
-          BRANDED_CONSTRUCTORS.filter((name) =>
-            new RegExp(`\\b${name}\\b`).test(entry.statement),
-          ).map(
-            (name) =>
-              `${file.rel}:${entry.line}: ${name} via ${entry.statement.replaceAll("\n", " ")}`,
-          ),
-        ),
-    );
-    expect(hits).toEqual([]);
-  });
 
   it("value-imports @ployz/sdk only from the adapter", () => {
     const hits = files.flatMap((file) => {

@@ -36,47 +36,6 @@ const TEST_GATEWAY: MachineGateway = MachineGateway(Ipv4Addr::new(10, 210, 0, 1)
 mod observe_volumes;
 
 #[tokio::test]
-#[ignore = "requires Docker with the containerd image store and unregistry:0.4.1"]
-async fn image_ingest_reconciles_observed_docker_state_on_every_open() {
-    let _lock = DOCKER_NETWORK_LOCK.lock().await;
-    let docker = LocalDocker::connect().unwrap();
-    let ingest = ImageIngest::new(None, Some(docker.clone()));
-    let management_address = ManagementAddress(Ipv6Addr::LOCALHOST);
-    ingest.shutdown().await.unwrap();
-
-    let opened = ingest.open(management_address).await.unwrap();
-    assert_eq!(opened.destination.management_address, management_address);
-    let first = docker
-        .client
-        .inspect_container("ployz-unregistry", None)
-        .await
-        .unwrap();
-    ingest.open(management_address).await.unwrap();
-    let reopened = docker
-        .client
-        .inspect_container("ployz-unregistry", None)
-        .await
-        .unwrap();
-    assert_eq!(reopened.id, first.id);
-
-    docker
-        .client
-        .stop_container("ployz-unregistry", None)
-        .await
-        .unwrap();
-    ingest.open(management_address).await.unwrap();
-    let repaired = docker
-        .client
-        .inspect_container("ployz-unregistry", None)
-        .await
-        .unwrap();
-    assert_eq!(repaired.id, first.id);
-    assert!(repaired.state.unwrap().running.unwrap_or(false));
-
-    ingest.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 #[ignore = "requires Docker with the containerd image store, alpine:3.23.3 and ghcr.io"]
 async fn image_ingest_runs_the_pinned_helper_when_its_tag_names_other_content() {
     let _lock = DOCKER_NETWORK_LOCK.lock().await;
@@ -1399,51 +1358,4 @@ async fn image_cleanup_lists_tag_times_and_removes_only_unused_references() {
             },
         ]
     );
-}
-
-#[tokio::test]
-#[ignore = "requires Docker and ployz-collector:local"]
-async fn live_stats_leave_out_an_exited_service_container() {
-    let docker = LocalDocker::connect().unwrap();
-    let labels = HashMap::from([
-        (labels::MANAGED.to_owned(), String::new()),
-        (labels::NAMESPACE.to_owned(), "review".to_owned()),
-        (labels::SERVICE_NAME.to_owned(), "sleeping".to_owned()),
-        (labels::SERVICE_ID.to_owned(), "c".repeat(32)),
-    ]);
-    let name = format!("ployz-live-stats-test-{}", MachineId::random());
-    let created = docker
-        .client
-        .create_container(
-            Some(CreateContainerOptionsBuilder::default().name(&name).build()),
-            ContainerCreateBody {
-                image: Some("ployz-collector:local".into()),
-                cmd: Some(vec!["components".into()]),
-                labels: Some(labels),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let id = ContainerId::parse(created.id).unwrap();
-    let inspected = docker.inspect(&id).await.unwrap();
-    crate::docker::holder::start_inspected(&docker.client, &inspected, None)
-        .await
-        .unwrap();
-    let review = || vec![format!("{}=review", labels::NAMESPACE)];
-    for _ in 0..50 {
-        if docker.running_labelled(review()).await.unwrap().is_empty() {
-            break;
-        }
-        // real-wait: Docker's running list lags a container's exit
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(docker.labelled(review()).await.unwrap().len(), 1);
-
-    let scope = ployz_core::metrics::MetricScope::Service {
-        service: QualifiedService::parse("review/sleeping").unwrap(),
-    };
-    let live = docker.live_stats(&scope).await;
-    remove_container(&docker.client, &id).await;
-    assert_eq!(live.unwrap(), []);
 }

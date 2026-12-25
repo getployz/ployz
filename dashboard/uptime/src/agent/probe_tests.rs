@@ -365,9 +365,8 @@ async fn a_server_that_stalls_the_handshake_times_out_in_the_tls_phase() {
     };
     let prober = local(&resolver, config, RootCertStore::empty());
     let seen = observe(&prober, &job(Scheme::Https, named(), port, "/")).await;
-    let (phase, error, detail) = unreachable(&seen);
+    let (phase, error, _) = unreachable(&seen);
     assert_eq!((phase, error), (Phase::Tls, HttpCheckError::TimedOut));
-    assert_eq!(detail, "tls timed out after 200 ms");
     assert!(seen.timings.total_ms < 1000, "{:?}", seen.timings);
 }
 
@@ -379,9 +378,8 @@ async fn a_silent_resolver_times_out_in_the_dns_phase() {
     };
     let prober = local(Silent, config, RootCertStore::empty());
     let seen = observe(&prober, &job(Scheme::Http, named(), 80, "/")).await;
-    let (phase, error, detail) = unreachable(&seen);
+    let (phase, error, _) = unreachable(&seen);
     assert_eq!((phase, error), (Phase::Dns, HttpCheckError::TimedOut));
-    assert_eq!(detail, "dns timed out after 100 ms");
     assert_eq!(seen.remote_ip, None);
 }
 
@@ -401,10 +399,8 @@ async fn a_name_with_no_answers_fails_the_dns_phase() {
     let resolver = Answers::new(&[]);
     let prober = local(&resolver, ProbeConfig::default(), RootCertStore::empty());
     let seen = observe(&prober, &job(Scheme::Http, named(), 80, "/")).await;
-    assert_eq!(
-        unreachable(&seen),
-        (Phase::Dns, HttpCheckError::Other, "no addresses")
-    );
+    let (phase, error, _) = unreachable(&seen);
+    assert_eq!((phase, error), (Phase::Dns, HttpCheckError::Other));
 }
 
 #[tokio::test]

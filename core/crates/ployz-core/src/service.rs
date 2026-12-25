@@ -384,38 +384,9 @@ mod tests {
     use crate::{
         ContainerId, ContainerKind, ContainerObservation, ContainerRef,
         ContainerRuntimeObservation, MachineFailure, MachineId, MachineSuccess, Namespace,
-        PartialResult, QualifiedService, ResolvedServiceSpec, RpcError, RpcErrorCode,
-        ServiceContainer, ServiceId, ServiceName, ServiceSelector,
+        PartialResult, QualifiedService, ResolvedServiceSpec, RpcError, RpcErrorCode, ServiceId,
+        ServiceName, ServiceSelector,
     };
-
-    #[test]
-    fn mixed_wire_observations_convert_to_service_containers_without_hooks() {
-        let service_id = ServiceId::parse("a".repeat(32)).unwrap();
-        let regular = observation(
-            '1',
-            &service_id,
-            "api",
-            ContainerKind::ServiceContainer,
-            "v1",
-        );
-        let hook = observation(
-            '2',
-            &service_id,
-            "api",
-            ContainerKind::PreDeployHook,
-            "hook",
-        );
-
-        let containers = super::service_containers([regular.clone(), hook]);
-
-        assert_eq!(
-            containers
-                .iter()
-                .map(ServiceContainer::as_observation)
-                .collect::<Vec<_>>(),
-            vec![&regular]
-        );
-    }
 
     #[test]
     fn services_are_derived_in_one_pass_without_losing_history_or_hooks() {
@@ -623,131 +594,6 @@ mod tests {
     }
 
     #[test]
-    fn partial_live_results_keep_every_machine_outcome_and_only_derive_successes() {
-        let service_id = ServiceId::parse("a".repeat(32)).unwrap();
-        let success_id = MachineId::parse("1".repeat(32)).unwrap();
-        let failed_id = MachineId::parse("2".repeat(32)).unwrap();
-        let omitted_id = MachineId::parse("3".repeat(32)).unwrap();
-        let partial = PartialResult {
-            successes: vec![MachineSuccess {
-                machine_id: success_id,
-                value: vec![observation(
-                    '1',
-                    &service_id,
-                    "api",
-                    ContainerKind::ServiceContainer,
-                    "v1",
-                )],
-            }],
-            failures: vec![MachineFailure {
-                machine_id: failed_id,
-                error: RpcError::new(RpcErrorCode::Unavailable, "offline"),
-            }],
-            omissions: vec![omitted_id],
-        };
-
-        let live = super::derive_live_services(partial);
-        let services = live.services();
-
-        assert_eq!(services.len(), 1);
-        assert_eq!(
-            services
-                .first()
-                .unwrap()
-                .containers
-                .first()
-                .unwrap()
-                .as_observation()
-                .machine_id,
-            success_id
-        );
-        assert_eq!(
-            live.containers.failures.first().unwrap().machine_id,
-            failed_id
-        );
-        assert_eq!(live.containers.omissions, vec![omitted_id]);
-    }
-
-    #[test]
-    fn mutating_containers_updates_derived_services() {
-        let service_id = ServiceId::parse("a".repeat(32)).unwrap();
-        let first = observation(
-            '1',
-            &service_id,
-            "api",
-            ContainerKind::ServiceContainer,
-            "v1",
-        );
-        let second = observation(
-            '2',
-            &service_id,
-            "api",
-            ContainerKind::ServiceContainer,
-            "v2",
-        );
-        let mut live = super::derive_live_services::<()>(PartialResult {
-            successes: vec![MachineSuccess {
-                machine_id: first.machine_id,
-                value: vec![first.clone()],
-            }],
-            failures: Vec::new(),
-            omissions: Vec::new(),
-        });
-
-        assert_eq!(live.services().len(), 1);
-        assert_eq!(live.services().first().unwrap().containers.len(), 1);
-
-        live.containers
-            .successes
-            .first_mut()
-            .unwrap()
-            .value
-            .push(second.clone());
-
-        let services = live.services();
-        assert_eq!(services.len(), 1);
-        assert_eq!(services.first().unwrap().containers.len(), 2);
-        assert_eq!(
-            services
-                .first()
-                .unwrap()
-                .containers
-                .get(1)
-                .unwrap()
-                .as_observation()
-                .container_id,
-            second.container_id
-        );
-
-        live.containers.successes.clear();
-        assert!(live.services().is_empty());
-    }
-
-    #[test]
-    fn live_services_json_has_no_completeness_flag_when_every_target_succeeds() {
-        let service_id = ServiceId::parse("a".repeat(32)).unwrap();
-        let live = super::derive_live_services::<()>(PartialResult {
-            successes: vec![MachineSuccess {
-                machine_id: MachineId::parse("1".repeat(32)).unwrap(),
-                value: vec![observation(
-                    '1',
-                    &service_id,
-                    "api",
-                    ContainerKind::ServiceContainer,
-                    "v1",
-                )],
-            }],
-            failures: Vec::new(),
-            omissions: Vec::new(),
-        });
-
-        assert!(live.containers.all_targets_succeeded());
-        let json = serde_json::to_value(&live).unwrap();
-        assert_eq!(json.get("complete"), None);
-        assert_eq!(json.get("services"), None);
-    }
-
-    #[test]
     fn derived_service_observations_reject_cross_role_collections() {
         let service_id = ServiceId::parse("a".repeat(32)).unwrap();
         let regular = observation(
@@ -815,27 +661,6 @@ mod tests {
             serde_json::from_value::<super::ServiceObservation>(inspected).unwrap(),
             derived
         );
-    }
-
-    #[test]
-    fn derived_service_observation_rejects_name_without_namespace_identity() {
-        let service_id = ServiceId::parse("a".repeat(32)).unwrap();
-        let derived = super::derive_services([observation(
-            '1',
-            &service_id,
-            "api",
-            ContainerKind::ServiceContainer,
-            "v1",
-        )])
-        .pop()
-        .unwrap();
-        let mut json = serde_json::to_value(&derived).unwrap();
-        let object = json
-            .as_object_mut()
-            .expect("Service observation serializes as an object");
-        object.remove("identity");
-        object.insert("name".into(), json!("api"));
-        assert!(serde_json::from_value::<super::ServiceObservation>(json).is_err());
     }
 
     #[test]

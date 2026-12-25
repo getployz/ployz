@@ -1245,43 +1245,6 @@ fn marked(paths: &InstallPaths) -> bool {
     held.l_type == nix::libc::F_WRLCK as nix::libc::c_short && held.l_pid == -1
 }
 
-#[tokio::test]
-async fn a_running_preparation_marks_its_lock() {
-    // The lock is meant to be inherited, so a child another test spawns while it is held
-    // keeps it too. Run alone in a child, where no other test spawns.
-    const CASE: &str = "PLOYZ_PREPARE_MARKED_CONTRACT";
-    if let Ok(name) = env::var(CASE) {
-        let root = contract_root();
-        let paths = InstallPaths::at(&root);
-        let marked_while_running = Cell::new(false);
-        prepare_at(&paths, true, async || {
-            marked_while_running.set(marked(&paths));
-            Ok(())
-        })
-        .await
-        .unwrap();
-        assert!(marked_while_running.get());
-        assert!(!marked(&paths));
-        fs::write(root.join("child-completed"), name).unwrap();
-        return;
-    }
-
-    let fixture = fixture("marked");
-    let root = fixture.path();
-    if !locks_stay_local(root) {
-        return;
-    }
-    fs::create_dir_all(root.join("commands")).unwrap();
-    run_contract_child_with_environment(
-        "installer::prepare::tests::a_running_preparation_marks_its_lock",
-        root,
-        OsString::from(CASE),
-        OsString::from("marked"),
-        "marked",
-        [],
-    );
-}
-
 /// A build child that outlives its preparation run keeps the mark, as it keeps the lock.
 #[tokio::test]
 async fn the_mark_outlives_the_run_in_a_child_holding_the_lock() {

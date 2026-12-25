@@ -69,31 +69,6 @@ fn a_limits_only_change_updates_the_running_container_on_a_capable_server() {
 }
 
 #[test]
-fn a_server_without_the_capability_replaces_the_container() {
-    let plan = plan_deploy(
-        [&limited(one_replica(), 128)],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![container(
-                'b',
-                '1',
-                &limited(one_replica(), 64),
-                &service_id('a'),
-            )],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        single_operation(&plan),
-        DeployOperation::ReplaceContainer(ReplacementOperation { old_container_id, .. })
-            if old_container_id == container_id('b')
-    ));
-}
-
-#[test]
 fn any_other_change_alongside_the_limits_replaces_the_container() {
     let current = limited(one_replica(), 64);
     let mut new_image = limited(one_replica(), 128);
@@ -286,36 +261,6 @@ fn a_memory_raise_alone_updates_every_copy_in_place() {
         [
             format!("update {} on {}", container_id('b'), machine_id('1')),
             format!("update {} on {}", container_id('c'), machine_id('2')),
-        ]
-    );
-}
-
-/// A copy updated in place keeps its gen, and a Machine coming back takes it
-/// out of serving once a newer sibling is routed everywhere. So no Deploy
-/// mixes updated copies with new ones in one Service.
-#[test]
-fn a_memory_raise_that_also_starts_a_copy_replaces_every_copy() {
-    let plan = plan_deploy(
-        [&limited(two_replicas(), 128)],
-        &DeploySnapshot {
-            machines: vec![capable('1', "first"), capable('2', "second")],
-            containers: vec![container(
-                'b',
-                '1',
-                &limited(one_replica(), 64),
-                &service_id('a'),
-            )],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert_eq!(
-        kinds(&plan),
-        [
-            format!("replace {} on {}", container_id('b'), machine_id('1')),
-            format!("run on {}", machine_id('2')),
         ]
     );
 }

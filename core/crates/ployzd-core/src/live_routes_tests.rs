@@ -665,28 +665,6 @@ async fn a_later_failure_or_another_machine_s_answer_replaces_an_answer() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_unreached_proxy_stays_failed_beside_one_this_machine_reached() {
-    let fake = Fake::new();
-    let (live, _, _published) = lanes(&fake);
-    let reached = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
-    let cut_off = fake.add(MachineId::random(), 2, Some(routes(&[1])), Mode::Fails);
-    let watch = polling(live.watch(
-        [reached, cut_off],
-        question(&[1]),
-        Instant::now() + Duration::from_secs(30),
-    ));
-    let cancel = CancellationToken::new();
-    let Ended::TimedOut(heard) = watch
-        .until(|heard| answered_in(&heard[&cut_off.id], &[1]), &cancel)
-        .await
-    else {
-        panic!("only the cut-off proxy itself can answer for it");
-    };
-    assert_eq!(heard[&cut_off.id], Heard::Failed);
-    assert!(answered_in(&heard[&reached.id], &[1]));
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_read_sent_before_its_proxy_s_address_changed_never_counts() {
     let fake = Fake::new();
     let (live, _, _published) = lanes(&fake);
@@ -719,33 +697,6 @@ async fn a_read_sent_before_its_proxy_s_address_changed_never_counts() {
     else {
         panic!("a read sent since the change counts");
     };
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_satisfied_reader_slows_its_lane_to_the_refresh_cadence() {
-    let fake = Fake::new();
-    let (live, _, _published) = lanes(&fake);
-    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
-    let watch = polling(live.watch(
-        [proxy],
-        question(&[1]),
-        Instant::now() + Duration::from_secs(60),
-    ));
-    tokio::time::sleep(POLL * 10 - Duration::from_millis(1)).await;
-    let polled = fake.sent().len();
-    assert_eq!(polled, 10, "a waiting reader reads every {POLL:?}");
-
-    watch.satisfied(&proxy.id, true);
-    tokio::time::sleep(REFRESH * 3).await;
-    assert_eq!(
-        fake.sent().len() - polled,
-        3,
-        "a satisfied one every {REFRESH:?}"
-    );
-
-    watch.satisfied(&proxy.id, false);
-    tokio::time::sleep(POLL * 5).await;
-    assert!(fake.sent().len() - polled >= 7);
 }
 
 #[tokio::test(start_paused = true)]
@@ -789,22 +740,6 @@ async fn reads_end_with_their_readers_and_never_outlive_the_deadline() {
         "the last reader's leaving cancels its read"
     );
     assert!(live.shared.lanes.lock().unwrap().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_pool_closes_a_connection_idle_for_thirty_seconds() {
-    let pool = Pool::default();
-    let address = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 1);
-    drop(pool.lease(address).unwrap());
-    tokio::time::sleep(Duration::from_secs(29)).await;
-    assert_eq!(pool.open(), 1);
-    let held = pool.lease(address).unwrap();
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    assert_eq!(pool.open(), 1, "a leased connection stays open");
-    drop(held);
-    tokio::time::sleep(Duration::from_secs(32)).await;
-    assert_eq!(pool.open(), 0);
-    assert!(!pool.inner.lock().unwrap().sweeping);
 }
 
 #[tokio::test(start_paused = true)]

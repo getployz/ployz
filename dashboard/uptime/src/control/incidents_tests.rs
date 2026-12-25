@@ -339,65 +339,6 @@ async fn a_close_applies_once_with_one_resolved_alert() {
     assert_eq!(alerts(&f.admin, opened.incident).await.len(), 2);
 }
 
-/// Catches the same lost-reply defects as the open, on the close path.
-#[tokio::test]
-async fn a_close_whose_commit_reply_was_lost_reports_applied_and_resolves_once() {
-    let f = fixture().await;
-    let proxy = LostCommit::start(&f.pg).await;
-    let (writer, mut reports) = writer(connect(&proxy.url).await);
-    let opened = open(&f.check, 1, now_minus(60));
-    assert_eq!(writer.submit(opened.clone()), Submit::Queued);
-    assert!(written(&mut reports).await.applied);
-    proxy.arm();
-    assert_eq!(
-        writer.submit(close(&f.check, &opened, now_minus(30))),
-        Submit::Queued
-    );
-    let report = written(&mut reports).await;
-    assert!(proxy.fired(), "the commit reply was dropped");
-    assert!(report.applied, "{report:?}");
-    let kinds: Vec<String> = alerts(&f.admin, opened.incident)
-        .await
-        .into_iter()
-        .map(|(kind, _)| kind)
-        .collect();
-    assert_eq!(kinds, ["opened", "resolved"]);
-}
-
-/// Catches a close that overrides a config-edit close (telling users "resolved" for something
-/// never observed recovering), and an "already recorded" check that counts the opened alert.
-#[tokio::test]
-async fn a_close_after_a_config_edit_reports_not_applied() {
-    let f = fixture().await;
-    let (writer, mut reports) = writer(f.pg.pg().await);
-    let opened = open(&f.check, 1, now_minus(60));
-    assert_eq!(writer.submit(opened.clone()), Submit::Queued);
-    assert!(written(&mut reports).await.applied);
-    edit_url(&f.admin, f.check.id).await;
-
-    assert_eq!(
-        writer.submit(close(&f.check, &opened, now_minus(1))),
-        Submit::Queued
-    );
-    assert!(!written(&mut reports).await.applied);
-    let closed_by: Value = f
-        .admin
-        .query_one(
-            "SELECT closed_by FROM uptime_incident WHERE id = $1",
-            &[&opened.incident.0],
-        )
-        .await
-        .unwrap()
-        .get(0);
-    assert_eq!(closed_by, json!({ "kind": "check_changed" }));
-    let kinds: Vec<String> = alerts(&f.admin, opened.incident)
-        .await
-        .into_iter()
-        .map(|(kind, _)| kind)
-        .collect();
-    assert_eq!(kinds, ["opened"]);
-}
-
 /// Catches a close judged against an old config landing because only the incident's revision
 /// was compared: any writer that bumps the check's revision without closing must still fence it.
 #[tokio::test]

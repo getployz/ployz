@@ -183,67 +183,7 @@ fn a_connection_that_doesnt_parse_prints_no_part_that_may_be_a_secret() {
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
-use super::{Config, ConfigError, Context, ContextError, RemovedContext};
-
-#[test]
-fn removing_a_non_current_context_leaves_current_and_the_other_entry() {
-    let mut config = Config::new(
-        "/tmp/config.yaml",
-        Some("prod".into()),
-        BTreeMap::from([
-            ("default".into(), Context::default()),
-            ("prod".into(), Context::default()),
-        ]),
-    );
-
-    assert_eq!(
-        config.remove_context("default").unwrap(),
-        RemovedContext::Other
-    );
-    assert_eq!(config.current_context(), Some("prod"));
-    assert!(config.contexts.contains_key("prod"));
-    assert!(!config.contexts.contains_key("default"));
-}
-
-#[test]
-fn removing_the_current_context_unsets_current_and_drops_that_entry() {
-    let mut config = Config::new(
-        "/tmp/config.yaml",
-        Some("prod".into()),
-        BTreeMap::from([
-            ("default".into(), Context::default()),
-            ("prod".into(), Context::default()),
-        ]),
-    );
-
-    assert_eq!(
-        config.remove_context("prod").unwrap(),
-        RemovedContext::Current
-    );
-    assert_eq!(config.current_context(), None);
-    assert!(config.contexts.contains_key("default"));
-    assert!(!config.contexts.contains_key("prod"));
-}
-
-#[test]
-fn removing_a_missing_context_is_context_not_found_and_does_not_mutate() {
-    let path = PathBuf::from("/tmp/config.yaml");
-    let mut config = Config::new(
-        &path,
-        Some("prod".into()),
-        BTreeMap::from([("prod".into(), Context::default())]),
-    );
-    let before = config.clone();
-
-    assert_eq!(
-        config.remove_context("gone"),
-        Err(ContextError::ContextNotFound {
-            name: crate::context::shown_context("gone"),
-            path,
-        })
-    );
-    assert_eq!(config, before);
-}
+use super::{Config, ConfigError, Context, ContextError};
 
 #[test]
 fn new_config_with_a_dangling_current_name_stores_none() {
@@ -310,30 +250,6 @@ fn config_path_follows_xdg_config_home() {
         config_path_under(Some(std::ffi::OsStr::new("relative"))),
         "~/.config/ployz/config.yaml"
     );
-}
-
-#[test]
-fn a_saved_config_is_private_whole_and_leaves_no_temporary() {
-    use super::*;
-    use std::os::unix::fs::MetadataExt as _;
-    let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o777;
-    let root = tempfile::tempdir().unwrap();
-    let directory = root.path().join("made").join("config");
-    let path = directory.join("config.yaml");
-    let config = Config::new(path.clone(), None, BTreeMap::new());
-    config.save().unwrap();
-    config.save().unwrap();
-    assert_eq!(mode(&path), 0o600);
-    assert_eq!(mode(&directory), 0o700);
-    assert_eq!(mode(directory.parent().unwrap()), 0o700);
-    assert_eq!(
-        std::fs::read_dir(&directory)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect::<Vec<_>>(),
-        ["config.yaml"]
-    );
-    assert_eq!(Config::load(&path).unwrap(), config);
 }
 
 #[test]

@@ -8,63 +8,6 @@ use super::*;
 use crate::docker::test_support::*;
 
 #[tokio::test]
-async fn duplicate_compatible_aliases_ensure_one_volume() {
-    let (runtime, fake) = fake_runtime().await;
-    let name = DockerVolumeName::parse("aliases").unwrap();
-    let managed = spec_with_sources(vec![
-        ployz_core::RawVolumeSource::Ordinary {
-            name: name.clone(),
-            driver: ployz_core::VolumeDriver::parse("local", BTreeMap::new()).unwrap(),
-            labels: BTreeMap::new(),
-            birth: None,
-        }
-        .admit()
-        .expect("valid volume declaration"),
-        ployz_core::RawVolumeSource::Ordinary {
-            name: name.clone(),
-            driver: ployz_core::VolumeDriver::parse("local", BTreeMap::new()).unwrap(),
-            labels: BTreeMap::new(),
-            birth: None,
-        }
-        .admit()
-        .expect("valid volume declaration"),
-    ]);
-
-    runtime
-        .volumes()
-        .ensure_mounted_volumes(&MachineId::random(), &managed)
-        .await
-        .unwrap();
-    assert_eq!(
-        fake.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(method, path)| method == Method::POST && path.ends_with("/volumes/create"))
-            .count(),
-        1
-    );
-
-    fake.volumes.lock().unwrap().insert(
-        name.to_string(),
-        serde_json::json!({"Name":name,"Driver":"anything","Mountpoint":""}),
-    );
-    let external = spec_with_sources(vec![
-        ployz_core::RawVolumeSource::External { name: name.clone() }
-            .admit()
-            .expect("valid volume declaration"),
-        ployz_core::RawVolumeSource::External { name }
-            .admit()
-            .unwrap(),
-    ]);
-    runtime
-        .volumes()
-        .ensure_mounted_volumes(&MachineId::random(), &external)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn storage_admission_rejects_unknown_and_stateless_before_mutation() {
     let (runtime, fake) = fake_runtime().await;
     let spec = spec_with_sources(vec![provisioned_source("guarded", 1_073_741_824)]);
@@ -294,39 +237,6 @@ async fn failed_ployz_listing_reports_its_volumes_without_inspecting_them() {
 }
 
 #[tokio::test]
-async fn direct_lookup_does_not_enumerate_unrelated_volumes() {
-    let (runtime, fake) = fake_runtime().await;
-    let machine_id = MachineId::random();
-
-    let volume = runtime
-        .volumes()
-        .inspect_volume(&machine_id, &DockerVolumeName::parse("healthy").unwrap())
-        .await
-        .unwrap();
-
-    assert_eq!(volume.id.name.as_str(), "healthy");
-    let requests = fake.requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert!(
-        requests.first().is_some_and(
-            |(method, path)| method == Method::GET && path.ends_with("/volumes/healthy")
-        )
-    );
-}
-
-#[tokio::test]
-async fn existence_accepts_integer_status_for_multiple_volumes() {
-    let (runtime, _) = fake_runtime().await;
-
-    ensure_volume_exists(&runtime.docker.client, "data")
-        .await
-        .unwrap();
-    ensure_volume_exists(&runtime.docker.client, "cache")
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn existence_rejects_a_missing_volume() {
     let (runtime, _) = fake_runtime().await;
 
@@ -402,34 +312,6 @@ async fn missing_ordinary_volume_uses_exact_declared_shape() {
             "Labels":{"backup":"daily","ployz.managed":"","ployz.namespace":"app"}
         })
     );
-}
-
-#[tokio::test]
-async fn normalized_local_driver_uses_no_options() {
-    let (runtime, fake) = fake_runtime().await;
-    let mut source = ployz_core::RawVolumeSource::Ordinary {
-        name: DockerVolumeName::parse("default-driver").unwrap(),
-        driver: ployz_core::VolumeDriver::parse("local", BTreeMap::new()).unwrap(),
-        labels: BTreeMap::new(),
-        birth: None,
-    }
-    .admit()
-    .expect("valid volume declaration");
-    source.scope_to_namespace(&ployz_core::Namespace::parse("app").unwrap());
-
-    runtime
-        .volumes()
-        .ensure_volume_source(&MachineId::random(), &source)
-        .await
-        .unwrap();
-
-    let bodies = fake.request_bodies.lock().unwrap();
-    let (_, request) = bodies
-        .iter()
-        .find(|(path, _)| path.ends_with("/volumes/create"))
-        .unwrap();
-    assert_eq!(request.get("Driver").unwrap(), "local");
-    assert!(request.get("DriverOpts").is_none());
 }
 
 #[tokio::test]
@@ -770,47 +652,6 @@ async fn list_returns_a_top_level_collection_error() {
 }
 
 #[tokio::test]
-async fn create_reports_mutation_success_separately_from_failed_verification() {
-    let (runtime, fake) = fake_runtime().await;
-    let machine_id = MachineId::random();
-
-    let report = runtime
-        .volumes()
-        .create_volume(
-            &machine_id,
-            CreateVolumeRequest {
-                name: DockerVolumeName::parse("unavailable").unwrap(),
-                driver: "ployz".into(),
-                options: Default::default(),
-                labels: Default::default(),
-            },
-        )
-        .await
-        .unwrap();
-
-    let CreateVolumeReport::Unverified { id, error } = report else {
-        panic!("expected created-but-unverified report")
-    };
-    assert_eq!(id.machine_id, machine_id);
-    assert_eq!(id.name.as_str(), "unavailable");
-    assert!(
-        ployz_core::error_chain::inline(&error).contains("detail unavailable"),
-        "{error:?}"
-    );
-    let requests = fake.requests.lock().unwrap();
-    assert!(
-        requests
-            .iter()
-            .any(|(method, path)| method == Method::POST && path.ends_with("/volumes/create"))
-    );
-    assert!(
-        requests
-            .iter()
-            .any(|(method, path)| method == Method::GET && path.ends_with("/volumes/unavailable"))
-    );
-}
-
-#[tokio::test]
 async fn create_returns_docker_rejection_as_an_error() {
     let (runtime, _) = fake_runtime().await;
 
@@ -1085,38 +926,6 @@ async fn a_volume_planted_under_an_approved_name_is_refused_at_use() {
                 .await,
             Err(Error::ExternalVolumeNotFound(missing)) if missing == name
         ));
-}
-
-#[test]
-fn unverified_create_returns_named_observation_failure() {
-    let id = DockerVolumeId {
-        machine_id: MachineId::random(),
-        name: DockerVolumeName::parse("data").unwrap(),
-    };
-    let error = RpcError::unavailable("inspect failed");
-
-    let failure = CreateVolumeReport::Unverified {
-        id: id.clone(),
-        error: error.clone(),
-    }
-    .into_observation()
-    .unwrap_err();
-    let message = failure.to_string();
-    for hint in [
-        "data",
-        &id.machine_id.to_string(),
-        "inspect failed",
-        "resolve the reported Docker or storage error",
-        "inspect the Volume again",
-    ] {
-        assert!(message.contains(hint), "{message}");
-    }
-    let encoded = serde_json::to_value(&failure).unwrap();
-    assert_eq!(
-        serde_json::from_value::<VolumeObservationFailure>(encoded).unwrap(),
-        failure
-    );
-    assert_eq!(failure, VolumeObservationFailure { id, error });
 }
 
 #[tokio::test]

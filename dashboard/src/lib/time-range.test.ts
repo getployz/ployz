@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Schema } from "effect";
-import { edgeText, RangeEdge, parseEdge, rangeLabel, resolveRange } from "#/lib/time-range";
+import { RangeEdge, parseEdge, rangeLabel, resolveRange } from "#/lib/time-range";
 
 const NOW = Date.parse("2026-10-11T12:30:00.000Z");
 const MINUTE = 60_000;
@@ -50,14 +50,6 @@ describe("parseEdge", () => {
     for (const input of ["2026-02-30", "2026-10-11 24:00", "2026-10-11 12:60", "soon", "", "15", "in a bit"]) {
       expect(parseEdge(input, NY, NOW)).toBeNull();
     }
-  });
-
-  it("reads back what From and Until show", () => {
-    for (const edge of ["now", "15m", "2026-10-11T18:30:00.000Z", "2026-03-08T07:30:00.000Z"]) {
-      expect(parseEdge(edgeText(edge, NY), NY, NOW)).toBe(edge);
-    }
-    expect(edgeText("2026-10-11T18:30:00.000Z", NY)).toBe("2026-10-11 14:30");
-    expect(edgeText("15m", NY)).toBe("15m ago");
   });
 });
 

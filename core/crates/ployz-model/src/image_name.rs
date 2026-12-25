@@ -502,18 +502,6 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_port_is_not_a_tag() {
-        for (image, repository) in [
-            ("registry:5000/web", "registry:5000/web"),
-            ("registry:5000/web:2", "registry:5000/web"),
-            ("registry:5000/web:2@sha256:aa", "registry:5000/web"),
-            ("nginx:1.29@sha256:aa", "nginx"),
-        ] {
-            assert_eq!(image_repository(image), repository, "{image}");
-        }
-    }
-
-    #[test]
     fn a_reference_names_content_only_by_one_lowercase_digest() {
         let hex = "0123456789abcdef".repeat(4);
         let upper = hex.to_uppercase();

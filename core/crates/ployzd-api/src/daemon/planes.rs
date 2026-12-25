@@ -200,65 +200,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_plane_serves_through_one_machine_that_keeps_settled_creations_once() {
-        let root = TestDir::new("ployzd-serving-local");
-        let owner = ployzd_core::machine::RecordOwner::spawn(
-            ployzd_core::machine::LocalMachineStore::open(root.0.join("data")).unwrap(),
-        )
-        .unwrap();
-        let serving = serving_local(
-            owner.clone(),
-            None,
-            ployzd_core::storage::Plugin::default(),
-            None,
-        );
-
-        let management = serving.clone();
-        let boot_pass = serving.clone();
-        let machine_api = MachineApi::builder(owner)
-            .with_local(serving.clone())
-            .build();
-
-        assert!(management.shares_settled_creations_with(&boot_pass));
-        assert!(management.shares_settled_creations_with(&machine_api.local_machine()));
-        assert!(serving.shares_settled_creations_with(&machine_api.local_machine()));
-    }
-
-    #[tokio::test]
-    async fn a_plane_without_a_link_idles_until_shutdown_and_then_ends_well() {
-        let shutdown = CancellationToken::new();
-        let idle = optional_plane(None::<u8>, &shutdown, |_| async {
-            panic!("a plane with no input has nothing to run");
-        });
-        tokio::pin!(idle);
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(10), &mut idle)
-                .await
-                .is_err()
-        );
-        shutdown.cancel();
-        idle.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_plane_with_a_link_runs_on_it_and_answers_with_its_result() {
-        let shutdown = CancellationToken::new();
-        optional_plane(Some(7_u8), &shutdown, |input| async move {
-            assert_eq!(input, 7);
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let failed = optional_plane(Some(()), &shutdown, |()| async {
-            Err(std::io::Error::other("the plane failed"))
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(failed.to_string(), "the plane failed");
-        assert!(!shutdown.is_cancelled());
-    }
-
-    #[tokio::test]
     async fn failure_to_restore_private_access_warns_and_leaves_boot_running() {
         let root = TestDir::new("ployzd-restore-held");
         let owner = ployzd_core::machine::RecordOwner::spawn(

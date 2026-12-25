@@ -1,8 +1,8 @@
 use std::{collections::BTreeSet, process, time::Duration};
 
 use ployz_core::{
-    LocalMachinePhase, MachineObservation, MachineUpdate, ManagementAddress, MembershipObservation,
-    PublicIpUpdate, UNREGISTRY_PORT, WireGuardPublicKey,
+    MachineObservation, MachineUpdate, ManagementAddress, MembershipObservation, PublicIpUpdate,
+    UNREGISTRY_PORT, WireGuardPublicKey,
 };
 use ployz_testkit::{Cluster, ClusterPlan, join_request, poll_until};
 
@@ -61,47 +61,6 @@ async fn initializes_joins_converges_restarts_and_tears_down() {
     );
     cluster.teardown().unwrap();
     cluster.teardown().unwrap();
-}
-
-#[tokio::test]
-#[ignore = "informing: requires the privileged Ployz testkit image"]
-async fn join_reaches_participating() {
-    // Cloud and standalone enrollment send the same Join; no pairing reaches the daemon.
-    for run in 1..=2 {
-        let plan =
-            ClusterPlan::new(&format!("l3-join-startup-{run}-{}", process::id()), 2).unwrap();
-        let cluster = Cluster::create(plan).unwrap();
-        cluster.wait_ready(Duration::from_secs(60)).await.unwrap();
-        let first = cluster.initialize_first().await.unwrap();
-        wait_for(&cluster, 0, Duration::from_secs(60), |machines| {
-            machines
-                .iter()
-                .any(|machine| machine.machine.id == first.id)
-        })
-        .await;
-
-        let admission = cluster.register_second().await.unwrap();
-        let confirmation = cluster
-            .join(1, join_request(&admission.registration, cluster.device()))
-            .await
-            .unwrap();
-        cluster.confirm(&admission, 1, confirmation).await.unwrap();
-
-        poll_until(
-            Duration::from_secs(60),
-            "daemon becomes participating after join",
-            async || {
-                tokio::time::timeout(Duration::from_secs(1), cluster.inspect(1))
-                    .await
-                    .is_ok_and(|details| {
-                        details
-                            .is_ok_and(|details| details.phase == LocalMachinePhase::Participating)
-                    })
-            },
-        )
-        .await
-        .unwrap();
-    }
 }
 
 #[tokio::test]

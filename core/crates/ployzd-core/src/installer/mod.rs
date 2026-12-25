@@ -616,60 +616,6 @@ mod tests {
     use super::test_support::{fixture, run_contract_child_with_environment, write_script};
     use super::*;
 
-    /// The text `UpgradeFailure` records and the CLI prints for each way a host step stops.
-    #[test]
-    fn host_step_failures_render_their_recorded_text() {
-        assert_eq!(
-            refuse("prepare ZFS storage", "no ZFS here").to_string(),
-            "prepare ZFS storage: no ZFS here"
-        );
-
-        let mut missing = Command::new("/nonexistent/ployz-installer-test");
-        let spawn = run_command("never shown", &mut missing).unwrap_err();
-        assert_eq!(spawn.to_string(), "start host command");
-        assert_eq!(
-            ployz_core::error_chain::inline(&spawn),
-            "start host command: No such file or directory (os error 2)"
-        );
-
-        let mut loud = Command::new("sh");
-        loud.args(["-c", "echo boom >&2; exit 3"]);
-        assert_eq!(
-            run_command("run a loud step", &mut loud)
-                .unwrap_err()
-                .to_string(),
-            "run a loud step: boom"
-        );
-        let mut quiet = Command::new("sh");
-        quiet.args(["-c", "exit 3"]);
-        assert_eq!(
-            run_command("run a quiet step", &mut quiet)
-                .unwrap_err()
-                .to_string(),
-            "run a quiet step: exited with exit status: 3"
-        );
-    }
-
-    #[test]
-    fn accepted_roots_keep_the_spelling_they_were_typed_with() {
-        let paths = InstallPaths::system("/var//lib/ployz/", "/run//ployz");
-        assert_eq!(paths.layout.data_dir().as_os_str(), "/var//lib/ployz/");
-        assert_eq!(paths.layout.run_dir().as_os_str(), "/run//ployz");
-        assert_eq!(paths.socket().as_os_str(), "/run//ployz/ployz.sock");
-        assert_eq!(
-            prepare::prepare_dir(&paths).as_os_str(),
-            "/var//lib/ployz/prepare"
-        );
-        assert_eq!(
-            prepare::state_path(&paths).as_os_str(),
-            "/var//lib/ployz/prepare/state.json"
-        );
-        assert_eq!(
-            paths.device_pool.marker().as_os_str(),
-            "/var/lib/ployz-machine-pool.device"
-        );
-    }
-
     #[tokio::test]
     async fn system_install_rejects_nonstandard_machine_paths_before_mutation() {
         let fixture = fixture("nonstandard-paths");

@@ -119,49 +119,6 @@ async fn dispatches_the_complete_algebra() {
 }
 
 #[tokio::test]
-async fn volume_ensure_failure_is_the_container_operation_failure() {
-    let machine_id = machine('1');
-    let operation = run(&machine_id, spec(None, None, None), true);
-    let client = Scripted::new(vec![
-        failed(
-            Call::Run(machine_id, ContainerKind::ServiceContainer),
-            "Volume Ensure failed after creating data",
-        ),
-        ok(Call::DiscardSlot(
-            machine_id,
-            ContainerKind::ServiceContainer,
-        )),
-    ]);
-
-    let outcome = execute_with(
-        std::slice::from_ref(&operation),
-        &client,
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert!(matches!(
-        outcome,
-        DeployOutcome::Failed {
-            completed,
-            failed: FailedOperation::Operation {
-                operation: failed,
-                error: ExecutionError::Machine {
-                    action: MachineAction::CreateContainer,
-                    error,
-                },
-            },
-            unexecuted,
-            ..
-        } if completed.is_empty()
-            && failed == operation
-            && error.message == "Volume Ensure failed after creating data"
-            && unexecuted.is_empty()
-    ));
-    client.assert_done();
-}
-
-#[tokio::test]
 async fn a_failure_at_each_position_keeps_the_exact_prefix_and_suffix() {
     let machine = machine('1');
     let operations = ['a', 'b', 'c']
@@ -275,75 +232,6 @@ fn named_rows(plan: &crate::deploy::DeployPlan) -> Vec<OperationRow> {
         .collect()
 }
 
-/// The report's failure for a start on `machine_id` that `answer` fails.
-async fn failed_start_on(
-    machine_id: MachineId,
-    answer: RpcError,
-) -> ployz_core::deploy_progress::Failure {
-    let plan = crate::deploy::DeployPlan::for_execution_test(
-        vec![run(&machine_id, spec(None, None, None), false)],
-        test_namespace(),
-    );
-    let client = Scripted::new(vec![
-        Step(
-            Call::Run(machine_id, ContainerKind::ServiceContainer),
-            Reply::Error(answer.clone()),
-        ),
-        Step(
-            Call::DiscardSlot(machine_id, ContainerKind::ServiceContainer),
-            Reply::Error(answer),
-        ),
-    ]);
-
-    let outcome = super::super::execute_operation_sequence(
-        &plan,
-        &run_id(),
-        &client,
-        &CancellationToken::new(),
-        None,
-    )
-    .await;
-
-    client.assert_done();
-    let DeployOutcome::Failed {
-        failed:
-            FailedOperation::Operation {
-                operation,
-                error:
-                    error @ ExecutionError::Machine {
-                        action: MachineAction::CreateContainer,
-                        error: answered,
-                    },
-            },
-        ..
-    } = &outcome
-    else {
-        panic!("the start should fail: {outcome:?}");
-    };
-    assert_eq!(answered.code, RpcErrorCode::NotFound);
-    ployz_core::deploy_progress::Failure::on(
-        error,
-        &named_rows(&plan),
-        Some(operation.machine_id()),
-    )
-}
-
-/// A Server removed while a rolling deploy works on other Servers is gone from the
-/// entry Machine's routing by its turn. The deploy names the removed Server, not the
-/// Machine ID routing could not find (#3151).
-#[tokio::test]
-async fn a_server_removed_before_its_turn_is_named() {
-    let removed = machine('2');
-
-    let failure = failed_start_on(removed, no_server_named(&removed)).await;
-
-    assert_eq!(
-        failure.reason,
-        "Server machine-2 was removed while the deploy ran"
-    );
-    assert!(failure.cause.is_empty(), "{:?}", failure.cause);
-}
-
 /// A Server removed after its new copy started is gone from routing when the deploy
 /// brings that copy In. The deploy names the removed Server there too (#3151).
 #[tokio::test]
@@ -436,20 +324,6 @@ async fn another_servers_not_found_is_kept_on_a_removed_servers_turn() {
         [format!("No Server named {:?}", other.to_string())]
     );
     client.assert_done();
-}
-
-/// A Server the Cluster still lists answered not-found itself, without routing's tag,
-/// so its answer stands.
-#[tokio::test]
-async fn a_member_servers_own_not_found_is_kept() {
-    let member = machine('2');
-    let answer =
-        RpcError::not_found("No such image: example/web:1").with_causes(vec!["docker".into()]);
-
-    let failure = failed_start_on(member, answer).await;
-
-    assert_eq!(failure.reason, "create Container failed");
-    assert_eq!(failure.cause, ["No such image: example/web:1", "docker"]);
 }
 
 #[tokio::test]

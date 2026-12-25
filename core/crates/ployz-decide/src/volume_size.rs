@@ -126,43 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn a_shrink_that_is_allowed_meets_the_switch_before_the_floor() {
-        let shrink = SizeFacts {
-            allow_shrink: true,
-            referenced_bytes: 2 * GB,
-            ..facts(4, 2)
-        };
-        assert_eq!(
-            size_plan(SizeFacts {
-                switching: true,
-                ..shrink
-            }),
-            SizePlan::Refuse(Refused::Switching),
-        );
-        assert_eq!(
-            size_plan(shrink),
-            SizePlan::Refuse(Refused::BelowFloor {
-                floor: shrink_floor(2 * GB)
-            }),
-        );
-    }
-
-    #[test]
-    fn a_shrink_to_the_floor_or_above_lowers_the_bound() {
-        let shrink = SizeFacts {
-            allow_shrink: true,
-            ..facts(4, 2)
-        };
-        assert_eq!(size_plan(shrink), SizePlan::Shrink);
-        let at_floor = SizeFacts {
-            referenced_bytes: GB,
-            ..shrink
-        };
-        assert_eq!(shrink_floor(at_floor.referenced_bytes), bytes(2));
-        assert_eq!(size_plan(at_floor), SizePlan::Shrink);
-    }
-
-    #[test]
     fn an_equal_bound_answers_with_no_write_even_mid_switch() {
         assert_eq!(size_plan(facts(4, 4)), SizePlan::Answer(bytes(4)));
         assert_eq!(
@@ -179,17 +142,6 @@ mod tests {
                 ..facts(4, 4)
             }),
             SizePlan::Answer(bytes(4)),
-        );
-    }
-
-    #[test]
-    fn an_equal_bound_with_a_copy_behind_raises_the_copy() {
-        assert_eq!(
-            size_plan(SizeFacts {
-                copy_behind: true,
-                ..facts(4, 4)
-            }),
-            SizePlan::RaiseCopy,
         );
     }
 

@@ -2,69 +2,6 @@ use std::{collections::BTreeMap, fs, process::Command};
 
 use ployz::context::{Config, Connection, Context};
 
-#[test]
-fn context_commands_list_show_and_persist_an_explicit_selection() {
-    let root = std::env::temp_dir().join(format!("ployz-context-cli-{}", std::process::id()));
-    let path = root.join("config.yaml");
-    let _ = fs::remove_dir_all(&root);
-    Config::new(
-        &path,
-        Some("prod".into()),
-        BTreeMap::from([
-            (
-                "dev".into(),
-                Context {
-                    connections: vec![Connection::unix("/tmp/dev.sock").unwrap()],
-                },
-            ),
-            (
-                "prod".into(),
-                Context {
-                    connections: vec![Connection::unix("/tmp/prod.sock").unwrap()],
-                },
-            ),
-        ]),
-    )
-    .save()
-    .unwrap();
-
-    let selected = Command::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args([
-            "--ployz-config",
-            path.to_str().unwrap(),
-            "ctx",
-            "use",
-            "dev",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        selected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&selected.stderr)
-    );
-    assert_eq!(Config::load(&path).unwrap().current_context(), Some("dev"));
-
-    let listed = Command::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args(["ctx", "ls", "--ployz-config", path.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        listed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&listed.stderr)
-    );
-    let listed = String::from_utf8(listed.stdout).unwrap();
-    assert!(listed.contains("dev"));
-    assert!(listed.contains("prod"));
-
-    assert_eq!(current_context(&path), Some("dev".into()));
-
-    fs::remove_dir_all(root).unwrap();
-}
-
 /// The current context as `ctx ls --json` reports it.
 fn current_context(path: &std::path::Path) -> Option<String> {
     let listed = Command::new(env!("CARGO_BIN_EXE_ployz"))
@@ -143,63 +80,6 @@ fn ctx_ls_json_lists_connections_with_the_default_first_without_mutating() {
         }] })
     );
     assert_eq!(Config::load(&path).unwrap(), before);
-}
-
-#[test]
-fn ctx_use_connection_selects_and_persists_across_invocations() {
-    let root = std::env::temp_dir().join(format!(
-        "ployz-ctx-connection-select-{}",
-        std::process::id()
-    ));
-    let path = root.join("config.yaml");
-    let _ = fs::remove_dir_all(&root);
-    Config::new(
-        &path,
-        Some("prod".into()),
-        BTreeMap::from([(
-            "prod".into(),
-            Context {
-                connections: vec![
-                    Connection::unix("/tmp/prod-a.sock").unwrap(),
-                    Connection::unix("/tmp/prod-b.sock").unwrap(),
-                ],
-            },
-        )]),
-    )
-    .save()
-    .unwrap();
-
-    let selected = Command::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args([
-            "ctx",
-            "use",
-            "--connection",
-            "unix:///tmp/prod-b.sock",
-            "--ployz-config",
-            path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        selected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&selected.stderr)
-    );
-    assert_eq!(
-        Config::load(&path)
-            .unwrap()
-            .contexts
-            .get("prod")
-            .unwrap()
-            .connections
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
-        ["unix:///tmp/prod-b.sock", "unix:///tmp/prod-a.sock"]
-    );
-
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

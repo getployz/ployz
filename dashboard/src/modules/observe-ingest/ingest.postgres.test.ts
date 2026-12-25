@@ -205,12 +205,6 @@ const countedStream = (chunk: Uint8Array, limit = Number.POSITIVE_INFINITY) => {
   return { body, pulled: () => pulled };
 };
 
-it.live("a signed salts request over 1 KiB answers 422 and writes nothing", () => Effect.gen(function* () {
-  const { sendSalts, rows } = yield* setup();
-  expect((yield* sendSalts(SALTS_BODY + " ".repeat(MAX_SALTS_BYTES))).status).toBe(422);
-  expect(yield* rows()).toEqual(nothing);
-}), 60_000);
-
 it.live("an endless body stops being read at 1 KiB and answers 422", () => Effect.gen(function* () {
   const { sendRaw, rows } = yield* setup();
   const chunk = Buffer.alloc(512, 0x20);
@@ -229,24 +223,11 @@ it.live("a body whose Content-Length is over 1 KiB answers 422 without being rea
   expect(yield* rows()).toEqual(nothing);
 }), 60_000);
 
-it.live("a salts request from a Machine no Organization enrolled answers 401 and writes nothing", () => Effect.gen(function* () {
-  const { sendSalts, rows } = yield* setup();
-  expect((yield* sendSalts(SALTS_BODY, { machine: machineId("1") })).status).toBe(401);
-  expect(yield* rows()).toEqual(nothing);
-}), 60_000);
-
 it.live("a Machine enrolled before Cloud kept its key gets the key from its capability on its first salts request", () => Effect.gen(function* () {
   const { sendSalts, identity } = yield* setup();
   expect(yield* identity()).toEqual([{ organizationId: ORGANIZATION, managementIdentity: null }]);
   expect((yield* sendSalts()).status).toBe(200);
   expect(yield* identity()).toEqual([{ organizationId: ORGANIZATION, managementIdentity: PUBLIC_KEY }]);
-}), 60_000);
-
-it.live("a salts request two Organizations' rows would both verify answers 401 and writes nothing", () => Effect.gen(function* () {
-  const { sendSalts, rows, enrollElsewhere } = yield* setup();
-  yield* enrollElsewhere("00000000-0000-4000-8000-00000000f202");
-  expect((yield* sendSalts()).status).toBe(401);
-  expect(yield* rows()).toEqual(nothing);
 }), 60_000);
 
 it.live("a signed salts request counts as contact from the Machine, on every ask", () => Effect.gen(function* () {

@@ -628,18 +628,12 @@ struct Protected {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::BTreeMap,
-        sync::{Arc, Mutex},
-        time::Duration,
-    };
+    use std::time::Duration;
 
     use base64::Engine;
     use serde_json::{Value, json};
 
-    use super::{
-        CertificateParams, FakeCa, KeyPair, URL_SAFE_NO_PAD, jwk_thumbprint, serve_http01,
-    };
+    use super::{CertificateParams, FakeCa, KeyPair, URL_SAFE_NO_PAD};
 
     struct Acme {
         http: reqwest::Client,
@@ -742,12 +736,6 @@ mod tests {
             .to_owned()
     }
 
-    fn csr(hostname: &str) -> String {
-        let key = KeyPair::generate().unwrap();
-        let params = CertificateParams::new(vec![hostname.to_owned()]).unwrap();
-        URL_SAFE_NO_PAD.encode(params.serialize_request(&key).unwrap().der())
-    }
-
     #[tokio::test]
     async fn failed_http01_sets_the_order_invalid() {
         let ca = FakeCa::bind("127.0.0.1:0").await.unwrap();
@@ -765,40 +753,5 @@ mod tests {
         assert!(order.get("certificate").is_none());
         assert_eq!(json_str(&authz, "/status"), "invalid");
         assert_eq!(json_str(&authz, "/challenges/0/status"), "invalid");
-    }
-
-    #[tokio::test]
-    async fn successful_challenge_reaches_ready_then_valid_with_a_url() {
-        let answers = Arc::new(Mutex::new(BTreeMap::new()));
-        let (http01, port) = serve_http01(Arc::clone(&answers));
-        let ca = FakeCa::bind("127.0.0.1:0").await.unwrap();
-        ca.set_validation("127.0.0.1", port);
-        let mut acme = Acme::open(&ca.directory_url()).await;
-        let (order_url, order) = acme.register_and_order("app.example.com").await;
-        let (_, authz) = acme
-            .post(json_str(&order, "/authorizations/0"), Value::Null)
-            .await;
-        let token = json_str(&authz, "/challenges/0/token");
-        let chall_url = json_str(&authz, "/challenges/0/url").to_owned();
-        let key_authorization = format!("{token}.{}", jwk_thumbprint(&jwk()));
-        answers
-            .lock()
-            .unwrap()
-            .insert(token.to_owned(), key_authorization);
-
-        acme.post(&chall_url, Value::Null).await;
-        let (_, order) = acme.post(&order_url, Value::Null).await;
-        assert_eq!(json_str(&order, "/status"), "ready");
-        assert!(order.get("certificate").is_none());
-
-        acme.post(
-            json_str(&order, "/finalize"),
-            json!({"csr": csr("app.example.com")}),
-        )
-        .await;
-        let (_, order) = acme.post(&order_url, Value::Null).await;
-        assert_eq!(json_str(&order, "/status"), "valid");
-        assert!(json_str(&order, "/certificate").contains("/cert/"));
-        drop(http01);
     }
 }

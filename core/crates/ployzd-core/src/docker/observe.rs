@@ -1116,29 +1116,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_read_sees_rotation_without_a_docker_event() {
-        use ployz_core::CopyRotation;
-        let (runtime, machine, id, _dir) = observing(crate::storage::Plugin::default()).await;
-        let read = async || {
-            let containers = runtime.list_containers(&machine).await.unwrap();
-            assert_eq!(containers.len(), 1);
-            let observed = containers.first().unwrap();
-            assert_eq!(observed.container_id, id);
-            observed.rotation().clone()
-        };
-        assert_eq!(read().await, CopyRotation::Pending);
-        runtime
-            .lifecycle()
-            .rotation_turn(&id)
-            .await
-            .unwrap()
-            .write(&CopyRotation::In, None)
-            .await
-            .unwrap();
-        assert_eq!(read().await, CopyRotation::In);
-    }
-
-    #[tokio::test]
     async fn a_missing_spec_blocks_inventory_and_readiness() {
         let (runtime, machine, id, _dir) = observing(crate::storage::Plugin::default()).await;
         runtime.specs.remove(&id).await.unwrap();

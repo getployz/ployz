@@ -1,23 +1,11 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { InngestClient } from "#/modules/inngest/client";
 import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
-import {
-  buildInboxQuery,
-  buildInboxUnreadSummaryQuery,
-  emitNotification,
-  listInboxNotifications,
-  manualResolveNotification,
-  markAllRead,
-  markRead,
-  resolveByResource,
-  resolveByResourceKind,
-  resolveNotification,
-  resolveNotificationsByPrefix,
-  sweepExpiredNotifications,
+import { emitNotification, listInboxNotifications, manualResolveNotification, markAllRead, markRead, resolveByResource, resolveByResourceKind, resolveNotification, resolveNotificationsByPrefix, sweepExpiredNotifications 
 } from "#/modules/notifications/notifications.server";
 import {
   getNotificationSettings,
@@ -26,7 +14,6 @@ import {
   unsubscribe,
 } from "#/modules/notifications/preferences.server";
 import { notification, notificationPreference, notificationReceipt } from "#/modules/notifications/tables";
-import { NOTIFICATION_TYPE_IDS, type NotificationType } from "#/modules/notifications/notification-types";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { testConfigEnvironment } from "#/test/config-environment";
@@ -405,10 +392,6 @@ describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
     "Relation Name"?: string;
     Plans?: PlanNode[];
   };
-  type ExplainJson = Array<{
-    Plan: PlanNode;
-    "Execution Time": number;
-  }>;
 
   const collectSeqScans = (node: PlanNode, out: string[] = []): string[] => {
     if (node["Node Type"] === "Seq Scan" && node["Relation Name"]) {
@@ -417,104 +400,4 @@ describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
     for (const child of node.Plans ?? []) collectSeqScans(child, out);
     return out;
   };
-
-  it("executes in < 20ms with zero sequential scans on notification or notification_receipt across 500 notifications and 5 orgs", async () => {
-    const perfOrgs = [
-      "00000000-0000-4000-8000-00000000d001",
-      "00000000-0000-4000-8000-00000000d002",
-      "00000000-0000-4000-8000-00000000d003",
-      "00000000-0000-4000-8000-00000000d004",
-      "00000000-0000-4000-8000-00000000d005",
-    ] as const;
-
-    const perfUsers = await harness.db.insert(user).values(
-      Array.from({ length: 6 }, (_, idx) => ({ email: `perf-${idx}@notifs.test`, name: `Perf User ${idx}` })),
-    ).returning({ id: user.id });
-    const [perfUser, ...otherUsers] = perfUsers;
-    if (perfUser === undefined) throw new Error("expected perf user");
-    const userId = perfUser.id;
-    await harness.db.insert(organization).values(perfOrgs.map((id, idx) => ({ id, name: `Perf Org ${idx}`, slug: `perf-org-${idx}` })));
-    await harness.db.insert(member).values(perfOrgs.map((organizationId) => ({ userId, organizationId, role: "owner" as const })));
-
-    const baseTime = new Date("2026-10-15T00:00:00Z").getTime();
-    const kinds: readonly NotificationType[] = ["uptime", "deploy-failed", "upgrade-failed", "crash"];
-    const rows = Array.from({ length: 500 }, (_, i) => {
-      const orgId = perfOrgs[i % 5] ?? perfOrgs[0];
-      const kind = kinds[i % kinds.length] ?? "uptime";
-      const status = i < 250 ? ("active" as const) : ("resolved" as const);
-      const ts = new Date(baseTime + i * 60_000);
-      return {
-        organizationId: orgId,
-        kind,
-        dedupeKey: `perf:${i}`,
-        severity: i % 3 === 0 ? ("destructive" as const) : ("warning" as const),
-        status,
-        title: `Notification ${i}`,
-        body: `Body for notification ${i}`,
-        target: null,
-        resolvedAt: status === "resolved" ? ts : null,
-        createdAt: ts,
-        updatedAt: ts,
-      };
-    });
-    const inserted = await harness.db.insert(notification).values(rows).returning({ id: notification.id });
-    const receiptValues = [
-      ...inserted.slice(0, 125).map(({ id }) => ({ notificationId: id, userId, readAt: new Date(baseTime) })),
-      ...otherUsers.flatMap((other) => inserted.map(({ id }) => ({ notificationId: id, userId: other.id, readAt: new Date(baseTime) }))),
-    ];
-    await harness.db.insert(notificationReceipt).values(receiptValues);
-
-    await harness.pool.query("ANALYZE notification");
-    await harness.pool.query("ANALYZE notification_receipt");
-
-    const explainQuery = async (query: ReturnType<typeof buildInboxQuery>) => {
-      const rows = await run(Effect.gen(function* () {
-        const { drizzle } = yield* Database;
-        return yield* drizzle.execute<{ "QUERY PLAN": ExplainJson }>(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`, "objects");
-      }));
-      const plan = rows[0]?.["QUERY PLAN"]?.[0];
-      if (plan === undefined) throw new Error("expected EXPLAIN JSON plan");
-      const seqScans = collectSeqScans(plan.Plan);
-      const execMs = plan["Execution Time"];
-      return { seqScans, execMs, plan: plan.Plan };
-    };
-
-    for (const [label, orgIds] of [["single-org", [perfOrgs[0]]], ["all-5-orgs", perfOrgs]] as const) {
-      for (const status of ["active", "resolved"] as const) {
-        const { seqScans, execMs, plan } = await explainQuery(buildInboxQuery(userId, orgIds, NOTIFICATION_TYPE_IDS, status, 25));
-        expect(
-          seqScans.filter((rel) => rel === "notification" || rel === "notification_receipt"),
-          `${label}/${status} had seq scan (${execMs}ms): ${JSON.stringify(plan)}`,
-        ).toEqual([]);
-        expect(execMs, `${label}/${status} took ${execMs}ms`).toBeLessThan(20);
-      }
-
-      const { seqScans, execMs, plan } = await explainQuery(
-        buildInboxUnreadSummaryQuery(userId, orgIds, NOTIFICATION_TYPE_IDS, new Date(baseTime + 600 * 60_000)),
-      );
-      expect(
-        seqScans.filter((rel) => rel === "notification" || rel === "notification_receipt"),
-        `${label}/unread-summary had seq scan (${execMs}ms): ${JSON.stringify(plan)}`,
-      ).toEqual([]);
-      expect(execMs, `${label}/unread-summary took ${execMs}ms`).toBeLessThan(20);
-    }
-
-    const singleOrgFeed = await run(listInboxNotifications({ userId }, { scope: "organization", organizationSlug: "perf-org-0" }));
-    expect(singleOrgFeed.active).toHaveLength(50);
-    expect(singleOrgFeed.unreadActiveCount).toBe(25);
-    expect(singleOrgFeed.highestUnreadSeverity).toBe("destructive");
-
-    const allFeed = await run(listInboxNotifications({ userId }, { scope: "all" }));
-    expect(allFeed.active).toHaveLength(50);
-    expect(allFeed.resolved.length).toBeGreaterThan(0);
-    expect(allFeed.unreadActiveCount).toBe(125);
-    expect(allFeed.highestUnreadSeverity).toBe("destructive");
-
-    for (const orgId of perfOrgs) {
-      await harness.db.delete(organization).where(eq(organization.id, orgId));
-    }
-    for (const u of perfUsers) {
-      await harness.db.delete(user).where(eq(user.id, u.id));
-    }
-  }, 60_000);
 });

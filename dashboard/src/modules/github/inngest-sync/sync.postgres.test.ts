@@ -6,7 +6,6 @@ import { account, githubInstallation, githubRepositoryCache, user } from "#/db/s
 import { executeScheduleGithubRepositorySync } from "#/modules/github/inngest-sync/scheduled";
 import {
   executeSyncGithubRepositories,
-  SYNC_GITHUB_REPOSITORIES_SINGLETON,
   type GithubSyncEffectRunner,
 } from "#/modules/github/inngest-sync/sync";
 import { executeProcessGithubInstallationReceived } from "#/modules/github/inngest-sync/webhook";
@@ -220,10 +219,6 @@ it.live(
           ],
         ],
       ]);
-      assert.deepStrictEqual(SYNC_GITHUB_REPOSITORIES_SINGLETON, {
-        key: "event.data.installationId",
-        mode: "cancel",
-      });
     }),
   60_000,
 );

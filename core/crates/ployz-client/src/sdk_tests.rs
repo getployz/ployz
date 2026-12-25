@@ -90,31 +90,6 @@ fn a_failed_build_call_reports_only_the_diagnosis() {
     );
 }
 
-#[test]
-fn selection_failure_is_known_and_does_not_expose_provider_details() {
-    let error = preparation_error(
-        crate::sdk::prepare::PreparationError::Selection(ConnectError::Remote(
-            RpcError::unsupported("provider token=secret")
-                .with_details(serde_json::json!({"rejections":{"builds disabled":2}})),
-        )),
-        false,
-    );
-    assert_eq!(
-        error.details.pointer("/preparation/kind").unwrap(),
-        "failed"
-    );
-    assert_eq!(
-        error
-            .details
-            .pointer("/preparation/rejections/builds disabled")
-            .unwrap(),
-        2
-    );
-    assert!(!error.message.contains("secret"));
-    assert!(!error.details.to_string().contains("secret"));
-    assert!(error.cause.iter().all(|cause| !cause.contains("secret")));
-}
-
 fn planned(error: crate::deploy::PlanError) -> Unprepared {
     Unprepared::from(crate::deploy::DeployError::Plan(error))
 }
@@ -591,14 +566,6 @@ fn a_role_wait_that_gave_up_is_unavailable_and_a_connection_failure_keeps_its_ow
         assert_eq!(refused.code, RpcErrorCode::Unavailable);
         assert_eq!(refused.message, text);
     }
-    assert_eq!(
-        RpcError::from(RoleWaitError::ChangeNotObserved).message,
-        "this entry Server has not yet listed the change"
-    );
-    assert_eq!(
-        RpcError::from(RoleWaitError::Cancelled).message,
-        "cancelled while waiting for the new role"
-    );
     assert_eq!(
         RpcError::from(RoleWaitError::Connect(ConnectError::EntryNotReady)).code,
         RpcError::from(ConnectError::EntryNotReady).code

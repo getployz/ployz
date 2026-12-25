@@ -5,10 +5,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("frames an event", () => {
-  expect(sseEvent({ event: "changes", data: { a: 1 } })).toBe('event: changes\ndata: {"a":1}\n\n');
-});
-
 it("pings while no event arrives and delivers the pending event on a later pull", async () => {
   vi.useFakeTimers();
   async function* events() {

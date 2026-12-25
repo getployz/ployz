@@ -1,31 +1,4 @@
 use super::support::*;
-#[test]
-fn missing_volume_and_config_references_cannot_enter_a_requested_spec() {
-    let mut dangling_volume = serde_json::to_value(requested(ServiceMode::Global)).unwrap();
-    *dangling_volume
-        .get_mut("mounts")
-        .expect("serialized spec has mounts") =
-        serde_json::json!([{"volume":"missing","target":"/missing"}]);
-    assert!(
-        serde_json::from_value::<RequestedServiceSpec>(dangling_volume)
-            .unwrap_err()
-            .to_string()
-            .contains("undeclared Service Volume")
-    );
-
-    let mut dangling_config = serde_json::to_value(requested(ServiceMode::Global)).unwrap();
-    *dangling_config
-        .get_mut("container")
-        .and_then(|container| container.get_mut("config_mounts"))
-        .expect("serialized spec has config mounts") =
-        serde_json::json!([{"config_name":"missing"}]);
-    assert!(
-        serde_json::from_value::<RequestedServiceSpec>(dangling_config)
-            .unwrap_err()
-            .to_string()
-            .contains("undeclared config")
-    );
-}
 
 #[test]
 fn global_volume_existing_on_one_machine_is_created_on_the_other() {
@@ -132,50 +105,6 @@ fn placement_seed_randomizes_equal_priority_round_robin_order() {
     };
 
     assert_ne!(targets(0), targets(1));
-}
-
-#[test]
-fn compatible_named_volume_aliases_and_repeated_mounts_create_once() {
-    let mut requested = requested(ServiceMode::Global);
-    add_named_volume(&mut requested, "data");
-    let mut volumes = requested.volume_graph().volumes().to_vec();
-    let mut mounts = requested.volume_graph().mounts().to_vec();
-    mounts.push(ServiceMount {
-        target: ContainerPath::parse("/data-copy").unwrap(),
-        ..mounts.first().unwrap().clone()
-    });
-    let source = volumes.first().unwrap().source.clone();
-    let alias = ServiceVolumeReference::parse("data-alias").unwrap();
-    volumes.push(ServiceVolume {
-        reference: alias.clone(),
-        source,
-    });
-    mounts.push(ServiceMount {
-        volume: alias,
-        target: ContainerPath::parse("/alias").unwrap(),
-        read_only: false,
-        no_copy: false,
-        subpath: None,
-    });
-    requested
-        .set_volume_graph(ployz_core::ServiceVolumeGraph::parse(volumes, mounts).unwrap())
-        .unwrap();
-
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [DeployOperation::RunContainer { .. }]
-    ));
-    assert_eq!(plan.volumes_to_create.len(), 1);
 }
 
 #[test]

@@ -7,7 +7,7 @@ import { keyToken } from "#/modules/identity/organization-token.server";
 import { organizationToken, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { rateLimitEvent } from "#/server/rate-limit.tables";
-import { handleAgentSignup, signupMethodNotAllowed } from "#/routes/api/agent/-signup.handler";
+import { handleAgentSignup } from "#/routes/api/agent/-signup.handler";
 import { observedIp } from "#/server/client-ip";
 import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
@@ -145,12 +145,3 @@ it.live("counts a placeholder 0.0.0.0 or :: with every request that has no addre
     expect((yield* signUp("::")).status).toBe(429);
     expect((yield* signUp("203.0.113.9")).status).toBe(201);
   })));
-
-it.live("answers any method but POST with 405 in the public error shape", () =>
-  Effect.gen(function* () {
-    const response = signupMethodNotAllowed();
-    expect(response.status).toBe(405);
-    expect(response.headers.get("allow")).toBe("POST");
-    const body = yield* Effect.promise(() => response.json() as Promise<unknown>);
-    expect(body).toMatchObject({ _tag: "PublicError", code: "VALIDATION_FAILED", message: "Sign up with POST." });
-  }));

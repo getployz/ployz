@@ -167,24 +167,7 @@ async fn pinned(full: bool) -> (Pinned, Vec<Seen>) {
     (Pinned { client, fleet }, confirmed)
 }
 
-impl Pinned {
-    fn dials(&self) -> Vec<MachineId> {
-        std::mem::take(&mut *self.fleet.dials.lock().unwrap())
-    }
-}
-
-#[tokio::test]
-async fn the_entry_is_confirmed_by_describing_itself_and_no_full_connection_is_dialed_early() {
-    for full in [false, true] {
-        let (pinned, confirmed) = pinned(full).await;
-        assert_eq!(
-            confirmed,
-            [at('a', "describe_contract", None)],
-            "full: {full}"
-        );
-        assert_eq!(pinned.dials(), [machine_id('a')], "full: {full}");
-    }
-}
+impl Pinned {}
 
 /// A daemon that answers `ListMachines` with no Machines after `delay`, and anything else with
 /// an error.

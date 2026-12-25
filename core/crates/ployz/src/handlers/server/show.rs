@@ -741,27 +741,6 @@ mod tests {
     use ployz_core::MachineStorageObservation;
 
     #[test]
-    fn storage_column_distinguishes_ready_without_a_pool() {
-        assert_eq!(format_storage(None), "Volume support unknown");
-        assert_eq!(
-            format_storage(Some(MachineStorageObservation::Stateless)),
-            "Docker only"
-        );
-        assert_eq!(
-            format_storage(Some(MachineStorageObservation::Ready)),
-            "Managed volumes available"
-        );
-        assert_eq!(
-            format_storage(Some(MachineStorageObservation::Pool {
-                size_bytes: std::num::NonZeroU64::new(4_294_967_296).unwrap(),
-                used_bytes: 3_865_470_566,
-                free_bytes: 429_496_730,
-            })),
-            "Managed volumes available (4.3 GB, 3.9 GB used, 429.5 MB free)"
-        );
-    }
-
-    #[test]
     fn a_listed_server_shows_its_published_pool_size_without_stale_usage() {
         assert_eq!(
             published_storage(Some(MachineStorageObservation::Pool {

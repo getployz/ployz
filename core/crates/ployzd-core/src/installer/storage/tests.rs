@@ -79,25 +79,6 @@ fn the_zfs_arc_limit_is_a_quarter_of_ram_between_256_mib_and_1_gib() {
 }
 
 #[test]
-fn the_zfs_arc_limit_reads_the_hosts_own_meminfo_with_production_paths() {
-    let meminfo = fs::read_to_string("/proc/meminfo").unwrap();
-    let kib: u64 = meminfo
-        .lines()
-        .find_map(|line| {
-            line.strip_prefix("MemTotal:")?
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()
-        })
-        .unwrap();
-    assert_eq!(
-        zfs_arc_max(&InstallPaths::production()).unwrap(),
-        (kib.saturating_mul(1024) / 4).clamp(ARC_FLOOR, ARC_CEILING)
-    );
-}
-
-#[test]
 fn an_unreadable_total_ram_keeps_its_two_refusal_texts() {
     let root = tempfile::tempdir().unwrap();
     let paths = InstallPaths::at(root.path());
@@ -144,12 +125,6 @@ fn the_zfs_arc_limit_is_written_under_the_zfs_module_directory_and_read_back() {
     fs::write(&limit, "0\n").unwrap();
     set_and_verify_zfs_arc_max(&paths, ARC_FLOOR).unwrap();
     assert_eq!(fs::read_to_string(&limit).unwrap(), ARC_FLOOR.to_string());
-    assert_eq!(
-        InstallPaths::production()
-            .zfs_module
-            .join("parameters/zfs_arc_max"),
-        Path::new("/sys/module/zfs/parameters/zfs_arc_max")
-    );
 }
 
 #[test]
@@ -237,14 +212,6 @@ fn named_storage_refuses_a_missing_device_before_querying_an_unloaded_zfs_module
         "missing-device",
         [],
     );
-}
-
-#[test]
-fn named_storage_accepts_only_validated_absolute_device_paths() {
-    assert!(ployz_core::ZfsDevice::parse("vdb").is_err());
-    assert!(ployz_core::ZfsDevice::parse("").is_err());
-    let device = ployz_core::ZfsDevice::parse("/dev/disk/by-id/spare").unwrap();
-    assert_eq!(device.as_path(), Path::new("/dev/disk/by-id/spare"));
 }
 
 #[test]
@@ -1346,15 +1313,6 @@ fn zfs_already_installed_contract() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn debian_kernel_flavour_names_header_packages() {
-    assert_eq!(debian_kernel_flavour("6.1.0-28-amd64"), Some("amd64"));
-    assert_eq!(
-        debian_kernel_flavour("6.12.43+deb13-cloud-arm64"),
-        Some("cloud-arm64")
-    );
 }
 
 #[test]

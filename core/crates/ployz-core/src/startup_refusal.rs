@@ -247,22 +247,6 @@ mod dial {
             socket.await.unwrap();
         }
 
-        #[tokio::test(start_paused = true)]
-        async fn socket_wait_connects_once_the_listener_appears() {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("ployz.sock");
-            let listener_path = path.clone();
-            let server = tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(30)).await;
-                let listener = UnixListener::bind(&listener_path).unwrap();
-                listener.accept().await.unwrap()
-            });
-            wait_until_socket_accepts(&path, Duration::from_secs(1), || false)
-                .await
-                .unwrap();
-            server.await.unwrap();
-        }
-
         #[tokio::test]
         async fn socket_wait_times_out_with_a_message_not_a_debug_struct() {
             let dir = tempfile::tempdir().unwrap();

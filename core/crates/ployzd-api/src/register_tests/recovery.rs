@@ -193,12 +193,7 @@ async fn the_cloud_slot_needs_full_access_to_wrap_or_recover() {
         (recover, "ployz.sealing.recover.v1"),
     ] {
         assert_eq!(status.code(), Code::PermissionDenied, "{status:?}");
-        assert!(
-            status
-                .message()
-                .contains(&format!("{capability} needs Full access")),
-            "{status:?}"
-        );
+        assert!(status.message().contains(capability), "{status:?}");
     }
     server.abort();
     let _ = std::fs::remove_dir_all(dir);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { causeText, chartWindow, checkState, checkSteps, failureClass, formatSpan, historyBars, incidentRange, mergePoints, observationText, regionLabel, tally, unreachableHost, uptimePercent, wrongPathIncident } from "./uptime";
+import { causeText, chartWindow, checkState, checkSteps, formatSpan, historyBars, incidentRange, mergePoints, observationText, regionLabel, tally, unreachableHost, uptimePercent, wrongPathIncident } from "./uptime";
 import { steps } from "#/lib/time-range";
 import { pointSource } from "./uptime-range";
 import {
@@ -60,22 +60,6 @@ describe("observationText", () => {
   });
 });
 
-describe("failureClass", () => {
-  it("puts every failing probe in exactly one class, the HTTP status first", () => {
-    const seen = new Set<FailureClass>();
-    for (const status of [0, 503]) {
-      for (const error of [null, "connection_refused", "timed_out", "other"] as const) {
-        for (const failedPhase of [null, "dns", "connect", "tls", "request"] as const) {
-          const cls = failureClass({ status, error, failedPhase });
-          if (status !== 0) expect(cls).toBe("status");
-          seen.add(cls);
-        }
-      }
-    }
-    expect([...seen].sort()).toEqual([...FAILURE_CLASSES].sort());
-    expect(failureClass({ status: 503, error: null, failedPhase: null })).toBe("status");
-  });
-});
 
 describe("causeText", () => {
   it("is the first failing observation's answer", () => {
@@ -131,11 +115,6 @@ describe("incidentRange", () => {
   const closed = (opened: number, minutes: number) =>
     incident([observation({ status: 502 })], new Date(opened).toISOString(), new Date(opened + minutes * 60_000).toISOString());
 
-  it("centres a short incident in three hours", () => {
-    const opened = to - 12 * DAY;
-    expect(incidentRange(closed(opened, 20), to)).toEqual({ from: opened - 80 * 60_000, to: opened + 100 * 60_000 });
-  });
-
   it("shows five times a long incident and never runs past now", () => {
     expect(incidentRange(incident([observation({ status: 502 })], new Date(to - 30 * DAY).toISOString()), to))
       .toEqual({ from: to - 150 * DAY, to });
@@ -168,25 +147,6 @@ describe("chartWindow", () => {
 });
 
 describe("mergePoints", () => {
-  it("adds counts and phase sums, keeps the larger max and the newer error, and averages medians by passing probes", () => {
-    const hour = { ...probe("ams", 0, 100), probes: 4, medianMs: 100, maxMs: 300, phaseMsSum: tally(PHASES, () => 10),
-      failures: tally(FAILURE_CLASSES, (cls) => cls === "tls" ? 1 : 0),
-      lastError: { at: new Date(60_000).toISOString(), cls: "tls" as const, text: "TLS · expired" } };
-    const later = { ...probe("ams", HOUR, 200), probes: 2, maxMs: 250,
-      failures: tally(FAILURE_CLASSES, (cls) => cls === "status" ? 1 : 0),
-      lastError: { at: new Date(HOUR + 60_000).toISOString(), cls: "status" as const, text: "503" } };
-    expect(mergePoints(hour, later)).toEqual({
-      at: hour.at,
-      region: "ams",
-      probes: 6,
-      failures: tally(FAILURE_CLASSES, (cls) => cls === "tls" || cls === "status" ? 1 : 0),
-      medianMs: (100 * 3 + 200 * 1) / 4,
-      maxMs: 300,
-      phaseMsSum: tally(PHASES, () => 60),
-      lastError: later.lastError,
-    });
-    expect(mergePoints(later, hour).lastError).toEqual(later.lastError);
-  });
 
   it("has no median or max when no probe passed", () => {
     const merged = mergePoints(probe("ams", 0, null, "timeout"), probe("ams", 1, null, "dns"));

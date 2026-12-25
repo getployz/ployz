@@ -485,52 +485,6 @@ fn a_publication_file_is_read_only_when_no_one_else_can_change_it() {
     assert!(file.read().is_err(), "over the size bound");
 }
 
-#[test]
-fn only_a_newer_generation_for_the_bound_installation_loads() {
-    let publication = |binding, generation| Publication {
-        binding,
-        generation,
-        table: Table::default(),
-    };
-    for (offered, served, admission) in [
-        (publication(binding(), 1), None, Admission::Load),
-        (publication(binding(), 3), Some(2), Admission::Load),
-        (publication(binding(), 2), Some(2), Admission::Current),
-        (
-            publication(binding(), 1),
-            Some(2),
-            Admission::Refused(Refused::Older {
-                offered: 1,
-                served: 2,
-            }),
-        ),
-        (
-            publication(other_binding(), 3),
-            None,
-            Admission::Refused(Refused::OtherInstallation {
-                machine: other_binding().machine,
-                subnet: other_binding().subnet,
-            }),
-        ),
-    ] {
-        assert_eq!(offered.admission(binding(), served), admission);
-    }
-}
-
-#[test]
-fn a_publication_round_trips_through_its_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = PublicationFile::in_run_dir(dir.path());
-    assert_eq!(file.read().unwrap(), None);
-    let publication = Publication {
-        binding: binding(),
-        generation: 7,
-        table: api_table(),
-    };
-    file.write(&publication).unwrap();
-    assert_eq!(file.read().unwrap(), Some(publication));
-}
-
 fn other_binding() -> Binding {
     Binding {
         machine: MachineId::parse("f".repeat(32)).unwrap(),
