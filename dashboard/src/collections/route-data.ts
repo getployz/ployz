@@ -5,7 +5,7 @@ import { orgStoreOptions } from "./org-store";
 /**
  * Route loaders call only `require*` and `prefetch*` helpers from `*.route-data.ts` files, and start reads with `stream*`.
  * This file holds the generic primitives; each feature keeps the helpers that name its own reads next to them.
- * - `require*` awaits a route decision (access, not-found, redirect) on server and client.
+ * - `require*` awaits a route decision (access, not-found, redirect) or the page's code on server and client.
  * - `prefetch*` awaits on the server so SSR HTML is complete, and never blocks client navigation.
  * - `stream*` never awaits: the page renders its fallback and the read streams in after the HTML.
  */
@@ -16,6 +16,14 @@ export type RouteDataContext = {
 
 export function scopeOf(context: RouteDataContext): CollectionScope {
   return scopeOfSession(context.queryClient, context.session);
+}
+
+/**
+ * The code a page keeps out of its route with `lazyRouteComponent`, which client navigation waits for as it does for the
+ * route's own. Never throws: a part that didn't load throws to its boundary when it renders.
+ */
+export async function requireUi(...parts: Array<{ preload?: () => Promise<void> | undefined }>) {
+  await Promise.all(parts.map((part) => part.preload?.()));
 }
 
 /** SSR failure fails the organization route: no org page can render without the Org Store. */

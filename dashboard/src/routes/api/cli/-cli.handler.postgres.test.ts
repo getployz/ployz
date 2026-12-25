@@ -1,7 +1,7 @@
 import type { ServiceId } from "@ployz/sdk";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { assert, it } from "@effect/vitest";
-import { vi } from "vitest";
+import { describe, vi } from "vitest";
 import { createHash, randomBytes } from "node:crypto";
 import type { Client, DockerVolumeName, MachineId, MachineName, RuntimeView } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
@@ -816,64 +816,6 @@ it.live(
   }),
 );
 
-// These wait out real 10-second deadlines, so they run together, each with its own database and Servers.
-it.live(
-  "Server access answers within the CLI's request budget while Servers hang, listing them unreachable",
-  () =>
-    Effect.gen(function* () {
-      const fake = fakeServers();
-      const layer = yield* cliLayer(fake.layer);
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        const live = ids.machineId("00000000000000000000000000001250");
-        yield* enroll(alice.organization.id, live, true);
-        fake.servers.set(live, { online: true, slots: new Map() });
-        const hung = ["1251", "1252", "1253", "1254", "1255"].map((suffix) => ids.machineId(`0000000000000000000000000000${suffix}`));
-        for (const machine of hung) {
-          yield* enroll(alice.organization.id, machine, false);
-          fake.servers.set(machine, { online: "hangs", slots: new Map() });
-        }
-
-        const started = Date.now();
-        const access = (yield* cli("POST", "server-access", alice)).json;
-        assert.isBelow(Date.now() - started, 15_000);
-        assert.deepStrictEqual(access.connections?.map((row) => row.machine_id), [live]);
-        assert.deepStrictEqual([...(access.unreachable ?? [])].sort(), hung);
-      }).pipe(Effect.provide(layer));
-    }),
-  { timeout: 90_000, concurrent: true },
-);
-
-it.live(
-  "Server access sets and clears a holder within the CLI's request budget, aborting each connection, when the Server's "
-    + "session never closes",
-  () =>
-    Effect.gen(function* () {
-      const fake = fakeServers();
-      const layer = yield* cliLayer(fake.layer);
-      yield* Effect.gen(function* () {
-        const database = yield* Database;
-        const alice = yield* signUp("alice");
-        const machine = ids.machineId("00000000000000000000000000001256");
-        yield* enroll(alice.organization.id, machine, true);
-        const server = { online: true, slots: new Map<string, string>(), closeHangs: true };
-        fake.servers.set(machine, server);
-
-        const started = Date.now();
-        const access = (yield* cli("POST", "server-access", alice)).json;
-        assert.isBelow(Date.now() - started, 15_000);
-        assert.deepStrictEqual(access.connections?.map((row) => row.machine_id), [machine]);
-
-        yield* database.drizzle.delete(member).where(eq(member.organizationId, alice.organization.id));
-        const swept = yield* retireServerAccess();
-        assert.deepStrictEqual(swept.confirmed, [machine]);
-        assert.strictEqual(server.slots.size, 0);
-        assert.deepStrictEqual(fake.aborts.aborted(), [true, true]);
-      }).pipe(Effect.provide(layer));
-    }),
-  { timeout: 60_000, concurrent: true },
-);
-
 it.live(
   "two first uses of one credential on a Server share one Management Capability, whichever Set answers last",
   () =>
@@ -906,193 +848,7 @@ it.live(
         assert.strictEqual((yield* cli("POST", "server-access", ci)).json.connections?.[0]?.management, held);
       }).pipe(Effect.provide(layer));
     }),
-  { timeout: 60_000, concurrent: true },
-);
-
-it.live(
-  "Servers that dial but never answer a Set are unreachable within the CLI's request budget, and the next first use "
-    + "provisions them, every claim given back",
-  () =>
-    Effect.gen(function* () {
-      const fake = fakeServers();
-      const layer = yield* cliLayer(fake.layer);
-      yield* Effect.gen(function* () {
-        const database = yield* Database;
-        const alice = yield* signUp("alice");
-        const machines = ["1264", "1265", "1266", "1267"].map((suffix) => ids.machineId(`0000000000000000000000000000${suffix}`));
-        for (const [index, machine] of machines.entries()) {
-          yield* enroll(alice.organization.id, machine, index === 0);
-          fake.servers.set(machine, { online: true, slots: new Map(), holdSetReply: new Promise<void>(() => undefined) });
-        }
-
-        const started = Date.now();
-        const first = (yield* cli("POST", "server-access", alice)).json;
-        assert.isBelow(Date.now() - started, 15_000);
-        assert.deepStrictEqual(first.connections, []);
-        assert.deepStrictEqual([...(first.unreachable ?? [])].sort(), machines);
-        assert.strictEqual(fake.sets(), 4);
-
-        const claims = yield* database.drizzle.select({ machineId: serverAccess.machineId }).from(serverAccess)
-          .where(eq(serverAccess.organizationId, alice.organization.id));
-        assert.deepStrictEqual(claims, []);
-        const second = (yield* cli("POST", "server-access", alice)).json;
-        assert.deepStrictEqual(second.connections?.map((row) => row.machine_id).sort(), machines);
-        assert.strictEqual(fake.sets(), 8);
-      }).pipe(Effect.provide(layer));
-    }),
-  { timeout: 90_000, concurrent: true },
-);
-
-it.live(
-  "a first use provisions its healthy Server at once while four other Organizations' Servers hang on Set",
-  () =>
-    Effect.gen(function* () {
-      const fake = fakeServers();
-      const layer = yield* cliLayer(fake.layer);
-      yield* Effect.gen(function* () {
-        const hung = [];
-        for (const suffix of ["1272", "1273", "1274", "1275"]) {
-          const user = yield* signUp(`hung-${suffix}`);
-          const machine = ids.machineId(`0000000000000000000000000000${suffix}`);
-          yield* enroll(user.organization.id, machine, true);
-          fake.servers.set(machine, { online: true, slots: new Map(), holdSetReply: new Promise<void>(() => undefined) });
-          hung.push(yield* Effect.forkChild(cli("POST", "server-access", user).pipe(Effect.map((reply) => reply.json.unreachable))));
-        }
-        const bob = yield* signUp("bob");
-        const healthy = ids.machineId("00000000000000000000000000001276");
-        yield* enroll(bob.organization.id, healthy, true);
-        let answerBob = () => undefined as void;
-        const holdSetReply = new Promise<void>((resolve) => { answerBob = resolve; });
-        fake.servers.set(healthy, { online: true, slots: new Map(), holdSetReply });
-        yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.sets(), 4), { timeout: 10_000 }));
-
-        // Bob's Server answers its Set once it has started, as a Server would in some milliseconds; at most four of
-        // every hung Set's budget away is too late for a Set to finish.
-        const started = Date.now();
-        const asked = yield* Effect.forkChild(cli("POST", "server-access", bob));
-        yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.sets(), 5), { timeout: 15_000 }));
-        answerBob();
-        const bobs = (yield* Fiber.join(asked)).json;
-        assert.isBelow(Date.now() - started, 5_000);
-        assert.deepStrictEqual(bobs.unreachable, []);
-        assert.deepStrictEqual(bobs.connections?.map((row) => row.machine_id), [healthy]);
-        assert.deepStrictEqual((yield* Effect.all(hung.map((fiber) => Fiber.join(fiber)))).map((unreachable) => unreachable?.length), [1, 1, 1, 1]);
-      }).pipe(Effect.provide(layer));
-    }),
-  { timeout: 90_000, concurrent: true },
-);
-
-it.live(
-  "a first use whose Set never answers leaves a revocation recorded over its claim for the sweep to clear",
-  () =>
-    Effect.gen(function* () {
-      const fake = fakeServers();
-      const layer = yield* cliLayer(fake.layer);
-      yield* Effect.gen(function* () {
-        const database = yield* Database;
-        const alice = yield* signUp("alice");
-        const machine = ids.machineId("00000000000000000000000000001281");
-        yield* enroll(alice.organization.id, machine, true);
-        const server = { online: true as const, slots: new Map<string, string>(), holdSetReply: new Promise<void>(() => undefined) };
-        fake.servers.set(machine, server);
-        const first = yield* Effect.forkChild(cli("POST", "server-access", alice));
-        yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.sets(), 1), { timeout: 10_000 }));
-
-        // A revocation by an instance that knows nothing of claims: the row is revoked, the claim left on it.
-        yield* database.drizzle.update(serverAccess).set({ revokedAt: new Date(), encryptedCapability: null })
-          .where(eq(serverAccess.organizationId, alice.organization.id));
-        assert.deepStrictEqual((yield* Fiber.join(first)).json.unreachable, [machine]);
-        const rows = yield* database.drizzle.select({ revokedAt: serverAccess.revokedAt }).from(serverAccess)
-          .where(eq(serverAccess.organizationId, alice.organization.id));
-        assert.strictEqual(rows.length, 1);
-        assert.notStrictEqual(rows[0]?.revokedAt, null);
-      }).pipe(Effect.provide(layer));
-    }),
-  { timeout: 30_000, concurrent: true },
-);
-
-it.live(
-  "a first use whose holder's Clear is still in flight at its deadline reports the Server unreachable rather than Setting a key the Clear would take",
-  () =>
-    Effect.gen(function* () {
-      const fake = fakeServers();
-      const layer = yield* cliLayer(fake.layer);
-      yield* Effect.gen(function* () {
-        const database = yield* Database;
-        const alice = yield* signUp("alice");
-        const machine = ids.machineId("00000000000000000000000000001280");
-        yield* enroll(alice.organization.id, machine, true);
-        let finishClear = () => undefined as void;
-        const holdClear = new Promise<void>((resolve) => { finishClear = resolve; });
-        const server = { online: true as const, slots: new Map<string, string>(), holdClear };
-        fake.servers.set(machine, server);
-        const known = (yield* cli("POST", "server-access", alice)).json.connections?.[0]?.management ?? assert.fail("no key");
-
-        // Alice loses her role, and the sweep's Clear is on the wire when her role comes back and she uses the Server.
-        yield* database.drizzle.update(member).set({ role: "member" }).where(eq(member.organizationId, alice.organization.id));
-        const sweep = yield* Effect.forkChild(retireServerAccess());
-        yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.clears(), 1), { timeout: 10_000 }));
-        yield* database.drizzle.update(member).set({ role: "owner" }).where(eq(member.organizationId, alice.organization.id));
-        const waited = (yield* cli("POST", "server-access", alice)).json;
-        assert.deepStrictEqual(waited.connections, []);
-        assert.deepStrictEqual(waited.unreachable, [machine]);
-        assert.deepStrictEqual([...server.slots.values()], [known]);
-        assert.strictEqual(fake.sets(), 1);
-
-        finishClear();
-        assert.deepStrictEqual((yield* Fiber.join(sweep)).confirmed, [machine]);
-        const key = (yield* cli("POST", "server-access", alice)).json.connections?.[0]?.management ?? assert.fail("no key");
-        assert.notStrictEqual(key, known);
-        assert.deepStrictEqual([...server.slots.values()], [key]);
-        assert.strictEqual(fake.clears(), 1);
-        assert.strictEqual(fake.sets(), 2);
-      }).pipe(Effect.provide(layer));
-    }),
-  { timeout: 30_000, concurrent: true },
-);
-
-it.live(
-  "an entry ask dials Servers in Cloud's order until one answers, past one that hangs and into one Cloud found silent",
-  () =>
-    Effect.gen(function* () {
-      const fake = fakeServers();
-      const layer = yield* cliLayer(fake.layer);
-      yield* Effect.gen(function* () {
-        const alice = yield* signUp("alice");
-        const servers = ["1281", "1282", "1283"].map((tail) => ids.machineId(tail.padStart(32, "0")));
-        for (const [index, machine] of servers.entries()) {
-          yield* enroll(alice.organization.id, machine, index === 0);
-          fake.servers.set(machine, { online: true, slots: new Map() });
-        }
-        const before = servers.map((machine) => fake.attempts(machine));
-        const entry = (yield* cli("POST", "server-access", alice, { entry: true })).json;
-        assert.strictEqual(entry.connections?.length, 1);
-        assert.strictEqual(servers.reduce((dials, machine, index) => dials + fake.attempts(machine) - (before[index] ?? 0), 0), 1);
-
-        const bob = yield* signUp("bob");
-        const only = ids.machineId("00000000000000000000000000001284");
-        yield* enroll(bob.organization.id, only, true);
-        const server = { online: "hangs" as boolean | "hangs", slots: new Map<string, string>() };
-        fake.servers.set(only, server);
-        assert.deepStrictEqual((yield* cli("POST", "server-access", bob)).json.unreachable, [only]);
-        server.online = true;
-        const entered = (yield* cli("POST", "server-access", bob, { entry: true })).json;
-        assert.deepStrictEqual(entered.connections?.map((row: { machine_id: string }) => row.machine_id), [only]);
-
-        // A dial entry that hangs leaves time to enter by the next Server.
-        const carol = yield* signUp("carol");
-        const hung = ids.machineId("00000000000000000000000000001285");
-        const healthy = ids.machineId("00000000000000000000000000001286");
-        yield* enroll(carol.organization.id, hung, true);
-        yield* enroll(carol.organization.id, healthy, false);
-        fake.servers.set(hung, { online: "hangs", slots: new Map() });
-        fake.servers.set(healthy, { online: true, slots: new Map() });
-        const past = (yield* cli("POST", "server-access", carol, { entry: true })).json;
-        assert.deepStrictEqual(past.connections?.map((row: { machine_id: string }) => row.machine_id), [healthy]);
-        assert.deepStrictEqual(past.unreachable, [hung]);
-      }).pipe(Effect.provide(layer));
-    }),
-  { timeout: 60_000, concurrent: true },
+  60_000,
 );
 
 it.live(
@@ -2463,3 +2219,250 @@ it.live(
     }),
   60_000,
 );
+
+// Each waits out a real deadline of seconds, so they wait together, the longest first: Vitest runs five at a time.
+// Each has its own database, fake Servers and Organizations, and Cloud's memo of silent Servers is keyed by Organization.
+describe.concurrent("with Servers that never answer", () => {
+  it.live(
+    "an entry ask dials Servers in Cloud's order until one answers, past one that hangs and into one Cloud found silent",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeServers();
+        const layer = yield* cliLayer(fake.layer);
+        yield* Effect.gen(function* () {
+          const alice = yield* signUp("alice");
+          const servers = ["1281", "1282", "1283"].map((tail) => ids.machineId(tail.padStart(32, "0")));
+          for (const [index, machine] of servers.entries()) {
+            yield* enroll(alice.organization.id, machine, index === 0);
+            fake.servers.set(machine, { online: true, slots: new Map() });
+          }
+          const before = servers.map((machine) => fake.attempts(machine));
+          const entry = (yield* cli("POST", "server-access", alice, { entry: true })).json;
+          assert.strictEqual(entry.connections?.length, 1);
+          assert.strictEqual(servers.reduce((dials, machine, index) => dials + fake.attempts(machine) - (before[index] ?? 0), 0), 1);
+
+          const bob = yield* signUp("bob");
+          const only = ids.machineId("00000000000000000000000000001284");
+          yield* enroll(bob.organization.id, only, true);
+          const server = { online: "hangs" as boolean | "hangs", slots: new Map<string, string>() };
+          fake.servers.set(only, server);
+          assert.deepStrictEqual((yield* cli("POST", "server-access", bob)).json.unreachable, [only]);
+          server.online = true;
+          const entered = (yield* cli("POST", "server-access", bob, { entry: true })).json;
+          assert.deepStrictEqual(entered.connections?.map((row: { machine_id: string }) => row.machine_id), [only]);
+
+          // A dial entry that hangs leaves time to enter by the next Server.
+          const carol = yield* signUp("carol");
+          const hung = ids.machineId("00000000000000000000000000001285");
+          const healthy = ids.machineId("00000000000000000000000000001286");
+          yield* enroll(carol.organization.id, hung, true);
+          yield* enroll(carol.organization.id, healthy, false);
+          fake.servers.set(hung, { online: "hangs", slots: new Map() });
+          fake.servers.set(healthy, { online: true, slots: new Map() });
+          const past = (yield* cli("POST", "server-access", carol, { entry: true })).json;
+          assert.deepStrictEqual(past.connections?.map((row: { machine_id: string }) => row.machine_id), [healthy]);
+          assert.deepStrictEqual(past.unreachable, [hung]);
+        }).pipe(Effect.provide(layer));
+      }),
+    60_000,
+  );
+
+  it.live(
+    "Server access answers within the CLI's request budget while Servers hang, listing them unreachable",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeServers();
+        const layer = yield* cliLayer(fake.layer);
+        yield* Effect.gen(function* () {
+          const alice = yield* signUp("alice");
+          const live = ids.machineId("00000000000000000000000000001250");
+          yield* enroll(alice.organization.id, live, true);
+          fake.servers.set(live, { online: true, slots: new Map() });
+          const hung = ["1251", "1252", "1253", "1254", "1255"].map((suffix) => ids.machineId(`0000000000000000000000000000${suffix}`));
+          for (const machine of hung) {
+            yield* enroll(alice.organization.id, machine, false);
+            fake.servers.set(machine, { online: "hangs", slots: new Map() });
+          }
+
+          const started = Date.now();
+          const access = (yield* cli("POST", "server-access", alice)).json;
+          assert.isBelow(Date.now() - started, 15_000);
+          assert.deepStrictEqual(access.connections?.map((row) => row.machine_id), [live]);
+          assert.deepStrictEqual([...(access.unreachable ?? [])].sort(), hung);
+        }).pipe(Effect.provide(layer));
+      }),
+    90_000,
+  );
+
+  it.live(
+    "Server access sets and clears a holder within the CLI's request budget, aborting each connection, when the Server's "
+      + "session never closes",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeServers();
+        const layer = yield* cliLayer(fake.layer);
+        yield* Effect.gen(function* () {
+          const database = yield* Database;
+          const alice = yield* signUp("alice");
+          const machine = ids.machineId("00000000000000000000000000001256");
+          yield* enroll(alice.organization.id, machine, true);
+          const server = { online: true, slots: new Map<string, string>(), closeHangs: true };
+          fake.servers.set(machine, server);
+
+          const started = Date.now();
+          const access = (yield* cli("POST", "server-access", alice)).json;
+          assert.isBelow(Date.now() - started, 15_000);
+          assert.deepStrictEqual(access.connections?.map((row) => row.machine_id), [machine]);
+
+          yield* database.drizzle.delete(member).where(eq(member.organizationId, alice.organization.id));
+          const swept = yield* retireServerAccess();
+          assert.deepStrictEqual(swept.confirmed, [machine]);
+          assert.strictEqual(server.slots.size, 0);
+          assert.deepStrictEqual(fake.aborts.aborted(), [true, true]);
+        }).pipe(Effect.provide(layer));
+      }),
+    60_000,
+  );
+
+  it.live(
+    "Servers that dial but never answer a Set are unreachable within the CLI's request budget, and the next first use "
+      + "provisions them, every claim given back",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeServers();
+        const layer = yield* cliLayer(fake.layer);
+        yield* Effect.gen(function* () {
+          const database = yield* Database;
+          const alice = yield* signUp("alice");
+          const machines = ["1264", "1265", "1266", "1267"].map((suffix) => ids.machineId(`0000000000000000000000000000${suffix}`));
+          for (const [index, machine] of machines.entries()) {
+            yield* enroll(alice.organization.id, machine, index === 0);
+            fake.servers.set(machine, { online: true, slots: new Map(), holdSetReply: new Promise<void>(() => undefined) });
+          }
+
+          const started = Date.now();
+          const first = (yield* cli("POST", "server-access", alice)).json;
+          assert.isBelow(Date.now() - started, 15_000);
+          assert.deepStrictEqual(first.connections, []);
+          assert.deepStrictEqual([...(first.unreachable ?? [])].sort(), machines);
+          assert.strictEqual(fake.sets(), 4);
+
+          const claims = yield* database.drizzle.select({ machineId: serverAccess.machineId }).from(serverAccess)
+            .where(eq(serverAccess.organizationId, alice.organization.id));
+          assert.deepStrictEqual(claims, []);
+          const second = (yield* cli("POST", "server-access", alice)).json;
+          assert.deepStrictEqual(second.connections?.map((row) => row.machine_id).sort(), machines);
+          assert.strictEqual(fake.sets(), 8);
+        }).pipe(Effect.provide(layer));
+      }),
+    90_000,
+  );
+
+  it.live(
+    "a first use provisions its healthy Server at once while four other Organizations' Servers hang on Set",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeServers();
+        const layer = yield* cliLayer(fake.layer);
+        yield* Effect.gen(function* () {
+          const hung = [];
+          for (const suffix of ["1272", "1273", "1274", "1275"]) {
+            const user = yield* signUp(`hung-${suffix}`);
+            const machine = ids.machineId(`0000000000000000000000000000${suffix}`);
+            yield* enroll(user.organization.id, machine, true);
+            fake.servers.set(machine, { online: true, slots: new Map(), holdSetReply: new Promise<void>(() => undefined) });
+            hung.push(yield* Effect.forkChild(cli("POST", "server-access", user).pipe(Effect.map((reply) => reply.json.unreachable))));
+          }
+          const bob = yield* signUp("bob");
+          const healthy = ids.machineId("00000000000000000000000000001276");
+          yield* enroll(bob.organization.id, healthy, true);
+          let answerBob = () => undefined as void;
+          const holdSetReply = new Promise<void>((resolve) => { answerBob = resolve; });
+          fake.servers.set(healthy, { online: true, slots: new Map(), holdSetReply });
+          yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.sets(), 4), { timeout: 10_000 }));
+
+          // Bob's Server answers its Set once it has started, as a Server would in some milliseconds; at most four of
+          // every hung Set's budget away is too late for a Set to finish.
+          const started = Date.now();
+          const asked = yield* Effect.forkChild(cli("POST", "server-access", bob));
+          yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.sets(), 5), { timeout: 15_000 }));
+          answerBob();
+          const bobs = (yield* Fiber.join(asked)).json;
+          assert.isBelow(Date.now() - started, 5_000);
+          assert.deepStrictEqual(bobs.unreachable, []);
+          assert.deepStrictEqual(bobs.connections?.map((row) => row.machine_id), [healthy]);
+          assert.deepStrictEqual((yield* Effect.all(hung.map((fiber) => Fiber.join(fiber)))).map((unreachable) => unreachable?.length), [1, 1, 1, 1]);
+        }).pipe(Effect.provide(layer));
+      }),
+    90_000,
+  );
+
+  it.live(
+    "a first use whose Set never answers leaves a revocation recorded over its claim for the sweep to clear",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeServers();
+        const layer = yield* cliLayer(fake.layer);
+        yield* Effect.gen(function* () {
+          const database = yield* Database;
+          const alice = yield* signUp("alice");
+          const machine = ids.machineId("00000000000000000000000000001281");
+          yield* enroll(alice.organization.id, machine, true);
+          const server = { online: true as const, slots: new Map<string, string>(), holdSetReply: new Promise<void>(() => undefined) };
+          fake.servers.set(machine, server);
+          const first = yield* Effect.forkChild(cli("POST", "server-access", alice));
+          yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.sets(), 1), { timeout: 10_000 }));
+
+          // A revocation by an instance that knows nothing of claims: the row is revoked, the claim left on it.
+          yield* database.drizzle.update(serverAccess).set({ revokedAt: new Date(), encryptedCapability: null })
+            .where(eq(serverAccess.organizationId, alice.organization.id));
+          assert.deepStrictEqual((yield* Fiber.join(first)).json.unreachable, [machine]);
+          const rows = yield* database.drizzle.select({ revokedAt: serverAccess.revokedAt }).from(serverAccess)
+            .where(eq(serverAccess.organizationId, alice.organization.id));
+          assert.strictEqual(rows.length, 1);
+          assert.notStrictEqual(rows[0]?.revokedAt, null);
+        }).pipe(Effect.provide(layer));
+      }),
+    30_000,
+  );
+
+  it.live(
+    "a first use whose holder's Clear is still in flight at its deadline reports the Server unreachable rather than Setting a key the Clear would take",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeServers();
+        const layer = yield* cliLayer(fake.layer);
+        yield* Effect.gen(function* () {
+          const database = yield* Database;
+          const alice = yield* signUp("alice");
+          const machine = ids.machineId("00000000000000000000000000001280");
+          yield* enroll(alice.organization.id, machine, true);
+          let finishClear = () => undefined as void;
+          const holdClear = new Promise<void>((resolve) => { finishClear = resolve; });
+          const server = { online: true as const, slots: new Map<string, string>(), holdClear };
+          fake.servers.set(machine, server);
+          const known = (yield* cli("POST", "server-access", alice)).json.connections?.[0]?.management ?? assert.fail("no key");
+
+          // Alice loses her role, and the sweep's Clear is on the wire when her role comes back and she uses the Server.
+          yield* database.drizzle.update(member).set({ role: "member" }).where(eq(member.organizationId, alice.organization.id));
+          const sweep = yield* Effect.forkChild(retireServerAccess());
+          yield* Effect.promise(() => vi.waitFor(() => assert.strictEqual(fake.clears(), 1), { timeout: 10_000 }));
+          yield* database.drizzle.update(member).set({ role: "owner" }).where(eq(member.organizationId, alice.organization.id));
+          const waited = (yield* cli("POST", "server-access", alice)).json;
+          assert.deepStrictEqual(waited.connections, []);
+          assert.deepStrictEqual(waited.unreachable, [machine]);
+          assert.deepStrictEqual([...server.slots.values()], [known]);
+          assert.strictEqual(fake.sets(), 1);
+
+          finishClear();
+          assert.deepStrictEqual((yield* Fiber.join(sweep)).confirmed, [machine]);
+          const key = (yield* cli("POST", "server-access", alice)).json.connections?.[0]?.management ?? assert.fail("no key");
+          assert.notStrictEqual(key, known);
+          assert.deepStrictEqual([...server.slots.values()], [key]);
+          assert.strictEqual(fake.clears(), 1);
+          assert.strictEqual(fake.sets(), 2);
+        }).pipe(Effect.provide(layer));
+      }),
+    30_000,
+  );
+});

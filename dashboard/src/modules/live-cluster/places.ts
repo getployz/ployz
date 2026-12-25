@@ -1,15 +1,14 @@
-import { placeOf } from "@ployz/sdk/config";
 import { useMemo } from "react";
+import type { NamedService } from "./live-cluster";
 import { useLiveCluster, useLiveNamespaces } from "./live-cluster-provider";
 
 /** A Project as the Servers say it: each Environment one of its Namespaces runs a Service in. */
 export type LiveProject = { readonly name: string; readonly environments: ReadonlyArray<string> };
 
-/** Projects derived from the Namespaces the Servers run, each with its Environments: nothing is stored. */
-export function projectsOf(namespaces: ReadonlyArray<string>): LiveProject[] {
+/** Projects derived from the Services the Servers run, each with its Environments: nothing is stored. */
+export function projectsOf(services: ReadonlyArray<NamedService>): LiveProject[] {
   const projects = new Map<string, Set<string>>();
-  for (const namespace of namespaces) {
-    const place = placeOf(namespace);
+  for (const { place } of services) {
     if (place.kind !== "environment") continue;
     projects.set(place.project, (projects.get(place.project) ?? new Set()).add(place.environment));
   }
@@ -25,6 +24,6 @@ const byProduction = (left: string, right: string) =>
 export function useLivePlaces() {
   const { state, connect } = useLiveCluster();
   const read = useLiveNamespaces();
-  const projects = useMemo(() => projectsOf(read.data?.namespaces ?? []), [read.data]);
+  const projects = useMemo(() => projectsOf(read.data?.services ?? []), [read.data]);
   return { connected: state.kind === "open", connect, projects, isPending: state.kind === "open" && read.data === undefined, complete: read.data?.complete ?? false };
 }

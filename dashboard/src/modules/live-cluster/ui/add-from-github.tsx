@@ -15,7 +15,8 @@ import { rootDirOf } from "#/modules/drafts/staged-source";
 import { getGithubReposCollection, type GithubRepositoryView } from "#/modules/github/github.collection";
 import { githubBranchesQueryOptions, githubFoldersQueryOptions, githubRepoAccessQueryOptions } from "#/modules/github/github.queries";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
-import { useLiveCluster, useStaging } from "../live-cluster-provider";
+import { useLiveCluster } from "../live-cluster-provider";
+import { useStaging } from "../use-staging";
 import { NAME_RULE, SERVICE_NAME } from "../settings-values";
 
 type Props = { namespace: string; taken: ReadonlySet<string> };

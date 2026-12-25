@@ -156,18 +156,19 @@ def exists(root: Path, doc: Path, ref: str, files: set[str], dirs: set[str]) -> 
         return True
     if (doc.parent / ref).exists() or re.search(r"(^|/)(\.verify|evidence)/|\.(log|pid|db|jsonl)$", ref):
         return True
-    for base in {doc.parent, root, root / "core", root / "dashboard"}:
-        rel = (base / ref).resolve().relative_to(root.resolve(), walk_up=True)
-        if not str(rel).startswith("..") and subprocess.run(
-                ["git", "check-ignore", "-q", "--no-index", str(rel)], cwd=root).returncode == 0:
-            return True
+    candidates = {(base / ref).resolve().relative_to(root.resolve(), walk_up=True)
+                  for base in (doc.parent, root, root / "core", root / "dashboard")}
     while ref.startswith(("./", "../")):
         ref = ref.split("/", 1)[1]
     anchored = ref.split("/")[0] in {p.name for p in root.iterdir()}
     parent = ref.rsplit("/", 1)[0]
     if not anchored and (is_dir or not any(d == parent or d.endswith("/" + parent) for d in dirs)):
         return True
-    return any(f == ref or f.endswith("/" + ref) for f in files) or any(d == ref or d.endswith("/" + ref) for d in dirs)
+    if any(f == ref or f.endswith("/" + ref) for f in files) or any(d == ref or d.endswith("/" + ref) for d in dirs):
+        return True
+    # Last, since each asks a new git process.
+    return any(subprocess.run(["git", "check-ignore", "-q", "--no-index", str(rel)], cwd=root).returncode == 0
+               for rel in candidates if not str(rel).startswith(".."))
 
 
 def symbols_in_code(root: Path, names: set[str]) -> set[str]:

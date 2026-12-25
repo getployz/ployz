@@ -11,9 +11,10 @@ import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
 import { toErrorMessage } from "#/lib/error-message";
 import { canvasServices, type CanvasService } from "../environment-model";
-import { useFleet, useLiveNamespace, useStaging } from "../live-cluster-provider";
+import { useFleet, useLiveNamespace, useServerName } from "../live-cluster-provider";
+import { useStaging } from "../use-staging";
+import { HistoryPending } from "./history-pending";
 import { deployHistoryQuery, type DeployRecord, type KeptVersion, serviceVersionsQuery } from "../live-cluster.queries";
-import { useServerName } from "./live-environment";
 
 type Place = { readonly organizationSlug: string; readonly projectSlug: string; readonly environmentSlug: string };
 
@@ -38,7 +39,7 @@ export function HistoryPage({ namespace, place }: { namespace: string; place: Pl
   const live = useLiveNamespace(namespace);
   const { patch } = useStaging(namespace);
   const serverName = useServerName();
-  if (live.data === undefined) return <div className="flex flex-col gap-3"><Skeleton className="h-24" /><Skeleton className="h-24" /></div>;
+  if (live.data === undefined) return <HistoryPending />;
   const services = canvasServices(live.data, patch, serverName).filter((service) => !service.isNew);
   if (services.length === 0) return <p className="text-sm text-muted-foreground">Nothing runs here yet.</p>;
   return (
