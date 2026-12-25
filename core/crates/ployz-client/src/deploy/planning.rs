@@ -353,9 +353,9 @@ impl DeployPlan {
     }
 
     /// Every Server this plan's run sends a change to: each operation's, the source each
-    /// hand-over pulls from, each Server an asked snapshot is taken on, and each Server a
-    /// stop-first hand-off of an earlier run is restored on. A run that leases Servers
-    /// needs all of these.
+    /// hand-over pulls from, each Server a hook clears an old one on, each Server an asked
+    /// snapshot is taken on, and each Server a stop-first hand-off of an earlier run is
+    /// restored on. A run that leases Servers needs all of these.
     #[must_use]
     pub fn servers(&self) -> BTreeSet<MachineId> {
         let operations = self.operations.iter().flat_map(|operation| {
@@ -369,10 +369,27 @@ impl DeployPlan {
             };
             std::iter::once(operation.machine_id()).chain(from)
         });
+        let old_hooks = (self.operations.iter())
+            .filter_map(|operation| {
+                if let DeployOperation::RunHook {
+                    old_hook_containers,
+                    ..
+                } = operation
+                {
+                    Some(old_hook_containers)
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .map(|(machine_id, _)| *machine_id);
         let asked = (self.facts.asked.values())
             .flat_map(|asked| asked.volumes.iter().map(|volume| volume.server));
         let handed_off = (self.facts.handed_off.iter()).map(|(machine_id, ..)| *machine_id);
-        operations.chain(asked).chain(handed_off).collect()
+        (operations.chain(old_hooks))
+            .chain(asked)
+            .chain(handed_off)
+            .collect()
     }
 
     /// Service graph the executor walks, in execution order.

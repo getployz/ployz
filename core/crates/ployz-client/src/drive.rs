@@ -302,9 +302,7 @@ async fn deploy(
                  could hold it. Add the Volume to a Server first.",
             );
         }
-        let mut touched: BTreeSet<MachineId> = (plan.preview().operations.iter())
-            .map(|row| row.machine_id)
-            .collect();
+        let mut touched = plan.servers();
         // A first copy starts only under a lease on every Server that could hold one.
         if !first_copies.is_empty() {
             touched.extend(every.iter().copied());
