@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use bytes::Bytes;
 use futures_util::TryStreamExt as _;
@@ -15,6 +18,15 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub(crate) struct Bucket {
     store: Arc<dyn ObjectStore>,
+}
+
+/// A [`Bucket`] whose connections close once nothing else uses it.
+pub(crate) struct WeakBucket(Weak<dyn ObjectStore>);
+
+impl WeakBucket {
+    pub(crate) fn upgrade(&self) -> Option<Bucket> {
+        self.0.upgrade().map(|store| Bucket { store })
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -65,6 +77,10 @@ pub(crate) struct Versioned {
 }
 
 impl Bucket {
+    pub(crate) fn downgrade(&self) -> WeakBucket {
+        WeakBucket(Arc::downgrade(&self.store))
+    }
+
     pub(crate) fn reach(access: &ployz_core::BucketAccess) -> Result<Self, BucketError> {
         Self::open(
             &access.endpoint,

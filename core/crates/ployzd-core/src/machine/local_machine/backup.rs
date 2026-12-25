@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     io,
     path::Path,
     time::{Duration, SystemTime},
@@ -19,12 +20,13 @@ use ployz_core::{
 };
 use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
+use tokio::{sync::Semaphore, time::Instant};
 
 use super::{Error, LocalMachine};
 use crate::backup_catalog::{CatalogError, Reservation, VolumeBackups, When};
 use crate::backup_restore::opened_manifest;
 use crate::backup_upload::{Upload, UploadError, Uploaded, kept, kept_volumes, retire};
-use crate::bucket::{Bucket, BucketError, key_copy_key, record_key};
+use crate::bucket::{Bucket, BucketError, WeakBucket, key_copy_key, record_key};
 use crate::filesystem::atomic_write;
 use crate::sealing_key::SealingKey;
 use crate::volume_copy::{
@@ -32,8 +34,19 @@ use crate::volume_copy::{
 };
 
 const HELD_FILE: &str = "backup-bucket.json";
-/// The catalogs or manifests one listing reads from the bucket at once.
+/// The reads all of this Server's listings have on the bucket at once.
 const READS_AT_ONCE: usize = 32;
+static READS: Semaphore = Semaphore::const_new(READS_AT_ONCE);
+/// How long a read that doesn't answer keeps its turn from the other listings.
+const LONGEST_TURN: Duration = Duration::from_secs(5);
+static LISTED: std::sync::Mutex<Option<Listed>> = std::sync::Mutex::new(None);
+
+/// The bucket a listing opened under `record`, for the next listings to share.
+struct Listed {
+    record: RecordDigest,
+    bucket: WeakBucket,
+    opened: Instant,
+}
 
 static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Absent {
     datasets: Vec::new(),
@@ -357,44 +370,64 @@ fn open_stored(bytes: &[u8], key: &SealingKey) -> Result<BucketApproval, BackupE
     Ok(approval)
 }
 
+/// `read`, begun once fewer than [`READS_AT_ONCE`] of this Server's listing reads are running.
+/// One slower than [`LONGEST_TURN`] goes on without its turn, so it holds up no other listing.
+async fn in_turn<T>(read: impl Future<Output = T>) -> T {
+    let turn = READS.acquire().await;
+    let mut read = std::pin::pin!(read);
+    if let Ok(answer) = tokio::time::timeout(LONGEST_TURN, &mut read).await {
+        return answer;
+    }
+    drop(turn);
+    read.await
+}
+
+/// The bucket a running listing opened under the same `record`, or `bucket`, so listings begun
+/// together share connections. None joins one opened over [`LONGEST_TURN`] ago, whose
+/// connection may have stalled.
+fn shared(record: RecordDigest, bucket: Bucket) -> Bucket {
+    let mut listed = LISTED.lock().expect("listed bucket lock");
+    if let Some(open) = listed.as_ref()
+        && open.record == record
+        && open.opened.elapsed() < LONGEST_TURN
+        && let Some(open) = open.bucket.upgrade()
+    {
+        return open;
+    }
+    *listed = Some(Listed {
+        record,
+        bucket: bucket.downgrade(),
+        opened: Instant::now(),
+    });
+    bucket
+}
+
 /// Every Volume in `bucket` whose catalog opens, in the bucket's order, with each listed
-/// backup whose manifest opens, newest first.
+/// backup whose manifest opens, newest first. Each read carries the place its answer goes,
+/// so the order the bucket answers in changes nothing.
 async fn listed_volumes(
     bucket: &Bucket,
     keys: &BackupKeys,
 ) -> Result<Vec<BucketVolume>, BucketError> {
-    let volumes = bucket.volumes().await?;
-    let catalogs: Vec<_> = stream::iter(volumes)
-        .map(|volume| {
+    let volumes = in_turn(bucket.volumes()).await?;
+    let mut catalogs = stream::iter(volumes.into_iter().enumerate())
+        .map(|(place, volume)| async move {
             let backups = VolumeBackups {
                 bucket,
                 keys,
                 volume,
             };
-            async move {
-                let listed = backups.listed().await;
-                (backups, listed)
-            }
+            (place, volume, in_turn(backups.listed()).await)
         })
         .buffered(READS_AT_ONCE)
-        .boxed()
-        .collect()
-        .await;
-    let mut bounds = stream::iter(catalogs.iter().flat_map(|(backups, listed)| {
-        listed.iter().flatten().map(move |entry| async move {
-            opened_manifest(backups, entry)
-                .await
-                .map(|manifest| manifest.bound)
-        })
-    }))
-    .buffered(READS_AT_ONCE)
-    .boxed();
-    let mut volumes = Vec::new();
-    for (VolumeBackups { volume, .. }, listed) in &catalogs {
+        .boxed();
+    let mut found = BTreeMap::new();
+    let mut entries = Vec::new();
+    while let Some((place, volume, listed)) = catalogs.next().await {
         let listed = match listed {
             Ok(listed) => listed,
             Err(error) => {
-                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(error), "passed over a Volume whose catalog doesn't open");
+                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "passed over a Volume whose catalog doesn't open");
                 continue;
             }
         };
@@ -410,33 +443,60 @@ async fn listed_volumes(
                 })
                 .collect::<Vec<_>>(),
         );
-        let read: Vec<_> = bounds.by_ref().take(listed.len()).collect().await;
-        let mut found = Vec::new();
-        for ((entry, kept_until), bound) in listed.iter().zip(kept_until).zip(read) {
-            match bound {
-                Ok(bound) => found.push(ListedBackup {
+        found.insert(place, (volume, Vec::new()));
+        entries.extend(
+            listed
+                .into_iter()
+                .zip(kept_until)
+                .enumerate()
+                .map(|(nth, (entry, kept_until))| (place, volume, nth, entry, kept_until)),
+        );
+    }
+    let mut manifests = stream::iter(entries)
+        .map(|(place, volume, nth, entry, kept_until)| async move {
+            let backups = VolumeBackups {
+                bucket,
+                keys,
+                volume,
+            };
+            let listed = in_turn(opened_manifest(&backups, &entry))
+                .await
+                .map(|manifest| ListedBackup {
                     upload: entry.upload,
                     tier: entry.tier,
                     snapped: entry.snapped,
                     guid: ployz_core::SnapshotGuid::new(entry.guid),
                     manifest: entry.manifest,
-                    bound,
+                    bound: manifest.bound,
                     kept_until: kept_until
                         .duration_since(SystemTime::UNIX_EPOCH)
                         .map_or(0, |since| since.as_secs()),
-                }),
-                Err(error) => {
-                    tracing::warn!(%volume, upload = entry.upload, error = %ployz_core::error_chain::inline(&error), "passed over a backup whose manifest doesn't open");
-                }
+                });
+            (place, nth, entry.upload, listed)
+        })
+        .buffered(READS_AT_ONCE)
+        .boxed();
+    while let Some((place, nth, upload, listed)) = manifests.next().await {
+        let Some((volume, backups)) = found.get_mut(&place) else {
+            continue;
+        };
+        match listed {
+            Ok(backup) => backups.push((nth, backup)),
+            Err(error) => {
+                tracing::warn!(%volume, upload, error = %ployz_core::error_chain::inline(&error), "passed over a backup whose manifest doesn't open");
             }
         }
-        found.sort_by_key(|backup| std::cmp::Reverse(backup.snapped));
-        volumes.push(BucketVolume {
-            volume: *volume,
-            backups: found,
-        });
     }
-    Ok(volumes)
+    Ok(found
+        .into_values()
+        .map(|(volume, mut backups)| {
+            backups.sort_by_key(|(nth, backup)| (std::cmp::Reverse(backup.snapped), *nth));
+            BucketVolume {
+                volume,
+                backups: backups.into_iter().map(|(_, backup)| backup).collect(),
+            }
+        })
+        .collect())
 }
 
 fn read_held(data_dir: &Path) -> Result<Option<HeldBucket>, BackupError> {
@@ -565,7 +625,8 @@ impl LocalMachine {
         ListBucketBackupsRequest {}: ListBucketBackupsRequest,
     ) -> Result<BucketBackups, Error> {
         let (opened, key) = self.raise_held_bucket().await?;
-        let volumes = listed_volumes(&opened.bucket, &key.backup_keys())
+        let bucket = shared(opened.digest(), opened.bucket.clone());
+        let volumes = listed_volumes(&bucket, &key.backup_keys())
             .await
             .map_err(BackupError::from)?;
         let record = bucket::installed(&opened.held.approval, key.public_key())

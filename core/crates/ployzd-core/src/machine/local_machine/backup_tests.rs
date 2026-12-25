@@ -550,24 +550,30 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
 
     let bucket = Bucket::in_memory();
     let keys = SealingKey::generate().backup_keys();
-    let [first, unopenable, last] = [1, 2, 3].map(|byte| VolumeOrigin::from_bytes([byte; 32]));
+    let [first, unopenable, empty, last] =
+        [1, 2, 3, 4].map(|byte| VolumeOrigin::from_bytes([byte; 32]));
     let manifest_key = |volume, upload| {
         crate::bucket::attempt_prefix(volume, upload, Uuid::from_u128(upload.into()))
             .join("manifest")
     };
-    for volume in [first, unopenable, last] {
+    for (volume, uploads, bounds) in [
+        (first, 4, 100),
+        (unopenable, 4, 200),
+        (empty, 0, 300),
+        (last, 4, 400),
+    ] {
         let mut listed = Vec::new();
-        for upload in 0..4 {
+        for upload in 0..uploads {
             let manifest = Manifest {
                 volume,
                 upload,
                 tier: Tier::Monthly,
-                snapped: 1_765_000_000 + upload,
+                snapped: 1_765_000_000 + upload / 2,
                 attempt: Uuid::from_u128(upload.into()),
                 guid: upload + 1,
                 base: None,
                 record: RecordDigest::of_body("{}"),
-                bound: 100 + upload,
+                bound: bounds + upload,
                 chunks: vec![1],
             };
             let sealed = keys.seal(&manifest).unwrap();
@@ -587,7 +593,7 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
         }
         let catalog = Catalog {
             volume,
-            next: 4,
+            next: uploads,
             listed,
             pending: Vec::new(),
         };
@@ -623,7 +629,60 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
         listed,
         [
             (first, vec![(3, 103), (1, 101)]),
-            (last, vec![(3, 103), (2, 102), (1, 101), (0, 100)]),
+            (empty, vec![]),
+            (last, vec![(2, 402), (3, 403), (0, 400), (1, 401)]),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn listings_share_one_bound_that_a_dropped_or_hung_one_gives_back() {
+    let listing = || async {
+        stream::iter(0..READS_AT_ONCE)
+            .map(|_| in_turn(std::future::pending::<()>()))
+            .buffered(READS_AT_ONCE)
+            .collect::<Vec<_>>()
+            .await
+    };
+    let waited = || async {
+        let start = tokio::time::Instant::now();
+        let turn = in_turn(std::future::ready(()));
+        tokio::time::timeout(Duration::from_secs(60), turn)
+            .await
+            .unwrap();
+        start.elapsed()
+    };
+
+    let dropped = tokio::time::timeout(Duration::from_secs(1), listing());
+    let (dropped, waited_for_dropped) = tokio::join!(dropped, waited());
+    assert!(dropped.is_err());
+    assert_eq!(waited_for_dropped, Duration::from_secs(1));
+
+    let hung = tokio::spawn(listing());
+    tokio::task::yield_now().await;
+    assert_eq!(waited().await, LONGEST_TURN);
+    hung.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listing_never_reads_the_bucket_of_another_record_or_a_stalled_one() {
+    let [first, second] = ["first", "second"].map(RecordDigest::of_body);
+    let bucket = async |name: &str| {
+        let bucket = Bucket::in_memory();
+        bucket
+            .put(&record_key(), name.as_bytes().to_vec())
+            .await
+            .unwrap();
+        bucket
+    };
+    let name = async |bucket: &Bucket| bucket.read(&record_key()).await.unwrap().unwrap().bytes;
+
+    let running = shared(first, bucket("a").await);
+    assert_eq!(name(&shared(first, bucket("b").await)).await, "a");
+    tokio::time::advance(LONGEST_TURN).await;
+    let after_a_stall = shared(first, bucket("c").await);
+    assert_eq!(name(&after_a_stall).await, "c");
+    let replaced = shared(second, bucket("d").await);
+    assert_eq!(name(&replaced).await, "d");
+    drop((running, after_a_stall));
 }
