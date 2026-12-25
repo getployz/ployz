@@ -138,13 +138,11 @@ server's logs to Cloud until you redeploy or remove that container. The lines wa
   a leading `ERROR`, `WARN`, `INFO` or `DEBUG` (or a tag such as `[error]`), after any
   timestamp, sets it. A line without one counts as **Info**, stderr included.
 - **The dashboard never shows a Sealed value.** Your server replaces each one with
-  `[secret NAME]`. A variable whose `${{ … }}`
-  reads a Sealed value is scrubbed whole too; one that reads only plain values shows as it is. A container a deploy
+  `[secret NAME]`. A variable whose `${{ … }}` reads a Sealed value is scrubbed whole too; one that reads only plain values shows as it is. A container a deploy
   removed is still checked against the variables it ran with, which its server kept beside its
   logs. When a server fails, the banner says **Container logs are unavailable.** instead
   of quoting the server's error.
-- **A server that doesn't answer is named** in a banner above the log, and the other servers'
-  lines still show.
+- **When a server doesn't answer**, the other servers' lines still show.
 - **A server on an older Ployz shows no logs.** The page says **Upgrade web-1 to see its logs**
   and links to that server's page. Several such servers link to **Servers** instead. If other
   servers have lines, they still show, with a note naming the server to upgrade. Upgrade it from
