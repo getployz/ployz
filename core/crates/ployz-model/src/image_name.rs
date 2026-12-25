@@ -679,8 +679,6 @@ mod tests {
         }
     }
 
-    // Catches a registry rule that names an address inside the network, or Ployz's own
-    // registry, being approved as a public registry.
     // The host a person types must be the one an image on that registry is looked up by.
     #[test]
     fn a_typed_registry_is_the_host_its_images_look_up() {
@@ -750,6 +748,8 @@ mod tests {
         }
     }
 
+    // Catches a registry rule that names an address inside the network, or Ployz's own
+    // registry, being approved as a public registry.
     #[test]
     fn a_registry_rule_names_a_public_host_and_its_repository() {
         let digest = format!("sha256:{}", "a".repeat(64));

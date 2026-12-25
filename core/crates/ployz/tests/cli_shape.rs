@@ -1474,6 +1474,14 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "a Service, Container or Server name typed, parsed as its selector, or one a Server reported",
     ),
     (
+        "PinError::LoginRefused.reference",
+        "an image reference from the authored config or a build, parsed as one",
+    ),
+    (
+        "PinError::LoginRefused.registry",
+        "an image reference from the authored config or a build, parsed as one",
+    ),
+    (
         "PinError::Malformed.path",
         "a file Ployz keeps beside its config",
     ),
@@ -1486,7 +1494,23 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "an image reference from the authored config or a build, parsed as one",
     ),
     (
+        "PinError::NoLogin.reference",
+        "an image reference from the authored config or a build, parsed as one",
+    ),
+    (
+        "PinError::NoLogin.registry",
+        "an image reference from the authored config or a build, parsed as one",
+    ),
+    (
         "PinError::NotATag.reference",
+        "an image reference from the authored config or a build, parsed as one",
+    ),
+    (
+        "PinError::OlderServer.reference",
+        "an image reference from the authored config or a build, parsed as one",
+    ),
+    (
+        "PinError::OlderServer.registry",
         "an image reference from the authored config or a build, parsed as one",
     ),
     (
@@ -1495,6 +1519,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "PinError::TimedOut.registry",
+        "an image reference from the authored config or a build, parsed as one",
+    ),
+    (
+        "PinError::Unasked.reference",
         "an image reference from the authored config or a build, parsed as one",
     ),
     (

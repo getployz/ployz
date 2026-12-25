@@ -1641,8 +1641,13 @@ pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
         let (tag, image) = joined.map_err(|error| Error::from_reason(error.to_string()))?;
         let image = image.map_err(|error| match error {
             ployz_client::PinError::NotATag { .. }
-            | ployz_client::PinError::NeedsCredentials { .. } => invalid_argument(error),
-            ployz_client::PinError::TimedOut { .. } | ployz_client::PinError::Unread { .. } => {
+            | ployz_client::PinError::NeedsCredentials { .. }
+            | ployz_client::PinError::NoLogin { .. }
+            | ployz_client::PinError::LoginRefused { .. }
+            | ployz_client::PinError::OlderServer { .. } => invalid_argument(error),
+            ployz_client::PinError::TimedOut { .. }
+            | ployz_client::PinError::Unread { .. }
+            | ployz_client::PinError::Unasked { .. } => {
                 rpc_to_napi(RpcError::unavailable(error.to_string()))
             }
         })?;

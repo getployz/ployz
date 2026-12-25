@@ -1,6 +1,7 @@
 //! Pin an image tag to the digest its registry serves it under, so a Deploy approves one
 //! image and a Machine pulls exactly that. The CLI asks the registry itself, over TLS and
-//! without credentials: Cloud never answers the lookup.
+//! without credentials: Cloud never answers the lookup. Only a registry that wants a login
+//! sends the question to a Server, which holds the ones the Cluster keeps.
 
 use std::time::Duration;
 
@@ -10,11 +11,22 @@ use oci_client::{
     errors::{OciDistributionError, OciErrorCode},
     secrets::RegistryAuth,
 };
-use ployz_core::authority::deploy::content_addressed;
+use ployz_core::{
+    ImageResolved, ResolveImageRequest, RpcError, RpcErrorCode,
+    authority::deploy::content_addressed, op,
+};
 use thiserror::Error;
+
+use crate::{
+    cluster::{Call, Deadline},
+    connect::{Client as Cluster, rpc_error},
+};
 
 /// How long one registry lookup may take, token exchange included.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a Server may take to answer, which waits ten seconds before it reports a failure.
+const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// An image reference that names its content: what the person wrote, then `@sha256:` and
 /// the registry's index digest. Docker pulls the digest and ignores the tag before it.
@@ -35,6 +47,25 @@ pub enum PinError {
     /// The registry wants credentials to read the image, or doesn't say the image exists.
     #[error("{registry} wants credentials to read `{reference}`.")]
     NeedsCredentials { registry: String, reference: String },
+    #[error(
+        "{registry} wants a login to read `{reference}`, or doesn't have it. Save one with `ployz registry login {registry} --username NAME`."
+    )]
+    NoLogin { registry: String, reference: String },
+    /// What the registry said stays in the Server's log, so this names both likely causes.
+    #[error(
+        "{registry} refused the saved login, or doesn't have `{reference}`. Check the tag, or save the login again with `ployz registry login {registry} --username NAME`."
+    )]
+    LoginRefused { registry: String, reference: String },
+    #[error(
+        "{registry} wants a login to read `{reference}`, and this Server's Ployz can't look up a private tag. Upgrade it with `ployz server upgrade`, or name the image by digest."
+    )]
+    OlderServer { registry: String, reference: String },
+    #[error("The Server didn't look up `{reference}` with the saved login.")]
+    Unasked {
+        reference: String,
+        #[source]
+        source: Box<RpcError>,
+    },
     #[error("{registry} didn't answer within {} seconds.", LOOKUP_TIMEOUT.as_secs())]
     TimedOut { registry: String },
     #[error("{registry} didn't give a digest for `{reference}`.")]
@@ -56,6 +87,65 @@ pub enum PinError {
 /// reference that is not parseable or already carries a digest.
 pub async fn pin_public(reference: &str) -> Result<PinnedImage, PinError> {
     pin(reference, ClientProtocol::Https).await
+}
+
+/// [`pin_public`], and for an image its registry shows only with a login, the digest a Server
+/// reads with the one the Cluster keeps.
+///
+/// # Errors
+/// As [`pin_public`], and why the Server has no digest either.
+pub async fn pin_image(client: &Cluster, reference: &str) -> Result<PinnedImage, PinError> {
+    pin_with(client, reference, ClientProtocol::Https).await
+}
+
+async fn pin_with(
+    client: &Cluster,
+    reference: &str,
+    protocol: ClientProtocol,
+) -> Result<PinnedImage, PinError> {
+    match pin(reference, protocol).await {
+        Err(PinError::NeedsCredentials {
+            registry,
+            reference,
+        }) => {
+            let registry = ployz_core::login_host(&reference)
+                .map(str::to_owned)
+                .unwrap_or(registry);
+            pin_private(client, registry, reference).await
+        }
+        done => done,
+    }
+}
+
+async fn pin_private(
+    client: &Cluster,
+    registry: String,
+    reference: String,
+) -> Result<PinnedImage, PinError> {
+    let request = ResolveImageRequest {
+        image: reference.clone(),
+    };
+    let call = Call::once().within(Deadline::Target(SERVER_TIMEOUT));
+    let answer = client.call_shared::<op::ResolveImage>(request, call).await;
+    match answer.map_err(rpc_error) {
+        Ok(ImageResolved::Digest(digest)) => Ok(PinnedImage(format!("{reference}@{digest}"))),
+        Ok(ImageResolved::NoLogin) => Err(PinError::NoLogin {
+            registry,
+            reference,
+        }),
+        Ok(ImageResolved::Unread) => Err(PinError::LoginRefused {
+            registry,
+            reference,
+        }),
+        Err(error) if error.code == RpcErrorCode::Unsupported => Err(PinError::OlderServer {
+            registry,
+            reference,
+        }),
+        Err(error) => Err(PinError::Unasked {
+            reference,
+            source: Box::new(error),
+        }),
+    }
 }
 
 async fn pin(reference: &str, protocol: ClientProtocol) -> Result<PinnedImage, PinError> {

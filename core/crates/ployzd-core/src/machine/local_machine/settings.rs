@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use ployz_core::{
-    CertificateHost, ClusterName, HOSTNAME_VERIFY_PATH, IngressDoors, MachineId, PortPublication,
-    RegistryLoginChange, SetRegistryLoginRequest,
+    CertificateHost, ClusterName, HOSTNAME_VERIFY_PATH, ImageResolved, IngressDoors, MachineId,
+    PortPublication, RegistryLoginChange, SetRegistryLoginRequest,
     authority::{BucketApproval, bucket},
 };
 
@@ -119,16 +119,17 @@ impl LocalMachine {
                 if !unheard.is_empty() {
                     return Err(Error::ServersNotHeard(unheard));
                 }
-                if !ployz_core::is_hosted_registry(&host) {
-                    let name = ployz_core::without_port(&host);
-                    let served = live.as_ref().is_some_and(|live| {
+                let unknown = (!ployz_core::is_hosted_registry(&host))
+                    .then(|| ployz_core::without_port(&host));
+                let served = |name| {
+                    live.as_ref().is_some_and(|live| {
                         (record.assignments().iter())
                             .flat_map(|server| live.containers(server).0)
                             .any(|copy| publishes(&copy.resolved_spec.ports, name))
-                    });
-                    if served || is_ployz_server(name).await {
-                        return Err(Error::LoginNotSaved(LoginRefused::Ployz(host)));
-                    }
+                    })
+                };
+                if unknown.is_some_and(served) {
+                    return Err(Error::LoginNotSaved(LoginRefused::Ployz(host)));
                 }
                 (self.docker()?.require_usable_login(login).await).map_err(|error| {
                     if let crate::docker::Error::RegistryLogin(refused) = error {
@@ -137,6 +138,11 @@ impl LocalMachine {
                         error.into()
                     }
                 })?;
+                if let Some(name) = unknown
+                    && is_ployz_server(name).await
+                {
+                    return Err(Error::LoginNotSaved(LoginRefused::Ployz(host)));
+                }
             }
             RegistryLoginChange::Remove(host) => {
                 if !self.record().registries().contains_key(host.as_str()) {
@@ -166,6 +172,22 @@ impl LocalMachine {
             .collect()
     }
 
+    /// The image tag `image` names now, asked with the login this Cluster keeps for its
+    /// registry, and only when it keeps one.
+    ///
+    /// # Errors
+    /// Returns when Docker is unavailable.
+    pub async fn resolve_image(&self, image: &str) -> Result<ImageResolved, Error> {
+        let record = self.record();
+        let Some(login) = record.image_login(image) else {
+            return Ok(ImageResolved::NoLogin);
+        };
+        Ok(match self.docker()?.resolve_tag(image, login).await {
+            Some(digest) => ImageResolved::Digest(digest),
+            None => ImageResolved::Unread,
+        })
+    }
+
     /// `None` hands the hostname back to ACME.
     pub(crate) async fn set_certificate_policy(
         &self,
@@ -185,6 +207,7 @@ fn publishes(ports: &[PortPublication], name: &str) -> bool {
 /// mistake, so no answer counts as no.
 async fn is_ployz_server(name: &str) -> bool {
     let Ok(client) = ployz_core::http_client_builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(3))
         .build()

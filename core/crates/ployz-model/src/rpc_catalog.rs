@@ -149,6 +149,7 @@ macro_rules! rpc_catalog {
                 SetClusterDoors: (set_cluster_doors, SetClusterDoorsRequest, ClusterDoorsDeclared, SET_CLUSTER_DOORS_CAPABILITY, "ployz.cluster.doors.v1", Cluster, Operator, WantedState),
                 SetRegistryLogin: (set_registry_login, SetRegistryLoginRequest, RegistryLoginSet, SET_REGISTRY_LOGIN_CAPABILITY, "ployz.registry.login.v1", Cluster, Operator, WantedState),
                 ListRegistryLogins: (list_registry_logins, ListRegistryLoginsRequest, RegistryLogins, LIST_REGISTRY_LOGINS_CAPABILITY, "ployz.registry.list.v1", Cluster, ReadOnly, Read),
+                ResolveImage: (resolve_image, ResolveImageRequest, ImageResolved, RESOLVE_IMAGE_CAPABILITY, "ployz.image.resolve.v1", Cluster, Operator, Read),
                 MetricsLive: (metrics_live, MetricsLiveRequest, MetricsLiveReply, METRICS_LIVE_CAPABILITY, "ployz.metrics.live.v1", Container, ReadOnly, Read),
                 CheckContainer: (check_container, EnsureContainerRequest, ContainerAdmitted, CHECK_CONTAINER_CAPABILITY, "ployz.container.check.v1", Container, Operator, Read),
             }

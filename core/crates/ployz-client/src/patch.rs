@@ -27,7 +27,7 @@ use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use crate::deploy::pipeline::{CensusTail, Rows, read_rows};
 use crate::deploy::{Approvals, Approved, DeployError, DeployPlan, RuleProofs, cleanup::fresh_run};
-use crate::image::{PinError, pin_public};
+use crate::image::{PinError, pin_image};
 
 /// How long a Server keeps this run's lease without a renewal: past a re-plan's read of
 /// every Server and its registry lookups, which renew nothing.
@@ -558,7 +558,7 @@ impl Fleet for Live<'_> {
     }
 
     async fn pin(&self, image: &str) -> Result<String, PinError> {
-        Ok(pin_public(image).await?.as_str().to_owned())
+        Ok(pin_image(self.client, image).await?.as_str().to_owned())
     }
 
     fn every(&self) -> BTreeSet<MachineId> {
