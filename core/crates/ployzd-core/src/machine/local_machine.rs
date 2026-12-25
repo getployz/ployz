@@ -409,10 +409,13 @@ pub enum Error {
     )]
     ServersCannotReadLogins(Vec<MachineName>),
     #[error(
-        "This Server hasn't heard whether {} can read a registry login. Nothing was saved.",
+        "This Server hasn't heard yet what {} runs and supports. Nothing was saved.",
         listed(.0)
     )]
     ServersNotHeard(Vec<MachineName>),
+    /// A login a person tried to save, which no pull could use here.
+    #[error("{0}. Nothing was saved.")]
+    LoginNotSaved(crate::docker_image::LoginRefused),
     #[error(transparent)]
     NotARegistry(#[from] ployz_core::NotARegistry),
     /// This Machine holds no Sealing Key, or one that isn't the Cluster's, so it can't

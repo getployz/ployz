@@ -32,6 +32,8 @@ const INSPECTS_AT_ONCE: usize = 8;
 pub struct Scans {
     pub containers: Option<Arc<Vec<ContainerObservation>>>,
     pub volumes: Option<Arc<Vec<DockerVolume>>>,
+    /// Every domain a spec held here publishes, once read.
+    pub domains: Option<Arc<Vec<String>>>,
 }
 
 #[derive(Clone)]
@@ -361,6 +363,11 @@ impl ContainerRuntime {
             self.publish(|scans| &mut scans.containers, None);
             return Ok(());
         }
+        let domains = self.specs.domains().await?;
+        self.publish(
+            |scans| &mut scans.domains,
+            Some(domains.into_iter().collect()),
+        );
         self.publish(
             |scans| &mut scans.containers,
             observed.map(|mut observed| {

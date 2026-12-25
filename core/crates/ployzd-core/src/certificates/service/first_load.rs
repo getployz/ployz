@@ -209,6 +209,7 @@ async fn a_restart_loads_caddy_with_its_held_pins_or_without_an_index_it_cannot_
     let (_scan, scans) = watch::channel(Scans {
         containers: Some(Arc::new(rows)),
         volumes: None,
+        domains: None,
     });
 
     let first = life(

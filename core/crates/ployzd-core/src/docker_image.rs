@@ -4,9 +4,25 @@ use bollard::{Docker, auth::DockerCredentials, errors::Error};
 use ployz_core::{PullPolicy, RegistryAuth};
 
 pub(crate) use flight::Flights;
-pub(crate) use route::{Route, Served};
+use route::{Proxies, Route};
 
 mod route;
+
+/// What opens a sealed registry login, and what says this Cluster serves its host.
+#[derive(Clone)]
+pub(crate) struct Logins {
+    pub sealing: crate::sealed_env::SealingKeyStore,
+    /// This Server's record of the specs it ran, which outlives their Containers.
+    pub specs: crate::docker::MachineSpecStore,
+    /// The domains the Cluster serves as far as this Server heard.
+    pub heard: std::collections::BTreeSet<String>,
+}
+
+impl std::fmt::Debug for Logins {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Logins").finish_non_exhaustive()
+    }
+}
 
 /// What a pull presents to the image's registry.
 #[derive(Clone, Copy, Debug)]
@@ -17,7 +33,7 @@ pub(crate) enum Credential<'a> {
     /// issues.
     Sealed {
         login: &'a ployz_core::SealedLogin,
-        sealing: &'a crate::sealed_env::SealingKeyStore,
+        logins: &'a Logins,
         /// The Cluster keeps it for every image of its registry, public ones too, so a pull
         /// it fails is tried once without it.
         kept: bool,
@@ -31,17 +47,17 @@ impl<'a> Credential<'a> {
         login: Option<&'a ployz_core::SealedLogin>,
         auth: Option<&'a RegistryAuth>,
         kept: Option<&'a ployz_core::SealedLogin>,
-        sealing: &'a crate::sealed_env::SealingKeyStore,
+        logins: &'a Logins,
     ) -> Self {
         match (login, auth, kept) {
             (Some(login), _, _) => Self::Sealed {
                 login,
-                sealing,
+                logins,
                 kept: false,
             },
             (None, None, Some(login)) => Self::Sealed {
                 login,
-                sealing,
+                logins,
                 kept: true,
             },
             (None, auth, _) => Self::Auth(auth),
@@ -69,8 +85,8 @@ impl<'a> Credential<'a> {
     ) -> Result<Option<RegistryAuth>, crate::docker::Error> {
         match self {
             Self::Auth(auth) => Ok(auth.cloned()),
-            Self::Sealed { login, sealing, .. } => {
-                open_login(docker, sealing, &Route::of_this_server(), image, login)
+            Self::Sealed { login, logins, .. } => {
+                open_login(docker, logins, Route::of_this_server, image, login)
                     .await
                     .map(Some)
             }
@@ -648,45 +664,72 @@ pub enum LoginRefused {
         "Docker on this Server pulls Docker Hub images through a mirror, which would get the login"
     )]
     Mirrored,
-    #[error(
-        "{0} goes through a Ployz name, so it gets no registry login. Point {0} straight at your Servers with an A record"
-    )]
-    Ployz(String),
-    #[error(
-        "This Cluster serves {0}, and its DNS hides whether it goes through a Ployz name. Use a subdomain with an A record straight to your Servers"
-    )]
-    Hidden(String),
-    #[error("this Server couldn't look up {0}, so it kept the registry login back")]
-    Unresolved(String, #[source] std::io::Error),
-    #[error("{0} didn't say where its logins go, so this Server kept the registry login back")]
-    Unanswered(String, #[source] std::io::Error),
+    #[error("Ployz can't keep a login for a registry that runs on Ployz")]
+    Ployz,
+    #[error("Ployz can't keep a login for a registry that gets its tokens from a host on Ployz")]
+    TokensFromPloyz,
+    #[error("{0} gives out tokens without TLS, so Docker would send the login in clear text")]
+    InsecureTokens(String),
+    #[error("{0} doesn't resolve on this Server")]
+    Unresolved(String),
+    #[error("{0} didn't answer this Server")]
+    Unanswered(String),
+    #[error("{0} redirects to another address, which could get the login")]
+    Redirects(String),
+    #[error("{0} asks for a login in a way this Server can't read")]
+    Unreadable(String),
+    #[error("{0} gets its tokens from a host that doesn't resolve on this Server")]
+    TokensUnresolved(String),
+    #[error("{0} gets its tokens from a host that didn't answer this Server")]
+    TokensUnanswered(String),
+    #[error("{0} gets its tokens from a host that redirects elsewhere, which could get the login")]
+    TokensRedirect(String),
     #[error("could not read Docker's registry settings")]
     Unread(#[source] Error),
+}
+
+impl LoginRefused {
+    /// Unavailable when trying again could go through as things are.
+    #[must_use]
+    pub const fn rpc_code(&self) -> ployz_core::RpcErrorCode {
+        match self {
+            Self::Unread(_)
+            | Self::Unresolved(_)
+            | Self::Unanswered(_)
+            | Self::TokensUnresolved(_)
+            | Self::TokensUnanswered(_) => ployz_core::RpcErrorCode::Unavailable,
+            Self::Uppercase(_)
+            | Self::OtherHost { .. }
+            | Self::Insecure(_)
+            | Self::InsecureTokens(_)
+            | Self::Mirrored
+            | Self::Ployz
+            | Self::TokensFromPloyz
+            | Self::Redirects(_)
+            | Self::TokensRedirect(_)
+            | Self::Unreadable(_) => ployz_core::RpcErrorCode::InvalidArgument,
+        }
+    }
 }
 
 /// Refuse a login a person saves now that no pull could present, or that no Server of this
 /// Cluster opens.
 pub(crate) async fn require_usable(
     docker: &Docker,
-    sealing: &crate::sealed_env::SealingKeyStore,
+    logins: &Logins,
     login: &ployz_core::SealedLogin,
-    served: &Served,
 ) -> Result<(), crate::docker::Error> {
-    sealing.open_login(login)?;
-    require_sent_there_alone(docker, &login.host).await?;
-    (Route::of_this_server()
-        .check(&login.host, Some(served))
-        .await)
-        .map_err(Into::into)
+    logins.sealing.open_login(login)?;
+    require_kept_from_ployz(docker, logins, Route::of_this_server, &login.host, None).await
 }
 
 /// The login `login` holds, to pull `image` with: only when it was sealed for the host
 /// Docker pulls `image` from, Docker sends it to that host alone, over TLS, and that host
-/// isn't reached through a name Ployz Cloud answers for.
+/// doesn't run on Ployz.
 async fn open_login(
     docker: &Docker,
-    sealing: &crate::sealed_env::SealingKeyStore,
-    route: &Route,
+    logins: &Logins,
+    route: impl FnOnce(Proxies) -> Route,
     image: &str,
     login: &ployz_core::SealedLogin,
 ) -> Result<RegistryAuth, crate::docker::Error> {
@@ -698,20 +741,30 @@ async fn open_login(
         }
         .into());
     }
-    require_sent_there_alone(docker, host).await?;
-    route.check(host, None).await?;
-    Ok(sealing.open_login(login)?)
+    require_kept_from_ployz(docker, logins, route, host, Some(image)).await?;
+    Ok(logins.sealing.open_login(login)?)
+}
+
+/// Refuse a login for `host` that Docker, pulling `image` or any other, could send anywhere
+/// but to that registry, or to one that runs on Ployz.
+async fn require_kept_from_ployz(
+    docker: &Docker,
+    logins: &Logins,
+    route: impl FnOnce(Proxies) -> Route,
+    host: &str,
+    image: Option<&str>,
+) -> Result<(), crate::docker::Error> {
+    let proxies = require_sent_there_alone(docker, host).await?;
+    let mut served = logins.specs.domains().await?;
+    served.extend(logins.heard.iter().cloned());
+    Ok(route(proxies).check(host, image, &served).await?)
 }
 
 /// Refuse a login for `host` that Docker, as it is set up here, would send to a mirror or
-/// in clear text.
-async fn require_sent_there_alone(docker: &Docker, host: &str) -> Result<(), LoginRefused> {
-    let settings = docker
-        .info()
-        .await
-        .map_err(LoginRefused::Unread)?
-        .registry_config
-        .unwrap_or_default();
+/// in clear text. Answers the proxies Docker uses.
+async fn require_sent_there_alone(docker: &Docker, host: &str) -> Result<Proxies, LoginRefused> {
+    let info = docker.info().await.map_err(LoginRefused::Unread)?;
+    let settings = info.registry_config.unwrap_or_default();
     let index = settings.index_configs.unwrap_or_default();
     if host == ployz_core::DOCKER_HUB {
         let mirrored = index
@@ -726,7 +779,11 @@ async fn require_sent_there_alone(docker: &Docker, host: &str) -> Result<(), Log
     } else if insecure(host, &index, settings.insecure_registry_cidrs.as_deref()).await {
         return Err(LoginRefused::Insecure(host.to_owned()));
     }
-    Ok(())
+    Ok(Proxies {
+        http: info.http_proxy,
+        https: info.https_proxy,
+        except: info.no_proxy,
+    })
 }
 
 /// Whether Docker reaches registry `host` without TLS, as it decides: the setting it
@@ -1009,6 +1066,19 @@ mod tests {
         }
     }
 
+    /// What a Server of `cluster` that ran nothing yet opens a login with.
+    async fn logins(
+        cluster: &crate::sealed_env::test_support::Cluster,
+        dir: &tempfile::TempDir,
+    ) -> Logins {
+        let specs = crate::docker::MachineSpecStore::open(dir.path().join("machine.db"));
+        Logins {
+            sealing: cluster.store(),
+            specs: specs.await.unwrap(),
+            heard: Default::default(),
+        }
+    }
+
     /// A fake Docker whose `info` reports `registry` as its registry settings.
     async fn docker_with(registry: serde_json::Value) -> (Docker, tokio::task::JoinHandle<()>) {
         let app = Router::new().fallback(move |uri: axum::http::Uri| {
@@ -1034,7 +1104,8 @@ mod tests {
     async fn a_sealed_login_opens_only_for_its_registry_reached_over_tls() {
         use crate::docker::Error as Refused;
         let cluster = crate::sealed_env::test_support::Cluster::new();
-        let store = cluster.store();
+        let dir = tempfile::tempdir().unwrap();
+        let logins = logins(&cluster, &dir).await;
         let auth = RegistryAuth {
             username: Some("octocat".into()),
             password: "token".into(),
@@ -1050,8 +1121,8 @@ mod tests {
         let lab = route::tests::lab(route::tests::direct(), route::tests::BASIC).await;
         let open = |image: &str, host: &str| {
             let (login, image) = (cluster.seal_login(host, &auth), image.to_owned());
-            let (docker, store, route) = (&docker, &store, &lab.route);
-            async move { open_login(docker, store, route, &image, &login).await }
+            let (docker, logins, route) = (&docker, &logins, lab.route.clone());
+            async move { open_login(docker, logins, |_| route, &image, &login).await }
         };
         let private = format!("{}/acme/api@sha256:aa", lab.host);
         assert_eq!(open(&private, &lab.host).await.unwrap(), auth);
@@ -1090,7 +1161,7 @@ mod tests {
         }
         // Sealed to another Cluster, it doesn't open here.
         let other = crate::sealed_env::test_support::Cluster::new().seal_login(&lab.host, &auth);
-        let refused = open_login(&docker, &store, &lab.route, &private, &other)
+        let refused = open_login(&docker, &logins, |_| lab.route.clone(), &private, &other)
             .await
             .unwrap_err();
         assert!(
@@ -1098,6 +1169,20 @@ mod tests {
                 refused,
                 Refused::Sealed(crate::sealed_env::OpenError::RegistryLogin(_))
             ),
+            "{refused:?}"
+        );
+        // A Service here takes the registry's domain after the save, and Cloud stops it.
+        let mut here = crate::docker::test_support::spec_with_sources(Vec::new());
+        here.ports = serde_json::from_value(serde_json::json!([{
+            "mode": "ingress", "hostname": "reg.acme.test", "load_balancer_port": 443,
+            "container_port": 5000, "http_protocol": "https",
+        }]))
+        .unwrap();
+        let app = ployz_core::Namespace::parse("app").unwrap();
+        logins.specs.test_made(1, (&app, &here), None).await;
+        let refused = open(&private, &lab.host).await.unwrap_err();
+        assert!(
+            matches!(refused, Refused::RegistryLogin(LoginRefused::Ployz)),
             "{refused:?}"
         );
         server.abort();
@@ -1111,19 +1196,26 @@ mod tests {
         }))
         .await;
         let hub = cluster.seal_login("docker.io", &auth);
-        let refused = open_login(&docker, &store, &lab.route, "acme/api", &hub)
+        let refused = open_login(&docker, &logins, |_| lab.route.clone(), "acme/api", &hub)
             .await
             .unwrap_err();
         assert!(
             matches!(refused, Refused::RegistryLogin(LoginRefused::Mirrored)),
             "{refused:?}"
         );
-        let other = cluster.seal_login(&lab.host, &auth);
-        assert_eq!(
-            open_login(&docker, &store, &lab.route, &private, &other)
-                .await
-                .unwrap(),
-            auth
+        let other = cluster.seal_login("127.0.0.1:1", &auth);
+        let refused = open_login(
+            &docker,
+            &logins,
+            |_| lab.route.clone(),
+            "127.0.0.1:1/api",
+            &other,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(refused, Refused::RegistryLogin(LoginRefused::Unanswered(_))),
+            "{refused:?}"
         );
         server.abort();
     }
@@ -1167,7 +1259,8 @@ mod tests {
         )
         .unwrap();
         let cluster = crate::sealed_env::test_support::Cluster::new();
-        let sealing = cluster.store();
+        let dir = tempfile::tempdir().unwrap();
+        let logins = logins(&cluster, &dir).await;
         let auth = RegistryAuth {
             username: Some("octocat".into()),
             password: "token".into(),
@@ -1183,7 +1276,7 @@ mod tests {
                 .map(|error| ployz_core::error_chain::inline(&error));
             (error, presented.lock().unwrap().clone())
         };
-        let kept = |login| Credential::of(None, None, Some(login), &sealing);
+        let kept = |login| Credential::of(None, None, Some(login), &logins);
 
         assert_eq!(pull("nginx", kept(&login)).await, (None, vec![true, false]));
         // One that doesn't open never reaches Docker.
@@ -1192,7 +1285,7 @@ mod tests {
         assert!(error.unwrap().contains("the login is wrong"));
         assert_eq!(tries, [true, false]);
         // A login the caller sent is the one it asked for, so nothing else is tried.
-        let sent = Credential::of(Some(&login), None, Some(&foreign), &sealing);
+        let sent = Credential::of(Some(&login), None, Some(&foreign), &logins);
         let (error, tries) = pull("nginx", sent).await;
         assert!(error.unwrap().contains("the login is wrong"));
         assert_eq!(tries, [true]);

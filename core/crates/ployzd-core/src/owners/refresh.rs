@@ -104,6 +104,12 @@ impl ViewedMachines {
         )
     }
 
+    /// Whether this daemon ever read `machine`'s copies, however old that is.
+    pub(crate) fn read_containers(&self, machine: &Machine) -> bool {
+        (self.containers.get(&machine.id))
+            .is_some_and(|loaded| loaded.generation.owner == Member::from(machine))
+    }
+
     /// What a pass makes of another Machine's copies.
     pub(crate) fn route(&self, machine: &Machine) -> Route {
         let path = self.heard.service_paths.get(&machine.id).copied();
@@ -244,6 +250,7 @@ impl Request {
         Scans {
             containers,
             volumes,
+            domains: None,
         }
     }
 }
@@ -357,6 +364,7 @@ impl ViewedMachines {
         let scans = Scans {
             containers: rows.map(Arc::new),
             volumes: Some(Arc::new(Vec::new())),
+            domains: None,
         };
         self.announced.insert(
             machine.id,
@@ -397,6 +405,7 @@ mod tests {
         let scans = Scans {
             containers: Some(Arc::new(vec![])),
             volumes: None,
+            domains: None,
         };
         let mut view = ViewedMachines::new(vec![machine.clone()], vec![]);
         view.announced.insert(

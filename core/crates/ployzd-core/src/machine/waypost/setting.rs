@@ -887,6 +887,25 @@ impl LocalMachineRecord {
             .collect()
     }
 
+    /// Every domain the specs of an automatic deploy rule publish, one that ended included.
+    pub(crate) fn rule_domains(&self) -> BTreeSet<String> {
+        settings(&self.history)
+            .filter_map(|(_, item)| match &item.value {
+                Value::Rule(held) => Some(held.templates.values()),
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Bucket(_)
+                | Value::Certificate { .. }
+                | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
+                | Value::Witness { .. } => None,
+            })
+            .flatten()
+            .flat_map(|spec| ployz_core::explicit_ingress_hosts(&spec.ports))
+            .map(ToString::to_string)
+            .collect()
+    }
+
     /// Every rule this Cluster holds that counts, skipping one Servers disagree on.
     pub(crate) fn held_rules(&self) -> Vec<HeldRule> {
         let ids: BTreeSet<RuleId> = settings(&self.history)

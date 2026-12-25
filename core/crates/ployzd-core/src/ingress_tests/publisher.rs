@@ -507,6 +507,7 @@ async fn a_retired_proxy_can_confirm_only_the_copies_its_dns_helper_loaded() {
     let (scan, scans) = watch::channel(Scans {
         containers: Some(Arc::new(rows)),
         volumes: None,
+        domains: None,
     });
     let stop = CancellationToken::new();
     let handle = tokio::spawn(serving.run(records, views, scans, stop.clone()));
@@ -626,6 +627,7 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     let (scan, scans) = watch::channel(Scans {
         containers: Some(Arc::new(rows)),
         volumes: None,
+        domains: None,
     });
     let stop = CancellationToken::new();
     let handle = tokio::spawn(serving.run(records, views, scans, stop.clone()));

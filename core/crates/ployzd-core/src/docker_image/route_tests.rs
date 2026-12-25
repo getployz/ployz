@@ -8,7 +8,7 @@ use hickory_server::proto::{
     },
 };
 use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
     net::{TcpListener, UdpSocket},
 };
 
@@ -20,6 +20,16 @@ pub(in crate::docker_image) struct Lab {
     pub host: String,
     _dir: tempfile::TempDir,
 }
+
+/// What the lab's one address answers: the first reply whose key the asked URL starts with,
+/// its port left out. `PORT` in a reply is the TLS port. Anything else is a 404.
+pub(in crate::docker_image) type Replies = &'static [(&'static str, &'static str)];
+
+/// A registry that takes a login itself.
+pub(in crate::docker_image) const BASIC: Replies = &[("https://reg.acme.test/v2/", TAKES_LOGIN)];
+const TAKES_LOGIN: &str = "401 U\r\nwww-authenticate: Basic realm=\"r\"\r\n\r\n";
+/// As a Ployz Server's ingress answers whatever name it is asked by.
+const A_SERVER: &str = "200 OK\r\n\r\n0123456789abcdef0123456789abcdef";
 
 fn named(name: &str) -> Name {
     Name::from_ascii(format!("{name}.")).unwrap()
@@ -70,9 +80,42 @@ fn answer(query: &Message, zone: &BTreeMap<&str, Vec<RData>>) -> Message {
     reply
 }
 
+/// Answer the one request `stream` carries, which holds no login.
+async fn serve(
+    mut stream: impl AsyncRead + AsyncWrite + Unpin,
+    scheme: &str,
+    port: u16,
+    replies: Replies,
+) {
+    let mut request = [0; 2048];
+    let length = stream.read(&mut request).await.unwrap_or(0);
+    let request = String::from_utf8_lossy(&request[..length]).to_lowercase();
+    assert!(!request.contains("authorization"), "{request}");
+    let path = request.split(' ').nth(1).unwrap_or_default();
+    let host = (request.lines())
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap_or_default();
+    let url = format!("{scheme}://{}{path}", without_port(host));
+    let reply = (replies.iter())
+        .find(|(at, _)| url.starts_with(at))
+        .map_or("404 N\r\n\r\n", |(_, reply)| reply)
+        .replace("PORT", &port.to_string());
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    let length = body.len();
+    let body = if request.starts_with("head") {
+        ""
+    } else {
+        body
+    };
+    let reply =
+        format!("HTTP/1.1 {head}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}");
+    let _ = stream.write_all(reply.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
 pub(in crate::docker_image) async fn lab(
     zone: BTreeMap<&'static str, Vec<RData>>,
-    reply: &'static str,
+    replies: Replies,
 ) -> Lab {
     let dns = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let nameserver = dns.local_addr().unwrap();
@@ -85,8 +128,7 @@ pub(in crate::docker_image) async fn lab(
         }
     });
 
-    let names = ["reg.acme.test".to_owned(), "127.0.0.1".to_owned()];
-    let certificate = rcgen::generate_simple_self_signed(names).unwrap();
+    let certificate = rcgen::generate_simple_self_signed(["reg.acme.test".to_owned()]).unwrap();
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let key = rustls::pki_types::PrivateKeyDer::try_from(certificate.signing_key.serialize_der());
     let tls = rustls::ServerConfig::builder_with_provider(provider)
@@ -96,21 +138,22 @@ pub(in crate::docker_image) async fn lab(
         .with_single_cert(vec![certificate.cert.der().clone()], key.unwrap())
         .unwrap();
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let secure = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let plain = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let [port, ingress] = [&secure, &plain].map(|at| at.local_addr().unwrap().port());
     tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let Ok(mut stream) = acceptor.accept(stream).await else {
-                continue;
-            };
-            let mut request = [0; 2048];
-            let length = stream.read(&mut request).await.unwrap();
-            let request = String::from_utf8_lossy(&request[..length]).to_lowercase();
-            assert!(!request.contains("authorization"), "{request}");
-            let reply =
-                format!("HTTP/1.1 {reply}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
-            stream.write_all(reply.as_bytes()).await.unwrap();
-            let _ = stream.shutdown().await;
+        while let Ok((stream, _)) = secure.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(stream) = acceptor.accept(stream).await {
+                    serve(stream, "https", port, replies).await;
+                }
+            });
+        }
+    });
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = plain.accept().await {
+            serve(stream, "http", port, replies).await;
         }
     });
 
@@ -118,24 +161,31 @@ pub(in crate::docker_image) async fn lab(
     let hosts = dir.path().join("hosts");
     std::fs::write(
         &hosts,
-        "127.0.0.1 localhost # reg.acme.test\n10.0.0.7 nas NAS.lan\n",
+        "127.0.0.1 localhost # reg.acme.test\n127.0.0.1 nas NAS.lan\n",
     )
     .unwrap();
     Lab {
         route: Route {
             nameservers: vec![nameserver],
             hosts,
+            ingress,
+            proxies: Proxies::default(),
         },
         host: format!("reg.acme.test:{port}"),
         _dir: dir,
     }
 }
 
-/// A registry that takes a login itself.
-pub(in crate::docker_image) const BASIC: &str = "401 U\r\nwww-authenticate: Basic realm=\"r\"";
-
 pub(in crate::docker_image) fn direct() -> BTreeMap<&'static str, Vec<RData>> {
     BTreeMap::from([("reg.acme.test", vec![here()])])
+}
+
+/// What becomes of a login for `host` as `acme/api:1` is pulled from it, on a Cluster that
+/// serves `served`.
+async fn sent(lab: &Lab, host: &str, served: &[&str]) -> Result<(), LoginRefused> {
+    let served = served.iter().map(ToString::to_string).collect();
+    let image = format!("{host}/acme/api:1");
+    lab.route.check(host, Some(&image), &served).await
 }
 
 // Catches a login that Ployz Cloud's own DNS could send elsewhere, and one sent where this
@@ -149,7 +199,7 @@ async fn a_login_leaves_only_for_a_registry_no_ployz_name_leads_to() {
         Unresolved,
     }
     use Sent::{Ployz, Unresolved, Yes};
-    for (zone, sent) in [
+    for (zone, expected) in [
         (vec![("reg.acme.test", vec![here()])], Yes),
         (
             vec![
@@ -197,95 +247,209 @@ async fn a_login_leaves_only_for_a_registry_no_ployz_name_leads_to() {
     ] {
         let shown = format!("{zone:?}");
         let lab = lab(zone.into_iter().collect(), BASIC).await;
-        let got = match lab.route.check(&lab.host, None).await {
+        let got = match sent(&lab, &lab.host, &[]).await {
             Ok(()) => Yes,
-            Err(LoginRefused::Ployz(_)) => Ployz,
-            Err(LoginRefused::Unresolved(..)) => Unresolved,
+            Err(LoginRefused::Ployz) => Ployz,
+            Err(refused @ LoginRefused::Unresolved(_)) => {
+                // Whoever asked for the pull may be no one a person approved.
+                let told = ployz_core::error_chain::inline(&refused);
+                assert_eq!(
+                    told,
+                    format!("{} doesn't resolve on this Server", lab.host),
+                    "{shown}"
+                );
+                Unresolved
+            }
             Err(other) => panic!("{shown}: {other:?}"),
         };
-        assert_eq!(got, sent, "{shown}");
+        assert_eq!(got, expected, "{shown}");
     }
 }
 
-// Docker sends the login to whatever address the registry names for its tokens.
+// Catches a login kept for a registry that runs on Ployz, whose containers and tokens Ployz
+// Cloud can reach: on this Cluster, with no network to ask, or on another one.
 #[tokio::test]
-async fn a_login_follows_the_token_address_its_registry_names() {
+async fn a_login_never_goes_to_a_registry_that_runs_on_ployz() {
+    let dark = lab(BTreeMap::new(), &[]).await;
+    let refused = sent(&dark, &dark.host, &["reg.acme.test"]).await;
+    assert!(matches!(refused, Err(LoginRefused::Ployz)), "{refused:?}");
+
+    let ordinary = lab(direct(), BASIC).await;
+    let refused = sent(&ordinary, &ordinary.host, &["reg.acme.test"]).await;
+    assert!(matches!(refused, Err(LoginRefused::Ployz)), "{refused:?}");
+    sent(&ordinary, &ordinary.host, &["shop.acme.test"])
+        .await
+        .unwrap();
+
+    const BEHIND_TLS: Replies = &[
+        ("https://reg.acme.test/v2/", TAKES_LOGIN),
+        ("https://reg.acme.test/.well-known/", A_SERVER),
+    ];
+    const ON_ITS_OWN_PORT: Replies = &[
+        ("https://reg.acme.test/v2/", TAKES_LOGIN),
+        ("http://reg.acme.test/.well-known/", A_SERVER),
+    ];
+    // A site that answers every path with a page of its own.
+    const A_PAGE: Replies = &[
+        ("https://reg.acme.test/v2/", TAKES_LOGIN),
+        ("https://", "200 OK\r\n\r\n<html>Welcome</html>"),
+        ("http://", "200 OK\r\n\r\n"),
+    ];
+    for (replies, on_ployz) in [(BEHIND_TLS, true), (ON_ITS_OWN_PORT, true), (A_PAGE, false)] {
+        let lab = lab(direct(), replies).await;
+        let answer = sent(&lab, &lab.host, &[]).await;
+        assert_eq!(
+            matches!(answer, Err(LoginRefused::Ployz)),
+            on_ployz,
+            "{replies:?}: {answer:?}"
+        );
+        assert_eq!(answer.is_err(), on_ployz, "{replies:?}: {answer:?}");
+    }
+}
+
+// Docker sends the login to whatever address the registry names for its tokens, at the image
+// it pulls as well as at the registry's root.
+#[tokio::test]
+async fn a_login_follows_every_token_address_its_registry_names() {
     let zone = || {
         BTreeMap::from([
             ("reg.acme.test", vec![here()]),
             ("auth.acme.test", vec![here()]),
+            ("moved.acme.test", vec![here()]),
+            ("box.acme.test", vec![here()]),
+            ("shop.acme.test", vec![here()]),
             ("git.acme.test", vec![cname("acme-x7q2.ployz.app")]),
         ])
     };
-    let check = async |reply: &'static str| {
-        let lab = lab(zone(), reply).await;
-        lab.route.check(&lab.host, None).await
-    };
-    check("200 OK").await.unwrap();
-    check("401 U\r\nwww-authenticate: Bearer realm=\"https://auth.acme.test/token\",service=\"r\"")
-        .await
-        .unwrap();
-    check("401 U\r\nwww-authenticate: Basic realm=\"r\"\r\nwww-authenticate: bearer service=\"r\",realm=https://Auth.acme.test")
-        .await
-        .unwrap();
-    let refused =
-        check("401 U\r\nwww-authenticate: Bearer realm=\"https://git.acme.test/jwt/auth\"");
-    assert!(matches!(refused.await, Err(LoginRefused::Ployz(_))));
-    let refused = check("401 U\r\nwww-authenticate: Bearer realm=\"http://auth.acme.test/token\"");
-    assert!(matches!(refused.await, Err(LoginRefused::Insecure(_))));
-    for reply in [
-        "401 U\r\nwww-authenticate: Bearer service=\"r\"",
-        "401 U\r\nwww-authenticate: Bearer realm=\"/token\"",
-        "307 T\r\nlocation: https://auth.acme.test/v2/",
-    ] {
-        let refused = check(reply).await;
+    macro_rules! replies {
+        ($root:literal, $image:literal) => {
+            &[
+                (
+                    "https://reg.acme.test/v2/acme/api/manifests/1",
+                    concat!($image, "\r\n\r\n"),
+                ),
+                ("https://reg.acme.test/v2/", concat!($root, "\r\n\r\n")),
+                (
+                    "https://moved.acme.test/token",
+                    "302 F\r\nlocation: https://git.acme.test/token\r\n\r\n",
+                ),
+                ("https://box.acme.test/.well-known/", A_SERVER),
+                ("https://", "200 OK\r\n\r\n{}"),
+            ]
+        };
+        ($root:literal) => {
+            replies!($root, $root)
+        };
+    }
+    for replies in [
+        replies!("200 OK"),
+        replies!(
+            "401 U\r\nwww-authenticate: Bearer realm=\"https://auth.acme.test:PORT/token\",service=\"r\",scope=\"a,b\""
+        ),
+        replies!(
+            "401 U\r\nwww-authenticate: Basic realm=\"r\"\r\nwww-authenticate: bearer service=\"r\", realm=https://Auth.acme.test:PORT"
+        ),
+        replies!(
+            "401 U\r\nwww-authenticate: Basic realm=\"https://git.acme.test\", Bearer realm=\"https://reg.acme.test:PORT/token\""
+        ),
+        replies!("401 U\r\nwww-authenticate: Negotiate"),
+    ] as [Replies; 5]
+    {
+        let lab = lab(zone(), replies).await;
+        let answer = sent(&lab, &lab.host, &["shop.acme.test"]).await;
+        assert!(answer.is_ok(), "{replies:?}: {answer:?}");
+    }
+
+    type Expected = fn(&LoginRefused) -> bool;
+    let refusals: [(Replies, Expected); 13] = [
+        (
+            replies!("401 U\r\nwww-authenticate: Bearer realm=\"https://git.acme.test/jwt/auth\""),
+            |refused| matches!(refused, LoginRefused::TokensFromPloyz),
+        ),
+        (
+            replies!("401 U\r\nwww-authenticate: Bearer realm=\"https://shop.acme.test:PORT/t\""),
+            |refused| matches!(refused, LoginRefused::TokensFromPloyz),
+        ),
+        (
+            replies!("401 U\r\nwww-authenticate: Bearer realm=\"https://box.acme.test:PORT/t\""),
+            |refused| matches!(refused, LoginRefused::TokensFromPloyz),
+        ),
+        // Only the image names it.
+        (
+            replies!(
+                "401 U\r\nwww-authenticate: Bearer realm=\"https://auth.acme.test:PORT/token\"",
+                "401 U\r\nwww-authenticate: Bearer realm=\"https://git.acme.test/token\""
+            ),
+            |refused| matches!(refused, LoginRefused::TokensFromPloyz),
+        ),
+        // A second challenge, in the same header and in one of its own.
+        (
+            replies!(
+                "401 U\r\nwww-authenticate: Bearer realm=\"https://auth.acme.test:PORT/token\", Bearer realm=\"https://git.acme.test/token\""
+            ),
+            |refused| matches!(refused, LoginRefused::TokensFromPloyz),
+        ),
+        (
+            replies!(
+                "401 U\r\nwww-authenticate: Bearer realm=\"https://auth.acme.test:PORT/token\"\r\nwww-authenticate: Bearer realm=\"https://git.acme.test/token\""
+            ),
+            |refused| matches!(refused, LoginRefused::TokensFromPloyz),
+        ),
+        // Another parameter that reads like the address.
+        (
+            replies!(
+                "401 U\r\nwww-authenticate: Bearer x-realm=\"https://auth.acme.test:PORT/token\",note=\"realm=https://auth.acme.test:PORT\",realm=\"https://git.acme.test/token\""
+            ),
+            |refused| matches!(refused, LoginRefused::TokensFromPloyz),
+        ),
+        (
+            replies!(
+                "401 U\r\nwww-authenticate: Bearer realm=\"https://moved.acme.test:PORT/token\""
+            ),
+            |refused| matches!(refused, LoginRefused::TokensRedirect(_)),
+        ),
+        (
+            replies!("401 U\r\nwww-authenticate: Bearer realm=\"http://auth.acme.test/token\""),
+            |refused| matches!(refused, LoginRefused::InsecureTokens(_)),
+        ),
+        (
+            replies!("401 U\r\nwww-authenticate: Bearer service=\"r\""),
+            |refused| matches!(refused, LoginRefused::Unreadable(_)),
+        ),
+        (
+            replies!("401 U\r\nwww-authenticate: Bearer realm=\"/token\""),
+            |refused| matches!(refused, LoginRefused::Unreadable(_)),
+        ),
+        (
+            replies!("401 U\r\nwww-authenticate: Bearer realm=\"https://gone.test/token\""),
+            |refused| matches!(refused, LoginRefused::TokensUnresolved(_)),
+        ),
+        (
+            replies!("200 OK", "307 T\r\nlocation: https://auth.acme.test/v2/"),
+            |refused| matches!(refused, LoginRefused::Redirects(_)),
+        ),
+    ];
+    for (replies, expected) in refusals {
+        let lab = lab(zone(), replies).await;
+        let answer = sent(&lab, &lab.host, &["shop.acme.test"]).await;
         assert!(
-            matches!(refused, Err(LoginRefused::Unanswered(..))),
-            "{reply}: {refused:?}"
+            answer.as_ref().is_err_and(expected),
+            "{replies:?}: {answer:?}"
         );
     }
 }
 
+// The Server's own operator named these, so neither DNS nor a domain a Service claims can
+// point them elsewhere.
 #[tokio::test]
 async fn a_registry_named_without_dns_has_no_names_to_follow() {
-    let lab = lab(BTreeMap::new(), BASIC).await;
-    let port = without_port(&lab.host).len();
-    let address = format!("127.0.0.1{}", &lab.host[port..]);
-    lab.route.check(&address, None).await.unwrap();
-    for name in ["nas.lan", "[fd00::7]", "10.0.0.7"] {
-        let followed = lab.route.follow(name, None).await.unwrap();
-        assert!(followed.is_empty(), "{name}");
-    }
+    let lab = lab(BTreeMap::new(), &[("https://127.0.0.1/v2/", TAKES_LOGIN)]).await;
+    let port = &lab.host[without_port(&lab.host).len()..];
+    sent(&lab, &format!("127.0.0.1{port}"), &[]).await.unwrap();
+    // The system's resolver reads the hosts file, so nothing here can ask `nas.lan`.
+    let served = BTreeSet::from(["nas.lan".to_owned(), "reg.acme.test".to_owned()]);
+    lab.route.reach("nas.lan:5000", &served).await.unwrap();
     // A comment names nothing.
-    assert!(lab.route.follow("reg.acme.test", None).await.is_err());
-}
-
-// DNS providers can answer a CNAME's addresses as the name's own, so for a registry this
-// Cluster runs, only a subdomain that leads straight to its Servers is taken.
-#[tokio::test]
-async fn saving_a_login_refuses_a_name_that_could_hide_a_ployz_one() {
-    let subdomain = lab(direct(), BASIC).await;
-    let apex = lab(
-        BTreeMap::from([("reg.acme.test", vec![here(), root()])]),
-        BASIC,
-    )
-    .await;
-    let served = |servers: &str| Served {
-        domains: BTreeSet::from(["reg.acme.test".to_owned()]),
-        servers: BTreeSet::from([servers.parse().unwrap()]),
-    };
-    let elsewhere = Served {
-        domains: BTreeSet::from(["shop.acme.test".to_owned()]),
-        ..served("192.0.2.1")
-    };
-    for (lab, served, saved) in [
-        (&subdomain, served("127.0.0.1"), true),
-        (&subdomain, served("192.0.2.1"), false),
-        (&apex, served("127.0.0.1"), false),
-        (&apex, elsewhere, true),
-    ] {
-        let answer = lab.route.check(&lab.host, Some(&served)).await;
-        assert_eq!(answer.is_ok(), saved, "{served:?}: {answer:?}");
-        assert!(saved || matches!(answer, Err(LoginRefused::Hidden(_))));
-    }
+    let refused = lab.route.reach(&lab.host, &served).await;
+    assert!(matches!(refused, Err(Stop::Ployz)));
 }

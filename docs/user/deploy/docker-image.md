@@ -75,7 +75,7 @@ The token is sealed on your computer, so Ployz Cloud can't read it. Run the comm
 replace it. `ployz registry logout ghcr.io` stops using it; running services stay up. Servers keep
 old logins, sealed, so revoke the token too, also after removing a server you don't trust.
 
-- **A registry on your own servers** needs a subdomain with an A record to them, not a CNAME.
+- **A registry that runs on Ployz** can't have a saved login. Use one hosted elsewhere.
 - **Amazon ECR** isn't supported.
 
 ## Override the start command

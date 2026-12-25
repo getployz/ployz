@@ -40,8 +40,8 @@ No service changed. A registry answers the same for a missing and a private imag
 - `Docker on this Server pulls Docker Hub images through a mirror`: remove `registry-mirrors` from
   the server's Docker settings.
 - `write the image's registry in lowercase`: fix the image name, like `ghcr.io/acme/web`.
-- `goes through a Ployz name`: give the domain it names an A record.
-- `couldn't look up` or `didn't say where its logins go`: check the server's DNS.
+- `a registry that runs on Ployz`: use one hosted elsewhere.
+- `doesn't resolve` or `didn't answer`: check the registry and the server's DNS.
 
 **Failed at pull**, with `Host registry.example.invalid does not resolve, so the image could not be pulled. Check the image's registry, or this Server's DNS`
 
