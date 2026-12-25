@@ -1,8 +1,9 @@
 import { READ_GRANT } from "#/modules/identity/actor";
 import { eq } from "drizzle-orm";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Layer, Scope } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
+import { OrganizationChangesLive } from "#/collections/change-log/org-changes.server";
 import { readCollection } from "#/collections/read.server";
 import { handleOrgChangesRequest } from "#/routes/api/org/-changes.handler";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
@@ -241,7 +242,10 @@ describe("removeOrganization", () => {
     await harness.db.insert(organization).values({ id: KETTLE, name: "Kettle", slug: "kettle" });
     await harness.db.insert(member).values({ userId: jo, organizationId: KETTLE, role: "owner" });
     const signedIn = asTestDouble<AuthService>()({ getSession: () => Effect.succeed(asTestDouble<AuthSession>()({ user: { id: jo } })) });
+    const scope = Scope.makeUnsafe();
+    const changes = await harness.runEffect(Layer.buildWithScope(OrganizationChangesLive, scope));
     const response = await harness.runEffect(handleOrgChangesRequest(new Request("http://localhost/api/org/changes?organizationSlug=kettle"), "kettle").pipe(
+      Effect.provide(changes),
       Effect.provideService(Auth, signedIn),
       Effect.provideService(SupportStaff, supportStaffOf([])),
     ));
@@ -262,6 +266,7 @@ describe("removeOrganization", () => {
     await harness.db.insert(member).values({ userId: jo, organizationId: NEW_KETTLE, role: "owner" });
 
     expect(await ended).toBe("ended");
+    await Effect.runPromise(Scope.close(scope, Exit.void));
   });
 
 });

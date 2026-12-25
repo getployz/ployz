@@ -1,14 +1,116 @@
 import "@tanstack/react-start/server-only";
-import { Effect } from "effect";
-import { collectionsOf } from "#/collections/change-sources";
-import { readChangeWindow } from "#/collections/change-log/change-log.server";
+import { Array as Arr, Context, Effect, Fiber, FiberSet, Latch, Layer, Option, Stream } from "effect";
+import type { ChangeSource } from "#/collections/change-log/change-log.sources";
+import { readLatestChanges } from "#/collections/change-log/change-log.server";
+import type { Database } from "#/server/database.server";
 
-/**
- * What an Organization's change stream names next: the collections changed since `since`, and the cursor after them.
- * Null once the Organization is gone, so the stream ends and its client reconnects to whatever the slug names now.
- */
-export const readOrganizationChanges = Effect.fn("OrgChanges.read")(function* (input: { organizationId: string; since: string }) {
-  const window = yield* readChangeWindow({ ...input, checkOrganization: true });
-  if (!window.organizationExists) return null;
-  return { cursor: window.cursor, collections: collectionsOf(window.sourceTables) };
+const POLL_INTERVAL = "250 millis";
+/** A read on a connection that went silent would otherwise hold back every stream until TCP gives up. */
+const READ_TIMEOUT = "10 seconds";
+
+/** One open stream. `changed` merges what its client has not taken yet, so a slow client holds at most every source table. */
+interface Watcher {
+  readonly organizationId: string;
+  cursor: bigint;
+  readonly changed: Set<ChangeSource>;
+  ended: boolean;
+  /** Open while there is something to take: a change, or the end. */
+  readonly ready: Latch.Latch;
+}
+
+export interface OrganizationChangesService {
+  /**
+   * Names an Organization's source tables that changed at or after `since`, a change log cursor. It ends once the
+   * Organization is gone or the log can't be read, so its client reconnects to whatever the slug names now.
+   */
+  readonly watch: (input: { organizationId: string; since: string }) => Stream.Stream<readonly ChangeSource[]>;
+}
+
+export class OrganizationChanges extends Context.Service<OrganizationChanges, OrganizationChangesService>()(
+  "ployz/OrganizationChanges",
+) {}
+
+/** One poll of the change log per web instance, however many streams are open. It runs only while one is. */
+const makeOrganizationChanges = Effect.gen(function* () {
+  const watchers = new Set<Watcher>();
+  const run = yield* FiberSet.makeRuntime<Database>();
+  let polling = false;
+
+  const end = (watcher: Watcher) => {
+    watchers.delete(watcher);
+    watcher.ended = true;
+    watcher.ready.openUnsafe();
+  };
+
+  const tick = Effect.gen(function* () {
+    // Only streams open before the read starts: its answer may predate the cursor and Organization of one that joins during it.
+    const watching = [...watchers];
+    const [first] = watching;
+    if (first === undefined) return;
+    // Detached, since interrupting a pooled query later cancels whatever its connection runs next.
+    const reading = yield* Effect.forkDetach(readLatestChanges({
+      organizationIds: [...new Set(watching.map((watcher) => watcher.organizationId))],
+      since: watching.reduce((oldest, { cursor }) => (cursor < oldest ? cursor : oldest), first.cursor),
+    }));
+    const read = yield* Fiber.join(reading).pipe(
+      Effect.timeoutOption(READ_TIMEOUT),
+      Effect.catchCause((cause) => Effect.logError("Organization change log read failed.", cause).pipe(Effect.as(null))),
+    );
+    if (read === null) return watching.forEach(end);
+    // The cursors have not moved, so the next read covers this one.
+    if (Option.isNone(read)) return yield* Effect.logWarning("Organization change log read timed out.");
+    const existing = new Set(read.value.existing);
+    const changes = Arr.groupBy(read.value.changes, (change) => change.organizationId);
+    const cursor = BigInt(read.value.cursor);
+    for (const watcher of watching) {
+      if (!existing.has(watcher.organizationId)) {
+        end(watcher);
+        continue;
+      }
+      for (const { sourceTable, xid } of changes[watcher.organizationId] ?? []) {
+        if (BigInt(xid) >= watcher.cursor) watcher.changed.add(sourceTable);
+      }
+      watcher.cursor = cursor;
+      if (watcher.changed.size > 0) watcher.ready.openUnsafe();
+    }
+  });
+
+  const poll = Effect.gen(function* () {
+    while (watchers.size > 0) {
+      yield* Effect.sleep(POLL_INTERVAL);
+      yield* tick;
+    }
+  }).pipe(Effect.ensuring(Effect.sync(() => {
+    polling = false;
+    // Shutdown or a defect stopped the poll, or a stream joined as it stopped: each reconnects.
+    watchers.forEach(end);
+  })));
+
+  const join = (organizationId: string, since: string) => Effect.sync(() => {
+    const watcher: Watcher = { organizationId, cursor: BigInt(since), changed: new Set(), ended: false, ready: Latch.makeUnsafe() };
+    watchers.add(watcher);
+    if (!polling) {
+      polling = true;
+      run(poll);
+    }
+    return watcher;
+  });
+
+  const take = (watcher: Watcher) => watcher.ready.await.pipe(Effect.map(() => {
+    if (watcher.ended) return [[], Option.none()] as const;
+    const changed = [...watcher.changed];
+    watcher.changed.clear();
+    watcher.ready.closeUnsafe();
+    return [[changed], Option.some(null)] as const;
+  }));
+
+  return OrganizationChanges.of({
+    watch: ({ organizationId, since }) => Stream.unwrap(
+      Effect.acquireRelease(join(organizationId, since), (watcher) => Effect.sync(() => watchers.delete(watcher))).pipe(
+        Effect.map((watcher) => Stream.paginate(null, () => take(watcher))),
+      ),
+    ),
+  });
 });
+
+export const OrganizationChangesLive = Layer.effect(OrganizationChanges, makeOrganizationChanges);
