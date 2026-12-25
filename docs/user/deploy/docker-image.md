@@ -68,9 +68,8 @@ servers you add later:
 ployz registry login ghcr.io --username octo
 ```
 
-Then name the image by its tag, like `ghcr.io/acme/web:1.4`. `ployz deploy` and `ployz update` look
-the tag up with that login. The dashboard can't yet, so there name the image by digest, like
-`ghcr.io/acme/web@sha256:…`.
+Then `ployz deploy` and `ployz update` take a private tag, like `ghcr.io/acme/web:1.4`. In the
+dashboard, name it by digest for now.
 
 The token is sealed on your computer, so Ployz Cloud can't read it. Run the command again to
 replace it. `ployz registry logout ghcr.io` stops using it; running services stay up. Servers keep
