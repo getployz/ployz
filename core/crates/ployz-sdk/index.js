@@ -274,6 +274,10 @@ class RuntimeRows {
   constructor() {
     this._inner = new native.RuntimeRows();
   }
+
+  machines() {
+    return JSON.parse(this._inner.machines());
+  }
 }
 
 forward(RuntimeRows, native.RuntimeRows, []);

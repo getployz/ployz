@@ -89,3 +89,49 @@ test("the log tail finds its Containers in the entry's runtime rows", async () =
   for await (const event of client.runtime.logs({ sealed: {}, follow: false })) assert.fail(`unexpected ${event.type}`);
   assert.deepEqual(opened, [container.container_id]);
 });
+
+// Cloud shows a Server's join time and build slots, and records Servers that left or went silent, from `machines()`
+// alone: a value it drops or an incomplete Server it hides is a wrong Servers page or a false offline alert.
+test("RuntimeRows.machines() answers what view() does of the Machines", () => {
+  const container = require("./runtime-container.json");
+  const [joined, unread] = ["b".repeat(32), "c".repeat(32)];
+  const machine = (id, extra) => ({
+    op: "put",
+    kind: "machine",
+    row: {
+      machine: {
+        id, name: `web-${id[0]}`, subnet: "10.210.0.0/24", public_ip: null, public_key: Array(32).fill(1), waypost_key: Array(32).fill(2), labels: {},
+        accepts_builds: true, accepts_services: false, accepts_ingress: true, advertised_endpoints: ["203.0.113.10:51820"],
+        build_concurrency: null,
+        runtime: {
+          daemon_version: "0.5.0", docker_version: "27.0.0", hostname: "web", architecture: "x86_64",
+          os_pretty_name: "Ubuntu", kernel_version: "6.8", memory_total_bytes: 64 * 2 ** 30, capabilities: [],
+        },
+      },
+      membership: "up",
+      heard: "answered",
+      ...extra,
+    },
+  });
+  const rows = new RuntimeRows();
+  rows.apply({ t: "snapshot", entry: container.machine_id });
+  rows.apply({
+    t: "rows",
+    at: "2026-11-30T14:29:16Z",
+    ops: [
+      machine(container.machine_id),
+      machine(joined, { joined_at: 1796048785637 }),
+      { op: "incomplete", kind: "machine", key: unread },
+      { op: "put", kind: "container", row: container },
+    ],
+  });
+  rows.apply({ t: "ready" });
+  const { machines, effective_build_concurrency, joined_at } = rows.view();
+  assert.equal(machines.length, 2);
+  assert.equal(joined_at[joined], 1796048785637);
+  assert.ok(effective_build_concurrency[joined] > 1);
+  assert.deepEqual(rows.machines(), {
+    machines, effective_build_concurrency, joined_at,
+    incomplete: [{ kind: "machine", key: unread }],
+  });
+});

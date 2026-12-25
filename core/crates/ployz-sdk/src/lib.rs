@@ -1579,19 +1579,8 @@ impl RuntimeRows {
             ployz_core::RowKind::Certificate,
         ]
         .into_iter()
-        .flat_map(|kind| {
-            view.incomplete(kind)
-                .map(move |key| serde_json::json!({ "kind": kind, "key": key }))
-        })
+        .flat_map(|kind| incomplete(view, kind))
         .collect();
-        let effective_build_concurrency: std::collections::BTreeMap<_, _> = view
-            .machines()
-            .map(|row| (row.machine.id, row.machine.effective_build_concurrency()))
-            .collect();
-        let joined_at: std::collections::BTreeMap<_, _> = view
-            .machines()
-            .filter_map(|row| Some((row.machine.id, row.joined_at()?)))
-            .collect();
         to_json(&serde_json::json!({
             "entry": view.entry(),
             "at": view.at(),
@@ -1601,9 +1590,38 @@ impl RuntimeRows {
             "certificates": view.certificates().collect::<Vec<_>>(),
             "incomplete": incomplete,
             "services": view.services(),
-            "effective_build_concurrency": effective_build_concurrency,
-            "joined_at": joined_at,
+            "effective_build_concurrency": effective_build_concurrency(view),
+            "joined_at": joined_at(view),
         }))
+    }
+
+    /// The Machine rows of `view()` with what they derive, and the incomplete Machine keys.
+    /// It never copies the Containers, so it stays cheap on a large Cluster.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the rows do not serialize.
+    // JSON text, which index.js parses: a third of the cost of building each JS value through Node-API.
+    #[napi(ts_return_type = "MachinesView")]
+    pub fn machines(&self) -> Result<String> {
+        #[derive(serde::Serialize)]
+        struct MachinesView<'a> {
+            machines: Vec<&'a ployz_core::MachineRow>,
+            incomplete: Vec<serde_json::Value>,
+            effective_build_concurrency:
+                std::collections::BTreeMap<ployz_core::MachineId, ployz_core::BuildConcurrency>,
+            joined_at:
+                std::collections::BTreeMap<ployz_core::MachineId, ployz_core::canonical::Timestamp>,
+        }
+        let rows = self.rows();
+        let view = rows.view();
+        serde_json::to_string(&MachinesView {
+            machines: view.machines().collect(),
+            incomplete: incomplete(view, ployz_core::RowKind::Machine).collect(),
+            effective_build_concurrency: effective_build_concurrency(view),
+            joined_at: joined_at(view),
+        })
+        .map_err(|error| Error::from_reason(error.to_string()))
     }
 
     fn rows(&self) -> std::sync::MutexGuard<'_, ployz_core::RuntimeRows> {
@@ -1611,6 +1629,30 @@ impl RuntimeRows {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+fn incomplete(
+    view: &ployz_core::RuntimeView,
+    kind: ployz_core::RowKind,
+) -> impl Iterator<Item = serde_json::Value> {
+    view.incomplete(kind)
+        .map(move |key| serde_json::json!({ "kind": kind, "key": key }))
+}
+
+fn effective_build_concurrency(
+    view: &ployz_core::RuntimeView,
+) -> std::collections::BTreeMap<ployz_core::MachineId, ployz_core::BuildConcurrency> {
+    view.machines()
+        .map(|row| (row.machine.id, row.machine.effective_build_concurrency()))
+        .collect()
+}
+
+fn joined_at(
+    view: &ployz_core::RuntimeView,
+) -> std::collections::BTreeMap<ployz_core::MachineId, ployz_core::canonical::Timestamp> {
+    view.machines()
+        .filter_map(|row| Some((row.machine.id, row.joined_at()?)))
+        .collect()
 }
 
 impl Default for RuntimeRows {

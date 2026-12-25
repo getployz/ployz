@@ -10,6 +10,7 @@ import type {
   WrapRecoveryCopyResponse,
   AccessChanged,
   MachineId,
+  MachinesView,
   KeyTrustAnswer,
   MirrorAdded,
   MirrorRemoved,
@@ -243,7 +244,7 @@ export interface PloyzSession {
   ) => Effect.Effect<AsyncIterable<RuntimeChange>, RuntimeConnectionFailure>;
   /**
    * The Cluster's runtime rows, folded to ready, or with `settle`, on until `settle` holds (see `foldRuntimeRows`).
-   * `observe` sees the ops of each message that changed the rows, with the fold they changed.
+   * `observe` sees the ops of each message that changed the rows, and can read the Machine rows they left.
    */
   readonly runtimeRows: (
     timeoutMs: number,
@@ -256,10 +257,13 @@ export interface PloyzSession {
 export type Settle = { readonly settled: (view: RuntimeView) => boolean; readonly patienceMs: number };
 
 /** The fold of one stream of runtime changes, as the SDK's `RuntimeRows` folds it. */
-export type RuntimeRowsFold = Pick<RuntimeRows, "apply" | "ready" | "view">;
+export type RuntimeRowsFold = Pick<RuntimeRows, "apply" | "ready" | "view" | "machines">;
 
-/** `live`, from a fold that stays open, says whether its rows are still the Cluster's now. */
-export type ObserveRows = (ops: readonly RowOp[], rows: RuntimeRowsFold, live?: () => boolean) => void;
+/**
+ * `machines` reads the fold's Machine rows after `ops`. `live`, from a fold that stays open, says whether they are still
+ * the Cluster's now.
+ */
+export type ObserveRows = (ops: readonly RowOp[], machines: () => MachinesView, live?: () => boolean) => void;
 
 export type ServiceCopies = Awaited<ReturnType<Client["observeService"]>>;
 export type NamespaceContainers = Awaited<ReturnType<Client["observeNamespace"]>>;
@@ -556,7 +560,7 @@ export function foldRuntimeRows(
     try: async (signal) => {
       for await (const change of changes({ signal })) {
         const ops = rows.apply(change);
-        if (ops.length > 0) observe?.(ops, rows);
+        if (ops.length > 0) observe?.(ops, () => rows.machines());
         if (!rows.ready()) continue;
         // The view is read only when the rows changed, so a stream of no-op changes costs no copy.
         if (latest !== undefined && ops.length === 0) continue;
