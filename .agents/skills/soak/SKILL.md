@@ -88,7 +88,7 @@ The supervisor:
 
 1. Runs every check against an org before `org rm`. Deleting an org revokes its maker's token, so nothing can read the org afterwards.
 2. Revokes the workers' agent tokens. An agent token can't revoke itself, so any left over go to Nick to remove on the Tokens page.
-3. Downs every run, then confirms with `verify-cluster ls` and `boat list`.
+3. Downs every run with `down --wait`, then confirms with `verify-cluster ls` and `boat list`.
 4. Asks each worker for a retro in `retro/<area>.md`, in four sections: friction, brief gaps, skill and doc gaps, and findings never filed. Triage `retro/` with subagents, the same way as `FINDINGS.md`.
 5. Writes the verdict: PASS or BLOCKER for the version at its exact commit, the kinds of check run, and each finding's severity, issue and `regression?`. Two more lines close it: **Not covered (lab limits)**, what the lab couldn't test; and **Known high, pre-existing**, the high-severity findings that predate this release. Standalone stays out of both.
 6. Edits every skill and doc gap that retros from two or more runs raise into soak, verify-server or verify-dashboard before the run store closes.
