@@ -836,9 +836,12 @@ async fn partial_open_streams_survive_until_parent_cancellation() {
     }
 }
 
-/// Opens the logs of Services c, a and b, named in that order, on one Server that takes 3, 2
-/// and 1 seconds to answer them, and refuses the ones in `gone`.
-async fn open_three_logs(gone: &'static [&'static str]) -> Result<Vec<String>, OperatorError> {
+/// Opens the logs of the Services `named`, in that order, on one Server that runs a, b and c,
+/// takes 2, 1 and 3 seconds to answer for them, and refuses the ones in `gone`.
+async fn open_logs(
+    named: &[&str],
+    gone: &'static [&'static str],
+) -> Result<Vec<String>, OperatorError> {
     use ployz_core::{ContainerList, MachineList, RpcRequestBody, RpcResponse};
     let machine = machine_observation(MACHINE_ONE, "machine-1");
     let machine_id = machine.machine.id;
@@ -898,10 +901,13 @@ async fn open_three_logs(gone: &'static [&'static str]) -> Result<Vec<String>, O
     .await;
     client.enter_at(machine_id);
     let scope = observe_service_logs(&mut client, &[]).await?;
-    let args = ["app/c", "app/a", "app/b"].map(|service| ServiceArg {
-        service: service_selector(service),
-        containers: Vec::new(),
-    });
+    let args: Vec<_> = named
+        .iter()
+        .map(|service| ServiceArg {
+            service: service_selector(&format!("app/{service}")),
+            containers: Vec::new(),
+        })
+        .collect();
     let options = LogsOptions {
         follow: true,
         tail: 10,
@@ -931,20 +937,23 @@ async fn open_three_logs(gone: &'static [&'static str]) -> Result<Vec<String>, O
 #[tokio::test(start_paused = true)]
 async fn logs_open_together_and_keep_the_order_they_were_named_in() {
     assert_eq!(
-        open_three_logs(&[]).await.unwrap(),
+        open_logs(&["c", "a", "b"], &[]).await.unwrap(),
         ["app/c/c-1", "app/a/a-1", "app/b/b-1"]
     );
-    for (gone, told) in [
-        (&["a", "b"][..], "a-1"),
-        (&["a", "b", "c"], "c-1"),
-        (&["b"], "b-1"),
+    for (named, gone, told) in [
+        (["c", "a", "b"], &["a", "b"][..], "a-1"),
+        (["c", "a", "b"], &["a", "b", "c"], "c-1"),
+        (["c", "a", "b"], &["b"], "b-1"),
+        (["c", "a", "missing"], &["a"], "a-1"),
     ] {
         assert_eq!(
-            open_three_logs(gone).await.unwrap_err().to_string(),
+            open_logs(&named, gone).await.unwrap_err().to_string(),
             format!("Could not open logs for {told} on machine-1."),
-            "gone: {gone:?}"
+            "named: {named:?}, gone: {gone:?}"
         );
     }
+    let missing = open_logs(&["b", "missing"], &[]).await.unwrap_err();
+    assert!(missing.to_string().contains("missing"), "{missing}");
 }
 
 struct TrackedPending(Arc<AtomicBool>);

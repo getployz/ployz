@@ -616,8 +616,8 @@ pub struct LogScope {
 /// Open log streams for `args`; none means every Service in `namespace`, or in the
 /// whole Cluster without one. `deployment` keeps only the containers that
 /// Deployment created. The streams open together and are taken in the order asked,
-/// whichever answers first: that orders the names printed, and the failure told is the
-/// first in that order.
+/// whichever answers first: the inputs come back in that order, and the failure told is
+/// the first in it.
 pub async fn open_service_logs(
     client: &mut Client,
     scope: &LogScope,
