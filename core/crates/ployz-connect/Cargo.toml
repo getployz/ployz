@@ -39,6 +39,7 @@ ui = ["dep:ployz-ui"]
 verify-faults = []
 
 [dev-dependencies]
+ployz-dev-features.workspace = true
 bytes = "1.12.1"
 http = "1.4.0"
 http-body-util = "0.1.5"

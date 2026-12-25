@@ -56,5 +56,8 @@ tempfile = "3.27.0"
 [build-dependencies]
 tonic-build = { version = "0.13.1", default-features = false, features = ["transport"] }
 
+[dev-dependencies]
+ployz-dev-features.workspace = true
+
 [lints]
 workspace = true
